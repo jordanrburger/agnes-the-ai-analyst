@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import uuid
 from urllib.parse import unquote
 
 import pytest
@@ -27,7 +28,9 @@ import pytest
 from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX
 from app.web.spa import build_spa_router, load_spa_routes
 from tests.conftest import _seed_users_and_mint_tokens
+from tests.test_admin_mcp_tool_grants_page import mk_mcp_tool
 from tests.test_web_admin_package_detail import _mk_pkg
+from tests.test_web_semantic_layer_browse import _seed_model
 
 # The single-param path template contract `web/spa-routes.json` documents
 # (FastAPI's own `{name}` spelling) — mirrors `app/web/spa.py::_PARAM_RE`
@@ -83,7 +86,35 @@ def _concrete_path(route) -> str:
         return route.path
     if route.entity == "data_package":
         return route.path.replace(match.group(0), _mk_pkg())
+    if route.entity == "mcp_tool":
+        return route.path.replace(match.group(0), mk_mcp_tool())
+    if route.entity == "mcp_source":
+        return route.path.replace(match.group(0), _mk_mcp_source())
+    if route.entity == "semantic_model":
+        slug = _seed_model()["slug"]
+        return route.path.replace(match.group(0), slug).removesuffix("$") + "dataset:orders"
     pytest.skip(f"no seed factory registered for entity {route.entity!r}")
+
+
+def _mk_mcp_source() -> str:
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import mcp_sources_repo, tool_registry_repo, user_groups_repo
+
+    source_id = f"src_{uuid.uuid4().hex[:8]}"
+    mcp_sources_repo().upsert(
+        id=source_id, name=source_id, transport="http", url="https://parity.example/mcp", scope="shared"
+    )
+    tool_id = f"{source_id}.list_items"
+    tool_registry_repo().upsert(
+        tool_id=tool_id,
+        source_id=source_id,
+        original_name="list_items",
+        exposed_name="parity_list_items",
+        mode="passthrough",
+    )
+    everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+    tool_registry_repo().add_grant(tool_id, everyone["id"])
+    return source_id
 
 
 @pytest.mark.parametrize("role", _ROLES)

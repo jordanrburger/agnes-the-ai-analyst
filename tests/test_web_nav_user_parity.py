@@ -35,7 +35,6 @@ from pathlib import Path
 
 RAIL = Path("app/web/templates/_app_rail.html")
 LIBRARY = Path("app/web/templates/library.html")
-PALETTE = Path("app/web/templates/_app_scripts.html")
 ROUTER = Path("app/web/router.py")
 
 #: Pages the chrome reaches through a RESOLVER rather than a literal href, so
@@ -63,6 +62,7 @@ KNOWN_UNLINKED = {
     # Artifacts rail entry, and its own toolbar tab strip is where the
     # Design systems gallery lives — a second rail row would duplicate it.
     "/artifacts/design-systems": "cross-linked from /artifacts' tab strip; a nav row would duplicate it",
+    "/artifacts/content-systems": "cross-linked from /artifacts' tab strip; a nav row would duplicate it",
 }
 
 # Pages whose chrome answer is a REDIRECT into the Library rather than a link.
@@ -168,8 +168,6 @@ def _reachable_links() -> set[str]:
     * ``_app_rail.html`` — the rail's own rows and account menu;
     * ``library.html`` — the Library is a rail destination and its "+ Add"
       menu is the rail's designated home for browse/install paths;
-    * ``_app_scripts.html`` — the Cmd/Ctrl-K command palette, which renders on
-      every authed page and is a real way in, not a shortcut for power users;
     * ``admin_nav.py`` — the admin sidebar's inventory, which carries a few
       non-``/admin/*`` rows (the API-docs group).
     """
@@ -177,8 +175,7 @@ def _reachable_links() -> set[str]:
     links = set(_hrefs(rail))
     links |= {h.split("?", 1)[0].split("#", 1)[0] for h in re.findall(r"'href':\s*'(/[^']*)'", rail)}
     links |= set(_hrefs(LIBRARY.read_text()))
-    # Palette rows are JS object literals: `href: '/me/memory-mining'`.
-    links |= {h.split("?", 1)[0].split("#", 1)[0] for h in re.findall(r"href:\s*'(/[^']*)'", PALETTE.read_text())}
+    links |= {h.split("?", 1)[0].split("#", 1)[0] for h in re.findall(r"_sp\([^\n]*?,\s*'(/[^']*)'", rail)}
 
     from app.web.admin_nav import ADMIN_NAV_DOCS, ADMIN_NAV_SECTIONS, _section_entries
 

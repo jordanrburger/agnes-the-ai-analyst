@@ -113,6 +113,7 @@ Deliberately out of scope:
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from urllib.parse import parse_qs
 
 # The hub, as the sidebar's FIRST ROW — above the sections, in none of
@@ -175,7 +176,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         # to understand any one of them.
         "key": "data",
         "label": "Data",
-        "icon": "data",
+        "icon": "database",
         "href": "/admin/data-sources",
         # A section-level `match` on top of the tabs' own: `/admin/sync` has no
         # tab (see ADMIN_NAV_OFFNAV) but it is unambiguously part of Data, and
@@ -337,7 +338,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
             # list rather than from a connection form.
             {
                 "label": "Publish apps",
-                "href": "/admin/linked-apps",
+                "href": "/admin/linked-apps?from=admin",
                 "gloss": "Apps a connected server lists, granted from here",
                 "match": ["/admin/linked-apps"],
                 # Data apps are off by default and the page 404s when they are,
@@ -492,12 +493,19 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "gloss": "Encrypted, in the server vault",
                 "match": ["/admin/datasource-credentials"],
             },
+            {
+                "label": "Wallet",
+                "href": "/wallet",
+                "gloss": "Balance, purchases, reconciliation and spending controls",
+                "match": ["/wallet"],
+                "when": "can_wallet",
+            },
         ],
     },
     {
         "key": "activity",
         "label": "Activity",
-        "icon": "rows",
+        "icon": "activity",
         "items": [
             {
                 "label": "Audit log",
@@ -632,15 +640,7 @@ ADMIN_NAV_OFFNAV: list[dict] = [
     },
     {
         "href": "/admin/database",
-        # A once-per-instance operation that had a permanent row. Every door it
-        # needs already exists and each one opens exactly when the question does:
-        # the command palette (`g d`), and — better — the pages that TELL you the
-        # backend is the problem. `ontology_builder.html` says "this instance is
-        # still on DuckDB … See Database to migrate"; `admin_semantic_layer.html`
-        # links here from four PG-only panels. A migration surface reached from
-        # the page that just refused to work is worth more than a row you scroll
-        # past for months.
-        "reached_from": "the command palette (`g d`), the DuckDB-only notices on "
+        "reached_from": "Search, the DuckDB-only notices on "
         "/admin/ontology, and the PG-only panels on /admin/semantic-layer",
     },
     {
@@ -806,6 +806,18 @@ def resolve_active_section_key(path: str) -> str | None:
     return best_key
 
 
+def attention_counts(signals: Iterable[tuple[str, int]]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for path, count in signals:
+        href = resolve_active_href(path)
+        if href:
+            counts[href] = counts.get(href, 0) + count
+        key = resolve_active_section_key(path)
+        if key:
+            counts["section:" + key] = counts.get("section:" + key, 0) + count
+    return counts
+
+
 def resolve_home_active(path: str) -> bool:
     """Whether the sidebar's first row (``ADMIN_NAV_HOME``) is the active one.
 
@@ -814,3 +826,15 @@ def resolve_home_active(path: str) -> bool:
     row on all of them, giving the column two active rows at once.
     """
     return path.rstrip("/") == "/admin"
+
+
+def visible_sections(is_enabled: Callable[[str], bool]) -> list[dict]:
+    out: list[dict] = []
+    for section in ADMIN_NAV_SECTIONS:
+        key = "items" if section.get("items") else "tabs" if section.get("tabs") else None
+        if key is None:
+            out.append(section)
+            continue
+        entries = [entry for entry in section[key] if not entry.get("when") or is_enabled(entry["when"])]
+        out.append({**section, key: entries})
+    return out

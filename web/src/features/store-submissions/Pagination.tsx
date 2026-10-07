@@ -28,7 +28,9 @@ export function SubmissionsPagination({
             ‹ Prev
           </button>
         ) : (
-          <span className="disabled">‹ Prev</span>
+          <span className="disabled" aria-disabled="true">
+            ‹ Prev
+          </span>
         )}{' '}
         page {currentPage} of {pages}{' '}
         {currentPage < pages ? (
@@ -36,7 +38,9 @@ export function SubmissionsPagination({
             Next ›
           </button>
         ) : (
-          <span className="disabled">Next ›</span>
+          <span className="disabled" aria-disabled="true">
+            Next ›
+          </span>
         )}
       </div>
     </div>

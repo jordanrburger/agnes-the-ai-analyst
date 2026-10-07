@@ -524,6 +524,7 @@ def test_run_due_dispatches_a_due_schedule(env, admin_client, owner_client):
     job = jobs_repo().get(row["last_job_id"])
     assert job is not None
     assert job["kind"] == "agent_response"
+    assert job["max_attempts"] == 1
     payload = job["payload_json"]
     assert payload["mode"] == "fresh"
     assert payload["owner_user_id"] == "owner1"
@@ -580,8 +581,13 @@ def test_run_due_appends_the_schema_directive_to_a_schedules_prompt(env, owner_c
 
     job = jobs_repo().get(agent_schedules_repo().get(created["id"])["last_job_id"])
     payload = job["payload_json"]
-    assert payload["prompt"] == f"{_VALID_PAYLOAD['prompt']}\n\n{schema_directive(_RESPONSE_FORMAT)}"
+    assert payload["prompt"] == f"{_VALID_PAYLOAD['prompt']}\n\n{schema_directive(_RESPONSE_FORMAT, keep_prose=True)}"
     assert "JSON" in payload["prompt"]
+    # A scheduled run's conversation is read by a person afterwards, so the
+    # directive lets the answer stay an answer and closes it with the JSON --
+    # it does not ask for the JSON alone.
+    assert "```json" in payload["prompt"]
+    assert "Respond ONLY" not in payload["prompt"]
     # The schema itself still rides along for the worker's validation.
     assert payload["response_format"] == _RESPONSE_FORMAT
 
@@ -1008,6 +1014,7 @@ def test_the_sweep_s_job_is_exactly_this(env, admin_client, owner_client):
         "prompt": "invoke the briefing skill",
         "metadata": {"trigger": "agent_schedule", "schedule_id": created["id"], "schedule_name": "morning-briefing"},
         "response_format": None,
+        "origin": "schedule",
     }
 
 

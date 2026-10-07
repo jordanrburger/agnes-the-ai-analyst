@@ -59,7 +59,7 @@ from __future__ import annotations
 
 import os
 from importlib import import_module
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 # Re-exports of the legacy DuckDB connection helpers — many callers
 # still ``from src.repositories import get_system_db``. Keep them here
@@ -70,13 +70,17 @@ from src.db import get_analytics_db, get_system_db
 # and several test harnesses ``importlib.reload`` this module, which would mint
 # a new class and silently unbind the app-wide 501 handler. See
 # ``src/repository_errors.py``.
-from src.repository_errors import PoliciedRowDistributionError, RequiresPostgresBackend
+from src.repository_errors import BigQueryRegistryIdTaken, PoliciedRowDistributionError, RequiresPostgresBackend
+
+if TYPE_CHECKING:
+    from src.repositories.wallet_finance_pg import WalletFinancePgRepository
 
 __all__ = [
     "get_system_db",
     "get_analytics_db",
     "use_pg",
     "RequiresPostgresBackend",
+    "BigQueryRegistryIdTaken",
     "PoliciedRowDistributionError",
     # Core user / RBAC cluster
     "users_repo",
@@ -105,6 +109,7 @@ __all__ = [
     "notifications_telegram_repo",
     "notifications_pending_code_repo",
     "notifications_script_repo",
+    "notifications_inbox_repo",
     # Telemetry
     "session_processor_state_repo",
     "observability_views_repo",
@@ -210,6 +215,7 @@ __all__ = [
     "chat_uploads_repo",
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
+    "memory_signals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
     "sharepoint_state_repo",
     # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
@@ -232,21 +238,30 @@ __all__ = [
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
     "google_group_sync_state_repo",
+    "source_user_credentials_repo",
+    "source_oauth_flows_repo",
+    "group_sync_state_repo",
+    "source_enforcement_snapshot_repo",
+    "materialized_result_bases_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_tables_repo",
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
+    "artifact_access_requests_repo",
     "artifact_comments_repo",
     "design_systems_repo",
+    "content_system_example_imports_repo",
     # Artifacts wave 2 (live data, readership, change webhooks) — Postgres-only
     "artifact_data_repo",
     "artifact_reads_repo",
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
     "artifact_watches_repo",
+    "artifact_decisions_repo",
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
+    "client_sessions_repo",
     # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
     "knowledge_follow_ups_repo",
     # Human annotations on a session (0138_session_annotations) — Postgres-only
@@ -259,6 +274,11 @@ __all__ = [
     "agent_execution_profiles_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
+    "agent_connection_sign_ins_repo",
+    "wallet_repo",
+    "wallet_finance_repo",
+    "wallet_access_repo",
+    "ui_preview_feedback_repo",
     # Session-analysis clustering (0146_session_topics) — Postgres-only
     "session_facet_embeddings_repo",
     "session_topics_repo",
@@ -829,6 +849,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "memory_detection_runs": {
         PG: ("src.repositories.memory_detection_runs_pg", "MemoryDetectionRunsPgRepository"),
     },
+    "memory_signals": {
+        PG: ("src.repositories.memory_signals_pg", "MemorySignalsPgRepository"),
+    },
     # SharePoint crawl/facts per-connection state (horizontal-scale
     # extraction workers) — POSTGRES-ONLY, A3 ratchet: no DuckDB backend.
     # Never resolved directly on a DuckDB-backed instance — the caller
@@ -892,6 +915,21 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "google_group_sync_state": {
         PG: ("src.repositories.google_group_sync_state_pg", "GoogleGroupSyncStatePgRepository"),
     },
+    "source_user_credentials": {
+        PG: ("src.repositories.source_user_credentials_pg", "SourceUserCredentialsPgRepository"),
+    },
+    "source_oauth_flows": {
+        PG: ("src.repositories.source_oauth_flows_pg", "SourceOAuthFlowsPgRepository"),
+    },
+    "group_sync_state": {
+        PG: ("src.repositories.group_sync_state_pg", "GroupSyncStatePgRepository"),
+    },
+    "source_enforcement_snapshot": {
+        PG: ("src.repositories.source_enforcement_snapshot_pg", "SourceEnforcementSnapshotPgRepository"),
+    },
+    "materialized_result_bases": {
+        PG: ("src.repositories.materialized_result_bases_pg", "MaterializedResultBasesPgRepository"),
+    },
     # App-owned tables for hosted data apps (write-back declarations,
     # migration 0120_data_app_tables) — POSTGRES-ONLY, A3 ratchet: brand-new
     # app-state table, no DuckDB backend.
@@ -908,8 +946,20 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_comments": {
         PG: ("src.repositories.artifact_comments_pg", "ArtifactCommentsPgRepository"),
     },
+    "artifact_access_requests": {
+        PG: ("src.repositories.artifact_access_requests_pg", "ArtifactAccessRequestsPgRepository"),
+    },
+    "notifications_inbox": {
+        PG: ("src.repositories.notifications_inbox_pg", "NotificationsInboxPgRepository"),
+    },
     "design_systems": {
         PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
+    },
+    "content_system_example_imports": {
+        PG: (
+            "src.repositories.content_system_example_imports_pg",
+            "ContentSystemExampleImportsPgRepository",
+        ),
     },
     # Artifacts wave 2 — live-data snapshots, readership and change webhooks
     # (migration 0154_artifacts_live_data) — POSTGRES-ONLY, A3 ratchet:
@@ -933,11 +983,17 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_watches": {
         PG: ("src.repositories.artifact_watches_pg", "ArtifactWatchesPgRepository"),
     },
+    "artifact_decisions": {
+        PG: ("src.repositories.artifact_decisions_pg", "ArtifactDecisionsPgRepository"),
+    },
     # Session facets (0122_session_facets) — POSTGRES-ONLY under the A3
     # ratchet. No DuckDB sibling; resolving this on a DuckDB-backed instance
     # raises RequiresPostgresBackend, which app/main.py turns into a 501.
     "session_facets": {
         PG: ("src.repositories.session_facets_pg", "SessionFacetsPgRepository"),
+    },
+    "client_sessions": {
+        PG: ("src.repositories.client_sessions_pg", "ClientSessionsPgRepository"),
     },
     # Human annotations on a session (0138_session_annotations) —
     # POSTGRES-ONLY under the A3 ratchet, same shape as session_facets above.
@@ -963,8 +1019,23 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # POSTGRES-ONLY under the A3 ratchet. The MCP forward path tolerates the
     # DuckDB-side RequiresPostgresBackend (no agent credential exists there);
     # the management routes answer the typed 501.
+    "agent_connection_sign_ins": {
+        PG: ("src.repositories.agent_connection_sign_ins_pg", "AgentConnectionSignInsPgRepository"),
+    },
     "agent_credentials": {
         PG: ("src.repositories.agent_credentials_pg", "AgentCredentialsPgRepository"),
+    },
+    "wallet": {
+        PG: ("src.repositories.wallet_pg", "WalletPgRepository"),
+    },
+    "wallet_finance": {
+        PG: ("src.repositories.wallet_finance_pg", "WalletFinancePgRepository"),
+    },
+    "wallet_access": {
+        PG: ("src.repositories.wallet_access_pg", "WalletAccessPgRepository"),
+    },
+    "ui_preview_feedback": {
+        PG: ("src.repositories.ui_preview_feedback_pg", "UiPreviewFeedbackPgRepository"),
     },
     # Session-analysis clustering (0146_session_topics) — POSTGRES-ONLY under
     # the A3 ratchet, same as session_facets above. No DuckDB siblings.
@@ -1489,6 +1560,10 @@ def memory_detection_runs_repo() -> Any:
     return _build("memory_detection_runs")
 
 
+def memory_signals_repo() -> Any:
+    return _build("memory_signals")
+
+
 # SharePoint crawl/facts per-connection state — POSTGRES-ONLY. Callers go
 # through connectors.sharepoint.state_store, which checks use_pg() itself
 # before ever calling this factory, so RequiresPostgresBackend never reaches
@@ -1576,6 +1651,26 @@ def google_group_sync_state_repo() -> Any:
     return _build("google_group_sync_state")
 
 
+def source_user_credentials_repo() -> Any:
+    return _build("source_user_credentials")
+
+
+def source_oauth_flows_repo() -> Any:
+    return _build("source_oauth_flows")
+
+
+def group_sync_state_repo() -> Any:
+    return _build("group_sync_state")
+
+
+def source_enforcement_snapshot_repo() -> Any:
+    return _build("source_enforcement_snapshot")
+
+
+def materialized_result_bases_repo() -> Any:
+    return _build("materialized_result_bases")
+
+
 # App-owned tables for hosted data apps (write-back declarations) —
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance;
 # the app tables REST/CLI/MCP surface (a later task) lets that propagate to
@@ -1593,6 +1688,16 @@ def artifacts_repo() -> Any:
     return _build("artifacts")
 
 
+def artifact_access_requests_repo() -> Any:
+    """Artifact access requests (PG-only)."""
+    return _build("artifact_access_requests")
+
+
+def notifications_inbox_repo() -> Any:
+    """Per-user notification inbox (PG-only)."""
+    return _build("notifications_inbox")
+
+
 def artifact_comments_repo() -> Any:
     """Artifact comment threads + replies (PG-only)."""
     return _build("artifact_comments")
@@ -1601,6 +1706,11 @@ def artifact_comments_repo() -> Any:
 def design_systems_repo() -> Any:
     """Design systems + versions (PG-only)."""
     return _build("design_systems")
+
+
+def content_system_example_imports_repo() -> Any:
+    """Which artifact each imported content-system worked example became (PG-only)."""
+    return _build("content_system_example_imports")
 
 
 # Artifacts wave 2 (live data, readership, change webhooks) — POSTGRES-ONLY.
@@ -1632,10 +1742,19 @@ def artifact_watches_repo() -> Any:
     return _build("artifact_watches")
 
 
+def artifact_decisions_repo() -> Any:
+    """Decisions recorded against an artifact (PG-only)."""
+    return _build("artifact_decisions")
+
+
 # Session facets (0122_session_facets) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
 def session_facets_repo() -> Any:
     return _build("session_facets")
+
+
+def client_sessions_repo() -> Any:
+    return _build("client_sessions")
 
 
 # Human annotations on a session (0138_session_annotations) — POSTGRES-ONLY.
@@ -1666,8 +1785,29 @@ def agent_execution_profiles_repo() -> Any:
 
 # Credentials an agent holds in its own right (0148_agent_credentials) —
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
+def agent_connection_sign_ins_repo() -> Any:
+    return _build("agent_connection_sign_ins")
+
+
 def agent_credentials_repo() -> Any:
     return _build("agent_credentials")
+
+
+def wallet_repo() -> Any:
+    return _build("wallet")
+
+
+def wallet_finance_repo() -> WalletFinancePgRepository:
+    repo: WalletFinancePgRepository = _build("wallet_finance")
+    return repo
+
+
+def wallet_access_repo() -> Any:
+    return _build("wallet_access")
+
+
+def ui_preview_feedback_repo() -> Any:
+    return _build("ui_preview_feedback")
 
 
 # Session-analysis clustering (0146_session_topics) — POSTGRES-ONLY, same as

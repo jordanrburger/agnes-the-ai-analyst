@@ -614,6 +614,178 @@ class TestPostServerConfigChatSection:
         assert resp.status_code == 422, resp.text
 
 
+class TestPostServerConfigKaiSandboxCap:
+    def test_the_saved_cap_is_what_the_sidecar_reads_and_is_declared_in_the_panel(
+        self, seeded_app, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"chat": {"kai_max_total_sandboxes": 7}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+
+        from services.apps_runner import kai_sandbox_gateway as gw
+
+        gw.reset_state()
+        assert gw._max_total_sandboxes() == 7
+        gw.reset_state()
+
+        listing = c.get("/api/admin/server-config", headers=_auth(token)).json()
+        assert listing["known_fields"]["chat"]["kai_max_total_sandboxes"]["kind"] == "int"
+        assert listing["known_fields"]["chat"]["kai_max_total_sandboxes"]["default"] == gw.DEFAULT_MAX_TOTAL_SANDBOXES
+
+
+class TestPostServerConfigDailyBackupRetention:
+    def test_admin_can_set_the_daily_backup_retention(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"retention": {"daily_backups_days": 3}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        saved = yaml.safe_load((tmp_path / "state" / "instance.yaml").read_text())
+        assert saved["retention"]["daily_backups_days"] == 3
+
+    def test_the_field_is_declared_with_the_historical_default(self):
+        from app.api.admin import _KNOWN_FIELDS
+
+        spec = _KNOWN_FIELDS["retention"]["daily_backups_days"]
+        assert spec["kind"] == "int"
+        assert spec["default"] == 8
+
+    @pytest.mark.parametrize("bad", [0, -1, 100000, "lots", True])
+    def test_a_value_the_backup_job_would_ignore_is_refused(self, seeded_app, tmp_path, monkeypatch, bad):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"retention": {"daily_backups_days": bad}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 422, resp.text
+        assert not (tmp_path / "state" / "instance.yaml").exists()
+
+
+class TestPostServerConfigServerSection:
+    def test_post_server_section_without_confirmation_rejected(self, seeded_app):
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"server": {"public_url": "https://data.acme.com"}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 400
+        assert "confirm_danger" in resp.json()["detail"]
+
+    def test_admin_can_set_public_url(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={
+                "sections": {"server": {"public_url": "https://data.acme.com"}},
+                "confirm_danger": True,
+            },
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+
+        saved = yaml.safe_load((tmp_path / "state" / "instance.yaml").read_text())
+        assert saved["server"]["public_url"] == "https://data.acme.com"
+
+        import app.instance_config as ic
+
+        ic.reset_cache()
+        try:
+            assert ic.get_public_url() == "https://data.acme.com"
+        finally:
+            ic.reset_cache()
+
+    def test_clearing_public_url_is_accepted(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "instance.yaml").write_text(yaml.dump({"server": {"public_url": "https://old.example.com"}}))
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"server": {"public_url": ""}}, "confirm_danger": True},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        saved = yaml.safe_load((state / "instance.yaml").read_text())
+        assert saved["server"]["public_url"] == ""
+
+    @pytest.mark.parametrize(
+        "bad_url",
+        [
+            "not-a-url",
+            "data.acme.com",
+            "ftp://data.acme.com",
+            "javascript:alert(1)",
+            "https://data.acme.com/?tenant=one",
+            "https://data.acme.com/#top",
+            "https://data.acme.com/agnes",
+            "https://user:pw@data.acme.com",
+            "https://data.acme.com:99999",
+            "https://data.acme.com:0",
+            "https://data.acme.com?",
+            "https://data.acme.com#",
+            "https://data.acme.com/?",
+            "https://data.acme.com\\@evil.example",
+            "https://data.acme.com\\",
+        ],
+    )
+    def test_a_malformed_public_url_is_refused_rather_than_stored(self, seeded_app, tmp_path, monkeypatch, bad_url):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"server": {"public_url": bad_url}}, "confirm_danger": True},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 422, resp.text
+        assert "server.public_url" in resp.json()["detail"]
+        assert not (tmp_path / "state" / "instance.yaml").exists()
+
+    def test_a_private_host_public_url_is_accepted(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"server": {"public_url": "http://10.0.0.5:8000"}}, "confirm_danger": True},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+
+
 class TestPostServerConfigAuditLog:
     def test_save_writes_audit_entry_with_sanitized_diff(self, seeded_app, tmp_path, monkeypatch):
         """Each save = one audit_log row tagged instance_config.update with

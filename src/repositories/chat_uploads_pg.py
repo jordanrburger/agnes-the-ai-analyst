@@ -8,13 +8,16 @@ resolving it on a DuckDB-backed instance raises
 ``501`` by ``app/main.py``). See ``docs/migrations.md`` -> "Adding a PG-only
 feature (post-A3)".
 
-Every user has ONE flat ``uploads/`` directory on disk
-(``app/chat/workdir.py::user_uploads_dir``) — the physical file is never
-duplicated per chat. This table is the ONLY thing that scopes a file to the
-chat(s) it should be visible in: ``owner_chat_id`` is the chat the file was
-uploaded into, and ``visible_chat_ids`` is the (possibly larger) set of chats
-allowed to see it — grown only by an explicit "attach an existing upload"
-action, never automatically. A row absent from this table (a legacy upload
+Every user has ONE ``uploads/`` directory on disk
+(``app/chat/workdir.py::user_uploads_dir``). A row's ``storage`` says where
+its bytes sit in it: ``by_id`` is ``uploads/.objects/<id>/<filename>`` (every
+upload since per-chat names, so two chats can each hold their own
+``data.csv``), ``flat`` is the legacy ``uploads/<filename>``. The physical
+file is never duplicated per chat. This table is the ONLY thing that scopes a
+file to the chat(s) it should be visible in: ``owner_chat_id`` is the chat the
+file was uploaded into, and ``visible_chat_ids`` is the (possibly larger) set
+of chats allowed to see it — grown only by an explicit "attach an existing
+upload" action, never automatically. A row absent from this table (a legacy upload
 that predates it) is invisible everywhere until the one-time backfill
 (``scripts/backfill_chat_upload_visibility.py``) reconstructs its scope from
 chat history.
@@ -44,48 +47,83 @@ class ChatUploadsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
-    def record_upload(self, *, owner_email: str, chat_id: str, filename: str) -> dict[str, Any]:
-        """Record (or re-record, on re-upload) one file's owning chat.
+    def record_upload(
+        self,
+        *,
+        owner_email: str,
+        chat_id: str,
+        filename: str,
+        upload_id: str | None = None,
+        storage: str = "flat",
+    ) -> dict[str, Any]:
+        """Record one file's owning chat, replacing the same chat's same-named file.
 
-        A filename is unique within a user's flat uploads directory, so a
-        second upload of the same name supersedes the first — the on-disk
-        file is a new one, and its visibility resets to just the chat it
-        landed in. A file the user had explicitly attached elsewhere loses
-        that attachment; re-attaching it is the same manual action as before.
+        The unit of replacement is ``(owner_email, chat_id, filename)``: a
+        second upload of ``filename`` INTO THE SAME CHAT is a newer version of
+        the same file and supersedes it (new id, visibility reset to that chat
+        alone). The same name uploaded in ANOTHER chat is a different file and
+        gets its own row; it never touches the first chat's row or bytes.
+
+        The returned row carries ``superseded``: the row this call replaced,
+        or ``None``. The caller owns deleting that row's bytes.
         """
-        upload_id = f"cup_{uuid4().hex[:16]}"
+        new_id = upload_id or f"cup_{uuid4().hex[:16]}"
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                {"key": f"chat_uploads:{owner_email}:{chat_id}:{filename}"},
+            )
+            previous = (
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT * FROM chat_uploads
+                         WHERE owner_email = :owner_email
+                           AND owner_chat_id = :owner_chat_id
+                           AND filename = :filename
+                           FOR UPDATE
+                        """
+                    ),
+                    {"owner_email": owner_email, "owner_chat_id": chat_id, "filename": filename},
+                )
+                .mappings()
+                .first()
+            )
             conn.execute(
                 sa.text(
                     """
                     INSERT INTO chat_uploads
-                      (id, owner_email, owner_chat_id, filename, visible_chat_ids, created_at)
+                      (id, owner_email, owner_chat_id, filename, visible_chat_ids, storage, created_at)
                     VALUES
-                      (:id, :owner_email, :owner_chat_id, :filename, :visible_chat_ids, current_timestamp)
-                    ON CONFLICT (owner_email, filename) DO UPDATE SET
+                      (:id, :owner_email, :owner_chat_id, :filename, :visible_chat_ids, :storage, current_timestamp)
+                    ON CONFLICT (owner_email, owner_chat_id, filename) DO UPDATE SET
                       id = EXCLUDED.id,
-                      owner_chat_id = EXCLUDED.owner_chat_id,
                       visible_chat_ids = EXCLUDED.visible_chat_ids,
+                      storage = EXCLUDED.storage,
                       created_at = current_timestamp
                     """
                 ),
                 {
-                    "id": upload_id,
+                    "id": new_id,
                     "owner_email": owner_email,
                     "owner_chat_id": chat_id,
                     "filename": filename,
                     "visible_chat_ids": json.dumps([chat_id]),
+                    "storage": storage,
                 },
             )
-        row = self.get_by_filename(owner_email, filename)
-        assert row is not None  # just inserted/updated in the same engine
+        row = self.get(new_id)
+        assert row is not None
+        row["superseded"] = _row_to_dict(previous) if previous else None
         return row
 
     def get_by_filename(self, owner_email: str, filename: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
-                    sa.text("SELECT * FROM chat_uploads WHERE owner_email = :owner_email AND filename = :filename"),
+                    sa.text(
+                        f"SELECT * FROM chat_uploads WHERE owner_email = :owner_email AND filename = :filename {_ORDER} LIMIT 1"
+                    ),
                     {"owner_email": owner_email, "filename": filename},
                 )
                 .mappings()
@@ -94,17 +132,6 @@ class ChatUploadsPgRepository:
         return _row_to_dict(row) if row else None
 
     def delete_by_filename(self, owner_email: str, filename: str) -> None:
-        """Remove a row entirely — the failure-cleanup path for a re-upload
-        whose ``record_upload`` transaction did not commit (#2869, round 2):
-        the physical file on disk has ALREADY been replaced with the new
-        chat's bytes by the time that failure is caught, so a STALE row
-        still pointing at the PREVIOUS chat(s) would keep authorizing
-        delivery of the replacement's content to them. Deleting rather than
-        re-guessing a correct visibility set is the same fail-closed choice
-        as everywhere else here: nobody sees the file until a fresh upload
-        or manual attach recreates a row, which is safer than any chat
-        seeing bytes it never uploaded.
-        """
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("DELETE FROM chat_uploads WHERE owner_email = :owner_email AND filename = :filename"),
@@ -117,6 +144,32 @@ class ChatUploadsPgRepository:
                 conn.execute(sa.text("SELECT * FROM chat_uploads WHERE id = :id"), {"id": upload_id}).mappings().first()
             )
         return _row_to_dict(row) if row else None
+
+    def delete(self, *, owner_email: str, upload_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("DELETE FROM chat_uploads WHERE id = :id AND owner_email = :owner_email"),
+                {"id": upload_id, "owner_email": owner_email},
+            )
+
+    def visible_uploads(self, owner_email: str, chat_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"""
+                        SELECT * FROM chat_uploads
+                         WHERE owner_email = :owner_email
+                           AND visible_chat_ids @> :chat_id_json
+                         {_ORDER}
+                        """
+                    ),
+                    {"owner_email": owner_email, "chat_id_json": json.dumps([chat_id])},
+                )
+                .mappings()
+                .all()
+            )
+        return [_row_to_dict(r) for r in rows]
 
     def visible_filenames(self, owner_email: str, chat_id: str) -> set[str]:
         """Filenames of this user's uploads visible in ``chat_id``.
@@ -198,21 +251,18 @@ class ChatUploadsPgRepository:
         deleted), never skipped, so a later manual attach still has a row to
         widen.
 
-        ``ON CONFLICT ... DO NOTHING``, never ``DO UPDATE``: an
-        ``(owner_email, filename)`` pair is only ever unique because a
-        filename can be reused across re-uploads, and a row already sitting
-        there is either a LIVE one ``record_upload`` wrote for the file that
-        currently occupies that name, or one THIS script already wrote on a
-        previous run. Overwriting either with a reconstruction from message
-        history — which only ever describes the past, never which upload
-        currently answers to that filename — handed the new file's chats to
-        whichever old chats the history happened to mention (#2869: a reused
-        filename's replacement bytes leaked to every old
-        chat the earlier file was ever attached in). A stale existing
-        BACKFILL row is not corrected by re-running this script either, but
-        that is the safe side of the same tradeoff: nothing here can tell an
-        already-live row from an already-backfilled one apart, so refusing to
-        touch either is the one rule that protects both.
+        Inserts only when no row at all answers to ``(owner_email, filename)``,
+        never an update: a row already there is either a LIVE one
+        ``record_upload`` wrote for a file in that name, or one THIS script
+        already wrote on a previous run, and a reconstruction from message
+        history only ever describes the past, never which upload currently
+        answers to that filename (#2869: a reused filename's replacement
+        bytes leaked to every old chat the earlier file was ever attached
+        in). A stale existing BACKFILL row is not corrected by re-running
+        this script either, but that is the safe side of the same tradeoff:
+        nothing here can tell an already-live row from an already-backfilled
+        one apart, so refusing to touch either is the one rule that protects
+        both.
         """
         upload_id = f"cup_{uuid4().hex[:16]}"
         owner_chat_id = chat_ids[0] if chat_ids else None
@@ -222,9 +272,13 @@ class ChatUploadsPgRepository:
                     """
                     INSERT INTO chat_uploads
                       (id, owner_email, owner_chat_id, filename, visible_chat_ids, created_at)
-                    VALUES
-                      (:id, :owner_email, :owner_chat_id, :filename, :visible_chat_ids, current_timestamp)
-                    ON CONFLICT (owner_email, filename) DO NOTHING
+                    SELECT
+                      CAST(:id AS text), CAST(:owner_email AS text), CAST(:owner_chat_id AS text),
+                      CAST(:filename AS text), CAST(:visible_chat_ids AS jsonb), current_timestamp
+                     WHERE NOT EXISTS (
+                       SELECT 1 FROM chat_uploads
+                        WHERE owner_email = CAST(:owner_email AS text) AND filename = CAST(:filename AS text)
+                     )
                     """
                 ),
                 {

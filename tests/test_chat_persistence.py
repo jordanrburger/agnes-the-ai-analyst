@@ -486,3 +486,85 @@ def test_a_companion_binding_is_refused_on_the_duckdb_backend(repo: ChatReposito
 def test_a_session_without_a_binding_still_reads_back_none(repo: ChatRepository):
     s = repo.create_session(user_email="u@x", surface=Surface.WEB)
     assert repo.get_session(s.id).profile_context is None
+
+
+_INVALID_SESSION_IDS = ["..", "a/b", "a\\b", ".hidden", "x" * 129, "chat\x00x", "chat_abc\n"]
+
+
+def _valid_session_ids():
+    import secrets
+    import uuid
+
+    return [f"chat_{secrets.token_hex(6)}", str(uuid.uuid4())]
+
+
+def _session_count(repo: ChatRepository) -> int:
+    return repo._conn.execute("SELECT COUNT(*) FROM chat_sessions").fetchone()[0]
+
+
+@pytest.mark.parametrize("bad", _INVALID_SESSION_IDS)
+def test_create_session_refuses_an_id_that_is_not_one_safe_path_segment(repo: ChatRepository, bad):
+    with pytest.raises(ValueError):
+        repo.create_session(user_email="u@x", surface=Surface.WEB, session_id=bad)
+    assert _session_count(repo) == 0
+
+
+@pytest.mark.parametrize("bad", _INVALID_SESSION_IDS)
+def test_fork_session_as_co_session_refuses_an_unsafe_id(repo: ChatRepository, bad):
+    s0 = repo.create_session(user_email="o@x", surface=Surface.WEB)
+    with pytest.raises(ValueError):
+        repo.fork_session_as_co_session(
+            s0.id,
+            owner_email="o@x",
+            owner_user_id="o1",
+            invitee_email="i@x",
+            invitee_user_id="i1",
+            session_id=bad,
+        )
+    assert _session_count(repo) == 1
+
+
+@pytest.mark.parametrize("bad", _INVALID_SESSION_IDS)
+def test_fork_co_session_to_private_refuses_an_unsafe_id(repo: ChatRepository, bad):
+    s0 = repo.create_session(user_email="o@x", surface=Surface.WEB)
+    co = repo.fork_session_as_co_session(
+        s0.id, owner_email="o@x", owner_user_id="o1", invitee_email="i@x", invitee_user_id="i1"
+    )
+    with pytest.raises(ValueError):
+        repo.fork_co_session_to_private(source_session_id=co.id, owner_email="i@x", session_id=bad)
+    assert _session_count(repo) == 2
+
+
+def test_minted_session_id_shapes_are_still_accepted(repo: ChatRepository):
+    minted, engine = _valid_session_ids()
+    assert repo.create_session(user_email="u@x", surface=Surface.WEB, session_id=minted).id == minted
+    s0 = repo.create_session(user_email="u@x", surface=Surface.WEB, session_id=engine)
+    assert s0.id == engine
+    co_id, private_id = _valid_session_ids()
+    co = repo.fork_session_as_co_session(
+        s0.id,
+        owner_email="u@x",
+        owner_user_id="u1",
+        invitee_email="i@x",
+        invitee_user_id="i1",
+        session_id=co_id,
+    )
+    assert co.id == co_id
+    assert repo.fork_co_session_to_private(source_session_id=co.id, owner_email="i@x", session_id=private_id) == (
+        private_id
+    )
+
+
+@pytest.mark.parametrize("bad", _INVALID_SESSION_IDS)
+def test_validate_chat_session_id_refuses_unsafe_ids(bad):
+    from app.chat.types import validate_chat_session_id
+
+    with pytest.raises(ValueError):
+        validate_chat_session_id(bad)
+
+
+@pytest.mark.parametrize("good", ["chat_0123456789ab", "6f1c2b9e-3d4a-4c1b-9a8e-2f6d5b7c8a90", "A" * 128])
+def test_validate_chat_session_id_returns_a_safe_id(good):
+    from app.chat.types import validate_chat_session_id
+
+    assert validate_chat_session_id(good) == good

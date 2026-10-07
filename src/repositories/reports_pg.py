@@ -117,7 +117,8 @@ class ReportsPgRepository:
     # ---- usage_events / sessions windows ---------------------------------
     REAL_SESSION_PREDICATE = """NOT (COALESCE(primary_model, '') = '<synthetic>'
                                   AND COALESCE(tool_calls, 0) = 0
-                                  AND COALESCE(active_seconds, 0) = 0)"""
+                                  AND COALESCE(active_seconds, 0) = 0)
+                                  AND username IS NOT NULL"""
 
     def event_window(self, start: datetime, end: datetime) -> dict:
         with self._engine.connect() as conn:

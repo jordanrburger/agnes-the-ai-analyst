@@ -42,6 +42,9 @@ def pytest_configure(config: pytest.Config) -> None:
     )
 
 
+_REAL_LLM_TIMEOUT_S = 600
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Skip `real_llm` tests when AGNES_E2E_ANTHROPIC isn't set.
 
@@ -57,6 +60,9 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             ...
     """
     if os.environ.get("AGNES_E2E_ANTHROPIC"):
+        for item in items:
+            if "real_llm" in item.keywords and item.get_closest_marker("timeout") is None:
+                item.add_marker(pytest.mark.timeout(_REAL_LLM_TIMEOUT_S))
         return
     skip_real_llm = pytest.mark.skip(
         reason="real_llm: set AGNES_E2E_ANTHROPIC=1 (and ANTHROPIC_API_KEY) to enable",

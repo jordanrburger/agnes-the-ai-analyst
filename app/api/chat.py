@@ -18,8 +18,9 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import exc as sa_exc
 from starlette.websockets import WebSocketState
 
-from app.auth.access import require_resource_access
-from app.auth.dependencies import _get_db
+from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_chat
+from app.auth.access import require_chat_access
+from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import inbound
 from app.chat.agent_display import (
     AgentDisplay,
@@ -60,6 +61,7 @@ from app.chat.profile_context import (
 )
 from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, get_profile
 from app.chat.replay import GapReplayGate, replay_since
+from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
 from app.chat.session_status import read_session_status, status_channel
 from app.chat.skills_catalog import (
     BUNDLED_TEMPLATE_DIR,
@@ -70,6 +72,7 @@ from app.chat.skills_catalog import (
 from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import read_turn
 from app.chat.types import Surface
+from app.chat.user_memory import chat_user_memory_available
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.cursor import (
@@ -94,6 +97,10 @@ from src.repositories import (
     use_pg,
     user_journey_repo,
 )
+from src.session_purge import PurgeReport, purge_chat_sessions
+from src.source_access import session_audience
+from src.source_access.refusals import SourceAccessRefusal
+from src.source_access.session_origin import mark_driven_by_foreign_principal, origin_for_request
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -108,14 +115,6 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 # client" rule; the traceback goes to the server log instead.
 _DELIVERY_FAILED_MESSAGE = "Your message could not be delivered. Please try again."
 _DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
-
-
-# Cloud chat is an RBAC resource: denied to everyone by default, granted to a
-# group on /admin/access. Every chat endpoint depends on this gate (the WS
-# stream is covered transitively — its ticket is only mintable through the
-# gated create/reissue endpoints). Admins short-circuit via god-mode. The
-# resource is a singleton, so the path template is the fixed id "chat".
-require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
 
 
 def chat_is_available(app: Any) -> bool:
@@ -272,6 +271,8 @@ class CreateSessionBody(BaseModel):
     #: ``POST /api/v1/agents/{slug}/sessions`` uses); web chat was simply never
     #: wired to it, which is why agents could be configured but not used.
     agent_slug: str | None = None
+    memory_off: bool = False
+    attach_upload_ids: list[str] = Field(default_factory=list, max_length=8)
     #: A draft SKILL to make invokable in this session only — what backs the
     #: /skills builder's Preview. The skills catalog reports what is on disk
     #: in the session's project scope, so previewing a skill that exists
@@ -469,6 +470,7 @@ async def create_session(
                 detail={"kind": "profile_context_invalid", "hint": str(first.get("msg", ""))[:200]},
             ) from exc
     agent_id = _resolve_agent_id(body.agent_slug, user)
+    carried = uploads_for_new_chat(user, body.attach_upload_ids)
     try:
         s = await mgr.create_session(
             user_email=user["email"],
@@ -480,9 +482,12 @@ async def create_session(
             preview_skill=body.preview_skill.model_dump() if body.preview_skill else None,
             profile_context=context_text,
             profile_context_json=bound.binding.as_dict() if bound is not None else None,
+            origin=await asyncio.to_thread(origin_for_request, request, user),
+            memory_off=bool(body.memory_off) and chat_user_memory_available(),
         )
     except ConcurrencyCapHit as exc:
         raise _concurrency_cap_http(exc) from exc
+    attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
     ticket = _issue_ticket(s.id, user["email"])
     audit_params: dict[str, Any] = {"surface": body.surface}
     if body.profile:
@@ -523,6 +528,8 @@ async def create_session(
         # The composer's agent picker needs this to label a session it did not
         # itself create.
         "agent_id": s.agent_id,
+        "memory_off": bool(getattr(s, "memory_off", False) or False),
+        "attached_upload_ids": attached,
         "subject": subject,
         **({"artifact_chat": artifact_chat} if artifact_chat is not None else {}),
         "ws_ticket": ticket,
@@ -587,6 +594,10 @@ def _without_hidden_agents(user_id: str, rows: list[Any]) -> list[Any]:
     if not hidden:
         return rows
     return [s for s in rows if s.agent_id not in hidden]
+
+
+def _without_private_under_view_as(rows: list[Any], user: dict) -> list[Any]:
+    return [s for s in rows if not session_audience.hidden_under_view_as(s, user)]
 
 
 def _project_sessions(
@@ -749,6 +760,7 @@ def _session_row(
         # See create_session: lets a REOPENED artifact-discuss conversation
         # show the same "Discussing" line it opened with. None otherwise.
         "subject": subject_of(s) if subject_of is not None else None,
+        "memory_off": bool(getattr(s, "memory_off", False) or False),
     }
     bound = _companion_bound_version(s)
     if bound is not None:
@@ -990,7 +1002,7 @@ async def list_sessions(
             )
         else:
             found = repo.find_profile_session(user["email"], profile, subject, version=bound)
-        if found is None:
+        if found is None or session_audience.hidden_under_view_as(found, user):
             return []
 
         engine = _provider_cannot_refresh_persona(request)
@@ -1014,7 +1026,9 @@ async def list_sessions(
     agent_label_cache: dict[str, str] = {}
     paged = archived or all_ or limit is not None or cursor is not None
     if not paged:
-        sessions = _without_hidden_agents(user["id"], repo.list_sessions(user["email"]))
+        sessions = _without_private_under_view_as(
+            _without_hidden_agents(user["id"], repo.list_sessions(user["email"])), user
+        )
         subject_map = await asyncio.to_thread(_resolve_session_subjects, sessions, user)
         return _project_sessions(user["id"], sessions, agent_label_cache, _subject_resolver(subject_map))
 
@@ -1057,7 +1071,7 @@ async def list_sessions(
     next_cursor = encode_key_cursor((mode, *_session_sort_key(window[-1]))) if more and window else None
     # Project only the page (task-5-review Important 4): `_session_row` does
     # an agent-label lookup per distinct agent id.
-    window = _without_hidden_agents(user["id"], window)
+    window = _without_private_under_view_as(_without_hidden_agents(user["id"], window), user)
     subject_map = await asyncio.to_thread(_resolve_session_subjects, window, user)
     page = _project_sessions(user["id"], window, agent_label_cache, _subject_resolver(subject_map))
     return {"sessions": page, "next_cursor": next_cursor}
@@ -1219,6 +1233,7 @@ async def open_in_full_chat(
     # `create_session` makes for a "Discuss in Agnes" session.
     context_text = await asyncio.to_thread(render_profile_context, ARTIFACT_DISCUSS_SLUG, {"artifact_id": ref}, user)
     mgr = _get_manager(request)
+    origin = await asyncio.to_thread(origin_for_request, request, user)
 
     async def _create_discuss():
         return await mgr.create_session(
@@ -1233,6 +1248,7 @@ async def open_in_full_chat(
             # EMPTY companion whose runner the retry below released would
             # otherwise be archived by the create that copies it.
             keep_session_ids={chat_id},
+            origin=origin,
         )
 
     try:
@@ -1265,7 +1281,9 @@ async def open_in_full_chat(
         except ConcurrencyCapHit as again:
             raise _concurrency_cap_http(again) from again
 
-    def _copy() -> int:
+    def _copy() -> tuple[int, int]:
+        from app.chat.sandbox_uploads import rescope_referenced_uploads
+
         rows = _all_messages(repo, chat_id)
         for m in rows:
             repo.append_message(
@@ -1277,10 +1295,13 @@ async def open_in_full_chat(
                 model=m.model,
                 sender_email=m.sender_email,
             )
-        return len(rows)
+        rescoped = rescope_referenced_uploads(
+            user["email"], (m.content for m in rows if m.role == "user"), s.id, source_chat_id=chat_id
+        )
+        return len(rows), rescoped
 
     try:
-        copied = await asyncio.to_thread(_copy)
+        copied, rescoped = await asyncio.to_thread(_copy)
     except Exception as exc:
         # The target was created before the copy; a read or write failing
         # part-way must not leave a half-copied conversation in the rail (or
@@ -1288,6 +1309,7 @@ async def open_in_full_chat(
         logger.warning("open-in-full-chat copy failed for %s; removing %s", chat_id, s.id, exc_info=True)
         try:
             await asyncio.to_thread(repo.hard_delete_session, s.id)
+            await asyncio.to_thread(purge_chat_sessions, [s.id], user["id"])
         except Exception:
             logger.exception("open-in-full-chat: could not remove the partial copy %s", s.id)
         raise HTTPException(status_code=503, detail={"error": "copy_failed"}) from exc
@@ -1295,7 +1317,7 @@ async def open_in_full_chat(
         user_id=user["id"],
         action="chat.session.open_in_full_chat",
         resource=f"session:{s.id}",
-        params={"source_session_id": chat_id, "messages": copied},
+        params={"source_session_id": chat_id, "messages": copied, "uploads_rescoped": rescoped},
     )
     return {"id": s.id, "url": f"/chat?session={s.id}", "messages_copied": copied}
 
@@ -1304,7 +1326,14 @@ class PinSessionBody(BaseModel):
     pinned: bool
 
 
-@router.put("/sessions/{chat_id}/pin")
+class SessionPinnedResponse(BaseModel):
+    """``PUT /api/chat/sessions/{chat_id}/pin``: the session's new pin state."""
+
+    id: str
+    pinned: bool
+
+
+@router.put("/sessions/{chat_id}/pin", response_model=SessionPinnedResponse)
 async def set_session_pinned(
     chat_id: str,
     body: PinSessionBody,
@@ -1353,7 +1382,14 @@ class RenameSessionBody(BaseModel):
     title: str
 
 
-@router.put("/sessions/{chat_id}/title")
+class SessionRenamedResponse(BaseModel):
+    """``PUT /api/chat/sessions/{chat_id}/title``: the session's new title."""
+
+    id: str
+    title: str
+
+
+@router.put("/sessions/{chat_id}/title", response_model=SessionRenamedResponse)
 async def rename_session(
     chat_id: str,
     body: RenameSessionBody,
@@ -1747,6 +1783,8 @@ async def memory_next_actions(
     s = repo.get_session(chat_id)
     if s is None or not _is_owner_or_live_participant(repo, s, user):
         raise HTTPException(404)
+    if session_audience.hidden_under_view_as(s, user):
+        raise HTTPException(404)
     message = _assistant_message_for_turn_or_404(repo, chat_id, turn_id)
     conn = getattr(request.state, "db", None)
     rows = follow_ups_for_turn(message=message, session=s, user=user, conn=conn, repo=follow_ups_repo, limit=1)
@@ -2034,7 +2072,15 @@ class ArchiveSessionBody(BaseModel):
     archived: bool
 
 
-@router.put("/sessions/{chat_id}/archived")
+class SessionArchivedResponse(BaseModel):
+    """``PUT /api/chat/sessions/{chat_id}/archived``: the session's new
+    lifecycle state — the Chats page's Archive/Restore action."""
+
+    id: str
+    archived: bool
+
+
+@router.put("/sessions/{chat_id}/archived", response_model=SessionArchivedResponse)
 async def set_session_archived(
     chat_id: str,
     body: ArchiveSessionBody,
@@ -2137,14 +2183,26 @@ async def delete_session_permanently(
     # an operator has on a sandbox that is still running, so deleting it
     # turns a retryable failure into an orphan nobody can find. The caller
     # gets a typed, retryable refusal instead of a silent half-delete.
-    torn_down, why = await _kill_quietly(request, chat_id, reason="user_delete", confirm=True)
+    torn_down, why = await _kill_quietly(request, chat_id, reason=PERMANENT_DELETE_KILL_REASON, confirm=True)
     if not torn_down:
         raise _teardown_failed(why, operation="deleted")
     if not repo.hard_delete_session(chat_id, require_archived=require_archived):
         # The row was archived when we looked and is not any more: a restore
         # landed during the teardown above. The delete refused itself.
         raise HTTPException(409, detail=dict(_NOT_ARCHIVED_DETAIL))
-    log_safe(user_id=user["id"], action="chat.session.delete", resource=f"session:{chat_id}")
+    report = PurgeReport()
+    try:
+        report = await asyncio.to_thread(purge_chat_sessions, [chat_id], user["id"])
+    except Exception:
+        logger.exception("permanent delete: purging what was derived from %s failed", chat_id)
+        report.failed.append("session_purge")
+    log_safe(
+        user_id=user["id"],
+        action="chat.session.delete",
+        resource=f"session:{chat_id}",
+        params=report.as_params(),
+        result="error" if report.failed else "success",
+    )
 
 
 def _chat_config_for_delivery(request: Request):
@@ -2300,6 +2358,7 @@ async def reissue_ticket(
     even though the co-drive backend (invite/join-ticket/leave/fork) already
     supported them end to end.
     """
+    refuse_driving_another_session(request, user, chat_id)
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     is_participant = s is not None and s.user_email != user["email"] and _is_live_participant(repo, s, user)
@@ -2518,12 +2577,33 @@ def _own_client_msg_id(m: Any, user: dict) -> str | None:
     return getattr(m, "client_msg_id", None)
 
 
+def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
+    from app.api.chat_session_files import _OUTPUTS_PREFIX, _harvested_rows
+    from app.chat.artifact_harvest import sanitize_filename
+
+    by_turn: dict[str, list[dict]] = {}
+    for row in _harvested_rows(chat_id):
+        turn_id = row.get("turn_id")
+        if not turn_id:
+            continue
+        name = sanitize_filename(str(row.get("filename") or ""))
+        by_turn.setdefault(turn_id, []).append(
+            {
+                "path": f"{_OUTPUTS_PREFIX}{name}",
+                "name": name,
+                "size_bytes": int(row.get("size_bytes") or 0),
+            }
+        )
+    return by_turn
+
+
 def _message_row(
     m: Any,
     user: dict,
     prior_tool_calls: list[Any] | None = None,
     prior_tool_results: list[Any] | None = None,
     artifact_cache: ArtifactResolver | None = None,
+    files_by_turn: dict[str, list[dict]] | None = None,
 ) -> dict:
     return {
         "id": m.id,
@@ -2568,6 +2648,7 @@ def _message_row(
             if m.role == "assistant"
             else {}
         ),
+        **({"files": files_by_turn.get(m.turn_id, [])} if m.role == "assistant" and files_by_turn is not None else {}),
     }
 
 
@@ -2580,6 +2661,7 @@ def _message_rows(
     history_rows: list[Any] | None = None,
     subject_ref: str | None = None,
     stamp_artifacts: bool = True,
+    files_by_turn: dict[str, list[dict]] | None = None,
 ) -> list[dict]:
     """One row per message, oldest first, each assistant row's `sources`
     verdict checked against every EARLIER assistant message's tool activity
@@ -2617,7 +2699,7 @@ def _message_rows(
     artifact_cache = ArtifactResolver(user)
     out: list[dict] = []
     for m in rows:
-        out.append(_message_row(m, user, prior_tool_calls, prior_tool_results, artifact_cache))
+        out.append(_message_row(m, user, prior_tool_calls, prior_tool_results, artifact_cache, files_by_turn))
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
     last_assistant = next((row for row in reversed(out) if row.get("role") == "assistant"), None)
     if stamp_artifacts and last_assistant is not None:
@@ -2710,10 +2792,13 @@ async def list_messages(
     s = repo.get_session(chat_id)
     if s is None or (s.user_email != user["email"] and not _is_live_participant(repo, s, user)):
         raise HTTPException(404)
+    if session_audience.hidden_under_view_as(s, user):
+        raise HTTPException(404)
     paged = limit is not None or cursor is not None
     if not paged:
         # The historical bare array keeps the repository's own default
         # slice — it is the web reload's payload, deliberately bounded.
+        files_by_turn = await asyncio.to_thread(_files_by_turn, chat_id)
         seed_tool_calls: list[Any] = []
         seed_tool_results: list[Any] = []
         if after_id:
@@ -2739,6 +2824,7 @@ async def list_messages(
                 seed_tool_results,
                 history_rows=list(reversed(recent)),
                 subject_ref=_artifact_subject_ref(s),
+                files_by_turn=files_by_turn,
             )
         rows = repo.list_messages(chat_id)
         return await asyncio.to_thread(
@@ -2747,6 +2833,7 @@ async def list_messages(
             user,
             history_rows=_artifact_history(repo, chat_id, rows),
             subject_ref=_artifact_subject_ref(s),
+            files_by_turn=files_by_turn,
         )
     try:
         # KEYSET, not offset (Devin Review on #2529, round 3): the cursor
@@ -3027,6 +3114,7 @@ async def _compose_user_msg(
     client_msg_id: str | None,
     raw_artifacts: Any = None,
     budget: _RefusalBudget | None = None,
+    images: Any = None,
 ) -> str | None:
     """The text ONE ``user_msg`` frame persists — ``text`` itself, or, for a
     frame carrying a ``selection`` on an artifact-bound session (a
@@ -3071,8 +3159,8 @@ async def _compose_user_msg(
         if budget is not None:
             budget.note_accepted()
         return text
-    from app.chat.artifact_attachments import AttachmentRefused, compose_attached
-    from app.chat.artifact_selection import SelectionRefused, compose_user_text
+    from app.chat.artifact_attachments import AttachmentRefused
+    from app.chat.artifact_selection import SelectionRefused
     from src.repositories import RequiresPostgresBackend
 
     async def _refuse(kind: str, message: str | None) -> None:
@@ -3094,6 +3182,8 @@ async def _compose_user_msg(
         return None
 
     def _compose() -> tuple[str, Any, list[Any]]:
+        from app.chat.artifact_attachments import parse_refs, render_attached, resolve_attachments
+        from app.chat.artifact_selection import prepare_selection
         from src.repositories import users_repo
 
         session = repo.get_session(chat_id)
@@ -3102,8 +3192,17 @@ async def _compose_user_msg(
         # an attachment. A row for them must exist for the read to be
         # theirs; without one the composers refuse below.
         user = users_repo().get_by_email(user_email) if session is not None else None
-        composed, grounded = compose_user_text(session, user, raw_selection, text)
-        composed, attached = compose_attached(user, raw_artifacts, composed)
+        pending = prepare_selection(session, user, raw_selection, text)
+        attached = resolve_attachments(user, parse_refs(raw_artifacts)) if raw_artifacts is not None else []
+        staging = images if pending.carries_images else None
+        lookup = getattr(repo, "get_message_by_client_msg_id", None)
+        if staging is not None and client_msg_id and lookup is not None and lookup(chat_id, client_msg_id):
+            staging = None
+
+        def _wrap(body: str) -> str:
+            return render_attached(attached, body) if raw_artifacts is not None else body
+
+        composed, grounded = pending.finish(staging=staging, wrap=_wrap)
         return composed, grounded, attached
 
     try:
@@ -3161,6 +3260,48 @@ async def _compose_user_msg(
     return composed
 
 
+async def _submit_with_selection(
+    ws: WebSocket,
+    mgr: Any,
+    repo: Any,
+    chat_id: str,
+    user_email: str,
+    text: str,
+    raw_selection: Any,
+    *,
+    client_msg_id: str | None,
+    raw_artifacts: Any,
+    budget: _RefusalBudget | None,
+) -> None:
+    from app.chat.artifact_selection_images import SelectionImageStaging
+
+    staging = SelectionImageStaging(user_email, chat_id) if raw_selection is not None else None
+    outcome: dict[str, bool] = {}
+    try:
+        composed = await _compose_user_msg(
+            ws,
+            repo,
+            chat_id,
+            user_email,
+            text,
+            raw_selection,
+            client_msg_id=client_msg_id,
+            raw_artifacts=raw_artifacts,
+            budget=budget,
+            images=staging,
+        )
+        if composed is None:
+            return
+        await _deliver_user_msg(
+            ws, mgr, chat_id, composed, sender_email=user_email, client_msg_id=client_msg_id, outcome=outcome
+        )
+    finally:
+        if staging is not None:
+            if outcome.get("persisted"):
+                staging.keep()
+            await asyncio.shield(asyncio.to_thread(staging.close))
+
+
 #: How long ``_deliver_user_msg`` keeps asking the manager — a booting sandbox
 #: (``SessionNotFound``) or a submit id another producer is still saving under
 #: (``UserMessageClaimBusy``) — before answering the submit as not delivered.
@@ -3176,6 +3317,7 @@ async def _deliver_user_msg(
     *,
     sender_email: str,
     client_msg_id: str | None,
+    outcome: dict[str, bool] | None = None,
 ) -> None:
     """Hand one ``user_msg`` frame to the manager and answer its fate on the
     SAME socket — shared by the owner's ``ws_stream`` and the co-driver's
@@ -3235,6 +3377,8 @@ async def _deliver_user_msg(
             # 4512, not the retry-scheduling here).
             raise
         except UserMessagePersistedButUndelivered as exc:
+            if outcome is not None:
+                outcome["persisted"] = True
             await _answer_delivery_failed(
                 ws, chat_id, persisted=True, client_msg_id=exc.client_msg_id, message_id=exc.message_id
             )
@@ -3273,6 +3417,8 @@ async def _deliver_user_msg(
             # AFTER its persist (the type itself stays what the Slack bot
             # catches); unmarked, the row does not exist.
             persisted_id = getattr(exc, "persisted_message_id", None)
+            if outcome is not None and persisted_id is not None:
+                outcome["persisted"] = True
             await _answer_delivery_failed(
                 ws,
                 chat_id,
@@ -3322,6 +3468,8 @@ async def _deliver_user_msg(
         ack: dict[str, Any] = {"type": "user_message_ack"}
         if client_msg_id:
             ack["client_msg_id"] = client_msg_id
+        if message_id and outcome is not None:
+            outcome["persisted"] = True
         if message_id:
             ack["message_id"] = message_id
         else:
@@ -3407,8 +3555,9 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     # resolved as the sender or the frame is refused the
                     # same way. Absent on every other client — the text
                     # goes through untouched.
-                    composed = await _compose_user_msg(
+                    await _submit_with_selection(
                         ws,
+                        mgr,
                         ws.app.state.chat_repo,
                         chat_id_v,
                         user_email,
@@ -3417,11 +3566,6 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                         client_msg_id=client_msg_id,
                         raw_artifacts=frame.get("artifacts"),
                         budget=refusal_budget,
-                    )
-                    if composed is None:
-                        continue
-                    await _deliver_user_msg(
-                        ws, mgr, chat_id_v, composed, sender_email=user_email, client_msg_id=client_msg_id
                     )
                 elif kind == "cancel":
                     await mgr.cancel(chat_id_v)
@@ -3539,6 +3683,11 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
     if not any(p.user_email == participant_email and p.left_at is None for p in parts):
         await ws.close(code=4403, reason="not_a_live_participant")
         return
+    joined = repo.get_session(session_id)
+    if joined is not None and getattr(joined, "private_since", None) is not None:
+        await ws.close(code=4403, reason="session_private")
+        return
+    drives_for_someone_else = joined is None or (joined.user_email or "").lower() != participant_email.lower()
 
     await ws.accept()
     # CRITICAL fix (2026-07-18): same seat-before-replay gate as ws_stream
@@ -3588,6 +3737,12 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     )
                     if composed is None:
                         continue
+                    if drives_for_someone_else:
+                        try:
+                            await asyncio.to_thread(mark_driven_by_foreign_principal, session_id)
+                        except SourceAccessRefusal:
+                            await ws.close(code=4403, reason="session_private")
+                            return
                     await _deliver_user_msg(
                         ws, mgr, session_id, composed, sender_email=participant_email, client_msg_id=client_msg_id
                     )

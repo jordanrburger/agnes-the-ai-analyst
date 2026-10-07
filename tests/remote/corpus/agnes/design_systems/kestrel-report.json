@@ -1,0 +1,307 @@
+{
+  "slug": "kestrel-report",
+  "name": "Kestrel Report",
+  "description": "Kestrel Analytics report style for Northwind Outfitters: paper background, rust accent, serif headings, KPI tiles and footnoted metric definitions.",
+  "note": "Initial version: light and dark, three components, Inter and Source Serif 4 from Google Fonts.",
+  "bundle": {
+    "tokens": {
+      "color": {
+        "$type": "color",
+        "bg": {
+          "page": {
+            "$value": "#f6f3ec"
+          },
+          "card": {
+            "$value": "#ffffff"
+          },
+          "subtle": {
+            "$value": "#ece7dc"
+          }
+        },
+        "text": {
+          "primary": {
+            "$value": "#1c2430"
+          },
+          "secondary": {
+            "$value": "#5f6875"
+          },
+          "inverse": {
+            "$value": "#f6f3ec"
+          }
+        },
+        "border": {
+          "default": {
+            "$value": "#d8d2c4"
+          }
+        },
+        "brand": {
+          "primary": {
+            "$value": "#c45c26",
+            "$description": "Kestrel rust, the single accent colour."
+          },
+          "on-primary": {
+            "$value": "#ffffff"
+          }
+        },
+        "status": {
+          "ok": {
+            "$value": "#2f7d4f"
+          },
+          "warn": {
+            "$value": "#b7861a"
+          },
+          "danger": {
+            "$value": "#b8322f"
+          }
+        },
+        "chart": {
+          "1": {
+            "$value": "#c45c26"
+          },
+          "2": {
+            "$value": "#1c2430"
+          },
+          "3": {
+            "$value": "#3f7cac"
+          },
+          "4": {
+            "$value": "#2f7d4f"
+          },
+          "5": {
+            "$value": "#b7861a"
+          },
+          "6": {
+            "$value": "#8a8f98"
+          }
+        }
+      },
+      "font": {
+        "family": {
+          "$type": "fontFamily",
+          "body": {
+            "$value": [
+              "Inter",
+              "Helvetica Neue",
+              "Arial",
+              "sans-serif"
+            ]
+          },
+          "heading": {
+            "$value": [
+              "Source Serif 4",
+              "Georgia",
+              "serif"
+            ]
+          },
+          "mono": {
+            "$value": [
+              "JetBrains Mono",
+              "ui-monospace",
+              "Menlo",
+              "monospace"
+            ]
+          }
+        },
+        "weight": {
+          "$type": "fontWeight",
+          "regular": {
+            "$value": 400
+          },
+          "semibold": {
+            "$value": 600
+          },
+          "bold": {
+            "$value": 700
+          }
+        }
+      },
+      "radius": {
+        "$type": "dimension",
+        "sm": {
+          "$value": "2px"
+        },
+        "md": {
+          "$value": "6px"
+        },
+        "lg": {
+          "$value": "12px"
+        }
+      },
+      "space": {
+        "$type": "dimension",
+        "xs": {
+          "$value": "4px"
+        },
+        "sm": {
+          "$value": "8px"
+        },
+        "md": {
+          "$value": "16px"
+        },
+        "lg": {
+          "$value": "24px"
+        },
+        "xl": {
+          "$value": "40px"
+        }
+      },
+      "size": {
+        "$type": "dimension",
+        "small": {
+          "$value": "0.8125rem"
+        },
+        "body": {
+          "$value": "1rem"
+        },
+        "h3": {
+          "$value": "1.25rem"
+        },
+        "h2": {
+          "$value": "1.5rem"
+        },
+        "h1": {
+          "$value": "2rem"
+        }
+      },
+      "line": {
+        "$type": "number",
+        "tight": {
+          "$value": 1.2
+        },
+        "body": {
+          "$value": 1.55
+        }
+      }
+    },
+    "modes": {
+      "dark": {
+        "color": {
+          "bg": {
+            "page": {
+              "$value": "#12161c"
+            },
+            "card": {
+              "$value": "#1a2029"
+            },
+            "subtle": {
+              "$value": "#232a35"
+            }
+          },
+          "text": {
+            "primary": {
+              "$value": "#eceae4"
+            },
+            "secondary": {
+              "$value": "#a3aab4"
+            },
+            "inverse": {
+              "$value": "#12161c"
+            }
+          },
+          "border": {
+            "default": {
+              "$value": "#303845"
+            }
+          },
+          "brand": {
+            "primary": {
+              "$value": "#e8864f"
+            },
+            "on-primary": {
+              "$value": "#12161c"
+            }
+          },
+          "status": {
+            "ok": {
+              "$value": "#6cc28f"
+            },
+            "warn": {
+              "$value": "#e2b54f"
+            },
+            "danger": {
+              "$value": "#ec7a76"
+            }
+          },
+          "chart": {
+            "1": {
+              "$value": "#e8864f"
+            },
+            "2": {
+              "$value": "#eceae4"
+            },
+            "3": {
+              "$value": "#7fb2dc"
+            },
+            "4": {
+              "$value": "#6cc28f"
+            },
+            "5": {
+              "$value": "#e2b54f"
+            },
+            "6": {
+              "$value": "#a3aab4"
+            }
+          }
+        }
+      }
+    },
+    "roles": {
+      "background": "{color.bg.page}",
+      "surface": "{color.bg.card}",
+      "text": "{color.text.primary}",
+      "muted": "{color.text.secondary}",
+      "border": "{color.border.default}",
+      "accent": "{color.brand.primary}",
+      "on_accent": "{color.brand.on-primary}",
+      "font_body": "{font.family.body}",
+      "font_heading": "{font.family.heading}",
+      "font_mono": "{font.family.mono}",
+      "radius": "{radius.md}",
+      "chart_palette": [
+        "{color.chart.1}",
+        "{color.chart.2}",
+        "{color.chart.3}",
+        "{color.chart.4}",
+        "{color.chart.5}",
+        "{color.chart.6}"
+      ]
+    },
+    "guidance": "# Kestrel Report\n\nThe house style Kestrel Analytics uses for Northwind Outfitters reports: a warm paper background, one rust accent and a serif for headings.\n\n## Rules\n\n- Lead with the number. Every report opens with a KPI row of at most four tiles.\n- Use the accent colour for the one series the reader should look at first; everything else stays ink or grey.\n- Amounts are EUR with a thin space as the thousands separator and two decimals.\n- Put the definition of every metric in a footnote the first time it appears.\n- Charts are inline SVG. No gradients, no 3D, no pie charts with more than four slices.\n\nStyle reference AGNX-9101.",
+    "components": [
+      {
+        "name": "kpi-tile",
+        "description": "One headline number with its label and change against the previous period.",
+        "when_to_use": "The KPI row at the top of a report; at most four per row.",
+        "html": "<div class=\"kpi-tile\"><div class=\"kpi-label\">Net revenue</div><div class=\"kpi-value\">1 800 240.68 EUR</div><div class=\"kpi-delta kpi-up\">+4.2 % vs last month</div></div>",
+        "css": ".kpi-tile{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px 20px}.kpi-label{color:var(--muted);font-size:.8125rem;text-transform:uppercase;letter-spacing:.04em}.kpi-value{font-family:var(--font-heading);font-size:2rem;margin-top:4px}.kpi-delta{font-size:.8125rem;margin-top:4px}.kpi-up{color:#2f7d4f}"
+      },
+      {
+        "name": "metric-footnote",
+        "description": "Numbered definition of a metric, placed under the section that first uses it.",
+        "when_to_use": "The first time a metric appears in a report.",
+        "html": "<p class=\"metric-footnote\"><sup>1</sup> Net revenue: order totals after discounts, including shipping, excluding cancelled and returned orders.</p>",
+        "css": ".metric-footnote{color:var(--muted);font-size:.8125rem;border-top:1px solid var(--border);padding-top:8px}"
+      },
+      {
+        "name": "callout",
+        "description": "A short highlighted finding the reader must not miss.",
+        "when_to_use": "One per section at most, for the finding that changes a decision.",
+        "html": "<aside class=\"callout\"><strong>Finding.</strong> Enterprise accounts pay on 30-day invoice terms, so collected cash trails net revenue.</aside>",
+        "css": ".callout{border-left:4px solid var(--accent);background:var(--surface);padding:12px 16px;border-radius:var(--radius)}"
+      }
+    ],
+    "charts": {
+      "library": "inline-svg",
+      "notes": "Bars and lines only, drawn as inline SVG with the chart palette in order."
+    },
+    "diagrams": {
+      "library": "none",
+      "notes": "Reports carry no diagrams."
+    },
+    "fonts": [
+      {
+        "href": "https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Source+Serif+4:wght@400;600&family=JetBrains+Mono&display=swap"
+      }
+    ]
+  }
+}

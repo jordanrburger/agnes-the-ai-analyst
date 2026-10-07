@@ -98,6 +98,7 @@ _PATTERN = re.compile(r"\b(?:" + "|".join(_BRITISH_FORMS) + r")\b", re.IGNORECAS
 #: ``'how it works'`` string, already American.
 _ALLOWED: set[tuple[str, str]] = {
     ("app/web/templates/skills.html", "behaviour"),
+    ("app/web/static/js/global_search.js", "analyses"),
 }
 
 

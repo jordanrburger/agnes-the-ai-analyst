@@ -19,7 +19,7 @@ from typing import Optional
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from app.chat.types import ChatSession, SessionParticipant, Surface
+from app.chat.types import ChatSession, SessionParticipant, Surface, validate_chat_session_id
 
 
 def _gen_id(prefix: str) -> str:
@@ -61,6 +61,8 @@ def _row_to_session(row) -> ChatSession:
         ),
         # Delegation-depth migration — same `.get` as chat_sessions_pg._row_to_session.
         delegation_depth=row.get("delegation_depth"),
+        origin=row.get("origin"),
+        memory_off=row.get("memory_off"),
     )
 
 
@@ -160,6 +162,7 @@ class ChatSessionParticipantPgRepository:
         invitee_user_id: str,
         seed_summary: Optional[str] = None,
         session_id: Optional[str] = None,
+        origin: str | None = None,
     ) -> ChatSession:
         """Atomic fork (single PG transaction): fresh co-session + two
         participant rows + optional seed summary message. Source untouched.
@@ -168,17 +171,17 @@ class ChatSessionParticipantPgRepository:
         maintained in the same transaction so the co-session row stays
         consistent with how chat_messages_pg.append_message rolls up every
         other message insert."""
-        chat_id = session_id or _gen_id("chat")
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
                     "INSERT INTO chat_sessions "
                     "(id, user_email, surface, slack_channel_id, slack_thread_ts, title, "
-                    "started_at, last_message_at, message_count, archived, is_co_session, ephemeral) "
-                    "VALUES (:id, :ue, 'web', NULL, NULL, NULL, :now, NULL, 0, FALSE, TRUE, TRUE)"
+                    "started_at, last_message_at, message_count, archived, is_co_session, ephemeral, origin) "
+                    "VALUES (:id, :ue, 'web', NULL, NULL, NULL, :now, NULL, 0, FALSE, TRUE, TRUE, :origin)"
                 ),
-                {"id": chat_id, "ue": owner_email, "now": now},
+                {"id": chat_id, "ue": owner_email, "now": now, "origin": origin},
             )
             for email, uid, role in (
                 (owner_email, owner_user_id, "owner"),
@@ -224,6 +227,7 @@ class ChatSessionParticipantPgRepository:
         source_session_id: str,
         owner_email: str,
         session_id: Optional[str] = None,
+        origin: str | None = None,
     ) -> str:
         """Atomic fork of a co-session to a private non-ephemeral session.
 
@@ -235,17 +239,17 @@ class ChatSessionParticipantPgRepository:
         msg_repo = ChatMessagePgRepository(self._engine)
         source_msgs = msg_repo.list_messages(source_session_id)
 
-        chat_id = session_id or _gen_id("chat")
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
                     "INSERT INTO chat_sessions "
                     "(id, user_email, surface, slack_channel_id, slack_thread_ts, title, "
-                    "started_at, last_message_at, message_count, archived, is_co_session, ephemeral) "
-                    "VALUES (:id, :ue, 'web', NULL, NULL, NULL, :now, NULL, 0, FALSE, FALSE, FALSE)"
+                    "started_at, last_message_at, message_count, archived, is_co_session, ephemeral, origin) "
+                    "VALUES (:id, :ue, 'web', NULL, NULL, NULL, :now, NULL, 0, FALSE, FALSE, FALSE, :origin)"
                 ),
-                {"id": chat_id, "ue": owner_email, "now": now},
+                {"id": chat_id, "ue": owner_email, "now": now, "origin": origin},
             )
             import json
 

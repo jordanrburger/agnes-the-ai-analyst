@@ -92,7 +92,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.api.agent_runtime import AgentRuntimePrincipal, require_agent_runtime_principal
 from app.api.agent_sse import SSE_TERMINAL_TYPES, frame_to_agui, sse_bytes
 from app.auth.access import can_access, require_agent_profiles_enabled
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.dependencies import _get_db, get_current_user, refuse_driving_another_session
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat.artifact_chat import is_artifact_bound
@@ -115,6 +115,12 @@ from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.object_store import object_store
 from src.repositories import agent_artifacts_repo, agents_repo, chat_message_repo, chat_session_repo
+from src.source_access import session_audience
+from src.source_access.session_origin import (
+    mark_driven_by_agent_pat,
+    mark_driven_by_foreign_principal,
+    origin_for_request,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -461,13 +467,43 @@ def require_session_principal(
     if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
         raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
 
-    return SessionRuntimePrincipal(user=user, agent=agent, session=session)
+    principal = SessionRuntimePrincipal(user=user, agent=agent, session=session)
+    if getattr(session, "private_since", None) is not None and (
+        _drives_someone_elses_session(principal) or session_audience.hidden_under_view_as(session, user)
+    ):
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+    return principal
+
+
+def require_driving_session_principal(
+    request: Request,
+    principal: SessionRuntimePrincipal = Depends(require_session_principal),
+) -> SessionRuntimePrincipal:
+    refuse_driving_another_session(request, principal.user, principal.session.id)
+    if agent_id_from_request(request) is not None:
+        mark_driven_by_agent_pat(principal.session.id)
+    elif _drives_someone_elses_session(principal):
+        mark_driven_by_foreign_principal(principal.session.id)
+    return principal
+
+
+def _drives_someone_elses_session(principal: SessionRuntimePrincipal) -> bool:
+    from src.repositories import users_repo
+
+    driver = str(principal.user.get("id") or "")
+    email = principal.session.user_email
+    creator = None
+    if email:
+        users = users_repo()
+        creator = users.get_by_email(email) or users.get_by_email_ci(email)
+    return not driver or not creator or str(creator.get("id") or "") != driver
 
 
 @router.post("/agents/{slug}/sessions", status_code=201)
 async def create_agent_session(
     slug: str,
     body: CreateAgentSessionBody,
+    request: Request,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
 ) -> dict:
     user, agent = principal.user, principal.agent
@@ -487,6 +523,7 @@ async def create_agent_session(
             user_email=user["email"],
             surface=Surface.API,
             agent_id=agent["id"],
+            origin=await asyncio.to_thread(origin_for_request, request, user),
         )
     except ConcurrencyCapHit as exc:
         raise HTTPException(status_code=429, detail={"code": "concurrency_cap", "hint": str(exc)}) from exc
@@ -826,7 +863,7 @@ async def post_session_message(
     session_id: str,
     body: SendSessionMessageBody,
     request: Request,
-    principal: SessionRuntimePrincipal = Depends(require_session_principal),
+    principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
 ) -> StreamingResponse:
     _refuse_companion(principal)
     manager = get_current_chat_manager()
@@ -962,7 +999,7 @@ async def answer_session_approval(
     session_id: str,
     request_id: str,
     body: ApprovalDecisionBody,
-    principal: SessionRuntimePrincipal = Depends(require_session_principal),
+    principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
 ) -> dict:
     """Answer one pending approval card raised during an interactive turn.
 
@@ -1014,7 +1051,7 @@ async def answer_session_question(
     session_id: str,
     request_id: str,
     body: QuestionAnswerBody,
-    principal: SessionRuntimePrincipal = Depends(require_session_principal),
+    principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
 ) -> dict:
     """Answer (or dismiss) one pending AskUserQuestion card.
 

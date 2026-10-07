@@ -117,10 +117,11 @@ an unbounded MCP tool-result check once grew the queue past whatever `response_f
 guard held itself to) can otherwise exhaust memory just as effectively as a slow schema can.
 
 Text the model wrote is untrusted too, because whoever writes the prompt steers it: a
-`(.*?)` after an opening delimiter that may never close is quadratic. `_strip_fence` was
-(40,000 spaces after an unclosed fence: 3.6 s, in the API process); it is two `str.find`
-calls now (`app/chat/sources.py::_first_block_span` is the same idea: an anchored search for the
-opener and a `str.find` for the closer).
+`(.*?)` after an opening delimiter that may never close is quadratic. The answer's fence regex was
+(40,000 spaces after an unclosed fence: 3.6 s, in the API process); fences are read by a
+line-anchored scan with no lazy quantifier now (`app/chat/structured_output.py::_fence_blocks`;
+`app/chat/sources.py::_first_block_span` is the same idea: an anchored search for the opener and a
+`str.find` for the closer).
 
 ## 6. Filesystem paths from untrusted names — validate + contain (F6, F15)
 

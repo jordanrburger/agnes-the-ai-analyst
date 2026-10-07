@@ -8,11 +8,10 @@
      are styled here.
      ───────────────────────────────────────────────────────────────────────── */
 
-  /* The shared `.dsec-head` owns this row's layout, spacing and its phone
-     breakpoint (where the "+ New token" button drops below the title) — a
-     page-local `flex-wrap` here fought it at intermediate widths. Only the
-     no-collapse hook remains. */
   .tokens-section-title-block { min-width: 0; }
+  .tokens-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 14px; }
+  .tokens-actions__note { margin: 0; font-size: 12.5px; color: var(--ds-text-secondary); }
+  .tokens-actions__note a { color: var(--ds-primary); }
 
   /* ── Toolbar ───────────────────────────────────────────────────────────────
      The controls are the SHARED `.fbar` component (css/filter_toolbar.css) —
@@ -468,6 +467,12 @@
     color: #1A253C;
     word-break: break-all;
   }
+  .reveal-banner .reveal-cli {
+    margin-top: 14px;
+  }
+  .reveal-banner .reveal-cli p {
+    margin-bottom: 8px;
+  }
   .reveal-banner .reveal-btn {
     height: 38px;
     padding: 0 14px;
@@ -567,24 +572,8 @@
         {# Kept to two lines at the column's measure: a third line pushes the
            head's badge off the title line it belongs to. The "not LLM tokens"
            disambiguation stays — it is the mistake this section invites. #}
-        <p class="dsec-sub tokens-section-subtitle">Bearer tokens for the API and CLI (the <code>agnes</code> commands) — not LLM tokens, whose counters live on <a href="/me/activity">Activity</a>.</p>
+        <p class="dsec-sub tokens-section-subtitle">Bearer tokens for the API and CLI (the <code>agnes</code> commands) — not LLM tokens.</p>
       </div>
-      <!-- Inside a <summary>, so opening the create dialog must not also toggle
-           the section under it. BOTH calls are required and do different jobs:
-           stopPropagation() keeps the click off any ancestor listener, while the
-           <details> toggle is the summary's DEFAULT ACTIVATION BEHAVIOUR, which
-           only preventDefault() cancels. stopPropagation alone left the section
-           collapsing every time the button was pressed. Neither affects the
-           button's own JS handler (type="button", listener bound by id). -->
-      <button type="button" class="cc-btn cc-btn--primary" id="new-token-btn"
-              aria-haspopup="dialog" aria-controls="create-modal"
-              onclick="event.preventDefault(); event.stopPropagation();">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <line x1="12" y1="5" x2="12" y2="19"></line>
-          <line x1="5" y1="12" x2="19" y2="12"></line>
-        </svg>
-        New token
-      </button>
       <!-- Filled by updateStatusCounts(). The section is collapsed by default,
            so the count has to live in the head: "do I have any tokens, and is
            one of them expiring?" is the question this card exists to answer,
@@ -595,6 +584,17 @@
   </summary>
 
   <div class="dsec-body">
+  <div class="tokens-actions">
+    <p class="tokens-actions__note">LLM token counters live on <a href="/me/activity">Activity</a>.</p>
+    <button type="button" class="cc-btn cc-btn--primary" id="new-token-btn"
+            aria-haspopup="dialog" aria-controls="create-modal">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="12" y1="5" x2="12" y2="19"></line>
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+      </svg>
+      New token
+    </button>
+  </div>
   <!-- ═════════ NEW-TOKEN REVEAL ═════════ -->
   <div class="reveal-banner" id="reveal-banner" role="region" aria-live="polite" aria-label="Newly created token">
     <h4>
@@ -614,6 +614,13 @@
         Copy token
       </button>
       <button type="button" class="reveal-btn" id="reveal-hide-btn">Hide</button>
+    </div>
+    <div class="reveal-cli">
+      <p>Sign in with the <code>agnes</code> CLI by running this command and pasting the token when it asks:</p>
+      <div class="reveal-row">
+        <input id="reveal-cli-command" class="reveal-token" type="text" readonly aria-label="CLI sign-in command">
+        <button type="button" class="reveal-btn" id="reveal-cli-copy-btn">Copy command</button>
+      </div>
     </div>
   </div>
 
@@ -1308,6 +1315,26 @@ function syncDropdownFromSelect(sel) {
   const revealIn  = document.getElementById("reveal-token");
   const copyBtn   = document.getElementById("reveal-copy-btn");
   const hideBtn   = document.getElementById("reveal-hide-btn");
+  const section   = document.getElementById("tokens");
+  const cliIn     = document.getElementById("reveal-cli-command");
+  const cliCopyBtn = document.getElementById("reveal-cli-copy-btn");
+
+  function cliSignInCommand() {
+    return "agnes auth import-token --server " + window.location.origin;
+  }
+
+  async function copyFrom(input, doneMessage) {
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(input.value);
+      copied = true;
+    } catch {
+      input.select();
+      copied = document.execCommand("copy") === true;
+    }
+    if (copied) toast(doneMessage, "success");
+    else toast("Could not copy. Select the text and copy it yourself.", "error");
+  }
 
   if (!openBtn || !form) return;
 
@@ -1335,29 +1362,26 @@ function syncDropdownFromSelect(sel) {
       if (!r.ok) { toast("Failed: " + (await r.text()), "error"); return; }
       const data = await r.json();
       revealIn.value = data.token || "";
+      cliIn.value = data.token ? cliSignInCommand() : "";
       banner.classList.add("is-open");
+      section.open = true;
       closeModal("create-modal");
       toast("Token created", "success");
       await loadTokens();
       banner.scrollIntoView({ behavior: "smooth", block: "start" });
+      revealIn.focus({ preventScroll: true });
+      revealIn.select();
     } finally {
       submitBtn.disabled = false;
     }
   });
 
-  copyBtn?.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(revealIn.value);
-      toast("Token copied to clipboard", "success");
-    } catch {
-      revealIn.select();
-      document.execCommand("copy");
-      toast("Token copied", "success");
-    }
-  });
+  copyBtn?.addEventListener("click", () => copyFrom(revealIn, "Token copied to clipboard"));
+  cliCopyBtn?.addEventListener("click", () => copyFrom(cliIn, "Command copied to clipboard"));
   hideBtn?.addEventListener("click", () => {
     banner.classList.remove("is-open");
-    revealIn.value = ""; // do not retain in DOM
+    revealIn.value = "";
+    cliIn.value = "";
   });
 })();
 

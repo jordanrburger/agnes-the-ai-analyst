@@ -20,6 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "app" / "web" / "static" / "artifacts" / "ask-helper.js"
 
 _PURE = (
+    "pngBytes",
+    "captureScale",
+    "imageFields",
     "clip",
     "clipList",
     "normRect",
@@ -40,7 +43,8 @@ _PURE = (
 _CAPS = r"""
 var MAX_PICK_TEXT = 2000, MAX_REGION_TEXT = 4000, MAX_QUERY = 64, MAX_KEYS = 20, MAX_KEY = 200,
     MAX_QUERIES = 10, MAX_SECTION = 200, MAX_CHART_FIELD = 200, MAX_CHART_VALUE = 64, HIT_PX = 12,
-    MAX_PAIR_POINTS = 5000;
+    MAX_PAIR_POINTS = 5000, MAX_IMAGE_BYTES = 1572864, MAX_SIDE = 2048, MAX_PIXELS = 4194304, MAX_REGION_IMAGES = 3,
+    PNG_PREFIX = "data:image/png;base64,", IMAGE_ERRORS = ["blank", "tainted", "too_large", "failed", "svg_not_captured"];
 """
 
 
@@ -391,3 +395,76 @@ console.log(JSON.stringify({ spans: wordSpans('  a  bb ccc '), a, left: b1.left,
     # Over the budget: excluded, and the budget is NOT spent on the refusal.
     assert out["short"] is None and out["left2"] == 2
     assert out["empty"] == ""
+
+
+def test_the_helper_image_caps_match_the_servers():
+    from app.chat import artifact_selection_rich as rich
+    from src.artifacts import selection_images as si
+
+    js = HELPER.read_text()
+    assert f"var MAX_IMAGE_BYTES = {si.MAX_IMAGE_DECODED_BYTES};" in js
+    assert f"var MAX_SIDE = {si.MAX_IMAGE_SIDE};" in js
+    assert f"var MAX_PIXELS = {si.MAX_IMAGE_PIXELS};" in js
+    assert f"var MAX_REGION_IMAGES = {rich.MAX_REGION_IMAGES};" in js
+    assert f'var PNG_PREFIX = "{si.IMAGE_PREFIX}";' in js
+    assert json.dumps(sorted(rich.IMAGE_ERRORS)) == json.dumps(
+        sorted(json.loads(js.split("var IMAGE_ERRORS = ", 1)[1].split(";", 1)[0]))
+    )
+    for api in ("XMLSerializer", "new Image(", "Blob(", "createObjectURL", "fetch(", "XMLHttpRequest", "foreignObject"):
+        assert api not in js, api
+
+
+def test_capture_scale_keeps_every_copy_under_the_side_and_area_caps():
+    out = _node(
+        r"""
+const cases = [[400, 300], [2048, 2048], [4000, 1000], [3000, 3000], [12000, 9000], [100000, 1], [0, 5], [5, -1], [NaN, 3]];
+console.log(JSON.stringify(cases.map(([w, h]) => {
+  const s = captureScale(w, h);
+  return [s, Math.floor(w * s), Math.floor(h * s)];
+})));
+"""
+    )
+    for scale, w, h in out[:6]:
+        assert 0 < scale <= 1 and max(w, h) <= 2048 and w * h <= 2048 * 2048
+    assert out[0][0] == 1 and out[1][0] == 1
+    assert [o[0] for o in out[6:]] == [0, 0, 0]
+
+
+def test_image_fields_pass_a_png_or_a_known_error_and_nothing_else():
+    out = _node(
+        r"""
+const png = 'data:image/png;base64,AAAA';
+console.log(JSON.stringify([
+  imageFields({ image: png }), imageFields({ image: 'data:image/svg+xml,<svg/>' }), imageFields({ error: 'blank' }),
+  imageFields({ error: 'anything else' }), imageFields(null), pngBytes('data:image/png;base64,AAAA'), pngBytes('data:image/png;base64,AA==')
+]));
+"""
+    )
+    assert out[0] == {"image": "data:image/png;base64,AAAA", "image_error": None}
+    assert out[1] == {"image": None, "image_error": None}
+    assert out[2] == {"image": None, "image_error": "blank"}
+    assert out[3] == {"image": None, "image_error": "failed"}
+    assert out[4] == {"image": None, "image_error": None}
+    assert out[5:] == [3, 1]
+
+
+def test_pick_and_region_messages_carry_images_only_when_there_are_some():
+    out = _node(
+        r"""
+const png = 'data:image/png;base64,AAAA';
+const plain = pickMessage({ text: 't' });
+const withImage = pickMessage({ text: '', chart: { kind: 'canvas' }, image: { image: png } });
+const withError = pickMessage({ text: '', chart: { kind: 'svg' }, image: { error: 'svg_not_captured' } });
+const region = regionMessage({ rect: { x: 0, y: 0, width: 5, height: 5 }, text: '',
+  images: [{ image: png }, { error: 'blank' }, { image: png }, { image: png }, { image: png }] });
+const bare = regionMessage({ rect: { x: 0, y: 0, width: 5, height: 5 }, text: 'x', images: [null] });
+console.log(JSON.stringify({ plain: Object.keys(plain), withImage: [withImage.image, 'image_error' in withImage],
+  withError: ['image' in withError, withError.image_error], region: [region.images.length, region.image_errors],
+  bare: Object.keys(bare) }));
+"""
+    )
+    assert out["plain"] == ["type", "capture_id", "text", "query", "keys", "chart", "section"]
+    assert out["withImage"] == ["data:image/png;base64,AAAA", False]
+    assert out["withError"] == [False, "svg_not_captured"]
+    assert out["region"] == [2, ["blank"]]
+    assert out["bare"] == ["type", "capture_id", "rect", "text", "queries", "queries_omitted", "keys"]

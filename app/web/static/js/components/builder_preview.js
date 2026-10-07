@@ -86,17 +86,20 @@
      transcript shows — to the reader that is still the assistant thinking. */
   var PHASE_LABELS = {
     opening: 'Opening a session…',
-    starting: 'Starting the agent…',
+    starting: 'Getting the agent ready…',
     thinking: 'Thinking…',
     processing: 'Thinking…',
+    tool_input: function (tool) { return 'Running ' + bareTool(tool) + '…'; },
   };
+  function bareTool(tool) { return String(tool || 'a tool').split('__').pop(); }
   function phaseLabel(phase) {
     if (!phase) return '';
     if (phase.kind === 'resolving') return phase.label;
     /* An MCP tool arrives namespaced (`mcp__<server>__<tool>`); the reader
        wants the tool, not the plumbing it came through. */
-    if (phase.kind === 'tool') return 'Running ' + String(phase.tool || 'a tool').split('__').pop() + '…';
-    return PHASE_LABELS[phase.kind];
+    if (phase.kind === 'tool') return 'Running ' + bareTool(phase.tool) + '…';
+    var label = PHASE_LABELS[phase.kind];
+    return typeof label === 'function' ? label(phase.tool) : label;
   }
 
   /* Opaque per-submit id, the same role as the web chat's `client_msg_id`:
@@ -215,6 +218,16 @@
     if (/^max_session_tokens/i.test(k)) {
       return 'This conversation has reached its token budget, so it cannot take another turn. ' +
         'Start a new conversation to keep going, or an admin can raise the per-conversation budget.';
+    }
+    if (/^rate_limited$/i.test(k)) {
+      var wait = Math.ceil(Number(extra && extra.retry_after_seconds));
+      return wait >= 1
+        ? 'You are sending messages too quickly. Wait ' + wait + (wait === 1 ? ' second' : ' seconds') + ' and try again.'
+        : 'You are sending messages too quickly. Wait a moment and try again.';
+    }
+    if (/^run_budget_exhausted$/i.test(k)) {
+      return 'This run reached its run budget, so the agent was stopped. ' +
+        "The agent's owner can raise the run budget in the agent's execution settings.";
     }
     if (/^rate_limit/i.test(k)) {
       return 'You have sent too many messages this hour. Try again later.';
@@ -539,24 +552,9 @@
               if (stale()) return;
               var frame;
               try { frame = JSON.parse(ev.data); } catch (e) { return; }
-              /* `ready` (the manager's, once the sandbox has spawned or
-                 resumed) and `runner_ready` (the native runner's) end
-                 `starting` and NOTHING else. The manager broadcasts `ready`
-                 again after a mid-turn re-spawn, and that must not regress
-                 a running tool to "Thinking…".
-                 The seat's first `ready` also carries `turn_in_flight`, the
-                 server's authoritative "an answer is being written right
-                 now" — a page that reconnects to a session it adopted (a
-                 reload mid-answer) paints the working state from it on an
-                 idle pane, and the turn's own `assistant_message` / `done`
-                 then clear it. Either way the pane is repainted: an idle seat
-                 after a restore-only `connect()` is what re-enables the
-                 composer. The stream is KEPT — `_seat_sink` replays the
-                 turn's buffered tokens before this frame, and clearing it
-                 here threw that prefix away. */
               if (frame.type === 'ready' || frame.type === 'runner_ready') {
                 var pk = state.phase && state.phase.kind;
-                if (pk === 'starting' || (!pk && frame.type === 'ready' && frame.turn_in_flight === true)) {
+                if ((pk === 'starting' && frame.type === 'runner_ready') || (!pk && frame.type === 'ready' && frame.turn_in_flight === true)) {
                   setPhase({ kind: 'thinking' });
                 } else {
                   onUpdate();
@@ -566,7 +564,7 @@
                 /* Text on the wire is proof the agent is past starting, and
                    the tool it was running has returned. */
                 var k = state.phase && state.phase.kind;
-                if (k === 'starting' || k === 'tool') setPhase({ kind: 'thinking' }); else onUpdate();
+                if (k === 'starting' || k === 'tool' || k === 'tool_input') setPhase({ kind: 'thinking' }); else onUpdate();
               } else if (frame.type === 'tool_result') {
                 if (state.phase && state.phase.kind === 'tool') setPhase({ kind: 'thinking' });
               } else if (frame.type === 'assistant_message') {
@@ -616,6 +614,8 @@
                 if (state.phase && state.phase.kind !== 'processing') {
                   state.stream = ''; setPhase(null);
                 }
+              } else if (frame.type === 'activity') {
+                setPhase({ kind: frame.kind, tool: frame.tool });
               } else if (frame.type === 'tool_call') {
                 setPhase({ kind: 'tool', tool: frame.tool });
                 /* The builder conversation reads its patch off the

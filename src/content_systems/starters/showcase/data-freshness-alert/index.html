@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Pilot a daily data-freshness alert: one article, six writing styles</title>
+<style>
+:root{color-scheme:light dark;--bg:#fbfaf7;--fg:#1d1c1a;--mu:#5e5a52;--ln:#ddd8cc;--cd:#ffffff;--ac:#1f5fbf;--ac2:#b8500a;--acs:#e9f0fc;--wr:#fdf1e6}
+@media (prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#ecebe8;--mu:#a6a39b;--ln:#34373d;--cd:#1b1e24;--ac:#82b1ff;--ac2:#ffa561;--acs:#1c2a40;--wr:#33261a}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:880px;margin:0 auto;padding:56px 24px 110px}
+h1{font-size:clamp(1.7rem,4.2vw,2.5rem);line-height:1.18;letter-spacing:-.022em;margin:0 0 .6em;padding-top:22px;border-top:6px solid var(--ac);text-wrap:balance}
+h2{font-size:1.45rem;line-height:1.3;letter-spacing:-.012em;margin:2.6em 0 .7em;padding-top:1.1em;border-top:1px solid var(--ln)}
+h3{font-size:1.1rem;margin:2em 0 .6em;padding:.35em .7em;background:var(--acs);border-left:4px solid var(--ac);border-radius:0 6px 6px 0}
+p{margin:.9em 0}
+.fiction{font-style:italic;color:var(--mu);font-size:.9rem;border-left:3px solid var(--ln);padding-left:.8em;margin:0 0 1.2em}
+.meta{font-size:.84rem;color:var(--mu);margin:0 0 1.4em}
+.lead{font-size:1.12rem;line-height:1.6;background:var(--acs);border-left:5px solid var(--ac);border-radius:0 10px 10px 0;padding:1em 1.2em;margin:0 0 1.6em}
+nav.toc{display:flex;flex-wrap:wrap;gap:.4em .5em;margin:0 0 2.2em;padding:0;font-size:.82rem}
+nav.toc a{color:var(--ac);text-decoration:none;border:1px solid var(--ln);border-radius:99px;padding:.15em .8em;background:var(--cd)}
+nav.toc a:hover,nav.toc a:focus{border-color:var(--ac);text-decoration:underline}
+a{color:var(--ac)}
+ul,ol{padding-left:1.4em}
+li{margin:.45em 0}
+ol li::marker{font-weight:700;color:var(--ac)}
+code{font:.86em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--acs);padding:.1em .35em;border-radius:4px}
+pre{background:var(--cd);border:1px solid var(--ln);border-radius:8px;padding:1em;overflow-x:auto;font:.82rem/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+pre code{background:none;padding:0}
+.tw{overflow-x:auto;margin:1.3em 0;border:1px solid var(--ln);border-radius:10px;background:var(--cd)}
+table{border-collapse:collapse;width:100%;font-size:.88rem;min-width:520px}
+table.wide{min-width:980px}
+th,td{padding:.55em .85em;border-bottom:1px solid var(--ln);vertical-align:top;text-align:left}
+th{background:var(--acs);font-weight:650}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:nth-child(even){background:color-mix(in srgb,var(--acs) 35%,transparent)}
+table[data-col="3"] th:nth-child(3),table[data-col="3"] td:nth-child(3){border-left:2px solid var(--ac);border-right:2px solid var(--ac)}
+table[data-col="3"] th:nth-child(3)::after{content:" (recommended)";font-weight:500;color:var(--mu)}
+figure{margin:2em 0;padding:18px 18px 14px;background:var(--cd);border:1px solid var(--ln);border-radius:14px}
+figure svg{width:100%;height:auto;display:block}
+figcaption{font-size:.86rem;color:var(--mu);margin-top:.9em;line-height:1.55}
+figcaption strong{color:var(--fg)}
+figcaption .tx{display:block;margin-top:.35em}
+details{margin-top:.8em;font-size:.86rem}
+summary{cursor:pointer;color:var(--ac)}
+svg text{fill:var(--fg);font:13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+svg .tm{fill:var(--mu)}
+svg .tb{font-weight:700}
+svg .ts{font-size:11px}
+svg .tl{font-size:15px;font-weight:700}
+svg .grid{stroke:var(--ln);stroke-width:1}
+svg .ax{stroke:var(--mu);stroke-width:1.2}
+svg .zero{stroke:var(--fg);stroke-width:1.5;stroke-dasharray:5 4}
+svg .s1{stroke:var(--ac);fill:var(--ac)}
+svg .s2{stroke:var(--ac2);fill:var(--ac2)}
+svg .l1{stroke:var(--ac);stroke-width:3;fill:none}
+svg .l2{stroke:var(--ac2);stroke-width:3;fill:none;stroke-dasharray:8 5}
+svg .box{fill:var(--bg);stroke:var(--fg);stroke-width:1.5}
+svg .boxa{fill:var(--acs);stroke:var(--ac);stroke-width:2}
+svg .boxw{fill:var(--wr);stroke:var(--ac2);stroke-width:2}
+svg .dbl{fill:none;stroke:var(--ac2);stroke-width:2}
+svg .dash{fill:var(--bg);stroke:var(--fg);stroke-width:1.5;stroke-dasharray:5 3}
+svg .arr{stroke:var(--fg);stroke-width:1.8;fill:none}
+svg .arrh{fill:var(--fg)}
+svg .pbg{fill:var(--cd)}
+svg .pln{stroke:var(--fg);stroke-width:2}
+svg .pdt{fill:var(--fg)}
+svg .out{stroke:var(--fg);stroke-width:1.4}
+svg .bar1{fill:var(--ac)}
+svg .bad{fill:var(--ac2)}
+svg .badge{fill:var(--fg)}
+svg text.badget{fill:var(--bg);font-size:11px;font-weight:700}
+svg text.onbar{fill:#fff;font-weight:700}
+@media print{body{background:#fff}}
+
+header.top{margin-bottom:1.6em}
+.note{font-size:.84rem;color:var(--mu);border:1px dashed var(--ln);border-radius:8px;padding:.6em .9em;margin:0 0 1.4em}
+.switch{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:.5em;margin:1em 0 1.8em;padding:0}
+.switch a{display:block;text-decoration:none;color:var(--fg);background:var(--cd);border:1px solid var(--ln);border-radius:10px;padding:.65em .9em;line-height:1.35}
+.switch a b{display:block;font-size:.95rem}
+.switch a span{display:block;font-size:.78rem;color:var(--mu);margin-top:.15em}
+.switch a:hover,.switch a:focus{border-color:var(--ac);outline:none}
+.switch a[aria-selected="true"]{background:var(--acs);border-color:var(--ac);box-shadow:inset 0 0 0 1px var(--ac)}
+.switch a[aria-selected="true"] b::before{content:"\2713\00a0"}
+.rend{margin:0 0 3em}
+.rend[hidden]{display:none}
+.chg{background:var(--cd);border:1px solid var(--ln);border-left:5px solid var(--ac2);border-radius:0 10px 10px 0;padding:.8em 1.1em;margin:0 0 1.6em;font-size:.86rem}
+.chg h3{all:unset;display:block;font-weight:700;font-size:.82rem;text-transform:uppercase;letter-spacing:.05em;color:var(--ac2);margin-bottom:.4em}
+.chg ul{margin:.3em 0 0;padding-left:1.2em}
+.chg li{margin:.2em 0}
+.chg .chips{padding-left:0;display:flex;flex-wrap:wrap;gap:.4em;margin:.2em 0 .4em;padding:0;list-style:none}
+.chips li{margin:0;border:1px solid var(--ln);border-radius:99px;padding:.1em .7em;background:var(--bg);font-weight:600}
+.rend h2.art{font-size:1.9rem;line-height:1.2;margin:0 0 .6em;border-top:0;padding-top:0;letter-spacing:-.02em}
+.rend h3.sec{font-size:1.2rem;margin:1.8em 0 .5em;padding:0;background:none;border:0;border-bottom:1px solid var(--ln)}
+.shared{border-top:6px solid var(--ac);margin-top:3em;padding-top:1em}
+</style>
+</head>
+<body>
+<main>
+<article>
+<header class="top"><h1>Pilot a daily data-freshness alert: one article, six writing styles</h1><p class="note">Illustrative and fictional. The datasets, times and results are made up to show how a writing style changes the prose. The facts, the section order and the two visuals below stay the same in every style.</p><nav aria-label="Writing styles"><div class="switch" role="tablist"><a role="tab" href="#style=plain-language" id="tab-plain-language" data-style="plain-language" aria-selected="true"><b>Plain language</b><span>Let a general reader understand the text on first reading.</span></a><a role="tab" href="#style=plain-language-cs" id="tab-plain-language-cs" data-style="plain-language-cs" aria-selected="false"><b>Srozumitelná čeština</b><span>Aby čtenář text pochopil na první přečtení.</span></a><a role="tab" href="#style=simple-technical-english" id="tab-simple-technical-english" data-style="simple-technical-english" aria-selected="false"><b>Simple technical English</b><span>A controlled register inspired by controlled-language practice such as ASD-STE100.</span></a><a role="tab" href="#style=simple-technical-english-strict" id="tab-simple-technical-english-strict" data-style="simple-technical-english-strict" aria-selected="false"><b>Simple technical English (strict)</b><span>A stricter controlled register inspired by controlled-language practice such as ASD-STE100.</span></a><a role="tab" href="#style=explainer" id="tab-explainer" data-style="explainer" aria-selected="false"><b>Explainer</b><span>Teach a reader who is new to the topic.</span></a><a role="tab" href="#style=concise-executive" id="tab-concise-executive" data-style="concise-executive" aria-selected="false"><b>Concise executive</b><span>Let a decision maker act after reading the first lines.</span></a></div></nav><noscript><p class="note">Without JavaScript all six renditions are shown, one after another.</p></noscript></header>
+<div id="renditions"><section class="rend" id="style=plain-language" data-style="plain-language" aria-label="Plain language">
+<aside class="chg"><h3>What changed in this style</h3><ul class="chips"><li>Sentences up to 25 words</li><li>Paragraphs up to 5 sentences</li><li>List items up to 20 words</li></ul><ul><li>Address the reader as "you" and name who does what.</li><li>Lead with what matters most to the reader.</li><li>Use everyday words. Explain a technical term the first time it appears.</li></ul></aside>
+<h2 class="art">Pilot a daily data-freshness alert</h2>
+<p>Does your dashboard ever show yesterday's numbers? This pilot sets up a small alert that tells you early.</p>
+<h3 class="sec">What freshness means</h3>
+<p>Freshness tells you how recent your data is. Think of milk: a carton has a date, and old milk is no good. Data works the same way. When data is stale, your dashboards show old numbers, and you might plan with figures that are wrong. Our team watches 12 datasets, and each one should be ready by 09:00 every morning.</p>
+<h3 class="sec">How the alert works</h3>
+<p>Each morning at 09:00 the system looks at all 12 datasets. If one is not ready, it waits 30 minutes before it complains. That wait is the grace period. It gives a slow dataset a fair chance to finish. If the dataset is still missing at 09:30, the system sends a message to the people on your list.</p>
+<h3 class="sec">How to set it up</h3>
+<p>Follow these steps:</p>
+<ol><li>Open the alert settings and set the deadline to 09:00.</li><li>Set the grace period to 30 minutes.</li><li>Add the people who should get the message.</li><li>Press Send test to send yourself a sample alert.</li><li>Open the delivery log and check that everyone got it.</li></ol>
+<h3 class="sec">Warning</h3>
+<p>Pause the alert before planned maintenance. Maintenance can make data late on purpose, and nobody wants a false alarm. Remember that an alert does not mean you lost any data. Most late data simply arrives a little later.</p>
+<h3 class="sec">Pilot results</h3>
+<p>We ran the pilot for seven days. The alert checked 12 datasets each day, which makes 84 checks. It sent six alerts, and four showed real late loads. Two came during planned maintenance, when we should have paused the alert. Half of all alerts arrived within two minutes.</p>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Measure"><table><thead><tr><th scope="col">Measure</th><th scope="col">Result</th></tr></thead><tbody><tr><td>Data sets watched</td><td>12</td></tr><tr><td>Checks made</td><td>84</td></tr><tr><td>Alerts sent</td><td>6</td></tr><tr><td>Real late loads</td><td>4</td></tr><tr><td>Alerts during planned maintenance</td><td>2</td></tr><tr><td>Median delivery time</td><td>2 minutes</td></tr></tbody></table></div>
+</section>
+<section class="rend" id="style=plain-language-cs" data-style="plain-language-cs" aria-label="Srozumitelná čeština" lang="cs">
+<aside class="chg"><h3>What changed in this style</h3><ul class="chips"><li>Sentences up to 25 words</li><li>Paragraphs up to 5 sentences</li><li>List items up to 20 words</li></ul><ul><li>Oslovuj čtenáře přímo a pojmenuj, kdo co dělá.</li><li>Začni tím, co je pro čtenáře nejdůležitější.</li><li>Používej běžná slova a odborný pojem vysvětli při prvním použití.</li></ul></aside>
+<h2 class="art">Pilotní provoz denního upozornění na čerstvost dat</h2>
+<p>Ukazuje vám dashboard včerejší čísla? Tento pilot zavádí malé upozornění, které vám dá vědět včas.</p>
+<h3 class="sec">Co znamená čerstvost dat</h3>
+<p>Čerstvost dat říká, jak nedávno dostala datová sada nová data. Je to jako s pečivem: ráno je výborné, o den později už ne. Když jsou data zastaralá, dashboardy ukazují stará čísla. Podle nich se pak lidé rozhodují špatně. Náš tým sleduje 12 datových sad a každá má být hotová do 09:00.</p>
+<h3 class="sec">Jak upozornění funguje</h3>
+<p>Každé ráno v 09:00 systém projde všech 12 datových sad. Pokud některá chybí, počká ještě 30 minut. Této čekací době říkáme odklad. Dává pomalé sadě férovou šanci dokončit načtení. Pokud sada chybí i v 09:30, systém pošle zprávu lidem ze seznamu příjemců.</p>
+<h3 class="sec">Jak upozornění nastavit</h3>
+<p>Postupujte podle těchto kroků:</p>
+<ol><li>Otevřete nastavení upozornění a nastavte termín na 09:00.</li><li>Nastavte odklad na 30 minut.</li><li>Přidejte lidi, kteří mají zprávu dostat.</li><li>Stiskněte Odeslat test. Systém vám pošle ukázkové upozornění.</li><li>Otevřete protokol doručení a zkontrolujte, že zprávu dostali všichni.</li></ol>
+<h3 class="sec">Varování</h3>
+<p>Před plánovanou údržbou upozornění pozastavte. Údržba může načtení záměrně zpozdit a falešný poplach nikdo nepotřebuje. Pamatujte, že upozornění neznamená ztrátu dat. Většina zpožděných dat prostě dorazí o něco později.</p>
+<h3 class="sec">Výsledky pilotu</h3>
+<p>Pilot běžel sedm dní. Upozornění denně kontrolovalo 12 datových sad, tedy celkem 84 kontrol. Poslalo šest zpráv, čtyři ukázaly skutečné zpoždění načtení. Dvě přišly při plánované údržbě, kdy jsme měli upozornění pozastavit. Polovina zpráv dorazila do dvou minut.</p>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Ukazatel"><table><thead><tr><th scope="col">Ukazatel</th><th scope="col">Výsledek</th></tr></thead><tbody><tr><td>Sledované datové sady</td><td>12</td></tr><tr><td>Provedené kontroly</td><td>84</td></tr><tr><td>Odeslaná upozornění</td><td>6</td></tr><tr><td>Skutečná zpoždění načtení</td><td>4</td></tr><tr><td>Upozornění při plánované údržbě</td><td>2</td></tr><tr><td>Medián doby doručení</td><td>2 minuty</td></tr></tbody></table></div>
+</section>
+<section class="rend" id="style=simple-technical-english" data-style="simple-technical-english" aria-label="Simple technical English">
+<aside class="chg"><h3>What changed in this style</h3><ul class="chips"><li>Sentences up to 25 words</li><li>Paragraphs up to 6 sentences</li><li>List items up to 20 words</li></ul><ul><li>Write one instruction per sentence and start it with the verb.</li><li>Name the actor when more than one person or system could act.</li><li>Use the active voice in instructions.</li></ul></aside>
+<h2 class="art">Pilot a daily data-freshness alert</h2>
+<p>A data set is fresh when it holds recent data. This pilot tests an alert that tells you when a data set is late.</p>
+<h3 class="sec">What freshness means</h3>
+<p>Freshness is the age of the newest data in a data set. A data set is stale when that data is too old. Stale data gives wrong numbers in dashboards, because people read old values as current ones. The team has 12 data sets. Each one must load by 09:00 every day.</p>
+<h3 class="sec">How the alert works</h3>
+<p>The system checks all 12 data sets at 09:00. It then waits for a grace period of 30 minutes. The grace period gives a slow load time to finish. If a data set still has no new data at 09:30, the system sends an alert to each recipient. The alert names the late data set.</p>
+<h3 class="sec">How to set it up</h3>
+<p>Do these steps in order:</p>
+<ol><li>Open the alert settings and set the deadline to 09:00.</li><li>Set the grace period to 30 minutes.</li><li>Add each recipient with an email address.</li><li>Press Send test. The system sends a test alert.</li><li>Open the delivery log and check that each recipient has the test alert.</li></ol>
+<h3 class="sec">Warning</h3>
+<p>Warning: suppress the alert during planned maintenance. Maintenance can delay a load, and the system then sends a false alert. An alert is not proof of data loss. A late data set is often only late.</p>
+<h3 class="sec">Pilot results</h3>
+<p>The pilot ran for seven days. The system made 84 checks and sent six alerts. Four alerts showed a real late load. Two alerts came during planned maintenance. Half of the alerts arrived within two minutes.</p>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Measure"><table><thead><tr><th scope="col">Measure</th><th scope="col">Result</th></tr></thead><tbody><tr><td>Data sets watched</td><td>12</td></tr><tr><td>Checks made</td><td>84</td></tr><tr><td>Alerts sent</td><td>6</td></tr><tr><td>Real late loads</td><td>4</td></tr><tr><td>Alerts during planned maintenance</td><td>2</td></tr><tr><td>Median delivery time</td><td>2 minutes</td></tr></tbody></table></div>
+</section>
+<section class="rend" id="style=simple-technical-english-strict" data-style="simple-technical-english-strict" aria-label="Simple technical English (strict)">
+<aside class="chg"><h3>What changed in this style</h3><ul class="chips"><li>Sentences up to 25 words</li><li>Paragraphs up to 6 sentences</li><li>List items up to 20 words</li></ul><ul><li>Write every procedure as numbered steps with one action in each step.</li><li>Start each step with an imperative verb.</li><li>Put the condition before the action, as in "If the test fails, stop."</li></ul></aside>
+<h2 class="art">Pilot a daily data-freshness alert</h2>
+<p>Use this procedure to set up an alert for late data. The pilot runs for seven days.</p>
+<h3 class="sec">What freshness means</h3>
+<p>Freshness is the age of the newest data in a data set. A data set is stale if its newest data is too old. A stale data set gives wrong numbers in a dashboard. People can make a wrong decision from these numbers. The team has 12 data sets. Each data set must load by 09:00 each day.</p>
+<h3 class="sec">How the alert works</h3>
+<p>The system checks all 12 data sets at 09:00. The grace period is 30 minutes. The grace period is the extra time after the deadline. If a data set has no new data at 09:30, the system sends an alert. The alert names the late data set. The system sends the alert to each recipient.</p>
+<h3 class="sec">How to set it up</h3>
+<p>Do the steps in order.</p>
+<ol><li>Open the alert settings.</li><li>Set the deadline to 09:00.</li><li>Set the grace period to 30 minutes.</li><li>Add each recipient. Enter one email address for each person.</li><li>Press Send test. The system sends a test alert.</li><li>Open the delivery log. Make sure that each recipient has the test alert.</li><li>If the test alert does not arrive, correct the email address. Then do step 5 again.</li></ol>
+<h3 class="sec">Warning</h3>
+<p><strong>WARNING:</strong> Suppress the alert before planned maintenance starts.</p>
+<p>Maintenance can delay a load. If you do not suppress the alert, the system sends a false alert. An alert is not proof of data loss. If you get an alert, check the data set before you act.</p>
+<h3 class="sec">Pilot results</h3>
+<p>The pilot ran for seven days. The system made 84 checks. It sent six alerts. Four alerts showed a real late load. Two alerts came during planned maintenance. Half of the alerts arrived within two minutes.</p>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Measure"><table><thead><tr><th scope="col">Measure</th><th scope="col">Result</th></tr></thead><tbody><tr><td>Data sets watched</td><td>12</td></tr><tr><td>Checks made</td><td>84</td></tr><tr><td>Alerts sent</td><td>6</td></tr><tr><td>Real late loads</td><td>4</td></tr><tr><td>Alerts during planned maintenance</td><td>2</td></tr><tr><td>Median delivery time</td><td>2 minutes</td></tr></tbody></table></div>
+</section>
+<section class="rend" id="style=explainer" data-style="explainer" aria-label="Explainer">
+<aside class="chg"><h3>What changed in this style</h3><ul class="chips"><li>Sentences up to 30 words</li><li>Paragraphs up to 6 sentences</li></ul><ul><li>Define a term the first time it appears, in one plain sentence.</li><li>Say why something happens, not only that it happens.</li><li>Give one concrete example for each concept and mark it as an example.</li></ul></aside>
+<h2 class="art">Pilot a daily data-freshness alert</h2>
+<p>This article explains a small pilot: a daily alert that tells a team when its data arrives late. It also shows how to set the alert up.</p>
+<h3 class="sec">What freshness means</h3>
+<p>Freshness is how recently a dataset received new data. A dataset is one table of data that a dashboard reads. A dashboard is a page of charts. A dataset is stale when its newest data is older than it should be. For example, a sales dataset that still shows Monday on Tuesday afternoon is stale.</p>
+<p>Stale data matters because a chart cannot tell you its data is old. It looks as confident as a fresh one. In this pilot the team watches 12 datasets. Each one must load by 09:00. That time is the deadline.</p>
+<h3 class="sec">How the alert works</h3>
+<p>The alert compares the newest data of each dataset with the deadline. It runs at 09:00 and checks all 12 datasets. A grace period is extra time after the deadline before the alert fires. Here the grace period is 30 minutes.</p>
+<p>For example, a dataset that loads at 09:12 stays quiet, because it arrives inside the grace period. A dataset that is still empty at 09:30 triggers the alert. A recipient is a person who gets the message. Each message names the late dataset.</p>
+<h3 class="sec">How to set it up</h3>
+<p>Setup is a short list of steps:</p>
+<ol><li>Open the alert settings and set the deadline to 09:00.</li><li>Set the grace period to 30 minutes.</li><li>Add each recipient by email address.</li><li>Press Send test. This sends a sample alert, so you can see what recipients will see.</li><li>Open the delivery log. This log lists every message the system sent and whether it arrived.</li></ol>
+<h3 class="sec">Warning</h3>
+<p>Suppression pauses the alert for a time you choose. Use it during planned maintenance, when late data is normal. For example, if you upgrade the database overnight, the load runs late, and the alert would fire for no reason.</p>
+<p>An alert is a sign of lateness, not proof of data loss. Data that arrives late still exists and still loads.</p>
+<h3 class="sec">Pilot results</h3>
+<p>The pilot ran for seven days. A check is one look at one dataset, so 12 datasets over seven days make 84 checks. The alert sent six messages. Four pointed to real late loads. Two came during planned maintenance, which suppression would have silenced. Half of all alerts arrived within two minutes.</p>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Measure"><table><thead><tr><th scope="col">Measure</th><th scope="col">Result</th></tr></thead><tbody><tr><td>Data sets watched</td><td>12</td></tr><tr><td>Checks made</td><td>84</td></tr><tr><td>Alerts sent</td><td>6</td></tr><tr><td>Real late loads</td><td>4</td></tr><tr><td>Alerts during planned maintenance</td><td>2</td></tr><tr><td>Median delivery time</td><td>2 minutes</td></tr></tbody></table></div>
+</section>
+<section class="rend" id="style=concise-executive" data-style="concise-executive" aria-label="Concise executive">
+<aside class="chg"><h3>What changed in this style</h3><ul class="chips"><li>Sentences up to 25 words</li><li>Paragraphs up to 4 sentences</li></ul><ul><li>Open with the implication for the reader, then the decision or action you need.</li><li>Give the number before the story behind it.</li><li>Cut background the reader already holds.</li></ul></aside>
+<h2 class="art">Pilot a daily data-freshness alert</h2>
+<p>Stale dashboards cost us trust. We ask you to approve a seven-day pilot of a daily freshness alert for 12 datasets.</p>
+<h3 class="sec">What freshness means</h3>
+<p>Freshness is the age of the newest data in a dataset. Stale data reaches dashboards unseen, and people decide on old numbers. We expect all 12 datasets to load by 09:00.</p>
+<h3 class="sec">How the alert works</h3>
+<p>The alert needs no new work from analysts. It checks 12 datasets at 09:00 and allows a 30-minute grace period. After that, it messages the named recipients about any late dataset.</p>
+<h3 class="sec">How to set it up</h3>
+<p>Setup is a one-person task:</p>
+<ol><li>Set the deadline to 09:00 and the grace period to 30 minutes.</li><li>Name the recipients.</li><li>Send a test alert.</li><li>Check the delivery log.</li></ol>
+<h3 class="sec">Warning</h3>
+<p>Risk: false alarms during planned maintenance. Suppress alerts for the maintenance window. An alert signals lateness, not data loss, so do not escalate on the alert alone.</p>
+<h3 class="sec">Pilot results</h3>
+<p>The alert works, with one fix needed. Over seven days it sent six alerts. Four caught real late loads, and two fired during planned maintenance and need suppression. Half of all alerts arrived within two minutes.</p>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Measure"><table><thead><tr><th scope="col">Measure</th><th scope="col">Result</th></tr></thead><tbody><tr><td>Data sets watched</td><td>12</td></tr><tr><td>Checks made</td><td>84</td></tr><tr><td>Alerts sent</td><td>6</td></tr><tr><td>Real late loads</td><td>4</td></tr><tr><td>Alerts during planned maintenance</td><td>2</td></tr><tr><td>Median delivery time</td><td>2 minutes</td></tr></tbody></table></div>
+</section></div>
+<section class="shared" aria-label="Shared visuals"><h2 style="border:0;margin-top:0">The same two visuals under every style</h2><figure><svg viewBox="0 0 760 232" role="img" aria-labelledby="p1t p1e"><title id="p1t">Freshness timeline</title><desc id="p1e">A day from 08:30 to 10:00 with the 09:00 deadline, the grace period until 09:30 and three example loads: 08:45 on time, 09:12 inside the grace period, and still empty at 09:30.</desc><defs><pattern id="p1h" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="pbg" width="8" height="8"/><line class="pln" x1="0" y1="0" x2="0" y2="8"/></pattern><pattern id="p1d" width="7" height="7" patternUnits="userSpaceOnUse"><rect class="pbg" width="7" height="7"/><circle class="pdt" cx="3.5" cy="3.5" r="1.4"/></pattern><pattern id="p1x" width="8" height="8" patternUnits="userSpaceOnUse"><rect class="pbg" width="8" height="8"/><path class="pln" d="M0 0L8 8M8 0L0 8" style="stroke-width:1.4"/></pattern><marker id="p1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="arrh" d="M0 0L10 5L0 10z"/></marker></defs><rect x="40.0" y="70" width="225.0" height="44" class="boxa"/><rect x="265.0" y="70" width="225.0" height="44" fill="url(#p1h)" class="out"/><rect x="490.0" y="70" width="225.0" height="44" fill="url(#p1x)" class="out"/><rect x="72.5" y="82" width="160" height="20" rx="4" class="pbg"/><text x="152.5" y="97" class="tb ts" text-anchor="middle"><tspan x="152.5" dy="0">On time</tspan></text><rect x="297.5" y="82" width="160" height="20" rx="4" class="pbg"/><text x="377.5" y="97" class="tb ts" text-anchor="middle"><tspan x="377.5" dy="0">Grace period, 30 minutes</tspan></text><rect x="522.5" y="82" width="160" height="20" rx="4" class="pbg"/><text x="602.5" y="97" class="tb ts" text-anchor="middle"><tspan x="602.5" dy="0">Alert fires</tspan></text><line class="ax" x1="40.0" y1="130" x2="715.0" y2="130"/><line class="ax" x1="40.0" y1="124" x2="40.0" y2="136"/><text x="40.0" y="152" class="tb ts" text-anchor="middle"><tspan x="40.0" dy="0">08:30</tspan></text><line class="ax" x1="265.0" y1="124" x2="265.0" y2="136"/><text x="265.0" y="152" class="tb ts" text-anchor="middle"><tspan x="265.0" dy="0">09:00</tspan></text><line class="ax" x1="490.0" y1="124" x2="490.0" y2="136"/><text x="490.0" y="152" class="tb ts" text-anchor="middle"><tspan x="490.0" dy="0">09:30</tspan></text><line class="ax" x1="715.0" y1="124" x2="715.0" y2="136"/><text x="715.0" y="152" class="tb ts" text-anchor="middle"><tspan x="715.0" dy="0">10:00</tspan></text><text x="265.0" y="56" class="tb ts" text-anchor="middle"><tspan x="265.0" dy="0">Deadline 09:00</tspan></text><text x="490.0" y="56" class="tb ts" text-anchor="middle"><tspan x="490.0" dy="0">Grace ends 09:30</tspan></text><line class="zero" x1="265.0" y1="60" x2="265.0" y2="70"/><line class="zero" x1="490.0" y1="60" x2="490.0" y2="70"/><text x="40" y="24" class="ts tm" text-anchor="start"><tspan x="40" dy="0">Example loads (illustrative)</tspan></text><circle cx="152.5" cy="178" r="8" class="s1"/><text x="152.5" y="206" class="ts" text-anchor="middle"><tspan x="152.5" dy="0">Loads 08:45</tspan><tspan x="152.5" dy="14">On time, no message</tspan></text><path class="badge" d="M355.0 170l9 9l-9 9l-9 -9z"/><text x="355.0" y="206" class="ts" text-anchor="middle"><tspan x="355.0" dy="0">Loads 09:12</tspan><tspan x="355.0" dy="14">Inside grace, stays quiet</tspan></text><rect x="482.0" y="170" width="16" height="16" class="s2"/><text x="498.0" y="206" class="ts" text-anchor="middle"><tspan x="498.0" dy="0">Still empty at 09:30</tspan><tspan x="498.0" dy="14">Alert names the dataset</tspan></text></svg><figcaption><strong>Takeaway:</strong> a dataset has until 09:00 to load and 30 more minutes before anyone is told; only a dataset still empty at 09:30 raises an alert.<span class="tx">Text equivalent: the deadline is 09:00 and the grace period runs to 09:30. An example load at 08:45 is on time. An example load at 09:12 is late but inside the grace period, so no message is sent. A dataset still empty at 09:30 triggers an alert that names it. Example times are illustrative.</span></figcaption></figure><figure><svg viewBox="0 0 760 304" role="img" aria-labelledby="p2t p2e"><title id="p2t">Alert routing</title><desc id="p2e">Twelve datasets are checked at 09:00. If data is present there is no message. If not, the alert waits 30 minutes; if still not loaded by 09:30 an alert naming the late dataset goes to each recipient by email.</desc><defs><pattern id="p2h" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="pbg" width="8" height="8"/><line class="pln" x1="0" y1="0" x2="0" y2="8"/></pattern><pattern id="p2d" width="7" height="7" patternUnits="userSpaceOnUse"><rect class="pbg" width="7" height="7"/><circle class="pdt" cx="3.5" cy="3.5" r="1.4"/></pattern><pattern id="p2x" width="8" height="8" patternUnits="userSpaceOnUse"><rect class="pbg" width="8" height="8"/><path class="pln" d="M0 0L8 8M8 0L0 8" style="stroke-width:1.4"/></pattern><marker id="p2a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="arrh" d="M0 0L10 5L0 10z"/></marker></defs><rect x="10" y="112" width="130" height="62" rx="8" class="box"/><text x="75.0" y="139.0" class="ts" text-anchor="middle"><tspan x="75.0" dy="0">12 datasets</tspan><tspan x="75.0" dy="16">checked at 09:00</tspan></text><path class="arr" d="M142 143L188 143" marker-end="url(#p2a)"/><polygon points="265,98 340,143 265,188 190,143" class="boxa"/><text x="265" y="139" class="tb ts" text-anchor="middle"><tspan x="265" dy="0">Newest data</tspan><tspan x="265" dy="14">present?</tspan></text><path class="arr" d="M265 98L265 62" marker-end="url(#p2a)"/><text x="273" y="86" class="tb ts" text-anchor="start"><tspan x="273" dy="0">Yes</tspan></text><rect x="205" y="22" width="120" height="40" rx="8" class="box"/><text x="265.0" y="46.0" class="ts" text-anchor="middle"><tspan x="265.0" dy="0">No message</tspan></text><path class="arr" d="M342 143L388 143" marker-end="url(#p2a)"/><text x="352" y="133" class="tb ts" text-anchor="start"><tspan x="352" dy="0">No</tspan></text><rect x="390" y="112" width="130" height="62" rx="8" class="box"/><text x="455.0" y="139.0" class="ts" text-anchor="middle"><tspan x="455.0" dy="0">Wait 30 minutes</tspan><tspan x="455.0" dy="16">(grace period)</tspan></text><path class="arr" d="M522 143L568 143" marker-end="url(#p2a)"/><polygon points="645,98 720,143 645,188 570,143" class="boxa"/><text x="645" y="139" class="tb ts" text-anchor="middle"><tspan x="645" dy="0">Loaded by</tspan><tspan x="645" dy="14">09:30?</tspan></text><path class="arr" d="M645 98L645 62" marker-end="url(#p2a)"/><text x="653" y="86" class="tb ts" text-anchor="start"><tspan x="653" dy="0">Yes</tspan></text><rect x="585" y="22" width="120" height="40" rx="8" class="box"/><text x="645.0" y="46.0" class="ts" text-anchor="middle"><tspan x="645.0" dy="0">No message</tspan></text><path class="arr" d="M645 188L645 226" marker-end="url(#p2a)"/><text x="653" y="212" class="tb ts" text-anchor="start"><tspan x="653" dy="0">No</tspan></text><rect x="565" y="228" width="160" height="56" rx="8" class="boxw"/><text x="645.0" y="252.0" class="ts" text-anchor="middle"><tspan x="645.0" dy="0">Alert names</tspan><tspan x="645.0" dy="16">the late dataset</tspan></text><path class="arr" d="M563 256L487 256" marker-end="url(#p2a)"/><rect x="330" y="228" width="155" height="56" rx="8" class="box"/><text x="407.5" y="252.0" class="ts" text-anchor="middle"><tspan x="407.5" dy="0">Sent to each</tspan><tspan x="407.5" dy="16">recipient by email</tspan></text><rect x="10" y="228" width="190" height="56" rx="8" class="dash"/><text x="105.0" y="252.0" class="ts" text-anchor="middle"><tspan x="105.0" dy="0">Suppression: pauses the</tspan><tspan x="105.0" dy="16">alert during maintenance</tspan></text></svg><figcaption><strong>Takeaway:</strong> two checks must fail, at 09:00 and at 09:30, before anyone receives a message.<span class="tx">Text equivalent: check all 12 datasets at 09:00. If a dataset has newest data, send nothing. If not, wait 30 minutes. If it has still not loaded by 09:30, send an alert that names the late dataset to each recipient by email. Suppression pauses the alert during planned maintenance.</span></figcaption></figure></section>
+</article>
+</main>
+<script>(function(){var slugs=["plain-language", "plain-language-cs", "simple-technical-english", "simple-technical-english-strict", "explainer", "concise-executive"];var tabs=document.querySelectorAll('[role=tab]');var blocks=document.querySelectorAll('.rend');function pick(){var m=/^#style=([a-z0-9-]+)$/.exec(window.location.hash);return m&&slugs.indexOf(m[1])>-1?m[1]:slugs[0];}function show(){var s=pick();blocks.forEach(function(b){b.hidden=b.getAttribute('data-style')!==s;});tabs.forEach(function(t){t.setAttribute('aria-selected',t.getAttribute('data-style')===s?'true':'false');});}document.documentElement.classList.add('js');window.addEventListener('hashchange',show);show();})();</script>
+</body>
+</html>

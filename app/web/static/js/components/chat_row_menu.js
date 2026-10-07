@@ -173,13 +173,16 @@
       item.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
+        const from = openTrigger;
+        const inRail = !!(from && from.closest(".rail"));
+        const list = from ? from.closest('[role="list"], ul, ol') : null;
         // Close BEFORE running: the action re-renders the list (and may open a
         // modal), and a menu still anchored to a row that no longer exists
         // would hang over the new one.
         close(false);
         Promise.resolve(action.run()).catch(() => {
           /* callers surface their own errors (toast on /chat, silent on the rail) */
-        });
+        }).then(() => returnFocus(from, inRail, list));
       });
       el.appendChild(item);
     }
@@ -203,6 +206,24 @@
     if (first) first.focus();
   }
 
+  function isShown(el) {
+    return !!el && el.isConnected && el.getClientRects().length > 0;
+  }
+
+  function returnFocus(from, inRail, list) {
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const sid = from && from.dataset.sessionId;
+    const scope = inRail ? document.querySelector(".rail") : list;
+    const twin = sid && scope
+      ? Array.from(scope.querySelectorAll(".chat-rowmenu-btn")).find((b) => b.dataset.sessionId === sid && isShown(b))
+      : null;
+    const heading = inRail ? document.getElementById("rail-chats-toggle") : null;
+    const nearestRow = list && list.isConnected ? Array.from(list.querySelectorAll(".chat-rowmenu-btn")).find(isShown) : null;
+    const target = [isShown(from) ? from : null, twin, heading && heading.tabIndex >= 0 && isShown(heading) ? heading : null, nearestRow].find(Boolean);
+    if (target) target.focus();
+  }
+
   /** Build the ⋮ button for one row. `session` is the row's session object
    *  (`{id, title, pinned, archived}`); the callbacks do the actual work and own
    *  their own error reporting + re-render. */
@@ -218,6 +239,7 @@
     // aria-label below stays the accessible name.
     btn.setAttribute("data-tip", "More actions");
     btn.innerHTML = KEBAB_SVG;
+    if (opts.session && opts.session.id) btn.dataset.sessionId = String(opts.session.id);
 
     // Read `opts.session` at OPEN time, never at build time. The two rail
     // renderers rebuild every row after every action, so a snapshot worked for
@@ -269,18 +291,12 @@
     }
 
     btn.addEventListener("click", (e) => {
-      // The row itself is a button (opens/navigates to the conversation) —
-      // without this the menu would open and the row would fire too.
       e.preventDefault();
       e.stopPropagation();
       // Re-stamped from the live row: a renamed conversation must not keep
       // announcing its old name to a screen reader.
       btn.setAttribute("aria-label", `More actions for ${label()}`);
       open(btn, buildActions());
-    });
-    // Same reason, for the row's own Enter/Space keydown handler.
-    btn.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") e.stopPropagation();
     });
     return btn;
   }

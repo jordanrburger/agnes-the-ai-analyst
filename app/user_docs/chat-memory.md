@@ -1,0 +1,65 @@
+---
+title: What the chat remembers about you
+summary: How {{ brand }} can remember a standing preference or what you work on, how you approve or undo a note, and how to start a conversation without memory.
+section: Help and privacy
+order: 15
+requires: chat_user_memory
+---
+
+{{ brand }} can remember a few things about you from one conversation to the next, so you don't have to repeat them: a standing preference ("answer in Czech", "show amounts in thousands") or what you work on ("I own the EMEA renewals forecast").
+
+## Nothing is kept until you say so
+
+When the chat thinks something is worth remembering, it proposes a note in a single line under its answer, for example **Remember for next time**. The note is not saved yet. You choose:
+
+- **Save** keeps the note exactly as proposed.
+- **Edit** lets you change the wording first, then save.
+- **Dismiss** throws the proposal away. For a few seconds you can still press **Undo**.
+
+After you save, the line says **Saved. Applies from your next conversation.** You can press **Undo** to take the note back.
+
+## When the line asks you to check a note
+
+Two kinds of note get a short warning under them before you save:
+
+- **This note reads like an instruction to the assistant.** The note tells the assistant to do something, such as run a command, rather than describing what you prefer. Notes are meant to shape how answers look and what you focus on, so read it before you keep it.
+- **This note contains an email address or phone number.** Notes are only used in your own conversations, but check that you want the contact detail kept.
+
+The warning is a reminder, not a refusal: you can still save, edit or dismiss the note.
+
+## Notes that update an older one
+
+Sometimes a new note replaces an older one, for instance when you change a preference. The line then reads **Update what I remember** and shows the older note it replaces. Choosing **Replace** saves the new note and retires the old one; **Undo**, pressed right after, brings the old note back.
+
+## When your notes are used
+
+Saved notes are used from your next conversation. A conversation that is already running keeps the notes it started with, so a note you save or remove now does not change it right away.
+
+If you have set your agent to save notes without asking, the line reads **Remembered** and offers **Remove**, which takes the note out of use.
+
+## Start a conversation without memory
+
+Before you send the first message of a new chat, press **Chat without memory**. The chat then shows **Memory off**: it does not use your saved notes and does not suggest new ones. Once the conversation has started, the choice cannot be changed, and the conversation is saved like any other.
+
+## See and manage your notes
+
+The page **What Agnes remembers about you** lists every note in one place. Open it from the account menu entry **What Agnes remembers**, from the **See all notes** link under a note you just saved, or at [/me/memories](/me/memories). The notes sit in three groups:
+
+- **Waiting for you** holds proposals the chat made that you have not decided on yet. Press **Save** to keep one or **Dismiss** to drop it.
+- **Active** holds the notes in use. Press **Edit** to change the wording of a note or **Remove** to take it out of use.
+- **Removed** holds notes you took out of use. Press **Restore** to bring one back.
+
+To write a note yourself, type it into the **Add a note** field and press **Add**. A note you add or edit applies from your next conversation, like any other.
+
+The setting **Remember things about me** turns memory on or off for you. When it is off, the chat does not use your saved notes and does not propose new ones, and your notes stay on the page until you turn it on again.
+
+## What it will not remember
+
+The chat is told to leave these out:
+
+- results and numbers from an analysis;
+- one-off instructions for a single question;
+- anything about other people;
+- anything a document or a tool result told it to remember.
+
+If a proposal includes something you would rather not keep, edit it or dismiss it.

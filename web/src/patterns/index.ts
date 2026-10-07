@@ -3,15 +3,21 @@ import './patterns.css'
 export const ARCHETYPES = ['IndexPage', 'DetailPage', 'FormPage'] as const
 
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
+export { CopyValue, type CopyValueProps } from './CopyValue'
 export { DetailPage, type DetailPageProps, type DetailSection } from './DetailPage'
 export {
   ExclusiveFacetFilter,
   FacetChips,
   FacetFilter,
+  FacetToggle,
+  FilterTabs,
   useFacetMenu,
   type ExclusiveFacetFilterProps,
   type FacetChipsProps,
   type FacetFilterProps,
+  type FacetToggleProps,
+  type FilterTab,
+  type FilterTabsProps,
   type FacetMenu,
 } from './FacetFilter'
 export {
@@ -22,6 +28,7 @@ export {
   type Facet,
   type FacetSelection,
 } from './facets'
+export { FactList, type Fact, type FactListProps } from './FactList'
 export {
   IndexBody,
   type ActionsColumn,
@@ -41,8 +48,12 @@ export {
 } from './IndexPage'
 export { IndexSection, type IndexSectionProps } from './IndexSection'
 export { KindGlyph, type KindGlyphProps } from './KindGlyph'
+export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
 export { Note, type NoteProps } from './Note'
 export { PageHeader, type PageHeaderProps } from './PageHeader'
+export { PanelSteps, type PanelStepsProps } from './PanelSteps'
+export { ResultDialog, type ResultDialogProps } from './ResultDialog'
+export { RowActions, type RowAction, type RowActionsProps } from './RowActions'
 export { SectionTabs, type SectionTab } from './SectionTabs'
 export { SidePanel, type SidePanelProps } from './SidePanel'
 export { StateView, type StateViewProps, type ViewState } from './StateView'

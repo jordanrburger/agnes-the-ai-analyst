@@ -59,6 +59,30 @@ def test_import_examples_is_typed_501_on_duckdb_backend(seeded_app):
     assert r.json()["error"] == "requires_postgres_backend"
 
 
+def test_list_examples_requires_admin(seeded_app):
+    r = seeded_app["client"].get("/api/admin/design-systems/examples", headers=_auth(seeded_app["analyst_token"]))
+    assert r.status_code == 403, r.text
+
+
+def test_list_examples_works_on_duckdb_backend(seeded_app):
+    from app.api.design_systems import load_example_design_systems
+
+    r = seeded_app["client"].get("/api/admin/design-systems/examples", headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert {e["slug"] for e in body["data"]} == {e["slug"] for e in load_example_design_systems()}
+    assert all(set(e) == {"slug", "name", "description"} for e in body["data"])
+
+
+def test_list_examples_is_503_when_the_image_ships_none(seeded_app, monkeypatch):
+    import app.api.design_systems as ds_api
+
+    monkeypatch.setattr(ds_api, "load_example_design_systems", list)
+    r = seeded_app["client"].get("/api/admin/design-systems/examples", headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"]["error"] == "examples_unavailable"
+
+
 def test_example_files_carry_no_customer_specific_hostnames():
     """Vendor-agnostic public repo: an example bundle must not pin a private
     deployment's host into every instance that imports it. Fonts are the only

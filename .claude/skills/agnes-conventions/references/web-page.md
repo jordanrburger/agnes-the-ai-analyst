@@ -107,9 +107,11 @@ are adding one). Otherwise the Jinja recipe above applies unchanged.
   from today's patterns are listed in #3132.
 - Page-specific parts (columns, API calls) live under
   `web/src/features/<page>/`; `web/src/features/knowledge-digests/` is the
-  worked example. The page's extracted stylesheet
-  (`app/web/static/css/<page>.css`, listed in the route entry's
-  `stylesheets`) stays subject to `tests/test_design_system_contract.py`.
+  worked example of the composition, but it predates the design-system
+  guard: its native `<button>`/`<select>` and its `stylesheets` are frozen in
+  `web/design-system-baseline.json`, not the pattern to copy. A new feature
+  uses `@keboola/design` components and adds no `stylesheets` entry (ESLint +
+  `web/src/design-system-baseline.test.ts`).
 - Data goes through `web/src/api/client.ts` (typed by `schema.d.ts`). A route
   without a `response_model` types as `unknown`: add the model server-side
   first, never cast around it.

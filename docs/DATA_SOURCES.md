@@ -292,6 +292,69 @@ data_source:
     location: us
 ```
 
+### Project moves and the billing project
+
+Every BigQuery path resolves the data project the same way:
+`BIGQUERY_PROJECT`, else the default BigQuery connection's `project`, else
+`data_source.bigquery.project`. The extract's jobs and view queries bill to
+the billing project (the connection's `billing_project`, else
+`data_source.bigquery.billing_project`, else the data project). A write that
+changes either (a default BigQuery connection created, edited, promoted or
+deleted, or a settings or setup-wizard save that changes a value the
+resolution reads, including `data_source.bigquery.billing_project` under a
+default connection that names no `billing_project` of its own) queues a
+rebuild of the BigQuery extract. Until it lands, every read
+connection, the long-lived DuckLake reader included, compares the project the
+extract attaches with the resolved data project on each read and withholds the
+service BigQuery source while they differ: a query on a BigQuery service view
+fails rather than read the old project. A data project Agnes cannot work out
+withholds it too.
+
+An extract built before the billing project was recorded in its attach target
+(`project=<data>` with no `billing_project`) is not withheld for that alone:
+it matches while its data project equals the resolved one, and keeps billing
+its view queries to the data project until it is rewritten. Every process
+checks the extract at startup and, when its attach target differs from the
+resolved one, queues an `analytics-rebuild` job that rewrites it, so an
+upgrade does not wait for the next sync. A recorded `billing_project` that
+differs from the resolved one is withheld like a data project move.
+
+### Enforcement modes: service or passthrough
+
+Each BigQuery source connection carries an enforcement mode
+(`config.enforcement_mode`), and a table can override it. It decides whose
+identity BigQuery sees for that table:
+
+- **`service`** (default): every read runs as the service account above, and
+  Agnes's groups, grants and table access policies decide who sees what.
+- **`passthrough`**: every read runs as the person asking, under the Google
+  account they connected on [My connections](/me/connections) (`agnes sources
+  connect bigquery`). BigQuery's own IAM, policy tags, masking and row access
+  policies apply per person, and Agnes can only narrow them. Passthrough keeps
+  no shared or materialized copy: `materialized` BigQuery rows, snapshots and
+  scans are refused, a
+  statement may not mix a passthrough table with another source, and anything Agnes
+  cannot run as the person is a structured refusal, never a silent read as
+  the service account. The service account above still serves table
+  registration and schema metadata.
+
+Set the connection's mode on the Data tab (`/admin/data-sources`, or the
+BigQuery step of **+ Add source**) or with
+`agnes admin connection mode <id> service|passthrough`. Override one table
+(`inherit`, `service`, `passthrough`) in its edit dialog on `/admin/tables` or
+with `agnes admin update-table --enforcement-mode`; overrides need Postgres
+app-state. A table's effective mode is its override, else its connection's
+mode (the pinned `connection_id`, else the default BigQuery connection), else
+`service`; it takes effect on the next request. One statement reads tables of
+one mode: a mix of passthrough and service tables is refused
+`mixed_enforcement_unsupported`. A change that moves tables back to `service`
+asks for confirmation (`enforcement_mode_would_widen`). The former
+instance-wide `data_source.bigquery.enforcement_mode` key is retired and
+ignored. Prerequisites (Postgres app-state, the Google client's redirect URI,
+per-person IAM), how service statements are checked while any table reads as
+passthrough, and every refusal reason:
+[`source-permissions.md`](source-permissions.md).
+
 ### Registering BigQuery tables
 
 Two ways, both API-first (no manual `table_registry` SQL).
@@ -337,6 +400,13 @@ Server-side only. Admins can POST `{sql, register_bq: {alias: bq_sql}}` to
 `/api/query/hybrid` (`app/api/query_hybrid.py`); the BigQuery sub-queries
 run server-side, where BQ credentials live, and the join runs against the
 server's local parquet views in a single DuckDB session.
+A `register_bq` sub-query that reads a passthrough BigQuery table is refused
+(`passthrough_path_unsupported`): the sub-queries run as the service
+account. While any table reads as passthrough, every sub-query is also checked
+against the tables BigQuery reports it reads
+([`source-permissions.md`](source-permissions.md#service-statements-while-any-table-reads-as-passthrough)).
+In every mode the hybrid statement may not call `bigquery_query`,
+`bigquery_scan`, `query` or `query_table`.
 
 Analysts who need to combine a local table with a remote one should
 `agnes snapshot create` a filtered slice of the remote table and join it

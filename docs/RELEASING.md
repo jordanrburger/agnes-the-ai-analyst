@@ -46,10 +46,13 @@ logic.
 `changelog.d/` fragment** (see the Changelog discipline section above).
 The version bump + CHANGELOG rename is cut once a day by
 `.github/workflows/daily-cut.yml`, which opens a PR labeled `release-cut` for
-a human to review and merge. It never merges or tags anything itself. After
-the bump it runs `uv lock`, so `uv.lock`'s own version line follows
-`pyproject.toml` — the image installs from the lock behind CI's blocking
-`lock-check`, and a cut PR that skipped this would fail its own checks.
+a human to review and merge. It never merges or tags anything itself. The cut
+rewrites `uv.lock`'s own version line in place, exactly as it does
+`pyproject.toml`'s — the image installs from the lock behind CI's blocking
+`lock-check`, and a cut PR that skipped this would fail its own checks. It
+does not run `uv lock`: a newer uv on the runner rewrites the lock's
+`revision` header, and `release-cut-approve.yml` then refuses the cut because
+`uv.lock` differs beyond the version line (this froze the 1.5.0 cut).
 
 This replaces the old rule ("the release-cut ships in the same PR that earns
 the version"), which made whichever PR happened to land last-with-content in
@@ -162,10 +165,13 @@ the merge queue:
 nobody ran it: tags, Releases and registry publishes simply did not happen. It
 now also triggers on a push to `main` that touches `pyproject.toml`, and its
 `detect` job proceeds only when that push actually **changed** the version, so
-a dependency bump or a tool-table edit is a no-op. It tags `github.sha`
-explicitly rather than main's HEAD, so a PR merging seconds after the cut
-cannot make it tag the wrong commit. Manual dispatch still works and is the
-repair path.
+a dependency bump or a tool-table edit is a no-op. It tags the commit that
+moved the version, found among every commit the push brought to `main`
+(`scripts/ci/find_version_bump.py`), rather than main's HEAD: the merge queue
+can land the cut together with later pull requests in one push, and the head
+commit alone then shows no version change. Manual dispatch still works and is
+the repair path; pass `-f target=<the cut's merge commit>`, since the default
+target is main's HEAD.
 
 **Two releases at once.** Firing automatically makes overlap possible where a
 hand-dispatched workflow made it unlikely, so two details exist for it. The
@@ -337,7 +343,10 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   head "diverged" rather than "ahead" — been analysed by Devin without a new
   issue posted at it (Devin's own "Devin Review" commit status on the head is the
   witness — only a status the Devin app itself created counts, never one merely
-  named like it). A head Devin never analysed still needs a fresh verdict or a person. An outside collaborator's PR needs a human approval. The cut PR is
+  named like it). A finding answered without a push (the description, a question,
+  a won't-fix) counts too once Devin's review of the current head has a resolved
+  thread for every finding it counted, so no empty commit is needed. A head Devin
+  never analysed still needs a fresh verdict or a person. An outside collaborator's PR needs a human approval. The cut PR is
   approved by `release-cut-approve.yml` instead (its commits are
   `github-actions[bot]`'s own, which the bridge cannot self-approve), and by
   a person only while that workflow has no token. A blocked PR names that
@@ -378,11 +387,13 @@ The semver tag + GitHub Release are created automatically as well:
 the repair is the manual dispatch the cut PR's body also carries:
 
 ```bash
-gh workflow run tag-release.yml -f tag=vX.Y.Z
+gh workflow run tag-release.yml -f tag=vX.Y.Z \
+  -f target=$(gh pr view <cut PR> --json mergeCommit --jq .mergeCommit.oid)
 ```
 
-(`target` defaults to `main`'s current HEAD, which is correct immediately
-after merging the cut PR, as long as nothing else merged in between.)
+(Name the cut's merge commit. `target` defaults to `main`'s current HEAD,
+which is wrong whenever anything merged after the cut, including a PR the
+merge queue landed in the same push; validation then refuses it.)
 `tag-release.yml` validates the tag against `pyproject.toml` and the
 `CHANGELOG.md` section at the target commit before creating anything
 server-side; re-dispatching is safe (see the workflow's own comments for the
@@ -757,6 +768,20 @@ that job fails, the `rollback-on-smoke-fail` job calls the reusable
 to the previous known-good build, marks the failed image as `:deprecated-*`,
 and opens a tracking issue labeled `bug`.
 
+The workflow's concurrency group is one per ref, but `cancel-in-progress`
+is off on `main` (#2735). A run on `main` that has started always completes:
+by the time the next merge lands, `build-and-push` has usually already
+published `:stable`/`:rapid`, and cancelling the run at that point killed
+`smoke-test` and left `rollback-on-smoke-fail` skipped, so an image reached
+every rapid-channel instance without the only automatic gate finishing.
+Main pushes now queue instead: GitHub runs one at a time, keeps at most one
+pending run, and a newer push replaces a pending one that has not started
+(that commit publishes nothing of its own and is carried by the newer build).
+The queue is also what keeps the floating tags monotonic: two overlapping main
+builds could otherwise finish out of order and the older one would re-point
+`:stable`/`:rapid` back to itself. Feature branches keep cancelling
+superseded runs, which is the force-push dedup the group was written for.
+
 ### `rollback.yml` — reusable + manual rollback
 
 Two entry points:
@@ -795,8 +820,7 @@ Notes:
   a mid-step interruption leaves production healthy with at-worst missing
   audit metadata.
 - Concurrency: `cancel-in-progress: false` (overrides the caller workflow's
-  cancellation policy) so a subsequent push to `main` won't kill a
-  rollback mid-flight.
+  cancellation policy) so a rollback is never killed mid-flight.
 
 ### `promote-daily.yml` — the daily delivery channel
 

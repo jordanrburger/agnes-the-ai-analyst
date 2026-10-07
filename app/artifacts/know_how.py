@@ -25,7 +25,12 @@ from pathlib import Path
 PLUGIN_DIR = Path(__file__).resolve().parents[2] / "src" / "_builtin_marketplace" / "plugins" / "artifact-publisher"
 
 #: Reading order: the core skill first, then its two companions.
-SKILL_ORDER: tuple[str, ...] = ("artifact-publisher", "artifact-live-data", "artifact-collaboration")
+SKILL_ORDER: tuple[str, ...] = (
+    "artifact-publisher",
+    "artifact-live-data",
+    "artifact-collaboration",
+    "artifact-content-systems",
+)
 
 #: The subagent file ``GET /agent`` serves.
 AGENT_FILE = PLUGIN_DIR / "agents" / "artifacts-assistant.md"

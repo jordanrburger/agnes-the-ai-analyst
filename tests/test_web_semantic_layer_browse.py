@@ -1244,6 +1244,53 @@ class TestObjectDetail:
         # The fuller nuance moved to a short note under the panel.
         assert "statically checkable today" in body
 
+    def test_untyped_extension_values_render_on_both_object_reads(self, seeded_app):
+        doc = {
+            "semantic_model": [
+                {
+                    "name": "untyped",
+                    "datasets": [{"name": "orders", "fields": []}],
+                    "custom_extensions": [
+                        {
+                            "vendor_name": "AGNES",
+                            "data": json.dumps(
+                                {
+                                    "constraints": [
+                                        {
+                                            "name": 404,
+                                            "constraint_type": 7,
+                                            "description": 12,
+                                            "rule": "x > 0",
+                                        }
+                                    ],
+                                    "glossary": [{"term": 2026, "definition": "Fiscal year.", "description": 3}],
+                                }
+                            ),
+                        }
+                    ],
+                }
+            ]
+        }
+        _seed_document("untyped", doc)
+        c = seeded_app["client"]
+        headers = _auth(seeded_app["admin_token"])
+
+        page = c.get("/semantic-layer/untyped/constraint:404", headers=headers)
+        assert page.status_code == 200
+        assert "&middot; 7</p>" in page.text
+
+        api = c.get("/api/semantic-models/untyped/objects/constraint:404", headers=headers)
+        assert api.status_code == 200
+        body = api.json()
+        assert body["object_name"] == "404"
+        assert body["description"] == "12"
+        assert body["constraint"]["constraint_type"] == "7"
+
+        glossary = c.get("/api/semantic-models/untyped/objects/glossary:2026", headers=headers)
+        assert glossary.status_code == 200
+        assert glossary.json()["object_name"] == "2026"
+        assert c.get("/semantic-layer/untyped/glossary:2026", headers=headers).status_code == 200
+
     def test_object_name_with_a_slash_is_reachable(self, seeded_app):
         """Devin #1398: an object name/term carrying a `/` (a glossary phrase
         like "ARR/MRR") must open its detail page — the object_id is a `:path`

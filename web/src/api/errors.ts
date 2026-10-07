@@ -15,10 +15,16 @@ export class ApiError extends Error {
     message: string,
     readonly status: number,
     readonly fieldErrors: readonly FieldError[] = [],
+    readonly detail?: unknown,
   ) {
     super(message)
     this.name = 'ApiError'
   }
+}
+
+export function rawDetail(error: unknown): unknown {
+  if (!error || typeof error !== 'object' || !('detail' in error)) return undefined
+  return (error as { detail: unknown }).detail
 }
 
 export function fieldErrors(error: unknown): FieldError[] {
@@ -52,7 +58,12 @@ export async function unwrap<T>(
 ): Promise<T> {
   const { data, error, response } = await p
   if (error !== undefined || !response.ok) {
-    throw new ApiError(errorDetail(error, response), response.status, fieldErrors(error))
+    throw new ApiError(
+      errorDetail(error, response),
+      response.status,
+      fieldErrors(error),
+      rawDetail(error),
+    )
   }
   return data as T
 }

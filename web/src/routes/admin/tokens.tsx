@@ -13,7 +13,7 @@ import type { AdminToken, TokenSort, TokenStatusFilter } from '../../features/to
 
 const SUBTITLE =
   'Personal access tokens across all users — for incident response and offboarding. ' +
-  'A token carries the issuing user’s own access: whatever they can reach through ' +
+  "A token carries the issuing user's own access: whatever they can reach through " +
   'group membership and resource grants, the token can reach too, until it expires or ' +
   'is revoked. Accounts and group membership are on the People tab.'
 
@@ -84,7 +84,7 @@ function AdminTokensRoute() {
         error: tokens.error,
       }}
       search={{
-        label: 'Filter by owner email',
+        label: 'Filter by user email',
         placeholder: 'Search by owner email…',
         value: owner,
         onChange: setOwner,
@@ -108,7 +108,13 @@ function AdminTokensRoute() {
         rowClassName: (t) => rowStatusClass(computeStatus(t, Date.now())),
         messages: {
           loading: 'Loading tokens…',
-          empty: 'No tokens issued yet.',
+          empty: (
+            <>
+              No tokens issued yet.
+              <br />
+              Personal access tokens appear here once a user issues one.
+            </>
+          ),
           nothingFound: 'No tokens match these filters.',
           failed: tokens.error ? 'Failed to load tokens: ' + tokens.error.message : undefined,
         },

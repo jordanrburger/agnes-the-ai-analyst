@@ -323,7 +323,7 @@ def accept(fact: dict[str, Any], *, docs: list[Document]) -> dict[str, Any]:
 
 def finalize(gold: dict[str, Any]) -> dict[str, Any]:
     """Strip review bookkeeping, leaving the plain shape the scorer consumes."""
-    strip = ("_agreement", "_reviewed", "_attr_conflicts")
+    strip = ("_agreement", "_reviewed", "_attr_conflicts", "merged_from")
     return {
         bucket: [{k: v for k, v in f.items() if k not in strip} for f in gold.get(bucket) or []]
         for bucket in ("nodes", "edges")

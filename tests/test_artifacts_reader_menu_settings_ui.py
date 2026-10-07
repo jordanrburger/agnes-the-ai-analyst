@@ -16,7 +16,7 @@ import pytest
 from app.api import artifacts
 from src.artifacts.reader_menu import READER_MENU_ITEMS
 from tests.test_artifacts_api import _fake_require_level
-from tests.test_artifacts_web import FakeDesignSystemsRepo, _make_pub
+from tests.test_artifacts_web import FakeDecisionsRepo, FakeDesignSystemsRepo, _make_pub
 
 
 @pytest.fixture
@@ -48,9 +48,10 @@ def fake_config() -> dict:
 @pytest.fixture
 def fake_service(fake_repo, fake_comments_repo, fake_config):
     from app.instance_config import artifacts_limits
+    from src.artifacts.decisions import Decisions
     from src.artifacts.service import ArtifactsService
 
-    return ArtifactsService(
+    service = ArtifactsService(
         repo=fake_repo,
         comments_repo=fake_comments_repo,
         store=__import__("tests.artifacts.fakes", fromlist=["FakeObjectStore"]).FakeObjectStore(),
@@ -58,6 +59,8 @@ def fake_service(fake_repo, fake_comments_repo, fake_config):
         config=fake_config,
         design_systems_repo=FakeDesignSystemsRepo(),
     )
+    service._decisions = Decisions(service, FakeDecisionsRepo())
+    return service
 
 
 @pytest.fixture

@@ -194,7 +194,16 @@ the plugin detail page's file list and bundle size apply the same exclusion.
 
 **Cache:** content-addressed bare repos at `${DATA_DIR}/marketplaces/git-cache/`
 keyed by sha256(filtered content). Two users with the same RBAC view share one
-repo; content change → new repo next to the old one. No TTL / prune yet.
+repo; content change → new repo next to the old one. Every request refreshes
+its repo's modification time, which is the cache's last-access clock. A cache
+miss starts a background sweep once its build finishes or fails (at most one
+per 10 minutes, one process at a time via `.evict.lock`) that removes
+abandoned `.tmp-*` builds older than 6 hours, removes repos not served for 7
+days, and then evicts the least
+recently served repos until the cache fits `marketplace.git_cache_max_mb`
+(default 5120, editable in `/admin/server-config`). A repo served or built in
+the last 30 minutes is never evicted, and an evicted repo is rebuilt on its
+next request.
 
 ## Updating an uploaded plugin
 
@@ -266,6 +275,18 @@ bundle onto the **same entity** rather than requiring a new one.
 - Both paths feed the same served `marketplace.zip` / `marketplace.git`; a
   promoted update invalidates the served ETag so `marketplace.zip`
   consumers see it on their next fetch.
+
+### Content systems in the Store
+
+A Store skill whose tree carries a `content-system.json` is a content system
+([`artifacts.md` → Content systems](artifacts.md#content-systems)). It is
+served through `/marketplace.zip` and `/marketplace.git` like any other
+skill, but its tree is fixed — one generated `SKILL.md` (frontmatter
+`disable-model-invocation: true`) next to the payload and nothing else — and
+it is published from the payload (`agnes content-system publish`), never by
+uploading a hand-edited `SKILL.md`. The built-in content systems ship inside
+the `artifact-publisher` plugin of the built-in marketplace as the
+`artifact-content-systems` skill, and that plugin's Library page lists them.
 
 ## User registration inside Claude Code
 

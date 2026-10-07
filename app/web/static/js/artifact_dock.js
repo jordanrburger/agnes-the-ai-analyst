@@ -3,7 +3,9 @@
 
   var MODES = ["off", "text", "pick", "region"];
   var DEFAULT_MODE = "text";
+  var MODE_SETTLE_MS = 300;
   var TITLE_MAX = 120;
+  var PNG_DATA_URL = "data:image/png;base64,";
 
   function cleanTitle(title) {
     var t = typeof title === "string" ? title.trim() : "";
@@ -146,10 +148,14 @@
     var generation = 0;
     var chipExpanded = false;
 
+    var now = typeof o.now === "function" ? o.now : function () { return Date.now(); };
+    var modeChangedAt = -Infinity;
+
     function probe() {
       if (typeof o.readerActing === "function") return o.readerActing();
       var nav = typeof navigator !== "undefined" ? navigator : null;
-      if (!nav || !nav.userActivation || typeof nav.userActivation.isActive !== "boolean") return null;
+      if (!frame || typeof document === "undefined" || document.activeElement !== frame) return false;
+      if (!nav || !nav.userActivation || typeof nav.userActivation.isActive !== "boolean") return true;
       return nav.userActivation.isActive;
     }
 
@@ -193,7 +199,7 @@
       var d = panel.describe();
       if (chipEls.text) chipEls.text.textContent = staged ? d.text : "";
       if (chipEls.label) chipEls.label.textContent = staged ? d.label : "";
-      var cut = !!staged && d.full.length > 0 && d.text.indexOf(d.full) !== 0;
+      var cut = !!staged && d.truncated === true;
       if (chipEls.more) {
         chipEls.more.hidden = !cut;
         chipEls.more.textContent = chipExpanded ? "Show less" : "Show all";
@@ -203,7 +209,24 @@
         chipEls.full.textContent = cut ? d.full : "";
         chipEls.full.hidden = !(cut && chipExpanded);
       }
+      renderThumbnails(staged ? d.images || [] : []);
       box.hidden = !staged;
+    }
+
+    function renderThumbnails(urls) {
+      var holder = chipEls.images;
+      if (!holder) return;
+      var thumbs = [];
+      for (var i = 0; i < urls.length; i++) {
+        if (typeof urls[i] !== "string" || urls[i].indexOf(PNG_DATA_URL) !== 0) continue;
+        var img = document.createElement("img");
+        img.className = "cloud-chat-artifact-selection-thumb";
+        img.setAttribute("alt", "Chart image " + (thumbs.length + 1) + " sent with your question");
+        img.setAttribute("src", urls[i]);
+        thumbs.push(img);
+      }
+      holder.replaceChildren.apply(holder, thumbs);
+      holder.hidden = !thumbs.length;
     }
 
     function clearStaged() {
@@ -232,6 +255,7 @@
       }
       if (data.type === "ask-ready") { sendMode(); return; }
       if (data.type === "ask-select" || data.type === "ask-pick" || data.type === "ask-region" || data.type === "ask-capture-start") {
+        if (now() - modeChangedAt < MODE_SETTLE_MS) return;
         if (panel.accept(data)) {
           chipExpanded = false;
           renderChip();
@@ -341,6 +365,7 @@
         var t = e.target;
         if (!t || t.type !== "radio") return;
         panel.setMode(MODES.indexOf(t.value) >= 0 ? t.value : "off");
+        modeChangedAt = now();
         sendMode();
         notify("mode");
       });

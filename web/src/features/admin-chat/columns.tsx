@@ -1,4 +1,4 @@
-import type { Column } from '../../patterns'
+import { RowActions, type Column } from '../../patterns'
 import type { ChatSession } from './types'
 
 export const CHAT_SESSION_COLUMNS: Column<ChatSession>[] = [
@@ -16,13 +16,11 @@ export function chatSessionRowActions(
   onKill: (s: ChatSession) => void,
 ) {
   return (
-    <>
-      <button type="button" className="btn btn-secondary btn-sm" onClick={() => onTail(s)}>
-        Tail
-      </button>{' '}
-      <button type="button" className="btn btn-secondary btn-sm" onClick={() => onKill(s)}>
-        Kill
-      </button>
-    </>
+    <RowActions
+      actions={[
+        { label: 'Tail', onClick: () => onTail(s) },
+        { label: 'Kill', tone: 'danger', onClick: () => onKill(s) },
+      ]}
+    />
   )
 }

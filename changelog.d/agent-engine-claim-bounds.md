@@ -1,3 +1,0 @@
-### Fixed
-
-- An agent execution profile no longer makes every turn on the kai engine fail when an instance ceiling (`agents.execution.max_turns_ceiling`, `tool_timeout_s_ceiling`, `run_budget_usd_ceiling`) is set above what the engine accepts. The engine rejects the whole session token on an out-of-bounds value, so the `sandbox_profile` claim is now clamped to the engine's own limits (1000 turns, 7 200 s per tool call, 1000 USD per turn). The native runner keeps the instance's ceilings. An egress host longer than 253 characters is refused when the profile is saved and dropped from a stored profile.

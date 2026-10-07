@@ -41,6 +41,8 @@ ALL_ROLES = ("api", "gateway", "worker")
         ("worker", "extraction", ("worker",), ("extraction",), False, True),
         ("worker", "extraction", ALL_ROLES, ("heavy", "light"), False, False),
         ("worker", "heavy", ALL_ROLES, ("heavy", "light"), False, True),
+        ("worker", "agent", ALL_ROLES, ("heavy", "light", "agent"), False, True),
+        ("worker", "agent", ("worker",), ("extraction",), False, False),
     ],
 )
 def test_request_matches(target, lane, roles, lanes, is_scheduler, expected):
@@ -62,6 +64,9 @@ def test_api_literals_match_the_shared_vocabulary():
     from app.worker.registry import _VALID_LANES
 
     assert tuple(_VALID_LANES) == pr.WORKER_LANES
+    from cli.commands.admin_process import _LANES
+
+    assert _LANES == pr.WORKER_LANES
 
 
 # ---------------------------------------------------------------------------
@@ -468,11 +473,12 @@ def test_every_restart_section_names_its_processes():
 def test_restart_targets_only_for_restart_effect():
     from app.api.admin import _restart_targets
 
-    assert _restart_targets({"session_analysis": "restart", "theme": "live"}) == ["scheduler"]
-    assert _restart_targets({"session_analysis": "live"}) == []
+    assert _restart_targets({"data_source": "restart", "theme": "live"}) == ["scheduler", "worker"]
+    assert _restart_targets({"data_source": "live"}) == []
     assert _restart_targets({"chat": "restart", "data_source": "restart"}) == ["scheduler", "worker", "api", "gateway"]
     assert _restart_targets({"telegram": "restart"}) == []
-    assert _restart_targets({"acl_sync": "restart"}) == ["scheduler"]
+    # Rows the scheduler re-derives every minute (#2855) offer no restart.
+    assert _restart_targets({"acl_sync": "restart", "session_analysis": "restart"}) == []
 
 
 def test_backstop_exits_non_zero(monkeypatch):

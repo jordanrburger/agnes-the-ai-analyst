@@ -30,6 +30,7 @@ land in ``usage_events`` via ``UsageRepository.emit_server_event``.
 from __future__ import annotations
 
 import logging
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -53,6 +54,25 @@ router = APIRouter(prefix="/api/stack", tags=["stack"])
 class SubscribeRequest(BaseModel):
     resource_type: str
     resource_id: str
+
+
+class StackItem(BaseModel):
+    id: str
+    name: Optional[str] = None
+    description: Optional[str] = None
+    icon: Optional[str] = None
+    color: Optional[str] = None
+    requirement: Literal["available", "required"]
+    in_stack: bool
+    materialized: bool
+
+
+class StackItemsResponse(BaseModel):
+    items: List[StackItem]
+
+
+class SubscribeResponse(BaseModel):
+    subscribed: bool
 
 
 # ---------------------------------------------------------------------------
@@ -115,7 +135,7 @@ def _emit_event(
 # ---------------------------------------------------------------------------
 
 
-@router.get("")
+@router.get("", response_model=StackItemsResponse)
 async def list_stack(
     type: str,
     user: dict = Depends(get_current_user),
@@ -149,7 +169,7 @@ async def list_stack(
     return {"items": items}
 
 
-@router.get("/browse")
+@router.get("/browse", response_model=StackItemsResponse)
 async def browse_stack(
     type: str,
     user: dict = Depends(get_current_user),
@@ -223,7 +243,7 @@ def unsubscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None
     )
 
 
-@router.post("/subscribe")
+@router.post("/subscribe", response_model=SubscribeResponse)
 async def subscribe(
     payload: SubscribeRequest,
     user: dict = Depends(get_current_user),

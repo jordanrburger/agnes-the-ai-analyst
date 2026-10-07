@@ -76,6 +76,26 @@ def test_set_title_overwrites(repo):
     assert repo.get_session(s.id).title == "Second"
 
 
+def test_create_session_accepts_an_origin_on_both_backends(repo, request):
+    s = repo.create_session(user_email="u@x.com", surface=Surface.API, agent_id="a1", origin="agent_pat")
+    expected = "agent_pat" if request.node.callspec.params["repo"] == "pg" else None
+    assert repo.get_session(s.id).origin == expected
+
+
+def test_escalate_origin_on_both_backends(repo, request):
+    s = repo.create_session(user_email="u@x.com", surface=Surface.API, agent_id="a1", origin="session")
+    pg = request.node.callspec.params["repo"] == "pg"
+    assert repo.escalate_origin(s.id, "agent_pat", keep=("agent_pat",)) is pg
+    assert repo.get_session(s.id).origin == ("agent_pat" if pg else None)
+
+
+def test_escalate_origin_unless_private_admits_a_session_that_is_not_private(repo, request):
+    s = repo.create_session(user_email="u@x.com", surface=Surface.WEB, origin="session")
+    pg = request.node.callspec.params["repo"] == "pg"
+    assert repo.escalate_origin(s.id, "foreign_driver", keep=("foreign_driver",), unless_private=True) is True
+    assert repo.get_session(s.id).origin == ("foreign_driver" if pg else None)
+
+
 def test_set_title_if_unset_fills_only_an_empty_title(repo):
     s = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
     assert repo.get_session(s.id).title in (None, "")
@@ -908,3 +928,78 @@ def test_the_bound_lookup_never_answers_an_unbound_or_foreign_row(repo):
     if not _is_duckdb(repo):
         _create_bound(repo, user="someone.else@x.com")
     assert repo.find_profile_session("reader@x.com", "artifact-discuss", "shr_abc", artifact_bound=True) is None
+
+
+_INVALID_SESSION_IDS = ["..", "a/b", "a\\b", ".hidden", "x" * 129, "chat\x00x", "chat_abc\n"]
+
+
+def _session_count(repo) -> int:
+    if hasattr(repo, "_conn") and repo._conn is not None:
+        return repo._conn.execute("SELECT COUNT(*) FROM chat_sessions").fetchone()[0]
+    with repo._engine.connect() as conn:
+        return conn.execute(sa.text("SELECT COUNT(*) FROM chat_sessions")).scalar_one()
+
+
+@pytest.fixture(params=["duckdb", "pg"])
+def fork_repo(request, tmp_path):
+    if request.param == "duckdb":
+        repo = _make_duckdb_repo(tmp_path)
+        return repo, repo
+    from src.repositories.chat_session_participants_pg import ChatSessionParticipantPgRepository
+
+    sessions = _make_pg_repo(request.getfixturevalue("pg_engine"))
+    return sessions, ChatSessionParticipantPgRepository(sessions._engine)
+
+
+@pytest.mark.parametrize("bad", _INVALID_SESSION_IDS)
+def test_create_session_refuses_an_unsafe_session_id(repo, bad):
+    with pytest.raises(ValueError):
+        repo.create_session(user_email="u@x.com", surface=Surface.WEB, session_id=bad)
+    assert _session_count(repo) == 0
+
+
+def test_create_session_accepts_both_minted_id_shapes(repo):
+    minted = f"chat_{uuid.uuid4().hex[:12]}"
+    engine = str(uuid.uuid4())
+    assert repo.create_session(user_email="u@x.com", surface=Surface.WEB, session_id=minted).id == minted
+    assert repo.create_session(user_email="u@x.com", surface=Surface.WEB, session_id=engine).id == engine
+
+
+@pytest.mark.parametrize("bad", _INVALID_SESSION_IDS)
+def test_fork_methods_refuse_an_unsafe_session_id(fork_repo, bad):
+    sessions, forks = fork_repo
+    s0 = sessions.create_session(user_email="o@x.com", surface=Surface.WEB)
+    with pytest.raises(ValueError):
+        forks.fork_session_as_co_session(
+            s0.id,
+            owner_email="o@x.com",
+            owner_user_id="o1",
+            invitee_email="i@x.com",
+            invitee_user_id="i1",
+            session_id=bad,
+        )
+    assert _session_count(sessions) == 1
+    co = forks.fork_session_as_co_session(
+        s0.id, owner_email="o@x.com", owner_user_id="o1", invitee_email="i@x.com", invitee_user_id="i1"
+    )
+    with pytest.raises(ValueError):
+        forks.fork_co_session_to_private(source_session_id=co.id, owner_email="i@x.com", session_id=bad)
+    assert _session_count(sessions) == 2
+
+
+def test_fork_methods_accept_a_minted_uuid(fork_repo):
+    sessions, forks = fork_repo
+    s0 = sessions.create_session(user_email="o@x.com", surface=Surface.WEB)
+    co_id, private_id = str(uuid.uuid4()), str(uuid.uuid4())
+    co = forks.fork_session_as_co_session(
+        s0.id,
+        owner_email="o@x.com",
+        owner_user_id="o1",
+        invitee_email="i@x.com",
+        invitee_user_id="i1",
+        session_id=co_id,
+    )
+    assert co.id == co_id
+    assert forks.fork_co_session_to_private(source_session_id=co.id, owner_email="i@x.com", session_id=private_id) == (
+        private_id
+    )

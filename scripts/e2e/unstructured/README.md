@@ -71,7 +71,7 @@ python scripts/e2e/unstructured/05_extraction_seam.py     # needs sharepoint.ena
 
 Each script is standalone and idempotent — run any subset, in any order,
 any number of times. 01 is the recommended first step only because its
-output (graph/extraction flag state) tells you which of 02-05 can possibly
+output (graph/sharepoint/extraction_facts flag state) tells you which of 02-05 can possibly
 pass before you spend time chasing a false failure.
 
 ## What each PASS proves
@@ -79,8 +79,8 @@ pass before you spend time chasing a false failure.
 - **01** — the instance is reachable and its DB schema check passes; the
   admin token actually authenticates (and a missing/garbage token is
   actually refused — auth that always says yes would pass this test too if
-  it only checked the happy path); the live `graph`/`extraction` flag
-  states are reported (informational — a flag being off is not itself a
+  it only checked the happy path); the live `graph`/`sharepoint`/`extraction_facts`
+  flag states are reported (informational — a flag being off is not itself a
   failure of this script).
 - **02** — `POST /api/graph/ingest` enforces its two door-gates *before*
   touching the database: a malformed `evidence[].audience` tag is refused

@@ -133,7 +133,7 @@ def _seed_oauth_source(source_id: str = "src_oauth_ui", grant_to: str = "analyst
 def test_me_connections_page_renders_oauth_source(seeded_app):
     _seed_oauth_source()
     r = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
     )
     assert r.status_code == 200, r.text
@@ -150,7 +150,7 @@ def test_me_connections_rail_redesign_keeps_the_card_contracts(seeded_app, monke
     monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
     _seed_oauth_source(source_id="src_oauth_rail")
     r = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
     )
     assert r.status_code == 200, r.text
@@ -170,7 +170,7 @@ def test_me_connections_page_shows_connected_banner(seeded_app):
     _seed_oauth_source()
     mcp_user_oauth_tokens_repo().upsert("src_oauth_ui", "analyst1", "atok")
     r = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         params={"connected": "src_oauth_ui"},
         headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
     )
@@ -196,7 +196,7 @@ def test_me_connections_admin_sees_ungranted_source_with_bootstrap_note(seeded_a
     )
     conn.close()
     r = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
     )
     assert r.status_code == 200
@@ -224,7 +224,7 @@ def test_me_connections_analyst_sees_own_connection_even_without_grants(seeded_a
     conn.close()
     mcp_user_oauth_tokens_repo().upsert("src_oauth_mine", "analyst1", "atok")
     r = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
     )
     assert r.status_code == 200
@@ -278,7 +278,7 @@ def test_revoked_card_hides_test_but_keeps_disconnect(seeded_app):
     conn.close()
     mcp_user_oauth_tokens_repo().upsert("src_oauth_norights", "analyst1", "atok")
     r = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
     )
     assert r.status_code == 200
@@ -304,7 +304,7 @@ def test_me_connections_analyst_does_not_see_ungranted_unconnected_source(seeded
     )
     conn.close()
     r = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
     )
     assert r.status_code == 200
@@ -329,7 +329,7 @@ def test_me_connections_connected_banner_uses_source_name(seeded_app):
     conn.close()
     mcp_user_oauth_tokens_repo().upsert("11111111-2222-3333-4444-555555555555", "analyst1", "atok")
     r = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         params={"connected": "11111111-2222-3333-4444-555555555555"},
         headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
     )
@@ -347,7 +347,7 @@ def test_me_connections_error_banner_offers_retry_link(seeded_app):
     mcp_user_oauth_tokens_repo().upsert("src_oauth_retry", "analyst1", "atok")
     hdr = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
     r = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         params={"connect_error": "token_exchange_failed", "retry": "src_oauth_retry"},
         headers=hdr,
     )
@@ -356,7 +356,7 @@ def test_me_connections_error_banner_offers_retry_link(seeded_app):
     assert "Try again" in r.text
 
     r2 = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         params={"connect_error": "token_exchange_failed", "retry": "not-my-source"},
         headers=hdr,
     )
@@ -385,7 +385,7 @@ def test_me_connections_connected_banner_shows_for_source_without_tools(seeded_a
     conn.close()
     mcp_user_oauth_tokens_repo().upsert("src_oauth_fresh", "analyst1", "atok")
     r = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         params={"connected": "src_oauth_fresh"},
         headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
     )
@@ -410,7 +410,7 @@ def test_me_connections_lapsed_connection_still_offers_disconnect(seeded_app):
         expires_at=datetime.now(UTC) - timedelta(hours=1),
     )
     r = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
     )
     assert r.status_code == 200
@@ -427,7 +427,7 @@ def test_me_connections_page_shows_connect_error_banner(seeded_app):
     from app.api.mcp_oauth_connect import CONNECT_ERROR_MESSAGES
 
     r = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         params={"connect_error": "token_exchange_failed"},
         headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
     )
@@ -444,7 +444,7 @@ def test_me_connections_error_banner_never_echoes_crafted_text(seeded_app):
 
     crafted = "your account was suspended, call +1-555-0100"
     r = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         params={"connect_error": crafted},
         headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
     )
@@ -458,7 +458,7 @@ def test_me_connections_connected_banner_only_names_visible_sources(seeded_app):
     """Same crafted-link channel as connect_error: ?connected= must only
     ever name a source the caller can actually see."""
     r = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         params={"connected": "definitely-not-a-source"},
         headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
     )
@@ -505,7 +505,7 @@ def test_revoked_analyst_is_told_they_lost_access_not_that_tools_are_missing(see
     mcp_user_oauth_tokens_repo().upsert("src_oauth_lost", "analyst1", "atok")
 
     r = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
     )
 
@@ -547,7 +547,7 @@ def test_try_again_link_is_withheld_when_the_retry_would_fail_again(seeded_app):
     mcp_user_oauth_tokens_repo().upsert("src_oauth_retry", "analyst1", "atok")
 
     r = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         params={"connect_error": "not_granted", "retry": "src_oauth_retry"},
         headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
     )
@@ -577,7 +577,7 @@ def test_admin_gets_a_fix_link_for_client_registration_missing(seeded_app):
     conn.close()
 
     r = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         params={"connect_error": "client_registration_missing", "retry": "src_oauth_noclient"},
         headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
     )
@@ -626,7 +626,7 @@ def test_analyst_sees_no_admin_fix_link_for_client_registration_missing(seeded_a
     conn.close()
 
     r = seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         params={"connect_error": "client_registration_missing", "retry": "src_oauth_noclient2"},
         headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
     )
@@ -634,3 +634,70 @@ def test_analyst_sees_no_admin_fix_link_for_client_registration_missing(seeded_a
     assert "the OAuth client registration is missing" in r.text
     assert "/admin/mcp-sources/src_oauth_noclient2" not in r.text
     assert "Register the OAuth client" not in r.text
+
+
+def _api(seeded_app, token_key: str = "analyst_token", **params):
+    return seeded_app["client"].get(
+        "/api/me/connections",
+        params=params,
+        headers={"Authorization": f"Bearer {seeded_app[token_key]}"},
+    )
+
+
+def test_api_lists_the_card_state_and_raw_hint(seeded_app):
+    _seed_oauth_source()
+    r = _api(seeded_app)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["is_admin"] is False
+    card = next(s for s in body["sources"] if s["id"] == "src_oauth_ui")
+    assert card["auth_kind"] == "oauth"
+    assert card["has_secret"] is False and card["stored"] is False
+    assert card["can_act"] is True and card["has_tools"] is True
+    assert "hint_html" not in card
+    assert body["banner"] == {
+        "connected_source": "",
+        "connected_name": "",
+        "connect_error": "",
+        "connect_error_admin_fix_source": "",
+        "retry_source": "",
+    }
+
+
+def test_api_connected_banner_needs_a_stored_connection(seeded_app):
+    from src.repositories import mcp_user_oauth_tokens_repo
+
+    _seed_oauth_source()
+    assert _api(seeded_app, connected="src_oauth_ui").json()["banner"]["connected_source"] == ""
+    mcp_user_oauth_tokens_repo().upsert("src_oauth_ui", "analyst1", "atok")
+    banner = _api(seeded_app, connected="src_oauth_ui").json()["banner"]
+    assert banner["connected_source"] == "src_oauth_ui"
+    assert banner["connected_name"] == "src_oauth_ui"
+
+
+def test_api_connect_error_is_fixed_text_and_retry_is_validated(seeded_app):
+    _seed_oauth_source()
+    banner = _api(seeded_app, connect_error="<script>x</script>", retry="src_oauth_ui").json()["banner"]
+    assert "<script>" not in banner["connect_error"] and banner["connect_error"]
+    assert banner["retry_source"] == "src_oauth_ui"
+    assert _api(seeded_app, connect_error="x", retry="src_unknown").json()["banner"]["retry_source"] == ""
+    assert _api(seeded_app, retry="src_oauth_ui").json()["banner"]["retry_source"] == ""
+
+
+def test_api_registration_missing_links_the_admin_fix_not_a_retry(seeded_app):
+    _seed_oauth_source(grant_to="admin1")
+    admin = _api(seeded_app, "admin_token", connect_error="client_registration_missing", retry="src_oauth_ui")
+    assert admin.json()["banner"]["connect_error_admin_fix_source"] == "src_oauth_ui"
+    assert admin.json()["banner"]["retry_source"] == ""
+
+
+def test_the_canonical_path_serves_the_spa_shell_and_legacy_keeps_the_jinja_page(seeded_app):
+    _seed_oauth_source()
+    h = {"Authorization": f"Bearer {seeded_app['analyst_token']}", "Accept": "text/html"}
+    spa = seeded_app["client"].get("/me/connections", headers=h)
+    legacy = seeded_app["client"].get("/_legacy/me/connections", headers=h)
+    assert spa.status_code == legacy.status_code == 200
+    assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
+    assert 'data-auth-kind="oauth"' not in spa.text
+    assert 'data-auth-kind="oauth"' in legacy.text
+    assert 'id="agnes-spa"' not in legacy.text

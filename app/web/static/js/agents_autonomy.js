@@ -60,28 +60,17 @@
   }
 
   function blankTrigForm() {
-    return { name: '', verifier: 'agnes', secret: '', prompt: '', events: [], eventsDraft: '',
+    return { name: '', verifier: 'agnes', secret: '', prompt: '', events: [], eventsDraft: '', when: '',
              rate: '60', enabled: true, busy: false, err: '' };
   }
   function blankCredForm() {
-    return { kind: 'mcp_source', source: '', value: '', repos: [], reposDraft: '', busy: false, err: '' };
+    return { kind: 'git', source: '', value: '', repos: [], reposDraft: '', busy: false, err: '' };
   }
-
-  /* The full set of `agent_scope` item types a plain scope PUT may carry —
-     mirrors the server's `_ITEM_TYPES` (app/api/agents_admin.py). The
-     audience-class pin rides the SAME table under a different item_type but
-     is never round-tripped through `items` — omitting `audience_class` from
-     the PUT body is what preserves it (see `toggleConnection`). */
-  var SCOPE_ITEM_TYPES = ['plugin', 'connection', 'table', 'data_package', 'collection', 'memory_domain', 'slack_channel'];
 
   function freshState(a) {
     return {
       agent: a,
       sources: null,     // [{id, name}] MCP sources the owner can reach (null = loading)
-      connScope: null,   // null = the agent keeps every connection; else {source_id: 1} it may reach
-      connBusy: {},      // source_id -> true while a scope PUT for it is in flight
-      connErr: '',       // last connection-scope-edit failure, shown under the toggle list
-      connQuery: '',     // "Connections in scope" name filter — survives re-renders
       toolSource: {},    // passthrough tool_id -> source_id
       trig: { rows: null, err: null, form: blankTrigForm(), revealed: null, deliveries: {}, open: {} },
       appr: { data: null, err: null, working: null, busy: false, msg: '', query: '', openAreas: {}, pageByArea: {} },
@@ -154,7 +143,7 @@
     mcp_source_not_found: 'That MCP source no longer exists — reload the page.',
     oauth_source_not_supported: 'This MCP source signs in per user with OAuth; an agent credential cannot stand in for it.',
     source_auth_method_not_supported: 'This MCP source does not authenticate with a bearer or basic credential, so there is nothing to store.',
-    source_not_in_agent_scope: 'The agent’s connection scope does not include this MCP source — add the source to its scope first (agnes agent scope or the agent API).',
+    source_not_in_agent_scope: 'This agent does not use that connection yet — add it under Capabilities first.',
     unknown_git_host: 'That git host is not supported.',
     value_required: 'Paste the credential value.',
     value_too_long: 'That value is too long for a credential (16 KiB at most).',
@@ -166,6 +155,7 @@
     invalid_verifier: 'Pick a verifier: agnes, github or linear.',
     invalid_prompt_template: 'The prompt template does not parse',
     invalid_event_filter: 'An event filter entry is not valid',
+    invalid_payload_filter: 'A payload condition is not valid',
     invalid_rate_limit: 'Rate limit must be a whole number from 1 to 10000 per hour.',
     secret_not_allowed: 'A secret can be supplied only for the github and linear verifiers — Agnes generates the agnes one.',
     invalid_secret: 'A supplied secret must be 16–512 characters.',
@@ -177,7 +167,7 @@
     not_available_to_agent_session: 'This can only be changed from an interactive login.'
   };
 
-  var WITH_DETAIL = { invalid_prompt_template: 1, invalid_event_filter: 1 };
+  var WITH_DETAIL = { invalid_prompt_template: 1, invalid_event_filter: 1, invalid_payload_filter: 1 };
 
   function errMsg(e, fallback) {
     if (e instanceof ApiError) {
@@ -329,32 +319,9 @@
   function close() { gen += 1; S = null; }
   function live(g) { return S && g === gen; }
 
-  /* MCP sources the owner can reach — the passthrough tool listing, deduped
-     to its sources. Feeds the credential "add" select and maps an approval
-     tool key to its source (the approvals payload names sources by NAME). */
   function loadSources(g) {
-    /* The agent's own connection scope rides along: a credential is refused
-       (409 source_not_in_agent_scope) for a source outside it, so the picker
-       offers only in-scope sources. A failed read degrades to "no filter" —
-       the server still refuses, with its own message.
-
-       Two connection edits in a row each reload this, and their GETs are
-       in flight together: the first edit's reload was issued before the
-       second edit's PUT, so if its response lands last it would repaint the
-       second source as out of scope. Only the newest call may apply
-       (`S.srcSeq`). */
-    var seq = S.srcSeq = (S.srcSeq || 0) + 1;
-    var newest = function () { return live(g) && S.srcSeq === seq; };
-    var scope = api(idUrl(S.agent, '')).then(function (d) {
-      if (!d || d.connections_mode === 'all') return null;
-      var ids = {};
-      (d.scope || []).forEach(function (it) { if (it.item_type === 'connection') ids[it.item_id] = 1; });
-      return ids;
-    }).catch(function () { return null; });
-    return Promise.all([api('/api/mcp/passthrough/tools'), scope]).then(function (res) {
-      var tools = res[0];
-      if (!newest()) return;
-      S.connScope = res[1];
+    return api('/api/mcp/passthrough/tools').then(function (tools) {
+      if (!live(g)) return;
       var seen = {}, out = [], map = {};
       (tools || []).forEach(function (t) {
         map[t.tool_id] = t.source_id;
@@ -362,10 +329,10 @@
       });
       out.sort(function (x, y) { return String(x.name).localeCompare(String(y.name)); });
       S.sources = out; S.toolSource = map;
-      refresh('credentials'); refresh('approvals');
+      refresh('approvals');
     }).catch(function () {
-      if (!newest()) return;
-      S.sources = []; refresh('credentials');
+      if (!live(g)) return;
+      S.sources = [];
     });
   }
 
@@ -380,10 +347,6 @@
     });
   }
 
-  /* Also re-run after a connection-scope edit (the reachable tools change),
-     so it must not throw away approval toggles the owner has not saved yet:
-     an unsaved working list survives the reload. Same newest-call-wins
-     guard as `loadSources` (`S.apprSeq`). */
   function loadApprovals(g) {
     var seq = S.apprSeq = (S.apprSeq || 0) + 1;
     return api(idUrl(S.agent, '/tool-approvals')).then(function (d) {
@@ -476,25 +439,32 @@
       sub: 'Signed webhooks from another system — GitHub, Linear, a script — that start one unattended run each.' },
     approvals: { title: 'Unattended approvals', note: 'what it may do alone',
       sub: 'A run nobody is watching cannot answer an approval card, so it is denied. Pre-approve the tools it may use without asking.' },
-    credentials: { title: 'Credentials', note: 'whose keys it uses',
-      sub: 'Tokens the agent holds itself, so an unattended run acts as the agent rather than borrowing yours.' },
+    credentials: { title: 'Git access', note: 'which repositories it may clone and push',
+      sub: 'A GitHub token the agent clones and pushes with, limited to the repositories you list. Without one it has no git access at all.' },
     execution: { title: 'Execution', note: 'how its runs are bounded',
       sub: 'Sandbox image, extra network egress and per-run limits — always inside the bounds your admin sets.' },
     runs: { title: 'Runs', note: 'what it did',
       sub: 'Every run of this agent, whatever started it — newest first.' }
   };
 
-  function sectionsHtml(a, firstNo) {
+  function sectionsHtml(a, firstNo, extra) {
     if (!S || !appliesTo(a) || S.agent.id !== a.id) return '';
     S.agent = a;   // the host may have refreshed the row (slug after a rename)
-    return KEYS.map(function (key, i) {
+    var no = firstNo;
+    return KEYS.map(function (key) {
       var d = DEFS[key];
-      return window.BuilderShell.section({
-        key: key, no: firstNo + i, title: d.title, note: d.note, sub: d.sub,
+      var html = window.BuilderShell.section({
+        key: key, no: no, title: d.title, note: d.note, sub: d.sub,
         summary: summaryOf(key),
         body: '<div data-aa-body="' + key + '">' + bodyOf(key) + '</div>',
         collapsed: !!hostCollapsed(key)
       });
+      no += 1;
+      if (extra && extra.after === key) {
+        var more = extra.render(no);
+        if (more) { html += more; no += 1; }
+      }
+      return html;
     }).join('');
   }
 
@@ -524,7 +494,8 @@
     }
     if (key === 'credentials') {
       if (S.cred.rows === null) return '…';
-      return S.cred.rows.length ? S.cred.rows.length + ' held' : 'Uses yours';
+      var held = S.cred.rows.filter(function (r) { return r.kind === 'git'; }).length;
+      return held ? held + ' held' : 'None';
     }
     if (key === 'execution') {
       if (!S.exec.data) return '…';
@@ -625,6 +596,21 @@
     '</div>';
   }
 
+  function conditionText(c) {
+    if (!('value' in c)) return c.path + ' ' + c.op;
+    var v = c.value, text;
+    if (typeof v === 'string') {
+      try { JSON.parse(v); text = JSON.stringify(v); } catch (e) { text = v; }
+    } else {
+      text = JSON.stringify(v);
+    }
+    return c.path + ' ' + c.op + ' ' + text;
+  }
+
+  function whenLines(text) {
+    return String(text || '').split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+  }
+
   function triggerRow(t) {
     var events = (t.event_filter || []).length
       ? (t.event_filter || []).map(function (e) { return '<code class="ag-sch-cadence">' + esc(e) + '</code>'; }).join(' ')
@@ -638,6 +624,9 @@
         '<div class="ag-row-body">' +
           '<div class="ag-row-name">' + esc(t.name) + ' <span class="ag-kind ag-kind--agent">' + esc(t.verifier) + '</span></div>' +
           '<div class="ag-row-desc">Events: ' + events + ' · ' + esc(String(t.rate_limit_per_hour)) + '/hour</div>' +
+          ((t.payload_filter || []).length
+            ? '<div class="ag-row-desc">Only when: ' + t.payload_filter.map(function (c) { return '<code class="ag-sch-cadence">' + esc(conditionText(c)) + '</code>'; }).join(' ') + '</div>'
+            : '') +
           '<div class="ag-sch-last">' + fired + '</div>' +
         '</div>' +
         '<span class="ag-sch-acts">' +
@@ -689,6 +678,9 @@
       '<div class="ag-field"><span>Event filter <em>— empty accepts every event</em></span>' +
         chipEditor('trig.events', f.events, f.eventsDraft, f.verifier === 'linear' ? 'e.g. Comment.create' : f.verifier === 'github' ? 'e.g. pull_request.opened' : 'e.g. ticket.created') +
         '<span class="ag-hint">An entry without a dot matches every action of that type (<code>Comment</code> matches <code>Comment.create</code>).</span></div>' +
+      '<label class="ag-field"><span>Run only when <em>— one condition per line, all must hold; empty runs on every matching event</em></span>' +
+        '<textarea rows="3" class="aa-mono" data-aa-trig-field="when" placeholder="e.g. data.labels[].name contains bot">' + esc(f.when) + '</textarea>' +
+        '<span class="ag-hint">Each line is <code>path op value</code>. Ops: <code>eq</code>, <code>ne</code>, <code>in</code>, <code>contains</code>, <code>not_contains</code>, <code>exists</code>, <code>missing</code>. Use <code>[]</code> to look through a list (<code>data.labels[].name</code>).</span></label>' +
       '<label class="ag-field"><span>Rate limit <em>— deliveries per hour, 1–10000</em></span>' +
         '<input type="text" inputmode="numeric" data-aa-trig-field="rate" value="' + esc(f.rate) + '" autocomplete="off"></label>' +
       '<label class="ag-sch-en"><input type="checkbox" data-aa-trig-enabled' + (f.enabled ? ' checked' : '') + '> Enabled</label>' +
@@ -978,114 +970,16 @@
     }
   }
 
-  /* Same focus/caret-preserving refresh as `refreshApprovalsSearch`, for the
-     "Connections in scope" name filter — a keystroke re-renders the whole
-     Credentials body (the panel's row list depends on the query), and this
-     is what stops the search box losing focus and caret on every one. */
-  function refreshConnQuery() {
-    var el = document.querySelector('[data-aa-conn-query]');
-    var hadFocus = el && document.activeElement === el;
-    var pos = hadFocus && typeof el.selectionStart === 'number' ? el.selectionStart : null;
-    refresh('credentials');
-    if (!hadFocus) return;
-    var el2 = document.querySelector('[data-aa-conn-query]');
-    if (el2 && typeof el2.focus === 'function') {
-      el2.focus();
-      if (pos != null && typeof el2.setSelectionRange === 'function') el2.setSelectionRange(pos, pos);
-    }
-  }
-
   /* ── Credentials ── */
   function credentialsBody() {
     var c = S.cred;
     if (c.err) return loadErrHtml(c.err, 'Credentials');
     if (c.rows === null) return '<p class="ag-row-desc aa-loading">Loading credentials…</p>';
-    var rows = c.rows.length ? c.rows.map(credRow).join('')
-      : '<p class="ag-emptyrows">No credentials of its own — every run uses yours.</p>';
-    return connectionsPanelHtml() +
-      '<div class="ag-rows" data-aa-cred-rows>' + rows + '</div>' + credFormHtml() +
-      '<div class="ag-note">Values are write-only: stored encrypted, never shown again, not even to you. Remove one and the agent falls back to your own credential.</div>';
-  }
-
-  /* ── Connections in scope ──
-     No other part of the builder edits `connections_mode='selected'` scope
-     (the Data & resources / Capabilities sections write plugin/table/
-     data_package/collection/memory_domain items only — never `connection`,
-     see `app/api/agents_builder_shared.py::_KNOWLEDGE_ITEM_TYPES`), so this
-     is the one place an owner can add an MCP source to a `selected`-mode
-     agent without the CLI. It lives here rather than a sixth section
-     because Credentials is the panel that already explains, and links to,
-     an out-of-scope source — the toggle sits right next to that hint,
-     answering it in place instead of sending the owner elsewhere.
-
-     An instance with many MCP sources made the list itself the problem: it
-     is always in-scope sources first (so what the agent already reaches
-     never scrolls off below a long "not yet granted" tail), each block in
-     the name order `loadSources` already sorted, plus — above
-     `CONN_FILTER_THRESHOLD` sources — the builder's own search row
-     (`.ag-toolbar`/`.ag-search`, same pattern as the Agnes-tools search in
-     Unattended approvals) with a live "N of M" count. The filter narrows
-     the whole list, in-scope rows included; a query with no match says so
-     rather than showing nothing silently. `S.connQuery` lives on the
-     per-agent state, so it survives a toggle's re-render. */
-  // Below this many sources a filter is noise, not help.
-  var CONN_FILTER_THRESHOLD = 5;
-
-  function connRow(s, busy) {
-    var on = !!S.connScope[s.id];
-    var isBusy = !!busy[s.id];
-    return '<div class="ag-row">' +
-      '<div class="ag-row-body"><div class="ag-row-name">' + esc(s.name) + '</div></div>' +
-      '<button type="button" class="ag-tglbtn' + (on ? ' on' : '') +
-        '" data-aa-conn-toggle="' + esc(s.id) + '" data-aa-conn-add="' + (on ? '0' : '1') + '"' +
-        (isBusy ? ' disabled' : '') + ' aria-pressed="' + (on ? 'true' : 'false') +
-        '" aria-label="' + (on ? 'Remove' : 'Add') + ' ' + esc(s.name) + ' ' + (on ? 'from' : 'to') +
-        ' this agent’s connection scope">' +
-        (isBusy ? 'Saving…' : (on ? '✓ In scope' : '+ Add to scope')) + '</button>' +
-    '</div>';
-  }
-
-  function connectionsPanelHtml() {
-    if (S.sources === null) return '';   // still loading — the form below says so once
-    var body;
-    if (S.connScope === null) {
-      body = '<div class="ag-note">This agent’s connection scope is “all” — it already reaches every ' +
-        'MCP source you can, so there is nothing to add here.</div>';
-    } else if (!S.sources.length) {
-      body = '<p class="ag-emptyrows">No MCP source with a usable tool is available to add yet.</p>';
-    } else {
-      var busy = S.connBusy || {};
-      var connScope = S.connScope;
-      // In-scope sources first (so the ones the owner already granted are
-      // never buried below a long "not yet granted" list), then the rest —
-      // each block keeping the name order `loadSources` already sorted.
-      var inScope = S.sources.filter(function (s) { return !!connScope[s.id]; });
-      var outScope = S.sources.filter(function (s) { return !connScope[s.id]; });
-      var ordered = inScope.concat(outScope);
-
-      var showFilter = S.sources.length > CONN_FILTER_THRESHOLD;
-      var q = (S.connQuery || '').trim().toLowerCase();
-      var shown = q ? ordered.filter(function (s) { return s.name.toLowerCase().indexOf(q) >= 0; }) : ordered;
-
-      var search = showFilter
-        ? '<div class="ag-toolbar aa-appr-search">' +
-          '<input type="search" class="ag-search" data-aa-conn-query value="' + esc(S.connQuery || '') +
-          '" placeholder="Filter connections by name…" autocomplete="off" aria-label="Filter connections by name">' +
-          '<span class="ag-toolcount">' + shown.length + ' of ' + ordered.length + '</span></div>'
-        : '';
-
-      body = search +
-        (shown.length
-          ? '<div class="ag-rows">' + shown.map(function (s) { return connRow(s, busy); }).join('') + '</div>'
-          : '<p class="ag-emptyrows">Nothing matches “' + esc(S.connQuery) + '”.</p>') +
-        (S.connErr ? '<div class="ag-sch-err" data-aa-err="connections">' + esc(S.connErr) + '</div>' : '');
-    }
-    return '<div class="ag-sch-form" data-aa-conn-panel>' +
-      '<h4>Connections in scope</h4>' +
-      '<p class="ag-hint">Which MCP sources this agent may hold a credential for, or use unattended without ' +
-        'asking. Adding one here widens only this agent’s own scope — never yours.</p>' +
-      body +
-    '</div>';
+    var git = c.rows.filter(function (r) { return r.kind === 'git'; });
+    var rows = git.length ? git.map(credRow).join('')
+      : '<p class="ag-emptyrows">No token — this agent cannot reach any repository.</p>';
+    return '<div class="ag-rows" data-aa-cred-rows>' + rows + '</div>' + credFormHtml() +
+      '<div class="ag-note">Values are write-only: stored encrypted, never shown again, not even to you. Remove it and the agent loses access to those repositories.</div>';
   }
 
   function credKey(r) { return r.kind + ':' + r.ref; }
@@ -1129,45 +1023,16 @@
     var f = S.cred.form;
     var bound = {};
     S.cred.rows.forEach(function (r) { bound[credKey(r)] = 1; });
-    var kindBtn = function (k, label) {
-      return '<button type="button" class="ag-chip' + (f.kind === k ? ' on' : '') + '" aria-pressed="' + (f.kind === k ? 'true' : 'false') + '" data-aa-cred-kind="' + k + '">' + label + '</button>';
-    };
-    var target;
-    if (f.kind === 'mcp_source') {
-      if (S.sources === null) {
-        target = '<p class="ag-row-desc aa-loading">Loading MCP sources…</p>';
-      } else {
-        var inScope = function (s) { return !S.connScope || !!S.connScope[s.id]; };
-        var avail = S.sources.filter(function (s) { return inScope(s) && !bound['mcp_source:' + s.id]; });
-        var outside = S.sources.filter(function (s) { return !inScope(s); }).length;
-        // Sources come from the passthrough tool listing (no non-admin source
-        // listing exists), so a source with no usable tool cannot appear.
-        var srcHint = '<p class="ag-hint">Only sources with at least one tool you can use are listed.' +
-          (outside
-            ? ' ' + outside + ' more ' + (outside === 1 ? 'is' : 'are') + ' outside this agent’s connection scope, so it cannot hold a credential for ' +
-              (outside === 1 ? 'it' : 'them') + ' — add ' + (outside === 1 ? 'it' : 'them') + ' under “Connections in scope” above.'
-            : '') + '</p>';
-        target = (avail.length
-          ? '<label class="ag-field"><span>MCP source</span><select data-aa-cred-field="source">' +
-              '<option value="">Choose a source…</option>' +
-              avail.map(function (s) { return '<option value="' + esc(s.id) + '"' + (f.source === s.id ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') +
-            '</select></label>'
-          : '<p class="ag-emptyrows">No other MCP source you can reach is left to give this agent a credential for.</p>') + srcHint;
-      }
-    } else {
-      target = '<label class="ag-field"><span>Host</span><select data-aa-cred-field="host"><option value="github.com" selected>github.com</option></select></label>' +
-        (bound['git:github.com'] ? '<p class="ag-hint">This agent already holds a github.com token — use Replace above to change it.</p>' : '') +
-        '<div class="ag-field"><span>Allowed repositories <em>— owner/repo or owner/*; at least one</em></span>' +
-          chipEditor('cred.repos', f.repos, f.reposDraft, 'e.g. acme/api') + '</div>';
-    }
     return '<div class="ag-sch-form">' +
-      '<h4>Add a credential</h4>' +
-      '<div class="ag-field"><span>For</span><div class="ag-chips">' + kindBtn('mcp_source', 'An MCP source') + kindBtn('git', 'A git host') + '</div></div>' +
-      target +
-      '<label class="ag-field"><span>' + (f.kind === 'git' ? 'Token' : 'Credential') + ' <em>— write-only</em></span>' +
-        '<input type="password" data-aa-cred-field="value" value="' + esc(f.value) + '" autocomplete="new-password" placeholder="' + (f.kind === 'git' ? 'A fine-grained token for these repositories' : 'The bot token or key for this source') + '"></label>' +
+      '<h4>Add a git token</h4>' +
+      '<label class="ag-field"><span>Host</span><select data-aa-cred-field="host"><option value="github.com" selected>github.com</option></select></label>' +
+      (bound['git:github.com'] ? '<p class="ag-hint">This agent already holds a github.com token — use Replace above to change it.</p>' : '') +
+      '<div class="ag-field"><span>Allowed repositories <em>— owner/repo or owner/*; at least one</em></span>' +
+        chipEditor('cred.repos', f.repos, f.reposDraft, 'e.g. acme/api') + '</div>' +
+      '<label class="ag-field"><span>Token <em>— write-only</em></span>' +
+        '<input type="password" data-aa-cred-field="value" value="' + esc(f.value) + '" autocomplete="new-password" placeholder="A fine-grained token for these repositories"></label>' +
       '<div class="ag-sch-err" data-aa-err="credentials"' + (f.err ? '' : ' hidden') + '>' + esc(f.err) + '</div>' +
-      '<div class="ag-sch-foot"><button type="button" class="cc-btn cc-btn--primary" data-aa-cred-save' + (f.busy ? ' disabled' : '') + '>' + (f.busy ? 'Saving…' : 'Store credential') + '</button></div>' +
+      '<div class="ag-sch-foot"><button type="button" class="cc-btn cc-btn--primary" data-aa-cred-save' + (f.busy ? ' disabled' : '') + '>' + (f.busy ? 'Saving…' : 'Store token') + '</button></div>' +
     '</div>';
   }
 
@@ -1335,6 +1200,8 @@
     }
     if (f.eventsDraft && f.eventsDraft.trim()) { addChipSilently('trig.events'); }
     var body = { name: name, verifier: f.verifier, prompt_template: f.prompt, event_filter: f.events.slice(), enabled: !!f.enabled };
+    var conditions = whenLines(f.when);
+    if (conditions.length) body.payload_filter = conditions;
     if (String(f.rate).trim()) body.rate_limit_per_hour = rate;
     if ((f.verifier === 'github' || f.verifier === 'linear') && f.secret.trim()) body.secret = f.secret.trim();
     f.busy = true; f.err = ''; refresh('triggers');
@@ -1469,71 +1336,10 @@
     return api(credUrl(kind, ref), { method: 'PUT', body: body });
   }
 
-  /* Add/remove one MCP source from the agent's connection scope. The scope
-     PUT REPLACES the whole set (`agents_repo().set_scope`), so this reads
-     the agent's own current scope fresh (never the possibly-stale copy this
-     module cached for the credential/approval pickers) and writes it back
-     with only the `connection` item for `sourceId` changed — every plugin,
-     table, data_package, collection, memory_domain and slack_channel item
-     rides along untouched. `audience_class` is omitted from the body
-     entirely (never `{}`), which is what makes the server preserve any
-     collection-tier pin instead of clearing it (`SetScopeRequest.
-     audience_class`, omitted-vs-empty). A no-op while the agent's
-     `connections_mode` is 'all' — there is no per-source scope to edit.
-
-     `S.connQueue` serializes the read-modify-write across EVERY connection
-     edit on this agent, not just repeats of the same source: two toggles
-     fired back to back (source A, then source B, both while A's PUT is
-     still in flight) would otherwise both read the scope from before A's
-     write, and B's PUT — the one that lands last — would silently drop A's
-     change. Chaining onto the queue makes B's read happen only after A's
-     write has resolved. A failed edit does not break the queue for the
-     next one (`.then(run, run)`); only the per-source `busy`/`connErr` UI
-     state is scoped to this one call. */
-  function toggleConnection(sourceId, add) {
-    if (!S || S.connScope === null) return;
-    var busy = S.connBusy || (S.connBusy = {});
-    if (busy[sourceId]) return;
-    busy[sourceId] = true;
-    S.connErr = '';
-    refresh('credentials');
-    var st = S, g = gen;
-    var run = function () {
-      return api(idUrl(st.agent, '')).then(function (d) {
-        if (!d) throw new ApiError(0, {});
-        var items = (d.scope || [])
-          .filter(function (it) { return SCOPE_ITEM_TYPES.indexOf(it.item_type) >= 0; })
-          .map(function (it) { return { item_type: it.item_type, item_id: it.item_id }; });
-        var already = items.some(function (it) { return it.item_type === 'connection' && it.item_id === sourceId; });
-        if (add) {
-          if (!already) items.push({ item_type: 'connection', item_id: sourceId });
-        } else {
-          items = items.filter(function (it) { return !(it.item_type === 'connection' && it.item_id === sourceId); });
-        }
-        return api(idUrl(st.agent, '/scope'), { method: 'PUT', body: { items: items } });
-      });
-    };
-    st.connQueue = (st.connQueue || Promise.resolve()).then(run, run);
-    st.connQueue.then(function () {
-      if (!live(g)) return;
-      delete busy[sourceId];
-      // The credential picker and the approvals list both derive from the
-      // agent's connection scope — reload both so a newly-added source is
-      // immediately offered, not just marked "in scope" here.
-      return Promise.all([loadSources(g), loadApprovals(g)]);
-    }).catch(function (e) {
-      if (!live(g)) return;
-      delete busy[sourceId];
-      S.connErr = errMsg(e, 'Could not update this agent’s connections — try again.');
-      refresh('credentials');
-    });
-  }
-
   function saveNewCredential() {
     var f = S.cred.form, g = gen;
-    var ref = f.kind === 'git' ? 'github.com' : f.source;
+    var ref = 'github.com';
     if (f.kind === 'git' && f.reposDraft && f.reposDraft.trim()) addChipSilently('cred.repos');
-    if (!ref) { f.err = 'Choose the MCP source this credential is for.'; refresh('credentials'); return; }
     if (!f.value) { f.err = MESSAGES.value_required; refresh('credentials'); return; }
     if (f.kind === 'git' && !f.repos.length) { f.err = 'Add at least one repository the token may be used for.'; refresh('credentials'); return; }
     f.busy = true; f.err = ''; refresh('credentials');
@@ -1586,9 +1392,9 @@
     var g = gen;
     if (!row) return;
     confirmDanger({
-      title: 'Remove the credential for “' + (row.label || row.ref) + '”?',
-      message: 'The stored value is deleted. From the next call the agent uses your own credential for it again.',
-      confirmText: 'Remove credential'
+      title: 'Remove the token for “' + (row.label || row.ref) + '”?',
+      message: 'The stored token is deleted. From the next run the agent cannot clone or push these repositories.',
+      confirmText: 'Remove token'
     }).then(function (ok) {
       if (!ok || !live(g)) return;
       var k = splitKey(key);
@@ -1663,8 +1469,7 @@
     '[data-aa-trig-deliv],[data-aa-copy-url],[data-aa-copy-secret],[data-aa-reveal-done],[data-aa-chip-add],' +
     '[data-aa-chip-rm],[data-aa-appr],[data-aa-appr-save],[data-aa-appr-revert],[data-aa-appr-clear-stale],' +
     '[data-aa-appr-area],[data-aa-appr-more],' +
-    '[data-aa-cred-kind],[data-aa-cred-save],[data-aa-cred-replace],[data-aa-cred-del],[data-aa-rep-save],' +
-    '[data-aa-conn-toggle],' +
+    '[data-aa-cred-save],[data-aa-cred-replace],[data-aa-cred-del],[data-aa-rep-save],' +
     '[data-aa-exec-save],[data-aa-exec-clear],[data-aa-runs-refresh],[data-aa-runs-more],[data-aa-run-detail],[data-aa-run-dismiss]';
 
   document.addEventListener('click', function (ev) {
@@ -1697,12 +1502,10 @@
     }
     else if (t.hasAttribute('data-aa-appr-area')) { ev.preventDefault(); toggleApprArea(at('data-aa-appr-area')); }
     else if (t.hasAttribute('data-aa-appr-more')) showMoreApprArea(at('data-aa-appr-more'));
-    else if (t.hasAttribute('data-aa-cred-kind')) { S.cred.form.kind = at('data-aa-cred-kind'); S.cred.form.err = ''; refresh('credentials'); }
     else if (t.hasAttribute('data-aa-cred-save')) saveNewCredential();
     else if (t.hasAttribute('data-aa-cred-replace')) toggleReplace(at('data-aa-cred-replace'));
     else if (t.hasAttribute('data-aa-cred-del')) removeCredential(at('data-aa-cred-del'));
     else if (t.hasAttribute('data-aa-rep-save')) saveReplace();
-    else if (t.hasAttribute('data-aa-conn-toggle')) toggleConnection(at('data-aa-conn-toggle'), at('data-aa-conn-add') === '1');
     else if (t.hasAttribute('data-aa-exec-save')) saveExecution(false);
     else if (t.hasAttribute('data-aa-exec-clear')) saveExecution(true);
     else if (t.hasAttribute('data-aa-runs-refresh')) { S.runs.rows = null; S.runs.cursor = null; S.runs.moreErr = null; S.runs.detail = {}; refresh('runs'); loadRuns(gen); }
@@ -1720,7 +1523,6 @@
     if ((v = el.getAttribute('data-aa-rep-field'))) { if (S.cred.replace) S.cred.replace[v] = el.value; return; }
     if ((v = el.getAttribute('data-aa-exec-field'))) { if (S.exec.form) S.exec.form[v] = el.value; return; }
     if (el.hasAttribute('data-aa-appr-query')) { S.appr.query = el.value; refreshApprovalsSearch(); return; }
-    if (el.hasAttribute('data-aa-conn-query')) { S.connQuery = el.value; refreshConnQuery(); return; }
     if ((v = el.getAttribute('data-aa-chip-in'))) {
       var ct = chipTarget(v);
       if (ct) ct.holder[ct.draft] = el.value;

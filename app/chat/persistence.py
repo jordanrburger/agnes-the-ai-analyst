@@ -31,6 +31,7 @@ from app.chat.types import (
     SessionParticipant,
     Surface,
     UserWorkdir,
+    validate_chat_session_id,
 )
 
 
@@ -185,6 +186,10 @@ class ChatRepository:
         profile_subject_id: Optional[str] = None,
         delegation_depth: int = 0,
         profile_context: Optional[dict] = None,
+        origin: Optional[str] = None,
+        memory_off: bool = False,
+        delegated_from: str | None = None,
+        private: bool = False,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id instead of taking a
         generated ``chat_<hex>`` one. Needed when an external turn engine
@@ -209,7 +214,19 @@ class ChatRepository:
                 profile_subject_id=profile_subject_id,
                 delegation_depth=delegation_depth,
                 profile_context=profile_context,
+                origin=origin,
+                memory_off=memory_off,
+                delegated_from=delegated_from,
+                private=private,
             )
+        if private:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("private chat sessions")
+        if memory_off:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("a conversation without memory (chat_sessions.memory_off)")
         if profile_context is not None:
             # A3: no `profile_context` column here and none coming. Unlike
             # the 0145 marker below, this one cannot be dropped: a companion
@@ -227,7 +244,7 @@ class ChatRepository:
         # agent-API session it did not create — ChatManager._delegation_depth_of). Everything it drives — the rail's exclusion, the builder
         # finding its conversation again — then reads as "not a builder
         # session", which is this backend's behaviour before 0145.
-        chat_id = session_id or _gen_id("chat")
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         self._conn.execute(
             "INSERT INTO chat_sessions "
@@ -493,6 +510,39 @@ class ChatRepository:
             except duckdb.Error:
                 pass  # no such table on this backend
             return bool(self._conn.execute(parent_sql, [chat_id]).fetchall())
+
+    def escalate_origin(
+        self, chat_id: str, origin: str, *, keep: tuple[str, ...], unless_private: bool = False
+    ) -> bool:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.escalate_origin(chat_id, origin, keep=keep, unless_private=unless_private)
+        return unless_private
+
+    def claim_private(
+        self,
+        chat_id: str,
+        user_id: str,
+        *,
+        allowed_origins: list[str],
+        legacy_surfaces: list[str],
+        legacy_slack: str,
+    ) -> list[str] | None:
+        if self._sessions_pg is None:
+            from src.repository_errors import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("private chat sessions")
+        return self._sessions_pg.claim_private(
+            chat_id,
+            user_id,
+            allowed_origins=allowed_origins,
+            legacy_surfaces=legacy_surfaces,
+            legacy_slack=legacy_slack,
+        )
+
+    def mark_shared(self, chat_id: str, origin: str, *, keep: tuple[str, ...]) -> bool:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.mark_shared(chat_id, origin, keep=keep)
+        return True
 
     def set_title(self, chat_id: str, title: str) -> None:
         """Persist a new title for a session. Safe to call after
@@ -1299,6 +1349,7 @@ class ChatRepository:
         invitee_user_id: str,
         seed_summary: Optional[str] = None,
         session_id: Optional[str] = None,
+        origin: str | None = None,
     ) -> ChatSession:
         """Create a fresh co-session (is_co_session=TRUE, ephemeral=TRUE) with
         the owner + invitee as participants. Never blind-clones the source
@@ -1318,8 +1369,9 @@ class ChatRepository:
                 invitee_user_id=invitee_user_id,
                 seed_summary=seed_summary,
                 session_id=session_id,
+                origin=origin,
             )
-        chat_id = session_id or _gen_id("chat")
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         self._conn.execute(
             "INSERT INTO chat_sessions "
@@ -1356,6 +1408,7 @@ class ChatRepository:
         source_session_id: str,
         owner_email: str,
         session_id: Optional[str] = None,
+        origin: str | None = None,
     ) -> str:
         """Fork a co-session into a private non-ephemeral session for ``owner_email``.
 
@@ -1371,8 +1424,9 @@ class ChatRepository:
                 source_session_id=source_session_id,
                 owner_email=owner_email,
                 session_id=session_id,
+                origin=origin,
             )
-        chat_id = session_id or _gen_id("chat")
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         self._conn.execute(
             "INSERT INTO chat_sessions "

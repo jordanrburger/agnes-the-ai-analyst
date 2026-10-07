@@ -483,7 +483,3 @@ class TestDevinRoundFour:
             "last_check_outcome": None,
             "downloaded_at": None,
         }
-
-    def test_one_changelog_fragment_for_the_feature(self):
-        frags = sorted(p.name for p in Path("changelog.d").glob("teag-45-refresh-mode*.md"))
-        assert frags == ["teag-45-refresh-mode.md"]

@@ -329,6 +329,9 @@ def _was_cancelled(message: Mapping[str, Any] | None) -> bool:
     return any(isinstance(call, Mapping) and call.get("cancelled") for call in tool_calls)
 
 
+_CANCEL_CUT_ERROR_TYPES = frozenset({"stream_incomplete", "stream_client_disconnect"})
+
+
 def _fold_cancelled_marker(totals: dict[str, Any], cancelled: bool) -> dict[str, Any]:
     """Say that the conversation ended in a cancel.
 
@@ -364,7 +367,7 @@ def _fold_cancelled_marker(totals: dict[str, Any], cancelled: bool) -> dict[str,
     unexplained_incomplete = incomplete_count - (1 if cancel_cut_the_stream else 0)
     folded["has_error"] = error_count > 0 or unexplained_incomplete > 0
     if not folded["has_error"]:
-        folded["error_types"] = [t for t in (folded.get("error_types") or []) if t != "stream_incomplete"]
+        folded["error_types"] = [t for t in (folded.get("error_types") or []) if t not in _CANCEL_CUT_ERROR_TYPES]
     return folded
 
 
@@ -777,6 +780,8 @@ def records_for_session_ids(
         if session is None:
             continue
         if _owned_by_system_identity(repo_bundle, getattr(session, "user_email", None)):
+            continue
+        if getattr(session, "private_since", None) is not None:
             continue
         sessions_by_id[sid] = session
     resolved_ids = list(sessions_by_id.keys())

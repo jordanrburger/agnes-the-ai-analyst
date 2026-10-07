@@ -9,8 +9,9 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from app.api.v2_catalog import invalidate_for_table
 from app.auth.access import require_admin
-from app.auth.dependencies import get_current_user, _get_db
+from app.auth.dependencies import _get_db
 
 from src.repositories import (
     column_metadata_repo,
@@ -34,10 +35,10 @@ class ColumnMetadataSave(BaseModel):
 @router.get("/api/admin/metadata/{table_id}")
 async def get_table_metadata(
     table_id: str,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Return column metadata for a table."""
+    """Return column metadata for a table. Admin only."""
     repo = column_metadata_repo()
     columns = repo.list_for_table(table_id)
     return {"table_id": table_id, "columns": columns}
@@ -60,6 +61,7 @@ async def save_table_metadata(
             description=item.description,
             confidence=item.confidence,
         )
+    invalidate_for_table(table_id)
     return {"status": "ok", "count": len(body.columns)}
 
 

@@ -254,6 +254,39 @@ def test_queue_response_model_serializes_the_full_row(state_backend, seeded_app_
     assert isinstance(row["context_json"], dict)
 
 
+def test_mine_response_model_matches_the_repo_row(state_backend, seeded_app_both):
+    """``/api/issues/mine`` gained ``response_model=IssueQueueEnvelope`` — pin
+    that the typed row still carries every field the untyped dict did, by
+    diffing it against ``IssueQueueRow`` applied directly to the repo's own
+    row for the same report."""
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    import json
+
+    from app.api.issues import IssueQueueRow
+    from src.repositories import issue_reports_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+
+    created = c.post(
+        "/api/issues",
+        json={"title": "Typed mine row", "body": "detail", "kind": "bug"},
+        headers=tok,
+    ).json()
+    c.post(f"/api/issues/{created['id']}/comments", json={"body": "a reply"}, headers=tok)
+
+    resp = c.get("/api/issues/mine?status=all", headers=tok)
+    assert resp.status_code == 200, resp.text
+    envelope = resp.json()
+    assert isinstance(envelope["categorizes"], bool)
+    typed_row = next(r for r in envelope["data"] if r["id"] == created["id"])
+
+    raw_row = next(r for r in issue_reports_repo().list_for_user("analyst1", status=None) if r["id"] == created["id"])
+    assert set(typed_row) == set(raw_row)
+    expected = json.loads(IssueQueueRow(**raw_row).model_dump_json())
+    assert typed_row == expected
+
+
 def test_awaiting_customer_is_filterable_and_does_not_fall_out_of_the_open_view(state_backend, seeded_app_both):
     """`awaiting_customer` is the state that asks the REPORTER to act, so the
     view they actually look at must show it.

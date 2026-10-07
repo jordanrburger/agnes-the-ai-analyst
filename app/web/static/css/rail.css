@@ -11,12 +11,6 @@
  * paddings mirror the issue-#896 prototype (240px rail, 9px item
  * radius, soft active tint).
  *
- * Layout: two fixed zones with one scrolling list between them.
- *   [top]     New chat
- *   (scroll)  the conversations — as many as the free space fits,
- *             scrolling inside it; never truncated, no expand toggle
- *   [bottom]  Library · Agents ─ Admin, then the Set up Agnes card,
- *             then the profile in the foot
  * EVERY row shares one height (`--rail-row-h`) and one treatment, New chat
  * included — it is an ordinary `.rail-i`, not a control. See the "New chat"
  * section for the three tinted variants that were tried there and why all of
@@ -109,7 +103,7 @@ html[data-ui-layout="rail"] .rail {
        and the profile row all opt into it (min-height, so a two-line
        profile row can still grow). Scoped to the rail rather than
        :root: it is a chrome metric, not a design token. */
-    --rail-row-h: 34px;
+    --rail-row-h: 30px;
 
     /* ── The rail's stacking order, in one place ─────────────────────────
        It was five ad-hoc numbers (40 / 56 / 57 / 60, plus 50 inherited by the
@@ -187,29 +181,7 @@ html[data-ui-layout="rail"] .rail {
        dark `sunken` lands darker than `dim` — so if both states ever go neutral
        again, the stronger one must be an ink-mix, not `--ds-surface-sunken`.) */
     --rail-hover-bg: var(--ds-surface-dim);
-    /* How long the hidden content of a PEEKING collapsed rail waits before it
-       starts fading in — one value shared by every rule that reveals a label,
-       the conversation region and the collapse toggle (see the collapsed-rail
-       section at the foot of this file), so they cannot drift apart. Scoped to
-       the rail rather than :root for the same reason --rail-row-h is: a chrome
-       metric, not a design token.
-
-       It TRAILS the width's own 120ms opening delay by a hair — the column is
-       already moving before anything inside it starts to appear, which is the
-       whole order the sequence depends on — but it does not wait for the width
-       to FINISH. It doesn't have to: every label clips itself and is squeezed to
-       ~zero in the narrow column (see the hide rule at the foot of this file),
-       so the growing width is what unveils the text, progressively, and this
-       fade only softens the moment it starts. An earlier pass had no clipping to
-       lean on and had to hold the text back to 220ms — past the point the width
-       was mostly done — which bought correctness with a reveal that felt like it
-       was waiting for permission. At 140ms the column has just begun to open and
-       the text comes up inside it. */
     --rail-peek-text-delay: .14s;
-    /* …and how fast it goes on the way OUT. Shorter than the fade in and with no
-       delay at all, so a collapse reads as the open sequence reversed — content
-       releases, then the column closes behind it — without the close feeling
-       any slower than the instant it has always been. */
     --rail-peek-text-out: .1s;
     /* `visible` (not `auto`) so popovers can escape the rail's edges instead
        of being clipped — the user-menu panel below is absolutely positioned
@@ -250,7 +222,7 @@ html[data-ui-layout="rail"] .rail-logo-row {
        glitch rather than a state change (#1956 item 4). Both rules take the
        band from these two, so neither can drift from the other again. */
     --rail-logo-row-pt: 6px;
-    --rail-logo-row-pb: 14px;
+    --rail-logo-row-pb: 10px;
     padding: var(--rail-logo-row-pt) 8px var(--rail-logo-row-pb);
     flex-shrink: 0;
 }
@@ -291,11 +263,6 @@ html[data-ui-layout="rail"] .rail-logo img {
    rather than as a narrow sidebar. Every other label in the rail survives the
    collapse because it is a SEPARATE element the strip can hide outright; the
    lockup had no such second half, so it got one (`_app_rail.html`).
-
-   The two cross-fade on the same timings as every other peek reveal, and the
-   mark is absolutely positioned so neither of them can move the brand row while
-   the column animates — the invariant the whole peek choreography rests on
-   (see the `visibility` note in the icon-mode block below).
 
    `left: 4.5px` is the same formula the collapsed `.rail-logo` padding uses:
    the strip's centre is 27.5px, the rail's own padding puts the row's content
@@ -394,13 +361,10 @@ html[data-ui-layout="rail"] .rail-toggle svg {
     height: 17px;
 }
 
-/* No per-state transform. The chevron this replaced had to flip 180° whenever
-   the rail read as 240px wide, or it pointed the wrong way about what a click
-   would do; a panel glyph is symmetrical in meaning — it names the thing being
-   toggled, not a direction — so both states share one drawing. The state is
-   carried where it belongs: `aria-expanded` plus the accessible name
-   ("Collapse navigation" / "Expand navigation" / "Pin navigation open"),
-   which rail_toggle.js keeps in sync. */
+html[data-ui-layout="rail"] .rail-search-icon,
+html[data-ui-layout="rail"] .rail-icon-tip {
+    display: none;
+}
 
 /* Collapse toggle for the ≤1024px row layout (see the media query below) —
    inert and hidden above it, since the column layout has room for
@@ -484,18 +448,9 @@ html[data-ui-layout="rail"] .rail-nav {
        cancel this exact value — `gap` is spent on a zero-height flex item just
        the same, so without that the collapsed-only row leaves 3px of nothing
        between New chat and the conversation list. */
-    --rail-nav-gap: 3px;
+    --rail-nav-gap: 1px;
     gap: var(--rail-nav-gap);
     flex-shrink: 0;
-}
-
-/* The bottom zone's browse destinations (Library · Agents). `margin-top: auto`
-   pins the whole zone to the foot of the scroll column — load-bearing only when
-   there is no conversation list to grow above it (a caller without a chat
-   grant); with the list present its flex-grow has already eaten the slack. */
-html[data-ui-layout="rail"] .rail-nav-bottom {
-    margin-top: auto;
-    padding-top: 6px;
 }
 
 /* TYPE SCALE NOTE (the whole column, not just this rule): navigation type sits
@@ -514,13 +469,10 @@ html[data-ui-layout="rail"] .rail-i {
        rather than clipping it. Vertical padding stays below the row height so
        short rows are height-driven and every rail row lines up. */
     min-height: var(--rail-row-h);
-    padding: 6px var(--rail-row-pad-x);
-    border-radius: 9px;
+    padding: 4px var(--rail-row-pad-x);
+    border-radius: 8px;
     cursor: pointer;
     color: var(--ds-text-secondary);
-    /* .rail-i is applied to both <a> and <button> (the Admin summary).
-       Buttons don't inherit the page font by default, so pin it here or that
-       row renders in the UA font, out of step with the plain nav links. */
     font-family: inherit;
     font-weight: 500;
     font-size: 13px;
@@ -567,28 +519,6 @@ html[data-ui-layout="rail"] .rail-i:focus-visible {
     outline-offset: var(--ds-focus-outline-offset);
 }
 
-/* ── The Admin row's remaining-steps count ────────────────────────────────
-   How much of the instance setup is left, on the destination that owns it.
-
-   A COUNT, not a dot. A dot says "something" — it cannot show movement and
-   cannot be finished, and this chain's steps are readings of live instance
-   state, so it can regress: an indicator with no number and no end state
-   becomes permanent furniture within a week of anyone noticing it. A number
-   that falls as the work lands is the difference between a signal and an
-   ornament.
-
-   Neutral, not the accent. The rail spends `--rail-active-bg` on exactly one
-   thing — where you are — and a second tinted element in the same column would
-   spend the accent budget the COLOUR RULE at the top of this file exists to
-   protect. This is information, not a destination.
-
-   It stays visible in the collapsed strip, as a small numeral at the row's
-   top-right corner (the icon-mode rule below). It hid with the labels for one
-   build, on the worry that a badge on a 56px icon reads as unread mail — but
-   the strip is how every admin page opens, so the one thing this row exists
-   to say was invisible exactly where an admin spends their time. Neutral
-   grey, never the accent, is what keeps it from reading as a notification.
-   The row's `aria-label` carries the same number in a sentence. */
 html[data-ui-layout="rail"] .rail-i-count {
     flex: 0 0 auto;
     min-width: 18px;
@@ -603,15 +533,6 @@ html[data-ui-layout="rail"] .rail-i-count {
     text-align: center;
 }
 
-/* ── "Finish setup" ───────────────────────────────────────────────────────
-   The admin's unfinished-instance prompt: a task row that names its job and
-   disappears at zero, where a bare count on the Admin row could not say what
-   it counted.
-
-   Styled as an ordinary `.rail-i` on purpose — no tint, no rule, no card. It
-   is a real row leading to a real destination, and dressing it up would put a
-   second accent in a column whose one tint means "where you are". What marks
-   it as temporary is that it is not always there. */
 html[data-ui-layout="rail"] .rail-setup .rail-i-count,
 html[data-ui-layout="rail"] .rail-getstarted-btn .rail-i-count {
     /* Slightly stronger ink than the neutral default: here the number is the
@@ -638,6 +559,7 @@ html[data-ui-layout="rail"] .rail-i--muted .rail-i-label {
     font-style: italic;
 }
 
+
 /* The label takes the free space so any trailing element in a nav item hugs
    the right edge, and truncates rather than wrapping — same treatment the
    conversation titles get, so a long label can never re-flow the ladder. */
@@ -649,146 +571,283 @@ html[data-ui-layout="rail"] .rail-i-label {
     white-space: nowrap;
 }
 
-/* ── Global search ─────────────────────────────────────────────────────
-   Combobox over GET /api/knowledge/search, above Zone 1. Ported from the
-   retired topnav chrome's `.app-header-search` when the rail became the only
-   chrome (Wave 0, 2026-08) — same two ids, same endpoint, rail styling.
-
-   Sized on the row ladder (`--rail-row-h`) so it reads as part of the column
-   rather than a widget dropped on top of it, and FIXED height, so neither zone
-   moves when the conversation list below grows.
-
-   Collapse: `.rail-search` joins `.rail-history` in the `visibility: hidden`
-   list further down rather than getting a compact icon-button form of its own.
-   A 40px input is not a usable search box, and the peek (hover/focus-within)
-   already hands back the full one — the same bargain the conversation list
-   takes. The magnifier stays put in both states so the row is still legible as
-   "search" while collapsed. */
-html[data-ui-layout="rail"] .rail-search {
-    position: relative;
-    display: flex;
-    align-items: center;
-    margin: 0 0 8px;
-}
-html[data-ui-layout="rail"] .rail-search-icon {
-    position: absolute;
-    /* On the column's icon line, like every other leading glyph. */
-    left: var(--rail-row-pad-x);
-    width: var(--rail-icon);
-    height: var(--rail-icon);
-    pointer-events: none;
+html[data-ui-layout="rail"] .rail-i-kbd {
+    flex: 0 0 auto;
+    padding: 0 5px;
+    border: 1px solid var(--ds-border);
+    border-radius: 5px;
     color: var(--ds-text-muted);
-}
-html[data-ui-layout="rail"] .rail-search-input {
-    width: 100%;
-    /* Two pixels above the row ladder: enough that it reads as something you
-       type into rather than one more nav item, not so much that it becomes the
-       tallest thing in a column that is meant to be dense. */
-    height: calc(var(--rail-row-h) + 2px);
-    /* Clears the magnifier AND lands the placeholder on the label edge, so the
-       field's text starts where every label starts. Less its own 1px border. */
-    padding: 0 var(--rail-row-pad-x) 0 calc(var(--rail-label-indent) - 1px);
     font-family: inherit;
-    font-size: 13.5px;
-    color: var(--ds-text-primary);
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
-    border-radius: 10px;
-    transition: background var(--ds-motion-fast) var(--ds-ease-standard),
-                border-color var(--ds-motion-fast) var(--ds-ease-standard);
-}
-html[data-ui-layout="rail"] .rail-search-input::placeholder { color: var(--ds-text-muted); }
-html[data-ui-layout="rail"] .rail-search-input:focus {
-    outline: none;
-    background: var(--ds-surface);
-    border-color: var(--ds-primary);
-}
-html[data-ui-layout="rail"] .rail-search-input:focus-visible {
-    outline: var(--ds-focus-outline);
-    outline-offset: var(--ds-focus-outline-offset);
+    font-size: 10.5px;
+    font-weight: 500;
+    line-height: 1.5;
 }
 
-/* The results listbox. Anchored to the rail's inner edge and opening RIGHTWARD
-   over the page — the rail is only ~240px wide, so a panel constrained to the
-   column would be narrower than the titles it lists. Capped to the viewport so
-   it cannot run off-screen on a narrow window. */
-html[data-ui-layout="rail"] .rail-search-panel {
-    position: absolute;
-    top: calc(100% + 6px);
-    left: 0;
-    width: min(340px, calc(100vw - 32px));
-    max-height: 60vh;
-    overflow-y: auto;
-    background: var(--ds-surface);
+html[data-ui-layout="rail"] .rail-i-kbd--hover {
+    opacity: 0;
+    transition: opacity var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease);
+}
+html[data-ui-layout="rail"] .rail-i:is(:hover, :focus-visible) > .rail-i-kbd--hover {
+    opacity: 1;
+}
+
+html[data-ui-layout="rail"] .rail-toggle-tip {
+    display: none;
+}
+
+html[data-ui-layout="rail"] .agnes-search {
+    width: min(640px, calc(100vw - 32px));
+    max-height: min(560px, 76vh);
+    margin: 12vh auto auto;
+    padding: 0;
     border: 1px solid var(--ds-border);
-    border-radius: var(--ds-radius-md, 10px);
-    box-shadow: var(--ds-shadow-md);
-    padding: 6px;
-    /* One scale for every rail popover — see `--rail-z-popover`. */
-    z-index: var(--rail-z-popover);
+    border-radius: 14px;
+    background: var(--ds-surface);
+    color: var(--ds-text-primary);
+    box-shadow: var(--ds-shadow-lg);
+    overflow: hidden;
 }
-html[data-ui-layout="rail"] .rail-search-panel[hidden] { display: none; }
-html[data-ui-layout="rail"] .rail-search-group {
-    padding: 6px 10px 4px;
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    color: var(--ds-text-muted);
+html[data-ui-layout="rail"] .agnes-search[open] {
+    display: flex;
+    flex-direction: column;
 }
-html[data-ui-layout="rail"] .rail-search-result {
+html[data-ui-layout="rail"] .agnes-search::backdrop {
+    background: color-mix(in srgb, black 32%, transparent);
+}
+html[data-ui-layout="rail"] .rail-shortcuts {
+    width: min(420px, calc(100vw - 32px));
+    margin: 14vh auto auto;
+    padding: 0;
+    border: 1px solid var(--ds-border);
+    border-radius: 14px;
+    background: var(--ds-surface);
+    color: var(--ds-text-primary);
+    box-shadow: var(--ds-shadow-lg);
+}
+html[data-ui-layout="rail"] .rail-shortcuts::backdrop {
+    background: color-mix(in srgb, black 32%, transparent);
+}
+html[data-ui-layout="rail"] .rail-shortcuts-body {
+    padding: 14px 16px 16px;
+}
+html[data-ui-layout="rail"] .rail-shortcuts-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    padding: 8px 10px;
-    border-radius: 6px;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+html[data-ui-layout="rail"] .rail-shortcuts-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--ds-text-primary);
+}
+html[data-ui-layout="rail"] .rail-shortcuts-close {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: var(--ds-text-secondary);
+    cursor: pointer;
+}
+html[data-ui-layout="rail"] .rail-shortcuts-close svg {
+    width: 16px;
+    height: 16px;
+}
+html[data-ui-layout="rail"] .rail-shortcuts-close:hover {
+    background: var(--rail-hover-bg, var(--ds-surface-sunken));
+    color: var(--ds-text-primary);
+}
+html[data-ui-layout="rail"] .rail-shortcuts-close:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
+}
+html[data-ui-layout="rail"] .rail-shortcuts-list {
+    margin: 0;
+}
+html[data-ui-layout="rail"] .rail-shortcuts-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 8px 0;
+    border-top: 1px solid var(--ds-border);
+}
+html[data-ui-layout="rail"] .rail-shortcuts-row:first-child {
+    border-top: 0;
+}
+html[data-ui-layout="rail"] .rail-shortcuts-row dt {
     font-size: 13px;
     color: var(--ds-text-primary);
+}
+html[data-ui-layout="rail"] .rail-shortcuts-row dd {
+    margin: 0;
+}
+html[data-ui-layout="rail"] .rail-shortcuts-row kbd {
+    padding: 1px 7px;
+    border: 1px solid var(--ds-border);
+    border-radius: 5px;
+    background: var(--ds-surface-sunken);
+    color: var(--ds-text-secondary);
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1.6;
+    white-space: nowrap;
+}
+@media (hover: none) and (pointer: coarse) {
+    html[data-ui-layout="rail"] .rail-help-item.rail-help-shortcuts {
+        display: none;
+    }
+}
+html[data-ui-layout="rail"] .agnes-search-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--ds-border);
+}
+html[data-ui-layout="rail"] .agnes-search-icon {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    color: var(--ds-text-muted);
+}
+html[data-ui-layout="rail"] .agnes-search-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: none;
+    font-family: inherit;
+    font-size: 15px;
+    color: var(--ds-text-primary);
+}
+html[data-ui-layout="rail"] .agnes-search-input::placeholder { color: var(--ds-text-muted); }
+html[data-ui-layout="rail"] .agnes-search-esc,
+html[data-ui-layout="rail"] .agnes-search-foot kbd {
+    padding: 0 6px;
+    border: 1px solid var(--ds-border);
+    border-radius: 5px;
+    background: var(--ds-surface-sunken);
+    color: var(--ds-text-secondary);
+    font-family: inherit;
+    font-size: 11px;
+    line-height: 1.6;
+}
+html[data-ui-layout="rail"] .agnes-search-results {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 6px;
+}
+html[data-ui-layout="rail"] .agnes-search-typed:not(:last-child) {
+    margin-bottom: 4px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--ds-border);
+}
+html[data-ui-layout="rail"] .agnes-search-typed .agnes-search-row-main {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+}
+html[data-ui-layout="rail"] .agnes-search-typed .agnes-search-row-sub {
+    flex: none;
+}
+html[data-ui-layout="rail"] .agnes-search-group {
+    padding: 10px 10px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+    color: var(--ds-text-muted);
+}
+html[data-ui-layout="rail"] .agnes-search-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    color: var(--ds-text-primary);
+    font-size: 13.5px;
     text-decoration: none;
+    cursor: pointer;
 }
-html[data-ui-layout="rail"] .rail-search-result:hover,
-html[data-ui-layout="rail"] .rail-search-result:focus-visible {
-    background: var(--ds-border-light);
-    outline: none;
+html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] {
+    background: var(--ds-surface-sunken);
 }
-/* Left column of a hit: the title, plus a definition line on the two types
-   that have one (metric, glossary — see definitionFor() in global_search.js).
-   `min-width: 0` is what lets both lines ellipsis inside a flex row. */
-html[data-ui-layout="rail"] .rail-search-result-main {
+html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] .agnes-search-row-where,
+html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] .agnes-search-row-sub {
+    color: var(--ds-text-secondary);
+}
+@media (forced-colors: active) {
+    html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
+    }
+}
+html[data-ui-layout="rail"] .agnes-search-status {
+    padding: 4px 16px 10px;
+    font-size: 13px;
+    color: var(--ds-text-muted);
+}
+html[data-ui-layout="rail"] .agnes-search-status[hidden] {
+    display: none;
+}
+html[data-ui-layout="rail"] .agnes-search-row-ico {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    color: var(--ds-text-muted);
+}
+html[data-ui-layout="rail"] .agnes-search-row--ask .agnes-search-row-ico {
+    color: var(--ds-primary);
+}
+html[data-ui-layout="rail"] .agnes-search-row-main {
     display: flex;
     flex-direction: column;
     gap: 1px;
+    flex: 1 1 auto;
     min-width: 0;
 }
-html[data-ui-layout="rail"] .rail-search-result-title {
+html[data-ui-layout="rail"] .agnes-search-row-title,
+html[data-ui-layout="rail"] .agnes-search-row-sub {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-/* The definition itself — the answer to a lookup, so it is present but clearly
-   subordinate to the term it defines. One line: it is a reminder of the
-   meaning, not the full entry (that is what the row still links to). */
-html[data-ui-layout="rail"] .rail-search-result-def {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+html[data-ui-layout="rail"] .agnes-search-row-sub {
     font-size: 12px;
-    line-height: 1.35;
     color: var(--ds-text-secondary);
 }
-html[data-ui-layout="rail"] .rail-search-result-badge {
+html[data-ui-layout="rail"] .agnes-search-row-where {
     flex: none;
-    font-size: 10px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.3px;
+    font-size: 11.5px;
     color: var(--ds-text-muted);
 }
-html[data-ui-layout="rail"] .rail-search-empty {
-    padding: 12px 10px;
-    font-size: 13px;
+html[data-ui-layout="rail"] .agnes-search-foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    padding: 8px 14px;
+    border-top: 1px solid var(--ds-border);
+    font-size: 12px;
     color: var(--ds-text-muted);
+}
+html[data-ui-layout="rail"] .agnes-search-foot kbd {
+    margin-right: 2px;
+}
+@media (max-width: 600px) {
+    html[data-ui-layout="rail"] .agnes-search {
+        width: calc(100vw - 16px);
+        max-height: calc(100vh - 16px);
+        margin: 8px auto auto;
+    }
 }
 
 /* ── New chat ──────────────────────────────────────────────────────────
@@ -830,7 +889,7 @@ html[data-ui-layout="rail"] .rail-search-empty {
    rows use between themselves, which is what makes the list read as continuing
    the ladder rather than starting a new block. */
 html[data-ui-layout="rail"] .rail-nav-top {
-    margin-bottom: 3px;
+    margin-bottom: calc(var(--rail-nav-gap, 1px) - 2px);
 }
 
 /* ── Conversations ─────────────────────────────────────────────────────
@@ -927,44 +986,36 @@ html[data-ui-layout="rail"] .rail-history-panel {
     flex: 1 1 auto;
 }
 
-/* New chat, INSIDE the flyout — `display: none` everywhere else, which is
-   every state but one. The expanded rail has `#new-chat` two rows above and no
-   flyout to put this in; the collapsed strip has the same `+` as a glyph.
-   It appears only where neither of those is on screen: in the panel, where a
-   list of conversations with no way to start another would send you back to
-   the strip to hunt for a plus. */
-html[data-ui-layout="rail"] .rail-history-new {
+html[data-ui-layout="rail"] .rail-history-foot {
     display: none;
     align-items: center;
+    justify-content: space-between;
     gap: 9px;
     min-height: var(--rail-row-h);
-    margin-bottom: 4px;
+    margin-top: 4px;
     padding: 6px 11px;
-    border-radius: 9px;
-    color: var(--ds-text-secondary);
+    border-top: 1px solid var(--ds-border);
+    border-radius: 0 0 9px 9px;
+    color: var(--ds-primary-dark);
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 600;
     line-height: 1.2;
     text-decoration: none;
 }
-
-html[data-ui-layout="rail"] .rail-history-new svg {
+html[data-ui-layout="rail"] .rail-history-foot svg {
     width: 16px;
     height: 16px;
     flex-shrink: 0;
 }
-
-html[data-ui-layout="rail"] .rail-history-new:hover {
+html[data-ui-layout="rail"] .rail-history-foot:hover {
     background: var(--rail-hover-bg);
-    color: var(--ds-text-primary);
 }
-
-html[data-ui-layout="rail"] .rail-history-new:focus-visible {
+html[data-ui-layout="rail"] .rail-history-foot:focus-visible {
     outline: var(--ds-focus-outline);
     outline-offset: var(--ds-focus-outline-offset);
 }
 
-html[data-ui-layout="rail"] .rail-history-body.is-fade-top {
+html[data-ui-layout="rail"] .rail-history-body.is-fade-top:not(:has(.rail-chatsec-hd)) {
     --rail-fade-top: var(--rail-fade);
 }
 
@@ -982,18 +1033,6 @@ html[data-ui-layout="rail"] .rail-history-body.is-fade-bottom {
     }
 }
 
-/* ── The two render targets (pinned · feed) ────────────────────────────
-   Both live inside the single scroll box above — deliberately NOT one fixed
-   pinned block over a scrolling feed. A second scroll container in a 240px
-   column means two scrollbars, two fade masks and a pinned block whose height
-   has to be capped by guesswork; one scroll box costs no geometry at all.
-
-   Nothing separates them any more. The labels are gone and so is the gap: the
-   two <section>s exist only because there are two RENDER TARGETS (chat.js and
-   rail_history.js both route pinned rows to their own <ul>), and to the eye they
-   have to be the single list they always were — pinned rows first, marked by
-   their pin glyph, then the feed, then the "View all chats" row that closes it.
-   A gap here would put a seam in the middle of one list. */
 /* The Chats row is the collapsed form of the conversation zone, so its DEFAULT
    is folded: at every width where the lists are on screen, the stand-in is not.
    Only the 56px icon strip unfolds it (see `.rail-i--collapsed-only` inside the
@@ -1029,13 +1068,100 @@ html[data-ui-layout="rail"] .rail-chatsec + .rail-chatsec {
     margin-top: 0;
 }
 
-/* No `.rail-chatsec-hd` / `.rail-chatsec-txt` rules, and no section labels to
-   need them. "Pinned" and "Recent" were a <button> with a disclosure caret, then
-   an inert <h2>, and are now nothing at all: what a pinned row is, its pin glyph
-   already says, and that the feed is a slice is said by the row that closes it
-   ("View all chats") in the place a caller looks for it — the bottom, once they
-   have run out of rows. Two labels over a five-row list were the chrome, not the
-   content. */
+html[data-ui-layout="rail"] .rail-chatsec-title {
+    margin: 0;
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+}
+
+html[data-ui-layout="rail"] .rail-chatsec-toggle {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 24px;
+    margin-left: -6px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+    color: inherit;
+    cursor: pointer;
+}
+
+html[data-ui-layout="rail"] .rail-chatsec-toggle:hover {
+    color: var(--ds-text-secondary);
+}
+
+html[data-ui-layout="rail"] .rail-chatsec-toggle:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
+}
+
+html[data-ui-layout="rail"] .rail-chatsec-chev {
+    width: 12px;
+    height: 12px;
+    flex: 0 0 auto;
+    transition: transform var(--ds-motion-fast) var(--ds-ease-standard);
+}
+
+html[data-ui-layout="rail"] .rail-chatsec.is-collapsed .rail-chatsec-chev {
+    transform: rotate(-90deg);
+}
+
+html[data-ui-layout="rail"] .rail-chatsec.is-collapsed .rail-chatsec-body {
+    display: none;
+}
+
+html[data-ui-layout="rail"] .rail-chatsec.is-collapsed .rail-chatsec-toggle[data-attention]::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    margin-left: 2px;
+    border-radius: 50%;
+    background: var(--ds-accent-warn-ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    html[data-ui-layout="rail"] .rail-history-all,
+    html[data-ui-layout="rail"] .rail-chatsec-chev {
+        transition: opacity var(--ds-motion-fast) var(--ds-ease-standard), transform var(--ds-motion-fast) var(--ds-ease-standard);
+    }
+    html[data-ui-layout="rail"] .rail-chatsec:not(.is-collapsed) .rail-chatsec-chev,
+    html[data-ui-layout="rail"] .rail-history-all:not([aria-current]) {
+        opacity: 0;
+    }
+    html[data-ui-layout="rail"] .rail-chatsec:hover .rail-chatsec-chev,
+    html[data-ui-layout="rail"] .rail-chatsec-hd:has(:focus-visible) .rail-chatsec-chev,
+    html[data-ui-layout="rail"] .rail-chatsec:hover .rail-history-all,
+    html[data-ui-layout="rail"] .rail-chatsec-hd:has(:focus-visible) .rail-history-all {
+        opacity: 1;
+    }
+}
+
+html[data-ui-layout="rail"] .rail-chatsec-hd {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--ds-surface);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 20px 0 2px;
+    padding: 0 var(--rail-row-pad-x) 0 var(--rail-content-x);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .04em;
+    line-height: 1.6;
+    text-transform: uppercase;
+    color: var(--ds-text-muted);
+}
 
 /* The list itself doesn't scroll — its parent (.rail-history-body) does — so
    neutralize the base chat.css `.cloud-chat-list { overflow-y:auto; flex:1 }`
@@ -1050,25 +1176,41 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list {
 
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] {
     display: flex;
-    align-items: center;
-    gap: 6px;
-    /* Same ladder as the nav rows above and below — see `--rail-row-h`, and
-       the column's CONTENT edge for the left: a conversation row carries no
-       glyph (deliberate — it is what keeps New chat's `+` the only icon in this
-       zone), so it starts where the glyphs do rather than paying for an indent
-       it has nothing to put in. Less its own 1px transparent border. */
     min-height: var(--rail-row-h);
-    padding: 4px var(--rail-row-pad-x) 4px calc(var(--rail-content-x) - 1px);
+    padding: 0;
     border-radius: 8px;
-    cursor: pointer;
-    font-size: 13.5px;
+    font-size: 13px;
     line-height: 1.3;
     color: var(--ds-text-secondary);
     border: 1px solid transparent;
 }
 
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id].is-over-limit {
+    display: none;
+}
+
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list-link {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px var(--rail-row-pad-x) 4px calc(var(--rail-content-x) - 1px);
+    border-radius: inherit;
+    color: inherit;
+    text-decoration: none;
+}
+
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] + li[data-id] {
-    margin-top: 2px;
+    margin-top: 1px;
+}
+
+html[data-ui-layout="rail"] .rail-history #pinned-chat-list:has(li[data-id]) + #chat-list:has(li[data-id])::before {
+    content: "";
+    display: block;
+    height: 1px;
+    margin: 6px var(--rail-row-pad-x) 6px calc(var(--rail-content-x) - 1px);
+    background: var(--ds-border);
 }
 
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id]:hover {
@@ -1097,9 +1239,9 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id].active:ho
     font-weight: 600;
 }
 
-html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id]:focus-visible {
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list-link:focus-visible {
     outline: var(--ds-focus-outline);
-    outline-offset: var(--ds-focus-outline-offset);
+    outline-offset: -2px;
 }
 
 /* Conversation label — grows to fill, truncates rather than wrapping. */
@@ -1140,6 +1282,18 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list-status {
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list-status[data-state="running"] {
     background: var(--ds-primary);
     animation: cloud-chat-status-pulse 1.4s ease-in-out infinite;
+}
+
+html[data-ui-layout="rail"] .rail.rail-icon-mode #nav-chats[data-attention]::after {
+    content: "";
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ds-accent-warn-ink);
+    box-shadow: 0 0 0 2px var(--ds-surface);
 }
 
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list-status[data-state="attention"] {
@@ -1236,8 +1390,8 @@ html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn {
     color: var(--ds-text-muted);
     cursor: pointer;
     line-height: 1;
-    padding: 2px 2px;
-    border-radius: 5px;
+    padding: 5px;
+    border-radius: 6px;
 }
 
 html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn svg {
@@ -1246,6 +1400,7 @@ html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn svg {
 }
 
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id]:hover .chat-rowmenu-btn,
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id]:has(> .cloud-chat-list-link:focus-visible) .chat-rowmenu-btn,
 html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn:focus-visible,
 html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn[aria-expanded="true"] {
     opacity: 1;
@@ -1259,7 +1414,14 @@ html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn[aria-expanded="true"
 
 html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn:focus-visible {
     outline: var(--ds-focus-outline);
-    outline-offset: var(--ds-focus-outline-offset);
+    outline-offset: -2px;
+}
+
+@media (hover: hover) {
+    html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id]:is(:hover, :focus-within) :is(.cloud-chat-pin-flag, .cloud-chat-list-status, .cloud-chat-surface-badge),
+    html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id]:has(.chat-rowmenu-btn[aria-expanded="true"]) :is(.cloud-chat-pin-flag, .cloud-chat-list-status, .cloud-chat-surface-badge) {
+        display: none;
+    }
 }
 
 /* Coarse pointers get no hover event — pin the reveal-on-hover control on.
@@ -1269,6 +1431,14 @@ html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn:focus-visible {
 @media (hover: none) {
     html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn {
         opacity: 1;
+    }
+    html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] {
+        padding-right: 32px;
+    }
+    html[data-ui-layout="rail"] .rail-i-kbd,
+    html[data-ui-layout="rail"] .agnes-search-esc,
+    html[data-ui-layout="rail"] .agnes-search-foot {
+        display: none;
     }
 }
 
@@ -1300,39 +1470,19 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list:not(:empty) + .rail-h
     display: none;
 }
 
-/* ── "View all chats" ─────────────────────────────────────────────────
-   The link that closes the scroll box. Quieter than a `.rail-i` on purpose —
-   the conversations are the thing to read, and this offers "more of these"
-   rather than a fifth destination — so: no glyph, no fill, no active state on
-   /chats, and muted ink that comes up to secondary on hover. Same 9px left edge
-   as the section labels and the titles, so the whole region shares one margin.
-
-   It is INSIDE the region, which is what sank the first version of this link:
-   the region is text-only, so the collapsed rail hides it, and the collapsed
-   rail is the default on /admin. That is now answered where it belongs — the
-   Chats row in the nav zone is this region's collapsed form
-   (`.rail-i--collapsed-only`, at the foot of this file) — and not by making a
-   way to a page conditional on having used it. */
 html[data-ui-layout="rail"] .rail-history-all {
-    /* Deliberately the conversation row's own box — same height off
-       `--rail-row-h`, the same grid-derived padding, the same 8px radius and the same
-       `--rail-hover-bg` on hover — because this IS the last row of that list,
-       not a footer beneath it. Only the ink and the weight differ: muted and
-       600, so it reads as the end of the list rather than one more entry in it
-       (a row at full strength would be a sixth conversation). */
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    min-height: var(--rail-row-h);
-    /* The same edge as the titles above it — it is the last row of that list. */
-    padding: 4px var(--rail-row-pad-x) 4px calc(var(--rail-content-x) - 1px);
-    border-radius: 8px;
-    border: 1px solid transparent;
+    min-height: 24px;
+    margin-right: -6px;
+    padding: 0 6px;
+    border-radius: 6px;
     color: var(--ds-text-muted);
-    font-size: 12.5px;
-    font-weight: 600;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
     text-decoration: none;
-    transition: background var(--ds-motion-fast) var(--ds-ease-standard),
-                color var(--ds-motion-fast) var(--ds-ease-standard);
 }
 
 html[data-ui-layout="rail"] .rail-history-all:hover {
@@ -1340,21 +1490,175 @@ html[data-ui-layout="rail"] .rail-history-all:hover {
     color: var(--ds-text-secondary);
 }
 
+html[data-ui-layout="rail"] .rail-history-all[aria-current="page"] {
+    color: var(--ds-primary-dark);
+    font-weight: 600;
+}
+
 html[data-ui-layout="rail"] .rail-history-all:focus-visible {
     outline: var(--ds-focus-outline);
     outline-offset: var(--ds-focus-outline-offset);
-    border-radius: 6px;
 }
 
-/* ── Admin ────────────────────────────────────────────────────────────
-   The last section of the bottom zone. The border-top is the one divider
-   inside the nav zones: it marks the shift from using the instance (Library,
-   Agents) to operating it. */
 html[data-ui-layout="rail"] .rail-admin {
     margin-top: 8px;
-    border-top: 1px solid var(--ds-border);
-    padding-top: 8px;
     flex-shrink: 0;
+}
+
+html[data-ui-layout="rail"] .rail:not(.rail-flat) .rail-nav-browse:not(:has(~ .rail-history)) {
+    margin-bottom: auto;
+}
+
+html[data-ui-layout="rail"] .rail-i.rail-exit {
+    background: transparent;
+    color: var(--ds-primary-dark);
+    font-weight: 600;
+}
+html[data-ui-layout="rail"] .rail-i.rail-exit:hover {
+    background: color-mix(in srgb, var(--ds-primary) 7%, transparent);
+    color: var(--ds-primary-dark);
+}
+
+html[data-ui-layout="rail"] .rail-admin-nav {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+html[data-ui-layout="rail"] .rail-admin-nav__sections {
+    display: flex;
+    flex-direction: column;
+    gap: var(--rail-nav-gap, 3px);
+    flex: 1 1 auto;
+    min-height: 0;
+    margin-top: 6px;
+    overflow-y: auto;
+    --rail-fade: 20px;
+    --rail-fade-top: 0px;
+    --rail-fade-bottom: 0px;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, black var(--rail-fade-top), black calc(100% - var(--rail-fade-bottom)), transparent 100%);
+            mask-image: linear-gradient(to bottom, transparent 0, black var(--rail-fade-top), black calc(100% - var(--rail-fade-bottom)), transparent 100%);
+}
+html[data-ui-layout="rail"] .rail-admin-nav__sections.is-fade-top {
+    --rail-fade-top: var(--rail-fade);
+}
+html[data-ui-layout="rail"] .rail-admin-nav__sections.is-fade-bottom {
+    --rail-fade-bottom: var(--rail-fade);
+}
+html[data-ui-layout="rail"] .rail-admin-nav__label {
+    margin: 10px 0 2px;
+    padding: 0 var(--rail-row-pad-x) 0 var(--rail-content-x);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .04em;
+    line-height: 1.6;
+    text-transform: uppercase;
+    color: var(--ds-text-muted);
+}
+html[data-ui-layout="rail"] .rail-admin-group__chev {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    margin-left: auto;
+    color: var(--ds-text-muted);
+    transition: transform var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease);
+}
+html[data-ui-layout="rail"] .rail .rail-i svg.rail-admin-group__chev {
+    width: 14px;
+    height: 14px;
+}
+html[data-ui-layout="rail"] .rail-admin-group:not(.is-open) .rail-admin-group__chev {
+    transform: rotate(-90deg);
+}
+html[data-ui-layout="rail"] .rail-admin-group__body {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 2px 0 6px;
+}
+html[data-ui-layout="rail"] .rail-admin-group__body[hidden] {
+    display: none;
+}
+html[data-ui-layout="rail"] .rail-admin-group__link {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+    min-height: 30px;
+    padding: 5px var(--rail-row-pad-x) 5px var(--rail-label-indent);
+    border-radius: 8px;
+    color: var(--ds-text-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.25;
+    text-decoration: none;
+}
+html[data-ui-layout="rail"] .rail-admin-group__link:hover {
+    background: var(--rail-hover-bg);
+    color: var(--ds-text-primary);
+}
+html[data-ui-layout="rail"] .rail-admin-group__link.on {
+    background: var(--rail-active-bg);
+    color: var(--ds-primary-dark);
+    font-weight: 600;
+}
+html[data-ui-layout="rail"] .rail-admin-group__link:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
+}
+html[data-ui-layout="rail"] .rail-admin-group__label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+html[data-ui-layout="rail"] .rail-admin-group__link.has-waiting {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+}
+html[data-ui-layout="rail"] .rail-admin-group__link.has-waiting .rail-admin-group__label {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+html[data-ui-layout="rail"] .rail-admin-group__link.on .rail-admin-waiting {
+    background: var(--ds-surface);
+    color: var(--ds-primary-dark);
+}
+html[data-ui-layout="rail"] .rail-admin-group.is-open .rail-admin-group__waiting {
+    display: none;
+}
+html[data-ui-layout="rail"] .rail-admin-nav__sections .rail-i:focus-visible,
+html[data-ui-layout="rail"] .rail-admin-nav__sections .rail-admin-group__link:focus-visible {
+    outline-offset: -2px;
+}
+html[data-ui-layout="rail"] .rail-logo:focus-visible,
+html[data-ui-layout="rail"] .rail-collapse-toggle:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
+}
+html[data-ui-layout="rail"] .rail-user:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: -2px;
+}
+html[data-ui-layout="rail"] .rail-admin-docs {
+    position: relative;
+    flex-shrink: 0;
+    padding-top: 6px;
+}
+html[data-ui-layout="rail"] .rail-admin-docs__sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+html[data-ui-layout="rail"] .rail-admin-docs__out {
+    flex: none;
+    margin-left: auto;
+    padding-left: 10px;
+    color: var(--ds-text-muted);
+    font-size: 12px;
 }
 
 /* `.rail-flat` — the named-destinations layout (`named_browse_destinations`,
@@ -1368,7 +1672,7 @@ html[data-ui-layout="rail"] .rail-admin {
    your tools", setup and the profile stay pinned to the bottom. The topbar
    block below resets both rules (a bar has no vertical slack and no room for
    a rule), so the flat class is inert there. */
-html[data-ui-layout="rail"] .rail.rail-flat .rail-nav-bottom {
+html[data-ui-layout="rail"] .rail.rail-flat .rail-nav-browse {
     margin-top: 8px;
     border-top: 1px solid var(--ds-border);
     padding-top: 8px;
@@ -1378,18 +1682,8 @@ html[data-ui-layout="rail"] .rail.rail-flat .rail-admin {
     border-top: 0;
     padding-top: 0;
 }
-/* Zone 1 rendered nothing (no chat grant, no agent profiles): the divider
-   would sit under empty space, so the zone opens the column flush. */
-html[data-ui-layout="rail"] .rail.rail-flat .rail-nav-bottom[data-first-zone] {
-    margin-top: 0;
-    border-top: 0;
-    padding-top: 0;
-}
 /* The in-zone divider `.rail-flat` draws ahead of Activity center — a 1px
    rule inset to the row's text edge, sized by the same gap the rows use. */
-/* Flat foot order: "Take {brand} to your tools" first, then Report a problem
-   (when the instance can take reports), then setup and the profile. */
-html[data-ui-layout="rail"] .rail.rail-flat .rail-foot #nav-connect { order: -1; }
 html[data-ui-layout="rail"] .rail.rail-flat .rail-divider {
     height: 1px;
     flex-shrink: 0;
@@ -1398,11 +1692,6 @@ html[data-ui-layout="rail"] .rail.rail-flat .rail-divider {
 }
 
 
-/* Footer — the profile row alone (onboarding moved up to a card above the
-   bottom nav, "How {brand} works" up to an icon beside the wordmark). Outside
-   .rail-collapsible so the profile stays reachable in the ≤1024px bar with the
-   nav collapsed. margin-top:auto is belt-and-braces: the scroll column above
-   already grows into the slack. */
 html[data-ui-layout="rail"] .rail-foot {
     margin-top: auto;
     padding-top: 6px;
@@ -1412,40 +1701,25 @@ html[data-ui-layout="rail"] .rail-foot {
     flex-shrink: 0;
 }
 
-/* ── Help ─────────────────────────────────────────────────────────────────
-   A VISIBLE ROW, one click, always the same place — an ordinary `.rail-i` that
-   takes its height, icon column, label edge, hover and focus ring from that
-   class and needs none of its own. All the wrapper does is anchor the panel.
-
-   Two earlier shapes are worth recording, because they look like opposite
-   mistakes and were really the same one.
-
-   A 28px circle docked to the bottom-left corner (Linear's pattern): a
-   labelless icon button this column has no other example of, so no arrangement
-   of it — beside the account, above it, below it — read as deliberate. The
-   problem was never which arrangement.
-
-   An item inside the account menu (ChatGPT's pattern): tidy, and wrong here for
-   a different reason. It costs a click and files support behind an object that
-   is about WHO YOU ARE, when the entire point of this zone is that support is
-   the easiest thing in the product to find.
-
-   So: a row, in the foot, directly above the account block. In the foot rather
-   than the nav zone because it is not a DESTINATION — it opens a menu, it does
-   not take you to a page — and because the foot sits outside
-   `.rail-collapsible`, so it survives the ≤1024px bar with the nav closed. A
-   support row you cannot reach while the nav is collapsed is missing exactly
-   when somebody is lost. */
 html[data-ui-layout="rail"] .rail-help {
     position: relative;
     flex-shrink: 0;
-    /* The zone's one rule line, on the FIRST of its two rows rather than
-       between them: Help and the account are one zone ("you, and getting
-       unstuck"), and a line between them would separate things that belong
-       together. */
+}
+
+html[data-ui-layout="rail"] .rail-account {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
     border-top: 1px solid var(--ds-border);
-    padding-top: 8px;
+    padding-top: 6px;
     margin-top: 2px;
+}
+
+html[data-ui-layout="rail"] .rail-account > .rail-user-menu {
+    position: static;
+    flex: 1 1 auto;
+    min-width: 0;
 }
 
 /* The submenu affordance — quiet at rest, full strength while the row is
@@ -1463,14 +1737,17 @@ html[data-ui-layout="rail"] .rail-help-chev {
 
 html[data-ui-layout="rail"] .rail-help .rail-i:hover .rail-help-chev,
 html[data-ui-layout="rail"] .rail-help .rail-i:focus-visible .rail-help-chev,
-html[data-ui-layout="rail"] .rail-help .rail-i[aria-expanded="true"] .rail-help-chev {
+html[data-ui-layout="rail"] .rail-help .rail-i[aria-expanded="true"] .rail-help-chev,
+html[data-ui-layout="rail"] .rail-admin-docs .rail-i:hover .rail-help-chev,
+html[data-ui-layout="rail"] .rail-admin-docs .rail-i[aria-expanded="true"] .rail-help-chev {
     opacity: 1;
 }
 
 /* The trigger holds the row hover while its panel is open, so it visibly owns
    what is hanging off it rather than reverting to rest the moment the pointer
    moves into the menu it opened. */
-html[data-ui-layout="rail"] .rail-help .rail-i[aria-expanded="true"] {
+html[data-ui-layout="rail"] .rail-help .rail-i[aria-expanded="true"],
+html[data-ui-layout="rail"] .rail-admin-docs .rail-i[aria-expanded="true"] {
     background: var(--rail-hover-bg);
     color: var(--ds-text-primary);
 }
@@ -1537,6 +1814,123 @@ html[data-ui-layout="rail"] .rail-help-item {
     cursor: pointer;
 }
 
+html[data-ui-layout="rail"] .rail-menu-ico {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--ds-text-secondary);
+}
+
+html[data-ui-layout="rail"] :is(.rail-help-item, .rail-user-menu .app-user-menu-item).has-ico {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+html[data-ui-layout="rail"] :is(.rail-help-item, .rail-user-menu .app-user-menu-item).is-active .rail-menu-ico {
+    color: inherit;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item {
+    padding: 8px 10px;
+    border-radius: 7px;
+    color: var(--ds-text-primary);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.3;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item:hover {
+    background: var(--rail-hover-bg);
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item.is-active {
+    background: var(--rail-active-bg);
+    color: var(--ds-primary-dark);
+    font-weight: 600;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: -2px;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-header {
+    padding: 8px 10px 10px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--ds-border);
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-name {
+    overflow: hidden;
+    color: var(--ds-text-primary);
+    font-size: 13px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-email {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 1px;
+    color: var(--ds-text-muted);
+    font-size: 12px;
+    font-weight: 400;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-role {
+    flex: none;
+    margin: 0;
+    padding: 0 6px;
+    border-radius: var(--ds-radius-pill, 999px);
+    background: var(--ds-surface-sunken);
+    color: var(--ds-text-secondary);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.6;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-theme-toggle {
+    padding: 4px 10px;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-theme-toggle-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item.is-state > span {
+    display: flex;
+    flex-direction: column;
+}
+
+html[data-ui-layout="rail"] body:has(.view-as-banner) .rail {
+    top: 45px;
+}
+
+@media (hover: none) and (pointer: coarse) {
+    html[data-ui-layout="rail"] #rail-shortcuts-open {
+        display: none;
+    }
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item.is-state {
+    color: var(--ds-text-secondary);
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-hint {
+    color: var(--ds-text-muted);
+    font-weight: 400;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-sep {
+    margin: 4px 2px;
+    background: var(--ds-border);
+}
+
 html[data-ui-layout="rail"] .rail-help-item:hover {
     background: var(--rail-hover-bg);
 }
@@ -1563,11 +1957,6 @@ html[data-ui-layout="rail"] .rail-help-sep {
     background: var(--ds-border);
 }
 
-/* No divider of its own — `.rail-help` directly above draws the one rule line
-   that marks this whole zone (help + account) off from the navigation. A
-   second line here would separate the `?` button from the avatar, which are
-   the two halves of one zone. `position: relative` is what the account menu
-   hangs off. */
 html[data-ui-layout="rail"] .rail-user-menu {
     position: relative;
 }
@@ -1577,11 +1966,8 @@ html[data-ui-layout="rail"] .rail-user {
     align-items: center;
     gap: var(--rail-icon-gap);
     width: 100%;
-    /* A step ABOVE the row ladder and DERIVED from it — this block carries two
-       lines and a 32px avatar, so it cannot be a 34px row, but a hardcoded
-       height is how a column's rhythm stops being one system. */
-    min-height: calc(var(--rail-row-h) + 10px);
-    padding: 6px 8px;
+    min-height: calc(var(--rail-row-h) + 2px);
+    padding: 4px 8px;
     border-radius: 10px;
     border: none;
     background: none;
@@ -1605,14 +1991,14 @@ html[data-ui-layout="rail"] .rail-user:hover {
 html[data-ui-layout="rail"] .rail-user .app-avatar,
 html[data-ui-layout="rail"] .rail-user .app-avatar-img {
     flex-shrink: 0;
-    width: 32px;
-    height: 32px;
+    width: 24px;
+    height: 24px;
     /* Circular, matching the brand ORB at the other end of the column. The
        reference this anatomy comes from uses rounded-square tiles at both ends;
        Agnes's mark is a sphere, so squaring the avatar to copy it would make
        the pair LESS consistent. Take the anatomy, not the radius. */
     border-radius: var(--ds-radius-pill);
-    font-size: 12px;
+    font-size: 10px;
 }
 
 html[data-ui-layout="rail"] .rail-user-txt {
@@ -1638,61 +2024,23 @@ html[data-ui-layout="rail"] .rail-user-name {
 }
 
 html[data-ui-layout="rail"] .rail-user-txt b {
-    font-weight: 600;
-    font-size: 13.5px;
+    font-weight: 500;
+    font-size: 13px;
     color: var(--ds-text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-/* A badge, so it reads as a FACT about the account rather than as more of the
-   name. `--ds-radius-pill` is the sanctioned radius for exactly this, and the
-   neutral surface keeps it off the accent — which in this column means "you are
-   here" and nothing else. */
-html[data-ui-layout="rail"] .rail-user-role {
-    flex-shrink: 0;
-    padding: 1px 6px;
-    border-radius: var(--ds-radius-pill);
-    background: var(--ds-surface-sunken);
-    /* `-secondary`, not `-muted`: at 10px on the sunken surface the muted ink
-       measured 4.08:1 (axe), under the 4.5 small text needs. */
-    color: var(--ds-text-secondary);
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: .02em;
-    text-transform: uppercase;
-    line-height: 1.5;
+html[data-ui-layout="rail"] .rail:not(.rail-icon-mode) .rail-user-txt {
+    flex: 0 1 auto;
 }
 
-/* Line two — the email. */
-html[data-ui-layout="rail"] .rail-user-sub {
-    font-size: 11.5px;
-    color: var(--ds-text-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-/* The switcher affordance. A two-line block with an avatar is the most
-   card-like thing in the column, and without it the block reads as a label
-   rather than a control — the one row here that opens something and did not say
-   so. It does NOT rotate on open: stacked chevrons mean "swap what is here",
-   which is direction-free, unlike a single chevron that must flip to avoid
-   lying about which way a panel opens. */
 html[data-ui-layout="rail"] .rail-user-chev {
-    flex-shrink: 0;
-    width: 16px;
-    height: 16px;
-    margin-left: auto;
+    flex: 0 0 auto;
+    width: 14px;
+    height: 14px;
     color: var(--ds-text-muted);
-    opacity: .75;
-}
-
-html[data-ui-layout="rail"] .rail-user:hover .rail-user-chev,
-html[data-ui-layout="rail"] .rail-user[aria-expanded="true"] .rail-user-chev {
-    opacity: 1;
-    color: var(--ds-text-secondary);
 }
 
 /* The one <button> in the profile menu ("Start over onboarding"). The shared
@@ -1735,15 +2083,10 @@ html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-panel {
    content; expanded, it's the row's leading icon, same as any other row's
    svg), and only the LABEL appears/disappears — through the exact
    mechanism every other row's label does (`.rail-i-label`'s sibling in the
-   shared show/hide list further down this file).
-
-   `.rail-nav-bottom`'s auto margin (default IA) or the icon-mode flex
-   spacer (admin pages) is what pins this row above the profile foot — see
-   each respectively; this rule only carries its own vertical rhythm. */
+   shared show/hide list further down this file). */
 html[data-ui-layout="rail"] .rail-getstarted {
     position: relative;
     flex-shrink: 0;
-    margin-top: 10px;
 }
 
 /* Retired at 5/5. The row exists to move someone through five steps, so
@@ -2130,98 +2473,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
 }
 
 /* ── Collapsed rail — a persisted USER PREFERENCE ────────────────────
- * `.rail-icon-mode` used to be derived from the request path (only
- * /admin/* pages ever collapsed, since a second 190px admin sidebar there
- * left only ~39% of a 1100px viewport for content). It is now the
- * caller's own choice, stored once under `agnes.rail.collapsed` in
- * localStorage and honored on EVERY rail page, admin included: the inline
- * bootstrap script at the top of `<nav>` in _app_rail.html (same
- * before-first-paint technique _theme_resolve.html uses for the colour
- * scheme) adds or removes this class before the browser paints, so there
- * is no flash regardless of which page loads first. `_admin_page` in the
- * template only supplies the class a caller who has never toggled starts
- * from — collapsed on /admin, expanded everywhere else — never an override
- * once a stored value exists.
- *
- * Hovering (or focusing into, or — on touch, which has neither — tapping
- * the one `#rail-toggle` in the logo row) PEEKS it open to 240px as an
- * OVERLAY and reveals the label text beside each icon, but the ROW SET is
- * identical collapsed or peeked: nothing here may add or remove a row,
- * only change its width/label. The onboarding row's own icon IS a
- * circular progress ring (see the "Onboarding row + its popover" section
- * above) — a fixed size in both states, same as any other row's icon, so
- * it needs no special handling here beyond the shared label show/hide
- * every row gets. Clicking `#rail-toggle` (rather than merely hovering)
- * PERSISTS whichever width it lands on — js/rail_toggle.js — so the next
- * page honors it too, not just this hover; that click is also what a
- * caller who wants the rail collapsed on every OTHER page, not just
- * /admin, uses to say so.
- *
- * Every peek rule below carries a SECOND gate, for the collapsed rail's chat
- * flyout: `:where(:not(.rail-flyout-open))`, set by js/rail_menu.js for exactly
- * as long as that panel is pinned open.
- *
- * It needs a class of its own rather than reusing the one below, which was the
- * first attempt: that one has an owner (rail_toggle.js), and that owner REMOVES
- * it on the next `pointermove` outside the rail. The flyout opens BESIDE the
- * rail, so moving the pointer onto it is such a move — the suppression the
- * flyout had just asked for was stripped by the other owner, on the way to the
- * very thing it existed to protect. Two writers, one class, opposite lifetimes.
- *
- * And the suppression is not optional: the flyout is a DOM descendant of the
- * <nav>, so `.rail:hover` matches while the pointer is inside it, and ungated
- * the column peeks open to 240px underneath the panel it is displaying.
- *
- * `:where()` so it adds ZERO specificity — the same device `.rail-strip-only`
- * uses two paragraphs down, and for the same reason: every peek rule must keep
- * exactly the specificity it had, or the `:focus-within`-only rule that follows
- * the hover rules is silently outranked.
- *
- * Every peek rule below is ALSO gated on the toggle's own suppression class. `#rail-toggle`
- * lives INSIDE the rail, so the pointer that just clicked "collapse" is
- * necessarily still hovering it — `:hover` kept the peek open and the rail
- * stayed 240px wide until the caller wandered off somewhere else on the page,
- * which read as the control having done nothing. js/rail_toggle.js parks that
- * class on the rail for a pointer-driven collapse and drops it again the
- * moment the pointer leaves (or the caller tabs in, where the peek IS how
- * they read the labels), so the click lands visibly and the next hover peeks
- * normally.
- *
- * Every peek rule ALSO carries `:where(:not(.rail-strip-only))`, which turns
- * the peek off outright on the pages that render the admin secondary nav
- * (`_admin_nav.html`, a 200px column starting at the rail's own right edge).
- * There the peek is a 240px overlay dropped on the navigation the caller is
- * using, so opening it erased that column (#1956 item 6).
- *
- * It suppresses BOTH triggers, and the second one is the lesson. The first
- * cut gated only `:hover` and kept `:focus-within`, on the reasoning that
- * focus is deliberate where a pointer pass is not. That reasoning does not
- * survive contact: the search box is focused BY CLICKING IT, so the mouse
- * still reached the peek — one click on the magnifier and the admin column
- * was gone, which is the reported bug arriving by a second route. "Deliberate"
- * described how focus was acquired, not what the caller was asking for; nobody
- * clicking a search field is asking for the navigation beside it to be
- * replaced. Any trigger that can widen this rail in place is a way back to the
- * same bug, so this rail does not widen in place at all.
- *
- * What replaces it is one idea applied three times — the strip stays 56px and
- * whatever needs width comes out BESIDE it:
- *
- *   - a hovered or focused row unfurls its own label as a chip;
- *   - the onboarding launcher's panel opens sideways at its full width;
- *   - the search field flies out as a floating box, its results under it.
- *
- * The caller who wants the whole column still has the toggle, which pins it
- * open for real (and remembers) rather than peeking. See `.rail-strip-only`.
- *
- * `:where()` and not a bare `:not()`, and that is load-bearing rather than
- * stylistic: `:is()` takes the specificity of its most specific argument, and
- * a plain `:not(.rail-strip-only)` on the compound would add a class to every
- * peek rule — silently outranking the `:focus-within`-only rule that follows
- * them (the one that drops the reveal delay for keyboard callers, and which
- * wins today on source order alone). `:where()` contributes zero, so every
- * peek rule keeps exactly the specificity it had.
- *
  * Gated to `min-width: 1025px`, deliberately never touching anything
  * inside the `max-width: 1024px` query below: that query already turns the
  * rail into a wrapping top bar with its own collapse story, and letting
@@ -2231,6 +2482,134 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
  * breakpoints mutually exclusive sidesteps any need to reason about which
  * one wins on specificity. */
 @media (min-width: 1025px) {
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-account {
+        padding-right: 8px;
+    }
+
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-account > .rail-help {
+        order: 2;
+        flex: 0 0 26px;
+        width: 26px;
+    }
+
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-account > .rail-bell,
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-account > .rail-bell {
+        order: 1;
+        position: relative;
+        flex: 0 0 26px;
+        width: 26px;
+        max-width: none;
+        height: 26px;
+        min-height: 26px;
+        padding: 0;
+        justify-content: center;
+        border-radius: var(--ds-radius-pill, 999px);
+    }
+
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell svg,
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell svg {
+        width: 17px;
+        height: 17px;
+    }
+
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell .rail-i-label,
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell .rail-i-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell .rail-i-attn,
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell .rail-i-attn {
+        position: absolute;
+        top: -5px;
+        right: -4px;
+        margin: 0;
+        min-width: 16px;
+        height: 16px;
+        padding: 0 4px;
+        font-size: 10px;
+        line-height: 16px;
+        box-shadow: 0 0 0 2px var(--ds-surface);
+    }
+
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-help-trigger {
+        max-width: none;
+        width: 26px;
+        height: 26px;
+        min-height: 26px;
+        padding: 0;
+        justify-content: center;
+        border-radius: var(--ds-radius-pill, 999px);
+    }
+
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-help-trigger svg {
+        width: 17px;
+        height: 17px;
+    }
+
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-help-trigger .rail-i-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-logo-row > .rail-logo {
+        margin-right: auto;
+    }
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-search-icon {
+        display: inline-flex;
+    }
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-account .app-user-menu-panel {
+        left: 0;
+        right: 0;
+        bottom: calc(100% + 6px);
+        width: auto;
+        min-width: 0;
+    }
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) #rail-search-trigger {
+        display: none;
+    }
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) :is(.rail-toggle, .rail-help-trigger) {
+        position: relative;
+    }
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-toggle, .rail-help-trigger, .rail-bell):is(:hover, :focus-visible) > .rail-icon-tip {
+        display: block;
+        position: absolute;
+        right: 0;
+        z-index: var(--rail-z-chip);
+        width: max-content;
+        padding: 5px 9px;
+        border-radius: var(--ds-radius-btn, 9px);
+        background: var(--ds-text-primary);
+        color: var(--ds-text-inverse);
+        box-shadow: var(--ds-shadow-md);
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 1.25;
+        white-space: nowrap;
+        pointer-events: none;
+    }
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) .rail-toggle:is(:hover, :focus-visible) > .rail-icon-tip {
+        top: calc(100% + 6px);
+    }
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-help-trigger, .rail-bell):is(:hover, :focus-visible) > .rail-icon-tip {
+        bottom: calc(100% + 6px);
+    }
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-toggle, .rail-help-trigger):is(:hover, :focus-visible) > .rail-icon-tip[data-shortcut-text]::after {
+        content: attr(data-shortcut-text);
+        margin-left: 8px;
+        font-weight: 400;
+        opacity: .72;
+    }
+}
+
+@media (min-width: 1025px) {
     /* The width transition belongs to BOTH states, not just the collapsed one.
        It used to be declared only on `.rail.rail-icon-mode` below, and a
        transition can only run when the element it is declared on still matches
@@ -2239,8 +2618,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
        changed and the rail snapped 56 -> 240px with no animation at all, while
        collapsing (which ADDS the class) animated normally. Declaring it on the
        base `.rail` gives the expanded state its own transition, so the toggle
-       animates in both directions; the two rules below still override the
-       delay per state (0s closing, .12s peeking open).
+       animates in both directions.
 
        Desktop-gated even though `.rail` itself is not, so it cannot animate
        the ≤1024px top-bar reflow on a viewport resize — the two breakpoints
@@ -2250,15 +2628,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
                     box-shadow var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease) 0s;
     }
 
-    /* ...and the page's own clearance moves WITH it. The rail's width was
-       animated while this reservation flipped 240px <-> 56px instantly, so
-       every toggle click tore the page away from the column it belongs to —
-       content landed at its new position a full 160ms before the rail arrived.
-       Same duration and easing, so the two edges travel together.
-
-       Only the PERSISTED toggle changes this value; peeking deliberately
-       leaves it alone (the peeked rail is an overlay), so nothing here can
-       reflow the page on a stray hover. */
     html[data-ui-layout="rail"] body:has(.rail) {
         transition: padding-left var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease);
     }
@@ -2267,9 +2636,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         /* Overrides the plain `body:has(.rail)` 240px reservation above —
            `:has(.rail.rail-icon-mode)` carries the extra class in its
            argument, so it is unconditionally more specific and wins
-           regardless of source order. Constant regardless of hover: the
-           peeked state below is an overlay, so the page's own clearance
-           never has to change. */
+           regardless of source order. */
         padding-left: 56px;
         /* …and the fixed chrome that starts at the same edge moves with it. */
         --rail-clearance: 56px;
@@ -2278,182 +2645,44 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode {
         width: 56px;
         padding: 16px 8px;
-        /* No delay on the way CLOSED — an accidental pointer leave collapses
-           it right back. The hover-expanded rule below carries the ~120ms
-           OPEN delay instead, so a pass-through hover doesn't peek it.
-           The one thing that does wait is the peek's z-index (see that rule):
-           it steps back down only AFTER the width has finished, or the last
-           160ms of the collapse would play out with the still-wide rail back
-           under the bottom-docked toolbar it was just above. */
         transition: width var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease) 0s,
-                    box-shadow var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease) 0s,
-                    z-index 0s linear var(--ds-motion-fast, .16s);
+                    box-shadow var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease) 0s;
     }
 
     /* Collapsed contents: brand mark, the destination rows (onboarding
        included — its icon is a progress ring rather than a fixed glyph, see
        the dedicated section below, but it is otherwise an ordinary row) and
        the profile avatar — the label TEXT beside each icon is what this
-       hides, nothing that needs text width to read. It comes back the
-       instant the rail is peeked open (see the `:is()` rule below).
+       hides, nothing that needs text width to read.
        `.rail-getstarted-body` is this row's label (title + "N of 5 steps
        complete", two lines rather than `.rail-i-label`'s one) — same
        mechanism, its own selector because it isn't `.rail-i-label` itself.
 
        The CONVERSATION REGION is hidden here too, and it is the one entry in
        this list that is not merely a label: its rows are text end to end and
-       have no icon form to collapse to. It is hidden only while collapsed —
-       peeked or persisted-expanded, the rail is the standard rail,
-       conversations included. The shift this causes in the bottom zone
-       (Library, Agents, Admin, the onboarding row, the profile) on
-       peek/collapse is accepted and confined: `.rail` is `position: fixed`
-       (see the `:is()` rule below), so nothing outside it reflows, and
-       inside it the bottom zone simply rides `.rail-nav-bottom`'s
-       `margin-top: auto` up and down — the same path a caller without a
-       chat grant already takes. */
+       have no icon form to collapse to. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-full,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-txt,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-kbd,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-help-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history {
-        /* `visibility`, NOT `display` — the whole choreography depends on it.
-           `display: none` took every label and the conversation region OUT OF
-           FLOW while collapsed, so the peek had to put them back at t=0, before
-           a single pixel of width had been gained: one un-animatable relayout of
-           the entire column, and text laid out in a 40px content box, on the
-           frame the pointer arrived. That is what read as broken — content
-           arriving ahead of the panel that is supposed to contain it.
-           `visibility: hidden` keeps the exact same boxes in flow, so hover
-           changes NOTHING about layout: the only thing that moves is the rail's
-           width, and the content is revealed by the column growing around it.
-           It also keeps the collapsed strip inert — a `visibility: hidden` row
-           takes no clicks, so the hidden conversation list under the pointer
-           cannot be navigated to (plain `opacity: 0` would leave it clickable).
-
-           Nothing can paint outside the panel either, and not by timing: every
-           label in this list already clips ITSELF (`overflow: hidden` +
-           `text-overflow: ellipsis` + `white-space: nowrap` on `.rail-i-label`,
-           `.rail-getstarted-title`, `.rail-getstarted-sub`, `.rail-user-txt b`;
-           `overflow: hidden` on `.rail-logo` and `.rail-history`). Each is a
-           flex item with `min-width: 0`, so in the narrow column it is squeezed
-           to ~zero and its own clip hides the text — then it is unveiled
-           progressively as the width hands it room. The reveal IS the width
-           animation; the fade below only keeps it from starting as a hard edge.
-
-           Closing: the fade runs with NO delay while the width also shrinks, so
-           the text is gone before the column has narrowed far enough to crop it
-           — the open sequence in reverse. `visibility` flips at the END of that
-           fade (the `0s` transition delayed by the same duration), which is what
-           lets it animate at all: it is a discrete property, so it must be
-           stepped after the opacity it is guarding, never with it. */
         opacity: 0;
         visibility: hidden;
         transition: opacity var(--rail-peek-text-out) var(--ds-ease-standard, ease) 0s,
                     visibility 0s linear var(--rail-peek-text-out);
     }
 
-    /* ...except the ROW labels' `visibility`. `visibility: hidden` also drops
-       an element from the accessibility tree, so in the collapsed strip every
-       row's link had no name at all for a screen reader browsing the page —
-       only a keyboard focus (which peeks the rail open) restored them. The
-       label is the row's one source for its name (no `aria-label` copy — see
-       the strip-only rule below), so it stays `visible` and the strip hides it
-       by `opacity: 0` alone: it is already squeezed to ~zero width and clipped
-       by its own `overflow: hidden`, and it sits inside its own link, so it
-       can neither show nor take a click that is not the row's. The peek still
-       fades it in by opacity, exactly as before. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label {
         visibility: visible;
     }
 
-    /* ...and back, peeked open — ONE rule for the same list the hide above
-       carries, because there is now one mechanism and no reason for the
-       conversation region, the one-line labels and the two-line labels to be
-       revealed by three different rules. That split existed only to restore
-       three different `display` values (`flex`, `inline`, `flex`); with
-       `visibility` there is nothing per-element left to say, and the three
-       rules had already drifted once — the conversation region's got `display`
-       back but not `opacity`, so a peeked rail reserved its full height and
-       painted none of it: a ~500px void between New chat and Library where the
-       Pinned/Chats lists belong, which is the whole reason to peek.
-
-       Hover and keyboard `:focus-within` only — there is no separate "pinned
-       open" class any more: clicking `#rail-toggle` persists the preference
-       instead (removes `.rail-icon-mode` outright), which already produces this
-       same expanded look without needing a transient peek class to hold it open.
-
-       `visibility` steps to visible at the START of the fade here (delay, not
-       duration — the mirror of the hide rule, where it steps at the end), so the
-       content is present for every frame of its own reveal and for none before
-       it. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-txt,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-full,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-user-txt,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-user-chev,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-help-chev,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-search,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-history {
-        opacity: 1;
-        visibility: visible;
-        transition: opacity var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease) var(--rail-peek-text-delay),
-                    visibility 0s linear var(--rail-peek-text-delay);
-    }
-
-    /* A KEYBOARD caller skips the reveal delay. Sequencing content behind the
-       column is a courtesy to the eye; to a `visibility: hidden` element it is
-       also 140ms of not being focusable, and Tab does not wait — held down, it
-       would step from New chat straight past the conversation list to Library
-       because those rows were not yet in the tab order. Hover has no such
-       hazard, so only the focus-driven peek opts out.
-
-       Same specificity as the rule above (`:is()` takes its most specific
-       argument, one pseudo-class either way), so this wins on source order —
-       keep it after. Nothing can paint outside the panel meanwhile: the labels
-       are clipped by their own boxes, not by this timing. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-logo-txt,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-logo-full,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-user-txt,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-user-chev,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-help-chev,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-search,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-history {
-        transition: opacity var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease) 0s,
-                    visibility 0s linear 0s;
-    }
-
-    /* ── The brand mark: the lockup's COLLAPSED form ──────────────────
-       Exact mirror of the hide/reveal pair above, and the same mechanism, so a
-       custom lockup behaves in the strip the way the built-in orb + wordmark
-       always did: the strip shows a mark, the open rail shows the lockup, and
-       the two are never both on screen.
-
-       Only the two of them cross-fade; nothing moves. The mark is out of flow
-       and the lockup keeps its box (`visibility`, per the note above), so the
-       brand row's geometry is identical at both widths and the swap rides the
-       width animation instead of competing with it.
-
-       Timing matches the labels exactly — in on `--rail-peek-text-delay` so the
-       lockup arrives with them, out on `--rail-peek-text-out` with no delay so
-       it releases before the column narrows over it. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-mark {
         opacity: 1;
         visibility: visible;
         transition: opacity var(--rail-peek-text-out) var(--ds-ease-standard, ease) 0s,
                     visibility 0s linear 0s;
-    }
-
-    /* Peeked or focused open: the lockup is back, so the mark goes. Same
-       specificity dance as every other peek rule — `:is()` counts its most
-       specific argument, so this must stay AFTER the icon-mode rule. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-mark {
-        opacity: 0;
-        visibility: hidden;
-        transition: opacity var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease) var(--rail-peek-text-delay),
-                    visibility 0s linear calc(var(--rail-peek-text-delay) + var(--ds-motion-fast, .16s));
     }
 
     /* ── The Chats row: this zone's COLLAPSED form ────────────────────
@@ -2462,7 +2691,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
        for exactly that reason. `#nav-chats` is what the strip shows instead: one
        speech-bubble glyph standing in for the whole zone while the rail is
        narrow, folded away again the moment the rail opens and the real lists
-       (plus their own "View all chats") take over. The two are exact
+       take over. The two are exact
        complements, so the zone reads as ONE thing at either width and never as
        an icon row stacked above the lists that repeat it.
 
@@ -2478,18 +2707,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
        `overflow: hidden` clips the glyph while the row is mid-fold, and
        `visibility` still steps at the far end of the transition so a folded row
        takes no clicks and holds no tab stop.
-
-       Timing mirrors the reveal on purpose: folding OUT (rail opening) runs on
-       the same `--rail-peek-text-delay` as the text coming in, so the icon
-       leaves as its replacement arrives rather than before it; folding back IN
-       (rail closing) uses `--rail-peek-text-out` with no delay, matching the
-       "content releases, then the column closes" sequence.
-
-       This holds on an ADMIN page too, where the rail starts collapsed: the
-       lists render there as well now (#1898 item 6), so the row has something to
-       hand off to at every width. While they did not, the modifier was withheld
-       there on purpose — folding this row away on peek would have left an admin
-       with no path to /chats, the bug that put the row here to begin with.
 
        The FOLDED default is not here — it is outside this media query, up with
        the other `.rail-i` rules, because it has to hold below 1025px too. Down
@@ -2512,27 +2729,55 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
                     visibility 0s linear 0s;
     }
 
-    /* Peek (hover) and persisted-expanded are the same state to this row: the
-       lists are on screen, so the stand-in folds. Same specificity dance as the
-       reveal rules above — `:is()` counts its most specific argument, so this
-       must stay AFTER the icon-mode rule to win. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-i--collapsed-only {
-        height: 0;
-        min-height: 0;
-        /* Same gap cancellation as the folded default — without it the peek
-           re-charges the parent's `gap` for a zero-height row and the whole
-           conversation list lands 3px lower than it sits when the rail is
-           persisted open. Two ways to reach the same layout that disagree by
-           3px is exactly the kind of jitter a peek makes visible. */
-        margin: calc(-1 * var(--rail-nav-gap, 3px)) 0 0;
-        padding-top: 0;
-        padding-bottom: 0;
-        opacity: 0;
-        visibility: hidden;
-        transition: height var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease) var(--rail-peek-text-delay),
-                    padding var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease) var(--rail-peek-text-delay),
-                    opacity var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease) var(--rail-peek-text-delay),
-                    visibility 0s linear calc(var(--rail-peek-text-delay) + var(--ds-motion-fast, .16s));
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-txt {
+        overflow: hidden;
+    }
+
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.rail-getstarted.is-open)) .rail-i:hover .rail-i-label[data-hint]::after,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.rail-getstarted.is-open)):not(:hover) .rail-i:focus-visible .rail-i-label[data-hint]::after {
+        content: " · " attr(data-hint);
+        font-weight: 400;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.rail-getstarted.is-open)) .rail-i:hover .rail-i-label[data-shortcut-text]::after,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.rail-getstarted.is-open)):not(:hover) .rail-i:focus-visible .rail-i-label[data-shortcut-text]::after,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden) .rail-toggle:hover .rail-toggle-tip[data-shortcut-text]::after,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:hover) .rail-toggle:focus-visible .rail-toggle-tip[data-shortcut-text]::after {
+        content: attr(data-shortcut-text);
+        margin-left: 8px;
+        font-weight: 400;
+        opacity: .72;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden) .rail-toggle:hover .rail-toggle-tip,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:hover) .rail-toggle:focus-visible .rail-toggle-tip {
+        display: block;
+        white-space: nowrap;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden) .rail-toggle:hover .rail-toggle-tip,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:hover) .rail-toggle:focus-visible .rail-toggle-tip,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.rail-getstarted.is-open)) .rail-i:hover .rail-i-label,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.rail-getstarted.is-open)):not(:hover) .rail-i:focus-visible .rail-i-label {
+        position: fixed;
+        left: 62px;
+        top: var(--rail-chip-y, 50%);
+        transform: translateY(-50%);
+        z-index: var(--rail-z-chip);
+        flex: 0 0 auto;
+        width: max-content;
+        max-width: 260px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        padding: 5px 9px;
+        border-radius: var(--ds-radius-btn, 9px);
+        background: var(--ds-text-primary);
+        color: var(--ds-text-inverse);
+        box-shadow: var(--ds-shadow-md);
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 1.25;
+        pointer-events: none;
+        opacity: 1;
+        visibility: var(--rail-chip-visibility, hidden);
+        transition: none;
     }
 
     /* Reduced motion: the stand-in SWAPS for the lists instead of folding.
@@ -2544,8 +2789,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
        goes. */
     @media (prefers-reduced-motion: reduce) {
         html[data-ui-layout="rail"] .rail .rail-i--collapsed-only,
-        html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i--collapsed-only,
-        html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-i--collapsed-only {
+        html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i--collapsed-only {
             transition: visibility 0s linear 0s;
         }
     }
@@ -2553,12 +2797,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     /* Centre the icon in the narrow column now that its label is hidden — as
        PADDING, not as `justify-content: center`.
        Both express the same resting position; only one of them can animate.
-       `justify-content` is discrete, so the switch to `flex-start` for the
-       peeked layout landed in full on the frame the pointer arrived, snapping
-       every icon in the column sideways before the panel had gained a pixel —
-       the other half of the "content moves before the sidebar does" problem,
-       alongside the `display` relayout above. Padding interpolates, so the icons
-       now travel to their expanded position over the same window the width does.
 
        The four values are one formula, not four guesses. The strip is 56px wide
        with a 1px right border, so its centre is 27.5px; the rail's own padding
@@ -2568,7 +2806,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
          .rail-logo          30px orb     -> 4.5px
          .rail-i             18px glyph   -> 10.5px
          .rail-getstarted    28px ring    -> 5.5px
-         .rail-user          36px avatar  -> 1.5px
 
        Verified against the measured `justify-content: center` layout this
        replaces: every icon centred at cx 27.5 before and after. If an icon's
@@ -2577,7 +2814,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
 
        `padding-right` stays 0 while collapsed for the same reason it always
        did; the labels are clipped either way, and it animates back with the
-       rest. The peek rules below restore all of it. */
+       rest. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user {
@@ -2590,11 +2827,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i { padding-left: 10.5px; }
     /* The setup count in the strip: taken out of the flex flow (the hidden
        label still occupies it) and anchored to the row's trailing edge, at
-       mid-height, beside the icon. It stays anchored that way while the strip
-       peeks open — only the offset and size travel, both interpolable — so no
-       discrete property flips on the first frame of the peek
-       (tests/test_web_admin_nav.py::test_nothing_discrete_flips_on_peek). At
-       240px the anchor lands where the inline pill sits in the expanded rail. */
+       mid-height, beside the icon. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i { position: relative; }
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-count {
         position: absolute;
@@ -2608,279 +2841,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         transition: right var(--ds-motion-fast) var(--ds-ease-standard),
                     font-size var(--ds-motion-fast) var(--ds-ease-standard);
     }
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-i-count,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-i-count {
-        right: 11px;
-        min-width: 18px;
-        padding: 1px 6px;
-        font-size: 11px;
-        line-height: 16px;
-    }
-    /* 19.5 - 32/2. It was 1.5px for a 36px avatar; the identity-block pass
-       brought it to 32, and a value left at the old size parks the one round
-       thing in the strip 2px left of nine icons stacked above it. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user { padding-left: 3.5px; }
-    /* Help needs no line of its own: it is a `.rail-i`, so the `.rail-i` value
-       above already centres it. It had one while it was a 28px circle. */
-    /* The onboarding row's own value lives on its existing rule below rather
-       than in a second `.rail-getstarted-btn` block here — it is a `.rail-i`, so
-       it needs to override the 10.5px above on source order, and that rule is
-       already after this one. */
-
-    /* Hold the onboarding row at the height its two-line label gives it, in
-       BOTH states. Everything else in the bottom zone is a single 34px line
-       whose height can't change when its label hides, but this row's label is
-       two lines (title + "N of 5 steps complete") and therefore TALLER than
-       the 28px ring it sits beside — so letting the row size to its content
-       made it 40px collapsed and 46px expanded, and because the bottom zone
-       is pinned to the foot, those 6px slid Library / Agents / Admin upward on
-       every hover. Measured, not theorised: library 639 -> 633, agents
-       676 -> 670, admin 729 -> 723.
-
-       Pinned to the taller (expanded) value rather than the shorter one so
-       the label never has to compress. The cost is 6px of extra breathing
-       room around the ring while collapsed, which is invisible — the ring is
-       centred in it and no border or fill marks the row's bounds. */
-    /* Both overrides are retired with the card. `min-height: 46px` pinned this
-       row to its two-line label's height so the bottom zone would not shift
-       between collapse states; the label is one line now, so the row is
-       `--rail-row-h` like every other and there is nothing to pin. And the ring
-       is the icon column's own width, so the `.rail-i` centring value above
-       already applies — a second value here would put this glyph 5px left of
-       the nine stacked above it. */
-
-    /* Peek open — hover, or keyboard `:focus-within` (a caller tabbing into
-       the rail needs the labels back). ~120ms delay on the way OPEN so an
-       accidental pointer pass-through doesn't peek it; the collapsed rule
-       above carries no delay, so closing on mouse-leave is instant. Width
-       only: `.rail` is `position: fixed`, so growing it floats OVER the
-       page instead of pushing it — whatever sits behind it keeps the
-       position/size it got from the 56px `body` clearance above, so
-       nothing reflows on an accidental hover. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) {
-        width: 240px;
-        /* Above the bottom-docked bars for the duration of the peek. They are
-           `position: fixed` at z-index 55 (`.fbar-dock` + its veil on /library,
-           `.ch-bulk` on /chats) — deliberately above the rail's own 40, which
-           is right in the SETTLED states, where each starts at
-           `--rail-clearance` and the two never share a pixel. A peek breaks
-           that assumption: the rail floats 184px over the page WITHOUT the
-           clearance changing (nothing may reflow on hover), so those 184px
-           landed under the toolbar card and its frosted veil — the rail's own
-           rows showing through a blur that belongs to the page behind it. The
-           rail also has a z-index of its own, so its popovers (the onboarding
-           panel, the Admin flyout — nominally 60) resolve INSIDE its stacking
-           context and were covered by the same bars. Raised only while
-           peeking, and only to 56: an upload dialog / command palette (50, and
-           full-viewport) still covers the settled rail, and a tour promotes
-           this context to 9011 by its own class when it needs to. */
-        /* A literal, and deliberately NOT one of the two popover tokens: this
-           raises the RAIL ITSELF while it is peeked open, which is a different
-           job from naming a glyph or floating a menu. What it has to beat is
-           the page chrome docked beside the column (`.fbar-dock` and the chats
-           bulk bar, both 55) — `tests/test_web_admin_nav.py` compares the two
-           numbers directly, which is only possible while this is a number. */
-        z-index: 56;
-        /* `--ds-shadow-side`, not `-lg`: every other shadow token casts
-           straight DOWN, which puts nothing along the one edge that matters
-           here — the right edge, where 184px of newly-widened panel now sits
-           on top of the page. With a downward shadow the peek separated from
-           the content it covered by a 1px hairline, so a hero behind it read
-           as sliced off rather than overlaid. */
-        box-shadow: var(--ds-shadow-side);
-        transition: width var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease) .12s,
-                    box-shadow var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease) .12s,
-                    /* Opening, the raise is immediate: the width's own 120ms
-                       anti-pass-through delay already holds the peek back, and
-                       a rail that grows over the toolbar before outranking it
-                       would flash the overlap this rule exists to prevent. */
-                    z-index 0s linear 0s;
-    }
-
-    /* NOTE — where the admin peek's 400ms anti-pass-through delay went (#1989).
-       A block here used to raise the peek's opening delay from 120ms to 400ms
-       on `[data-rail-context="admin"]`, and hold the contents back with it, so
-       a pointer drifting across the admin nav had to mean it before the overlay
-       landed. It is gone because it is now unreachable, not because it was
-       wrong: on those pages the peek does not fire at all (`.rail-strip-only`,
-       see the section header), and a delay on an animation that never starts
-       is dead weight that reads as live tuning.
-
-       It also could not close the case that retired it. The delay bought
-       intent from the POINTER; the peek's other trigger is `:focus-within`,
-       and that rule deliberately kept the ordinary 120ms beat ("there is no
-       such thing as tabbing into the rail by accident"). Clicking the search
-       box focuses it — so the click path still put a 240px overlay on the
-       admin column, just 120ms after the click instead of on a stray pass.
-       Removing the peek there covers both triggers; delaying one covers one. */
-
-    /* The peeked layout — the rows' expanded padding and gaps, which the
-       collapsed rules above override with the centring values and which they
-       animate back to over the same window the width uses. Nothing here is
-       discrete, so there is no longer a `justify-content: flex-start` to switch
-       to: the rows are `flex-start` in both states and the icons travel by
-       padding alone. (The label reveal is the single shared rule near the top of
-       this section, not three rules down here — see the note there.) */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo {
-        gap: 9px;
-        padding-left: 8px;
-        padding-right: 8px;
-    }
-
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-i {
-        gap: 11px;
-        padding-left: 11px;
-        padding-right: 11px;
-    }
-
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-user {
-        gap: 10px;
-        padding-left: 8px;
-        padding-right: 8px;
-    }
-
-    /* ── The strip's labels stay READABLE, just not visible ─────────────────
-       The shared collapse rule parks every label at `visibility: hidden`,
-       which takes it out of the accessibility tree as well as off the screen.
-       That was survivable while the peek existed — `:focus-within` put every
-       label back the moment a caller reached the rail, so a screen reader got
-       names as soon as it needed them. This rail has no peek, so without this
-       the strip is a column of links a screen reader can only call "link":
-       verified in the accessibility tree, where New chat, Chats, Library,
-       Agents, Admin and the profile button all came back unnamed.
-
-       So on THIS rail the labels are screen-reader-only rather than hidden:
-       off-screen at 1px, clipped, taking no space in the 40px row — and still
-       in the accessibility tree, so every row is named at rest. No `aria-label`
-       anywhere, deliberately: the row already contains its name, and a copy in
-       an attribute is a second source for one string that drifts the first time
-       a row is renamed.
-
-       It can only be done here BECAUSE there is no peek: `visibility` is
-       load-bearing in the peek's choreography (it is what keeps the boxes in
-       flow so hover changes nothing but the rail's width, and what makes the
-       hidden conversation list refuse clicks). Nothing here animates, so
-       nothing here needs it. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-user-txt {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        padding: 0;
-        overflow: hidden;
-        clip-path: inset(50%);
-        white-space: nowrap;
-        opacity: 1;
-        visibility: visible;
-        transition: none;
-    }
-
-    /* ── The label chip — what names a row where the column can't open ──────
-       On a page carrying the admin secondary nav the hover peek is off
-       (`.rail-strip-only`, see the gate in this section's header), so the
-       pointer has no way left to read a 56px strip of glyphs. This gives it
-       one: hovering a row unfurls THAT row's own label beside its icon and
-       leaves every other pixel of the page alone. 34px of chip over the
-       neighbouring column for as long as the pointer rests on one row, against
-       240px of overlay erasing the whole of it on the way past — which is the
-       trade the whole change is about (#1956 item 6).
-
-       It reuses `.rail-i-label`, the element that is already in the row with
-       exactly the right text, rather than a `data-label` copy on every row and
-       a `::after` to print it: two sources for one string is how a renamed row
-       ends up named twice.
-
-       `:focus-visible` as well as `:hover`, because nothing else names a row
-       for a keyboard caller any more: this rail has no focus peek to fall back
-       on (see the section header). `:focus-visible` rather than `:focus`, so a
-       row clicked with the mouse does not leave a chip pinned behind the
-       pointer after it moves away. The two triggers can never disagree — one
-       row is hovered, one row is focused, and if they are the same row the
-       same rule paints one chip.
-
-       Not `title`: a native tooltip waits out the UA's own ~1s delay, opens an
-       OS box that ignores the theme, and never shows for the keyboard at all —
-       the same reasons the onboarding step rows dropped theirs (see the note in
-       the journey section). This is instant, themed, and inert
-       (`pointer-events: none`), so it cannot eat the click it is annotating. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i:hover,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i:focus-visible {
-        /* The chip's containing block, applied on hover only so no row is
-           left positioned when nothing is anchored to it.
-           `overflow: visible` is for ONE row and it is not defensive: the
-           collapsed-only Chats stand-in clips itself (`overflow: hidden`, up
-           with the fold rules) so its glyph can't spill mid-fold, and that clip
-           would have taken the chip's left half with it. Nothing folds while
-           the hover peek is off, so there is no clip left to want here. */
-        position: relative;
-        overflow: visible;
-    }
-
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i:hover .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i:focus-visible .rail-i-label {
-        position: absolute;
-        /* Off the row's own right edge (40px of content inside the 56px strip),
-           so the chip clears the rail's hairline by the same 6px the rows are
-           inset by on the left. */
-        left: calc(100% + 6px);
-        top: 50%;
-        transform: translateY(-50%);
-        /* The peek's own value — the chip has the same job of floating over
-           whatever the page has docked beside the rail (`.fbar-dock` /
-           `.ch-bulk` at 55), and no reason to outrank it differently. */
-        z-index: var(--rail-z-chip);
-        /* Sized by its text, not by the 40px flex track the in-row label uses.
-           Capped so a long label can't run into the content column; it still
-           ellipsises past the cap, exactly as it does in the row. */
-        flex: 0 0 auto;
-        width: max-content;
-        max-width: 180px;
-        /* Undo the screen-reader-only clip this overrides (see the rule above),
-           or the chip paints at 1px with its text sliced out of the middle. */
-        height: auto;
-        clip-path: none;
-        overflow: visible;
-        padding: 5px 9px;
-        border-radius: var(--ds-radius-btn, 9px);
-        /* Inverted ink — a chip has to read as a layer above the column rather
-           than another row in it, and both tokens flip together under dark, so
-           it stays a solid-on-contrast pill in either theme. */
-        background: var(--ds-text-primary);
-        color: var(--ds-text-inverse);
-        box-shadow: var(--ds-shadow-md);
-        font-size: 12px;
-        font-weight: 500;
-        line-height: 1.25;
-        pointer-events: none;
-        /* Overrides the collapsed hide rule at the top of this section, which
-           parks every label at `opacity: 0; visibility: hidden`. Both flip at
-           once with no delay: a tooltip that waits is a tooltip nobody sees,
-           and there is no column growing around this one to sequence it
-           against. */
-        opacity: 1;
-        visibility: visible;
-        transition: opacity var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease) 0s,
-                    visibility 0s linear 0s;
-    }
-
-    /* ── The onboarding panel, flown out beside the strip ───────────────────
-       The launcher's dropdown is `left: 0; right: 0` — it takes the width of
-       the row it hangs off, which is the whole point while the rail is 240px
-       wide or peeking. With the hover peek off it had no such column to hang
-       in: it opened at the launcher's collapsed width and rendered as a ~40px
-       ribbon of orphaned arrows and ticks stacked over the icon strip, its step
-       labels clipped to "Skip setu…". The panel was written on the assumption
-       that hovering ALWAYS widens the rail first, and that assumption is what
-       `.rail-strip-only` retires.
-
-       So it opens sideways instead of upward-in-place: pinned to the strip's
-       right edge at the width it was designed for, bottom-aligned with its own
-       launcher so it still reads as belonging to that row. Same idiom as the
-       label chip above — the strip stays 56px and the content comes out beside
-       it rather than crushing itself into it.
-
-       Hover only (`:not(:focus-within)`), like the chip: a keyboard caller
-       peeks the column open and gets the panel in its designed place. */
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user { padding-left: 7.5px; }
     /* Collapsed there is no column to expand INTO — 56px cannot hold a step
        list — so the panel goes back to being a flyout beside the strip, and
        takes its floating chrome back with it. This is the one state where the
@@ -2905,14 +2866,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
        `left: 0` to a 40px row would render as a ribbon of clipped labels over
        the icon column.
 
-       On EVERY collapsed page, not just the strip-only ones. The onboarding
-       panel can afford to move only where the hover peek is off, because a
-       peek widens the column under it and puts the panel back in its designed
-       place. This menu opens on a CLICK, and a click does not peek: the
-       pointer that opened it is on the button, so the column is 56px wide
-       whatever the page. Flowing right is therefore the collapsed behaviour,
-       full stop.
-
        `bottom: 0` aligns the panel's foot with the button's own row, so it
        reads as hanging off that control rather than floating near it — and it
        grows UPWARD from there, which is the same direction it opens in the
@@ -2932,6 +2885,18 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         bottom: 0;
         width: 248px;
     }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev {
+        opacity: 0;
+        visibility: hidden;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-account {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 2px;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-account > .rail-bell { order: 1; }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-account > .rail-help { order: 2; }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-account > .rail-user-menu { order: 3; }
     /* The account menu flies out the same way, at the same left edge. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-menu .app-user-menu-panel {
         left: calc(100% + 14px);
@@ -2939,29 +2904,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         bottom: 0;
     }
 
-    /* ── The chat flyout ────────────────────────────────────────────────────
-       The collapsed rail's whole answer to "where are my conversations". The
-       strip shows a bubble; clicking it brings the region out beside the strip
-       — New chat, the pinned rows, the feed, and "View all chats" at its foot.
-
-       This is the hole the redesign had to close. The conversation region is
-       text end to end, so the 56px strip cannot draw it; the bubble was
-       therefore a LINK to /chats, and on an admin page (where the hover peek
-       is deliberately off, so the column never widens) that navigation was the
-       only thing the collapsed rail could offer. "Show me my recent chats"
-       meant leaving the page you were on.
-
-       `position: fixed`, not absolute: `.rail-history` is `overflow: hidden`
-       (it is a scroll clip), and an absolutely-positioned child would be cut
-       off at the strip's edge. A fixed child escapes that clip — the rail sets
-       no transform, so nothing between here and the viewport establishes a
-       containing block that would pull it back in.
-
-       `visibility: visible` because the whole region is parked at
-       `visibility: hidden` while collapsed (the rule that keeps the strip
-       inert). The panel opts back in; the section around it stays hidden and
-       keeps holding the column's height, which is exactly the division of
-       labour the wrapper exists for. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open .rail-history-panel {
         position: fixed;
         left: 62px;
@@ -2987,9 +2929,26 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         visibility: visible;
     }
 
-    /* The New chat row appears with the panel and only with it. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open .rail-history-new {
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open .rail-history-foot {
         display: flex;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open #rail-history-panel .rail-history-all {
+        display: none;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-chatsec.is-collapsed .rail-chatsec-body {
+        display: block;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-chatsec-toggle {
+        pointer-events: none;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-chatsec-chev {
+        display: none;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-chatsec-hd {
+        margin-top: 4px;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-chatsec-toggle[data-attention]::after {
+        content: none;
     }
 
     /* The scroll body is sized by the RAIL's free space in the column — `flex:
@@ -3002,7 +2961,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
        rows, shrink (and scroll) only once the panel's own max-height is hit. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open .rail-history-body {
         flex: 0 1 auto;
-        max-height: calc(min(560px, 100vh - 32px) - 64px);
+        max-height: calc(min(560px, 100vh - 32px) - 70px);
     }
 
     /* `.rail-history` clips its own overflow so the body scrolls inside it
@@ -3056,20 +3015,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
 
     /* `#rail-toggle` is absolutely positioned rather than sitting beside the orb
        — there is no room for both at 56px — and stays invisible until
-       hover/focus reveals it, so "only the orb shows" at rest and no permanently
-       visible chrome sits in the collapsed strip for a caller who already has a
-       free way to expand (hover on the rail itself, or Tab).
-
-       Anchored to the row's RIGHT edge (`right`, with `left: auto`), which is
-       where it belongs once the rail is open. It used to be centred in the slot
-       (`inset: 0; margin: auto`) and switch to `position: static` on peek, and
-       that switch was a TELEPORT: `position` is discrete, so on the frame the
-       pointer arrived the control jumped from the middle of a 56px strip to the
-       right end of a column that had not widened yet — and it was already fully
-       opaque by then, because its reveal carried no delay. Anchoring it right in
-       both states means the edge it is pinned to is the one that animates, so it
-       simply rides the widening panel to its expanded position; the peeked rule
-       below now only has to say `right: 8px` to match the row's own padding.
+       hover/focus reveals it, so "only the orb shows" at rest.
 
        Touch keeps the centred variant — see the `hover: none` query below, where
        the toggle is visible at rest and has no animation to be part of. */
@@ -3085,9 +3031,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
            strip's edge, half a glyph to the right of everything else, which
            read as misaligned the moment it faded in. (6.5px: the row is the
            rail's 56px less 8px padding a side, 39px wide, and the control 26 —
-           so 6.5px each side centres it.) Still a `right` anchor,
-           so the peek below only changes the offset (8px, the row's padding)
-           and the control rides the widening row instead of jumping. */
+           so 6.5px each side centres it.) */
         right: 6.5px;
         left: auto;
         margin: auto 0;
@@ -3095,13 +3039,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         pointer-events: none;
     }
 
-    /* Hover or keyboard focus on the LOGO ROW — not the whole rail — reveals
-       the toggle. It fades in on `--rail-peek-text-delay`, the same beat as the
-       labels and the conversation list: the collapse control is content too, and
-       revealing it at t=0 (as this did) put a chevron on screen before the panel
-       holding it had started to move. The orb no longer gives way to it — that
-       swap was for a 56px slot where the two overlapped, and the toggle now
-       spends the whole reveal at the right-hand end. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-row:hover .rail-toggle,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-row:focus-within .rail-toggle {
         opacity: 1;
@@ -3122,172 +3059,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         pointer-events: none;
     }
 
-    /* ...but once the rail has actually PEEKED open, the logo row goes back to
-       its expanded layout: brand on the left, toggle static at the right end.
-       The orb/toggle swap above exists for a 56px slot that has room for only
-       one of them; at 240px there is room for both, and the row is where the
-       user was told to look for the control ("toggle on the same row as the
-       logo"). Without this the peeked rail showed a lone chevron and NO brand,
-       because the swap rules above still matched.
-
-       Selectors carry `.rail-logo-row` so they match the specificity of the
-       swap rules they override and win on order rather than on a `!important`.
-       The peek trigger (`:is(:hover…, :focus-within)`) sits on the rail, not
-       the row, and that is deliberate: peeking is triggered by hovering ANY
-       part of the rail, so the row must take its expanded shape even when the
-       pointer is nowhere near it. */
-    /* 8px matches the base `.rail-logo-row` padding at the top of this file —
-       icon mode zeroes it to centre the orb in 56px, and peeking restores it. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-row {
-        padding-left: 8px;
-        padding-right: 8px;
-    }
-
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-row .rail-logo {
-        opacity: 1;
-        pointer-events: auto;
-    }
-
-    /* The toggle stays absolutely positioned — see the note above for why it no
-       longer switches to `position: static` here. `right` matches the row's own
-       padding, which lands it exactly where the static child sat, and animates
-       with it rather than jumping to it. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-row .rail-toggle {
-        right: 8px;
-        opacity: 1;
-        pointer-events: auto;
-        transition: opacity var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease) var(--rail-peek-text-delay),
-                    right var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease) 0s;
-    }
-
-
-    /* Collapsed search. These were at TOP LEVEL below the ≤1024px query,
-       where they won the cascade at narrow widths for any rail still
-       carrying `.rail-icon-mode` — the collapse is a remembered preference,
-       so narrowing the window hides the toggle without clearing the class.
-       Gated to desktop here, which is what
-       tests/test_web_admin_nav.py::test_icon_mode_rules_are_gated_to_desktop_only
-       pins. It must be THIS query and not the `(hover: none)` sibling below
-       it: from inside that one the rules are inert on a mouse desktop, and
-       the guard — which only checks file position — still passes. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-search {
-        justify-content: center;
-    }
-    /* The input LEAVES THE FLOW rather than joining the `visibility: hidden`
-       list. That list keeps each box in place on purpose — which is right for
-       rows that should hold their shape, and wrong here: an invisible 42px input
-       still claims its width, so the 18px magnifier and it were sharing a 39px
-       row and the icon was pushed to left:-2px, clipped against the edge. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-search-input {
-        display: none;
-    }
-    /* Revealed by the PEEK, on the shared trigger — not by a hand-rolled
-       `:hover, :focus-within` pair, which is what this was and what broke.
-       A 42px input only makes sense once the column is 240px wide, so the two
-       have to be the same event: with the hover peek off (`.rail-strip-only`,
-       the pages carrying the admin secondary nav) the pair still fired, and the
-       input reappeared inside the 40px strip — an empty pill with the magnifier
-       shoved against its left edge. The pair also predated `.rail-no-peek`, so a
-       pointer-driven collapse popped the box open on the way down. One trigger,
-       one answer to "is the column open". */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-search-input {
-        display: block;
-    }
-    /* ── Search, as a box that flies out of the strip ───────────────────────
-       `display: none` above is right while the peek exists: the magnifier says
-       "search", opening the column hands back the real box, and nothing has to
-       be clickable in between. This rail has no peek, so there is no in
-       between — and the first cut of that left the box a control that looked
-       live and did nothing, because the only thing to click was a
-       `pointer-events: none` icon over an input that was not rendered.
-
-       AT REST the input is rendered after all, stretched invisibly across the
-       whole 40px box so it takes the click. `opacity`, not `visibility:
-       hidden` — a hidden input takes no clicks, which is the entire job. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-search-input {
-        display: block;
-        position: absolute;
-        inset: 0;
-        width: 100%;
-        /* `height: 100%`, and it is not redundant beside `inset: 0`: the base
-           rule pins the input to `var(--rail-row-h)`, which wins over the height
-           `inset` implies. The container hugs its 18px magnifier, so the target
-           hung 16px below its own box and swallowed the top 6px of the New chat
-           row beneath it — measured, `elementFromPoint` at y+6 returned the
-           search. An invisible target must be exactly the visible affordance. */
-        height: 100%;
-        padding: 0;
-        border: 0;
-        background: none;
-        opacity: 0;
-        cursor: pointer;
-    }
-
-    /* FOCUSED, the box flies out to the right at a width worth typing into,
-       and the strip stays 56px behind it. This is the case that taught the
-       section header its lesson: the field is focused BY CLICKING IT, so
-       leaving the focus peek in place meant one click on the magnifier still
-       replaced the admin column with a 240px rail. Now the field is the only
-       thing that moves.
-
-       280px, wider than the 240px rail it used to expand into: freed from the
-       column, the box has no reason to inherit the column's width, and search
-       queries are longer than nav labels. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-search:focus-within .rail-search-input {
-        left: calc(100% + 6px);
-        right: auto;
-        top: 50%;
-        bottom: auto;
-        transform: translateY(-50%);
-        width: 280px;
-        height: var(--rail-row-h);
-        /* No left inset for a magnifier: the glyph stays behind in the strip,
-           which is what anchors the flyout to the row it came from. */
-        padding: 0 10px;
-        border: 1px solid var(--ds-primary);
-        border-radius: var(--ds-radius-sm, 8px);
-        background: var(--ds-surface);
-        box-shadow: var(--ds-shadow-md);
-        opacity: 1;
-        cursor: text;
-        /* Same value the peek used, and for the same reason — it floats over
-           whatever the page has docked beside the rail (`.fbar-dock` /
-           `.ch-bulk` at 55). */
-        z-index: var(--rail-z-chip);
-    }
-
-    /* …and the results list follows the box rather than the strip, or it would
-       open 6px to the left of the field it belongs to. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-search-panel {
-        left: calc(100% + 6px);
-    }
-
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-search-icon {
-        position: static;
-        left: auto;
-        /* `flex: none` is load-bearing. Taken out of `position: absolute` this
-           becomes a flex item, and the collapse mechanism gives items `min-width:
-           0` precisely so they squeeze to nothing in the narrow column — which is
-           right for a label and wrong for the one glyph that is supposed to
-           survive. Without this the icon measures 0px wide and the row is empty
-           again, which is the bug this whole rule set exists to fix. */
-        flex: none;
-        width: 18px;
-        height: 18px;
-        color: var(--ds-text-secondary);
-        transition: opacity var(--rail-peek-text-out) var(--ds-ease-standard, ease);
-    }
-    /* Peeked open, the full box comes back and the icon returns to its slot —
-       same shared trigger as the input above, and for the same reason: the icon
-       moving to `left: 9px` is only right once there is a box for it to sit in.
-       Off the trigger it clipped against the strip's edge. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-search-icon {
-        position: absolute;
-        left: 9px;
-        width: 15px;
-        height: 15px;
-        color: var(--ds-text-muted);
-    }
 }
 
 /* No transition, full stop — combined (not nested) with the desktop-only
@@ -3299,7 +3070,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail,
     html[data-ui-layout="rail"] body:has(.rail),
     html[data-ui-layout="rail"] .rail.rail-icon-mode,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within),
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-toggle,
     /* The rows whose padding now carries the icons to their expanded position,
@@ -3309,35 +3079,17 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-row,
-    /* Both halves of the reveal — the hide rule holds the CLOSE timing and the
-       peek rule the OPEN timing, so listing only one would leave that direction
-       still fading (and still stepping `visibility` behind it). */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-txt,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-help-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history,
     /* Both halves of the lockup ⇄ mark swap, for the same reason: with motion
        reduced the two exchange places on one frame rather than cross-fading. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-full,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-mark,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-full,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-mark,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-history,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-txt,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-user-txt,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-user-chev,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-help-chev,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-row .rail-toggle,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-row:hover .rail-toggle,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-row:focus-within .rail-toggle,
-    /* The label chip, listed in full rather than relying on the plain
-       `.rail-i-label` entry above: the chip rule carries an extra class and a
-       `:hover`, so it outranks that one and would keep fading on its own. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i:hover .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i:focus-visible .rail-i-label {
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-row:focus-within .rail-toggle {
         transition: none;
     }
 }
@@ -3559,13 +3311,12 @@ html[data-ui-layout="rail"] .rail-overflow {
        `.rail-toggle` ship as a live, do-nothing control right next to the
        logo — so the sweep demands an explicit rule per control, and these
        state what the bar actually needs rather than restating a default:
-       the wordmark never shrinks as items are added, and the search input
-       fills its zone instead of its content width. */
+       the wordmark never shrinks as items are added. */
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-i-kbd {
+        display: none;
+    }
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-logo {
         flex: 0 0 auto;
-    }
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-search-input {
-        width: 100%;
     }
 
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-logo-row {
@@ -3577,7 +3328,7 @@ html[data-ui-layout="rail"] .rail-overflow {
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-nav-top {
         order: 1;
     }
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-nav-bottom {
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-nav-browse {
         order: 2;
         /* `.rail-flat` draws a divider above this zone in the column; a bar
            has no "above". */
@@ -3593,11 +3344,6 @@ html[data-ui-layout="rail"] .rail-overflow {
         margin: 0;
         padding: 0;
         border: 0;
-    }
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-search {
-        order: 9;
-        margin-left: auto;
-        flex: 0 1 300px;
     }
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-nav {
         display: flex;
@@ -3712,6 +3458,16 @@ html[data-ui-layout="rail"] .rail-overflow {
        column reads top to bottom. Its zone rule (border-top, the extra top
        padding) marks off the foot's last group in a column; in a row of
        icons it would draw a line above one item, so both go. */
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-account {
+        display: contents;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-account > .rail-user-menu {
+        position: relative;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-user-chev {
+        display: none;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-account > .rail-bell,
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-help {
         order: -1;
         flex: 0 0 auto;
@@ -3762,8 +3518,7 @@ html[data-ui-layout="rail"] .rail-overflow {
     /* Chats and Agents leave the main row entirely in this mode — they
        reappear, floated, only while the overflow popover is open (below). */
     html[data-ui-layout="rail"] .rail.rail-topbar #nav-chats,
-    html[data-ui-layout="rail"] .rail.rail-topbar #nav-agents,
-    html[data-ui-layout="rail"] .rail.rail-topbar #nav-connect {
+    html[data-ui-layout="rail"] .rail.rail-topbar #nav-agents {
         display: none;
     }
 
@@ -3800,8 +3555,7 @@ html[data-ui-layout="rail"] .rail-overflow {
        MAIN row, including the frame before the script moves them. Inside the
        panel they are visible again. */
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-overflow-panel #nav-chats,
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-overflow-panel #nav-agents,
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-overflow-panel #nav-connect {
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-overflow-panel #nav-agents {
         display: flex;
         width: 100%;
     }
@@ -3919,12 +3673,6 @@ html[data-ui-layout="rail"] .rail-overflow {
         max-height: 45vh;
     }
 
-    /* The row layout has nothing to collapse to — every nav item, the Chats
-       history, and Admin stayed permanently on screen, eating vertical
-       space, and at narrow widths flex-wrap grew the bar to several rows.
-       The toggle (hidden entirely above this breakpoint) shows/hides this
-       group; the foot below (the profile row) always stays reachable
-       regardless of its state. Collapsed by default. */
     html[data-ui-layout="rail"] .rail-collapse-toggle {
         display: inline-flex;
         align-items: center;
@@ -3957,20 +3705,73 @@ html[data-ui-layout="rail"] .rail-overflow {
         display: flex;
     }
 
-    /* The foot keeps the base rule's `flex-shrink: 0`, and a row that neither
-       shrinks nor wraps is as wide as its items laid end to end: "Take Agnes
-       to your tools", the setup chain and the profile came to ~495px, which
-       widened a 375px phone's layout viewport to 507 and scrolled every rail
-       page sideways (the fixed-position dev switch rode out with it). Its own
-       full-width line, wrapping, with items allowed below their content width
-       so the nowrap labels inside them ellipsize instead of pushing. */
+    html[data-ui-layout="rail"] .rail-collapsible,
+    html[data-ui-layout="rail"] .rail-history,
+    html[data-ui-layout="rail"] .rail-history-panel,
+    html[data-ui-layout="rail"] .rail-history-body {
+        min-width: 0;
+        max-width: 100%;
+    }
+    html[data-ui-layout="rail"] .rail-foot .rail-i {
+        width: 100%;
+    }
+    html[data-ui-layout="rail"] .rail .rail-i-kbd {
+        display: none;
+    }
+
+    html[data-ui-layout="rail"] .rail-nav.rail-admin-nav {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        overflow: visible;
+    }
+
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-collapsible {
+        display: contents;
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-collapsible > :not(.rail-nav-top),
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-foot,
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top > :not(#new-chat, #rail-search-trigger, #rail-back) {
+        display: none;
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top {
+        order: 1;
+        flex: 0 0 auto;
+        flex-wrap: nowrap;
+        gap: 4px;
+        margin-left: auto;
+        overflow: visible;
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top > .rail-i {
+        justify-content: center;
+        width: 40px;
+        height: 40px;
+        margin: 0;
+        padding: 0;
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top .rail-i-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top .rail-i-kbd {
+        display: none;
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-collapse-toggle {
+        order: 2;
+        margin-left: 4px;
+    }
+
     html[data-ui-layout="rail"] .rail-foot {
         margin: 0;
         border: none;
         padding: 0;
-        flex-direction: row;
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--rail-nav-gap, 3px);
         flex: 1 1 100%;
-        flex-wrap: wrap;
         min-width: 0;
     }
 
@@ -4048,6 +3849,39 @@ html[data-ui-layout="rail"] .rail-overflow {
     }
 }
 
+@media (max-width: 600px) {
+    html[data-ui-layout="rail"] .rail.rail-admin-mode:not(.is-nav-open) .rail-nav-top > #rail-back {
+        width: auto;
+        gap: 8px;
+        padding: 0 12px 0 10px;
+    }
+    html[data-ui-layout="rail"] .rail.rail-admin-mode:not(.is-nav-open) #rail-back .rail-i-label {
+        position: static;
+        width: auto;
+        height: auto;
+        overflow: visible;
+        clip-path: none;
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-logo-sub {
+        display: none;
+    }
+}
+
+@media (min-width: 601px) and (max-width: 1024px) {
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top > .rail-i {
+        width: auto;
+        gap: 8px;
+        padding: 0 12px 0 10px;
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top .rail-i-label {
+        position: static;
+        width: auto;
+        height: auto;
+        overflow: visible;
+        clip-path: none;
+    }
+}
+
 /* ── Phones: the foot's panels become bottom sheets ─────────────────────
    Below ~600px the bar wraps onto two lines and its rows land wherever the
    wrap puts them, so a panel hung off a row's edge — left or right — runs
@@ -4075,18 +3909,221 @@ html[data-ui-layout="rail"] .rail-overflow {
 
 
 
-/* Collapsed, the search row keeps its magnifier.
+@keyframes rail-drawer-in {
+    from { transform: translateX(-16px); opacity: 0; }
+    to { transform: none; opacity: 1; }
+}
 
-   The row used to be hidden wholesale — `.rail-search` sat in the
-   `visibility: hidden` list, which keeps the BOX in flow by design, so the
-   collapsed column showed a row-height of nothing where the search had been.
-   The comment above that list already said the magnifier should stay put; it
-   just never did.
+html[data-ui-layout="rail"] .rail-collapse-toggle-close {
+    display: none;
+}
 
-   So the INPUT is what hides now, and the icon steps into the middle of the
-   narrow column to sit on the same centre line as every other icon in the
-   rail. Hovering the rail peeks it open and hands back the full box, exactly
-   as before. */
+@media (max-width: 1024px) {
+    html[data-ui-layout="rail"] .rail-shortcuts-row--wide {
+        display: none;
+    }
+    html[data-ui-layout="rail"] .rail-collapse-toggle[aria-expanded="true"] .rail-collapse-toggle-open {
+        display: none;
+    }
+    html[data-ui-layout="rail"] .rail-collapse-toggle[aria-expanded="true"] .rail-collapse-toggle-close {
+        display: block;
+    }
+    html[data-ui-layout="rail"] body:has(.rail.is-nav-open) {
+        padding-top: var(--rail-bar-h, 0px);
+        overflow: hidden;
+    }
+    html[data-ui-layout="rail"] body:has(.rail.is-nav-open)::before {
+        content: "";
+        position: fixed;
+        inset: 0;
+        z-index: 59;
+        background: color-mix(in srgb, black 32%, transparent);
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open {
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: min(320px, calc(100vw - 48px));
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        border-bottom: none;
+        border-right: 1px solid var(--ds-border);
+        box-shadow: var(--ds-shadow-lg);
+        overflow: hidden;
+        z-index: var(--rail-z-popover);
+        --rail-row-h: 34px;
+        animation: rail-drawer-in var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease);
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-logo-row {
+        padding-right: 96px;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open #rail-search-trigger {
+        display: none;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-search-icon {
+        display: inline-flex;
+        position: absolute;
+        top: 12px;
+        right: 60px;
+        width: 40px;
+        height: 40px;
+        border: 1px solid var(--ds-border);
+        border-radius: 9px;
+        background: var(--ds-surface);
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-account > .rail-help {
+        flex: 0 0 36px;
+        width: 36px;
+    }
+
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-help-trigger {
+        max-width: none;
+        width: 36px;
+        height: 36px;
+        min-height: 36px;
+        padding: 0;
+        justify-content: center;
+        border-radius: var(--ds-radius-pill, 999px);
+    }
+
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-help-trigger svg {
+        width: 17px;
+        height: 17px;
+    }
+
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-help-trigger .rail-i-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-account > .rail-help {
+        order: 2;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open :is(.rail-help-item, .rail-user-menu .app-user-menu-item) {
+        min-height: 40px;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open :is(.rail-chatsec-toggle, .rail-history-all) {
+        min-height: 36px;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-nav-top {
+        margin-bottom: calc(var(--rail-nav-gap, 1px) - 2px);
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-admin {
+        position: sticky;
+        bottom: 0;
+        z-index: 1;
+        margin-top: auto;
+        padding-top: 4px;
+        background: var(--ds-surface);
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) {
+        position: sticky;
+        top: 0;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-account > .rail-bell {
+        order: 1;
+        position: relative;
+        flex: 0 0 36px;
+        width: 36px;
+        max-width: none;
+        height: 36px;
+        min-height: 36px;
+        padding: 0;
+        justify-content: center;
+        border-radius: var(--ds-radius-pill, 999px);
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-bell .rail-i-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-bell .rail-i-attn {
+        position: absolute;
+        top: 0;
+        right: -2px;
+        margin: 0;
+        min-width: 16px;
+        height: 16px;
+        padding: 0 4px;
+        font-size: 10px;
+        line-height: 16px;
+        box-shadow: 0 0 0 2px var(--ds-surface);
+    }
+    html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread {
+        position: relative;
+    }
+    html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread::after {
+        content: "";
+        position: absolute;
+        top: 7px;
+        right: 7px;
+        width: 8px;
+        height: 8px;
+        border-radius: var(--ds-radius-pill, 999px);
+        background: var(--ds-accent-danger-ink);
+        box-shadow: 0 0 0 2px var(--ds-surface);
+    }
+    html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread[aria-expanded="true"]::after {
+        display: none;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-search-icon svg {
+        width: 20px;
+        height: 20px;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-collapse-toggle {
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        margin: 0;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-collapsible {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-x: hidden;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-nav {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        overflow: visible;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-i {
+        width: 100%;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-history-body {
+        max-height: none;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-foot {
+        flex: 0 0 auto;
+        margin-top: 8px;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open :is(.rail-help-panel, .rail-getstarted-panel, .rail-user-menu .app-user-menu-panel) {
+        position: fixed;
+        top: auto;
+        bottom: 60px;
+        left: 8px;
+        right: auto;
+        width: calc(min(320px, 100vw - 48px) - 16px);
+        max-width: none;
+        max-height: 70vh;
+        overflow-y: auto;
+    }
+}
+
+@media (max-width: 1024px) and (prefers-reduced-motion: reduce) {
+    html[data-ui-layout="rail"] .rail.is-nav-open {
+        animation: none;
+    }
+}
 
 /* ── The admin setup chain, in the get-started slot ──────────────────────
    The row reuses `.rail-getstarted` wholesale — launcher, ring, hover /
@@ -4218,9 +4255,3 @@ html[data-ui-layout="rail"] .rail-setupchain-note {
 }
 
 
-/* No slot-switching rule any more. `[data-chain-alternate]` marked the analyst
-   row as the STANDBY occupant of a slot two cards shared, and hid it while the
-   admin setup chain held that slot. The chain is a count on the Admin row now,
-   so there is no second card, nothing to stand by for, and this rule would only
-   ever hide the one card that is left — which is exactly what it did for one
-   build before the browser caught it. */

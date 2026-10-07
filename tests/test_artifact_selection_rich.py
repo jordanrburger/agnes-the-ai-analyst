@@ -57,6 +57,11 @@ class _Live:
     def __init__(self):
         self.snapshots: list[tuple[str, str | None]] = []
         self.refreshes = 0
+        self.session_checks: list[str] = []
+        self.passthrough_names: set[str] = set()
+
+    def passthrough_query_names(self, artifact):
+        return set(self.passthrough_names)
 
     def snapshot(self, artifact, name, *, viewer=None):
         self.snapshots.append((name, (viewer or {}).get("email") if isinstance(viewer, dict) else None))
@@ -65,7 +70,10 @@ class _Live:
     def manifest(self, artifact):
         return _Manifest()
 
-    def refresh_viewer(self, artifact, *, viewer):
+    def require_person_session(self, artifact, viewer, http_request):
+        self.session_checks.append(http_request.state.chat_session_id)
+
+    def refresh_viewer(self, artifact, *, viewer, http_request=None):
         self.refreshes += 1
         return {"results": {}}
 
@@ -195,8 +203,8 @@ def test_parse_accepts_a_wordless_chart_pick_and_a_bound_only_region():
         {"kind": "pick", "text": "ok", "chart": {"kind": "chartjs", "value": "v" * 65}},
         {"kind": "pick", "text": "ok", "chart": {"kind": "chartjs", "value": [1]}},
         {"kind": "pick", "text": "ok", "chart": {"kind": "chartjs", "extra": 1}},
-        {"kind": "pick", "text": "ok", "image": "data:image/png;base64,AAAA"},
-        {"kind": "pick", "text": "ok", "image_error": "blank"},
+        {"kind": "pick", "text": "ok", "image": "data:image/jpeg;base64,AAAA"},
+        {"kind": "pick", "text": "ok", "image_error": "screenshot"},
         {"kind": "pick", "text": "ok", "exact": "x"},
         {"kind": "region", "text": "ok"},
         {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}},
@@ -210,7 +218,7 @@ def test_parse_accepts_a_wordless_chart_pick_and_a_bound_only_region():
         {"kind": "region", "rect": {"x": 0, "y": 0, "width": 100000, "height": 5}, "text": "x"},
         {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "x", "queries": ["q"] * 11},
         {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "x", "queries": ["q" * 65]},
-        {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "x", "images": []},
+        {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "x", "images": "none"},
         {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "x", "query": "q"},
         {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "x", "queries_omitted": -1},
         {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "x", "queries_omitted": 10001},
@@ -678,3 +686,34 @@ def test_the_bound_version_text_is_what_verifies(world):
     from src.artifacts.selectors import text_of_html
 
     assert "Costs stayed flat." in text_of_html(HTML_V2)
+
+
+def test_a_viewer_mode_pick_checks_the_conversation_it_arrives_in(world):
+    world["artifacts"] = _ArtifactsRepo(_pub(data_mode="viewer", head_version=2))
+    compose_user_text(_session(), USER, _pick(), "Why?")
+    assert world["live"].session_checks == ["chat-1"]
+
+
+def test_a_pick_without_a_conversation_reads_nothing_in_passthrough(world, monkeypatch):
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection
+
+    world["live"].passthrough_names = {"revenue_by_region"}
+    world["artifacts"] = _ArtifactsRepo(_pub(data_mode="viewer", head_version=2))
+
+    g = ground_rich(USER, BINDING, parse_rich_selection(_pick()), session_id="")
+
+    assert g.data == []
+    assert g.dropped == [{"name": "revenue_by_region", "reason": "principal_unresolvable"}]
+    assert world["live"].snapshots == []
+
+
+def test_a_pick_without_a_conversation_still_reads_service_queries(world):
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection
+
+    world["live"].passthrough_names = {"some_other_query"}
+    world["artifacts"] = _ArtifactsRepo(_pub(data_mode="shared", head_version=2))
+
+    g = ground_rich(USER, BINDING, parse_rich_selection(_pick()), session_id="")
+
+    assert g.dropped == []
+    assert [d.name for d in g.data] == ["revenue_by_region"]

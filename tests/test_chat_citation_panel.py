@@ -62,6 +62,28 @@ def _cite(client, token, kind, ref):
     return client.get("/api/chat/citation", params={"kind": kind, "ref": ref}, headers=_auth(token))
 
 
+@pytest.fixture
+def seeded_app(seeded_app):
+    from src.db import get_system_db
+    from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+
+    conn = get_system_db()
+    group = UserGroupsRepository(conn).create(name="chat-users", description="chat", created_by="test")
+    UserGroupMembersRepository(conn).add_member("analyst1", group["id"], source="admin", added_by="test")
+    ResourceGrantsRepository(conn).create(
+        group_id=group["id"], resource_type="chat", resource_id="chat", assigned_by="test", requirement="required"
+    )
+    conn.close()
+    return seeded_app
+
+
+def test_a_caller_without_the_chat_grant_cannot_open_a_citation(seeded_app):
+    r = _cite(seeded_app["client"], seeded_app["viewer_token"], "glossary", "Burn")
+    assert r.status_code == 403, r.text
+
+
 # ── the glossary is open; the metric registry is not ────────────────────────
 
 

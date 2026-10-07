@@ -1,0 +1,26 @@
+name: session_bounce_rate
+display_name: Session Bounce Rate
+category: conversion
+type: ratio
+unit: ratio
+grain: total
+table: web_sessions
+expression: "AVG(is_bounce)"
+time_column: started_at
+description: "Share of web sessions that left after a single page view."
+dimensions:
+  - device_type
+  - landing_page
+synonyms:
+  - bounce_rate
+notes:
+  - "is_bounce is 1 for a bounced session and 0 otherwise."
+sql: |
+  SELECT ROUND(AVG(is_bounce), 4) AS session_bounce_rate
+  FROM web_sessions
+sql_by_device: |
+  SELECT device_type,
+         ROUND(AVG(is_bounce), 4) AS session_bounce_rate
+  FROM web_sessions
+  GROUP BY 1
+  ORDER BY 1

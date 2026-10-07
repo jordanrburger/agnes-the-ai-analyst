@@ -54,6 +54,7 @@ class AgentTrigger(Base):
     secret_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     #: JSON list of accepted event types; ``[]`` accepts every event.
     event_filter: Mapped[str] = mapped_column(Text, server_default=text("'[]'"), nullable=False)
+    payload_filter: Mapped[str] = mapped_column(Text, server_default=text("'[]'"), nullable=False)
     prompt_template: Mapped[str] = mapped_column(Text, nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("TRUE"), nullable=False)
     rate_limit_per_hour: Mapped[int] = mapped_column(Integer, server_default=text("60"), nullable=False)

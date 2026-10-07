@@ -3394,6 +3394,17 @@ def _route_collection(path: str, drive_id: str, ctx: _ScopeContext) -> str:
     return ctx.collection_id
 
 
+def _within_item_db_bound(method: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(method)
+    def bounded(*args: Any, **kwargs: Any) -> Any:
+        from src.db_pg import bounded_statements
+
+        with bounded_statements(_item_timeout_seconds() * 1000):
+            return method(*args, **kwargs)
+
+    return bounded
+
+
 class _Ingestor:
     """Writes a converted document into a collection through the SAME
     internal path a wizard upload takes.
@@ -3415,6 +3426,7 @@ class _Ingestor:
 
         self._sources_repo = corpus_file_sources_repo()
 
+    @_within_item_db_bound
     def ingest(
         self,
         *,
@@ -3497,6 +3509,7 @@ class _Ingestor:
                 raise RuntimeError(f"ingest_file rejected {filename}: {reason}")
         return file_id, not existed
 
+    @_within_item_db_bound
     def rename(self, *, collection_id: str, stable_id: str, path: str, filename: str) -> bool:
         """A rename/move whose CONTENT is unchanged — the caller
         (:func:`_process_item`) already proved that via the cTag/eTag
@@ -3527,6 +3540,7 @@ class _Ingestor:
         repo.update_path(file_id, path=path, filename=filename)
         return True
 
+    @_within_item_db_bound
     def delete(self, collection_id: str, stable_id: str) -> bool:
         """Remove the file a deleted source item anchors, if any.
 
@@ -5247,6 +5261,29 @@ def _doomed_skip_reason(
     return reason_type, reason
 
 
+def _download_deadline_seconds(item: dict[str, Any]) -> float:
+    from src.ingest.convert import conversion_budget_seconds
+
+    try:
+        size = int(item.get("size") or 0)
+    except (TypeError, ValueError):
+        size = 0
+    return conversion_budget_seconds(size, base_seconds=_item_timeout_seconds())
+
+
+async def _download_within_deadline(
+    transport: GraphTransport, drive_id: str, item: dict[str, Any], name: str, *, max_bytes: int
+) -> Path:
+    deadline_s = _download_deadline_seconds(item)
+    try:
+        async with asyncio.timeout(deadline_s or None) as scope:
+            return await transport.download_to_temp(drive_id, str(item["id"]), name, max_bytes=max_bytes)
+    except TimeoutError as exc:
+        if not scope.expired():
+            raise
+        raise CrawlError(f"download exceeded the {deadline_s:.0f}s time budget") from exc
+
+
 async def _process_item(
     item: Dict[str, Any],
     *,
@@ -5283,6 +5320,7 @@ async def _process_item(
     calls are inline, i.e. the pre-parallel path exactly.
     """
     from src.ingest.convert import ERROR_CLASS_DOWNLOAD_ERROR, ERROR_CLASS_INGEST_ERROR, ERROR_CLASS_OTHER
+    from src.db_pg import exceeded_statement_bound
 
     name = str(item.get("name") or "")
     stable_id = f"graph:{item['id']}"
@@ -5456,8 +5494,8 @@ async def _process_item(
     rescue_label = ""
     try:
         try:
-            tmp_path = await transport.download_to_temp(
-                target.drive_id, str(item["id"]), name, max_bytes=_max_file_bytes(max_file_mb)
+            tmp_path = await _download_within_deadline(
+                transport, target.drive_id, item, name, max_bytes=_max_file_bytes(max_file_mb)
             )
         except GraphThrottled:
             # NOT a per-file fault, despite being a CrawlError: the tenant is
@@ -5648,7 +5686,7 @@ async def _process_item(
                 target=target,
                 item=item,
                 path=path,
-                error_class=ERROR_CLASS_INGEST_ERROR,
+                error_class=ERROR_CLASS_OTHER if exceeded_statement_bound(exc) else ERROR_CLASS_INGEST_ERROR,
                 detail=detail,
                 content_sha=prepared.source_sha256,
             )

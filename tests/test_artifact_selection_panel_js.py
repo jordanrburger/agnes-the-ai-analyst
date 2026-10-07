@@ -38,8 +38,9 @@ function pickRaw(over) { return Object.assign({ type: 'ask-pick', text: 'Revenue
   keys: ['DE'], chart: { kind: 'chartjs', dataset: 'Revenue ($k)', label: 'DE', value: 210 }, section: 'Revenue by region' }, over || {}); }
 function regionRaw(over) { return Object.assign({ type: 'ask-region', rect: { x: 1, y: 2, width: 300, height: 200 },
   text: 'Costs stayed flat.', queries: ['kpis', 'revenue_by_region'], keys: ['mrr'] }, over || {}); }
-function pick(over) { const id = announce('p' + (++SEQ)); return Object.assign({ capture_id: id }, pickRaw(over)); }
-function region(over) { const id = announce('r' + (++SEQ)); return Object.assign({ capture_id: id }, regionRaw(over)); }
+function pickKeep(over) { const id = announce('k' + (++SEQ)); return Object.assign({ capture_id: id }, pickRaw(over)); }
+function pick(over) { panel.clear(); const id = announce('p' + (++SEQ)); return Object.assign({ capture_id: id }, pickRaw(over)); }
+function region(over) { panel.clear(); const id = announce('r' + (++SEQ)); return Object.assign({ capture_id: id }, regionRaw(over)); }
 """
 
 
@@ -65,6 +66,7 @@ r.regionWhileText = panel.accept(region());
 r.textWhileText = !!panel.accept({ type: 'ask-select', exact: 'grew 12 %' });
 panel.setMode('pick');
 r.textWhilePick = panel.accept({ type: 'ask-select', exact: 'grew 12 %' });
+panel.clear();
 r.pickWhilePick = !!panel.accept(pick());
 r.stagedKind = panel.staged().kind;
 r.unknownMode = panel.setMode('screenshot');
@@ -78,15 +80,10 @@ console.log(JSON.stringify(r));
     assert out["textWhileText"] is True and out["textWhilePick"] is None and out["pickWhilePick"] is True
     assert out["stagedKind"] == "pick"
     assert out["unknownMode"] == "off" and out["pickWhileUnknown"] is None
-    assert out["events"] == ["mode", "staged", "mode", "staged", "mode"]
+    assert [e for e in out["events"] if e != "cleared"] == ["mode", "staged", "mode", "staged", "mode"]
 
 
 def test_a_frame_message_stages_only_while_the_reader_is_acting():
-    """Consent: a frame message stages — and REPLACES a staged chip — only
-    during a user gesture (`navigator.userActivation.isActive`); author code
-    firing messages on its own cannot swap what the reader is about to send.
-    Without the API the fallback is stricter: a staged chip is never
-    replaced until the reader removes it."""
     out = _node(
         r"""
 const r = {};
@@ -96,29 +93,28 @@ r.idleFirst = panel.accept(pick());
 navigator.userActivation.isActive = true;
 r.active = !!panel.accept(pick());
 navigator.userActivation.isActive = false;
-r.idleReplace = panel.accept(pick({ text: 'swapped by the author' }));
+r.idleReplace = panel.accept(pickKeep({ text: 'swapped by the author' }));
 r.stillStaged = panel.staged().text;
 navigator.userActivation.isActive = true;
-r.activeReplace = panel.accept(pick({ text: 'the reader clicked again' })).text;
+r.activeReplace = panel.accept(pickKeep({ text: 'the reader clicked again' }));
 /* A start announced during the gesture, result after it ended: still the reader's. */
+panel.clear();
 const id = announce('after-gesture'); navigator.userActivation.isActive = false;
 r.afterGesture = !!panel.accept(Object.assign({ capture_id: id }, pickRaw({ text: 'slow chart' })));
 navigator.userActivation.isActive = true;
-/* No API at all: first staging allowed, replacement refused until cleared. */
 Object.defineProperty(globalThis, 'navigator', { value: undefined, configurable: true, writable: true });
 panel.clear();
-r.noApiFirst = !!panel.accept(pick());
-r.noApiReplace = panel.accept(pick({ text: 'swap' }));
-panel.clear();
-r.noApiAfterClear = panel.accept(pick({ text: 'swap' })).text;
+panel.setMode('text');
+r.noApiFirst = panel.accept({ type: 'ask-select', exact: 'x' });
+r.noApiProbeUnknown = (() => { const p2 = P.create({ mode: 'text', readerActing: () => null }); return p2.accept({ type: 'ask-select', exact: 'x' }); })();
 console.log(JSON.stringify(r));
 """
     )
     assert out["idleFirst"] is None and out["active"] is True
     assert out["idleReplace"] is None and out["stillStaged"] == "Revenue ($k): DE = 210"
-    assert out["activeReplace"] == "the reader clicked again"
+    assert out["activeReplace"] is None
     assert out["afterGesture"] is True
-    assert out["noApiFirst"] is True and out["noApiReplace"] is None and out["noApiAfterClear"] == "swap"
+    assert out["noApiFirst"] is None and out["noApiProbeUnknown"] is None
 
 
 def test_a_pick_or_region_is_accepted_only_with_a_capture_the_reader_started():
@@ -329,6 +325,7 @@ r.region = panel.describe();
 panel.accept(region({ queries: [] }));
 r.regionPlain = panel.describe();
 panel.setMode('text');
+panel.clear();
 panel.accept({ type: 'ask-select', exact: 'grew 12 %', prefix: 'the US ', suffix: ' year' });
 r.text = panel.describe();
 r.none = P.describe(null);
@@ -347,7 +344,8 @@ console.log(JSON.stringify(r));
     )
     assert (out["regionPlain"]["label"], out["regionPlain"]["text"]) == ("Region", "Costs stayed flat.")
     assert out["text"]["label"] == "Selected" and out["text"]["text"] == "grew 12 %"
-    assert out["none"] == {"label": "", "text": "", "full": ""}
+    assert out["text"]["truncated"] is False
+    assert out["none"] == {"label": "", "text": "", "full": "", "truncated": False}
 
 
 def test_the_description_carries_the_full_text_for_the_chip_to_show():
@@ -375,6 +373,7 @@ def test_the_payload_is_the_protocols_shape():
 const r = {};
 r.empty = panel.payload() === undefined;
 panel.setMode('text');
+panel.clear();
 panel.accept({ type: 'ask-select', exact: 'grew 12 %', prefix: 'the US ', suffix: ' year' });
 r.text = panel.payload();
 panel.setMode('pick');
@@ -407,9 +406,130 @@ def test_the_module_is_a_classic_script_with_no_markup_or_image_apis():
         "eval(",
         "new Function",
         "fetch(",
-        "data:image",
-        "image_error",
     ):
         assert forbidden not in js, forbidden
     assert "window.ArtifactSelectionPanel = {" in js
     assert 'var MODES = ["off", "text", "pick", "region"];' in js
+
+
+PNG = "data:image/png;base64,iVBORw0KGgo="
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        "{ image: 'data:image/svg+xml,<svg/>' }",
+        "{ image: 'data:image/png;base64,' + 'A'.repeat(2100000) }",
+        "{ image: 7 }",
+        "{ image_error: 'screenshot' }",
+        "{ image_error: 'over_limit' }",
+        "{ image: 'data:image/png;base64,AAAA', image_error: 'blank' }",
+    ],
+)
+def test_a_pick_with_a_malformed_image_field_is_dropped_whole(over):
+    out = _node(
+        f"""
+panel.setMode('pick');
+const bad = panel.accept(pick({over}));
+console.log(JSON.stringify({{ bad, staged: panel.staged() }}));
+"""
+    )
+    assert out["bad"] is None and out["staged"] is None
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        "{ images: ['data:image/png;base64,AAAA'].concat(Array(3).fill('data:image/png;base64,AAAA')) }",
+        "{ images: ['data:image/jpeg;base64,AAAA'] }",
+        "{ images: 'data:image/png;base64,AAAA' }",
+        "{ image_errors: ['blank', 'blank', 'blank', 'blank'] }",
+        "{ image_errors: ['nope'] }",
+    ],
+)
+def test_a_region_with_a_malformed_image_field_is_dropped_whole(over):
+    out = _node(
+        f"""
+panel.setMode('region');
+const bad = panel.accept(region({over}));
+console.log(JSON.stringify({{ bad, staged: panel.staged() }}));
+"""
+    )
+    assert out["bad"] is None and out["staged"] is None
+
+
+def test_an_image_or_an_image_error_is_a_selection_described_and_sent():
+    out = _node(
+        f"""
+const png = '{PNG}';
+const r = {{}};
+panel.setMode('pick');
+r.imageOnly = !!panel.accept(pick({{ text: '', query: null, keys: [], chart: null, section: '', image: png }}));
+r.imageChip = panel.describe();
+r.imagePayload = panel.payload();
+r.errorOnly = !!panel.accept(pick({{ text: '', query: null, keys: [], chart: null, section: '', image_error: 'svg_not_captured' }}));
+r.errorChip = panel.describe();
+r.errorPayload = panel.payload();
+panel.setMode('region');
+r.region = !!panel.accept(region({{ text: '', queries: [], images: [png, png], image_errors: ['tainted'] }}));
+r.regionChip = panel.describe();
+r.regionPayload = panel.payload();
+r.errorRegion = !!panel.accept(region({{ text: '', queries: [], image_errors: ['blank'] }}));
+r.errorRegionChip = panel.describe().text;
+console.log(JSON.stringify(r));
+"""
+    )
+    assert out["imageOnly"] is True
+    assert out["imageChip"]["text"] == "chart image · chart image attached"
+    assert out["imageChip"]["images"] == [PNG]
+    assert out["imagePayload"]["image"] == PNG and "image_error" not in out["imagePayload"]
+    assert out["errorOnly"] is True
+    assert out["errorChip"]["text"] == "chart image (not captured) · image unavailable (svg_not_captured)"
+    assert "images" not in out["errorChip"]
+    assert out["errorPayload"]["image_error"] == "svg_not_captured" and "image" not in out["errorPayload"]
+    assert out["region"] is True
+    assert out["regionChip"]["text"] == "region with 2 charts · 2 chart images attached · 1 image unavailable"
+    assert out["regionChip"]["images"] == [PNG, PNG]
+    assert out["regionPayload"]["images"] == [PNG, PNG] and out["regionPayload"]["image_errors"] == ["tainted"]
+    assert out["errorRegion"] is True
+    assert out["errorRegionChip"] == "region with 1 chart (not captured) · 1 image unavailable"
+
+
+def test_a_staged_chip_is_never_replaced_by_a_frame_message_in_any_mode():
+    out = _node(
+        r"""
+const r = {};
+panel.setMode('text');
+panel.accept({ type: 'ask-select', exact: 'reader text' });
+r.textSwap = panel.accept({ type: 'ask-select', exact: 'author text' });
+panel.setMode('pick');
+r.pickStartRefused = panel.accept({ type: 'ask-capture-start', id: 'z' });
+r.pickSwap = panel.accept(Object.assign({ capture_id: 'z' }, pickRaw({ text: 'author pick' })));
+r.kept = panel.staged().exact;
+console.log(JSON.stringify(r));
+"""
+    )
+    assert out["textSwap"] is None and out["pickSwap"] is None and out["kept"] == "reader text"
+
+
+def test_the_description_flags_truncation_for_every_kind():
+    out = _node(
+        r"""
+const r = {};
+const long = 'word '.repeat(60);
+panel.setMode('text');
+panel.accept({ type: 'ask-select', exact: long });
+r.text = panel.describe();
+panel.clear();
+panel.setMode('pick');
+panel.accept(pick({ text: long }));
+r.pick = panel.describe();
+panel.clear();
+panel.accept(pick({ text: 'short' }));
+r.short = panel.describe();
+console.log(JSON.stringify(r));
+"""
+    )
+    assert out["text"]["truncated"] is True and out["text"]["text"].endswith("…") and len(out["text"]["text"]) <= 160
+    assert out["pick"]["truncated"] is True
+    assert out["short"]["truncated"] is False

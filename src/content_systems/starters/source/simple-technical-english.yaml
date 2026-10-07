@@ -1,0 +1,51 @@
+payload:
+  schema: 1
+  kind: style
+  skill:
+    name: content-system-simple-technical-english
+    title: Simple technical English
+    description: Short, direct English for instructions and technical text that a non-native reader must follow without guessing.
+  purpose: A controlled register inspired by controlled-language practice such as ASD-STE100. Short sentences, one action per instruction, one term per concept. It is not a certified dialect, and nothing in it is a conformance claim.
+  when_to_use: Procedures, runbooks, test steps and operational notes read by people working in a second language or under time pressure.
+  when_not_to_use: Persuasive, narrative or strategic writing where rhythm and nuance carry the message.
+  languages: [en]
+  sentence:
+    max_words_in_lists: 20
+    max_words_in_paragraphs: 25
+  paragraph:
+    max_sentences: 6
+  avoid:
+    - {text: in order to, use: to}
+    - {text: utilize, use: use}
+    - {text: prior to, use: before}
+    - {text: subsequent to, use: after}
+    - {text: commence, use: start}
+    - {text: terminate, use: stop}
+    - {text: ascertain, use: find out}
+    - {text: in the event that, use: if}
+    - {text: a number of, use: some}
+    - {text: due to the fact that, use: because}
+    - {text: at this point in time, use: now}
+  advisory: [passive_voice, progressive]
+  rules:
+    - Write one instruction per sentence and start it with the verb.
+    - Name the actor when more than one person or system could act.
+    - Use the active voice in instructions.
+    - Use one word for one thing and keep it for the whole document.
+    - Avoid the progressive tense in instructions.
+    - Put a condition before the action it controls.
+    - Prefer a short plain word to a long formal one.
+  examples:
+    - before: It is recommended that the recipients be verified prior to the activation of the alert.
+      after: Check the recipients. Then turn on the alert.
+    - before: The deadline is being evaluated by the system on a daily basis.
+      after: The system checks the deadline every day.
+    - before: In the event that delivery has not occurred, the log should be consulted.
+      after: If the alert is not delivered, read the delivery log.
+    - before: Utilize the test function in order to ascertain whether the configuration is functioning.
+      after: Use the test function to find out if the setting works.
+  checklist:
+    - Facts, numbers, conditions and warnings survive the rewrite.
+    - Each instruction holds one action.
+    - The same thing has the same name everywhere.
+    - Conditions come before the actions they control.

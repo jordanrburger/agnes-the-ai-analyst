@@ -238,7 +238,33 @@ def test_open_in_full_chat_copies_the_whole_transcript_into_a_new_discuss_sessio
     audits = [a for a in api["state"]["audits"] if a["action"] == "chat.session.open_in_full_chat"]
     assert len(audits) == 1
     assert audits[0]["resource"] == f"session:{new_id}"
-    assert audits[0]["params"] == {"source_session_id": companion_id, "messages": 4}
+    assert audits[0]["params"] == {"source_session_id": companion_id, "messages": 4, "uploads_rescoped": 0}
+
+
+def test_open_in_full_chat_rescopes_a_selection_image_the_companion_could_see(api):
+    from src.repositories import chat_uploads_repo
+
+    created = _post(api, {"artifact_id": "shr_cur", "version": 2})
+    assert created.status_code == 201, created.text
+    companion_id = created.json()["id"]
+    image = "artifact-selection-20260929-100000-abcdef01-1.png"
+    foreign = "artifact-selection-20260929-100000-abcdef01-2.png"
+    chat_uploads_repo().record_upload(owner_email=READER["email"], chat_id=companion_id, filename=image)
+    chat_uploads_repo().record_upload(owner_email=READER["email"], chat_id="chat_elsewhere", filename=foreign)
+    for role, content in (
+        ("user", f'Selection {{"images": ["uploads/{image}", "uploads/{foreign}"]}}\n\nWhat is this?'),
+        ("assistant", "A bar chart."),
+    ):
+        api["repo"].append_message(session_id=companion_id, role=role, content=content, sender_email=READER["email"])
+
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 201, resp.text
+    new_id = resp.json()["id"]
+    assert image in chat_uploads_repo().visible_filenames(READER["email"], new_id)
+    assert image in chat_uploads_repo().visible_filenames(READER["email"], companion_id)
+    assert foreign not in chat_uploads_repo().visible_filenames(READER["email"], new_id)
+    audits = [a for a in api["state"]["audits"] if a["action"] == "chat.session.open_in_full_chat"]
+    assert audits[-1]["params"]["uploads_rescoped"] == 1
 
 
 def test_open_in_full_chat_copies_an_empty_transcript_too(api):

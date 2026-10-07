@@ -39,7 +39,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
 from app.auth.dependencies import _get_db, get_current_user
-from src.access_policy import PolicyError, PolicyIdentityUnresolvable, policied_relation
+from src.access_policy import PolicyError, PolicyIdentityUnresolvable, catalog_relation_sql, policied_relation
 from src.attachment_sources import AttachmentSource, get_attachment_source, list_attachment_sources
 from src.audit_helpers import client_kind_from_user, identity_for_audit, log_safe
 from src.db import get_analytics_db_readonly
@@ -188,7 +188,7 @@ def _row_visible_under_access_policy(
         return True, None
 
     sql = (
-        f"SELECT 1 FROM ({relation.relation_sql}) AS __agnes_attachment_row_check__ "
+        f"SELECT 1 FROM ({catalog_relation_sql(relation)}) AS __agnes_attachment_row_check__ "
         f"WHERE CAST({quote_ident(decl.id_column)} AS VARCHAR) = $__agnes_attachment_row_id LIMIT 1"
     )
     params = dict(relation.params)

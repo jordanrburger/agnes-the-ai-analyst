@@ -1,0 +1,31 @@
+name: median_first_response_hours
+display_name: Median First Response Time
+category: support
+type: median
+unit: hours
+grain: total
+table: support_tickets
+expression: "MEDIAN(date_diff('minute', created_at, first_response_at) / 60.0)"
+time_column: created_at
+description: "Median hours between a ticket being opened and the first agent response."
+dimensions:
+  - priority
+  - channel
+filters:
+  - "first_response_at IS NOT NULL"
+synonyms:
+  - first_response_time
+  - frt
+notes:
+  - "Open tickets without a first response are excluded."
+sql: |
+  SELECT ROUND(MEDIAN(date_diff('minute', created_at, first_response_at) / 60.0), 2) AS median_first_response_hours
+  FROM support_tickets
+  WHERE first_response_at IS NOT NULL
+sql_by_priority: |
+  SELECT priority,
+         ROUND(MEDIAN(date_diff('minute', created_at, first_response_at) / 60.0), 2) AS median_first_response_hours
+  FROM support_tickets
+  WHERE first_response_at IS NOT NULL
+  GROUP BY 1
+  ORDER BY 1
