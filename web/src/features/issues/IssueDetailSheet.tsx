@@ -1,8 +1,20 @@
-import type { ReactNode } from 'react'
-import { Badge, Button, Label, Link, Markdown, Textarea, TooltipProvider } from '@keboola/design'
-import { FactList, StateView, type Fact } from '../../patterns'
+import { useState, type ClipboardEvent, type ReactNode } from 'react'
+import {
+  Badge,
+  Button,
+  ButtonInline,
+  FileUpload,
+  Label,
+  Link,
+  Markdown,
+  Textarea,
+  TooltipProvider,
+} from '@keboola/design'
+import { ConfirmAction, FactList, StateView, type Fact } from '../../patterns'
 import { fmtTime, issueRef, statusBadge, type IssueViewer } from './columns'
-import type { IssueComment, IssueDetail } from './types'
+import type { IssueComment, IssueCommentUpload, IssueDetail } from './types'
+import type { CommentComposer, PendingFile } from './useCommentComposer'
+import { isInlineImage, uploadUrl } from './uploads'
 
 export const COMMENT_MAX_LENGTH = 8000
 
@@ -93,7 +105,63 @@ function authorName(comment: IssueComment): string {
   return comment.author_display_name || comment.author_email || comment.author_id || '—'
 }
 
-function CommentItem({ comment }: { comment: IssueComment }) {
+function RemovedFile({ name }: { name: string }) {
+  return (
+    <span className="iss-file-removed tw:inline-flex tw:items-center tw:gap-2 tw:text-sm">
+      <span className="iss-file-removed-name tw:line-through">{name || 'attachment'}</span>
+      <span className="iss-file-removed-note tw:text-neutral-500">Removed by support</span>
+    </span>
+  )
+}
+
+function UploadItem({
+  issueId,
+  upload,
+  onAskDelete,
+}: {
+  issueId: string
+  upload: IssueCommentUpload
+  onAskDelete: (upload: IssueCommentUpload) => void
+}) {
+  if (upload.removed) return <RemovedFile name={upload.filename} />
+  const href = uploadUrl(issueId, upload.id)
+  const file = isInlineImage(upload.media_type) ? (
+    <img src={href} alt={upload.filename} className="tw:rounded" style={{ maxHeight: 192 }} />
+  ) : (
+    <Link href={href} download={upload.filename}>
+      {upload.filename}
+    </Link>
+  )
+  if (!upload.deletable) return file
+  return (
+    <span className="iss-upload tw:inline-flex tw:items-start tw:gap-1">
+      {file}
+      <ButtonInline
+        type="button"
+        className="iss-upload-delete"
+        aria-label={'Delete ' + upload.filename}
+        title="Delete this file"
+        onClick={() => onAskDelete(upload)}
+      >
+        ×
+      </ButtonInline>
+    </span>
+  )
+}
+
+function removedAttachmentName(entry: Record<string, unknown>): string {
+  return typeof entry.filename === 'string' ? entry.filename : ''
+}
+
+function CommentItem({
+  comment,
+  onAskDelete,
+}: {
+  comment: IssueComment
+  onAskDelete: (upload: IssueCommentUpload) => void
+}) {
+  const removed = comment.removed_attachments ?? []
+  const uploads = comment.uploads ?? []
   return (
     <li className="tw:flex tw:flex-col tw:gap-1">
       <div className="tw:flex tw:items-center tw:gap-2 tw:text-sm">
@@ -101,7 +169,77 @@ function CommentItem({ comment }: { comment: IssueComment }) {
         <Badge variant="tag">{AUTHOR_KIND_LABELS[comment.author_kind] ?? 'Other'}</Badge>
         <span className="tw:text-neutral-500">{fmtTime(comment.created_at)}</span>
       </div>
-      <Markdown>{comment.body}</Markdown>
+      {comment.body ? <Markdown>{comment.body}</Markdown> : null}
+      {(uploads.length > 0 || removed.length > 0) && (
+        <div className="iss-uploads tw:flex tw:flex-wrap tw:items-start tw:gap-3">
+          {uploads.map((upload) => (
+            <UploadItem
+              key={upload.id}
+              issueId={comment.issue_id}
+              upload={upload}
+              onAskDelete={onAskDelete}
+            />
+          ))}
+          {removed.map((entry, index) => (
+            <RemovedFile key={'removed-' + index} name={removedAttachmentName(entry)} />
+          ))}
+        </div>
+      )}
+    </li>
+  )
+}
+
+function PendingChip({
+  entry,
+  onRemove,
+  onRetry,
+}: {
+  entry: PendingFile
+  onRemove: (key: string) => void
+  onRetry: (key: string) => void
+}) {
+  return (
+    <li
+      className={
+        'iss-chip tw:flex tw:flex-col tw:gap-1' +
+        (entry.state === 'error' ? ' iss-chip--error' : '')
+      }
+    >
+      {entry.previewUrl && (
+        <img
+          src={entry.previewUrl}
+          alt={entry.file.name}
+          className="tw:rounded"
+          style={{ maxHeight: 128 }}
+        />
+      )}
+      <div className="tw:flex tw:items-center tw:gap-2 tw:text-sm">
+        <span>{entry.file.name}</span>
+        {entry.state === 'uploading' && <span>uploading…</span>}
+        {entry.state === 'error' && <span>{entry.error || 'upload failed'}</span>}
+        {entry.state === 'error' && entry.commentId && (
+          <Button
+            type="button"
+            variant="outline"
+            aria-label={'Retry ' + entry.file.name}
+            onClick={() => onRetry(entry.key)}
+          >
+            Retry
+          </Button>
+        )}
+        {entry.posting ? (
+          <span>sending…</span>
+        ) : (
+          <ButtonInline
+            type="button"
+            className="iss-chip-drop"
+            aria-label={'Remove ' + entry.file.name}
+            onClick={() => onRemove(entry.key)}
+          >
+            ×
+          </ButtonInline>
+        )}
+      </div>
     </li>
   )
 }
@@ -110,10 +248,7 @@ export interface IssueDetailSheetBodyProps {
   detail: IssueDetail | undefined
   loading: boolean
   error: string | null
-  draft: string
-  onDraftChange: (value: string) => void
-  onSubmitComment: () => void
-  posting: boolean
+  composer: CommentComposer
   viewer?: IssueViewer
   adminPanel?: ReactNode
 }
@@ -122,19 +257,40 @@ export function IssueDetailSheetBody({
   detail,
   loading,
   error,
-  draft,
-  onDraftChange,
-  onSubmitComment,
-  posting,
+  composer,
   viewer = 'reporter',
   adminPanel,
 }: IssueDetailSheetBodyProps) {
+  const [deleting, setDeleting] = useState<IssueCommentUpload | null>(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+
   if (error) return <StateView state="failed" message={'Failed to load: ' + error} />
   if (loading || !detail) return <StateView state="loading" message="Loading…" />
 
   const facts = contextFacts(detail)
   const errors = recentErrors(detail)
-  const canPost = draft.trim() !== '' && !posting
+  const { attachments } = composer
+  const reply = viewer === 'admin'
+
+  const pickFrom = (list: FileList | null | undefined) => {
+    if (list && list.length > 0) attachments.onPick(Array.from(list))
+  }
+  const onPaste = (event: ClipboardEvent<HTMLFormElement>) => {
+    if (event.clipboardData?.files?.length) {
+      event.preventDefault()
+      pickFrom(event.clipboardData.files)
+    }
+  }
+  const confirmDelete = async () => {
+    if (!deleting) return
+    setDeleteBusy(true)
+    try {
+      await attachments.onDeleteUpload(deleting)
+    } finally {
+      setDeleteBusy(false)
+      setDeleting(null)
+    }
+  }
 
   return (
     <TooltipProvider>
@@ -143,6 +299,12 @@ export function IssueDetailSheetBody({
           {detail.external_category && <Badge variant="tag">{detail.external_category}</Badge>}
           {statusBadge(detail, viewer)}
         </div>
+
+        {reply && (
+          <p id="iss-detail-reporter">
+            {'Reported by ' + (detail.created_by_email || detail.created_by || '—')}
+          </p>
+        )}
 
         {detail.body ? (
           <Markdown>{detail.body}</Markdown>
@@ -190,7 +352,7 @@ export function IssueDetailSheetBody({
           ) : (
             <ul className="tw:flex tw:flex-col tw:gap-4">
               {detail.comments.map((comment) => (
-                <CommentItem key={comment.id} comment={comment} />
+                <CommentItem key={comment.id} comment={comment} onAskDelete={setDeleting} />
               ))}
             </ul>
           )}
@@ -200,24 +362,56 @@ export function IssueDetailSheetBody({
           className="tw:flex tw:flex-col tw:gap-2"
           onSubmit={(event) => {
             event.preventDefault()
-            if (canPost) onSubmitComment()
+            if (composer.canPost) composer.submit()
           }}
+          onPaste={onPaste}
         >
-          <Label htmlFor="issue-comment-draft">Add a comment</Label>
+          <Label htmlFor="issue-comment-draft">{reply ? 'Reply' : 'Add a comment'}</Label>
           <Textarea
             id="issue-comment-draft"
-            value={draft}
-            onValueChange={onDraftChange}
-            placeholder="Add more detail, or answer a question…"
+            value={composer.draft}
+            onValueChange={composer.setDraft}
+            placeholder={
+              reply ? 'Reply to the reporter…' : 'Add more detail, or answer a question…'
+            }
             maxLength={COMMENT_MAX_LENGTH}
           />
+          {attachments.entries.length > 0 && (
+            <ul className="iss-chips tw:flex tw:flex-col tw:gap-2" id="iss-attach-chips">
+              {attachments.entries.map((entry) => (
+                <PendingChip
+                  key={entry.key}
+                  entry={entry}
+                  onRemove={attachments.onRemove}
+                  onRetry={attachments.onRetry}
+                />
+              ))}
+            </ul>
+          )}
+          <FileUpload multiple onFilesChange={attachments.onPick}>
+            <FileUpload.DropZone inputId="iss-attach-input">
+              Attach files — click to browse, drop them here, or paste a screenshot
+            </FileUpload.DropZone>
+          </FileUpload>
           <div>
-            <Button type="submit" disabled={!canPost}>
-              {posting ? 'Posting…' : viewer === 'admin' ? 'Send reply' : 'Post comment'}
+            <Button type="submit" disabled={!composer.canPost}>
+              {composer.posting ? 'Posting…' : reply ? 'Send reply' : 'Post comment'}
             </Button>
           </div>
         </form>
       </div>
+      {deleting && (
+        <ConfirmAction
+          open
+          title={'Delete ' + deleting.filename + '?'}
+          body="It has not been sent to support yet, so it is removed for good."
+          confirmLabel="Delete"
+          busyLabel="Deleting…"
+          busy={deleteBusy}
+          onCancel={() => setDeleting(null)}
+          onConfirm={() => void confirmDelete()}
+        />
+      )}
     </TooltipProvider>
   )
 }

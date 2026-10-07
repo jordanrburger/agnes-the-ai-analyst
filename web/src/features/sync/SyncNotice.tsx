@@ -31,7 +31,9 @@ export function SyncNotice({ rows, badge, lastRefresh, runSummaryJob, jobError }
         </div>
       )}
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm tw:text-muted-foreground">
-        <span id="last-refresh">Updated {lastRefresh ? lastRefresh.toLocaleTimeString() : '—'}</span>
+        <span id="last-refresh">
+          Updated {lastRefresh ? lastRefresh.toLocaleTimeString() : '—'}
+        </span>
         <Badge variant="pill" color={running ? 'amber-inverse' : 'green-inverse'}>
           <StatusDot status={running ? 'warning' : 'success'} /> {running ? 'Syncing…' : 'Idle'}
         </Badge>

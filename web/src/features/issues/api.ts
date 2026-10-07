@@ -60,11 +60,11 @@ export function issuesApi(api: ApiClient) {
           body: { reason },
         }),
       ) as Promise<IssueMutationResult>,
-    comment: (id: string, body: string): Promise<IssueComment> =>
+    comment: (id: string, body: string, attachmentCount = 0): Promise<IssueComment> =>
       unwrap(
         api.POST('/api/issues/{issue_id}/comments', {
           params: { path: { issue_id: id } },
-          body: { body, attachment_count: 0 },
+          body: { body, attachment_count: attachmentCount },
         }),
       ),
   }

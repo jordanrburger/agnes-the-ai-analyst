@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAppToast } from '../../components/Toaster'
 import {
@@ -9,6 +9,7 @@ import {
   SidePanel,
   type ExclusiveFacet,
 } from '../../patterns'
+import { useCommentComposer } from '../../features/issues/useCommentComposer'
 import { issuesApi, type MirrorGap } from '../../features/issues/api'
 import { issueColumns } from '../../features/issues/columns'
 import { IssueAdminPanel } from '../../features/issues/IssueAdminPanel'
@@ -87,10 +88,8 @@ function AdminIssuesRoute() {
   const [status, setStatus] = useState<IssueQueueStatus>('active')
   const { report: openId } = Route.useSearch()
   const navigate = Route.useNavigate()
-  const [draft, setDraft] = useState('')
 
   const openReport = (id: string | null) => {
-    setDraft('')
     void navigate({ search: id ? { report: id } : {}, replace: true })
   }
 
@@ -107,16 +106,10 @@ function AdminIssuesRoute() {
     refetchInterval: DETAIL_REFRESH_MS,
   })
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: QUERY_BASE })
-
-  const comment = useMutation({
-    mutationFn: (body: string) => client.comment(openId!, body),
-    onSuccess: () => {
-      setDraft('')
-      return refresh()
-    },
-    onError: (e: Error) => toast('Comment failed: ' + e.message, 'error'),
-  })
+  const refresh = useCallback(
+    () => queryClient.invalidateQueries({ queryKey: QUERY_BASE }),
+    [queryClient],
+  )
 
   const resolve = useMutation({
     mutationFn: (note: string) => client.resolve(openId!, note),
@@ -139,6 +132,13 @@ function AdminIssuesRoute() {
       return refresh()
     },
     onError: (e: Error) => toast(e.message, 'error'),
+  })
+
+  const composer = useCommentComposer({
+    issueId: openId,
+    postComment: client.comment,
+    onChanged: refresh,
+    toast,
   })
 
   useEffect(() => {
@@ -195,10 +195,7 @@ function AdminIssuesRoute() {
           detail={detail.data}
           loading={detail.isPending}
           error={detail.isError ? detail.error.message : null}
-          draft={draft}
-          onDraftChange={setDraft}
-          onSubmitComment={() => comment.mutate(draft.trim())}
-          posting={comment.isPending}
+          composer={composer}
           viewer="admin"
           adminPanel={
             detail.data ? (

@@ -346,4 +346,52 @@ describe('MarketplacesPage', () => {
     await vi.waitFor(() => expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true))
     expect(screen.queryByText(/granted to no group/)).toBeNull()
   })
+
+  it('refetches plugin grants after a disable that revokes them, so a re-enabled plugin is flagged', async () => {
+    let grantsRevoked = false
+    mount({
+      'GET /api/marketplaces/acme/plugins': () => json([PLUGIN]),
+      'GET /api/admin/grants': () =>
+        json(
+          grantsRevoked
+            ? []
+            : [
+                {
+                  id: 'g1',
+                  group_id: 'grp',
+                  group_name: 'Everyone',
+                  resource_type: 'marketplace_plugin',
+                  resource_id: 'acme/my-plugin',
+                  requirement: 'available',
+                },
+              ],
+        ),
+      'POST /api/marketplaces/acme/plugins/my-plugin/disable': () => {
+        grantsRevoked = true
+        return json({
+          admin_disabled: true,
+          marketplace_id: 'acme',
+          plugin_name: 'my-plugin',
+          revoked_grants: 1,
+        })
+      },
+      'POST /api/marketplaces/acme/plugins/my-plugin/enable': () =>
+        json({ admin_disabled: false, marketplace_id: 'acme', plugin_name: 'my-plugin' }),
+    })
+    await screen.findByText('Acme Marketplace')
+    await vi.waitFor(() => expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true))
+    expect(screen.queryByText(/granted to no group/)).toBeNull()
+    const grantReads = () => calls.filter((c) => c.path === '/api/admin/grants').length
+    const before = grantReads()
+    await userEvent.click(
+      within(rowOf('Acme Marketplace')).getByRole('button', { name: 'Details' }),
+    )
+    await screen.findByText('my-plugin')
+    await userEvent.click(screen.getByRole('radio', { name: 'Off' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Disable plugin?' })
+    await userEvent.click(within(dialog).getByRole('checkbox'))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Disable plugin' }))
+    await screen.findByText('Disabled my-plugin — revoked 1 grant')
+    await vi.waitFor(() => expect(grantReads()).toBeGreaterThan(before))
+  })
 })

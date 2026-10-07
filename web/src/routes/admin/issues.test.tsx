@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -89,6 +89,8 @@ const DETAIL_HANDLERS: Record<string, Handler> = {
   'GET /api/issues/i1': () => json(DETAIL),
 }
 
+let lastRouter: ReturnType<typeof createAppRouter> | null = null
+
 function mount(overrides: Record<string, Handler> = {}, entry = PILOT) {
   handlers.set('GET /api/admin/issues', (req) => {
     const status = new URL(req.url).searchParams.get('status')
@@ -109,6 +111,7 @@ function mount(overrides: Record<string, Handler> = {}, entry = PILOT) {
     routes: [{ path: PILOT, spa: true }],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [entry] }))
+  lastRouter = router
   return render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -174,6 +177,41 @@ describe('AdminIssuesPage', () => {
     const panel = await screen.findByRole('dialog')
     await within(panel).findByText('Clicking Export shows a spinner forever.')
     expect(within(panel).getByText('#42 Export button does nothing')).toBeInTheDocument()
+  })
+
+  it('shows who reported the report above the description', async () => {
+    mount(DETAIL_HANDLERS, PILOT + '?report=i1')
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Clicking Export shows a spinner forever.')
+    expect(within(panel).getByText('Reported by ada@example.com')).toBeInTheDocument()
+    expect(within(panel).getByLabelText('Reply')).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'Send reply' })).toBeInTheDocument()
+  })
+
+  it('starts the resolve note and the clear reason empty on another report', async () => {
+    mount(
+      {
+        'GET /api/issues/i1': () => json(DETAIL),
+        'GET /api/issues/i2': () =>
+          json({ ...DETAIL, id: 'i2', number: 43, title: 'Dashboard is slow', comments: [] }),
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Clicking Export shows a spinner forever.')
+    const open = (id: string) =>
+      act(async () => {
+        await lastRouter!.navigate({ to: PILOT, search: { report: id } } as never)
+      })
+    await open('i2')
+    await within(panel).findByText('#43 Dashboard is slow')
+    await open('i1')
+    await within(panel).findByText('#42 Export button does nothing')
+    await userEvent.type(within(panel).getByLabelText(/Resolution note/), 'Fixed in 1.2.4')
+    expect(within(panel).getByLabelText(/Resolution note/)).toHaveValue('Fixed in 1.2.4')
+    await open('i2')
+    await within(panel).findByText('#43 Dashboard is slow')
+    expect(within(panel).getByLabelText(/Resolution note/)).toHaveValue('')
   })
 
   it('resolves an open report with its note and refreshes the queue', async () => {

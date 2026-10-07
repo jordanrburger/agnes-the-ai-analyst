@@ -17,3 +17,7 @@
 - **The React marketplaces page warns about plugins no group can see.** The strip
   listing ungranted plugins, with a link to grant them, was missing from the
   React head.
+- **Report comments keep their attachments in the React side panel.** A reporter
+  or admin can attach files to a comment (up to five, a file-only comment is
+  allowed, paste a screenshot works too), see the files already sent with a
+  comment, and delete an unsent one. Files support removed show as removed.
