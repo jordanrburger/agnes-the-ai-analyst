@@ -370,6 +370,27 @@ class TestManagement:
 
 
 class TestFire:
+    def test_a_durable_delivery_creates_the_job_binding_and_run_once(self, trig_env, monkeypatch):
+        from app.chat import agent_jobs
+        from src.repositories import agent_runs_repo, jobs_repo
+
+        monkeypatch.setattr(agent_jobs, "durable_runs_enabled", lambda: True)
+        env = trig_env
+        t = _created(env)
+        r = _agnes_fire(env, t, {"ticket": "T-7"}, delivery="d-7")
+        again = _agnes_fire(env, t, {"ticket": "T-7"}, delivery="d-7")
+
+        assert r.status_code == 202, r.text
+        run_id = r.json()["run_id"]
+        assert again.json()["run_id"] == run_id
+        assert _jobs(env) == []
+        run = agent_runs_repo().get(run_id)
+        assert (run["trigger_kind"], run["trigger_ref"]) == ("webhook", t["id"])
+        job = jobs_repo().get(run["job_id"])
+        assert job["kind"] == "agent_run"
+        assert job["idempotency_key"] == f"agent-trigger:{t['id']}:d-7"
+        assert agent_jobs.protocol().get_binding(job["id"])["run_id"] == run_id
+
     def test_an_accepted_delivery_enqueues_one_run_as_the_owner(self, trig_env):
         env = trig_env
         t = _created(env)

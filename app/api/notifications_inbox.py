@@ -3,13 +3,15 @@ from __future__ import annotations
 import base64
 import binascii
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.auth.dependencies import require_session_or_user_pat
-from app.notifications import inbox_reason
+from app.notifications import NEEDS_YOU_KINDS, inbox_reason, needs_you
+
+Section = Literal["needs_you", "updates"]
 
 router = APIRouter(prefix="/api/notifications", tags=["notifications"])
 
@@ -29,6 +31,9 @@ class NotificationItem(BaseModel):
     target_id: str | None = None
     created_at: datetime
     read_at: datetime | None = None
+    resolved_at: datetime | None = None
+    resolution: str | None = None
+    needs_you: bool = False
 
 
 class NotificationList(BaseModel):
@@ -38,6 +43,9 @@ class NotificationList(BaseModel):
 
 class UnreadCount(BaseModel):
     count: int
+    needs_you: int = 0
+    needs_you_new: int = 0
+    updates_unread: int = 0
 
 
 class MarkedRead(BaseModel):
@@ -84,6 +92,9 @@ def _item(row: dict[str, Any]) -> NotificationItem:
         target_id=row.get("target_id"),
         created_at=row["created_at"],
         read_at=row.get("read_at"),
+        resolved_at=row.get("resolved_at"),
+        resolution=row.get("resolution"),
+        needs_you=needs_you(row),
     )
 
 
@@ -92,34 +103,70 @@ def list_notifications(
     unread: bool = Query(False, description="Only unread items"),
     limit: int = Query(50, ge=1, le=MAX_LIMIT),
     before: str | None = Query(None, description="Cursor from a previous page's next_cursor"),
+    section: Section | None = Query(
+        None, description="needs_you: work still waiting on you; updates: everything else. Omit for both."
+    ),
     user: dict = Depends(_caller),
     repo: Any = Depends(_repo),
 ) -> NotificationList:
-    """Your notification inbox, newest first.
+    """Your notification inbox, most recent activity first.
 
     Only your own items. Page with ``before=<next_cursor>``; ``next_cursor``
     is null on the last page. Each item says why you got it (``reason``)
-    and, when there is one, where to act (``url``).
+    and, when there is one, where to act (``url``). ``resolved_at`` is set
+    once the work behind the item was handled, by you or someone else; a
+    handled item no longer counts as unread, ``unread=true`` leaves it out,
+    and it sorts by when it was handled.
+    ``needs_you`` is true while the item asks you to do something that is not
+    done yet; reading it does not change that, only handling the work does.
     """
     cursor = _decode_cursor(before) if before else None
-    rows = repo.list_for_user(user["id"], unread_only=unread, limit=limit, before=cursor)
-    next_cursor = _encode_cursor(rows[-1]["created_at"], rows[-1]["id"]) if len(rows) == limit else None
+    rows = repo.list_for_user(
+        user["id"],
+        unread_only=unread,
+        limit=limit,
+        before=cursor,
+        section=section,
+        needs_you_kinds=sorted(NEEDS_YOU_KINDS),
+    )
+    last = rows[-1] if len(rows) == limit else None
+    next_cursor = _encode_cursor(last["resolved_at"] or last["created_at"], last["id"]) if last else None
     return NotificationList(items=[_item(r) for r in rows], next_cursor=next_cursor)
 
 
 @router.get("/unread-count", response_model=UnreadCount)
 def unread_count(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> UnreadCount:
-    """How many of your notifications are unread."""
-    return UnreadCount(count=repo.unread_count(user["id"]))
+    """What the bell shows.
+
+    ``count`` is every unread, unhandled notification. ``needs_you`` is how
+    many items still wait on you, read or not, and ``needs_you_new`` how many
+    of those changed since you last looked. ``updates_unread`` counts unread
+    items that ask nothing of you.
+    """
+    counts = repo.counts(user["id"], sorted(NEEDS_YOU_KINDS))
+    return UnreadCount(
+        count=counts["unread"],
+        needs_you=counts["needs_you"],
+        needs_you_new=counts["needs_you_new"],
+        updates_unread=counts["updates_unread"],
+    )
 
 
 @router.post("/read-all", response_model=MarkedAllRead)
-def mark_all_read(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> MarkedAllRead:
+def mark_all_read(
+    section: Section | None = Query(None, description="Only this section; omit for every notification"),
+    user: dict = Depends(_caller),
+    repo: Any = Depends(_repo),
+) -> MarkedAllRead:
     """Mark every notification you had when you asked as read.
 
-    Items that arrive while this runs stay unread.
+    Items that arrive while this runs stay unread. With ``section=updates``
+    work that still waits on you is left alone; ``section=needs_you`` records
+    that you have looked at it without handling anything.
     """
-    return MarkedAllRead(marked=repo.mark_all_read(user["id"]))
+    return MarkedAllRead(
+        marked=repo.mark_all_read(user["id"], section=section, needs_you_kinds=sorted(NEEDS_YOU_KINDS))
+    )
 
 
 @router.post("/{notification_id}/read", response_model=MarkedRead)

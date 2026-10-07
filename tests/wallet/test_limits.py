@@ -24,6 +24,33 @@ def test_first_violation_returns_first_failing_check_in_order():
     assert first_violation(1, []) is None
 
 
+@pytest.mark.parametrize(
+    ("mandate_cap", "merchant_max", "amount", "expected"),
+    [
+        (None, None, 50, None),
+        (None, None, 101, Refusal.over_instance_ceiling),
+        (10, None, 11, Refusal.over_purchase_cap),
+        (None, 10, 11, Refusal.over_purchase_cap),
+        (30, 10, 20, Refusal.over_purchase_cap),
+        (10, 30, 10, None),
+    ],
+)
+def test_per_purchase_checks_take_the_lower_cap_then_the_ceiling(mandate_cap, merchant_max, amount, expected):
+    from src.wallet.limits import per_purchase_checks
+
+    checks = per_purchase_checks(
+        {"per_purchase_cap_atomic": mandate_cap}, {"published_max_atomic": merchant_max}, max_purchase_atomic=100
+    )
+    assert first_violation(amount, checks) is expected
+
+
+def test_per_purchase_checks_without_a_merchant_use_the_mandate_cap():
+    from src.wallet.limits import per_purchase_checks
+
+    checks = per_purchase_checks({"per_purchase_cap_atomic": 5}, None, max_purchase_atomic=100)
+    assert first_violation(6, checks) is Refusal.over_purchase_cap
+
+
 def test_window_bounds_are_utc_day_and_calendar_month():
     now = datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC)
     assert day_bounds(now) == (datetime(2026, 12, 31, tzinfo=UTC), datetime(2027, 1, 1, tzinfo=UTC))

@@ -10537,7 +10537,7 @@
             "type": "array"
           },
           "message": {
-            "maxLength": 4000,
+            "maxLength": 20000,
             "title": "Message",
             "type": "string"
           },
@@ -19471,7 +19471,7 @@
             "type": "array"
           },
           "message": {
-            "maxLength": 4000,
+            "maxLength": 20000,
             "title": "Message",
             "type": "string"
           },
@@ -26452,6 +26452,24 @@
         "title": "MarkedRead",
         "type": "object"
       },
+      "MarketplaceFormatGuide": {
+        "properties": {
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "markdown"
+        ],
+        "title": "MarketplaceFormatGuide",
+        "type": "object"
+      },
       "MarketplaceItem": {
         "properties": {
           "added": {
@@ -27080,7 +27098,7 @@
           },
           "message": {
             "default": "",
-            "maxLength": 4000,
+            "maxLength": 20000,
             "title": "Message",
             "type": "string"
           }
@@ -29565,6 +29583,11 @@
             "title": "Kind",
             "type": "string"
           },
+          "needs_you": {
+            "default": false,
+            "title": "Needs You",
+            "type": "boolean"
+          },
           "read_at": {
             "anyOf": [
               {
@@ -29580,6 +29603,29 @@
           "reason": {
             "title": "Reason",
             "type": "string"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
           },
           "target_id": {
             "anyOf": [
@@ -31048,7 +31094,7 @@
             "type": "array"
           },
           "message": {
-            "maxLength": 4000,
+            "maxLength": 20000,
             "title": "Message",
             "type": "string"
           }
@@ -32761,6 +32807,8 @@
             "type": "string"
           },
           "max_amount_usd": {
+            "default": "",
+            "description": "Most this call may pay, in USD. Required and positive to buy; a quote_only call may omit it or send 0.",
             "title": "Max Amount Usd",
             "type": "string"
           },
@@ -32787,7 +32835,6 @@
         },
         "required": [
           "url",
-          "max_amount_usd",
           "purpose",
           "expected_deliverable",
           "idempotency_key"
@@ -36246,7 +36293,7 @@
             "type": "array"
           },
           "message": {
-            "maxLength": 4000,
+            "maxLength": 20000,
             "title": "Message",
             "type": "string"
           }
@@ -38702,6 +38749,7 @@
         "type": "object"
       },
       "SsoConfigBody": {
+        "description": "``preset`` picks the identity provider: ``entra`` (locate it by\n``tenant_id``), ``okta`` or ``generic`` (locate it by ``issuer``, an\nabsolute https URL). Only the locator the preset uses is read.",
         "properties": {
           "allowed_email_domains": {
             "items": {
@@ -38715,6 +38763,7 @@
             "type": "string"
           },
           "display_name": {
+            "description": "Provider name, shown on the login page as \u201cSign in with <name>\u201d \u2014 the name only, e.g. Okta",
             "title": "Display Name",
             "type": "string"
           },
@@ -38723,13 +38772,35 @@
             "title": "Enabled",
             "type": "boolean"
           },
-          "tenant_id": {
-            "title": "Tenant Id",
+          "issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer"
+          },
+          "preset": {
+            "default": "entra",
+            "title": "Preset",
             "type": "string"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
           }
         },
         "required": [
-          "tenant_id",
           "client_id",
           "display_name",
           "allowed_email_domains"
@@ -42507,6 +42578,21 @@
         "properties": {
           "count": {
             "title": "Count",
+            "type": "integer"
+          },
+          "needs_you": {
+            "default": 0,
+            "title": "Needs You",
+            "type": "integer"
+          },
+          "needs_you_new": {
+            "default": 0,
+            "title": "Needs You New",
+            "type": "integer"
+          },
+          "updates_unread": {
+            "default": 0,
+            "title": "Updates Unread",
             "type": "integer"
           }
         },
@@ -47108,7 +47194,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -48150,56 +48236,6 @@
           }
         },
         "summary": "Admin Data Sources Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/datasource-credentials": {
-      "get": {
-        "description": "Instance-level secrets (Google Workspace, BigQuery) via the server\nvault. Keboola project connect/browse/rotate lives on\n/admin/data-sources \u2014 this page carries a callout linking there.\n\nPasses ``vault_key_configured`` so the template can render a blocking\nbanner when ``AGNES_VAULT_KEY`` is absent. Secret values are never read\nhere \u2014 the JS loads presence/source status from\n``GET /api/admin/datasource-secrets`` and writes via PUT/DELETE.",
-        "operationId": "admin_datasource_credentials_page_admin_datasource_credentials_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Datasource Credentials Page",
         "tags": [
           "web"
         ]
@@ -68863,6 +68899,216 @@
         ]
       }
     },
+    "/api/admin/session-analysis/facets/{source}/{thread_id}/extraction": {
+      "get": {
+        "description": "The per-conversation \"what actually produced this\" reconstruction\n(design TEAG-37).\n\nThe raw LLM response is never stored \u2014 only the parsed/coerced fields in\n``session_facets`` \u2014 so this is a RECONSTRUCTION, in one of three\nstates, never a replay of what the model actually saw:\n\n* ``faithful`` \u2014 the transcript can still be located AND the stored row's\n  ``prompt_version`` matches the prompt running today: the clipped\n  transcript this driver would build today is shown alongside the\n  stored facets.\n* ``stale`` \u2014 the transcript is still there but the prompt has moved on;\n  showing today's prompt against yesterday's facets would misrepresent\n  what produced them, so only the stored facets come back.\n* ``gone`` \u2014 the transcript cannot be located at all (file rotated away,\n  chat window unreachable); only the stored facets come back.\n\nSame three states and the same field names for both corpora \u2014 nothing\nhere distinguishes \"analyst file missing\" from \"chat window\nunreachable\" by wording.",
+        "operationId": "extraction_api_admin_session_analysis_facets__source___thread_id__extraction_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Extraction Api Admin Session Analysis Facets  Source   Thread Id  Extraction Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Extraction",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/facets/{source}/{thread_id}/reextract": {
+      "post": {
+        "description": "Re-run extraction for one conversation now, synchronously.\n\nThe counterpart to a ``stale`` reconstruction: one LLM call, blocking\nthis request, then the ``session_facets`` row is overwritten with the\nfresh generation (new ``prompt_version``, refreshed facets) via the same\n``upsert`` every driver already writes through.",
+        "operationId": "reextract_api_admin_session_analysis_facets__source___thread_id__reextract_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Reextract Api Admin Session Analysis Facets  Source   Thread Id  Reextract Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reextract",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/prompt-disclosure": {
+      "get": {
+        "description": "What actually produced these numbers: the live system prompt and the\nfour closed vocabularies the model chooses from (design TEAG-37).\n\nPurely static \u2014 it renders the current in-process constants\n(``src/session_analysis/prompt.py`` + ``record.py``), never reconstructs\na stored row. There is nothing to store: an instance runs exactly one\nprompt generation at a time, and this route always answers with it.\n\nResolves ``knowledge_signals`` the same way both scheduled drivers do\n(``get_memory_config() is not None``, see ``_estimate_token_shape``\nabove) \u2014 corporate memory being on selects the signals generation\n(``SIGNALS_PROMPT_VERSION``, the extended prompt), so a disclosure that\nalways answered with the base generation would show the wrong live\nprompt on every instance with memory enabled.",
+        "operationId": "prompt_disclosure_api_admin_session_analysis_prompt_disclosure_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Prompt Disclosure Api Admin Session Analysis Prompt Disclosure Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Prompt Disclosure",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
     "/api/admin/session-analysis/run": {
       "post": {
         "description": "Process a batch now, without waiting for (or restarting) the scheduler.\n\nThis is what makes the feature manageable rather than merely\nconfigurable: after turning it on, an operator can see real rows in the\ntime it takes one batch to run, instead of restarting a service and\nwaiting out a cadence.\n\nBoth corpora are dispatched the way the scheduler dispatches them \u2014 the\nanalyst one through the session-pipeline runner, the chat one as a\nqueued job \u2014 so \"Run now\" exercises the same path the schedule will,\nnot a second one that could diverge from it.",
@@ -75286,7 +75532,7 @@
         ]
       },
       "get": {
-        "description": "Config status for the admin panel. Never returns the secret.",
+        "description": "Config status for the admin panel. Never returns the secret.\n\n``idp_registration`` lists, per preset, what the identity provider's\nadmin must register for this instance: redirect URI, app type, scopes and\nthe claims the sign-in reads.",
         "operationId": "get_sso_config_api_admin_sso_config_get",
         "parameters": [
           {
@@ -75338,7 +75584,7 @@
         ]
       },
       "put": {
-        "description": "Upsert the singleton config. Validates the tenant via the imported\nsingle-tenant validator; ``enabled=true`` additionally requires a stored,\ndecryptable secret (and the always-required non-empty domain list).",
+        "description": "Upsert the singleton config. ``entra`` validates ``tenant_id`` via the\nimported single-tenant validator; ``okta`` and ``generic`` validate\n``issuer`` as an absolute https URL with no query or fragment.\n``enabled=true`` additionally requires a stored, decryptable secret (and\nthe always-required non-empty domain list).",
         "operationId": "put_sso_config_api_admin_sso_config_put",
         "parameters": [
           {
@@ -75536,7 +75782,7 @@
     },
     "/api/admin/sso/test-config": {
       "post": {
-        "description": "Server-side reachability probe: tenant validation, secret presence +\ndecryptability, then the tenant's OIDC discovery document. No SSRF\nsurface: fixed host, tenant validated and quoted into a single path\nsegment (the ``microsoft.py`` discovery-URL pattern).",
+        "description": "Server-side reachability probe: locator validation, secret presence +\ndecryptability, then the provider's OIDC discovery document. For an\nissuer-located preset the document's ``issuer`` must equal the configured\none, which is what the ID token's ``iss`` is later checked against. The\nEntra URL is a fixed host with the tenant quoted into a single path\nsegment (the ``microsoft.py`` discovery-URL pattern); an issuer URL has\nbeen validated as absolute https with no query or fragment.",
         "operationId": "test_sso_config_api_admin_sso_test_config_post",
         "parameters": [
           {
@@ -96534,6 +96780,62 @@
         ]
       }
     },
+    "/api/marketplace/format-guide": {
+      "get": {
+        "description": "The Curated Marketplace authoring guide as Markdown, its first heading split off as the title.",
+        "operationId": "format_guide_api_marketplace_format_guide_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketplaceFormatGuide"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Format Guide",
+        "tags": [
+          "marketplace"
+        ]
+      }
+    },
     "/api/marketplace/items": {
       "get": {
         "description": "Paginated, RBAC-scoped item list for the ``/marketplace`` browse page.\n\nPer-tab dispatch:\n\n* ``curated`` \u2192 ``MarketplacePluginsRepository.list_with_filters`` scoped to\n  the caller's ``user_group_members``. Results are tagged with the\n  caller's subscription state.\n* ``flea`` \u2192 ``StoreEntitiesRepository.list`` (community Store).\n* ``my`` \u2192 direct read from ``user_curated_subscriptions`` (filtered\n  against the caller's RBAC-allowed plugins) \u222a ``user_store_installs``\n  (all flea types \u2014 skill / agent / plugin \u2014 surface as individual\n  cards). We deliberately don't reuse ``resolve_user_marketplace``\n  here: that resolver bundles flea skills/agents into a single\n  synthetic ``store-bundle`` entry useful for the served Claude Code\n  marketplace ZIP/git endpoints but wrong for /marketplace browsing,\n  where each item should appear as its own card. Mirrors the\n  ``/api/my-stack`` reading pattern.\n\n``sort`` controls ordering after stats are joined:\n  * ``recent``    \u2014 existing DB order (default, backward-compatible).\n  * ``most_used`` \u2014 DESC by invocations_30d, ties by install_count then name.\n  * ``trending``  \u2014 DESC by trend_pct; items with no trend data are excluded.",
@@ -102817,7 +103119,7 @@
     },
     "/api/notifications": {
       "get": {
-        "description": "Your notification inbox, newest first.\n\nOnly your own items. Page with ``before=<next_cursor>``; ``next_cursor``\nis null on the last page. Each item says why you got it (``reason``)\nand, when there is one, where to act (``url``).",
+        "description": "Your notification inbox, most recent activity first.\n\nOnly your own items. Page with ``before=<next_cursor>``; ``next_cursor``\nis null on the last page. Each item says why you got it (``reason``)\nand, when there is one, where to act (``url``). ``resolved_at`` is set\nonce the work behind the item was handled, by you or someone else; a\nhandled item no longer counts as unread, ``unread=true`` leaves it out,\nand it sorts by when it was handled.\n``needs_you`` is true while the item asks you to do something that is not\ndone yet; reading it does not change that, only handling the work does.",
         "operationId": "list_notifications_api_notifications_get",
         "parameters": [
           {
@@ -102860,6 +103162,28 @@
               ],
               "description": "Cursor from a previous page's next_cursor",
               "title": "Before"
+            }
+          },
+          {
+            "description": "needs_you: work still waiting on you; updates: everything else. Omit for both.",
+            "in": "query",
+            "name": "section",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "needs_you",
+                    "updates"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "needs_you: work still waiting on you; updates: everything else. Omit for both.",
+              "title": "Section"
             }
           },
           {
@@ -102915,9 +103239,31 @@
     },
     "/api/notifications/read-all": {
       "post": {
-        "description": "Mark every notification you had when you asked as read.\n\nItems that arrive while this runs stay unread.",
+        "description": "Mark every notification you had when you asked as read.\n\nItems that arrive while this runs stay unread. With ``section=updates``\nwork that still waits on you is left alone; ``section=needs_you`` records\nthat you have looked at it without handling anything.",
         "operationId": "mark_all_read_api_notifications_read_all_post",
         "parameters": [
+          {
+            "description": "Only this section; omit for every notification",
+            "in": "query",
+            "name": "section",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "needs_you",
+                    "updates"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this section; omit for every notification",
+              "title": "Section"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -102971,7 +103317,7 @@
     },
     "/api/notifications/unread-count": {
       "get": {
-        "description": "How many of your notifications are unread.",
+        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany items still wait on you, read or not, and ``needs_you_new`` how many\nof those changed since you last looked. ``updates_unread`` counts unread\nitems that ask nothing of you.",
         "operationId": "unread_count_api_notifications_unread_count_get",
         "parameters": [
           {
@@ -118799,7 +119145,7 @@
     },
     "/api/v1/wallet/purchases": {
       "post": {
-        "description": "Make a Wallet Purchase for the calling agent: fetch the URL and, when the merchant answers\n402 with x402 terms, pay it from the Agent Wallet within the agent's Spending Mandate.\n\nReached by the in-sandbox `paid_fetch` tool through the chat relay, by the `wallet_paid_fetch` MCP tool\non the kai engine, or with an agent PAT (`agnes wallet buy`), which spends the standing mandate the\nagent's owner gave it. A refusal is a 402 whose `error` names the reason. Request and response bodies\ntravel base64-encoded.\n\nWith `quote_only` the merchant is asked once and its x402 terms come back (`quoted: true`, price, payee,\nnetwork, asset) with nothing reserved, signed or paid; a resource that is not behind a paywall comes back\nunpaid as usual.",
+        "description": "Make a Wallet Purchase for the calling agent: fetch the URL and, when the merchant answers\n402 with x402 terms, pay it from the Agent Wallet within the agent's Spending Mandate.\n\nReached by the in-sandbox `paid_fetch` tool through the chat relay, by the `wallet_paid_fetch` MCP tool\non the kai engine, or with an agent PAT (`agnes wallet buy`), which spends the standing mandate the\nagent's owner gave it. A refusal is a 402 whose `error` names the reason. Request and response bodies\ntravel base64-encoded.\n\nWith `quote_only` the merchant is asked once and its x402 terms come back (`quoted: true`, price, payee,\nnetwork, asset) with nothing reserved, signed or paid; a resource that is not behind a paywall comes back\nunpaid as usual. A quote needs no `max_amount_usd` (omit it or send 0), and it is refused with the same\nper-purchase code the purchase would get: `over_purchase_cap` above the mandate's per-purchase cap or the\nmerchant's published maximum, `over_instance_ceiling` above the instance ceiling.",
         "operationId": "create_purchase_api_v1_wallet_purchases_post",
         "parameters": [
           {
@@ -122029,65 +122375,6 @@
         ]
       }
     },
-    "/catalog/p/{slug}": {
-      "get": {
-        "description": "Per-package drill-down \u2014 header + table list (Task 8.3 of v49 plan).\n\nRBAC: admin god-mode or grant on this package. The page mirrors the\nsurface of ``GET /api/data-packages/{slug}`` (which carries the\ntelemetry emit + audit-log path) \u2014 the JS side also issues GET on\nthat endpoint so behavior is identical regardless of entry point.",
-        "operationId": "catalog_package_detail_catalog_p__slug__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Catalog Package Detail",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/catalog/r/{slug}": {
       "get": {
         "description": "Per-recipe drill-down \u2014 title, description, SQL template, related\ntables. Admins see every recipe (incl. drafts); non-admins see only\n``prod`` recipes their groups have a ``resource_grants`` row for.\nReturns 404 (not 403) so unprivileged callers can't probe for the\nexistence of a recipe they aren't allowed to know about.",
@@ -122910,72 +123197,6 @@
           }
         },
         "summary": "Data Packages Listing",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/documentation": {
-      "get": {
-        "description": "The user guide shipped with this instance (``app/user_docs/``).\n\nAny authenticated user. Lists the pages whose feature is on here,\ngrouped by section; ``?q=`` searches them with the same ranking as\n``GET /api/documentation`` and ``agnes docs list TERM``. See\n``app/documentation.py`` for the page format and the per-instance rules.\nRegistered after ``/documentation/api`` so that page keeps its path.",
-        "operationId": "documentation_index_documentation_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "q",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Q"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Documentation Index",
         "tags": [
           "web"
         ]
@@ -124718,104 +124939,6 @@
           }
         },
         "summary": "Marketplace Format Guide",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/marketplace/guide/curated": {
-      "get": {
-        "operationId": "marketplace_guide_curated_marketplace_guide_curated_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Marketplace Guide Curated",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/marketplace/guide/flea": {
-      "get": {
-        "operationId": "marketplace_guide_flea_marketplace_guide_flea_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Marketplace Guide Flea",
         "tags": [
           "web"
         ]

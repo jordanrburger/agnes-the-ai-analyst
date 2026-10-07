@@ -1694,12 +1694,6 @@ footer {
         padding: 15px;
     }
 
-    header {
-        flex-direction: column;
-        gap: 15px;
-        text-align: center;
-    }
-
     .info-item {
         flex-direction: column;
         gap: 4px;
@@ -4785,12 +4779,6 @@ a.news-cta:hover { background: #0056A3; }
    The 4 canonical variants (primary / secondary / ghost / danger) cover
    every honest CTA without inventing a 5th amber-fill axis. */
 
-/* `.btn-required` — amber-disabled affordance for the "already in stack,
-   mandated by your org" state on catalog_package_detail + memory_domain_detail.
-   Always paired with the `disabled` attribute, so the base `.btn:disabled`
-   rule below applies its opacity wash on top of the amber accent. Uses the
-   canonical --ds-accent-warn-* vocabulary so a future warn-palette tweak
-   propagates here. */
 .btn-required {
     background: var(--ds-accent-warn-bg);
     color: var(--ds-accent-warn-ink);
@@ -4861,6 +4849,17 @@ a.news-cta:hover { background: #0056A3; }
 .btn-primary:focus-visible {
     outline: var(--ds-focus-outline);
     outline-offset: var(--ds-focus-outline-offset);
+}
+
+@media (max-width: 640px) {
+    :is(
+        input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"],
+                  [type="file"], [type="button"], [type="submit"], [type="reset"], [type="image"]),
+        textarea,
+        select
+    ) {
+        font-size: 16px !important;
+    }
 }
 
 /* =====================================================
@@ -5701,7 +5700,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     .sched-table, .sess-table, .sub-table, .subs-table, .ud-table,
     .versions) thead th {
     position: sticky;
-    top: var(--app-header-height, 0px);
+    top: 0;
     z-index: 1;
     text-align: left;
     padding: var(--space-3) var(--space-4);

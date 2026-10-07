@@ -1,0 +1,4 @@
+### Fixed
+- On phones and tablets (up to 1024px wide) the navigation bar stays pinned at the top while you scroll, but anything else that pins on scroll pinned underneath it and was hidden: the Library's group headers, the How it works contents bar, Server configuration's notices and the other sticky page headers. They now pin just below the bar, whatever its height. Links that jump to a section on How it works also stop the heading below the bar instead of behind it.
+- On phones the Library's group headers drop their one-line description, which wrapped onto three lines and spilled out of the header.
+- With the navigation shown as a top bar on a desktop, the header row of admin tables (Telemetry, Usage, Activity and others) sat 56px down inside its own table and covered the first rows. Table header rows now stay at the top of their table.

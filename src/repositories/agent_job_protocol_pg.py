@@ -232,9 +232,14 @@ class AgentJobProtocolPgRepository:
         max_attempts: int = 3,
         priority: int = 0,
         run_after: datetime | None = None,
-    ) -> dict[str, Any]:
+        require_sql: str | None = None,
+        require_params: dict | None = None,
+        lock_key: str | None = None,
+    ) -> dict[str, Any] | None:
         now = _now()
         with self._engine.begin() as conn:
+            if lock_key is not None:
+                conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": lock_key})
             row = None
             deduped = False
             for _ in range(_CREATE_ATTEMPTS):
@@ -247,13 +252,22 @@ class AgentJobProtocolPgRepository:
                     max_attempts=max_attempts,
                     idempotency_key=idempotency_key,
                     created_at=now,
+                    guard_where=f"WHERE ({require_sql})" if require_sql else "",
+                    guard_params=require_params,
                 )
                 if row is not None or idempotency_key is None:
                     break
+                if (
+                    require_sql
+                    and conn.execute(sa.text(f"SELECT 1 WHERE ({require_sql})"), require_params or {}).first() is None
+                ):
+                    return None
                 row = select_live_job_by_key(conn, idempotency_key)
                 if row is not None:
                     deduped = True
                     break
+            if row is None and require_sql:
+                return None
             if row is None:
                 raise RuntimeError(f"agent job create: could not insert or find idempotency_key={idempotency_key!r}")
             job = decode_job_row(dict(row))
@@ -604,9 +618,12 @@ class AgentJobProtocolPgRepository:
         run_status: str | None = None,
         run_fields: Mapping[str, Any] | None = None,
         deliveries: Iterable[Mapping[str, Any]] = (),
+        lease_token: str | None = None,
     ) -> bool:
         with self._engine.begin() as conn:
             job, binding = _enter(conn, job_id)
+            if lease_token is not None and (job is None or job["lease_token"] != lease_token):
+                return False
             return self._finalize_locked(
                 conn,
                 job,
@@ -695,6 +712,7 @@ class AgentJobProtocolPgRepository:
         require_expired: bool = False,
         run_fields: Mapping[str, Any] | None = None,
         deliveries_for: Callable[[str], Iterable[Mapping[str, Any]]] | None = None,
+        only_without_outcome: bool = False,
     ) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
             job, binding = _enter(conn, job_id)
@@ -706,6 +724,8 @@ class AgentJobProtocolPgRepository:
                 return None
             if require_expired and not self._expired(job, binding, _now()):
                 return None
+            if only_without_outcome and self._has_settled_outcome(conn, binding):
+                return {"job_id": job_id, "has_outcome": True}
             decision = self._decide(conn, binding)
             won = self._finalize_locked(
                 conn,
@@ -731,19 +751,28 @@ class AgentJobProtocolPgRepository:
         return lease is not None and lease < now
 
     @staticmethod
-    def _decide(conn: Connection, binding: dict[str, Any]) -> dict[str, Any]:
+    def _bound_outcome(conn: Connection, binding: dict[str, Any]) -> Any:
+        if not (binding["chat_id"] and binding["turn_id"]):
+            return None
+        return (
+            conn.execute(
+                sa.text("SELECT * FROM agent_turn_outcomes WHERE chat_id = :c AND turn_id = :t AND job_id = :j"),
+                {"c": binding["chat_id"], "t": binding["turn_id"], "j": binding["job_id"]},
+            )
+            .mappings()
+            .first()
+        )
+
+    @classmethod
+    def _has_settled_outcome(cls, conn: Connection, binding: dict[str, Any]) -> bool:
+        row = cls._bound_outcome(conn, binding)
+        return row is not None and row["kind"] in SETTLED_TURN_KINDS
+
+    @classmethod
+    def _decide(cls, conn: Connection, binding: dict[str, Any]) -> dict[str, Any]:
         if binding["state"] == NOT_STARTED:
             return {"status": "failed", "outcome": OUTCOME_FAILED, "error": NOT_DISPATCHED_ERROR}
-        row = None
-        if binding["chat_id"] and binding["turn_id"]:
-            row = (
-                conn.execute(
-                    sa.text("SELECT * FROM agent_turn_outcomes WHERE chat_id = :c AND turn_id = :t AND job_id = :j"),
-                    {"c": binding["chat_id"], "t": binding["turn_id"], "j": binding["job_id"]},
-                )
-                .mappings()
-                .first()
-            )
+        row = cls._bound_outcome(conn, binding)
         if row is not None and row["kind"] == TURN_FINAL:
             result: dict[str, Any] = {"answer": row["answer"], "session_id": binding["chat_id"]}
             if row["unattended_denials"] is not None:
@@ -757,7 +786,9 @@ class AgentJobProtocolPgRepository:
             return {"status": "failed", "outcome": OUTCOME_FAILED, "error": f"{kind}: {message}"}
         return {"status": "failed", "outcome": OUTCOME_UNKNOWN, "error": UNKNOWN_OUTCOME_ERROR}
 
-    def reconcile_terminal(self, job_id: str) -> bool:
+    def reconcile_terminal(
+        self, job_id: str, *, deliveries_for: Callable[[str], Iterable[Mapping[str, Any]]] | None = None
+    ) -> bool:
         with self._engine.begin() as conn:
             job, binding = _enter(conn, job_id)
             if job is None or binding is None or binding["state"] == TERMINAL:
@@ -780,6 +811,8 @@ class AgentJobProtocolPgRepository:
                 if outcome == OUTCOME_FAILED:
                     fields.update(error_code="job_failed", error_message=job.get("error"))
                 _close_bound_run(conn, binding["run_id"], _RUN_STATUS_FOR_JOB_STATUS[job["status"]], fields)
+            if deliveries_for is not None:
+                _insert_deliveries(conn, job_id, deliveries_for(job["status"]), now)
         return True
 
     def list_expired(self, limit: int) -> list[dict[str, Any]]:
