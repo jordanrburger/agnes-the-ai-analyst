@@ -154,6 +154,17 @@ class TestFastLaneUnrecordedTests:
         config.options["--lane-budget-ms"] = 200.0
         assert root_conftest.pytest_ignore_collect(tmp_path / "tests" / "db_pg" / "test_slow.py", config) is True
         assert root_conftest.pytest_ignore_collect(tmp_path / "tests" / "test_quick.py", config) is None
+        assert config.stash[root_conftest._FAST_LANE_SKIPPED_FILES] == 1
+
+    def test_a_base_that_does_not_resolve_leaves_the_changed_files_unknown(self, tmp_path):
+        config = _LaneConfig("fast", tmp_path)
+        config.options["--lane-base"] = "refs/heads/no-such-base-for-the-fast-lane"
+        assert root_conftest._changed_files(config) is None
+
+    def test_a_base_that_resolves_reports_the_changed_files(self, tmp_path):
+        config = _LaneConfig("fast", tmp_path)
+        config.options["--lane-base"] = "HEAD"
+        assert isinstance(root_conftest._changed_files(config), frozenset)
 
 
 class TestFastLaneStaysFast:

@@ -87,7 +87,8 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help=(
             "full (default) = every collected test. "
             "fast = only tests whose recorded duration is under --lane-budget-ms, "
-            "plus every test with no recorded duration (i.e. newly written ones). "
+            "plus every test with no recorded duration in a file this branch changed; "
+            "an unrecorded test elsewhere is judged by its file's or directory's recorded tests. "
             "impacted = only test files this branch's diff plausibly touches, "
             "falling back to the fast lane when the diff is too broad to target."
         ),
@@ -96,7 +97,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--lane-base",
         action="store",
         default="origin/main",
-        help="Base ref --lane impacted diffs against (default: origin/main).",
+        help="Base ref --lane impacted and --lane fast diff against (default: origin/main).",
     )
     group.addoption(
         "--lane-budget-ms",
@@ -167,6 +168,7 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
         return True if collection_path.resolve() not in keep else None
     plan = _fast_lane_plan(config)
     if plan is not None and plan.drops_whole_file(_repo_relative(collection_path, config)):
+        config.stash[_FAST_LANE_SKIPPED_FILES] = config.stash.get(_FAST_LANE_SKIPPED_FILES, 0) + 1
         return True
     return None
 
@@ -250,7 +252,6 @@ def partition_fast_lane(
     budget_ms: float,
     changed: frozenset[str] | None = None,
 ) -> tuple[list[str], list[str]]:
-    """Split ``nodeids`` into ``(kept, deselected)`` for the fast lane."""
     plan = FastLanePlan(durations, budget_ms / 1000.0, changed)
     kept: list[str] = []
     dropped: list[str] = []
@@ -260,13 +261,17 @@ def partition_fast_lane(
 
 
 _FAST_LANE_PLAN: pytest.StashKey[FastLanePlan | None] = pytest.StashKey()
+_FAST_LANE_SKIPPED_FILES: pytest.StashKey[int] = pytest.StashKey()
 
 
 def _changed_files(config: pytest.Config) -> frozenset[str] | None:
-    from scripts.dev.impacted_tests import changed_paths
+    from scripts.dev.impacted_tests import changed_paths, run_git
 
+    repo = Path(__file__).parent
+    base = config.getoption("--lane-base")
     try:
-        return frozenset(changed_paths(Path(__file__).parent, config.getoption("--lane-base")))
+        run_git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}", cwd=repo)
+        return frozenset(changed_paths(repo, base))
     except Exception:  # noqa: BLE001
         return None
 
@@ -349,6 +354,11 @@ def pytest_collection_modifyitems(
                 else "  [unrecorded tests outside your changed files estimated from their file's recorded tests]"
             )
             + ("  [.test_durations missing — nothing could be deselected]" if not plan.durations else "")
+            + (
+                f"; {skipped} test files not collected (none of their tests would be kept)"
+                if (skipped := config.stash.get(_FAST_LANE_SKIPPED_FILES, 0))
+                else ""
+            )
         )
 
     selected = [item for item in items if item.nodeid in keep]
