@@ -727,7 +727,7 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
         "instance": {"name": "Acme Analyst", "brand": "Agnes", "brand_short": "Agnes"},
         "route": "/me",
         "routes": [
-            {"path": "/admin/widgets", "spa": True},
+            {"path": "/admin/widgets", "spa": True, "stylesheets": [spa._static_url("css/icon_btn.css")]},
             {"path": "/admin/gated", "spa": True},
             {"path": "/me", "spa": True},
             {"path": "/admin/still-jinja", "spa": False},
@@ -783,7 +783,6 @@ def test_route_entry_carries_section_tabs_only_when_opted_in() -> None:
     assert [t["active"] for t in tabs] == [False, False, True, False]
     assert [bool(t.get("chain")) for t in tabs] == [True, True, True, False]
     assert "section_tabs" not in by_path["/admin/data-packages/{package_id}"]
-
 
 
 def test_route_entry_carries_its_stylesheets_so_a_hosted_page_can_load_them() -> None:
