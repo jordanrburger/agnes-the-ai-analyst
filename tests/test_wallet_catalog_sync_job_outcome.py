@@ -35,7 +35,7 @@ def handler(monkeypatch):
             return run_wallet_catalog_sync(payload)
 
     JOB_KINDS.clear()
-    register_kind(JobKind(name=_KIND, handler=pg_only_for_the_handler, lane=LIGHT_LANE))
+    register_kind(JobKind(name=_KIND, handler=pg_only_for_the_handler, lane=LIGHT_LANE, retry_in_seconds=None))
     monkeypatch.setattr("src.repositories.use_pg", real_use_pg)
     monkeypatch.setattr("app.worker.kinds_wallet_catalog_sync._wallet_enabled", lambda: True)
     monkeypatch.setattr("app.worker.kinds_wallet_catalog_sync.wallet_repo", lambda: object())
@@ -109,3 +109,41 @@ def test_skip_paths_still_return_normally(handler, monkeypatch):
 
     monkeypatch.setattr("src.repositories.use_pg", lambda: False)
     assert run_wallet_catalog_sync({}) == {"status": "skipped", "reason": "requires_postgres_backend"}
+
+
+def _failure_count():
+    from app.observability.metrics import REGISTRY
+
+    return sum(
+        sample.value
+        for metric in REGISTRY.collect()
+        for sample in metric.samples
+        if sample.name == "agnes_job_failures_total" and sample.labels.get("kind") == _KIND
+    )
+
+
+def test_worker_runtime_records_the_failed_refresh_end_to_end(worker_env, handler, monkeypatch):
+    import asyncio
+
+    from app.worker.runtime import worker_loop
+    from src.repositories import jobs_repo
+    from tests.test_worker_runtime import _job_reached, _run_and_cancel
+
+    monkeypatch.setattr(
+        "src.wallet.catalog.sync_catalog", lambda repo, now: _report("failed", "catalog returned no items")
+    )
+    repo = jobs_repo()
+    job = repo.enqueue(_KIND, {}, idempotency_key=_KIND, max_attempts=3)
+    failures_before = _failure_count()
+
+    finalized = _job_reached(repo, job["id"], status="failed")
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.5, until=finalized))
+
+    row = repo.get(job["id"])
+    assert row["status"] == "failed"
+    assert "catalog returned no items" in row["error"]
+    rows = _job_run_rows()
+    assert len(rows) == 1
+    assert rows[0]["result"] == "error:WalletCatalogSyncFailed"
+    assert _failure_count() == failures_before + 1.0
+    assert repo.enqueue(_KIND, {}, idempotency_key=_KIND)["deduped"] is False
