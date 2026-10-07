@@ -1,7 +1,7 @@
 """The rail's third presentation mode: a horizontal topbar.
 
 `_app_rail.html` already has a precedent for a second presentation of the
-SAME markup — `.rail-icon-mode.rail-strip-only`, toggled by a class on the
+SAME markup — `.rail-icon-mode`, toggled by a class on the
 wrapping `<nav>`, with the server supplying the value for first paint. The
 topbar mode (`nav_style == "topbar"` in the template context — supplied by
 whatever renders the page, read here with a safe default) follows the exact
@@ -254,14 +254,13 @@ class TestTopbarZoneCoverage:
         for expected in (
             frozenset({"rail-logo-row"}),
             frozenset({"rail-collapsible"}),
-            frozenset({"rail-search"}),
+            frozenset({"rail-i", "rail-search-row"}),
             frozenset({"rail-nav", "rail-nav-top"}),
             frozenset({"rail-history"}),
-            frozenset({"rail-nav", "rail-nav-bottom"}),
+            frozenset({"rail-nav", "rail-nav-browse"}),
             frozenset({"rail-admin"}),
             frozenset({"rail-foot"}),
-            frozenset({"rail-help"}),
-            frozenset({"app-user-menu", "rail-user-menu"}),
+            frozenset({"rail-account"}),
         ):
             assert expected in found, f"zone extractor missed {sorted(expected)}"
         # At least one bare, class-less zone — the inline <script> blocks.
@@ -314,8 +313,8 @@ class TestNavStyleReadsWithASafeDefault:
 
         env = Environment()
         tmpl = env.from_string(
-            'rail{% if _admin_page and nav_style != "topbar" %}'
-            " rail-icon-mode rail-strip-only{% endif %}"
+            '{% set _admin_mode = _admin_page and nav_style != "topbar" %}'
+            'rail{% if _admin_mode %} rail-admin-mode{% endif %}'
             '{% if nav_style == "topbar" %} rail-topbar{% endif %}'
         )
         return tmpl.render(**rendered_context)
@@ -324,16 +323,12 @@ class TestNavStyleReadsWithASafeDefault:
         assert self._class_attr({"_admin_page": False}) == "rail"
 
     def test_admin_default_is_unchanged_when_nav_style_is_absent(self):
-        assert self._class_attr({"_admin_page": True}) == "rail rail-icon-mode rail-strip-only"
+        assert self._class_attr({"_admin_page": True}) == "rail rail-admin-mode"
 
     def test_topbar_value_adds_the_one_new_class(self):
         assert self._class_attr({"_admin_page": False, "nav_style": "topbar"}) == "rail rail-topbar"
 
-    def test_topbar_wins_over_the_admin_icon_strip(self):
-        """The two are different PRESENTATIONS of the same rail, not
-        layers — combining a vertical 56px-strip collapse with a horizontal
-        56px bar has no coherent rendering, so an instance-wide topbar
-        choice is not also collapsed to icon-mode on /admin."""
+    def test_topbar_keeps_the_admin_column_instead_of_admin_mode(self):
         assert self._class_attr({"_admin_page": True, "nav_style": "topbar"}) == "rail rail-topbar"
 
     def test_garbage_nav_style_falls_back_to_the_default(self):
@@ -551,15 +546,15 @@ class TestStoredCollapseCannotReachTheBar:
 
     def test_bootstrap_bails_and_strips_stale_classes(self):
         src = RAIL_TEMPLATE.read_text()
-        boot = src[src.index("var KEY = 'agnes.rail.collapsed.'") - 900 : src.index("var KEY = 'agnes.rail.collapsed.'")]
+        boot = src[src.index("var KEY = 'agnes.rail.collapsed'") - 900 : src.index("var KEY = 'agnes.rail.collapsed'")]
         assert "classList.contains('rail-topbar')" in boot, "bootstrap restores a stored collapse in topbar mode"
-        assert "classList.remove('rail-icon-mode', 'rail-strip-only', 'rail-no-peek')" in boot
+        assert "classList.remove('rail-icon-mode')" in boot
         assert boot.index("classList.contains('rail-topbar')") < len(boot), "guard must run before the stored read"
 
     def test_toggle_module_bails_in_topbar(self):
         js = (ROOT / "app/web/static/js/rail_toggle.js").read_text()
         guard = js.index('classList.contains("rail-topbar")')
-        wiring = js.index('const KEY = "agnes.rail.collapsed."')
+        wiring = js.index('const KEY = "agnes.rail.collapsed"')
         assert guard < wiring, "rail_toggle.js wires the collapse (and Cmd+\\) before checking for the bar"
 
 

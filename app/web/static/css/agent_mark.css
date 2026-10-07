@@ -99,6 +99,10 @@ html[data-ui-layout="rail"] .cloud-chat-list-link > .agent-mark {
     margin-right: 1px;
 }
 
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list-link > :is(.agent-mark--default, .agent-mark--none) {
+    display: none;
+}
+
 /* Collapsed sidebar (chat.js `applySidebarCollapse`) hides row text; the mark
    would be a second glyph competing with the row itself, so it goes too. */
 .cloud-chat-sidebar.is-collapsed .agent-mark {

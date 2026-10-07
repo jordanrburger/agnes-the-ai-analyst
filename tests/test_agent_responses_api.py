@@ -20,6 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.jwt import create_access_token
+from app.worker.registry import DEFAULT_JOB_MAX_ATTEMPTS
 
 
 def _auth(token: str) -> dict:
@@ -323,6 +324,7 @@ def test_sync_timeout_degrades_to_background_job(env, monkeypatch):
     job = jobs_repo().get(job_id)
     assert job["kind"] == "agent_response"
     assert job["payload_json"]["mode"] == "continue"
+    assert job["max_attempts"] == DEFAULT_JOB_MAX_ATTEMPTS
     assert job["payload_json"]["chat_id"] == "chat-timeout"
     assert job["payload_json"]["owner_user_id"] == "owner1"
 
@@ -403,6 +405,7 @@ def test_background_true_enqueues_job_without_calling_run_one_shot(env, monkeypa
     assert job["kind"] == "agent_response"
     assert job["payload_json"]["mode"] == "fresh"
     assert job["payload_json"]["prompt"] == "do this later"
+    assert job["max_attempts"] == 1
     assert job["status"] == "queued"
 
 

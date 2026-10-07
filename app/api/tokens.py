@@ -7,16 +7,17 @@ from typing import Optional, List
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from app.auth.access import require_admin
-from app.auth.dependencies import require_session_token, get_current_user, _get_db
+from app.auth.dependencies import require_session_token, require_person_credential, get_current_user, _get_db
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import TELEMETRY_SCOPE
 
 from src.audit_helpers import log_safe
 from src.repositories import (
     access_token_repo,
+    client_sessions_repo,
     audit_repo,
 )
 
@@ -42,6 +43,19 @@ class CreateTokenRequest(BaseModel):
     # (catalog/query follow the owner's stack even for admins; the value is
     # inert for non-admins, whose read surface is stack-scoped regardless).
     surface: str = "all"
+
+
+MAX_ACTIVE_TELEMETRY_TOKENS = 20
+TELEMETRY_NAME_PREFIX = "telemetry \u00b7 "
+
+
+class CreateTelemetryTokenRequest(BaseModel):
+    device: str = Field(min_length=1, max_length=60, pattern=r"^[ -~]+$")
+
+    @field_validator("device", mode="before")
+    @classmethod
+    def _strip_device(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
 
 class CreateTokenResponse(BaseModel):
@@ -182,6 +196,7 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
         prefix=prefix,
         expires_at=expires_at,
         surface=payload.surface,
+        scopes=payload.scope,
     )
     return CreateTokenResponse(
         id=token_id,
@@ -206,6 +221,50 @@ async def create_token(
         "token.create",
         result.id,
         {"name": payload.name, "scope": payload.scope, "surface": payload.surface},
+    )
+    return result
+
+
+def _require_session_store() -> None:
+    client_sessions_repo()
+
+
+@router.post(
+    "/telemetry",
+    response_model=CreateTokenResponse,
+    status_code=201,
+    dependencies=[Depends(_require_session_store)],
+)
+async def create_telemetry_token(
+    payload: CreateTelemetryTokenRequest,
+    user: dict = Depends(require_person_credential),
+):
+    name = f"{TELEMETRY_NAME_PREFIX}{payload.device}"
+    repo = access_token_repo()
+    telemetry_rows = [
+        row
+        for row in repo.list_for_user(user["id"], include_revoked=False)
+        if row.get("scopes") == TELEMETRY_SCOPE
+    ]
+    same_device = [row for row in telemetry_rows if row["name"] == name]
+    if len(telemetry_rows) - len(same_device) >= MAX_ACTIVE_TELEMETRY_TOKENS:
+        raise HTTPException(
+            status_code=409,
+            detail="too many active telemetry tokens; revoke unused ones with agnes auth token revoke or the token page",
+        )
+    result = mint_pat(
+        user["id"],
+        user["email"],
+        CreateTokenRequest(name=name, scope=TELEMETRY_SCOPE, expires_in_days=None),
+    )
+    for row in same_device:
+        repo.revoke(row["id"])
+    replaced = len(same_device)
+    log_safe(
+        user_id=user["id"],
+        action="token.create",
+        resource=f"token:{result.id}",
+        params={"name": name, "scope": TELEMETRY_SCOPE, "replaced": replaced},
     )
     return result
 

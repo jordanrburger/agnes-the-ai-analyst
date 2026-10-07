@@ -163,6 +163,18 @@
       "legacy": false
     },
     {
+      "path": "/artifacts-filters",
+      "spa": true,
+      "title": "Artifacts (search and filters)",
+      "chrome": "app",
+      "guard": "artifacts_filters_preview",
+      "admin": false,
+      "legacy": false,
+      "stylesheets": ["css/filter_toolbar.css"],
+      "sheet": true,
+      "full_width": true
+    },
+    {
       "path": "/artifacts-access",
       "spa": true,
       "title": "Request access",
@@ -220,6 +232,13 @@
       "access": "user_memory",
       "admin": false,
       "private": true
+    },
+    {
+      "path": "/me/connections",
+      "spa": true,
+      "title": "My connections",
+      "chrome": "app",
+      "admin": false
     },
     {
       "path": "/connections/{source_id}",

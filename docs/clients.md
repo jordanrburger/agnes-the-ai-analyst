@@ -67,6 +67,21 @@ folder, not just an Agnes workspace. Clients are remembered in the CLI config;
 marketplace registration stays. `agnes global status` prints one block per
 enabled client, one row per capability.
 
+## What `agnes telemetry enable` writes
+
+`agnes telemetry enable [--client <id>]…` sends live sessions to the server and
+is independent of `agnes global enable`. It writes the same kind of grant,
+removed exactly by `agnes telemetry disable`; `agnes update` converges it.
+
+| | Claude Code | Codex |
+|---|---|---|
+| Endpoint | `OTEL_EXPORTER_OTLP_ENDPOINT=<server>/api/otlp` in the `env` of `~/.claude/settings.json` | `endpoint = "<server>/api/otlp/v1/logs"` in `[otel.exporter.otlp-http]` of `$CODEX_HOME/config.toml` |
+| Token | `otelHeadersHelper` = `<agnes> --profile <profile> telemetry headers`; no token in the file | `headers = { Authorization = "Bearer <token>" }` in the same table, file mode 0600 |
+| Content | `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_TOOL_CONTENT` set to `1` | `log_user_prompt` and `log_agent_responses` in `[otel]` |
+
+Machine-wide variants for fleets:
+[`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md).
+
 ### Reviewing the Codex hooks (`/hooks`)
 
 Codex runs a hook only after the person trusts it. Agnes ships its two hooks

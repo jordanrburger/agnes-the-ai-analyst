@@ -246,6 +246,21 @@ def test_clear_secret_resets_vault_secret_updated_at(seeded_app):
     assert after["vault_secret_updated_at"] is None
 
 
+def test_has_env_secret_reports_presence_of_the_named_variable_only(seeded_app, monkeypatch):
+    _seed_source()
+    client = seeded_app["client"]
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    monkeypatch.delenv("UPSTREAM_TOKEN_ENV", raising=False)
+    assert client.get("/api/admin/mcp-sources/src_v", headers=headers).json()["has_env_secret"] is False
+
+    monkeypatch.setenv("UPSTREAM_TOKEN_ENV", "env-token-value")
+    detail = client.get("/api/admin/mcp-sources/src_v", headers=headers).json()
+    assert detail["has_env_secret"] is True
+    assert "env-token-value" not in str(detail)
+    rows = client.get("/api/admin/mcp-sources", headers=headers).json()
+    assert next(r for r in rows if r["id"] == "src_v")["has_env_secret"] is True
+
+
 def test_list_includes_has_vault_secret(seeded_app):
     _seed_source()
     client = seeded_app["client"]

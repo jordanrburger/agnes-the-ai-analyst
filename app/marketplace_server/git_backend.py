@@ -9,19 +9,19 @@ single commit hash is also stable across rebuilds.
 Cache layout (per agnes-the-ai-analyst conventions):
     ${DATA_DIR}/marketplaces/git-cache/<etag>.git/   — bare repo
     ${DATA_DIR}/marketplaces/git-cache/.tmp-*.git/  — in-flight builds, atomically renamed
-
-Stale entries are never pruned in this iteration — a different content ETag
-just materializes a new directory next to the old one. First iteration of
-prune logic is deferred; see plan "Out of scope".
 """
 
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
 import os
 import shutil
+import threading
+import time
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Collection, Dict, Set, Tuple
 
@@ -30,6 +30,7 @@ from dulwich.index import commit_tree
 from dulwich.objects import Blob, Commit
 from dulwich.repo import Repo
 
+from app.instance_config import get_value
 from app.marketplace_server.packager import (
     MARKETPLACE_DESCRIPTION,
     MARKETPLACE_NAME,
@@ -63,8 +64,175 @@ FIXED_ENCODING = b"UTF-8"
 _TREE_FORMAT_VERSION = 4
 
 
+GIT_CACHE_DEFAULT_MAX_MB = 5120
+GIT_CACHE_MAX_IDLE_SECONDS = 7 * 24 * 3600
+GIT_CACHE_GRACE_SECONDS = 30 * 60
+GIT_CACHE_TMP_MAX_AGE_SECONDS = 6 * 3600
+GIT_CACHE_SWEEP_INTERVAL_SECONDS = 10 * 60
+_TMP_PREFIX = ".tmp-"
+_EVICT_PREFIX = ".evict-"
+_SWEEP_LOCK_NAME = ".evict.lock"
+_SWEEP_MARKER_NAME = ".last-evict"
+
+
 def cache_dir() -> Path:
     return get_marketplaces_dir() / "git-cache"
+
+
+def git_cache_max_bytes() -> int:
+    raw = get_value("marketplace", "git_cache_max_mb", default=GIT_CACHE_DEFAULT_MAX_MB)
+    try:
+        mb = int(raw)
+    except (TypeError, ValueError):
+        mb = GIT_CACHE_DEFAULT_MAX_MB
+    if isinstance(raw, bool) or mb <= 0:
+        mb = GIT_CACHE_DEFAULT_MAX_MB
+    return mb * 1024 * 1024
+
+
+@dataclass
+class EvictionReport:
+    removed_idle: int = 0
+    removed_over_cap: int = 0
+    removed_leftovers: int = 0
+    kept: int = 0
+    kept_bytes: int = 0
+
+
+def _dir_bytes(path: Path) -> int:
+    total = 0
+    for dirpath, _dirnames, filenames in os.walk(path):
+        for name in filenames:
+            try:
+                total += os.lstat(os.path.join(dirpath, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def _mark_served(target: Path) -> bool:
+    try:
+        os.utime(target)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _evict_entry(entry: Path, observed_mtime: float) -> bool:
+    trash = entry.with_name(f"{_EVICT_PREFIX}{uuid.uuid4().hex}.git")
+    try:
+        os.rename(entry, trash)
+    except OSError:
+        return False
+    try:
+        touched = trash.lstat().st_mtime != observed_mtime
+    except FileNotFoundError:
+        return False
+    if touched:
+        try:
+            os.rename(trash, entry)
+            return False
+        except OSError:
+            pass
+    shutil.rmtree(trash, ignore_errors=True)
+    return not touched
+
+
+def evict_git_cache(
+    root: Path | None = None,
+    *,
+    now: float | None = None,
+    max_bytes: int | None = None,
+) -> EvictionReport:
+    root = cache_dir() if root is None else root
+    now = time.time() if now is None else now
+    max_bytes = git_cache_max_bytes() if max_bytes is None else max_bytes
+    report = EvictionReport()
+    if not root.is_dir():
+        return report
+
+    kept: list[tuple[float, Path]] = []
+    for entry in root.iterdir():
+        if not entry.name.endswith(".git"):
+            continue
+        try:
+            st = entry.lstat()
+        except FileNotFoundError:
+            continue
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        age = now - st.st_mtime
+        if entry.name.startswith(_EVICT_PREFIX):
+            shutil.rmtree(entry, ignore_errors=True)
+            report.removed_leftovers += 1
+        elif entry.name.startswith(_TMP_PREFIX):
+            if age > GIT_CACHE_TMP_MAX_AGE_SECONDS:
+                shutil.rmtree(entry, ignore_errors=True)
+                report.removed_leftovers += 1
+        elif age > GIT_CACHE_MAX_IDLE_SECONDS:
+            if _evict_entry(entry, st.st_mtime):
+                report.removed_idle += 1
+            else:
+                kept.append((st.st_mtime, entry))
+        else:
+            kept.append((st.st_mtime, entry))
+
+    kept.sort(key=lambda item: item[0])
+    sized = [(mtime, entry, _dir_bytes(entry)) for mtime, entry in kept]
+    total = sum(size for _mtime, _entry, size in sized)
+    survivors = []
+    for mtime, entry, size in sized:
+        if total > max_bytes and now - mtime > GIT_CACHE_GRACE_SECONDS and _evict_entry(entry, mtime):
+            total -= size
+            report.removed_over_cap += 1
+            continue
+        survivors.append(size)
+    report.kept = len(survivors)
+    report.kept_bytes = sum(survivors)
+    return report
+
+
+def _sweep(root: Path) -> None:
+    fd = None
+    try:
+        fd = os.open(root / _SWEEP_LOCK_NAME, os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return
+    except OSError:
+        logger.warning("git-cache eviction lock unavailable; sweeping unlocked", exc_info=True)
+    try:
+        try:
+            (root / _SWEEP_MARKER_NAME).touch()
+        except OSError:
+            pass
+        report = evict_git_cache(root)
+        logger.info(
+            "git-cache eviction: removed %d idle, %d over cap, %d leftovers; kept %d entries, %d bytes",
+            report.removed_idle,
+            report.removed_over_cap,
+            report.removed_leftovers,
+            report.kept,
+            report.kept_bytes,
+        )
+    except Exception:
+        logger.exception("git-cache eviction failed")
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def request_sweep(root: Path) -> bool:
+    try:
+        if time.time() - (root / _SWEEP_MARKER_NAME).stat().st_mtime < GIT_CACHE_SWEEP_INTERVAL_SECONDS:
+            return False
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    threading.Thread(target=_sweep, args=(root,), name="git-cache-evict", daemon=True).start()
+    return True
 
 
 def _merged_manifest_bytes(plugins: list[dict], etag: str) -> bytes:
@@ -226,9 +394,25 @@ def ensure_repo_for_user(conn: duckdb.DuckDBPyConnection, user: dict) -> Path:
     root = cache_dir()
     root.mkdir(parents=True, exist_ok=True)
     target = root / f"{etag}.v{_TREE_FORMAT_VERSION}.git"
-    if target.is_dir():
+    if target.is_dir() and _mark_served(target):
         return target
 
+    try:
+        _build_and_publish(conn, user, plugins, etag, root, target)
+    finally:
+        request_sweep(root)
+    _mark_served(target)
+    return target
+
+
+def _build_and_publish(
+    conn: duckdb.DuckDBPyConnection,
+    user: dict,
+    plugins: list[dict],
+    etag: str,
+    root: Path,
+    target: Path,
+) -> None:
     files, executables = file_set_for_user(conn, user, plugins=plugins, etag=etag)
     tmp = root / f".tmp-{etag}.{uuid.uuid4().hex}.git"
     try:
@@ -251,4 +435,3 @@ def ensure_repo_for_user(conn: duckdb.DuckDBPyConnection, user: dict) -> Path:
             shutil.rmtree(tmp, ignore_errors=True)
         else:
             raise RuntimeError(f"git-cache rename failed: {e}") from None
-    return target

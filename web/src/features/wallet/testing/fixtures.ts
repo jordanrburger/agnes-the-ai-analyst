@@ -68,6 +68,9 @@ export const OVERVIEW_V2 = {
     checked_at: AS_OF,
     cursor_block: 123456,
     halted_reason: null,
+    checked_through: AS_OF,
+    failure: null,
+    failed_at: null,
   },
   settled_today_usd: '1.25',
   settled_month_usd: '40.00',
@@ -104,6 +107,9 @@ export const OVERVIEW_HALTED = {
     checked_at: '2026-10-04T09:00:00Z',
     cursor_block: 123400,
     halted_reason: 'rpc_mismatch',
+    checked_through: '2026-10-04T08:59:00Z',
+    failure: null,
+    failed_at: null,
   },
   action_items: [
     {
@@ -433,6 +439,9 @@ export const RECONCILIATION = {
     scan_checked_at: AS_OF,
     reconciliation_status: 'current',
     halted_reason: null,
+    checked_through: AS_OF,
+    scan_failure: null,
+    scan_failed_at: null,
   },
 } satisfies S['WalletReconciliation']
 

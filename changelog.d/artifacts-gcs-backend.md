@@ -1,2 +1,0 @@
-### Added
-- Artifacts can store blobs in Google Cloud Storage with no access key: set `artifacts.object_store.backend: gcs` and the instance's service account is used through Application Default Credentials. Downloads stream through Agnes in this mode. The default `s3` backend is unchanged. `endpoint_url` and `region` are ignored under `gcs` (one warning is logged). A file deleted from the bucket mid-download surfaces as a missing object, and the configured timeout now also applies to streamed reads.

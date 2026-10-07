@@ -86,6 +86,17 @@ _EXEMPT: dict[str, str] = {
         "page instead of a raw 401 JSON body (same pattern as "
         "/api/initial-workspace.zip; Devin Review on #1130)"
     ),
+    "/api/source-credentials/{connection}/connect": (
+        "browser landing page starting the per-user source OAuth connect flow — "
+        "Depends(get_optional_user) plus a manual redirect-to-/login with next= "
+        "back to this URL, same pattern as /api/mcp/sources/{source_id}/oauth/authorize"
+    ),
+    "/api/source-credentials/callback": (
+        "browser landing page Google redirects to after consent — "
+        "Depends(get_optional_user); the flow is bound by the signed state and a "
+        "single-use nonce owned by the signed-in user, every outcome a 303 to "
+        "/me/connections (app/api/source_credentials.py)"
+    ),
     "/api/data-apps/{slug}/readiness": (
         "authenticates INSIDE the handler via the proxy's own resolver "
         "(app/api/data_apps_proxy.py::_resolve_proxy_caller) rather than a "

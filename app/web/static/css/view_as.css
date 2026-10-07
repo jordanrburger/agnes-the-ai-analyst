@@ -85,5 +85,5 @@
    banner's own presence via :has(), so a page with no banner is untouched —
    there is no body class to set and no page to update. */
 body:has(.view-as-banner) {
-  padding-top: 38px;
+  padding-top: 45px;
 }

@@ -38,6 +38,23 @@
 
   var card = document.getElementById("railSetupChain");
   var toggle = document.getElementById("rail-setupchain-toggle");
+  var pageChecklist = document.getElementById("admin-setup");
+  var showSetupOnPage = document.getElementById("rail-show-setup");
+  if (!card && pageChecklist && showSetupOnPage) {
+    showSetupOnPage.addEventListener("click", function (e) {
+      e.stopPropagation();
+      if (window.railMenu) window.railMenu.closeAll();
+      pageChecklist.open = true;
+      pageChecklist.scrollIntoView({ block: "start" });
+      var summary = pageChecklist.querySelector("summary");
+      if (summary) summary.focus();
+    });
+    return;
+  }
+  if (!card && showSetupOnPage) {
+    showSetupOnPage.remove();
+    return;
+  }
   if (!card || !toggle || !window.railPopover) return;
   var setOpen = window.railPopover.wire(card, toggle, null);
   if (typeof setOpen !== "function") return;

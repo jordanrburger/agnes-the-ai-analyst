@@ -33,13 +33,10 @@
   const panel = document.getElementById("rail-overflow-panel");
   if (!panel) return;
 
-  const rows = ["nav-chats", "nav-agents", "nav-connect"]
+  const rows = ["nav-chats", "nav-agents"]
     .map(function (id) { return document.getElementById(id); })
     .filter(Boolean);
 
-  // No rows at all: hide the trigger rather than leave a control that opens
-  // onto nothing. `#nav-connect` is unconditional today so this is defensive,
-  // but a dead control is exactly the defect this menu was asked to fix.
   if (!rows.length) {
     wrap.hidden = true;
     return;

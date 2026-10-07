@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import duckdb
 
+from src.source_access.refusals import SourceAccessRefusal
+
 
 if TYPE_CHECKING:
     from connectors.bigquery.access import BqAccess
@@ -454,7 +456,9 @@ class RemoteQueryEngine:
     # Phase 1
     # ------------------------------------------------------------------
 
-    def register_bq(self, alias: str, bq_sql: str, *, job_labels: dict[str, str] | None = None) -> Dict[str, Any]:
+    def register_bq(
+        self, alias: str, bq_sql: str, *, job_labels: dict[str, str] | None = None, principal: Any = None
+    ) -> Dict[str, Any]:
         """Register a BigQuery query result as a DuckDB view.
 
         Steps:
@@ -500,6 +504,10 @@ class RemoteQueryEngine:
         bq_sql = _strip_bq_trailing_terminator(bq_sql)
 
         client = self._get_bq_client()
+
+        from src.source_access.bq_references import assert_service_statement
+
+        assert_service_statement(principal, self._bq, bq_sql, labels=job_labels, refuse_information_schema=True)
 
         # Tag the BQ jobs for per-user/workload cost attribution.
         from google.cloud import bigquery
@@ -604,7 +612,7 @@ class RemoteQueryEngine:
         try:
             result = self._conn.execute(sql).fetchmany(self.max_result_rows + 1)
             columns = [desc[0] for desc in self._conn.description] if self._conn.description else []
-        except RemoteQueryError:
+        except (RemoteQueryError, SourceAccessRefusal):
             raise
         except Exception as exc:
             raise RemoteQueryError(

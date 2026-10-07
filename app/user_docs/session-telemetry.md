@@ -1,0 +1,77 @@
+---
+title: Sending your Claude Code and Codex sessions
+summary: What `agnes telemetry enable` sets up, what is sent to {{ brand }}, who can read it, and how to stop.
+section: Using Agnes in your tools
+order: 27
+---
+
+`agnes telemetry enable` makes Claude Code and Codex send their sessions to
+{{ brand }} as they happen, from any folder, without waiting for the end of the
+session.
+
+## Turn it on
+
+```bash
+agnes telemetry enable
+agnes telemetry status
+```
+
+It asks {{ brand }} for a token that only the telemetry endpoint accepts, and
+configures each client it finds:
+
+- **Claude Code**: telemetry settings go into your `~/.claude/settings.json`,
+  and the token is fetched by a helper command (`agnes telemetry headers`), so
+  it is not written into the file.
+- **Codex**: an exporter section goes into `$CODEX_HOME/config.toml`
+  (`~/.codex/config.toml` by default). Codex keeps the token in that file, which
+  is made readable by you only.
+
+Settings you made yourself are not overwritten; `agnes telemetry enable
+--force` replaces them. Use `--client claude-code` or `--client codex` for just
+one. `agnes update` keeps the settings in place afterwards. If one client
+cannot be set up, the other still is, and `agnes telemetry status` shows which
+are on.
+
+The token never expires, so `agnes telemetry enable` sends it only to an
+`https://` server address or to a server on this machine (such as
+`http://localhost:8000`). For any other plain `http://` address it refuses
+before contacting the server and changes nothing.
+
+Codex has a single configuration file shared by every `agnes` profile, so
+Codex is set up only while the default profile is active; other profiles skip
+it.
+
+If you sign in to a different server later, `agnes telemetry enable` refuses
+while a token for the old one is stored: sign in to the old server and run
+`agnes telemetry disable`, or add `--replace` to abandon that token (it stays
+valid on the old server until someone revokes it there).
+
+## What is sent
+
+Your prompts, the agent's answers, the tools it called with their content, and
+token counts. Whatever appeared in a session is part of it, so never paste
+passwords or keys into one.
+
+## Who can read it
+
+You, in your [Activity center](/me/activity), and the administrators of this
+{{ brand }} instance, in their session overviews. Your sessions show up
+attributed to you because the token is yours.
+
+## Stop
+
+```bash
+agnes telemetry disable
+```
+
+This restores both files to what they were, removes only what `enable` wrote,
+and revokes the token. Sessions already sent stay on the server; see
+[Privacy and your data](/documentation/privacy-and-your-data) for how to have
+them removed. If your organization manages these tools centrally, an
+administrator may set telemetry for your machine; see your administrator.
+
+If the token was revoked on the server (from the token page or by an
+administrator), nothing is sent until you run `agnes telemetry enable` again:
+it checks the stored token, replaces a revoked one with a new token for this
+device and updates Claude Code and Codex. If the server cannot be reached,
+`enable` keeps the stored token and says so.

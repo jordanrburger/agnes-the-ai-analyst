@@ -232,7 +232,9 @@
   // ran: the toolbar re-reads its row set (a delete changed it), the segment
   // badges are recomputed, and the selection drops rows that are gone or have
   // moved out of the current view.
-  function afterMutation() {
+  var FROM_RAIL = {};
+
+  function afterMutation(source) {
     if (toolbar) {
       // `refresh` re-reads the row set (a delete changed it) and re-applies the
       // filters; the re-sort is separate and also needed, because `pinFirst`
@@ -251,10 +253,22 @@
     // or a delete was just as stale. This page updates its own rows in place (a
     // reload would throw away the search and filters the caller used to find
     // the row); the rail has no such constraint, so it simply re-fetches.
-    if (window.railChatHistory && window.railChatHistory.reload) {
+    if (source !== FROM_RAIL && window.railChatHistory && window.railChatHistory.reload) {
       window.railChatHistory.reload();
     }
   }
+
+  document.addEventListener("agnes:chat-session-changed", function (e) {
+    var change = e.detail || {};
+    var row = rows().filter(function (r) {
+      return r.dataset.itemId === change.id;
+    })[0];
+    if (!row) return;
+    if (typeof change.pinned === "boolean") setRowPinned(row, change.pinned);
+    if (typeof change.title === "string") setRowTitle(row, change.title);
+    if (change.archived) setRowArchived(row, true);
+    afterMutation(FROM_RAIL);
+  });
 
   // ---- Feedback for one row's action ----------------------------------
   // A row menu action was silent: the row left the view and nothing said what
