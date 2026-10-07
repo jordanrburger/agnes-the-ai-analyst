@@ -22,7 +22,7 @@ from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_cha
 from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import inbound
-from app.chat.agent_job_turns import JobSessionBusy, TakeoverDeferred
+from app.chat.agent_job_turns import JOB_SESSION_BUSY_MESSAGE, JobSessionBusy, TakeoverDeferred
 from app.chat.agent_display import (
     AgentDisplay,
     hidden_session_agent_ids,
@@ -3399,6 +3399,15 @@ async def _deliver_user_msg(
                 )
             return
         except JobSessionBusy:
+            busy_error: dict[str, Any] = {
+                "type": "error",
+                "kind": "job_session_busy",
+                "persisted": False,
+                "message": JOB_SESSION_BUSY_MESSAGE,
+            }
+            if client_msg_id:
+                busy_error["client_msg_id"] = client_msg_id
+            await _send_answer_frame(ws, chat_id, busy_error)
             if client_msg_id:
                 await _send_answer_frame(
                     ws,

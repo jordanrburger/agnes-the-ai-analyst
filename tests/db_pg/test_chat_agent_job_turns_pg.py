@@ -222,6 +222,48 @@ def test_an_error_only_turn_records_an_error_outcome(env):
     )
 
 
+def test_an_error_then_an_empty_answer_frame_adds_no_assistant_row(env):
+    async def run():
+        chat_id, task, _job_id, _generation = await _bound_turn_sent(env)
+        handle = _handle(env, chat_id)
+        handle.emit({"type": "error", "kind": "model_overloaded", "message": "try later"})
+        handle.emit({"type": "assistant_message", "content": ""})
+        handle.emit({"type": "done"})
+        await _wait_until(lambda: len(env.processed) == 1)
+        outcome = _outcome(env, chat_id, "turn-1")
+        rows = _assistant_rows(env, chat_id)
+        await _close(env, chat_id, task)
+        return outcome, rows
+
+    outcome, rows = asyncio.run(run())
+    assert outcome["kind"] == "error"
+    assert rows == []
+
+
+def test_shutdown_waits_for_cancelled_outcome_tasks(env):
+    async def run():
+        release = asyncio.Event()
+        settled: list[str] = []
+
+        async def stuck() -> None:
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                await asyncio.sleep(0.05)
+                settled.append("cleaned-up")
+                raise
+
+        task = asyncio.ensure_future(stuck())
+        env.mgr._agent_job_turns.tasks[("job", 1)] = task
+        await asyncio.sleep(0)
+        await env.mgr._settle_bound_outcomes(0.01)
+        return task.done(), settled
+
+    done, settled = asyncio.run(run())
+    assert done is True
+    assert settled == ["cleaned-up"]
+
+
 def test_a_pause_records_the_bound_turn_interrupted(env):
     async def run():
         chat_id, task, _job_id, generation = await _bound_turn_sent(env)

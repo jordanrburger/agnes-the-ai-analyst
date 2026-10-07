@@ -2065,7 +2065,7 @@ class ChatManager:
         content = frame.get("content", "")
         if live.turn_error_kind and not content:
             self._capture_bound_turn_end(live, turn_id)
-            return agent_job_turns.BoundWrite.UNBOUND
+            return agent_job_turns.BoundWrite.REJECTED
         repo = agent_job_turns.protocol_repo()
         if repo is None:
             return agent_job_turns.BoundWrite.UNBOUND
@@ -2237,6 +2237,9 @@ class ChatManager:
             task.cancel()
         if pending:
             logger.warning("chat shutdown: %d agent job outcome(s) not processed within the drain budget", len(pending))
+            _settled, stuck = await asyncio.wait(pending, timeout=agent_job_turns.OUTCOME_CANCEL_GRACE_S)
+            if stuck:
+                logger.warning("chat shutdown: %d agent job outcome task(s) did not stop after cancel", len(stuck))
 
     @staticmethod
     def _msg_window_key(sender: str) -> str:
