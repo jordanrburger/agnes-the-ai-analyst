@@ -44,13 +44,10 @@ def test_rate_limit_middleware_bypasses_broker_sse():
     assert _passes_through_untouched(SlowAPIMiddleware, "/api/broker/anthropic")
 
 
-def test_gzip_skip_list_stays_in_sync():
-    """The gzip skip-list in app/main.py mirrors the SSE prefixes — a new SSE
-    endpoint added to SSE_BYPASS_PREFIXES must be gzip-skipped too."""
-    import inspect
+def test_gzip_never_touches_an_event_stream():
+    """Gzip is decided by content type, so an SSE endpoint needs no entry in
+    any list: ``text/event-stream`` is excluded by the policy itself."""
+    from app.middleware.gzip import is_compressible_content_type
 
-    import app.main as main_mod
-
-    src = inspect.getsource(main_mod)
-    for prefix in SSE_BYPASS_PREFIXES:
-        assert f'"{prefix}"' in src, f"{prefix} missing from app/main.py gzip skip_prefixes"
+    assert is_compressible_content_type("text/event-stream") is False
+    assert is_compressible_content_type("text/event-stream; charset=utf-8") is False

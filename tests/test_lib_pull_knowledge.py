@@ -104,3 +104,36 @@ def test_pre_k3_server_leaves_local_tree_untouched(tmp_path, monkeypatch):
     result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
     assert (kdir / "col_keep.duckdb").read_bytes() == b"KEEP"
     assert result.knowledge_removed == 0
+
+
+def test_an_oversized_artifact_is_skipped_without_a_download(tmp_path, monkeypatch):
+    from cli.lib.pull import _MAX_KNOWLEDGE_ARTIFACT_BYTES
+
+    entry = _entry()
+    entry["size_bytes"] = _MAX_KNOWLEDGE_ARTIFACT_BYTES + 1
+    _server(monkeypatch, {"tables": {}, "knowledge_artifacts": [entry]})
+
+    def _never(*args, **kwargs):
+        raise AssertionError("an oversized artifact must not be downloaded")
+
+    monkeypatch.setattr("cli.lib.pull.stream_download", _never, raising=False)
+    result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+    assert result.knowledge_skipped == 1
+    assert result.knowledge_updated == 0
+    assert result.errors == []
+    assert not (tmp_path / "user" / "knowledge" / "col_a.duckdb").exists()
+
+
+def test_an_artifact_that_outgrew_the_cap_is_pruned_locally(tmp_path, monkeypatch):
+    from cli.lib.pull import _MAX_KNOWLEDGE_ARTIFACT_BYTES
+
+    kdir = tmp_path / "user" / "knowledge"
+    kdir.mkdir(parents=True)
+    (kdir / "col_a.duckdb").write_bytes(b"OLD")
+    entry = _entry(md5="m2")
+    entry["size_bytes"] = _MAX_KNOWLEDGE_ARTIFACT_BYTES + 1
+    _server(monkeypatch, {"tables": {}, "knowledge_artifacts": [entry]})
+    result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+    assert result.knowledge_skipped == 1
+    assert result.knowledge_removed == 1
+    assert not (kdir / "col_a.duckdb").exists()

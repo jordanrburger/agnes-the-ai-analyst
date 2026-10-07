@@ -2372,6 +2372,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "observability",
     "data_apps",
     "query",
+    "knowledge",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -2596,6 +2597,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "jira": "live",
     "group_sources": "live",
     "query": "live",
+    "knowledge": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
     # --- restart: something under the section is built once at boot and
@@ -2821,6 +2823,23 @@ def _chat_config_default(name: str):
 
 
 _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
+    "knowledge": {
+        "packaging": {
+            "kind": "object",
+            "hint": "Per-collection knowledge.duckdb artifacts that agnes pull downloads.",
+            "fields": {
+                "max_chunks": {
+                    "kind": "int",
+                    "default": 300000,
+                    "hint": (
+                        "Largest collection, in chunks, that is packaged into a downloadable artifact "
+                        "(about 3.5 kB per chunk). A bigger collection is skipped, its artifact withdrawn, "
+                        "and the reason recorded in the packaging state. Read on every pass."
+                    ),
+                },
+            },
+        },
+    },
     # Both sections became editable alongside `mcp`; declaring their booleans
     # here is what makes the panel render a switch instead of a free-text field,
     # and what keeps them out of the secret redactor via

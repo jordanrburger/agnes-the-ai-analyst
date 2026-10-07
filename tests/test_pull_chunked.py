@@ -99,6 +99,7 @@ class _FakeClient:
         self._head_status = head_status
         self.head_calls = 0
         self.range_calls: list[tuple[int, int]] = []
+        self.stream_headers: list[dict] = []
         self.full_get_calls = 0
         self._lock = threading.Lock()
         self._chunk_attempt_counts: dict[tuple[int, int], int] = {}
@@ -118,6 +119,8 @@ class _FakeClient:
     # for both the chunked and full-file paths. Range header presence
     # tells us which one.
     def stream(self, method: str, path: str, *, headers: dict | None = None, **kwargs):
+        with self._lock:
+            self.stream_headers.append(dict(headers or {}))
         rng = (headers or {}).get("Range") or (headers or {}).get("range")
         if rng:
             # bytes=START-END
@@ -894,3 +897,21 @@ def test_download_single_stream_oversized_tmp_restarts_via_416(tmp_path, monkeyp
 
     assert total == len(body)
     assert target.read_bytes() == body
+
+
+@pytest.mark.parametrize("accept_ranges", [True, False])
+def test_downloads_ask_for_identity_encoding(tmp_path, monkeypatch, accept_ranges):
+    """A ranged binary download must not be gzipped on the wire: a server that
+    compresses the 206 collapses the byte offsets the parts are spliced by."""
+    body = bytes(range(256)) * 2048
+    monkeypatch.setenv("AGNES_PULL_CHUNK_THRESHOLD_BYTES", "1024")
+    monkeypatch.setenv("AGNES_PULL_CHUNK_PARALLELISM", "4")
+    fake = _FakeClient(body=body, accept_ranges=accept_ranges)
+    _inject_fake_client(monkeypatch, fake)
+
+    from cli.client import stream_download
+
+    stream_download("/api/knowledge/artifacts/col/download", str(tmp_path / "out.duckdb"))
+
+    assert fake.stream_headers
+    assert all(h.get("Accept-Encoding") == "identity" for h in fake.stream_headers)

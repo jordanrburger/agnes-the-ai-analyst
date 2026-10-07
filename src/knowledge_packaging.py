@@ -58,7 +58,7 @@ import logging
 import os
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
@@ -75,6 +75,7 @@ _STATE_FILE = "state.json"
 #: bounded, low-round-trip-count batch), not a tunable — TCRD-296 review:
 #: no speculative config knob for a value nothing has yet needed to change.
 _DEFAULT_CHUNK_BATCH_SIZE = 500
+_DEFAULT_MAX_CHUNKS = 300_000
 
 
 def artifacts_dir() -> Path:
@@ -135,6 +136,22 @@ def _list_corpora() -> List[Dict[str, Any]]:
     from src.repositories import file_corpora_repo
 
     return file_corpora_repo().list_all()
+
+
+def _count_chunks(corpus_id: str) -> int:
+    from src.repositories import corpus_chunks_repo
+
+    return corpus_chunks_repo().count_for_corpora([corpus_id])
+
+
+def max_chunks() -> int:
+    from app.instance_config import get_value
+
+    raw = get_value("knowledge", "packaging", "max_chunks", default=_DEFAULT_MAX_CHUNKS)
+    try:
+        return max(int(raw), 0)
+    except (TypeError, ValueError):
+        return _DEFAULT_MAX_CHUNKS
 
 
 # ── state ──────────────────────────────────────────────────────────────────
@@ -310,6 +327,7 @@ def run_packaging_pass(
     summary: Dict[str, Any] = {
         "built": [],
         "skipped": [],
+        "skipped_too_large": [],
         "pruned": [],
         "errors": [],
         "interrupted_reason": None,
@@ -318,6 +336,7 @@ def run_packaging_pass(
     live_ids: set[str] = set()
     corpora = _list_corpora()
     interrupted = False
+    cap = max_chunks()
     for corpus in corpora:
         if deadline is not None and time.monotonic() >= deadline:
             interrupted = True
@@ -331,6 +350,24 @@ def run_packaging_pass(
         cid = corpus["id"]
         live_ids.add(cid)
         try:
+            chunk_count = _count_chunks(cid)
+            if chunk_count > cap:
+                (artifacts_dir() / f"{cid}.duckdb").unlink(missing_ok=True)
+                state[cid] = {
+                    "skipped_reason": "too_large",
+                    "chunks": chunk_count,
+                    "max_chunks": cap,
+                    "checked_at": datetime.now(UTC).isoformat(),
+                }
+                summary["skipped_too_large"].append(cid)
+                _save_state(state)
+                logger.warning(
+                    "knowledge packaging: %s has %d chunks, above knowledge.packaging.max_chunks=%d; artifact withdrawn",
+                    cid,
+                    chunk_count,
+                    cap,
+                )
+                continue
             fp = corpus_fingerprint(cid, batch_size=batch_size)
             prior = state.get(cid) or {}
             if prior.get("fingerprint") == fp and (artifacts_dir() / f"{cid}.duckdb").exists():

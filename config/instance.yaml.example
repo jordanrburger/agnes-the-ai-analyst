@@ -1662,6 +1662,13 @@ graph:
 knowledge:
   retrieval:
     # max_candidate_chunks: 5000
+  # Per-collection knowledge.duckdb artifacts (K3) that `agnes pull` downloads
+  # to every analyst's workspace. A collection with more chunks than this is
+  # not packaged (its artifact is withdrawn and the reason recorded in the
+  # packaging state) — at ~3.5 kB per chunk the default caps an artifact near
+  # 1 GB. Editable in /admin/server-config; read on every packaging pass.
+  packaging:
+    # max_chunks: 300000
 
 
 # --- SharePoint connector (optional, off by default) ---
