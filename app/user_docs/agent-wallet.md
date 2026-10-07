@@ -701,6 +701,10 @@ the last copy, which is no longer refreshed. An admin can point the hourly
 refresh at another catalog with the `wallet.discovery_url` setting in
 [Server config](/admin/server-config); it must be a public https address.
 
+Running a paid service yourself? What the wallet expects from a Merchant —
+the manifest, payment terms, delivery and how to get listed — is on
+[Selling to the Agent Wallet](/documentation/agent-wallet-merchants).
+
 ## Desktop coding agents
 
 An agent running on a desktop (Claude Code and similar) buys with its own agent
