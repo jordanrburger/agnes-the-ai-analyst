@@ -23,6 +23,10 @@
   `corporate_memory.notify_on_new_items` still turns that queue's notification
   off. On the first check after upgrading, each admin gets one unread
   notification for every queue that already has work waiting.
+- **The Notifications badge stays current on every page.** It used to update
+  only when a page loaded or on the Notifications page itself. It now refreshes
+  every minute while the tab is visible, and as soon as you come back to the
+  tab.
 
 ### Fixed
 - **Admin notifications reach people only.** Admin queue notifications and
