@@ -434,6 +434,7 @@ def notify_in_app(user_id: str, payload: dict) -> bool:
     from app.notifications import inbox_envelope, publish_notification
     from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
 
+    stored = True
     envelope = inbox_envelope(payload)
     if envelope is not None:
         try:
@@ -442,9 +443,9 @@ def notify_in_app(user_id: str, payload: dict) -> bool:
             pass
         except Exception:
             logger.warning("artifact-watch: inbox write failed for %s", user_id, exc_info=True)
-            return False
+            stored = False
     publish_notification(user_id, payload, inbox=False)
-    return True
+    return stored
 
 
 def relay_agent_result(payload: dict) -> None:

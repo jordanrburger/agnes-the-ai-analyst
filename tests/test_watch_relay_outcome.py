@@ -31,6 +31,15 @@ def test_an_in_app_relay_whose_inbox_write_fails_is_retried_not_acknowledged():
     assert _relay(inbox, coord) == watch_delivery.RELAY_RETRY
 
 
+def test_an_inbox_outage_still_sends_the_live_notification():
+    inbox = Mock()
+    inbox.add.side_effect = RuntimeError("DB unavailable")
+    coord = Mock()
+
+    assert _relay(inbox, coord) == watch_delivery.RELAY_RETRY
+    assert coord.publish.call_count == 1
+
+
 def test_an_in_app_relay_stored_in_the_inbox_is_delivered_even_when_the_live_push_fails():
     inbox = Mock()
     coord = Mock()
