@@ -580,6 +580,10 @@ class GraphThrottled(CrawlError):
     """429s exceeded this request's attempt / total-wait budget."""
 
 
+class CrawlInvariantViolated(CrawlError):
+    """Graph returned an item the crawler assumes it never returns."""
+
+
 #: ``interrupted_reason`` for a run that stopped early at a KNOWN-CONSISTENT
 #: point — the deltaLink/cTag state on disk describes exactly what was
 #: ingested, so a caller may tell the operator the next run resumes from
@@ -3342,6 +3346,7 @@ async def _zone_routes_for_scope(
 class _ScopeContext:
     """Everything the per-item pipeline needs about the scope it is in."""
 
+    connection_id: str
     source_scope_id: str
     collection_id: str
     anonymize: bool
@@ -5284,6 +5289,26 @@ async def _download_within_deadline(
         raise CrawlError(f"download exceeded the {deadline_s:.0f}s time budget") from exc
 
 
+def _tagless_file_violation(
+    item: Dict[str, Any], *, target: DriveTarget, ctx: _ScopeContext, name: str, path: str
+) -> CrawlInvariantViolated:
+    details = [
+        f"connection={ctx.connection_id}",
+        f"scope={ctx.source_scope_id}",
+        f"target={target.state_key}",
+        f"item={item.get('id')}",
+        f"keys={sorted(item)}",
+        f"size={item.get('size')}",
+        f"lastModifiedDateTime={item.get('lastModifiedDateTime')}",
+        f"mimeType={(item.get('file') or {}).get('mimeType')}",
+    ]
+    if not ctx.anonymize:
+        details.extend([f"name={name!r}", f"path={path!r}"])
+    message = "Graph returned a file with neither cTag nor eTag; " + " ".join(details)
+    logger.error("sharepoint crawl invariant violated: %s", message)
+    return CrawlInvariantViolated(message)
+
+
 async def _process_item(
     item: Dict[str, Any],
     *,
@@ -5382,6 +5407,8 @@ async def _process_item(
     collection_id = _route_collection(path, target.drive_id, ctx)
 
     ctag = item.get("cTag") or item.get("eTag")
+    if not ctag:
+        raise _tagless_file_violation(item, target=target, ctx=ctx, name=name, path=path)
     with _state_lock:
         # `ctx.legacy_ctags` (empty on the inline path) is a READ-ONLY seed
         # from the connection-level state, consulted only when THIS shard's
@@ -7242,6 +7269,7 @@ async def _run_crawl_async(
 
                 min_modified, _min_modified_source = resolve_min_modified(connection, scope=scope)
                 ctx = _ScopeContext(
+                    connection_id=connection_id,
                     source_scope_id=source_scope_id,
                     collection_id=str(scope["collection_id"]),
                     anonymize=bool(scope.get("anonymize")),
@@ -8674,6 +8702,7 @@ async def _run_shard_crawl_async(
             legacy_ctags: Dict[str, str] = dict(load_state(connection_id).get("ctags") or {})
             zone_routes_by_drive = await _zone_routes_for_scope(transport, connection, scope)
             ctx = _ScopeContext(
+                connection_id=connection_id,
                 source_scope_id=scope_id,
                 collection_id=str(scope["collection_id"]),
                 anonymize=bool(scope.get("anonymize")),
