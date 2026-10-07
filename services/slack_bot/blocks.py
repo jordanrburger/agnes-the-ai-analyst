@@ -5,6 +5,7 @@ interactive element carries a structured JSON ``value`` so handlers in
 interactivity.py never re-parse free text. Slack caps a button ``value``
 at 2000 chars — keep payloads tiny (ids + emails, never message bodies).
 """
+
 from __future__ import annotations
 
 import json
@@ -107,3 +108,72 @@ def new_session_block(*, channel_id: str, owner: str) -> dict[str, Any]:
             }
         ],
     }
+
+
+def _slack_text(value: str) -> str:
+    return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("|", "/")
+
+
+def _human_size(size_bytes: int) -> str:
+    size = float(size_bytes)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{int(size)} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size_bytes} B"
+
+
+def _files_header(count: int) -> str:
+    return f"*{count} file{'s' if count != 1 else ''} from this run*"
+
+
+def file_link_blocks(links: Any) -> tuple[str, list[dict[str, Any]]]:
+    count = len(links.linked) + links.omitted
+    blocks: list[dict[str, Any]] = [{"type": "section", "text": {"type": "mrkdwn", "text": _files_header(count)}}]
+    for item in links.linked:
+        blocks.append(
+            {
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": f"<{item.url}|{_slack_text(item.file.name)}> ({_human_size(item.file.size_bytes)})",
+                },
+            }
+        )
+    if links.omitted:
+        blocks.append(
+            {"type": "context", "elements": [{"type": "mrkdwn", "text": f"+{links.omitted} more in the web chat"}]}
+        )
+    minutes = max(1, links.expires_in_s // 60)
+    blocks.append(
+        {
+            "type": "context",
+            "elements": [
+                {
+                    "type": "mrkdwn",
+                    "text": f"Links open without signing in and expire in {minutes} minute{'s' if minutes != 1 else ''}.",
+                }
+            ],
+        }
+    )
+    return f"{count} file{'s' if count != 1 else ''} from this run", blocks
+
+
+def files_unavailable_blocks(count: int) -> tuple[str, list[dict[str, Any]]]:
+    text = (
+        f"The agent produced {count} file{'s' if count != 1 else ''}, but this instance has no public URL "
+        "configured, so a download link cannot be built. Ask an admin to set server.public_url."
+    )
+    return text, [{"type": "section", "text": {"type": "mrkdwn", "text": text}}]
+
+
+def files_note_blocks(count: int, *, web_base: str, chat_id: str) -> tuple[str, list[dict[str, Any]]]:
+    text = (
+        f"The agent produced {count} file{'s' if count != 1 else ''}. "
+        "Download links are not posted in a channel thread; open this session on the web to get them."
+    )
+    blocks: list[dict[str, Any]] = [{"type": "section", "text": {"type": "mrkdwn", "text": text}}]
+    link = continue_on_web_block(web_base=web_base, chat_id=chat_id)
+    if link is not None:
+        blocks.append(link)
+    return text, blocks

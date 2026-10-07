@@ -245,6 +245,21 @@ class ChatSessionPgRepository:
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [_row_to_session(r) for r in rows]
 
+    def list_delegated_children(self, parent_id: str, user_email: str, *, limit: int = 20) -> list[ChatSession]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_sessions WHERE delegated_from = :parent AND user_email = :user_email "
+                        "ORDER BY started_at DESC, id DESC LIMIT :limit"
+                    ),
+                    {"parent": parent_id, "user_email": user_email, "limit": int(limit)},
+                )
+                .mappings()
+                .all()
+            )
+        return [_row_to_session(r) for r in rows]
+
     def find_profile_session(
         self,
         user_email: str,

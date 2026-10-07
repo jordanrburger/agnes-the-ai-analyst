@@ -36697,6 +36697,17 @@
             "title": "Path",
             "type": "string"
           },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
           "size_bytes": {
             "title": "Size Bytes",
             "type": "integer"
@@ -113838,7 +113849,7 @@
     },
     "/api/v1/files/shared/{token}": {
       "get": {
-        "description": "Serve a file through a signed link from `POST /api/v1/sessions/{session_id}/files/link`.\n\nCarries no credential header by design: the link itself is the\ncredential. A wrong, expired, tampered or other-typed token, a session\nthat is no longer the minting user's, and a path that no longer resolves\nall answer the same uniform 404. Read-only: nothing is mutated, so no\nCSRF token applies. Self-audited (`agent.session_file_shared_download`)\nas the minting user; the token never enters the audit row.",
+        "description": "Serve a file through a signed link from `POST /api/v1/sessions/{session_id}/files/link`.\n\nCarries no credential header by design: the link itself is the\ncredential. A wrong, tampered or other-typed token, a session that is no\nlonger the minting user's, and a path that no longer resolves all answer\nthe same uniform 404. The one exception is a token whose signature is\nvalid but whose lifetime has run out: it answers `410` with a short fixed\npage (HTML when the client accepts it, plain text otherwise) telling the\nreader to ask for a new link, and nothing else. Every response carries\n`Cache-Control: no-store`, `Referrer-Policy: no-referrer` and\n`X-Robots-Tag: noindex`. Read-only: nothing is mutated, so no CSRF token\napplies. Self-audited (`agent.session_file_shared_download`) as the\nminting user; the token never enters the audit row.",
         "operationId": "download_shared_agent_file_api_v1_files_shared__token__get",
         "parameters": [
           {
@@ -113868,6 +113879,21 @@
           },
           "403": {
             "description": "Insufficient permissions"
+          },
+          "410": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Gone"
           },
           "422": {
             "content": {
@@ -114554,7 +114580,7 @@
     },
     "/api/v1/sessions/{session_id}/files": {
       "get": {
-        "description": "List the files an agent session produced.\n\nThe key a SYNCHRONOUS `agent_ask` / `POST /api/v1/agents/{slug}/responses`\nanswer hands back is its `session_id` (a `200` carries no `job_id`), so\nthis is the route that reaches a quick answer's files; the job-keyed\n`GET /api/v1/jobs/{job_id}/files` serves the same listing for a\nbackground run. Same two sources and the same `SessionFilesResponse` shape.\nOwner-only: 404 uniformly for an unknown session, someone else's session,\nand (agent-PAT caller) a session of a different agent. Exempt from audit\n(`exempt:self`) like the job listing: filenames and sizes only.",
+        "description": "List the files an agent session produced.\n\nThe key a SYNCHRONOUS `agent_ask` / `POST /api/v1/agents/{slug}/responses`\nanswer hands back is its `session_id` (a `200` carries no `job_id`), so\nthis is the route that reaches a quick answer's files; the job-keyed\n`GET /api/v1/jobs/{job_id}/files` serves the same listing for a\nbackground run. Same two sources and the same `SessionFilesResponse` shape.\nOwner-only: 404 uniformly for an unknown session, someone else's session,\nand (agent-PAT caller) a session of a different agent. Exempt from audit\n(`exempt:self`) like the job listing: filenames and sizes only.\n\nFiles of sessions this one delegated to (`delegate_to_agent`) are listed\ntoo, each entry carrying the `session_id` it lives in; download or link\nsuch a file with that id. An entry of the session itself has no\n`session_id`. Delegated sessions are discoverable on the Postgres backend\nonly.",
         "operationId": "list_agent_session_files_api_v1_sessions__session_id__files_get",
         "parameters": [
           {
@@ -114564,6 +114590,18 @@
             "schema": {
               "title": "Session Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "false skips the live engine sandbox call and lists only files already harvested or uploaded.",
+            "in": "query",
+            "name": "live",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "false skips the live engine sandbox call and lists only files already harvested or uploaded.",
+              "title": "Live",
+              "type": "boolean"
             }
           },
           {
@@ -114696,7 +114734,7 @@
     },
     "/api/v1/sessions/{session_id}/files/link": {
       "post": {
-        "description": "Mint a short-lived signed link a browser can open without a token.\n\nOwner-only, same scoping as the files listing; the file must exist.\nThe link is `GET /api/v1/files/shared/{token}` on the pinned public base\nURL (`409 public_url_not_pinned` when the instance has none, since a\nlocalhost link is useless to a remote client). The token is signed with\nthe server key, carries only the owner, session and path, expires after\n`agent_runtime.file_link_ttl_s` seconds (default 600, clamped 60-86400),\nand is re-checked against the live session on every use. The audit row\nrecords the path, never the token.",
+        "description": "Mint a short-lived signed link a browser can open without a token.\n\nOwner-only, same scoping as the files listing; the file must exist.\nThe link is `GET /api/v1/files/shared/{token}` on the instance's public\nURL (`PUBLIC_URL` / `server.public_url` / `AGNES_BASE_URL` / `SERVER_URL`\nwhen it is an absolute http(s) origin, else the request's own origin when\nthat host is routable; `409 public_url_not_pinned` when neither exists,\nsince a localhost link is useless to a remote client). The token is signed with\nthe server key, carries only the owner, session and path, expires after\n`agent_runtime.file_link_ttl_s` seconds (default 600, clamped 60-86400),\nand is re-checked against the live session on every use. The audit row\nrecords the path, never the token.",
         "operationId": "create_agent_session_file_link_api_v1_sessions__session_id__files_link_post",
         "parameters": [
           {

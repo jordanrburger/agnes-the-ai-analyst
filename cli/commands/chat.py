@@ -60,6 +60,7 @@ from cli.client import AgnesTransportError, ApiSseError, api_get, api_post, api_
 from cli.client import api_delete as _sandbox_api_delete
 from cli.error_render import render_error
 from cli.query_hints import chat_session_not_found_hint
+from cli.session_handoff import announce_session
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_get_stream, api_put_json
 
 try:
@@ -1264,6 +1265,15 @@ def _best_effort_delete_session(session_id: str) -> None:
         pass
 
 
+def _close_owned_session(session_id: str, *, announce: bool = True) -> None:
+    if announce:
+        try:
+            announce_session(session_id, api_get)
+        except Exception:
+            pass
+    _best_effort_delete_session(session_id)
+
+
 def _render_session_error(status: int, body: Any) -> str:
     msg = render_error(status, body)
     if status == 404:
@@ -1911,7 +1921,7 @@ def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[
         # that IS the documented disconnect-≠-cancel gap; the reaper
         # reclaims an owned session later.
         if owned:
-            _best_effort_delete_session(session_id)
+            _close_owned_session(session_id)
         # The stdin reader must not outlive the REPL (review round 1,
         # finding 4) — `close()` retires the shared `_LineSource` for both
         # the prompt above and any card owner still referencing it.
@@ -2044,7 +2054,7 @@ def _repl(
         elif not as_json and not result.answer:
             typer.echo("(no answer)")
     finally:
-        _best_effort_delete_session(session_id)
+        _close_owned_session(session_id, announce=not as_json)
 
     if exit_code:
         raise typer.Exit(exit_code)

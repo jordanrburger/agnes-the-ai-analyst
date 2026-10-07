@@ -17,9 +17,13 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from app.chat import session_file_delivery
 from app.chat.sources import strip_block, strip_next_actions_block
 from services.slack_bot.blocks import (
     continue_on_web_block,
+    file_link_blocks,
+    files_note_blocks,
+    files_unavailable_blocks,
     new_session_block,
     stop_button_blocks,
 )
@@ -91,6 +95,7 @@ class SlackSinkBridge:
         #: close a plan card with "(denied)" — true but useless, where
         #: "still planning" tells the reader what happens next.
         self._plan_approvals: set[str] = set()
+        self._announced_files: set[tuple[str, str, int]] = set()
 
     def _turn_blocks(self, content: str) -> list[dict]:
         """Reply section + Stop + Continue-on-web (if web_base) + New-session.
@@ -151,6 +156,7 @@ class SlackSinkBridge:
             await self._post_confirmation_required(data)
         elif t == "done":
             await self._strip_stop_button()
+            await self._post_session_files()
         # ready, runner_ready, token, tool_call, tool_result: silently ignored
 
     async def _post_approval_request(self, data: dict) -> None:
@@ -345,6 +351,27 @@ class SlackSinkBridge:
                 text,
                 [{"type": "section", "text": {"type": "mrkdwn", "text": text}}, link],
             )
+
+    async def _post_session_files(self) -> None:
+        if not self._chat_id or not self._owner:
+            return
+        try:
+            files = await session_file_delivery.deliverable_files(self._chat_id, self._owner)
+            fresh = [f for f in files if f.key not in self._announced_files]
+            if not fresh:
+                return
+            self._announced_files.update(f.key for f in fresh)
+            if not self._is_dm:
+                text, blocks = files_note_blocks(len(fresh), web_base=self._web_base, chat_id=self._chat_id)
+            else:
+                links = session_file_delivery.mint_links(self._owner, fresh, surface="slack")
+                if links is None:
+                    text, blocks = files_unavailable_blocks(len(fresh))
+                else:
+                    text, blocks = file_link_blocks(links)
+            await post_thread_reply_with_blocks(self._channel, self._thread_ts, text, blocks)
+        except Exception:
+            logger.warning("could not post session files for %s", self._chat_id, exc_info=True)
 
     async def _strip_stop_button(self) -> None:
         """Edit the turn's button-bearing post to remove the Stop button.

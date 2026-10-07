@@ -197,9 +197,7 @@ def test_empty_session_gc_spares_every_excluded_id(repo):
     open_elsewhere = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
     abandoned = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
 
-    n = repo.archive_empty_user_sessions(
-        "u@x.com", surface=Surface.WEB, exclude_ids={created.id, open_elsewhere.id}
-    )
+    n = repo.archive_empty_user_sessions("u@x.com", surface=Surface.WEB, exclude_ids={created.id, open_elsewhere.id})
     assert n == 1
     assert repo.get_session(created.id).archived is False
     assert repo.get_session(open_elsewhere.id).archived is False
@@ -1003,3 +1001,19 @@ def test_fork_methods_accept_a_minted_uuid(fork_repo):
     assert forks.fork_co_session_to_private(source_session_id=co.id, owner_email="i@x.com", session_id=private_id) == (
         private_id
     )
+
+
+def test_list_delegated_children_follows_the_link_only_where_it_is_stored(repo, request):
+    parent = repo.create_session(user_email="u@x.com", surface=Surface.API, agent_id="a1")
+    child = repo.create_session(user_email="u@x.com", surface=Surface.API, agent_id="a2", delegated_from=parent.id)
+    repo.create_session(user_email="other@x.com", surface=Surface.API, agent_id="a2", delegated_from=parent.id)
+    repo.create_session(user_email="u@x.com", surface=Surface.API, agent_id="a2")
+
+    found = repo.list_delegated_children(parent.id, "u@x.com")
+
+    if request.node.callspec.params["repo"] == "pg":
+        assert [s.id for s in found] == [child.id]
+        assert repo.list_delegated_children(parent.id, "u@x.com", limit=0) == []
+    else:
+        assert found == []
+    assert repo.list_delegated_children("no-such-parent", "u@x.com") == []

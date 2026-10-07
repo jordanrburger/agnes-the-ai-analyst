@@ -23903,11 +23903,16 @@ export interface paths {
          * @description Serve a file through a signed link from `POST /api/v1/sessions/{session_id}/files/link`.
          *
          *     Carries no credential header by design: the link itself is the
-         *     credential. A wrong, expired, tampered or other-typed token, a session
-         *     that is no longer the minting user's, and a path that no longer resolves
-         *     all answer the same uniform 404. Read-only: nothing is mutated, so no
-         *     CSRF token applies. Self-audited (`agent.session_file_shared_download`)
-         *     as the minting user; the token never enters the audit row.
+         *     credential. A wrong, tampered or other-typed token, a session that is no
+         *     longer the minting user's, and a path that no longer resolves all answer
+         *     the same uniform 404. The one exception is a token whose signature is
+         *     valid but whose lifetime has run out: it answers `410` with a short fixed
+         *     page (HTML when the client accepts it, plain text otherwise) telling the
+         *     reader to ask for a new link, and nothing else. Every response carries
+         *     `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and
+         *     `X-Robots-Tag: noindex`. Read-only: nothing is mutated, so no CSRF token
+         *     applies. Self-audited (`agent.session_file_shared_download`) as the
+         *     minting user; the token never enters the audit row.
          */
         get: operations["download_shared_agent_file_api_v1_files_shared__token__get"];
         put?: never;
@@ -24167,6 +24172,12 @@ export interface paths {
          *     Owner-only: 404 uniformly for an unknown session, someone else's session,
          *     and (agent-PAT caller) a session of a different agent. Exempt from audit
          *     (`exempt:self`) like the job listing: filenames and sizes only.
+         *
+         *     Files of sessions this one delegated to (`delegate_to_agent`) are listed
+         *     too, each entry carrying the `session_id` it lives in; download or link
+         *     such a file with that id. An entry of the session itself has no
+         *     `session_id`. Delegated sessions are discoverable on the Postgres backend
+         *     only.
          */
         get: operations["list_agent_session_files_api_v1_sessions__session_id__files_get"];
         put?: never;
@@ -24219,9 +24230,11 @@ export interface paths {
          * @description Mint a short-lived signed link a browser can open without a token.
          *
          *     Owner-only, same scoping as the files listing; the file must exist.
-         *     The link is `GET /api/v1/files/shared/{token}` on the pinned public base
-         *     URL (`409 public_url_not_pinned` when the instance has none, since a
-         *     localhost link is useless to a remote client). The token is signed with
+         *     The link is `GET /api/v1/files/shared/{token}` on the instance's public
+         *     URL (`PUBLIC_URL` / `server.public_url` / `AGNES_BASE_URL` / `SERVER_URL`
+         *     when it is an absolute http(s) origin, else the request's own origin when
+         *     that host is routable; `409 public_url_not_pinned` when neither exists,
+         *     since a localhost link is useless to a remote client). The token is signed with
          *     the server key, carries only the owner, session and path, expires after
          *     `agent_runtime.file_link_ttl_s` seconds (default 600, clamped 60-86400),
          *     and is re-checked against the live session on every use. The audit row
@@ -41603,6 +41616,8 @@ export interface components {
             name: string;
             /** Path */
             path: string;
+            /** Session Id */
+            session_id?: string | null;
             /** Size Bytes */
             size_bytes: number;
         };
@@ -90492,6 +90507,16 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                    "text/plain": string;
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -90953,7 +90978,10 @@ export interface operations {
     };
     list_agent_session_files_api_v1_sessions__session_id__files_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description false skips the live engine sandbox call and lists only files already harvested or uploaded. */
+                live?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };

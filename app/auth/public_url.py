@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import ipaddress
 import logging
 import os
 import re
@@ -37,6 +38,31 @@ def public_base_url(*, request: Request | None = None) -> str:
     if request is not None:
         return str(request.base_url).rstrip("/")
     return "http://localhost:8000"
+
+
+def _is_routable_host(hostname: str | None) -> bool:
+    host = (hostname or "").strip().lower()
+    if not host or host == "localhost" or host.endswith(".localhost"):
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return "." in host
+    return not (address.is_loopback or address.is_unspecified or address.is_link_local or address.is_multicast)
+
+
+def shareable_origin(request: Request | None = None) -> str | None:
+    from app.instance_config import absolute_http_origin, get_public_url
+
+    configured = absolute_http_origin(get_public_url())
+    if configured:
+        return configured
+    if request is None:
+        return None
+    candidate = absolute_http_origin(str(request.base_url))
+    if candidate and _is_routable_host(urlsplit(candidate).hostname):
+        return candidate
+    return None
 
 
 def mcp_issuer_url(*, request: Request | None = None) -> str:

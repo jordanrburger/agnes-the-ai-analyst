@@ -498,6 +498,7 @@ class SessionFileEntry(BaseModel):
     size_bytes: int
     # Engine listings carry no mtime, so the field is optional there.
     modified_at: str | None = None
+    session_id: str | None = None
 
 
 class SessionFilesResponse(BaseModel):
@@ -1048,7 +1049,9 @@ async def list_session_files(
     return await list_files_for_chat(user, chat_id, cfg, sandbox_id=getattr(session, "sandbox_id", None))
 
 
-async def list_files_for_chat(user: dict, chat_id: str, cfg: object, *, sandbox_id: str | None) -> SessionFilesResponse:
+async def list_files_for_chat(
+    user: dict, chat_id: str, cfg: object, *, sandbox_id: str | None, live: bool = True
+) -> SessionFilesResponse:
     """Engine/host branch shared by the web chat file browser
     (:func:`list_session_files`) and the agent-job files route
     (``app.api.agent_runtime.list_agent_job_files``) — the two call sites
@@ -1065,6 +1068,11 @@ async def list_files_for_chat(user: dict, chat_id: str, cfg: object, *, sandbox_
     uploads = await asyncio.to_thread(_chat_upload_entries, user["email"], chat_id)
     stored = uploads + harvested
     if _files_source(cfg) == "engine":
+        if not live:
+            return _merge_harvested(
+                SessionFilesResponse(files=[], truncated=False, source="engine", supported=True),
+                stored,
+            )
         if not sandbox_id:
             # Still validate the engine URL: a provider misconfiguration
             # (kai-agent with no kai_agent_url) is a fixed fact about this
@@ -1269,9 +1277,7 @@ class _TooLargeToPreview(Exception):
     an error: the row still downloads, and saying so is the useful answer."""
 
 
-async def _preview_bytes(
-    user: dict, chat_id: str, rel: str, cfg: object, max_bytes: int | None = None
-) -> bytes | None:
+async def _preview_bytes(user: dict, chat_id: str, rel: str, cfg: object, max_bytes: int | None = None) -> bytes | None:
     """The file's bytes for preview purposes, from whichever sandbox holds
     them — or from the harvested copy when neither does (#2268). ``None``
     when the path does not resolve to a readable file anywhere: the same

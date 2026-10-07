@@ -34,7 +34,6 @@ import httpx
 from mcp.server.mcpserver import MCPServer
 from pydantic import Field
 
-from app.auth.public_url import pinned_public_base_url
 from src.mcp_tooling import (
     compact_graph_result,
     compact_listing,
@@ -137,7 +136,7 @@ def _download_name(path: str) -> str:
     return path.rsplit("/", 1)[-1] or path
 
 
-async def _fetch_inline_or_size(download_path: str, path: str, headers: dict) -> tuple[bytes | None, int]:
+async def _fetch_inline_or_size(download_path: str, path: str, headers: dict) -> tuple[bytes | None, int | None]:
     async with (
         httpx.AsyncClient() as c,
         c.stream("GET", download_path, params={"path": path}, headers=headers, timeout=60) as r,
@@ -145,13 +144,38 @@ async def _fetch_inline_or_size(download_path: str, path: str, headers: dict) ->
         if r.status_code >= 400:
             await r.aread()
             _raise_for_status_with_detail(r)
-        content_length = r.headers.get("content-length")
-        if content_length is not None and int(content_length) > _MCP_INLINE_MAX_BYTES:
-            return None, int(content_length)
-        data = await r.aread()
-    if len(data) > _MCP_INLINE_MAX_BYTES:
-        return None, len(data)
-    return data, len(data)
+        declared = _declared_length(r)
+        if declared is not None and declared > _MCP_INLINE_MAX_BYTES:
+            return None, declared
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in r.aiter_bytes():
+            total += len(chunk)
+            if total > _MCP_INLINE_MAX_BYTES:
+                return None, declared
+            chunks.append(chunk)
+    return b"".join(chunks), total
+
+
+async def _listed_size(listing_url: str, headers: dict, path: str) -> int | None:
+    try:
+        async with httpx.AsyncClient() as c:
+            r = await c.get(listing_url, headers=headers, timeout=30)
+        if r.status_code != 200:
+            return None
+        for entry in r.json().get("files") or []:
+            if isinstance(entry, dict) and entry.get("path") == path and not entry.get("session_id"):
+                return int(entry["size_bytes"])
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        return None
+    return None
+
+
+def _declared_length(r: httpx.Response) -> int | None:
+    try:
+        return int(r.headers["content-length"])
+    except (KeyError, ValueError):
+        return None
 
 
 def _inline_result(path: str, data: bytes) -> dict:
@@ -163,7 +187,7 @@ def _inline_result(path: str, data: bytes) -> dict:
     }
 
 
-async def _signed_link_result(base_url: str, headers: dict, session_id: str, path: str, size_bytes: int) -> dict:
+async def _signed_link_result(base_url: str, headers: dict, session_id: str, path: str, size_bytes: int | None) -> dict:
     result = {"name": _download_name(path), "size_bytes": size_bytes, "inline": False}
     async with httpx.AsyncClient() as c:
         r = await c.post(
@@ -175,8 +199,8 @@ async def _signed_link_result(base_url: str, headers: dict, session_id: str, pat
     if r.status_code == 409:
         result["download_url"] = None
         result["note"] = (
-            "File exceeds the inline size cap and this instance has no public URL pinned "
-            "(AGNES_BASE_URL or SERVER_URL), so a link a remote client can open cannot be built. "
+            "File exceeds the inline size cap and this instance has no public URL configured "
+            "(server.public_url in /admin/server-config), so a link a remote client can open cannot be built. "
             "Ask an admin to set one, or fetch the file from the web chat UI."
         )
         return result
@@ -196,17 +220,21 @@ async def _session_files_for_ask(base_url: str, headers: dict, session_id: str) 
         async with httpx.AsyncClient() as c:
             r = await c.get(
                 f"{base_url}/api/v1/sessions/{_path_segment(session_id)}/files",
+                params={"live": "false"},
                 headers=headers,
                 timeout=15,
             )
         if r.status_code != 200:
             return {}
         entries = r.json().get("files") or []
-        files = [
-            {"path": e["path"], "name": e["name"], "size_bytes": e["size_bytes"]}
-            for e in entries
-            if isinstance(e, dict) and "path" in e
-        ]
+        files = []
+        for e in entries:
+            if not (isinstance(e, dict) and "path" in e):
+                continue
+            item = {"path": e["path"], "name": e["name"], "size_bytes": e["size_bytes"]}
+            if e.get("session_id"):
+                item["session_id"] = e["session_id"]
+            files.append(item)
     except Exception:
         return {}
     if not files:
@@ -215,9 +243,38 @@ async def _session_files_for_ask(base_url: str, headers: dict, session_id: str) 
         "files": files,
         "files_hint": (
             "The agent produced files. Fetch one with agent_session_file_download(session_id, path); "
-            "a file over the inline cap comes back as a signed download_url you can open in a browser."
+            "a file with its own session_id (written by a delegated agent) is fetched with that session_id. "
+            "A file over the inline cap comes back as a signed download_url you can open in a browser."
         ),
     }
+
+
+_MCP_RAW_ANSWER_MAX_CHARS = 20_000
+_MCP_ERROR_MESSAGE_MAX_CHARS = 2_000
+
+
+async def _ask_failure_result(base_url: str, headers: dict, r: httpx.Response) -> dict | None:
+    try:
+        body = r.json()
+    except ValueError:
+        return None
+    session_id = body.get("session_id") if isinstance(body, dict) else None
+    if not isinstance(session_id, str) or not session_id:
+        return None
+    result: dict = {
+        "error": str(body.get("code") or "request_failed"),
+        "status_code": r.status_code,
+        "retryable": r.status_code == 503,
+        "message": str(body.get("message") or "")[:_MCP_ERROR_MESSAGE_MAX_CHARS],
+        "session_id": session_id,
+        "usage": body.get("usage"),
+    }
+    raw_answer = body.get("raw_answer")
+    if isinstance(raw_answer, str):
+        result["raw_answer"] = raw_answer[:_MCP_RAW_ANSWER_MAX_CHARS]
+        result["raw_answer_truncated"] = len(raw_answer) > _MCP_RAW_ANSWER_MAX_CHARS
+    result.update(await _session_files_for_ask(base_url, headers, session_id))
+    return result
 
 
 def _split_marketplace_id(item_id: str) -> tuple[str, str, str]:
@@ -2680,7 +2737,13 @@ def register_foundation_tools(
         from app.chat import runner as chat_runner
 
         params: dict[str, Any] = {"limit": max(1, min(200, int(limit)))}
-        for name, value in (("agent", agent), ("status", status), ("since", since), ("until", until), ("cursor", cursor)):
+        for name, value in (
+            ("agent", agent),
+            ("status", status),
+            ("since", since),
+            ("until", until),
+            ("cursor", cursor),
+        ):
             if value.strip():
                 params[name] = value.strip()
         status_code, data = await _wallet_call("GET", "/api/v1/wallet/my/purchases", params=params)
@@ -7009,7 +7072,19 @@ def register_foundation_tools(
         (the ``200`` carries no ``job_id``); for a background/degraded run use
         its ``job_id`` with ``agent_job_files`` / ``agent_job_file_download``.
         When the run already produced files the ``200`` result also carries
-        ``files`` (``[{path, name, size_bytes}]``) and a ``files_hint``.
+        ``files`` (``[{path, name, size_bytes}]``, plus a ``session_id`` on a
+        file a delegated agent wrote — pass that one, not the top-level
+        ``session_id``) and a ``files_hint``. A run launched by a schedule or a
+        trigger is reached the same way through the ``session_id`` its
+        ``agent_runs`` / ``agent_run_get`` row carries.
+
+        A run that was paid for but failed after the turn — ``422
+        schema_validation_failed``, ``503 evaluator_unavailable``, a ``502``
+        turn failure — does not raise: the result is ``{"error", "status_code",
+        "retryable", "message", "session_id", "usage"}`` plus ``raw_answer``
+        (cut at 20000 characters, ``raw_answer_truncated`` says so) and the
+        same ``files`` / ``files_hint``, so the session and its files stay
+        reachable.
 
         Args:
             slug:      Agent slug (from ``agent_list``).
@@ -7032,6 +7107,10 @@ def register_foundation_tools(
                 headers=headers_fn(),
                 timeout=timeout_s + 10,
             )
+            if r.status_code >= 400:
+                failure = await _ask_failure_result(base_url, headers_fn(), r)
+                if failure is not None:
+                    return failure
             _raise_for_status_with_detail(r)
             body = r.json()
         session_id = body.get("session_id") if r.status_code == 200 else None
@@ -7094,7 +7173,9 @@ def register_foundation_tools(
         "truncated", "source", "supported"}``. A job that has not reached a
         session yet (still queued/running) returns an empty ``files`` list,
         not an error — there is nothing written yet. Use ``path`` from an
-        entry here as the ``path`` argument to ``agent_job_file_download``.
+        entry here as the ``path`` argument to ``agent_job_file_download``; an
+        entry carrying its own ``session_id`` was written by a delegated agent
+        and is fetched with ``agent_session_file_download`` and that id.
         Mirrors ``GET /api/v1/jobs/{job_id}/files``.
         """
         async with httpx.AsyncClient() as c:
@@ -7127,23 +7208,37 @@ def register_foundation_tools(
         ``"content_base64"`` (when ``inline`` is ``true``) or
         ``"download_url"`` + ``"expires_at"`` + ``"note"`` (when it is
         ``false``). ``download_url`` is ``null`` (with an explanatory
-        ``note``) if this instance has no ``AGNES_BASE_URL``/``SERVER_URL``
-        pinned. 404 if the job doesn't exist, belongs to someone else, has no
-        session yet, or ``path`` doesn't resolve inside it.
+        ``note``) if this instance has no public URL configured
+        (``server.public_url``); ``size_bytes`` is ``null`` when the server
+        streamed the file without announcing its length. A file written by a
+        delegated agent is fetched with ``agent_session_file_download`` and the
+        ``session_id`` its listing entry carries. 404 if the job doesn't exist,
+        belongs to someone else, has no session yet, or ``path`` doesn't
+        resolve inside it.
         """
         data, size_bytes = await _fetch_inline_or_size(
             f"{base_url}/api/v1/jobs/{_path_segment(job_id)}/files/download", path, headers_fn()
         )
         if data is not None:
             return _inline_result(path, data)
+        if size_bytes is None:
+            size_bytes = await _listed_size(f"{base_url}/api/v1/jobs/{_path_segment(job_id)}/files", headers_fn(), path)
         async with httpx.AsyncClient() as c:
-            job_response = await c.get(f"{base_url}/api/v1/jobs/{_path_segment(job_id)}", headers=headers_fn(), timeout=30)
+            job_response = await c.get(
+                f"{base_url}/api/v1/jobs/{_path_segment(job_id)}", headers=headers_fn(), timeout=30
+            )
         _raise_for_status_with_detail(job_response)
-        job = job_response.json()
-        holder = job.get("result") if isinstance(job.get("result"), dict) else job.get("error")
-        session_id = holder.get("session_id") if isinstance(holder, dict) else None
+        session_id = job_response.json().get("session_id")
         if not session_id:
-            raise LookupError("job_session_unavailable: the job has not reached a session a link can be minted for")
+            return {
+                "name": _download_name(path),
+                "size_bytes": size_bytes,
+                "inline": False,
+                "download_url": None,
+                "error": "session_not_started",
+                "retryable": True,
+                "note": "The job has not started its session yet, so a link cannot be minted. Retry in a few seconds.",
+            }
         return await _signed_link_result(base_url, headers_fn(), str(session_id), path, size_bytes)
 
     @tool(read_only=True)
@@ -7161,8 +7256,11 @@ def register_foundation_tools(
             session_id: The ``session_id`` from a prior ``agent_ask`` ``200``.
 
         Returns ``{"files": [{"path", "name", "size_bytes", "modified_at"}],
-        "truncated", "source", "supported"}``. Use an entry's ``path`` as the
-        ``path`` argument to ``agent_session_file_download``. Mirrors ``GET
+        "truncated", "source", "supported"}``. Files of agents this session
+        delegated to are listed too, each with its own ``session_id``. Use an
+        entry's ``path`` as the ``path`` argument to
+        ``agent_session_file_download`` (with the entry's ``session_id`` when it
+        has one, else this session's). Mirrors ``GET
         /api/v1/sessions/{session_id}/files`` and ``agnes agent files``.
         """
         async with httpx.AsyncClient() as c:
@@ -7190,7 +7288,10 @@ def register_foundation_tools(
         Returns ``{"name", "size_bytes", "inline"}`` plus either
         ``"content_base64"`` or ``"download_url"`` + ``"expires_at"`` +
         ``"note"``. ``download_url`` is ``null`` (with a ``note``) when the
-        instance has no public URL pinned. 404 if the session isn't yours or
+        instance has no public URL configured (``server.public_url``);
+        ``size_bytes`` is ``null`` when the file was streamed without a length.
+        404 if the session isn't yours (an agent PAT may also reach sessions its
+        own agent delegated) or
         ``path`` doesn't resolve. Mirrors ``GET /api/v1/sessions/{session_id}/
         files/download``, ``POST .../files/link`` and ``agnes agent file``.
         """
@@ -7199,6 +7300,10 @@ def register_foundation_tools(
         )
         if data is not None:
             return _inline_result(path, data)
+        if size_bytes is None:
+            size_bytes = await _listed_size(
+                f"{base_url}/api/v1/sessions/{_path_segment(session_id)}/files", headers_fn(), path
+            )
         return await _signed_link_result(base_url, headers_fn(), session_id, path, size_bytes)
 
     @tool(read_only=True)
@@ -7295,6 +7400,10 @@ def register_foundation_tools(
         The prompt and structured outcome are on this detail read only; the
         ``agent_runs`` list deliberately omits them so a run history stays
         cheap to scan.
+
+        The run's ``session_id`` (set once the run reached a session, including
+        a scheduled or trigger-fired run) lists and fetches the files it wrote
+        through ``agent_session_files`` / ``agent_session_file_download``.
 
         Args:
             slug:   Agent slug (from ``agent_list``).
@@ -7464,7 +7573,9 @@ def register_foundation_tools(
         """
         if all == bool(notification_id):
             raise ValueError("give either notification_id or all=true")
-        path = "/api/notifications/read-all" if all else f"/api/notifications/{_path_segment(notification_id or '')}/read"
+        path = (
+            "/api/notifications/read-all" if all else f"/api/notifications/{_path_segment(notification_id or '')}/read"
+        )
         async with httpx.AsyncClient() as c:
             r = await c.post(f"{base_url}{path}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)

@@ -191,13 +191,34 @@ def _cli_bridge(env, token: str):
     return get, post
 
 
+def _stream_bridge(env, token: str):
+    from cli.v2_client import V2ClientError
+
+    client = env["client"]
+
+    def stream(path, dest, /, *, overwrite=True, **params):
+        r = client.get(path, headers=_auth(token), params=params or None)
+        if r.status_code >= 400:
+            raise V2ClientError(status_code=r.status_code, body=r.json())
+        with open(dest, "wb") as handle:
+            handle.write(r.content)
+        return len(r.content)
+
+    return stream
+
+
 def _run_cli(env, args: list[str], token: str | None = None):
     from unittest.mock import patch
 
     from cli.main import app as cli_app
 
     get, post = _cli_bridge(env, token or env["owner_token"])
-    with patch("cli.commands.agent.api_get", get), patch("cli.commands.agent.api_post", post):
+    stream = _stream_bridge(env, token or env["owner_token"])
+    with (
+        patch("cli.commands.agent.api_get", get),
+        patch("cli.commands.agent.api_post", post),
+        patch("cli.commands.agent.api_get_stream", stream),
+    ):
         return runner.invoke(cli_app, args)
 
 
@@ -456,7 +477,7 @@ def test_signed_link_rejections_are_uniform_404s(env):
     tampered = good[:-3] + ("AAA" if not good.endswith("AAA") else "BBB")
     assert anon.get(f"/api/v1/files/shared/{tampered}").status_code == 404
     assert anon.get("/api/v1/files/shared/not-a-jwt").status_code == 404
-    assert anon.get(f"/api/v1/files/shared/{_forge(env, expires_delta=timedelta(seconds=-10))}").status_code == 404
+    assert anon.get(f"/api/v1/files/shared/{_forge(env, expires_delta=timedelta(seconds=-10))}").status_code == 410
     assert anon.get(f"/api/v1/files/shared/{_forge(env, typ='session')}").status_code == 404
     assert anon.get(f"/api/v1/files/shared/{_forge(env, typ='pat')}").status_code == 404
     assert anon.get(f"/api/v1/files/shared/{_forge(env, path='../../etc/passwd')}").status_code == 404

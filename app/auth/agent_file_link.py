@@ -47,3 +47,17 @@ def verify_file_link_token(token: str) -> dict[str, Any] | None:
     if not all(isinstance(payload.get(k), str) and payload.get(k) for k in ("sub", "email", "sid", "path")):
         return None
     return payload
+
+
+def file_link_expired(token: str) -> bool:
+    from app.auth.jwt import verify_token_allow_expired
+
+    payload = verify_token_allow_expired(token)
+    if not payload or payload.get("typ") != AGENT_FILE_LINK_TYP:
+        return False
+    exp = payload.get("exp")
+    if not isinstance(exp, (int, float)):
+        return False
+    if not all(isinstance(payload.get(k), str) and payload.get(k) for k in ("sub", "email", "sid", "path")):
+        return False
+    return exp < datetime.now(UTC).timestamp()
