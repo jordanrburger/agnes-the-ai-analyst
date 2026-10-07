@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 ADMISSION_RETRY_S = 5
 CHAT_UNAVAILABLE_RETRY_S = 15
 DISPATCH_STEP_TIMEOUT_S = 600
+JOB_SESSION_TAMPERED = "job_session_tampered"
 
 
 class AgentRunBindingMissing(RuntimeError):
@@ -115,18 +116,28 @@ def _dispatch(manager: Any, loop: asyncio.AbstractEventLoop, payload: dict, clai
         _kill_quietly(manager, loop, chat_id)
         return False
     try:
+        if _on_loop(loop, manager.holds_user_message(chat_id)):
+            _fail_unsent(
+                repo,
+                claim,
+                chat_id,
+                turn_id,
+                generation,
+                JOB_SESSION_TAMPERED,
+                "a message reached the job's session before its prompt; the prompt was not sent",
+            )
+            return False
         _on_loop(loop, manager.send_user_message(chat_id, payload["prompt"], sender_email=owner_email, turn_id=turn_id))
     except SessionNotFound as exc:
-        repo.record_outcome(
+        _fail_unsent(
+            repo,
+            claim,
             chat_id,
             turn_id,
-            claim.job_id,
             generation,
-            TURN_ERROR,
-            error_kind="session_not_found",
-            error_message=str(exc) or "the session was gone before the prompt was sent",
+            "session_not_found",
+            str(exc) or "the session was gone before the prompt was sent",
         )
-        agent_jobs.settle_from_outcome(claim.job_id, generation)
         return False
     except Exception:
         logger.warning("agent_run %s: sending the prompt failed; resolving", claim.job_id, exc_info=True)
@@ -138,6 +149,15 @@ def _dispatch(manager: Any, loop: asyncio.AbstractEventLoop, payload: dict, clai
         return True
     binding = repo.get_binding(claim.job_id)
     return binding is not None and binding["state"] != TERMINAL and binding["generation"] == generation
+
+
+def _fail_unsent(
+    repo: Any, claim: ClaimContext, chat_id: str, turn_id: str, generation: int, error_kind: str, message: str
+) -> None:
+    repo.record_outcome(
+        chat_id, turn_id, claim.job_id, generation, TURN_ERROR, error_kind=error_kind, error_message=message
+    )
+    agent_jobs.settle_from_outcome(claim.job_id, generation)
 
 
 def _detach_quietly(manager: Any, loop: asyncio.AbstractEventLoop, chat_id: str, sink: Any) -> None:

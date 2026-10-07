@@ -2166,6 +2166,24 @@ class ChatManager:
         if row is not None and row["state"] in agent_job_turns.LIVE_BINDING_STATES:
             self._agent_job_turns.remember(agent_job_turns.bound_turn_from_row(row))
 
+    async def _refuse_foreign_turn_at_delivery(self, chat_id: str, turn_id: str | None) -> None:
+        if self._agent_job_turns.get(chat_id, turn_id) is not None:
+            return
+        try:
+            row = await agent_job_turns.open_binding_for_chat(chat_id)
+        except Exception:
+            logger.warning("agent job binding lookup for %s failed at delivery; delivering", chat_id, exc_info=True)
+            return
+        if row is None or row["state"] not in agent_job_turns.LIVE_BINDING_STATES:
+            return
+        if row["turn_id"] != turn_id:
+            raise agent_job_turns.JobSessionBusy(chat_id, row["job_id"])
+        self._agent_job_turns.remember(agent_job_turns.bound_turn_from_row(row))
+
+    async def holds_user_message(self, chat_id: str) -> bool:
+        messages = await asyncio.to_thread(self._repo.list_messages, chat_id)
+        return any(message.role == "user" for message in messages)
+
     async def _forwarded_turn_refused(self, chat_id: str, turn_id: str | None) -> bool:
         try:
             await self._refuse_if_job_session_busy(chat_id, turn_id)
@@ -6661,6 +6679,7 @@ class ChatManager:
         queued_turn_id: str | None = None
         try:
             async with live._stdin_lock:
+                await self._refuse_foreign_turn_at_delivery(live.chat_id, turn_id)
                 # Turn bookkeeping runs INSIDE the lock, immediately before
                 # the write it describes. `LiveSession` holds exactly one
                 # turn — one id, one span, one `agent_runs` row — so
@@ -6741,6 +6760,8 @@ class ChatManager:
                 # actually landing. Accepted: worst case is one redundant
                 # "continue" reminder, never a missed one.
                 live.pending_confirmation = None
+        except agent_job_turns.JobSessionBusy:
+            raise
         except Exception:
             # The message never reached the runner. `turn_in_flight` and
             # `turn_buffer` were never touched (they are only set below,
