@@ -10,6 +10,7 @@ from pathlib import Path
 from app.chat.sandbox_uploads import UploadEntry, has_convertible_extension
 from app.chat.workdir import UPLOADS_OBJECTS_DIRNAME
 from app.instance_config import get_value
+from app.switches import switch_value
 from src.audit_helpers import log_safe
 from src.ingest.convert import ConversionError, refuse_oversized_office_markup
 from src.repository_errors import RequiresPostgresBackend
@@ -23,7 +24,7 @@ DEFAULT_TIMEOUT_S = 120
 DEFAULT_MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 DEFAULT_MAX_PENDING_PER_USER = 3
 
-PENDING_WINDOW = timedelta(minutes=30)
+RECONCILE_GRACE = timedelta(minutes=2)
 
 STATUS_PENDING = "pending"
 STATUS_READY = "ready"
@@ -53,17 +54,9 @@ def _positive_int(value: object, default: int) -> int:
     return number if number > 0 else default
 
 
-def _flag(value: object, default: bool) -> bool:
-    if value is None:
-        return default
-    if isinstance(value, bool):
-        return value
-    return str(value).strip().lower() not in {"0", "false", "no", "off", ""}
-
-
 def settings() -> PdfConversionSettings:
     return PdfConversionSettings(
-        enabled=_flag(get_value("chat", "pdf_conversion", "enabled", default=True), True),
+        enabled=bool(switch_value("chat_pdf_conversion")),
         max_input_bytes=_positive_int(
             get_value("chat", "pdf_conversion", "max_input_bytes", default=None), DEFAULT_MAX_INPUT_BYTES
         ),
@@ -174,6 +167,13 @@ def _enqueue(owner_email: str, chat_id: str, upload_id: str, entry: UploadEntry)
         logger.warning("pdf_conversion: could not enqueue %s for %s", JOB_KIND, upload_id, exc_info=True)
 
 
+def _job_is_live(upload_id: str) -> bool:
+    from src.repositories import jobs_repo
+
+    live = jobs_repo().list_by_idempotency_prefix(f"chat-pdf:{upload_id}:", statuses=("queued", "running"))
+    return bool(live)
+
+
 class UploadConversions:
     def __init__(self, owner_email: str, chat_id: str) -> None:
         self._owner_email = owner_email
@@ -214,6 +214,8 @@ class UploadConversions:
                 row = repo.get(upload_id)
                 status = STATUS_PENDING
             if status == STATUS_PENDING:
+                if row is not None and self._reconcile_row(repo, row):
+                    return BLOCKED
                 _enqueue(self._owner_email, self._chat_id, upload_id, entry)
                 return PENDING
             return BLOCKED
@@ -225,12 +227,35 @@ class UploadConversions:
             repo.finish(upload_id, refusal[0], error_class=refusal[1])
             record_outcome(self._owner_email, upload_id, entry.name, refusal[0], refusal[1])
             return BLOCKED
-        since = datetime.now(UTC) - PENDING_WINDOW
-        if repo.pending_count(self._owner_email, since=since) >= cfg.max_pending_per_user:
+        self._reconcile_pending(repo)
+        started = repo.try_start(
+            upload_id=upload_id,
+            owner_email=self._owner_email,
+            chat_id=self._chat_id,
+            max_pending=cfg.max_pending_per_user,
+        )
+        if not started:
             return DEFERRED
-        repo.start(upload_id=upload_id, owner_email=self._owner_email, chat_id=self._chat_id)
         _enqueue(self._owner_email, self._chat_id, upload_id, entry)
         return PENDING
+
+    def _reconcile_pending(self, repo) -> None:
+        for row in repo.pending_rows(self._owner_email):
+            self._reconcile_row(repo, row)
+
+    def _reconcile_row(self, repo, row: dict) -> bool:
+        updated_at = row.get("updated_at")
+        if updated_at is not None:
+            if updated_at.tzinfo is None:
+                updated_at = updated_at.replace(tzinfo=UTC)
+            if datetime.now(UTC) - updated_at < RECONCILE_GRACE:
+                return False
+        upload_id = row["upload_id"]
+        if _job_is_live(upload_id):
+            return False
+        repo.finish(upload_id, STATUS_FAILED, error_class="job_lost")
+        record_outcome(self._owner_email, upload_id, "", STATUS_FAILED, "job_lost")
+        return True
 
 
 def conversion_statuses(owner_email: str, upload_ids: list[str]) -> dict[str, str]:

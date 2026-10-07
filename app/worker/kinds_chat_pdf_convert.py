@@ -33,11 +33,15 @@ def _finish(
     return {"status": status, "error_class": error_class, "upload_id": upload_id}
 
 
-def _install_derived(converted: Path, target: Path) -> None:
-    partial = target.with_name(f".{target.name}.part")
+def _install_derived(converted: Path, parent: Path, name: str) -> None:
+    partial = parent / f".{name}.part"
+    partial.unlink(missing_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     try:
-        shutil.copyfile(converted, partial)
-        os.replace(partial, target)
+        fd = os.open(partial, flags, 0o600)
+        with os.fdopen(fd, "wb") as out, converted.open("rb") as src:
+            shutil.copyfileobj(src, out)
+        os.replace(partial, parent / name)
     finally:
         partial.unlink(missing_ok=True)
 
@@ -74,7 +78,10 @@ def run_chat_upload_pdf_convert(payload: dict) -> dict:
         if converted.stat().st_size > cfg.max_output_bytes:
             return _finish(repo, owner_email, upload_id, filename, pdf_conversion.STATUS_FAILED, "output_too_large")
         derived_name = pdf_conversion.derived_pdf_name(filename)
-        _install_derived(converted, source.parent / derived_name)
+        current = contained_upload_path(owner_email, upload)
+        if current is None or current.parent != source.parent:
+            return _finish(repo, owner_email, upload_id, filename, pdf_conversion.STATUS_FAILED, "store_failed")
+        _install_derived(converted, current.parent, derived_name)
     except ConversionError as exc:
         return _finish(
             repo,

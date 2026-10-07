@@ -2947,11 +2947,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The original is never changed. Read per call; a save applies without a restart."
             ),
             "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": True,
-                    "hint": "ON by default. Turning it OFF leaves unreadable uploads with the plain export-as-PDF advice.",
-                },
                 "max_input_bytes": {
                     "kind": "int",
                     "default": 48 * 1024 * 1024,
@@ -4282,6 +4277,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "conversation. OFF by default. Requires a Postgres-backed instance "
                 "and agent profiles. Turning it off keeps saved notes and stops "
                 "using them."
+            ),
+        },
+        "chat_pdf_conversion": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_pdf_conversion", True),
+            "hint": (
+                "Fallback for an upload the chat agent cannot read: Word, PowerPoint, "
+                "OpenDocument and RTF files are rendered to a PDF next to the original, "
+                "whose text then reaches the agent. ON by default. Turning it off leaves "
+                "unreadable uploads with the plain export-as-PDF advice. The limits live "
+                "under chat.pdf_conversion."
             ),
         },
     },

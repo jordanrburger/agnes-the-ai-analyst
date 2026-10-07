@@ -17,5 +17,9 @@
     return badge;
   }
 
-  window.ChatConversionBadge = { render };
+  function needsPolling(item) {
+    return Boolean(item && item.uploadId && item.conversion === "pending");
+  }
+
+  window.ChatConversionBadge = { render, needsPolling };
 })();

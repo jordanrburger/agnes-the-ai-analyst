@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 import zipfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -34,18 +35,25 @@ class _FakeConversionsRepo:
                 "status": "pending",
                 "error_class": None,
                 "derived_name": None,
+                "updated_at": datetime.now(UTC) - timedelta(minutes=10),
             },
         )
         return self.rows[upload_id]
 
     def reset(self, upload_id):
-        self.rows[upload_id].update(status="pending", error_class=None, derived_name=None)
+        self.rows[upload_id].update(status="pending", error_class=None, derived_name=None, updated_at=datetime.now(UTC))
 
     def finish(self, upload_id, status, *, error_class=None, derived_name=None):
         self.rows[upload_id].update(status=status, error_class=error_class, derived_name=derived_name)
 
-    def pending_count(self, owner_email, *, since):
-        return self.pending_total
+    def pending_rows(self, owner_email):
+        return [r for r in self.rows.values() if r["owner_email"] == owner_email and r["status"] == "pending"]
+
+    def try_start(self, *, upload_id, owner_email, chat_id, max_pending):
+        if self.pending_total + len(self.pending_rows(owner_email)) >= max_pending:
+            return False
+        self.start(upload_id=upload_id, owner_email=owner_email, chat_id=chat_id)
+        return True
 
     def statuses(self, owner_email, upload_ids):
         return {i: r["status"] for i, r in self.rows.items() if i in upload_ids}
@@ -54,15 +62,20 @@ class _FakeConversionsRepo:
 class _FakeJobsRepo:
     def __init__(self):
         self.enqueued: list[tuple[str, dict, str | None]] = []
+        self.live: set[str] = set()
 
     def enqueue(self, kind, payload, *, idempotency_key=None, **_):
         self.enqueued.append((kind, payload, idempotency_key))
+        self.live.add(idempotency_key)
         return {"deduped": False}
+
+    def list_by_idempotency_prefix(self, prefix, *, statuses=None):
+        return [{"idempotency_key": k} for k in self.live if k and k.startswith(prefix)]
 
 
 @pytest.fixture
 def repos(monkeypatch):
-    import src.repositories as repositories
+    from src import repositories
 
     conversions = _FakeConversionsRepo()
     jobs = _FakeJobsRepo()
@@ -241,7 +254,7 @@ class TestSettings:
         assert pdf_conversion.settings().timeout_s == 45
 
     def test_a_bad_value_falls_back_to_the_default(self, monkeypatch):
-        values = {"timeout_s": "soon", "max_pending_per_user": -2, "enabled": "off", "max_input_bytes": True}
+        values = {"timeout_s": "soon", "max_pending_per_user": -2, "max_input_bytes": True}
         monkeypatch.setattr(pdf_conversion, "get_value", lambda *keys, default=None: values.get(keys[-1], default))
 
         cfg = pdf_conversion.settings()
@@ -249,13 +262,17 @@ class TestSettings:
         assert cfg.timeout_s == 120
         assert cfg.max_pending_per_user == 3
         assert cfg.max_input_bytes == 48 * 1024 * 1024
-        assert cfg.enabled is False
+
+    def test_enabled_follows_the_switch(self, monkeypatch):
+        monkeypatch.setattr(pdf_conversion, "switch_value", lambda name: False)
+
+        assert pdf_conversion.settings().enabled is False
 
     def test_the_keys_are_declared_in_the_admin_panel(self):
         from app.api.admin import _KNOWN_FIELDS
 
         fields = _KNOWN_FIELDS["chat"]["pdf_conversion"]["fields"]
-        assert set(fields) == {"enabled", "max_input_bytes", "timeout_s", "max_output_bytes", "max_pending_per_user"}
+        assert set(fields) == {"max_input_bytes", "timeout_s", "max_output_bytes", "max_pending_per_user"}
 
 
 def test_the_idempotency_key_names_the_exact_file_version():
@@ -365,9 +382,7 @@ class TestResolve:
         assert repos.jobs.enqueued == []
 
     def test_a_disabled_feature_changes_nothing(self, objects_dir, repos, monkeypatch):
-        monkeypatch.setattr(
-            pdf_conversion, "get_value", lambda *keys, default=None: False if keys[-1] == "enabled" else default
-        )
+        monkeypatch.setattr(pdf_conversion, "switch_value", lambda name: False)
 
         assert UploadConversions(OWNER, "chat-1").resolve(_docx(objects_dir)).kind == "unsupported"
         assert repos.conversions.rows == {}
@@ -377,6 +392,35 @@ class TestResolve:
         flat.mkdir()
 
         assert UploadConversions(OWNER, "chat-1").resolve(_docx(flat)).kind == "unsupported"
+
+    def test_a_pending_row_without_a_live_job_fails_instead_of_waiting_forever(self, objects_dir, repos):
+        entry = _docx(objects_dir)
+        repos.conversions.start(upload_id=UPLOAD_ID, owner_email=OWNER, chat_id="chat-1")
+
+        outcome = UploadConversions(OWNER, "chat-1").resolve(entry)
+
+        assert outcome.kind == "blocked"
+        assert repos.conversions.rows[UPLOAD_ID]["status"] == "failed"
+        assert repos.conversions.rows[UPLOAD_ID]["error_class"] == "job_lost"
+        assert repos.jobs.enqueued == []
+
+    def test_a_pending_row_with_a_live_job_keeps_waiting(self, objects_dir, repos):
+        entry = _docx(objects_dir)
+        repos.conversions.start(upload_id=UPLOAD_ID, owner_email=OWNER, chat_id="chat-1")
+        repos.jobs.live.add(f"chat-pdf:{UPLOAD_ID}:{entry.size}:{entry.mtime_ns}")
+
+        assert UploadConversions(OWNER, "chat-1").resolve(entry).kind == "pending"
+        assert repos.conversions.rows[UPLOAD_ID]["status"] == "pending"
+
+    def test_an_abandoned_pending_row_frees_its_slot_for_a_new_upload(self, objects_dir, repos):
+        other = "cup_fedcba9876543210"
+        repos.conversions.start(upload_id=other, owner_email=OWNER, chat_id="chat-1")
+        repos.conversions.pending_total = 2
+
+        outcome = UploadConversions(OWNER, "chat-1").resolve(_docx(objects_dir))
+
+        assert repos.conversions.rows[other]["status"] == "failed"
+        assert outcome.kind == "pending"
 
     def test_a_pending_row_is_re_enqueued_idempotently(self, objects_dir, repos):
         entry = _docx(objects_dir)
@@ -415,7 +459,7 @@ class TestResolve:
         assert repos.jobs.enqueued == []
 
     def test_a_postgres_only_backend_failure_degrades_to_unsupported(self, objects_dir, monkeypatch):
-        import src.repositories as repositories
+        from src import repositories
         from src.repository_errors import RequiresPostgresBackend
 
         def _raise():
@@ -512,6 +556,19 @@ class TestJobHandler:
         result = job.module.run_chat_upload_pdf_convert(self._payload())
 
         assert result["status"] == "refused"
+
+    def test_an_upload_directory_swapped_for_a_symlink_during_conversion_is_not_written_through(
+        self, job, monkeypatch, tmp_path
+    ):
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        answers = iter([job.entry.path, elsewhere / "report.docx"])
+        monkeypatch.setattr(job.module, "contained_upload_path", lambda email, row: next(answers))
+
+        result = job.module.run_chat_upload_pdf_convert(self._payload())
+
+        assert result["error_class"] == "store_failed"
+        assert list(elsewhere.iterdir()) == []
 
     def test_a_missing_soffice_is_unavailable(self, job, monkeypatch):
         monkeypatch.setattr(pdf_conversion, "soffice_available", lambda: False)

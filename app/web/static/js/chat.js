@@ -13891,6 +13891,47 @@ const ChatAttachments = (() => {
     }
     strip.replaceChildren(...nodes);
     strip.hidden = _items.length === 0;
+    _scheduleConversionPoll();
+  }
+
+  let _conversionTimer = null;
+
+  function _watchesConversion(item) {
+    return typeof ChatConversionBadge !== "undefined" && ChatConversionBadge.needsPolling(item);
+  }
+
+  function _scheduleConversionPoll() {
+    if (_conversionTimer !== null || !_items.some(_watchesConversion)) return;
+    _conversionTimer = setTimeout(_refreshConversions, 10000);
+  }
+
+  async function _refreshConversions() {
+    _conversionTimer = null;
+    const watched = _items.filter(_watchesConversion);
+    if (!watched.length) return;
+    let listed = null;
+    try {
+      listed = await api("/api/chat/uploads");
+    } catch (_err) {
+      listed = null;
+    }
+    if (Array.isArray(listed)) {
+      const byId = new Map(listed.map((u) => [u.id, u.conversion || null]));
+      let changed = false;
+      for (const item of watched) {
+        if (!byId.has(item.uploadId)) continue;
+        const next = byId.get(item.uploadId);
+        if (next !== item.conversion) {
+          item.conversion = next;
+          changed = true;
+        }
+      }
+      if (changed) {
+        _render();
+        return;
+      }
+    }
+    _scheduleConversionPoll();
   }
 
   // ── upload ───────────────────────────────────────────────────────────────

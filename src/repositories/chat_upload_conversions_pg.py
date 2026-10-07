@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -88,19 +87,43 @@ class ChatUploadConversionsPgRepository:
                 {"id": upload_id, "status": status, "error_class": error_class, "derived_name": derived_name},
             )
 
-    def pending_count(self, owner_email: str, *, since: datetime) -> int:
+    def pending_rows(self, owner_email: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
-            return int(
+            rows = (
                 conn.execute(
                     sa.text(
-                        """
-                        SELECT count(*) FROM chat_upload_conversions
-                         WHERE owner_email = :owner_email AND status = 'pending' AND updated_at >= :since
-                        """
+                        "SELECT * FROM chat_upload_conversions WHERE owner_email = :owner_email AND status = 'pending'"
                     ),
-                    {"owner_email": owner_email, "since": since},
-                ).scalar_one()
+                    {"owner_email": owner_email},
+                )
+                .mappings()
+                .all()
             )
+        return [dict(r) for r in rows]
+
+    def try_start(self, *, upload_id: str, owner_email: str, chat_id: str | None, max_pending: int) -> bool:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"chat-pdf:{owner_email}"})
+            pending = conn.execute(
+                sa.text(
+                    "SELECT count(*) FROM chat_upload_conversions "
+                    "WHERE owner_email = :owner_email AND status = 'pending'"
+                ),
+                {"owner_email": owner_email},
+            ).scalar_one()
+            if int(pending) >= max_pending:
+                return False
+            conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO chat_upload_conversions (upload_id, owner_email, chat_id, status)
+                    VALUES (:id, :owner_email, :chat_id, 'pending')
+                    ON CONFLICT (upload_id) DO NOTHING
+                    """
+                ),
+                {"id": upload_id, "owner_email": owner_email, "chat_id": chat_id},
+            )
+        return True
 
     def delete(self, upload_id: str) -> None:
         with self._engine.begin() as conn:

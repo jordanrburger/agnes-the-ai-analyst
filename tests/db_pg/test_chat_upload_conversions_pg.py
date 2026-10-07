@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -67,16 +66,23 @@ def test_statuses_are_scoped_to_the_owner(repo):
     assert repo.statuses("a@x.com", []) == {}
 
 
-def test_pending_count_only_counts_recent_pending_rows_of_one_owner(repo):
+def test_pending_rows_are_scoped_to_one_owner_and_to_pending_status(repo):
     repo.start(upload_id="cup_a", owner_email="a@x.com", chat_id="chat-1")
     repo.start(upload_id="cup_b", owner_email="a@x.com", chat_id="chat-1")
     repo.start(upload_id="cup_c", owner_email="a@x.com", chat_id="chat-1")
     repo.start(upload_id="cup_d", owner_email="b@x.com", chat_id="chat-1")
     repo.finish("cup_c", "ready", derived_name="c.pdf")
-    now = datetime.now(UTC)
 
-    assert repo.pending_count("a@x.com", since=now - timedelta(minutes=5)) == 2
-    assert repo.pending_count("a@x.com", since=now + timedelta(minutes=5)) == 0
+    assert {r["upload_id"] for r in repo.pending_rows("a@x.com")} == {"cup_a", "cup_b"}
+
+
+def test_try_start_refuses_beyond_the_cap_however_old_the_pending_rows_are(repo):
+    assert repo.try_start(upload_id="cup_a", owner_email="a@x.com", chat_id="chat-1", max_pending=2)
+    assert repo.try_start(upload_id="cup_b", owner_email="a@x.com", chat_id="chat-1", max_pending=2)
+
+    assert not repo.try_start(upload_id="cup_c", owner_email="a@x.com", chat_id="chat-1", max_pending=2)
+    assert repo.get("cup_c") is None
+    assert repo.try_start(upload_id="cup_d", owner_email="b@x.com", chat_id="chat-1", max_pending=2)
 
 
 def test_delete_removes_the_row(repo):

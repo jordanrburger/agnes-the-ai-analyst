@@ -527,6 +527,10 @@ The conversations a person has with Agnes on the web, in Slack or Telegram, and 
 The isolated container an agent works in during one chat: its shell, its files and its tools. A sandbox the chat is not using is paused and kept so the next message resumes it; a paused one still holds its memory, so after a while it is stopped, which releases the memory and keeps its files, and the next message starts it again. The number kept on one host is limited, and the one paused longest is removed first.
 _Avoid_: VM, workspace (the workspace is the template a sandbox starts from), container (as the user-facing name)
 
+**PDF Conversion**:
+The background step that renders an upload the chat agent cannot read (a Word, PowerPoint, OpenDocument or RTF file) to a PDF stored next to the original, so the text of that PDF can reach the agent in a following message. The original is never changed, a document whose markup is over the size limit is refused rather than converted, and the attachment shows its state: converting, converted, failed, not converted or unavailable.
+_Avoid_: Export, re-encoding, upload processing
+
 ## Agent Triggers
 
 Signed webhooks from another system (a tracker, a code host) that start an agent run.
