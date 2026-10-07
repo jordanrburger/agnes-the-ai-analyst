@@ -12,7 +12,7 @@
    The choice is per-browser (localStorage) and overrides the instance default
    + OS setting. #}
 <div class="app-theme-toggle" id="themeToggle" role="radiogroup" aria-label="Theme">
-    <span class="app-theme-toggle-label">Theme</span>
+    <span class="app-theme-toggle-label">{% if theme_toggle_icon is defined %}{{ theme_toggle_icon }}{% endif %}Theme</span>
     <div class="app-theme-toggle-options">
         <button type="button" role="radio" aria-checked="false" tabindex="-1"
                 data-theme-choice="light" class="app-theme-toggle-btn" aria-label="Light" title="Light">

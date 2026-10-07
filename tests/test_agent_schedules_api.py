@@ -1013,6 +1013,7 @@ def test_the_sweep_s_job_is_exactly_this(env, admin_client, owner_client):
         "prompt": "invoke the briefing skill",
         "metadata": {"trigger": "agent_schedule", "schedule_id": created["id"], "schedule_name": "morning-briefing"},
         "response_format": None,
+        "origin": "schedule",
     }
 
 

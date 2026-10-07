@@ -99,6 +99,15 @@
   border-color: var(--ds-primary);
 }
 
+.index-row--activatable.is-selected,
+.index-row--activatable.is-selected:hover {
+  background: var(--ds-primary-light);
+}
+
+.index-card--activatable.is-selected {
+  border-color: var(--ds-primary);
+}
+
 /* Sections mode: the rhythm between stacked `IndexSection`s, as the legacy
    `.adp-section + .adp-section` (admin_data_packages.html). */
 .index-section + .index-section {
@@ -576,6 +585,41 @@
 .fbar-filter__btn:disabled:hover {
   border-color: var(--ds-border);
 }
+.fbar-filter__add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px 0 8px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ds-text-secondary);
+  background: none;
+  border: 1px dashed var(--ds-border);
+  border-radius: var(--ds-radius-pill);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fbar-filter__add--icon {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+.fbar-filter__add:hover,
+.fbar-filter__add[aria-expanded='true'] {
+  color: var(--ds-primary);
+  border-color: var(--ds-primary);
+  border-style: solid;
+}
+.fbar-filter__add:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+.fbar-filter__add svg {
+  width: 14px;
+  height: 14px;
+}
 .fbar-filter__n {
   min-width: 18px;
   height: 18px;
@@ -629,6 +673,9 @@
 }
 .fbar-menu__opt[hidden] {
   display: none;
+}
+.fbar-menu__opt.fbar-menu__opt--empty {
+  color: var(--ds-text-muted);
 }
 .fbar-menu__opt.fbar-menu__opt--miss {
   display: none;

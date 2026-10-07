@@ -97,36 +97,31 @@ def test_studio_suggestions_row_follows_the_studio_flag(seeded_app, monkeypatch)
 
 
 def test_news_has_no_user_facing_entry_point(seeded_app, monkeypatch):
-    """The rail's account-menu item and the command-palette row were /news's
-    only two non-admin entry points; both are behind `can_news` now."""
     c = seeded_app["client"]
     page, headers = "/library", _auth(seeded_app["analyst_token"])
 
     resp = c.get(page, headers=headers)
     assert resp.status_code == 200
     assert 'href="/news"' not in resp.text
-    assert "href: '/news'" not in resp.text
+    assert '"href": "/news"' not in resp.text
 
     monkeypatch.setenv("AGNES_NEWS_ENABLED", "1")
     resp = c.get(page, headers=headers)
     assert 'href="/news"' in resp.text
-    assert "href: '/news'" in resp.text
+    assert '"href": "/news"' in resp.text
 
 
-def test_store_moderation_has_no_palette_entry(seeded_app, monkeypatch):
-    """The hub's two non-sidebar doors — the palette row and its `g v`
-    shortcut — ride the same flag. A shortcut left mapped would be a keystroke
-    onto a redirect, which the sidebar work would not catch."""
+def test_store_moderation_has_no_search_entry(seeded_app, monkeypatch):
     c, headers = seeded_app["client"], _auth(seeded_app["admin_token"])
 
     resp = c.get("/admin", headers=headers)
     assert resp.status_code == 200
-    assert "href: '/admin/store' }" not in resp.text
+    assert '"href": "/admin/store"' not in resp.text
     assert "'v': '/admin/store'" not in resp.text
 
     monkeypatch.setenv("AGNES_STORE_MODERATION_ENABLED", "1")
     resp = c.get("/admin", headers=headers)
-    assert "href: '/admin/store' }" in resp.text
+    assert '"href": "/admin/store"' in resp.text
     assert "'v': '/admin/store'" in resp.text
 
 

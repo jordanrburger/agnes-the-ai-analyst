@@ -62,7 +62,8 @@ def _replica_id_safe() -> str:
 class _OAuthCallbackQueryRedactFilter(logging.Filter):
     """Strip the query string from uvicorn access-log lines for the outbound
     MCP OAuth connect callback (2026-07-30 outbound MCP OAuth sources spec
-    §6) — that query string carries ``code`` (a single-use authorization
+    §6) and for the source-credential (Google) connect callback — that
+    query string carries ``code`` (a single-use authorization
     code) and ``state`` (opaque but still worth not persisting verbatim in
     logs). No such log-redaction control exists elsewhere in this module
     before this filter; it's new code, not an existing assumption.
@@ -71,18 +72,18 @@ class _OAuthCallbackQueryRedactFilter(logging.Filter):
     ``'%s - "%s %s HTTP/%s" %d'`` with
     ``record.args = (client_addr, method, path_with_query_string,
     http_version, status)`` — this rewrites ``args[2]`` in place, dropping
-    everything from ``?`` onward, whenever the path (query stripped) is the
-    callback route. Any other shape of ``record.args`` (a different uvicorn
+    everything from ``?`` onward, whenever the path (query stripped) is one of the
+    callback routes. Any other shape of ``record.args`` (a different uvicorn
     version, a non-access logger) is left untouched.
     """
 
-    CALLBACK_PATH = "/api/mcp/oauth-client/callback"
+    CALLBACK_PATHS = frozenset({"/api/mcp/oauth-client/callback", "/api/source-credentials/callback"})
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
         if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
             path = args[2].split("?", 1)[0]
-            if path == self.CALLBACK_PATH:
+            if path in self.CALLBACK_PATHS:
                 new_args = list(args)
                 new_args[2] = path
                 record.args = tuple(new_args)

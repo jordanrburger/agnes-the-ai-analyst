@@ -626,6 +626,7 @@ POSTURE: dict[str, str] = {
     "POST /api/mcp-connect/token": "token.create",
     # -- app.api.mcp_oauth_connect ---------------------------------------------
     "DELETE /api/mcp/sources/{source_id}/oauth/connection": "mcp_source.oauth_disconnect",
+    "DELETE /api/source-credentials/{connection}": "source_access.disconnect",
     # -- app.api.mcp_passthrough -----------------------------------------------
     "POST /api/mcp/passthrough/tools/{tool_id}/call": "mcp.passthrough_call",
     # -- app.api.mcp_per_table -------------------------------------------------
@@ -1661,6 +1662,9 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.mcp_oauth_connect --
     "GET /api/mcp/oauth-client/callback": "mcp_oauth.connect",
     "GET /api/mcp/sources/{source_id}/oauth/authorize": "exempt:ui_support",
+    "GET /api/source-credentials/callback": "source_access.connect",
+    "GET /api/source-credentials/{connection}/connect": "exempt:ui_support",
+    "GET /api/source-credentials": "exempt:self",
     # -- app.api.mcp_passthrough --
     "GET /api/mcp/passthrough/tools": "exempt:ui_support",
     "GET /api/mcp/passthrough/sources/{source_id}": "exempt:ui_support",
@@ -1680,6 +1684,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.me --
     "GET /api/me": "exempt:self",
     "GET /api/me/external-identity": "exempt:self",
+    "GET /api/me/connections": "exempt:self",
     "GET /api/me/home-stats": "exempt:self",
     "GET /api/me/onboarding-status": "exempt:self",
     # -- app.api.me_stats --
@@ -2051,6 +2056,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/activity": "usage.leaderboard_view",
     "GET /me/ai-connector": "exempt:ui_support",
     "GET /me/connections": "exempt:ui_support",
+    "GET /_legacy/me/connections": "exempt:ui_support",
     "GET /me/cowork": "exempt:ui_support",
     # Renders a static shell; list/detail/comment all run client-side against
     # the ALREADY-declared /api/issues* routes above, which carry their own
@@ -2228,6 +2234,7 @@ READ_POSTURE: dict[str, str] = {
     # reasoning as every other page-backing list/lookup read above).
     "GET /artifacts": "exempt:ui_support",
     "GET /artifacts-preview": "exempt:ui_support",
+    "GET /artifacts-filters": "exempt:ui_support",
     "GET /artifacts-access": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
     "GET /_legacy/artifacts/design-systems": "exempt:ui_support",
@@ -2267,6 +2274,7 @@ READ_POSTURE: dict[str, str] = {
 # ---------------------------------------------------------------------------
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
+        "GET /api/source-credentials/callback",
         "GET /api/admin/activity",
         "GET /api/admin/activity/health",
         "GET /api/admin/activity/sync",
@@ -2637,6 +2645,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # route each one forwards to.
     "chat_suggestions": "exempt:ui_support",
     "whoami": "exempt:self",
+    "source_credentials_status": "exempt:self",
     "library_list": "exempt:ui_support",
     "library_show": "exempt:ui_support",
     "library_add": "library.membership_added",

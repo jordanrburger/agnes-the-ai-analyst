@@ -218,6 +218,9 @@ async def keboola_callback(request: Request):
 
         audit_login_success(user["id"], provider="keboola", request=request)
         target = safe_next_path(request.session.pop("login_next", None), user_id=user["id"])
+        from app.api.source_credentials import sign_in_landing
+
+        target = await sign_in_landing(request, user["id"], target, provider="keboola")
 
         from app.auth.public_url import cookie_secure
         from app.instance_config import session_cookie_domain

@@ -3635,6 +3635,17 @@ def warn_retired_sharepoint_flags() -> list[str]:
     return warned
 
 
+def warn_retired_bigquery_enforcement_mode() -> bool:
+    if get_value("data_source", "bigquery", "enforcement_mode", default=None) is None:
+        return False
+    _warn_once(
+        "retired_bigquery_enforcement_mode",
+        "data_source.bigquery.enforcement_mode is set in instance.yaml but is no longer read; BigQuery "
+        "enforcement is set on each BigQuery source connection and per table. Set it there and remove this key.",
+    )
+    return True
+
+
 _REJECTED_EXPORT_ENDPOINTS: set[str] = set()
 
 
