@@ -601,6 +601,22 @@ def _json_dumps_for_jsonb(value):
 #: at a time, not the entire table). Matches the DuckDB-path chunk size.
 PG_TO_PG_BATCH_SIZE = 500
 
+DERIVED_STATE_TABLES = frozenset({"bigquery_enforcement_epoch"})
+
+
+def rotate_bigquery_enforcement_epoch(engine) -> None:
+    import sqlalchemy as sa
+
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO bigquery_enforcement_epoch (id, token, epoch) "
+                "VALUES (1, gen_random_uuid()::text, 1) "
+                "ON CONFLICT (id) DO UPDATE SET token = EXCLUDED.token, "
+                "epoch = bigquery_enforcement_epoch.epoch + 1"
+            )
+        )
+
 
 def copy_pg_to_pg(
     source_url: str,
@@ -683,7 +699,7 @@ def copy_pg_to_pg(
     target = _bounded_engine(target_url)
     rows_total = 0
     tables_migrated = 0
-    all_tables = list(Base.metadata.sorted_tables)
+    all_tables = [t for t in Base.metadata.sorted_tables if t.name not in DERIVED_STATE_TABLES]
     total_tables = len(all_tables)
     source_inspector = sa.inspect(source)
     try:
@@ -711,9 +727,9 @@ def copy_pg_to_pg(
             # ``.all()`` would defeat the streaming and is what H4
             # flagged.
             with source.connect() as src_conn:
-                stmt = sa.text(f"SELECT {', '.join(quote_ident(c) for c in cols)} FROM " + quote_ident(tname)).execution_options(
-                    yield_per=PG_TO_PG_BATCH_SIZE
-                )
+                stmt = sa.text(
+                    f"SELECT {', '.join(quote_ident(c) for c in cols)} FROM " + quote_ident(tname)
+                ).execution_options(yield_per=PG_TO_PG_BATCH_SIZE)
                 result = src_conn.execute(stmt)
                 batch: list[dict] = []
                 for r in result:
@@ -735,6 +751,7 @@ def copy_pg_to_pg(
                 writer.update_table_progress(all_tables[-1].name, total_tables, total_tables)
             except Exception:
                 pass
+        rotate_bigquery_enforcement_epoch(target)
     finally:
         source.dispose()
         target.dispose()
@@ -826,6 +843,8 @@ def verify_pg_row_counts(source_url: str, target_url: str) -> list[dict]:
     try:
         for table in Base.metadata.sorted_tables:
             tname = table.name
+            if tname in DERIVED_STATE_TABLES:
+                continue
             if not source_inspector.has_table(tname) and target_inspector.has_table(tname):
                 with target.connect() as c:
                     stale_rows = c.execute(sa.text(f"SELECT COUNT(*) FROM {quote_ident(tname)}")).scalar()

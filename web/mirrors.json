@@ -87,7 +87,10 @@
       "legacy_route": "/_legacy/admin/mcp-sources",
       "flipped": "2026-09-29",
       "heads": {
-        "jinja": ["app/web/templates/admin_mcp_sources.html", "app/web/static/css/ds_dropdown.css"],
+        "jinja": [
+          "app/web/templates/admin_mcp_sources.html",
+          "app/web/static/css/ds_dropdown.css"
+        ],
         "react": ["web/src/routes/admin/mcp-sources.tsx", "web/src/features/mcp-sources/"]
       },
       "shared": [

@@ -105,11 +105,17 @@
     }
 
     var res = await send(payload);
-    if (!isRepointRefusal(res.status, res.data)) return res;
+    if (isRepointRefusal(res.status, res.data)) {
+      var proceed = await askToProceed(res.data.detail);
+      if (!proceed) return { ok: false, status: res.status, data: res.data, cancelled: true };
+      payload = Object.assign({}, payload, { confirm_connection_change: true });
+      res = await send(payload);
+    }
+    if (typeof window.isWidenRefusal !== "function" || !window.isWidenRefusal(res)) return res;
 
-    var proceed = await askToProceed(res.data.detail);
-    if (!proceed) return { ok: false, status: res.status, data: res.data, cancelled: true };
+    var widen = await window.askToWiden(res.data.detail);
+    if (!widen) return { ok: false, status: res.status, data: res.data, cancelled: true };
 
-    return send(Object.assign({}, payload, { confirm_connection_change: true }));
+    return send(Object.assign({}, payload, { confirm_widen: true }));
   };
 })();

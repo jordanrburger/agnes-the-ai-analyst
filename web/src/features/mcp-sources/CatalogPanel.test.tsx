@@ -875,7 +875,7 @@ describe('closing the panel', () => {
     expect(onChanged).toHaveBeenCalled()
     expect(notify).toHaveBeenCalledWith(
       'Fetch was added with no tools turned on. Open it from the list to choose tools.',
-      'success',
+      'warning',
     )
   })
 
@@ -886,7 +886,7 @@ describe('closing the panel', () => {
     await screen.findByText('Fetch: choose tools')
     await click('Finish later')
     await waitFor(() => expect(onClose).toHaveBeenCalled())
-    expect(notify).toHaveBeenCalledWith(expect.stringContaining('no tools turned on'), 'success')
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining('no tools turned on'), 'warning')
   })
 
   it('says nobody can use it yet when it is closed at the group step', async () => {
@@ -900,7 +900,7 @@ describe('closing the panel', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(notify).toHaveBeenCalledWith(
       expect.stringContaining('no group can use it yet'),
-      'success',
+      'warning',
     )
   })
 
@@ -966,7 +966,7 @@ describe('closing the panel', () => {
     await waitFor(() =>
       expect(notify).toHaveBeenCalledWith(
         expect.stringContaining("Linear was added but can't connect yet"),
-        'success',
+        'warning',
       ),
     )
     expect(client.remove).not.toHaveBeenCalled()

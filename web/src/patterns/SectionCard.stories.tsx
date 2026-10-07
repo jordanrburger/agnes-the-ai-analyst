@@ -33,7 +33,7 @@ export const WithBadges: Story = {
     badges: (
       <>
         <Badge color="green">Synced</Badge>
-        <Badge color="gray">local</Badge>
+        <Badge color="gray-inverse">local</Badge>
       </>
     ),
   },
