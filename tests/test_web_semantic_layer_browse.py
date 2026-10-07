@@ -1587,6 +1587,14 @@ class TestObjectPageServesTheSpa:
         assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
         assert legacy.status_code == 404
 
+    def test_the_object_page_paints_the_detail_sheet(self, seeded_app):
+        _seed_model()
+        r = seeded_app["client"].get(
+            f"/semantic-layer/{_SLUG}/dataset:orders", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 200
+        assert 'class="page-sheet"' in r.text
+
     @pytest.mark.parametrize("object_id", ["bogus:orders", "dataset:does-not-exist"])
     def test_an_unknown_object_is_a_404_not_a_shell(self, seeded_app, object_id):
         _seed_model()
@@ -1596,13 +1604,17 @@ class TestObjectPageServesTheSpa:
 
     def test_non_admin_without_a_grant_gets_404(self, seeded_app):
         _seed_model()
-        r = seeded_app["client"].get(f"/semantic-layer/{_SLUG}/dataset:orders", headers=_auth(seeded_app["analyst_token"]))
+        r = seeded_app["client"].get(
+            f"/semantic-layer/{_SLUG}/dataset:orders", headers=_auth(seeded_app["analyst_token"])
+        )
         assert r.status_code == 404
 
     def test_non_admin_with_a_grant_gets_the_shell(self, seeded_app):
         row = _seed_model()
         _grant_model(row["id"])
-        r = seeded_app["client"].get(f"/semantic-layer/{_SLUG}/dataset:orders", headers=_auth(seeded_app["analyst_token"]))
+        r = seeded_app["client"].get(
+            f"/semantic-layer/{_SLUG}/dataset:orders", headers=_auth(seeded_app["analyst_token"])
+        )
         assert r.status_code == 200
         assert 'id="agnes-spa"' in r.text
 
@@ -1637,7 +1649,11 @@ class TestObjectPageServesTheSpa:
                         {
                             "vendor_name": "AGNES",
                             "data": json.dumps(
-                                {"glossary": [{"term": "ARR/MRR", "definition": "Recurring revenue, annual or monthly."}]}
+                                {
+                                    "glossary": [
+                                        {"term": "ARR/MRR", "definition": "Recurring revenue, annual or monthly."}
+                                    ]
+                                }
                             ),
                         }
                     ],
