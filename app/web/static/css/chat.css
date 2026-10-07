@@ -372,6 +372,10 @@ body.chat-page-body main { margin: 0; padding: 0; }
   display: flex;
   align-items: center;
   gap: var(--space-3);
+  flex-direction: row;
+  flex-wrap: nowrap;
+  text-align: start;
+  margin-bottom: 0;
 }
 .cloud-chat-thread-header[hidden] { display: none; }
 .cloud-chat-thread-title {
@@ -427,8 +431,9 @@ body.chat-page-body main { margin: 0; padding: 0; }
 /* Below the narrow breakpoint the label goes, the icon stays — the action is
    still reachable and the title keeps the room. */
 @media (max-width: 640px) {
-  .cloud-chat-thread-action span { display: none; }
+  .cloud-chat-thread-action > span:not(.cloud-chat-files-badge) { display: none; }
 }
+.cloud-chat-thread-more { display: none; }
 
 /* "Discussing: <title> (vN)" — which artifact an artifact-discuss
    conversation is about (chat.js _syncSubjectLine). One compact row: aligned
@@ -1578,31 +1583,8 @@ pre.code-block-wrap code .hljs-deletion {
 .cloud-chat-table thead th {
   cursor: pointer;
   user-select: none;
-  /* `.ds-table` sticks its header at `top: var(--app-header-height)` so a
-     long page table scrolls under the app header. That rule needs a scroll
-     container the header can stick INSIDE, and chat has two kinds of table
-     with opposite answers.
-
-     A table in the MESSAGE BODY has no scroller: the wrap scrolls
-     horizontally only and sets no height, so the header's nearest scrolling
-     ancestor is the conversation. It detached from its own table as the
-     reader scrolled and parked over whichever row sat at the app-header
-     line, hiding it. A transcript is read top to bottom and its tables are
-     short, so nothing here needs a sticky header while a row it covers is a
-     row the reader silently loses. */
   position: static;
 }
-/* A TOOL-RESULT table is the other case, and it needs the opposite: its wrap
-   IS a 280px vertical scroller (below) and an expanded result runs to
-   `_TOOL_RESULT_FULL_ROWS_MAX` rows, so a header that scrolls away takes the
-   column names with it.
-
-   It stays sticky — but at `top: 0`. Inside a scroll container, `top` is
-   measured from that container, not the viewport, so `.ds-table`'s
-   `var(--app-header-height)` parked the header ~56px down inside a 280px box:
-   a gap above it and the first rows hidden behind it. This is the more
-   specific selector (four classes to `.cloud-chat-table`'s one), so it wins
-   over the `static` above without needing a `:not()` on it. */
 .cloud-chat-tool-result.is-table .cloud-chat-table-wrap .cloud-chat-table thead th {
   position: sticky;
   top: 0;
@@ -2438,6 +2420,9 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   outline: none;
 }
 .cloud-chat-input::placeholder { color: var(--ds-text-muted); }
+@media (max-width: 640px) {
+  .cloud-chat-input::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
 /* A send waiting for its conversation's socket to come back keeps the text on
    screen, locked (TEAG-205): dimmed so it reads as "on its way", not editable. */
 .cloud-chat-input[aria-busy="true"] { color: var(--ds-text-muted); cursor: progress; }
@@ -2549,6 +2534,29 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
    the same trade the thinking dots and the "Finishing…" pill already make. */
 @media (prefers-reduced-motion: reduce) {
   .cloud-chat-jump.is-working::before { animation: none; }
+}
+
+@media (max-width: 640px) {
+  .cloud-chat-jump {
+    left: auto;
+    right: var(--space-2);
+    transform: none;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+    border-radius: var(--ds-radius-pill);
+  }
+  .cloud-chat-jump > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .cloud-chat-jump svg { width: 16px; height: 16px; }
+  .cloud-chat-jump.is-working::before { position: absolute; top: 3px; right: 3px; }
 }
 
 /* ============================================================ slash menu
@@ -4022,6 +4030,9 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   padding: 0;
   margin: 0;
   border-bottom: none;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  text-align: start;
 }
 .cloud-chat-files-drawer-title {
   margin: 0;
@@ -4598,6 +4609,85 @@ html[data-ui-layout="rail"] .cloud-chat-thread-title {
      row back in the base rule above. */
   max-width: calc(100% - 130px);
 }
+@media (max-width: 640px) {
+  html[data-ui-layout="rail"] .cloud-chat-thread-header {
+    display: grid;
+    grid-template-columns: minmax(0, max-content) auto auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    column-gap: 6px;
+    row-gap: 2px;
+    align-items: center;
+    padding: 8px var(--space-2) 8px var(--space-6);
+  }
+  html[data-ui-layout="rail"] .cloud-chat-thread-header[hidden] { display: none; }
+  html[data-ui-layout="rail"] .cloud-chat-thread-title {
+    grid-column: 1 / 5;
+    grid-row: 1;
+    min-width: 0;
+    max-width: none;
+    font-size: var(--text-md);
+  }
+  html[data-ui-layout="rail"] .cloud-chat-thread-header .cloud-chat-thread-agent {
+    grid-column: 1;
+    grid-row: 2;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ds-text-secondary);
+    font-weight: 500;
+    font-size: var(--text-sm);
+  }
+  html[data-ui-layout="rail"] .cloud-chat-thread-header .cloud-chat-thread-memory {
+    grid-column: 2;
+    grid-row: 2;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ds-text-secondary);
+    font-size: var(--text-sm);
+    font-weight: 500;
+  }
+  html[data-ui-layout="rail"] .cloud-chat-thread-header .cloud-chat-thread-agent:not([hidden]) ~ .cloud-chat-thread-memory::before {
+    content: "·";
+    margin-right: 2px;
+  }
+  html[data-ui-layout="rail"] .cloud-chat-thread-header #chat-session-files {
+    grid-column: 3;
+    grid-row: 2;
+    margin: -12px 0;
+    padding: 12px 4px;
+    border: 0;
+    background: transparent;
+    color: var(--ds-primary);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  html[data-ui-layout="rail"] .cloud-chat-thread-header #chat-session-files > * { display: none; }
+  html[data-ui-layout="rail"] .cloud-chat-thread-header #chat-session-files::before {
+    content: "· " attr(data-files-label);
+  }
+  html[data-ui-layout="rail"] .cloud-chat-thread-header .cloud-chat-thread-agent[hidden] ~ #chat-session-files {
+    grid-column: 1;
+  }
+  html[data-ui-layout="rail"] .cloud-chat-thread-header .cloud-chat-thread-agent[hidden] ~ #chat-session-files::before {
+    content: attr(data-files-label);
+  }
+  html[data-ui-layout="rail"] .cloud-chat-thread-header #chat-session-files:not([data-files-label]),
+  html[data-ui-layout="rail"] .cloud-chat-thread-header #chat-copy-transcript { display: none; }
+  html[data-ui-layout="rail"] .cloud-chat-thread-header .cloud-chat-thread-more {
+    grid-column: 5;
+    grid-row: 1 / 3;
+    display: inline-flex;
+    width: 40px;
+    height: 40px;
+    opacity: 1;
+    color: var(--ds-text-secondary);
+    border-radius: var(--ds-radius-btn);
+  }
+  html[data-ui-layout="rail"] .cloud-chat-thread-header .cloud-chat-thread-more svg { width: 20px; height: 20px; }
+}
 /* Copy transcript as a quiet ghost at the header's trailing edge: the
    bordered pill floating mid-row (left of the old status badge) read as a
    stray control. Borderless at rest, surface on hover — same affordance
@@ -4733,6 +4823,16 @@ html[data-ui-layout="rail"] .msg-user .msg-bubble code {
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-thread-header {
   position: absolute; top: 0; left: 0; right: 0; z-index: 3;
   background: transparent;
+  pointer-events: none;
+}
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-thread-header > * {
+  pointer-events: auto;
+}
+@media (max-width: 640px) {
+  html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-thread-header {
+    background: var(--ds-surface);
+    pointer-events: auto;
+  }
 }
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-messages {
   position: absolute; inset: 0; z-index: 1;
@@ -5844,6 +5944,11 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
   font-weight: 600;
 }
 .cloud-chat-thread-agent[hidden] { display: none; }
+.cloud-chat-thread-agent-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* The chip's two REGISTERS. `.is-plain` is the default agent: the common case,
    and therefore the quiet one, in the page's own neutral rather than the agent
@@ -6896,6 +7001,9 @@ span.cloud-chat-cite-ref.is-dead {
   padding: 0;
   margin: 0;
   border-bottom: none;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  text-align: start;
 }
 .cloud-chat-artifact-dock-title {
   flex: 1 1 auto;

@@ -587,6 +587,49 @@
       });
   }
 
+  function sourcePath(sourceId) {
+    return SOURCES_API + '/' + encodeURIComponent(sourceId);
+  }
+
+  function setMemberAccess(sourceId, allowWrites) {
+    return postJson(sourcePath(sourceId) + '/member-access', {
+      group_ids: draft.groups.map(function (g) { return g.id; }),
+      allow_writes: !!allowWrites,
+    }, 'PUT');
+  }
+
+  function saveMemberAccess(sourceId) {
+    var held = editing.memberAccess;
+    var have = held.group_ids.slice().sort().join('\n');
+    var want = draft.groups.map(function (g) { return g.id; }).sort().join('\n');
+    if (held.enabled && have === want) return Promise.resolve(null);
+    return setMemberAccess(sourceId, held.allow_writes);
+  }
+
+  function clientStillHeld() {
+    return !!editing.hasOAuthClient && editing.url === draft.url.trim();
+  }
+
+  function needsSignIn() {
+    return signsInPerUser() && !draft.introspected;
+  }
+
+  function signInUrl(sourceId) {
+    return '/api/mcp/sources/' + encodeURIComponent(sourceId) + '/oauth/authorize?origin=admin';
+  }
+
+  function readyForSignIn(sourceId, hasClient) {
+    if (!needsSignIn()) return Promise.resolve(false);
+    if (hasClient) return Promise.resolve(true);
+    return postJson(sourcePath(sourceId) + '/oauth/register', {})
+      .then(function () { return true; })
+      .catch(function () { return false; });
+  }
+
+  function leaveTo(sourceId, signIn) {
+    window.location.href = signIn ? signInUrl(sourceId) : '/admin/mcp-sources/' + encodeURIComponent(sourceId);
+  }
+
   /* Register one introspected tool so agents can actually call it.
 
      A source with no `tool_registry` rows exposes NOTHING: the MCP server
@@ -689,6 +732,7 @@
         })));
       })
       .then(function () {
+        if (signsInPerUser() && draft.groups.length) return saveMemberAccess(id);
         var have = {};
         editing.groups.forEach(function (g) { have[g.id] = true; });
         var add = draft.groups.filter(function (g) { return !have[g.id]; });
@@ -707,8 +751,11 @@
         }));
       })
       .then(function () {
-        window.location.href = '/admin/mcp-sources/' + encodeURIComponent(id);
+        if (draft.groups.length || !editing.memberAccess.enabled) return null;
+        return api(sourcePath(id) + '/member-access', { method: 'DELETE' });
       })
+      .then(function () { return readyForSignIn(id, clientStillHeld()); })
+      .then(function (signIn) { leaveTo(id, signIn); })
       .catch(function (e) {
         saveErr = (e && e.message) || 'Could not save the changes.';
         saving = false;
@@ -725,6 +772,7 @@
      different registration than the one it performs. */
   function registerLabel() {
     var tools = enabledTools();
+    if (needsSignIn()) return 'Register and sign in';
     if (!draft.groups.length || !tools.length) return 'Register source';
     /* Declared writes and unmarked tools are counted apart, because they are
        different facts and the button used to merge them into one. A server
@@ -780,14 +828,15 @@
       })
       .then(function () {
         if (!draft.groups.length) return null;
-        if (signsInPerUser() && !enabledTools().length) return null;
-        return Promise.all(draft.groups.map(function (g) {
-          return grantGroup(savedId, g);
-        })).catch(function (e) {
+        var granting = signsInPerUser()
+          ? setMemberAccess(savedId, false)
+          : Promise.all(draft.groups.map(function (g) { return grantGroup(savedId, g); }));
+        return granting.catch(function (e) {
           throw new Error('Registered, but granting access failed: ' + e.message);
         });
       })
-      .then(function () {
+      .then(function () { return readyForSignIn(savedId, false); })
+      .then(function (signIn) {
         /* Clear the draft on the same tick it commits, BEFORE the redirect.
            Persisting without this meant the next "+ Add → Connect an MCP
            source" resumed a source that was already registered — endpoint and
@@ -806,7 +855,7 @@
           if (host && host.scrollIntoView) host.scrollIntoView({ block: 'center' });
           return;
         }
-        window.location.href = '/admin/mcp-sources/' + encodeURIComponent(savedId);
+        leaveTo(savedId, signIn);
       })
       .catch(function (e) {
         saveErr = (e.message || 'Could not register the source.') +
@@ -1025,7 +1074,8 @@
         'The variable name is what the source stores and what you will see afterwards.</div>';
     } else if (draft.auth_method === 'oauth') {
       body += '<div class="ag-note">Each analyst connects their own account in the browser. ' +
-        'Register the OAuth client on the source page after saving.</div>';
+        'Saving registers the OAuth client and takes you to the sign-in page. A server that does not ' +
+        'register clients on its own is set up by hand on the source page.</div>';
     } else {
       body += '<div class="ag-note">Nothing is sent with the connection. Fine for a server ' +
         'that is already reachable only from inside your network.</div>';
@@ -1087,10 +1137,10 @@
   function toolsBody() {
     if (signsInPerUser() && !draft.introspected) {
       return '<div class="ag-slot">' +
-          '<p class="ag-slot-head">Listed after the first sign-in.</p>' +
+          '<p class="ag-slot-head">Listed after you sign in.</p>' +
           '<p class="ag-slot-body">This server answers only to a signed-in account, so Agnes cannot read ' +
-          'its tools before it exists. Register it, then on the source page register its OAuth client, ' +
-          'connect your own account, and use Discover tools to list and save the ones to expose.</p>' +
+          'its tools before you sign in. Saving takes you to its sign-in page; when you come back, Agnes ' +
+          'lists its tools and gives them to the groups below.</p>' +
         '</div>';
     }
     var check = '<button type="button" class="ag-addrow" data-mcp-check' +
@@ -1155,14 +1205,11 @@
   }
 
   function accessBody() {
-    if (signsInPerUser() && !draft.introspected) {
-      return '<div class="ag-slot">' +
-          '<p class="ag-slot-head">Granted once its tools are listed.</p>' +
-          '<p class="ag-slot-body">A grant gives a group this source\'s tools, and there are none to give ' +
-          'until someone has signed in. Once its tools are saved, each tool on the source page has its own ' +
-          'Grants page for choosing the groups that can call it.</p>' +
-        '</div>';
-    }
+    var later = needsSignIn()
+      ? '<p class="ag-slot-body">These groups get the source\'s tools as soon as they are listed after ' +
+        'sign-in, and can connect their own accounts from My connections. Tools that change data are ' +
+        'allowed per tool on the source page.</p>'
+      : '';
     var rows = draft.groups.length
       ? '<div class="ag-rows">' + draft.groups.map(function (g) {
           return '<div class="ag-row">' +
@@ -1177,7 +1224,7 @@
           '<p class="ag-slot-body">Until you grant a group, this source is registered and unreachable — ' +
           'which is the safe state to save in if you are not sure.</p>' +
         '</div>';
-    return rows + partialRows() + '<button type="button" class="ag-addrow" data-mcp-openpick>+ Add groups</button>';
+    return later + rows + partialRows() + '<button type="button" class="ag-addrow" data-mcp-openpick>+ Add groups</button>';
   }
 
   function toolSummary() {
@@ -1356,7 +1403,7 @@
           ? '<a class="cc-btn" href="/admin/mcp-sources/' + esc(editing.id) + '">Cancel</a>' +
             '<button type="button" class="cc-btn cc-btn--primary" id="mcp-save"' +
             (canSave() && !saving ? '' : ' disabled title="' + esc(saveBlocker() || 'Saving…') + '"') + '>' +
-            (saving ? 'Saving…' : 'Save changes') + '</button>'
+            (saving ? 'Saving…' : (needsSignIn() ? 'Save and sign in' : 'Save changes')) + '</button>'
           : registered
           ? '<button type="button" class="cc-btn cc-btn--primary" id="mcp-done"' +
             (saving || panel().state().busy ? ' disabled' : '') + '>' + (saving ? 'Sharing…' : 'Done') + '</button>'
@@ -1479,18 +1526,41 @@
     });
   }
 
+  function loadMemberAccess(src) {
+    var none = { enabled: false, group_ids: [], allow_writes: false };
+    if (String(src.auth_method || '') !== 'oauth') return Promise.resolve(none);
+    return api(sourcePath(src.id) + '/member-access')
+      .then(function (a) {
+        return {
+          enabled: !!(a && a.enabled),
+          group_ids: ((a && a.group_ids) || []).map(String),
+          allow_writes: !!(a && a.allow_writes),
+        };
+      })
+      .catch(function () { return none; });
+  }
+
   /* Open a source that already exists. What the server has becomes both the
      panel's starting state AND `editing`, the baseline save diffs against. */
   function openEdit(id) {
     // Groups first: a grant is stored as an id, and a chip reading
     // "f3a1c2…" is not access an admin can check at a glance.
     return loadGroups()
-      .then(function () { return api(SOURCES_API + '/' + encodeURIComponent(id)); })
+      .then(function () { return api(sourcePath(id)); })
       .then(function (src) {
+        return loadMemberAccess(src).then(function (access) { return [src, access]; });
+      })
+      .then(function (loaded) {
+        var src = loaded[0];
+        var access = loaded[1];
         var byId = {};
         (groups || []).forEach(function (g) { byId[g.id] = g.name; });
-        var granted = (src.grants || []).map(function (gid) {
-          return { id: String(gid), name: byId[String(gid)] || String(gid) };
+        var grantIds = (src.grants || []).map(String);
+        access.group_ids.forEach(function (gid) {
+          if (grantIds.indexOf(gid) < 0) grantIds.push(gid);
+        });
+        var granted = grantIds.map(function (gid) {
+          return { id: gid, name: byId[gid] || gid };
         });
         draft = newDraft();
         draft.name = String(src.name || '');
@@ -1542,6 +1612,8 @@
           groups: granted,
           url: String(src.url || ''),
           partialGroups: (src.partial_grants || []).map(String),
+          memberAccess: access,
+          hasOAuthClient: !!src.oauth_client,
         };
         savedId = editing.id;
         render();

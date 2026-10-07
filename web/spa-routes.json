@@ -62,7 +62,8 @@
     },
     {
       "path": "/admin/datasource-credentials",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Instance secrets",
       "chrome": "admin",
       "admin": true
@@ -260,7 +261,8 @@
       "title": "Notifications",
       "chrome": "app",
       "admin": false,
-      "private": true
+      "private": true,
+      "stylesheets": ["css/filter_toolbar.css"]
     },
     {
       "path": "/me/memories",
