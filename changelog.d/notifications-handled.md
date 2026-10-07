@@ -11,8 +11,10 @@
   rest of the inbox.
 - **Admins hear about waiting work in Notifications.** Every admin keeps one
   notification per admin queue with work waiting: store submissions and
-  verification requests, agent shares to approve, Corporate Memory review and
-  Studio suggestions, the same counts as the decisions on `/admin`. It updates
+  verification requests, agent shares to approve, Corporate Memory review,
+  Studio suggestions and open issue reports, the same counts as the decisions
+  on `/admin`. Open issue reports are new on `/admin` and in the admin
+  navigation counts too, while issue reporting is switched on. It updates
   its count, comes back as unread when the queue grows and is marked handled
   for every admin when the queue is empty. The new `admin-queue-notifications`
   job checks every 5 minutes. It replaces the Corporate Memory notification the

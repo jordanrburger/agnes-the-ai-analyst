@@ -231,6 +231,23 @@ def _resolve_studio_suggestions() -> Optional[Signal]:
     )
 
 
+def _resolve_issue_reports() -> Optional[Signal]:
+    from app.switches import switch_value
+    from src.models.issue_reports import ISSUE_STATUS_ACTIVE
+    from src.repositories import issue_reports_repo, use_pg
+
+    if not use_pg() or not switch_value("issue_reports"):
+        return None
+    total = issue_reports_repo().count_all(status=ISSUE_STATUS_ACTIVE)
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/issues",
+        blurb=f"issue {_plural(total, 'report is', 'reports are')} open.",
+    )
+
+
 def _resolve_ungranted_plugins() -> Optional[Signal]:
     """Plugins ingested but granted to no group — "indexed but invisible".
 
@@ -523,6 +540,13 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         zone=ZONE_NEEDS_YOU,
         severity="action",
         resolve=_resolve_studio_suggestions,
+    ),
+    SignalSpec(
+        key="issue_reports",
+        title="Issue reports",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_issue_reports,
     ),
     SignalSpec(
         key="ungranted_plugins",

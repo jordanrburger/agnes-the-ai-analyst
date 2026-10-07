@@ -33,7 +33,7 @@ An access request that closes on its own, because the artifact was moved to the 
 
 ## If you are an admin
 
-Work that waits for an admin also reaches you here: submissions and verification requests for the store, agent shares to approve, Corporate Memory items to review and Studio suggestions. These are the same counts as the decisions on [Admin](/admin), and every admin gets the same items.
+Work that waits for an admin also reaches you here: submissions and verification requests for the store, agent shares to approve, Corporate Memory items to review, Studio suggestions and open issue reports. These are the same counts as the decisions on [Admin](/admin), and every admin gets the same items.
 
 You get one notification per queue, such as "3 submissions need review before publishing", never one per item. It keeps its count up to date, comes back as unread when more work arrives, and is marked **Handled** for every admin once the queue is empty, whoever cleared it, or when that feature or its notification is turned off. A smaller count does not make it unread again. Counts are checked every few minutes, so a new item can take that long to show up, and a queue only appears when its feature is on.
 
