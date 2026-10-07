@@ -188,6 +188,12 @@ available to the API as `POST /api/admin/metrics/import` with
   added by its URL from the catalog's footer. A service that signs each person in through
   OAuth needs the instance's public URL first: set `public_url` under
   **Server** in [Server config](/admin/server-config).
+  A server added by URL that signs people in through OAuth is registered
+  without a connection check, because it answers only to a signed-in account:
+  after registering, register its OAuth client on its source page, connect
+  your own account there, and use **Discover tools** to list and save the
+  tools to expose. Each saved tool then has its own **Grants** page for
+  choosing the groups that can call it.
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from.
 
