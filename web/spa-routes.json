@@ -296,6 +296,7 @@
       "path": "/catalog/t/{table_id}",
       "spa": true,
       "legacy": false,
+      "sheet": true,
       "title": "Table",
       "chrome": "app",
       "admin": false,

@@ -28,6 +28,7 @@ def test_canonical_path_serves_the_spa_shell_and_no_legacy_twin_exists(ungranted
     spa = client.get("/catalog/t/spa_orders", headers=_auth(token))
     assert spa.status_code == 200
     assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
+    assert re.search(r'<body[^>]*class="[^"]*\bpage-sheet\b', spa.text)
     assert client.get("/_legacy/catalog/t/spa_orders", headers=_auth(token)).status_code == 404
 
 
