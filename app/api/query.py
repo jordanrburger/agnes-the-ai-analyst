@@ -1660,7 +1660,7 @@ def _has_introspection_table_source(sql: str) -> bool:
 
         statements = sqlglot.parse(sql, read="duckdb")
     except Exception:
-        return False
+        return _has_from_string_literal(sql)
     for statement in statements:
         if statement is None:
             continue
