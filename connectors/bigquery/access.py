@@ -11,10 +11,10 @@ import functools
 import logging
 import threading
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     import pyarrow as pa
@@ -357,6 +357,39 @@ def run_bq_query_to_arrow(
         "bytes_billed": getattr(job, "total_bytes_billed", None),
     }
     return table, job_info
+
+
+def dry_run_query_job(
+    bq: BqAccess,
+    sql: str,
+    *,
+    labels: dict[str, str] | None = None,
+    query_parameters: list | None = None,
+):
+    from google.cloud import bigquery
+
+    client = bq.client()
+    try:
+        return client.query(
+            sql,
+            job_config=bigquery.QueryJobConfig(
+                dry_run=True,
+                use_query_cache=False,
+                labels=labels or {},
+                query_parameters=query_parameters or [],
+            ),
+        )
+    except Exception as e:  # noqa: BLE001
+        raise translate_bq_error(e, bq.projects, bad_request_status="client_error")
+
+
+def bq_object_type(bq: BqAccess, project: str, dataset: str, table: str) -> str | None:
+    try:
+        found = bq.client().get_table(f"{project}.{dataset}.{table}").table_type
+    except Exception as e:  # noqa: BLE001
+        logger.info("BigQuery object type of %s.%s.%s unavailable: %s", project, dataset, table, type(e).__name__)
+        return None
+    return str(found) if found else None
 
 
 def _is_storage_read_denied(exc: BaseException) -> bool:
@@ -1033,17 +1066,97 @@ def _resolve_bq_projects() -> BqProjects | None:
 
     from src.connection_resolver import resolve_source_connection
 
-    row = resolve_source_connection("bigquery")
-    if row is not None:
-        config = row.get("config") or {}
-        data = str(config.get("project") or "").strip()
-        billing = str(config.get("billing_project") or "").strip() or data
-        return BqProjects(billing=billing, data=data) if data else None
+    return bq_projects_for_default_connection(resolve_source_connection("bigquery"))
+
+
+def bigquery_project_inputs() -> tuple[str, str, str]:
+    import os
 
     from app.instance_config import get_value
 
-    billing = (get_value("data_source", "bigquery", "billing_project", default="") or "").strip()
-    data = (get_value("data_source", "bigquery", "project", default="") or "").strip()
+    return (
+        os.environ.get("BIGQUERY_PROJECT", "").strip(),
+        str(get_value("data_source", "bigquery", "project", default="") or "").strip(),
+        str(get_value("data_source", "bigquery", "billing_project", default="") or "").strip(),
+    )
+
+
+def bigquery_projects() -> BqProjects | None:
+    return _resolve_bq_projects()
+
+
+def bigquery_data_project() -> str:
+    projects = _resolve_bq_projects()
+    return str(projects.data or "").strip() if projects is not None else ""
+
+
+def bigquery_attach_url(projects: BqProjects) -> str:
+    if projects.billing and projects.billing != projects.data:
+        return f"project={projects.data} billing_project={projects.billing}"
+    return f"project={projects.data}"
+
+
+def _attach_url_parts(url: str | None) -> dict[str, str]:
+    parts: dict[str, str] = {}
+    for part in (url or "").split():
+        key, _, value = part.partition("=")
+        parts.setdefault(key, value)
+    return parts
+
+
+def bigquery_attach_url_project(url: str | None) -> str:
+    return _attach_url_parts(url).get("project", "")
+
+
+def bigquery_attach_url_projects(url: str | None) -> BqProjects | None:
+    parts = _attach_url_parts(url)
+    data = parts.get("project", "")
+    if not data:
+        return None
+    return BqProjects(billing=parts.get("billing_project") or data, data=data)
+
+
+def attach_url_matches(recorded: str | None, projects: BqProjects | None) -> bool:
+    if projects is None or not projects.data:
+        return False
+    parts = _attach_url_parts(recorded)
+    if parts.get("project") != projects.data:
+        return False
+    if "billing_project" not in parts:
+        return True
+    return parts["billing_project"] == (projects.billing or projects.data)
+
+
+def _configured_bigquery_value(key: str, instance: Mapping[str, Any] | None) -> str:
+    if instance is not None:
+        return str(instance.get(key) or "").strip()
+    from app.instance_config import get_value
+
+    return str(get_value("data_source", "bigquery", key, default="") or "").strip()
+
+
+def bq_projects_for_default_connection(
+    row: dict | None, instance: Mapping[str, Any] | None = None
+) -> BqProjects | None:
+    import os
+
+    env_project = os.environ.get("BIGQUERY_PROJECT", "").strip()
+    if env_project:
+        return BqProjects(billing=env_project, data=env_project)
+    if row is not None:
+        config = row.get("config") or {}
+        data = str(config.get("project") or "").strip()
+        if not data:
+            return None
+        billing = (
+            str(config.get("billing_project") or "").strip()
+            or _configured_bigquery_value("billing_project", instance)
+            or data
+        )
+        return BqProjects(billing=billing, data=data)
+
+    billing = _configured_bigquery_value("billing_project", instance)
+    data = _configured_bigquery_value("project", instance)
     if not data:
         return None
     if not billing:

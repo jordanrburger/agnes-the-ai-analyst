@@ -13,13 +13,13 @@ import pytest
 pytest.importorskip("mcp", reason="mcp SDK not installed")
 
 from app.api.mcp.tools_generator import _make_passthrough_callable
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 
 def _register(input_schema):
     source = {"id": "src1", "name": "fake", "transport": "stdio", "command": "/bin/true"}
     fn = _make_passthrough_callable(source, "noarg_tool", input_schema)
-    mcp = FastMCP("Test", instructions="t")
+    mcp = MCPServer("Test", instructions="t")
     mcp.add_tool(fn, name="noarg_tool")
     tools = mcp._tool_manager.list_tools()
     return next(t for t in tools if t.name == "noarg_tool")

@@ -176,7 +176,10 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "export_watermarks": ["name"],
     # Per-user Google group sync clock (PG-only, migration 0175)
     "google_group_sync_state": ["user_id"],
+    "source_user_credentials": ["connection_key", "user_id"],
+    "source_oauth_flows": ["nonce"],
     "group_sync_state": ["user_id", "source"],
+    "materialized_result_bases": ["table_id"],
     # artifacts (0122) — PG-only with no DuckDB source; a version is keyed
     # by (artifact, number), a grant by (artifact, group), and a quota
     # counter by (scope, key, bucket) because the time bucket IS part of its
@@ -186,6 +189,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_grants": ["artifact_id", "group_id"],
     "artifact_counters": ["scope", "key", "bucket"],
     "artifact_search_index": ["artifact_id"],
+    "content_system_example_imports": ["example_slug"],
+    "agent_connection_sign_ins": ["agent_id", "source_id"],
     "design_system_versions": ["design_system_id", "number"],
     # artifacts wave 2 (0123) — PG-only with no DuckDB source. A stored
     # snapshot is keyed by (artifact, query name) because the object it

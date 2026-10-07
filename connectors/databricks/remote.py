@@ -230,6 +230,14 @@ def referenced_row_ids(sql: str, rows: Sequence[dict], default_catalog: str) -> 
     return ids
 
 
+def _databricks_access_denied(display: str) -> dict:
+    return {
+        "reason": "databricks_access_denied",
+        "table": display,
+        "message": f"You do not have access to the Databricks table '{display}'.",
+    }
+
+
 def _gate_table_references(
     sql: str,
     rows: Sequence[dict],
@@ -333,12 +341,7 @@ def _gate_table_references(
         if qualified and is_admin:
             continue
         if accessible is not None and row.get("id") not in accessible:
-            return {
-                "reason": "databricks_access_denied",
-                "table": display,
-                "registered_as": row.get("name"),
-                "message": f"You do not have access to the Databricks table '{row.get('name')}'.",
-            }
+            return _databricks_access_denied(display)
 
         # A qualified path names the PHYSICAL source, and `rewrite_sql`
         # substitutes policied tables by registry NAME (§5.2) — so for this
@@ -363,6 +366,8 @@ def _gate_table_references(
         # substitution.
         if qualified and policied_by_target and target_key is not None:
             policied = policied_by_target.get(target_key)
+            if policied is not None and accessible is not None and policied.get("id") not in accessible:
+                return _databricks_access_denied(display)
             if policied is not None:
                 return {
                     "reason": "dbx_path_policied",

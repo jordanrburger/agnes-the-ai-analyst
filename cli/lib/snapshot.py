@@ -135,6 +135,17 @@ def is_safe_name(name: str) -> bool:
     return isinstance(name, str) and _SAFE_NAME.fullmatch(name) is not None
 
 
+def with_refusal_hint(e: V2ClientError, hints: dict[str, str] | None) -> V2ClientError:
+    body = e.body if isinstance(e.body, dict) else {}
+    detail = body.get("detail")
+    if not hints or not isinstance(detail, dict) or detail.get("reason") not in hints:
+        return e
+    return V2ClientError(
+        status_code=e.status_code,
+        body={**body, "detail": {**detail, "hint": hints[detail["reason"]]}},
+    )
+
+
 def create_snapshot_core(
     *,
     table_id: str,
@@ -154,6 +165,7 @@ def create_snapshot_core(
     ttl: str | None = None,
     quiet: bool = False,
     open_db: Callable[..., Any] | None = None,
+    refusal_hints: dict[str, str] | None = None,
 ) -> SnapshotResult:
     import pyarrow.parquet as pq
 
@@ -224,9 +236,9 @@ def create_snapshot_core(
         try:
             est = post_json("/api/v2/scan/estimate", req)
         except V2ClientError as e:
-            raise SnapshotError(
-                f"Error: estimate failed: {e}", code="estimate_failed", exit_code=exit_code_for(e)
-            ) from e
+            detail = str(e)
+            message = detail if detail.startswith("Error:") else f"Error: estimate failed: {detail}"
+            raise SnapshotError(message, code="estimate_failed", exit_code=exit_code_for(e)) from e
         except httpx.HTTPError as e:
             raise SnapshotError(
                 f"Error: could not reach server ({e.__class__.__name__}). "
@@ -258,7 +270,11 @@ def create_snapshot_core(
     try:
         table, resp_headers = post_arrow("/api/v2/scan", req)
     except V2ClientError as e:
-        raise SnapshotError(f"Error: fetch failed: {e}", code="fetch_failed", exit_code=exit_code_for(e)) from e
+        raise SnapshotError(
+            f"Error: fetch failed: {with_refusal_hint(e, refusal_hints)}",
+            code="fetch_failed",
+            exit_code=exit_code_for(e),
+        ) from e
     if resp_headers.get("X-Agnes-Scan-Truncated"):
         raise SnapshotError(
             f"Error: {scan_truncated_error(name)}",

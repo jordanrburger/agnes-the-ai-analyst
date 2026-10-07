@@ -454,6 +454,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_foundation_mcp_enabled",
+        config_keys=("chat", "foundation_mcp_enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Lets the docker chat sandbox reach the HTTP foundation MCP tools "
+            "(`whoami` and the rest) as server `agnes-foundation`. Off: new sessions get "
+            "no `foundation_mcp` ticket and no `agnes-foundation` server, and "
+            "`POST /api/broker/agnes-foundation` answers 404 `foundation_mcp_disabled` "
+            "for sessions already running. The stdio `agnes` server is unaffected. Read "
+            "live by the broker per request and by the chat manager at each session spawn "
+            "— no restart needed."
+        ),
+    ),
+    Switch(
         name="session_analysis",
         config_keys=("session_analysis", "enabled"),
         env_var="AGNES_SESSION_ANALYSIS_ENABLED",
@@ -575,10 +594,11 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Offers every user the new artifacts list at /artifacts-preview: a banner on "
-            "/artifacts invites them and the preview collects visits and a thumbs vote with "
-            "an optional, admin-visible comment. Off hides the banner, the page and the "
-            "feedback API. Requires artifacts and the Postgres app-state backend."
+            "Offers every user two new artifacts lists to compare, /artifacts-preview (a "
+            "sidebar) and /artifacts-filters (search and filters): a banner on /artifacts "
+            "invites them and each page collects visits and a thumbs vote with an optional, "
+            "admin-visible comment. Off hides the banner, both pages and the feedback API. "
+            "Requires artifacts and the Postgres app-state backend."
         ),
     ),
     Switch(

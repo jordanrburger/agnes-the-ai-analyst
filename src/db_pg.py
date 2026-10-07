@@ -21,8 +21,10 @@ configuration error, not something to paper over.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import os
 import threading
+import time
 from typing import Iterator, Optional, TypedDict
 
 import sqlalchemy as sa
@@ -199,6 +201,37 @@ def _resolve_pool_settings() -> tuple[int, int, int]:
     return pool_size, max_overflow, pool_timeout
 
 
+_statement_bound_ms: contextvars.ContextVar[int] = contextvars.ContextVar("agnes_pg_statement_bound_ms", default=0)
+
+
+@contextlib.contextmanager
+def bounded_statements(timeout_ms: int) -> Iterator[None]:
+    token = _statement_bound_ms.set(max(0, int(timeout_ms)))
+    try:
+        yield
+    finally:
+        _statement_bound_ms.reset(token)
+
+
+STATEMENT_BOUND_SQLSTATES = frozenset({"55P03", "57014"})
+
+
+def exceeded_statement_bound(exc: BaseException) -> bool:
+    return getattr(getattr(exc, "orig", exc), "sqlstate", None) in STATEMENT_BOUND_SQLSTATES
+
+
+def _apply_statement_bound(conn: sa.Connection) -> None:
+    timeout_ms = _statement_bound_ms.get()
+    if timeout_ms > 0:
+        conn.exec_driver_sql(f"SET LOCAL lock_timeout = {timeout_ms}")
+        conn.exec_driver_sql(f"SET LOCAL statement_timeout = {timeout_ms}")
+
+
+def install_statement_bounds(engine: sa.Engine) -> None:
+    if not sa.event.contains(engine, "begin", _apply_statement_bound):
+        sa.event.listen(engine, "begin", _apply_statement_bound)
+
+
 def get_engine() -> sa.Engine:
     """Return the process-wide Engine, creating it on first call.
 
@@ -230,6 +263,7 @@ def get_engine() -> sa.Engine:
                 max_overflow,
                 pool_timeout,
             )
+            install_statement_bounds(_engine)
             _session_factory = sessionmaker(bind=_engine, future=True, expire_on_commit=False)
             # Attach the dev debug-toolbar query capture (idempotent; a no-op on
             # every non-debug request and in prod — see app/debug/postgres_panel.py).
@@ -402,6 +436,64 @@ RENUMBERED_REVISION_REPAIRS: dict[str, _RenumberedRevisionRepair] = {
     "0077_facts_ingest_runs": _RenumberedRevisionRepair(
         apply=("0077_ontology_drafts",),
         stamp="0078_facts_ingest_runs",
+    ),
+    "0179_source_user_credentials": _RenumberedRevisionRepair(
+        apply=(
+            "0179_agent_runs_attention_tool",
+            "0180_artifact_decisions",
+            "0181_artifact_comment_mentions",
+            "0182_artifact_search_links",
+            "0183_artifact_search_reindex",
+        ),
+        stamp="0184_source_user_credentials",
+    ),
+    "0180_source_user_credentials": _RenumberedRevisionRepair(
+        apply=(
+            "0180_artifact_decisions",
+            "0181_artifact_comment_mentions",
+            "0182_artifact_search_links",
+            "0183_artifact_search_reindex",
+        ),
+        stamp="0184_source_user_credentials",
+    ),
+    "0181_chat_session_origin": _RenumberedRevisionRepair(
+        apply=(
+            "0180_artifact_decisions",
+            "0181_artifact_comment_mentions",
+            "0182_artifact_search_links",
+            "0183_artifact_search_reindex",
+        ),
+        stamp="0185_chat_session_origin",
+    ),
+    "0181_source_user_credentials": _RenumberedRevisionRepair(
+        apply=(
+            "0181_artifact_comment_mentions",
+            "0182_artifact_search_links",
+            "0183_artifact_search_reindex",
+        ),
+        stamp="0184_source_user_credentials",
+    ),
+    "0182_chat_session_origin": _RenumberedRevisionRepair(
+        apply=(
+            "0181_artifact_comment_mentions",
+            "0182_artifact_search_links",
+            "0183_artifact_search_reindex",
+        ),
+        stamp="0185_chat_session_origin",
+    ),
+    "0182_source_user_credentials": _RenumberedRevisionRepair(
+        apply=(
+            "0182_artifact_search_links",
+            "0183_artifact_search_reindex",
+        ),
+        stamp="0184_source_user_credentials",
+    ),
+    "0183_chat_session_origin": _RenumberedRevisionRepair(
+        apply=(
+            "0182_artifact_search_links",
+            "0183_artifact_search_reindex",
+        ),
+        stamp="0185_chat_session_origin",
     ),
 }
 
@@ -1030,3 +1122,37 @@ def conversation_export_lease() -> Iterator[bool]:
             if acquired:
                 conn.execute(sa.text("SELECT pg_advisory_unlock(:key)"), {"key": _CONVERSATION_EXPORT_LEASE_ID})
                 conn.commit()
+
+
+_BIGQUERY_ENFORCEMENT_LEASE_ID = 0x41474E57
+
+_BIGQUERY_ENFORCEMENT_LEASE_WAIT_SECONDS = 15.0
+
+_BIGQUERY_ENFORCEMENT_LEASE_POLL_SECONDS = 0.1
+
+
+class BigQueryEnforcementLeaseBusy(TimeoutError):
+    pass
+
+
+@contextlib.contextmanager
+def bigquery_enforcement_lease() -> Iterator[None]:
+    if not _lease_use_pg():
+        yield
+        return
+    engine = get_engine()
+    with engine.connect() as conn:
+        deadline = time.monotonic() + _BIGQUERY_ENFORCEMENT_LEASE_WAIT_SECONDS
+        while not conn.execute(
+            sa.text("SELECT pg_try_advisory_lock(:key)"), {"key": _BIGQUERY_ENFORCEMENT_LEASE_ID}
+        ).scalar():
+            conn.commit()
+            if time.monotonic() >= deadline:
+                raise BigQueryEnforcementLeaseBusy("another BigQuery enforcement change holds the lease")
+            time.sleep(_BIGQUERY_ENFORCEMENT_LEASE_POLL_SECONDS)
+        conn.commit()
+        try:
+            yield
+        finally:
+            conn.execute(sa.text("SELECT pg_advisory_unlock(:key)"), {"key": _BIGQUERY_ENFORCEMENT_LEASE_ID})
+            conn.commit()

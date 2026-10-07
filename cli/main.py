@@ -139,12 +139,14 @@ from cli.commands.semantic_model import semantic_model_app
 from cli.commands.setup import setup_app
 from cli.commands.skills import skills_app
 from cli.commands.snapshot import snapshot_app
+from cli.commands.sources import sources_app
 from cli.commands.stack import stack_app
 from cli.commands.status import status_app
 from cli.commands.statusline import statusline_app
 from cli.commands.store import store_app
 from cli.commands.update import update_app
 from cli.commands.update_workspace import update_workspace_app
+from cli.commands.notifications import notifications_app
 from cli.commands.wallet import wallet_app
 from cli.commands.watch import watch_command
 
@@ -530,6 +532,7 @@ from cli.commands.auth import whoami as _whoami
 
 app.command("whoami", rich_help_panel=_PANEL_GETTING_STARTED)(_whoami)
 app.add_typer(status_app, name="status", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(notifications_app, name="notifications", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(update_app, name="update", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(changelog_app, name="changelog", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(self_upgrade_app, name="self-upgrade", rich_help_panel=_PANEL_GETTING_STARTED)
@@ -560,6 +563,7 @@ app.add_typer(disk_info_app, name="disk-info", rich_help_panel=_PANEL_DATA_QUERI
 # of #412). Bare top-level command, same shape as `query`/`describe`/`sample`.
 app.command("watch", rich_help_panel=_PANEL_DATA_QUERIES)(watch_command)
 app.add_typer(pull_app, name="pull", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(sources_app, name="sources", rich_help_panel=_PANEL_DATA_QUERIES)
 
 # --- Semantics & Knowledge ---
 app.add_typer(semantic_model_app, name="semantic-model", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)

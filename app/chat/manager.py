@@ -42,7 +42,7 @@ from app.chat.artifact_sources import (
     strip_prior_parts,
 )
 from app.chat.audit import hash_args, write_audit
-from app.chat.config import ChatConfig, concurrency_cap, sandbox_rails_url
+from app.chat.config import ChatConfig, concurrency_cap, foundation_mcp_enabled, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
 from app.chat.message_parts import (
@@ -81,6 +81,9 @@ from src.repositories import (
     use_pg,
     users_repo,
 )
+from src.source_access import session_audience
+from src.source_access.refusals import SourceAccessRefusal
+from src.source_access.session_origin import inherited_origin
 
 if TYPE_CHECKING:  # import cost only where it is free
     from app.chat.artifact_harvest import HarvestSummary
@@ -677,6 +680,13 @@ class ChatShuttingDown(Exception):
 #: ``LiveSession.delegation_depth`` (i.e. itself a delegate target) may not
 #: delegate further.
 _MAX_DELEGATION_DEPTH = 1
+
+
+def _default_origin_for_surface(surface, agent_id: str | None = None) -> str | None:
+    if surface == Surface.SLACK_THREAD:
+        return "slack_routed" if agent_id else "slack_thread"
+    return "slack_dm" if surface == Surface.SLACK_DM else None
+
 
 #: Frame types that carry the turn's id to the client (spec 3.2). Only the
 #: frames a reader can act on: the client needs the id to send feedback about
@@ -1281,6 +1291,15 @@ class _HarvestGate:
     def __init__(self) -> None:
         self.lock = asyncio.Lock()
         self.waiters = 0
+
+
+def _delegation_link(delegated_from: str | None, private: bool) -> dict:
+    link: dict = {}
+    if delegated_from is not None:
+        link["delegated_from"] = delegated_from
+    if private:
+        link["private"] = True
+    return link
 
 
 class ChatManager:
@@ -1974,7 +1993,9 @@ class ChatManager:
             status=status,
             # Only a turn that produced an answer has one to summarize; a
             # failed turn must not have a "what I did" invented for it.
-            summary=summarize_answer(frame.get("content")) if status == "succeeded" else None,
+            summary=summarize_answer(frame.get("content"))
+            if status == "succeeded" and not session_audience.is_private(live.chat_id)
+            else None,
             error_code=error_code,
             error_message=error_message,
             usage=usage,
@@ -2078,6 +2099,9 @@ class ChatManager:
         profile_context_json: dict | None = None,
         memory_off: bool = False,
         keep_session_ids: set[str] | None = None,
+        origin: str | None = None,
+        delegated_from: str | None = None,
+        private: bool = False,
     ) -> ChatSession:
         """``keep_session_ids``: sessions the empty-session sweep below must
         spare for THIS create even though they are neither live nor the
@@ -2203,7 +2227,9 @@ class ChatManager:
             # rebuilt LiveSession reads it back (`_delegation_depth_of`).
             delegation_depth=delegation_depth,
             profile_context=profile_context_json,
+            origin=origin if origin is not None else _default_origin_for_surface(surface, agent_id),
             memory_off=memory_off,
+            **_delegation_link(delegated_from, private),
         )
         # Record it in-process only where the backend cannot and the
         # fail-closed fallback would get it wrong — in practice an agent-API
@@ -4682,6 +4708,8 @@ class ChatManager:
             # ticket arrives in the `ticket_push` frame, the token never.
             if agent_id and await asyncio.to_thread(_agent_uses_git_broker, agent_id):
                 env["AGNES_GIT_BROKER"] = "1"
+        if not foundation_mcp_enabled():
+            env["AGNES_FOUNDATION_MCP"] = "0"
         argv = ["python3", "/work/runner.py", "--session-id", session.id]
         handle = await self._spawn_with_capacity_reclaim(
             workdir=session_dir, env=env, argv=argv, sandbox_template=sandbox_template
@@ -4875,7 +4903,14 @@ class ChatManager:
         # own _feature_gate() when the feature is off, so an unused ticket
         # never reaches a live route.
         data_apps = ticket_repo().mint(live.chat_id, "data_apps")
-        frame = {"type": "ticket_push", "main": main, "mcp": mcp, "data_apps": data_apps}
+        frame = {
+            "type": "ticket_push",
+            "main": main,
+            "mcp": mcp,
+            "data_apps": data_apps,
+        }
+        if foundation_mcp_enabled():
+            frame["foundation_mcp"] = ticket_repo().mint(live.chat_id, "foundation_mcp")
         # Git broker (§D of the 2026-09-23 autonomous-coding-agents design):
         # a `git` ticket exists only for a session whose agent holds a git
         # credential — every other sandbox's relay has no `/git` leg to open.
@@ -7021,6 +7056,24 @@ class ChatManager:
         live.last_activity = datetime.now(UTC)
         return True
 
+    @staticmethod
+    def _private_delegation_denied(chat_id: str, target_slug: str, caller_email: str) -> dict:
+        write_audit(
+            user_email=caller_email,
+            action="chat.delegation_denied",
+            details={"session_id": chat_id, "target_slug": target_slug, "reason": "session_private"},
+        )
+        return {
+            "status": "denied",
+            "reason": "session_private",
+            "agent_slug": target_slug,
+            "answer": None,
+            "message": (
+                "This conversation read data as you, so it can hand work only to your own agents. "
+                f"Start a new conversation to ask '{target_slug}'."
+            ),
+        }
+
     async def handle_delegation(
         self,
         chat_id: str,
@@ -7141,6 +7194,17 @@ class ChatManager:
                 "message": f"You are not permitted to run agent '{target_slug}'.",
             }
 
+        try:
+            child_private = await asyncio.to_thread(
+                session_audience.delegation_child_private,
+                chat_id,
+                caller_user_id=caller_user_id,
+                caller_email=caller_email,
+                target_owner_id=target.get("owner_user_id"),
+            )
+        except SourceAccessRefusal:
+            return self._private_delegation_denied(chat_id, target_slug, caller_email)
+
         from app.api.broker_agent_policy import check_budget
 
         year_month = datetime.now(UTC).strftime("%Y-%m")
@@ -7168,6 +7232,9 @@ class ChatManager:
                 surface=Surface.API,
                 agent_id=target["id"],
                 delegation_depth=live.delegation_depth + 1,
+                origin=await asyncio.to_thread(inherited_origin, chat_id),
+                delegated_from=chat_id,
+                private=child_private,
             )
         except ConcurrencyCapHit:
             return {
@@ -7193,6 +7260,25 @@ class ChatManager:
         )
 
         answer = sink.answer
+        if answer and not await asyncio.to_thread(session_audience.delegated_answer_may_return, chat_id, child.id):
+            write_audit(
+                user_email=caller_email,
+                action="chat.delegation_denied",
+                details={
+                    "session_id": chat_id,
+                    "child_session_id": child.id,
+                    "target_slug": target_slug,
+                    "reason": "session_not_private",
+                },
+            )
+            return {
+                "status": "denied",
+                "reason": "session_not_private",
+                "agent_slug": target_slug,
+                "answer": None,
+                "child_session_id": child.id,
+                "message": SourceAccessRefusal("session_not_private").to_detail()["hint"],
+            }
         write_audit(
             user_email=caller_email,
             action="chat.delegation",
@@ -9758,6 +9844,7 @@ def resolve_or_create_slack_session(
         # provider can never spawn, and the Slack de-dupe pinned the DM to
         # that dead row forever.
         session_id=engine_session_id(config),
+        origin=_default_origin_for_surface(surface, agent_id),
     )
 
 

@@ -580,9 +580,21 @@ def _settings(monkeypatch, values):
     monkeypatch.setattr("app.api.wallet_finance.get_value", fake)
 
 
+def _scan_state(env, *, checked_at, checked_through, failure=None, failed_at=None):
+    with env["repo"]._engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE wallets SET scan_cursor_block = 7, scan_cursor_hash = '0xhash', scan_checked_at = :c,"
+                " scan_cursor_time = :t, scan_failure = :f, scan_failed_at = :fa WHERE id = :w"
+            ),
+            {"c": checked_at, "t": checked_through, "f": failure, "fa": failed_at, "w": env["wallet"]["id"]},
+        )
+
+
 def test_overview_bad_settings_fall_back_to_defaults(env, chain, monkeypatch, caplog):
     import logging
 
+    _scan_state(env, checked_at=datetime.now(UTC), checked_through=datetime.now(UTC))
     overdue = _signed(env)
     _set(env, overdue, signed_at=datetime.now(UTC) - timedelta(minutes=20))
     for bad in ("abc", "-5", "0", None):
@@ -740,3 +752,52 @@ def test_person_lookup_only_for_people_on_wallet_records(env):
     assert env["client"].put(f"{API}/notices/{notice_id}/acknowledgement", headers=env["fin"]).status_code == 200
     assert lookup("fin1").status_code == 200
     assert env["client"].get(f"{API}/finance/people/owner1", headers=env["owner"]).status_code == 403
+
+
+def test_overview_folds_unconfirmed_purchases_into_a_stalled_reconciliation(env, chain):
+    now = datetime.now(UTC)
+    failed_at = now - timedelta(hours=18)
+    _scan_state(
+        env,
+        checked_at=now - timedelta(minutes=1),
+        checked_through=now - timedelta(hours=19),
+        failure="provider_refused_range",
+        failed_at=failed_at,
+    )
+    for _ in range(2):
+        purchase = _signed(env)
+        _set(env, purchase, signed_at=now - timedelta(hours=1))
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    recon = body["reconciliation"]
+    assert recon["status"] == "delayed"
+    assert recon["failure"] == "provider_refused_range"
+    assert datetime.fromisoformat(recon["failed_at"]) == failed_at
+    assert datetime.fromisoformat(recon["checked_through"]) == now - timedelta(hours=19)
+    live = [a for a in body["action_items"] if a["source"] == "live"]
+    assert [a["kind"] for a in live] == ["reconciliation_stale"]
+    card = live[0]
+    assert card["severity"] == "urgent"
+    assert card["title"] == "Agnes has not checked the wallet's payments for 19 hours"
+    assert "2 purchases" in card["detail"] and "too large" in card["detail"]
+
+
+def test_overview_keeps_overdue_settlement_while_reconciliation_is_current(env, chain):
+    now = datetime.now(UTC)
+    _scan_state(env, checked_at=now, checked_through=now - timedelta(minutes=14))
+    purchase = _signed(env)
+    _set(env, purchase, signed_at=now - timedelta(minutes=20))
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert body["reconciliation"]["status"] == "current"
+    assert body["reconciliation"]["failure"] is None
+    live = [a for a in body["action_items"] if a["source"] == "live"]
+    assert [a["kind"] for a in live] == ["overdue_settlement"]
+    assert live[0]["title"].endswith("not confirmed on chain")
+
+
+def test_reconciliation_current_exposes_the_scan_failure(env, chain):
+    now = datetime.now(UTC)
+    _scan_state(env, checked_at=now, checked_through=now, failure="provider_unavailable", failed_at=now)
+    current = env["client"].get(f"{API}/finance/reconciliation", headers=env["fin"]).json()["current"]
+    assert current["scan_failure"] == "provider_unavailable"
+    assert datetime.fromisoformat(current["scan_failed_at"]) == now
+    assert datetime.fromisoformat(current["checked_through"]) == now

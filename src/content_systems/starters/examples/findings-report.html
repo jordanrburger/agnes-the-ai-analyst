@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Planner 0.9.3 pilot review: not ready to expand, one high-severity stale-plan defect</title>
+<style>
+:root{color-scheme:light dark;--bg:#fbfaf7;--fg:#1d1c1a;--mu:#5e5a52;--ln:#ddd8cc;--cd:#ffffff;--ac:#1f5fbf;--ac2:#b8500a;--acs:#e9f0fc;--wr:#fdf1e6}
+@media (prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#ecebe8;--mu:#a6a39b;--ln:#34373d;--cd:#1b1e24;--ac:#82b1ff;--ac2:#ffa561;--acs:#1c2a40;--wr:#33261a}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:880px;margin:0 auto;padding:56px 24px 110px}
+h1{font-size:clamp(1.7rem,4.2vw,2.5rem);line-height:1.18;letter-spacing:-.022em;margin:0 0 .6em;padding-top:22px;border-top:6px solid var(--ac);text-wrap:balance}
+h2{font-size:1.45rem;line-height:1.3;letter-spacing:-.012em;margin:2.6em 0 .7em;padding-top:1.1em;border-top:1px solid var(--ln)}
+h3{font-size:1.1rem;margin:2em 0 .6em;padding:.35em .7em;background:var(--acs);border-left:4px solid var(--ac);border-radius:0 6px 6px 0}
+p{margin:.9em 0}
+.fiction{font-style:italic;color:var(--mu);font-size:.9rem;border-left:3px solid var(--ln);padding-left:.8em;margin:0 0 1.2em}
+.meta{font-size:.84rem;color:var(--mu);margin:0 0 1.4em}
+.lead{font-size:1.12rem;line-height:1.6;background:var(--acs);border-left:5px solid var(--ac);border-radius:0 10px 10px 0;padding:1em 1.2em;margin:0 0 1.6em}
+nav.toc{display:flex;flex-wrap:wrap;gap:.4em .5em;margin:0 0 2.2em;padding:0;font-size:.82rem}
+nav.toc a{color:var(--ac);text-decoration:none;border:1px solid var(--ln);border-radius:99px;padding:.15em .8em;background:var(--cd)}
+nav.toc a:hover,nav.toc a:focus{border-color:var(--ac);text-decoration:underline}
+a{color:var(--ac)}
+ul,ol{padding-left:1.4em}
+li{margin:.45em 0}
+ol li::marker{font-weight:700;color:var(--ac)}
+code{font:.86em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--acs);padding:.1em .35em;border-radius:4px}
+pre{background:var(--cd);border:1px solid var(--ln);border-radius:8px;padding:1em;overflow-x:auto;font:.82rem/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+pre code{background:none;padding:0}
+.tw{overflow-x:auto;margin:1.3em 0;border:1px solid var(--ln);border-radius:10px;background:var(--cd)}
+table{border-collapse:collapse;width:100%;font-size:.88rem;min-width:520px}
+table.wide{min-width:980px}
+th,td{padding:.55em .85em;border-bottom:1px solid var(--ln);vertical-align:top;text-align:left}
+th{background:var(--acs);font-weight:650}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:nth-child(even){background:color-mix(in srgb,var(--acs) 35%,transparent)}
+table[data-col="3"] th:nth-child(3),table[data-col="3"] td:nth-child(3){border-left:2px solid var(--ac);border-right:2px solid var(--ac)}
+table[data-col="3"] th:nth-child(3)::after{content:" (recommended)";font-weight:500;color:var(--mu)}
+figure{margin:2em 0;padding:18px 18px 14px;background:var(--cd);border:1px solid var(--ln);border-radius:14px}
+figure svg{width:100%;height:auto;display:block}
+figcaption{font-size:.86rem;color:var(--mu);margin-top:.9em;line-height:1.55}
+figcaption strong{color:var(--fg)}
+figcaption .tx{display:block;margin-top:.35em}
+details{margin-top:.8em;font-size:.86rem}
+summary{cursor:pointer;color:var(--ac)}
+svg text{fill:var(--fg);font:13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+svg .tm{fill:var(--mu)}
+svg .tb{font-weight:700}
+svg .ts{font-size:11px}
+svg .tl{font-size:15px;font-weight:700}
+svg .grid{stroke:var(--ln);stroke-width:1}
+svg .ax{stroke:var(--mu);stroke-width:1.2}
+svg .zero{stroke:var(--fg);stroke-width:1.5;stroke-dasharray:5 4}
+svg .s1{stroke:var(--ac);fill:var(--ac)}
+svg .s2{stroke:var(--ac2);fill:var(--ac2)}
+svg .l1{stroke:var(--ac);stroke-width:3;fill:none}
+svg .l2{stroke:var(--ac2);stroke-width:3;fill:none;stroke-dasharray:8 5}
+svg .box{fill:var(--bg);stroke:var(--fg);stroke-width:1.5}
+svg .boxa{fill:var(--acs);stroke:var(--ac);stroke-width:2}
+svg .boxw{fill:var(--wr);stroke:var(--ac2);stroke-width:2}
+svg .dbl{fill:none;stroke:var(--ac2);stroke-width:2}
+svg .dash{fill:var(--bg);stroke:var(--fg);stroke-width:1.5;stroke-dasharray:5 3}
+svg .arr{stroke:var(--fg);stroke-width:1.8;fill:none}
+svg .arrh{fill:var(--fg)}
+svg .pbg{fill:var(--cd)}
+svg .pln{stroke:var(--fg);stroke-width:2}
+svg .pdt{fill:var(--fg)}
+svg .out{stroke:var(--fg);stroke-width:1.4}
+svg .bar1{fill:var(--ac)}
+svg .bad{fill:var(--ac2)}
+svg .badge{fill:var(--fg)}
+svg text.badget{fill:var(--bg);font-size:11px;font-weight:700}
+svg text.onbar{fill:#fff;font-weight:700}
+@media print{body{background:#fff}}
+</style>
+</head>
+<body>
+<main>
+<article>
+<h1>Planner 0.9.3 pilot review: not ready to expand, one high-severity stale-plan defect</h1>
+<p class="fiction"><em>Copper Finch Meals and every number here are fictional; this is a worked example of <code>agnes/findings-report@2</code>.</em></p>
+<p class="meta">Reader: Head of Dispatch. Owner: Quality Review. Status: final. Updated 6 Oct 2026; evidence as of 5 Oct 2026.</p>
+<p class="lead">Not ready to expand: four findings (1 high, 2 medium, 1 low). Fix F-01 and F-02 before extending the pilot; F-03 and F-04 are inspection-only.</p>
+<nav class="toc" aria-label="Sections"><a href="#scope">Scope</a><a href="#coverage">Coverage</a><a href="#findings">Findings</a><a href="#next-steps">Next steps</a><a href="#appendix">Appendix</a></nav>
+<!-- cs:scope -->
+<h2 id="scope">Scope</h2>
+<p><strong>Examined:</strong> route planner 0.9.3 in hourly mode, as run in the North and Harbor pilot depots, on a staging copy of the pilot configuration (console build 2.8). Reviewed 24 Sep to 5 Oct 2026.</p>
+<p><strong>Criteria:</strong> the right parcel on the right van inside the right window, and an operator who is told when the plan cannot be trusted.</p>
+<p><strong>Method:</strong> staging runs on 2 Oct (E6), review of the planner incident log (E2) and depot notes (E3), the delivery export (E1) and the dispatcher survey (E4).</p>
+<p><strong>Excluded:</strong> the driver app, the traffic vendor's internals, the seven static-mode depots, and any security review.</p>
+<!-- cs:coverage -->
+<h2 id="coverage">Coverage</h2>
+<p>24 planned checks: 15 passed, 2 failed, 2 blocked, 5 untested by execution.</p>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Area"><table><thead><tr><th scope="col">Area</th><th scope="col">Checks</th><th scope="col">Passed</th><th scope="col">Failed</th><th scope="col">Blocked</th><th scope="col">Untested</th></tr></thead><tbody><tr><td>Staleness and refresh</td><td>6</td><td>3</td><td>1</td><td>2</td><td>0</td></tr><tr><td>Load pinning</td><td>5</td><td>3</td><td>1</td><td>0</td><td>1</td></tr><tr><td>Delivery windows</td><td>4</td><td>3</td><td>0</td><td>0</td><td>1</td></tr><tr><td>Fallback and console</td><td>5</td><td>4</td><td>0</td><td>0</td><td>1</td></tr><tr><td>Capacity and restart</td><td>4</td><td>2</td><td>0</td><td>0</td><td>2</td></tr><tr><td><strong>Total</strong></td><td><strong>24</strong></td><td><strong>15</strong></td><td><strong>2</strong></td><td><strong>2</strong></td><td><strong>5</strong></td></tr></tbody></table></div>
+<p>Takeaway: the two failed checks sit in staleness and pinning; the gaps sit in feed latency, one pinning check, delivery windows, the timed fallback test and capacity and restart. Text equivalent: the table above.</p>
+<figure><svg viewBox="0 0 700 290" role="img" aria-labelledby="p4t p4e"><title id="p4t">Check results by area</title><desc id="p4e">Five areas; the failures sit in staleness and load pinning, and the blocked checks in staleness.</desc><defs><pattern id="p4h" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="pbg" width="8" height="8"/><line class="pln" x1="0" y1="0" x2="0" y2="8"/></pattern><pattern id="p4d" width="7" height="7" patternUnits="userSpaceOnUse"><rect class="pbg" width="7" height="7"/><circle class="pdt" cx="3.5" cy="3.5" r="1.4"/></pattern><pattern id="p4x" width="8" height="8" patternUnits="userSpaceOnUse"><rect class="pbg" width="8" height="8"/><path class="pln" d="M0 0L8 8M8 0L0 8" style="stroke-width:1.4"/></pattern><marker id="p4a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="arrh" d="M0 0L10 5L0 10z"/></marker></defs><text x="8" y="42" class="tb" text-anchor="start"><tspan x="8" dy="0">Staleness and refresh</tspan></text><rect x="190" y="20" width="234" height="32" class="bar1"/><text x="307.0" y="41" class="onbar tb" text-anchor="middle"><tspan x="307.0" dy="0">3</tspan></text><rect x="424" y="20" width="78" height="32" fill="url(#p4x)" class="out"/><rect x="452.0" y="27" width="22" height="18" rx="4" class="pbg"/><text x="463.0" y="41" class="tb" text-anchor="middle"><tspan x="463.0" dy="0">1</tspan></text><rect x="502" y="20" width="156" height="32" fill="url(#p4h)" class="out"/><rect x="569.0" y="27" width="22" height="18" rx="4" class="pbg"/><text x="580.0" y="41" class="tb" text-anchor="middle"><tspan x="580.0" dy="0">2</tspan></text><text x="8" y="88" class="tb" text-anchor="start"><tspan x="8" dy="0">Load pinning</tspan></text><rect x="190" y="66" width="234" height="32" class="bar1"/><text x="307.0" y="87" class="onbar tb" text-anchor="middle"><tspan x="307.0" dy="0">3</tspan></text><rect x="424" y="66" width="78" height="32" fill="url(#p4x)" class="out"/><rect x="452.0" y="73" width="22" height="18" rx="4" class="pbg"/><text x="463.0" y="87" class="tb" text-anchor="middle"><tspan x="463.0" dy="0">1</tspan></text><rect x="502" y="66" width="78" height="32" class="dash"/><text x="541.0" y="87" class="tb" text-anchor="middle"><tspan x="541.0" dy="0">1</tspan></text><text x="8" y="134" class="tb" text-anchor="start"><tspan x="8" dy="0">Delivery windows</tspan></text><rect x="190" y="112" width="234" height="32" class="bar1"/><text x="307.0" y="133" class="onbar tb" text-anchor="middle"><tspan x="307.0" dy="0">3</tspan></text><rect x="424" y="112" width="78" height="32" class="dash"/><text x="463.0" y="133" class="tb" text-anchor="middle"><tspan x="463.0" dy="0">1</tspan></text><text x="8" y="180" class="tb" text-anchor="start"><tspan x="8" dy="0">Fallback and console</tspan></text><rect x="190" y="158" width="312" height="32" class="bar1"/><text x="346.0" y="179" class="onbar tb" text-anchor="middle"><tspan x="346.0" dy="0">4</tspan></text><rect x="502" y="158" width="78" height="32" class="dash"/><text x="541.0" y="179" class="tb" text-anchor="middle"><tspan x="541.0" dy="0">1</tspan></text><text x="8" y="226" class="tb" text-anchor="start"><tspan x="8" dy="0">Capacity and restart</tspan></text><rect x="190" y="204" width="156" height="32" class="bar1"/><text x="268.0" y="225" class="onbar tb" text-anchor="middle"><tspan x="268.0" dy="0">2</tspan></text><rect x="346" y="204" width="156" height="32" class="dash"/><text x="424.0" y="225" class="tb" text-anchor="middle"><tspan x="424.0" dy="0">2</tspan></text><rect x="190" y="262" width="24" height="16" class="bar1"/><text x="222" y="275" class="ts" text-anchor="start"><tspan x="222" dy="0">Passed</tspan></text><rect x="310" y="262" width="24" height="16" fill="url(#p4x)" class="out"/><text x="342" y="275" class="ts" text-anchor="start"><tspan x="342" dy="0">Failed</tspan></text><rect x="430" y="262" width="24" height="16" fill="url(#p4h)" class="out"/><text x="462" y="275" class="ts" text-anchor="start"><tspan x="462" dy="0">Blocked</tspan></text><rect x="550" y="262" width="24" height="16" class="dash"/><text x="582" y="275" class="ts" text-anchor="start"><tspan x="582" dy="0">Untested</tspan></text></svg><figcaption><strong>Takeaway:</strong> failures cluster in staleness and load pinning; untested checks are gaps, not passes.<span class="tx">Text equivalent: staleness and refresh: 3 passed, 1 failed, 2 blocked; load pinning: 3 passed, 1 failed, 1 untested; delivery windows: 3 passed, 1 untested; fallback and console: 4 passed, 1 untested; capacity and restart: 2 passed, 2 untested. Total 24 checks: 15 passed, 2 failed, 2 blocked, 5 untested. Passed is solid, failed crosshatched, blocked striped, untested dashed outline.</span></figcaption></figure>
+<p>Effect on the verdict: two feed-latency checks were blocked because the vendor sandbox was unavailable, and capacity at 5,000 orders an hour and restart during a refresh were not run. The report makes no statement about those areas; an area without a finding is not an area shown to be safe.</p>
+<!-- cs:findings -->
+<h2 id="findings">Findings</h2>
+<p>Severity scale: <strong>High</strong>, customers receive late or wrong orders and no operator is warned; <strong>Medium</strong>, wrong orders in limited volume or a workaround is needed; <strong>Low</strong>, slows recovery only.</p>
+<div class="tw" role="region" tabindex="0" aria-label="Table: ID"><table><thead><tr><th scope="col">ID</th><th scope="col">Severity</th><th scope="col">Confidence</th><th scope="col">Area</th><th scope="col">Status</th></tr></thead><tbody><tr><td>F-01</td><td>High</td><td>High</td><td>Staleness</td><td>Reproduced</td></tr><tr><td>F-02</td><td>Medium</td><td>Medium</td><td>Load pinning</td><td>Reproduced</td></tr><tr><td>F-03</td><td>Medium</td><td>Low</td><td>Delivery windows</td><td>Inspection-only</td></tr><tr><td>F-04</td><td>Low</td><td>Medium</td><td>Fallback console</td><td>Inspection-only</td></tr></tbody></table></div>
+<figure><svg viewBox="0 0 720 292" role="img" aria-labelledby="p5t p5e"><title id="p5t">Findings by severity and confidence</title><desc id="p5e">F-01 is high severity with high confidence; F-02 and F-03 are medium severity; F-04 is low severity.</desc><defs><pattern id="p5h" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="pbg" width="8" height="8"/><line class="pln" x1="0" y1="0" x2="0" y2="8"/></pattern><pattern id="p5d" width="7" height="7" patternUnits="userSpaceOnUse"><rect class="pbg" width="7" height="7"/><circle class="pdt" cx="3.5" cy="3.5" r="1.4"/></pattern><pattern id="p5x" width="8" height="8" patternUnits="userSpaceOnUse"><rect class="pbg" width="8" height="8"/><path class="pln" d="M0 0L8 8M8 0L0 8" style="stroke-width:1.4"/></pattern><marker id="p5a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="arrh" d="M0 0L10 5L0 10z"/></marker></defs><text x="405.0" y="18" class="tb" text-anchor="middle"><tspan x="405.0" dy="0">Confidence</tspan></text><text x="215.0" y="34" class="tm ts" text-anchor="middle"><tspan x="215.0" dy="0">High</tspan></text><text x="405.0" y="34" class="tm ts" text-anchor="middle"><tspan x="405.0" dy="0">Medium</tspan></text><text x="595.0" y="34" class="tm ts" text-anchor="middle"><tspan x="595.0" dy="0">Low</tspan></text><text x="8" y="34" class="tb" text-anchor="start"><tspan x="8" dy="0">Severity</tspan></text><text x="110" y="79.0" class="tb" text-anchor="end"><tspan x="110" dy="0">High</tspan></text><rect x="120" y="40" width="190" height="70" class="box" style="stroke:var(--ln)"/><rect x="310" y="40" width="190" height="70" class="box" style="stroke:var(--ln)"/><rect x="500" y="40" width="190" height="70" class="box" style="stroke:var(--ln)"/><text x="110" y="149.0" class="tb" text-anchor="end"><tspan x="110" dy="0">Medium</tspan></text><rect x="120" y="110" width="190" height="70" class="box" style="stroke:var(--ln)"/><rect x="310" y="110" width="190" height="70" class="box" style="stroke:var(--ln)"/><rect x="500" y="110" width="190" height="70" class="box" style="stroke:var(--ln)"/><text x="110" y="219.0" class="tb" text-anchor="end"><tspan x="110" dy="0">Low</tspan></text><rect x="120" y="180" width="190" height="70" class="box" style="stroke:var(--ln)"/><rect x="310" y="180" width="190" height="70" class="box" style="stroke:var(--ln)"/><rect x="500" y="180" width="190" height="70" class="box" style="stroke:var(--ln)"/><rect x="134" y="52" width="162" height="46" rx="8" class="boxa"/><text x="215.0" y="72" class="tb" text-anchor="middle"><tspan x="215.0" dy="0">F-01</tspan></text><text x="215.0" y="88" class="ts" text-anchor="middle"><tspan x="215.0" dy="0">Reproduced</tspan></text><rect x="324" y="122" width="162" height="46" rx="8" class="boxa"/><text x="405.0" y="142" class="tb" text-anchor="middle"><tspan x="405.0" dy="0">F-02</tspan></text><text x="405.0" y="158" class="ts" text-anchor="middle"><tspan x="405.0" dy="0">Reproduced</tspan></text><rect x="514" y="122" width="162" height="46" rx="8" class="dash"/><text x="595.0" y="142" class="tb" text-anchor="middle"><tspan x="595.0" dy="0">F-03</tspan></text><text x="595.0" y="158" class="ts" text-anchor="middle"><tspan x="595.0" dy="0">Inspection-only</tspan></text><rect x="324" y="192" width="162" height="46" rx="8" class="dash"/><text x="405.0" y="212" class="tb" text-anchor="middle"><tspan x="405.0" dy="0">F-04</tspan></text><text x="405.0" y="228" class="ts" text-anchor="middle"><tspan x="405.0" dy="0">Inspection-only</tspan></text><rect x="120" y="266" width="24" height="14" rx="4" class="boxa"/><text x="150" y="278" class="ts" text-anchor="start"><tspan x="150" dy="0">Reproduced</tspan></text><rect x="250" y="266" width="24" height="14" rx="4" class="dash"/><text x="280" y="278" class="ts" text-anchor="start"><tspan x="280" dy="0">Inspection-only</tspan></text></svg><figcaption><strong>Takeaway:</strong> only F-01 is both high severity and high confidence; two of four findings rest on inspection alone.<span class="tx">Text equivalent: F-01: high severity, high confidence, reproduced. F-02: medium severity, medium confidence, reproduced. F-03: medium severity, low confidence, inspection-only. F-04: low severity, medium confidence, inspection-only. Solid outline means reproduced, dashed means inspection-only.</span></figcaption></figure>
+<h3>F-01 Stale plan is shown as current when the traffic feed times out</h3>
+<ul><li><strong>Severity:</strong> High, because late meals reach customers and nobody is told. <strong>Confidence:</strong> high; reproduced five of five times and matched to three production episodes.</li><li><strong>Location:</strong> refresh job and the console "Plan status" panel, planner 0.9.3.</li><li><strong>Preconditions:</strong> hourly mode on; the traffic feed does not answer within 60 seconds.</li><li><strong>Expected:</strong> the console marks the plan stale. <strong>Actual:</strong> the previous plan stays in force and the console reads "Plan current".</li><li><strong>Evidence:</strong> E6 rows 1 to 5 (2 Oct); E2 entries of 12 Sep, 28 Sep and 1 Oct. Verified.</li><li><strong>Reproduction:</strong> in staging, make the feed drop connections, trigger a refresh, read the console after 61 seconds.</li><li><strong>Impact:</strong> 212 orders in three episodes, 163 late.</li><li><strong>Fix:</strong> show plan age; raise a banner when a plan is more than 20 minutes older than it should be.</li><li><strong>Verification:</strong> a forced timeout raises the banner within 20 minutes in 10 of 10 runs.</li></ul>
+<h3>F-02 A loaded parcel moves to another van on refresh</h3>
+<ul><li><strong>Severity:</strong> Medium, because volume is small but parcels are handled twice. <strong>Confidence:</strong> medium; reproduced four of five times, and the production link is inferred from scan logs.</li><li><strong>Location:</strong> assignment step of the refresh, planner 0.9.3.</li><li><strong>Preconditions:</strong> a driver is added after loading starts and a refresh runs.</li><li><strong>Expected:</strong> the parcel stays on its van. <strong>Actual:</strong> the parcel is reassigned and two vans show it.</li><li><strong>Evidence:</strong> E6 rows 6 to 10; E1 scan events for 17 orders. Verified in staging, inferred in production.</li><li><strong>Reproduction:</strong> in staging, start loading, add a driver, trigger a refresh, compare the van lists.</li><li><strong>Impact:</strong> 17 orders, 9 late.</li><li><strong>Fix:</strong> pin a parcel to its van from the loaded scan onward.</li><li><strong>Verification:</strong> 20 forced refreshes move no loaded parcel.</li></ul>
+<h3>F-03 Customer window changes made after 05:00 are not applied</h3>
+<ul><li><strong>Severity:</strong> Medium, because the customer's own request is ignored. <strong>Confidence:</strong> low; not reproduced.</li><li><strong>Location:</strong> window input of the refresh. <strong>Preconditions:</strong> a customer changes the delivery window after 05:00.</li><li><strong>Expected:</strong> the next refresh uses the new window. <strong>Actual:</strong> the planner log shows the 05:00 window snapshot being used (inferred).</li><li><strong>Evidence:</strong> log review of E2 and E3: 38 pilot orders delivered outside an amended window. Inspection-only.</li><li><strong>Reproduction:</strong> none yet; the staging check is untested (Coverage).</li><li><strong>Impact:</strong> 38 orders, at most; some may have been late for other reasons.</li><li><strong>Fix:</strong> read live windows at each refresh.</li><li><strong>Verification:</strong> reproduce first in staging, then confirm the next refresh uses the new window.</li></ul>
+<h3>F-04 The fallback control is hard to find</h3>
+<ul><li><strong>Severity:</strong> Low, because it slows recovery rather than causing the failure. <strong>Confidence:</strong> medium that discoverability is a problem, based on six survey responses and console inspection; recovery delay has not been measured.</li><li><strong>Location:</strong> console menu "Plan options", labelled "Use static plan", with no confirmation text.</li><li><strong>Preconditions:</strong> a dispatcher needs the fallback during a stale plan.</li><li><strong>Expected:</strong> the control is visible where the problem shows. <strong>Actual:</strong> 6 of 14 surveyed dispatchers could not find it unaided (E4).</li><li><strong>Evidence:</strong> E4 survey; console inspection on 3 Oct.</li><li><strong>Inspection basis:</strong> the console menu path and label were read on 3 Oct, and the survey responses were counted. A timed recovery test has not been run (see Coverage).</li><li><strong>Impact:</strong> minutes added to recovery during a stale plan.</li><li><strong>Fix:</strong> offer the control inside the stale banner from F-01.</li><li><strong>Verification:</strong> 9 of 10 dispatchers reach the fallback within two minutes in a timed walk-through.</li></ul>
+<!-- cs:next-steps -->
+<h2 id="next-steps">Next steps</h2>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Finding"><table><thead><tr><th scope="col">Finding</th><th scope="col">Action</th><th scope="col">Owner</th><th scope="col">Due</th><th scope="col">Closed when</th></tr></thead><tbody><tr><td>F-01</td><td>Ship the stale banner and plan age</td><td>Planner platform owner</td><td>16 Oct 2026</td><td>10 of 10 forced timeouts raise the banner</td></tr><tr><td>F-02</td><td>Ship load pinning</td><td>Planner platform owner</td><td>23 Oct 2026</td><td>20 forced refreshes move no loaded parcel</td></tr><tr><td>F-03</td><td>Reproduce in staging, then fix</td><td>Planner platform owner</td><td>13 Oct 2026</td><td>Reproduction recorded, then fix verified</td></tr><tr><td>F-04</td><td>Put the fallback in the banner and add confirmation text</td><td>Planner platform owner; the Dispatch training lead verifies the timed walk-through</td><td>30 Oct 2026</td><td>Timed walk-through passes</td></tr></tbody></table></div>
+<p>Do not extend the pilot to more depots until F-01 and F-02 are closed.</p>
+<!-- cs:appendix -->
+<h2 id="appendix">Appendix</h2>
+<p><strong>Evidence list.</strong> E1 <code>delivery_events</code> export, as of 5 Oct 2026 06:00. E2 planner incident log, entries of 12 Sep, 28 Sep and 1 Oct. E3 depot notes, Harbor, 7 Sep. E4 dispatcher survey, 14 of 18 responses. E6 staging test sheet of 2 Oct 2026, rows 1 to 10.</p>
+<p><strong>Production episodes behind F-01.</strong></p>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Date"><table><thead><tr><th scope="col">Date</th><th scope="col">Depot</th><th scope="col">Orders</th><th scope="col">Late</th></tr></thead><tbody><tr><td>12 Sep</td><td>Harbor</td><td>71</td><td>55</td></tr><tr><td>28 Sep</td><td>North</td><td>80</td><td>58</td></tr><tr><td>1 Oct</td><td>North</td><td>61</td><td>50</td></tr><tr><td><strong>Total</strong></td><td></td><td><strong>212</strong></td><td><strong>163</strong></td></tr></tbody></table></div>
+<p>The three episodes affected 212 orders, including 163 late deliveries. These observations establish exposure; they do not quantify how many late deliveries a guarded planner would prevent.</p>
+</article>
+</main>
+</body>
+</html>

@@ -66,7 +66,8 @@
     {
       "path": "/admin/agents",
       "maxDiffRatio": 0.001,
-      "masks": []
+      "masks": [".adm-ag-pill", "[data-slot=\"badge\"]"],
+      "reason": "The status and owner chips (Ready / Draft / Default / Left / System / Account gone) are design-system Badges in React, which lay out as their own line, while the legacy pill sits inline beside the name (`Memory CuratorReady`); the chip text is asserted by the unit tests, so the gate compares everything around it."
     },
     {
       "path": "/admin/contribute-skill",
@@ -154,7 +155,8 @@
     {
       "path": "/admin/mcp-sources",
       "maxDiffRatio": 0.001,
-      "masks": []
+      "masks": [".index-toolbar__end", ".mcp-toolbar .btn", ".state-panel button", "#mcp-empty .btn"],
+      "reason": "The React page's connect button opens the server catalog in a side panel; the Jinja twin has no panel and its button links to the guided builder. Same label and same place, a button against a link, so the two connect controls (toolbar and empty state) are masked. The instance-wide seed registers one MCP source, so a row is compared: both twins derive its status through the same rules (McpStatus.sourceStatus in the Jinja twin) and lay the name out in a flex cell; the React logo is aria-hidden."
     },
     {
       "path": "/admin/mcp-sources/new",
@@ -285,6 +287,17 @@
       "maxDiffRatio": 0.001,
       "masks": [],
       "skip": "Behind a feature switch the gate server cannot turn on. validate_artifacts() (app/startup_guards.py) refuses startup unless `artifacts.host` and `artifacts.object_store.bucket` are configured AND the app-state backend is Postgres (artifacts is a PG-only feature under the A3 ratchet), so AGNES_ARTIFACTS_ENABLED=1 in web/gates/serve.sh would fail the DuckDB-backed gate server's own startup rather than render this page. With the switch off the route 302s to `/`, the redirect dispatcher, which lands on /how-it-works. Unblocked by a gate server on Postgres with a reader host and an object-store bucket configured."
+    },
+    {
+      "path": "/artifacts-access",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/artifacts-filters",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Behind the artifacts_list_preview switch, which also needs artifacts enabled and the Postgres app-state backend; the DuckDB-backed gate server cannot satisfy either (see /artifacts above), so the route redirects away. Unblocked together with /artifacts-preview by a gate server on Postgres with a reader host and an object-store bucket."
     },
     {
       "path": "/artifacts-preview",
@@ -484,6 +497,12 @@
       "redirectOnly": true
     },
     {
+      "path": "/me/memories",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Postgres-only page: the notes live in the Postgres-only agent memory store and the page's guard (app/chat/user_memory.py::chat_user_memory_available) also needs the chat_user_memory switch, so on this DuckDB-backed gate server it redirects home. Covered by web/src/routes/me/memories.test.tsx."
+    },
+    {
       "path": "/me/memory-mining",
       "maxDiffRatio": 0.001,
       "masks": []
@@ -510,6 +529,12 @@
       "path": "/news",
       "maxDiffRatio": 0.001,
       "masks": []
+    },
+    {
+      "path": "/notifications",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Postgres-only data: the notification inbox is a Postgres-only table (A3 PG-first ratchet), so on this DuckDB-backed gate server the page renders only the typed requires-Postgres error from its API. Covered by web/src/routes/notifications.test.tsx."
     },
     {
       "path": "/privacy",
@@ -635,6 +660,20 @@
       "maxDiffRatio": 0.001,
       "masks": [],
       "seed": "data-package"
+    },
+    {
+      "path": "/admin/mcp-tools/{tool_id}/grants",
+      "maxDiffRatio": 0.001,
+      "masks": [".gr-back", ".page-header__back", ".gr-card:has(#tool-meta-line)", "#tool-summary", ".gr-origin-chip", "[data-slot=\"badge\"]", "thead"],
+      "reason": "The React page redesigns the tool card: name, mode and mutating badges and a linked source replace the legacy one-line `upstream · mode · source` read-out, so the two cards are masked and asserted by the page's unit tests. The legacy back link spells its arrow as text; React hides it from readers. The System/origin chips are inline text in the legacy list and a design-system Badge on their own line in React. React adds a table header the legacy list has none of.",
+      "seed": "mcp-tool"
+    },
+    {
+      "path": "/connections/{source_id}",
+      "maxDiffRatio": 0.001,
+      "masks": [".detail-hero__meta", ".detail-side__title", ".detail-page__aside .pattern-section__heading", "thead"],
+      "reason": "The page header pattern has no meta slot, so the legacy hero meta line (tool count and Shared connection) has no React counterpart; the same facts are in the Facts section. Legacy side titles are uppercased by CSS and the Facts box is untitled there, while React titles every section card. React adds a table header to the tools list.",
+      "seed": "mcp-connection"
     }
   ]
 }

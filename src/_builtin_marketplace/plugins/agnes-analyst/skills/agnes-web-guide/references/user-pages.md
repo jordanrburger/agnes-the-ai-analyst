@@ -76,8 +76,8 @@ user sees there, and when to send them.
   *Design systems* tab opens `/artifacts/design-systems`, the versioned
   token/component-bundle gallery every signed-in user can browse, and its
   *Content systems* tab opens `/artifacts/content-systems`, the gallery of
-  ways to compose and write a document (built-in and Store ones) with a
-  guide for each (a worked example only for built-in ones, not Store ones) and an *Add content system* dialog. Rows open
+  ways to compose and write a document, in two groups: *Document types* (how it is composed) and *Writing styles* (how its sentences are written), built-in and Store ones, with a
+  guide for each (a worked example only for built-in document types, not Store ones) and an *Add content system* dialog. Rows open
   `/artifacts/{id}` — link (copy/rotate/password), People & access (the
   Reader / Commenter / Editor roles, who may comment and who sees the
   comments), versions with pin/delete, the Comments panel (passage and
@@ -150,6 +150,8 @@ user sees there, and when to send them.
   active days with per-team participation; it never shows anyone's prompt
   text.
 - `/me/memory-mining` — opt in/out of memory mining over their sessions.
+- `/me/memories` — see, add, edit, remove and restore the notes Agnes remembers about them, and turn memory on or off.
+- `/notifications` — their notification inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it and a link to where they act; mark one or all as read. Only on instances whose app state runs on Postgres.
 - `/me/issues` — the reports they've filed with "Report a problem" (rail foot
   button or account menu): status, replies and age at a glance, and a detail
   view with the auto-captured context, the screenshot when there is one, and

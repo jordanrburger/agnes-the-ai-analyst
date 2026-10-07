@@ -293,3 +293,82 @@ def test_a_caller_with_no_table_still_gets_the_metrics_they_may_see(world):
     out = src.gather_overview_inputs(USER, None, as_of=AS_OF)
     assert out is not None
     assert [m.id for m in out.metrics] == ["ops/headcount"]
+
+
+BIGQUERY_COPIES = [
+    {
+        "id": "bq_local",
+        "name": "bq_local",
+        "query_mode": "local",
+        "source_type": "bigquery",
+        "bucket": "fin",
+        "source_table": "bq_local",
+        "description": "A BigQuery table read on the server.",
+    },
+    {
+        "id": "bq_mat",
+        "name": "bq_mat",
+        "query_mode": "materialized",
+        "source_type": "bigquery",
+        "bucket": "fin",
+        "source_table": "bq_mat",
+        "description": "A materialized BigQuery result.",
+    },
+]
+
+
+@pytest.fixture
+def bigquery_world(world, monkeypatch):
+    monkeypatch.setattr(src, "_registry_rows", lambda: [*REGISTRY, *BIGQUERY_COPIES])
+    world.state.allowed = None
+    world.state.own = [
+        {"table_id": "bq_local", "queries": 9, "failed": 0, "registered": True},
+        {"table_id": "bq_mat", "queries": 8, "failed": 0, "registered": True},
+        {"table_id": "orders", "queries": 5, "failed": 0, "registered": True},
+    ]
+    return world
+
+
+def _snapshot_in(monkeypatch, mode: str) -> None:
+    from src.source_access import modes
+
+    snapshot = modes.EnforcementSnapshot(
+        [*REGISTRY, *BIGQUERY_COPIES],
+        modes.ConnectionView(by_id={}, default={"id": "bq", "config": {"enforcement_mode": mode}}),
+        default_project="data-prj",
+    )
+    monkeypatch.setattr(modes, "current_snapshot", lambda: snapshot)
+
+
+def test_passthrough_withholds_bigquery_columns_without_a_service_schema_read(bigquery_world, monkeypatch):
+    _snapshot_in(monkeypatch, "passthrough")
+    out = src.gather_overview_inputs(USER, None, as_of=AS_OF)
+    by_id = {t.id: t for t in out.detailed}
+    assert by_id["bq_local"].columns is None
+    assert by_id["bq_mat"].columns is None
+    assert by_id["orders"].columns[0].name == "id"
+    assert bigquery_world.calls.schema == ["orders"]
+
+
+def test_an_unresolvable_enforcement_mode_withholds_bigquery_columns(bigquery_world, monkeypatch):
+    from src.source_access import modes
+    from src.source_access.refusals import EnforcementUnresolvable
+
+    def unreadable():
+        raise EnforcementUnresolvable("registry_unreadable")
+
+    monkeypatch.setattr(modes, "current_snapshot", unreadable)
+    out = src.gather_overview_inputs(USER, None, as_of=AS_OF)
+    by_id = {t.id: t for t in out.detailed}
+    assert by_id["bq_local"].columns is None
+    assert by_id["bq_mat"].columns is None
+    assert bigquery_world.calls.schema == ["orders"]
+
+
+def test_service_mode_bigquery_columns_are_still_listed(bigquery_world, monkeypatch):
+    _snapshot_in(monkeypatch, "service")
+    out = src.gather_overview_inputs(USER, None, as_of=AS_OF)
+    by_id = {t.id: t for t in out.detailed}
+    assert by_id["bq_local"].columns[0].name == "id"
+    assert by_id["bq_mat"].columns[0].name == "id"
+    assert bigquery_world.calls.schema == ["bq_local", "bq_mat", "orders"]

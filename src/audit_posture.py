@@ -320,6 +320,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/v1/wallet/allowances/{user_id}/freeze": "wallet.allowance.freeze",
     "POST /api/v1/wallet/mandates": "wallet.mandate.create",
     "DELETE /api/v1/wallet/mandates/{mandate_id}": "wallet.mandate.revoke",
+    "PATCH /api/v1/wallet/mandates/{mandate_id}": "wallet.mandate.updated",
     "PUT /api/v1/wallet/finance/mandates/{mandate_id}/revocation": "wallet.mandate.revoke",
     "POST /api/v1/wallet/purchases": "wallet.purchase",
     "POST /api/v1/wallet/access": "wallet.access.buy",
@@ -416,6 +417,9 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/agents/{agent_id}/revoke-tokens": "agent.admin_tokens_revoke",
     # -- app.api.agents_admin --------------------------------------------------
     "DELETE /api/v1/agents/{agent_id}": "agent.delete",
+    "POST /api/v1/agents/{agent_id}/memories": "agent.memory.create",
+    "POST /api/notifications/read-all": "notification.read_all",
+    "POST /api/notifications/{notification_id}/read": "notification.read",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.delete",
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.dynamic",
     "POST /api/v1/agents": "agent.create",
@@ -436,6 +440,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v2/metadata-cache/refresh": "metadata_cache.refresh_table",
     # -- app.api.broker --------------------------------------------------------
     "POST /api/broker/agnes-api": "broker_admin_route_rejected",
+    "POST /api/broker/agnes-foundation": "broker_ticket_scope_mismatch",
     "POST /api/broker/agnes-mcp": "broker_admin_route_rejected",
     "POST /api/broker/anthropic": "broker_llm_auth_failure",
     "POST /api/broker/anthropic/{subpath:path}": "broker_llm_auth_failure",
@@ -621,6 +626,7 @@ POSTURE: dict[str, str] = {
     "POST /api/mcp-connect/token": "token.create",
     # -- app.api.mcp_oauth_connect ---------------------------------------------
     "DELETE /api/mcp/sources/{source_id}/oauth/connection": "mcp_source.oauth_disconnect",
+    "DELETE /api/source-credentials/{connection}": "source_access.disconnect",
     # -- app.api.mcp_passthrough -----------------------------------------------
     "POST /api/mcp/passthrough/tools/{tool_id}/call": "mcp.passthrough_call",
     # -- app.api.mcp_per_table -------------------------------------------------
@@ -961,6 +967,8 @@ POSTURE: dict[str, str] = {
     # text is the author's content and never enters params.
     "PATCH /api/artifacts/{artifact_id}/versions/{number}/summary": "artifact.version.summary.update",
     "POST /api/artifacts/{artifact_id}/versions/{number}/summary/suggest": "artifact.version.summary.suggest",
+    "POST /api/artifacts/access-requests": "artifact.access_request.create",
+    "POST /api/artifacts/access-requests/{request_id}/decision": "artifact.access_request.decide",
     "POST /api/artifacts/{artifact_id}/decisions": "artifact.decision.create",
     "PATCH /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.update",
     "DELETE /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.delete",
@@ -971,6 +979,7 @@ POSTURE: dict[str, str] = {
     "POST /api/design-systems/{ref}/versions": "design_system.version",
     "POST /api/design-systems/{ref}/fork": "design_system.fork",
     "POST /api/content-systems/check": "exempt:ui_support",
+    "POST /api/admin/content-systems/import-examples": "content_system.import_examples",
     # One bundle version of a design system, not the whole row -- no
     # separate cataloged action exists for that narrower scope, so it
     # shares "design_system.delete" with the whole-row DELETE above.
@@ -1159,10 +1168,12 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_doctor --
     "GET /api/admin/doctor/support": "exempt:health",
     # -- app.api.admin_mcp --
+    "GET /api/admin/mcp-catalog": "exempt:ui_support",
     "GET /api/admin/mcp-sources": "exempt:ui_support",
     "GET /api/admin/mcp-sources/{source_id}": "exempt:ui_support",
     "GET /api/admin/mcp-tools": "exempt:ui_support",
     "GET /api/admin/mcp-tools/{tool_id}": "exempt:ui_support",
+    "GET /api/admin/mcp-tools/{tool_id}/grants": "exempt:ui_support",
     # -- app.api.admin_reports --
     "GET /api/admin/reports/marketplace-digest": "reports.marketplace_digest",
     # -- app.api.admin_session_analysis --
@@ -1280,6 +1291,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/wallet/allowances": "wallet.allowance.read",
     "GET /api/v1/wallet/mandates": "wallet.mandate.read",
     "GET /api/v1/wallet/status": "wallet.status.read",
+    "GET /api/v1/wallet/my/purchases": "wallet.history.read",
     "GET /api/v1/wallet/services": "wallet.discover.read",
     "GET /api/v1/wallet/overview": "wallet.overview.read",
     "GET /api/v1/wallet/finance/purchases": "wallet.purchases.read",
@@ -1367,6 +1379,8 @@ READ_POSTURE: dict[str, str] = {
     # attention feed is scoped to `owner_user_id` — so `self` throughout,
     # same as `/usage` and `/schedules` beside it.
     "GET /api/v1/agent-runs/attention": "exempt:self",
+    "GET /api/notifications": "exempt:self",
+    "GET /api/notifications/unread-count": "exempt:self",
     # The owner's own schedules across their own agents — `self`, like the
     # attention feed above and the per-agent `/schedules` below.
     "GET /api/v1/agent-schedules": "exempt:self",
@@ -1648,6 +1662,9 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.mcp_oauth_connect --
     "GET /api/mcp/oauth-client/callback": "mcp_oauth.connect",
     "GET /api/mcp/sources/{source_id}/oauth/authorize": "exempt:ui_support",
+    "GET /api/source-credentials/callback": "source_access.connect",
+    "GET /api/source-credentials/{connection}/connect": "exempt:ui_support",
+    "GET /api/source-credentials": "exempt:self",
     # -- app.api.mcp_passthrough --
     "GET /api/mcp/passthrough/tools": "exempt:ui_support",
     "GET /api/mcp/passthrough/sources/{source_id}": "exempt:ui_support",
@@ -1667,6 +1684,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.me --
     "GET /api/me": "exempt:self",
     "GET /api/me/external-identity": "exempt:self",
+    "GET /api/me/connections": "exempt:self",
     "GET /api/me/home-stats": "exempt:self",
     "GET /api/me/onboarding-status": "exempt:self",
     # -- app.api.me_stats --
@@ -1934,6 +1952,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/admin/store/submissions": "exempt:ui_support",
     "GET /admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /admin/studio": "exempt:ui_support",
+    "GET /_legacy/admin/studio": "exempt:ui_support",
     "GET /admin/studio/suggestions": "exempt:ui_support",
     "GET /_legacy/admin/studio/suggestions": "exempt:ui_support",
     "GET /admin/studio/{domain}": "exempt:ui_support",
@@ -1951,9 +1970,11 @@ READ_POSTURE: dict[str, str] = {
     # The second tab on /agents — an HTML page reading the caller's own
     # schedules and their outcomes. Same posture as the builder beside it.
     "GET /agents/schedules": "exempt:ui_support",
+    "GET /_legacy/agents/schedules": "exempt:ui_support",
     "GET /apps": "exempt:ui_support",
     "GET /_legacy/apps": "exempt:ui_support",
     "GET /apps/detail/{slug}": "exempt:ui_support",
+    "GET /_legacy/apps/detail/{slug}": "exempt:ui_support",
     "GET /artefacts": "exempt:ui_support",
     "GET /ask": "exempt:ui_support",
     "GET /auth/logout": "exempt:ui_support",
@@ -2035,6 +2056,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/activity": "usage.leaderboard_view",
     "GET /me/ai-connector": "exempt:ui_support",
     "GET /me/connections": "exempt:ui_support",
+    "GET /_legacy/me/connections": "exempt:ui_support",
     "GET /me/cowork": "exempt:ui_support",
     # Renders a static shell; list/detail/comment all run client-side against
     # the ALREADY-declared /api/issues* routes above, which carry their own
@@ -2045,6 +2067,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memory-mining": "exempt:ui_support",
     "GET /_legacy/me/memory-mining": "exempt:ui_support",
+    "GET /me/memories": "exempt:ui_support",
+    "GET /notifications": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
     "GET /me/stats": "exempt:ui_support",
     # Memory — its own named destination when `named_browse_destinations` is
@@ -2090,6 +2114,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/comments": "artifact.read",
     "GET /api/artifacts/{artifact_id}/comments/mentionable": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.read",
+    "GET /api/artifacts/access-requests": "artifact.access_request.list",
+    "GET /api/artifacts/access-requests/mine": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/decisions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.read",
     # Turning a reader link's share id into the API id (same read gate).
@@ -2208,7 +2234,10 @@ READ_POSTURE: dict[str, str] = {
     # reasoning as every other page-backing list/lookup read above).
     "GET /artifacts": "exempt:ui_support",
     "GET /artifacts-preview": "exempt:ui_support",
+    "GET /artifacts-filters": "exempt:ui_support",
+    "GET /artifacts-access": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
+    "GET /_legacy/artifacts/design-systems": "exempt:ui_support",
     "GET /artifacts/content-systems": "exempt:ui_support",
     "GET /artifacts/content-systems/{ref:path}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
@@ -2245,6 +2274,7 @@ READ_POSTURE: dict[str, str] = {
 # ---------------------------------------------------------------------------
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
+        "GET /api/source-credentials/callback",
         "GET /api/admin/activity",
         "GET /api/admin/activity/health",
         "GET /api/admin/activity/sync",
@@ -2553,6 +2583,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "wallet_access_overview": "wallet.access.finance.read",
     "wallet_paid_fetch": "wallet.purchase",
     "wallet_status": "wallet.status.read",
+    "wallet_my_purchases": "wallet.history.read",
     "wallet_discover": "wallet.discover.read",
     "wallet_buy_access": "wallet.access.buy",
     "wallet_access_list": "wallet.access.read",
@@ -2614,6 +2645,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # route each one forwards to.
     "chat_suggestions": "exempt:ui_support",
     "whoami": "exempt:self",
+    "source_credentials_status": "exempt:self",
     "library_list": "exempt:ui_support",
     "library_show": "exempt:ui_support",
     "library_add": "library.membership_added",
@@ -2707,6 +2739,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # which writes the same action itself.
     "agent_run_report_outcome": "agent.run_outcome.record",
     "agent_attention": "exempt:self",
+    "notifications_list": "exempt:self",
+    "notification_mark_read": "notification.read",
     # The caller's own schedules across their own agents — a read of their
     # own stack, like the runs tools beside it.
     "agent_schedules": "exempt:self",
@@ -2788,6 +2822,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "content_system_list": "exempt:ui_support",
     "content_system_get": "exempt:ui_support",
     "content_system_check": "exempt:ui_support",
+    "content_system_import_examples": "content_system.import_examples",
     "admin_artifacts_gc": "artifact.gc",
     # wave 2: live data, readership, webhooks, audience
     "artifact_data": "artifact.read",
@@ -2809,6 +2844,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_link_remove": "artifact.related.remove",
     "artifact_set_summary": "artifact.version.summary.update",
     "artifact_suggest_summary": "artifact.version.summary.suggest",
+    "artifact_access_requests": "artifact.access_request.list",
+    "artifact_access_request_decide": "artifact.access_request.decide",
     "artifact_decisions": "artifact.read",
     "artifact_decision_add": "artifact.decision.create",
     "artifact_decision_update": "artifact.decision.update",

@@ -98,6 +98,7 @@ _FEATURE_GATED_SKILLS = {
     "artifact-live-data": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-content-systems": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-publisher": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
+    "agent-wallet": ("wallet", "enabled", "", False),
 }
 
 

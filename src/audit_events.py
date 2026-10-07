@@ -246,6 +246,12 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     # -- mutation: everything else — writes, admin config, chat lifecycle --
     "agent.memory.write": AuditEvent("agent.memory.write", "mutation", "An agent's memory notebook was written."),
+    "notification.read": AuditEvent(
+        "notification.read", "mutation", "A user marked one of their own inbox notifications as read."
+    ),
+    "notification.read_all": AuditEvent(
+        "notification.read_all", "mutation", "A user marked every notification in their own inbox as read."
+    ),
     "analytics.migrate": AuditEvent("analytics.migrate", "mutation", "The analytics DuckDB schema was migrated."),
     "authoring_suggestion.approved": AuditEvent(
         "authoring_suggestion.approved", "mutation", "A semantic-layer authoring suggestion was approved."
@@ -501,6 +507,9 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.mandate.read": AuditEvent(
         "wallet.mandate.read", "read", "Spending Mandates were listed, or one was read with its usage."
     ),
+    "wallet.mandate.updated": AuditEvent(
+        "wallet.mandate.updated", "mutation", "A Spending Mandate's task, amount, cap or expiry was edited."
+    ),
     "wallet.mandate.revoke": AuditEvent("wallet.mandate.revoke", "mutation", "A Spending Mandate was revoked."),
     "wallet.overview.read": AuditEvent(
         "wallet.overview.read", "read", "The Agent Wallet overview (balance, outstanding and settled spend) was read."
@@ -615,6 +624,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "wallet.status.read": AuditEvent(
         "wallet.status.read", "read", "An agent read its Spending Mandate balance and recent Wallet Purchases."
+    ),
+    "wallet.history.read": AuditEvent(
+        "wallet.history.read", "read", "A person's own Wallet Purchase history was read, by them or by their chat agent."
     ),
     "wallet.discover.read": AuditEvent(
         "wallet.discover.read",
@@ -1571,6 +1583,44 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A combined search ran across documents, the knowledge base, and the table catalog.",
     ),
+    "source_access.refused": AuditEvent(
+        "source_access.refused", "read", "A source-native (passthrough) data request was refused with a structured reason."
+    ),
+    "source_access.token_refresh_failed": AuditEvent(
+        "source_access.token_refresh_failed",
+        "auth",
+        "Renewing a user's delegated source credential failed (revoked grant, or the provider was unreachable).",
+    ),
+    "source_access.credential_rejected": AuditEvent(
+        "source_access.credential_rejected",
+        "auth",
+        "The source rejected a user's delegated credential during a read; params.marked says whether it was marked expired.",
+    ),
+    "source_access.materialize_skipped": AuditEvent(
+        "source_access.materialize_skipped",
+        "system",
+        "A scheduled materialization of a BigQuery table was skipped because BigQuery reads as each person (passthrough).",
+    ),
+    "source_access.connect": AuditEvent(
+        "source_access.connect",
+        "auth",
+        "A user connected their own source account (e.g. Google for BigQuery passthrough) after a verified identity match, through the connect flow or Google sign-in.",
+    ),
+    "source_access.connect_refused": AuditEvent(
+        "source_access.connect_refused",
+        "auth",
+        "A user's attempt to connect their own source account, through the connect flow or Google sign-in, was refused (identity mismatch, cross-session or replayed state).",
+    ),
+    "source_access.session_private": AuditEvent(
+        "source_access.session_private",
+        "mutation",
+        "A chat session became private to its starter before its first read under their own source credential.",
+    ),
+    "source_access.disconnect": AuditEvent(
+        "source_access.disconnect",
+        "mutation",
+        "A user disconnected their own source account; the stored credential was deleted and revoked best effort.",
+    ),
     "mcp_oauth.connect": AuditEvent(
         "mcp_oauth.connect", "auth", "A user completed an MCP source's OAuth authorization-code exchange."
     ),
@@ -1838,7 +1888,7 @@ CATALOG: dict[str, AuditEvent] = {
     "webhook.sharepoint_received": AuditEvent(
         "webhook.sharepoint_received",
         "system",
-        "A SharePoint Graph change notification passed clientState verification and enqueued a corpus-extraction run.",
+        "A SharePoint Graph change notification passed clientState verification; the row records what fired and whether a corpus-extraction run was enqueued.",
     ),
     "webhook.sharepoint_rejected": AuditEvent(
         "webhook.sharepoint_rejected",
@@ -2322,6 +2372,32 @@ CATALOG: dict[str, AuditEvent] = {
         "An Editor asked the server-side model to draft decisions for a version (returned to them, not saved; "
         "the model call itself is in the llm_calls ledger).",
     ),
+    "artifact.access_request.create": AuditEvent(
+        "artifact.access_request.create",
+        "mutation",
+        "A signed-in person asked an artifact's owner for Reader access from a link they could not open "
+        "(the message is never recorded).",
+    ),
+    "artifact.access_request.approve": AuditEvent(
+        "artifact.access_request.approve",
+        "mutation",
+        "An artifact's owner or an Admin approved an access request, granting the requester Reader access.",
+    ),
+    "artifact.access_request.decline": AuditEvent(
+        "artifact.access_request.decline",
+        "mutation",
+        "An artifact's owner or an Admin declined an access request.",
+    ),
+    "artifact.access_request.decide": AuditEvent(
+        "artifact.access_request.decide",
+        "mutation",
+        "A refused or failed attempt to answer an access request, written by the audit fallback: resource names the request path, params carry the response status.",
+    ),
+    "artifact.access_request.list": AuditEvent(
+        "artifact.access_request.list",
+        "read",
+        "An artifact's owner or an Admin listed access requests, which carry requesters' names, emails and messages.",
+    ),
     "artifact.gc": AuditEvent(
         "artifact.gc",
         "system",
@@ -2346,6 +2422,11 @@ CATALOG: dict[str, AuditEvent] = {
         "content_system.read",
         "read",
         "A content system's brief and payload were read.",
+    ),
+    "content_system.import_examples": AuditEvent(
+        "content_system.import_examples",
+        "mutation",
+        "The worked examples for document types and writing styles were imported as artifacts.",
     ),
     "design_system.version": AuditEvent(
         "design_system.version", "mutation", "A new version of a design system's token bundle was added."

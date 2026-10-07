@@ -1,0 +1,5 @@
+### Added
+- Agent Wallet: a person's own purchase history. `GET /api/v1/wallet/my/purchases`, `agnes wallet purchases` and the `wallet_my_purchases` chat tool answer "what have I bought?" with settled spend and outstanding exposure kept apart, payment state and delivery outcome as separate fields, and the scope of the answer (whole history or one agent). Works with a stack-scoped login token and from an ordinary chat; an agent token is refused.
+- Built-in `agent-wallet` marketplace plugin: a skill that teaches x402 / USDC purchases with a Spending Mandate (writing a task, quote before buying, tool names per engine, refusal codes, purchase history). It is listed and injected into chat sandboxes only while the Agent Wallet is on.
+### Fixed
+- Agent Wallet purchase history: `agnes wallet purchases` can now reach every page (`--cursor`, `--all`, with the next-page command printed); a connector or sandbox credential not bound to a conversation no longer gets the person's whole history (`403 wallet_history_not_available`); the displayed resource URL keeps IPv6 brackets and drops secret-looking path segments.

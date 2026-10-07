@@ -11,7 +11,8 @@ Open [New chat](/chat) and type your question. Press **Enter** to send and
 **Shift+Enter** for a new line. While {{ brand }} is working you can follow
 each step it takes; press **Stop** to end a turn early. When a step takes a
 while to start, the waiting dots carry a short word saying what {{ brand }} is
-doing, such as **Thinking…** or the kind of step it is preparing.
+doing: **Getting the agent ready…** while the agent starts up, **Thinking…**,
+or the kind of step it is preparing.
 
 A few things on the new-chat page are worth knowing:
 
@@ -36,8 +37,9 @@ A few things on the new-chat page are worth knowing:
   [Agents](/documentation/agents).
 - **Skills and commands.** Type `/` at the start of the message box to see
   the skills and commands available to you, then keep typing to filter.
-- **Jumping between conversations.** On the chat page, press **Ctrl+K**
-  (**Cmd+K** on a Mac) to search your conversations and open one.
+- **Jumping between conversations.** Press **Ctrl+K** (**Cmd+K** on a Mac)
+  on any page, or choose **Search** in the navigation, and type part of a
+  conversation's title to open it.
 
 ### Commands {{ brand }} will not run
 
@@ -206,6 +208,10 @@ Good to know:
   is listed under `uploads/` in that conversation's **Files** panel. To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
+- A file you attach before sending your first message stays on the message
+  when you start a new chat from that empty conversation, and when you switch
+  agent before sending. It is only left behind if you open a conversation that
+  already exists.
 - A large PDF, Word or PowerPoint file attached to a conversation that is
   already running reaches the assistant as its extracted text rather than the
   original file. Images, charts and layout in the document are not included,

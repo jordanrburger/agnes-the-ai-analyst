@@ -23,6 +23,14 @@ describe('routePattern', () => {
   it('treats regex metacharacters in a template literally', () => {
     expect(matchesTemplate('/a.b/{x}', '/aXb/1')).toBe(false)
   })
+  it('matches a trailing splat segment against the rest of the path, slashes included', () => {
+    expect(matchesTemplate('/semantic-layer/{slug}/$', '/semantic-layer/acme/orders')).toBe(true)
+    expect(matchesTemplate('/semantic-layer/{slug}/$', '/semantic-layer/acme/dataset/orders')).toBe(
+      true,
+    )
+    expect(matchesTemplate('/semantic-layer/{slug}/$', '/semantic-layer/acme/')).toBe(false)
+    expect(matchesTemplate('/semantic-layer/{slug}/$', '/semantic-layer/acme')).toBe(false)
+  })
   it('gives a literal sibling the server serves first to the server, not to the template', () => {
     const routes = [
       {
