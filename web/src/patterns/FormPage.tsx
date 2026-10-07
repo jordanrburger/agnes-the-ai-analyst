@@ -58,6 +58,7 @@ export interface FormSection {
   fields: FormField[]
   values: FormValues
   submitLabel?: string
+  submitDisabled?: boolean
   test?: SectionTest
   onSubmit: (values: FormValues) => Promise<unknown>
 }
@@ -71,6 +72,7 @@ export interface DangerAction {
   confirmBody?: ReactNode
   confirmLabel: string
   busyLabel?: string
+  resetSections?: string[]
   onConfirm: () => Promise<unknown>
 }
 
@@ -249,7 +251,7 @@ function useSectionForm(section: FormSection) {
         )
         formApi.reset(baseline)
         for (const [name, newer] of Object.entries(current)) {
-          if (!secrets.has(name) && newer !== value[name]) formApi.setFieldValue(name, newer)
+          if (newer !== value[name]) formApi.setFieldValue(name, newer)
         }
       } catch (error) {
         const names = editableNames(section.fields)
@@ -281,30 +283,39 @@ function DirtyReporter({
   return null
 }
 
+function testedState(state: SectionForm['state']): string {
+  return JSON.stringify([state.values, state.submissionAttempts])
+}
+
 function TestAction({ test, form }: { test: SectionTest; form: SectionForm }) {
   const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState<TestResult | null>(null)
+  const [result, setResult] = useState<{ tested: string; outcome: TestResult } | null>(null)
   const run = async () => {
+    const tested = testedState(form.state)
     setBusy(true)
     setResult(null)
     try {
-      setResult(await test.run(form.state.values))
+      setResult({ tested, outcome: await test.run(form.state.values) })
     } catch (error) {
-      setResult({ ok: false, message: message(error) })
+      setResult({ tested, outcome: { ok: false, message: message(error) } })
     } finally {
       setBusy(false)
     }
   }
   return (
     <>
-      {result && (
-        <span
-          role="status"
-          className={`form-page__test-result form-page__test-result--${result.ok ? 'ok' : 'fail'}`}
-        >
-          {result.message}
-        </span>
-      )}
+      <form.Subscribe selector={testedState}>
+        {(current) =>
+          result?.tested === current && (
+            <span
+              role="status"
+              className={`form-page__test-result form-page__test-result--${result.outcome.ok ? 'ok' : 'fail'}`}
+            >
+              {result.outcome.message}
+            </span>
+          )
+        }
+      </form.Subscribe>
       <Button type="button" variant="outline" disabled={busy} onClick={() => void run()}>
         {test.label}
       </Button>
@@ -340,7 +351,13 @@ function Section({
           <form.SubmitErrorAlert />
           <div className="form-page__actions">
             {section.test && <TestAction test={section.test} form={form} />}
-            <form.SubmitButton form={formId}>{section.submitLabel ?? 'Save'}</form.SubmitButton>
+            {section.submitDisabled ? (
+              <Button type="button" disabled>
+                {section.submitLabel ?? 'Save'}
+              </Button>
+            ) : (
+              <form.SubmitButton form={formId}>{section.submitLabel ?? 'Save'}</form.SubmitButton>
+            )}
           </div>
         </form.FormBody>
       </form.AppForm>
@@ -348,7 +365,13 @@ function Section({
   )
 }
 
-function DangerZone({ actions }: { actions: DangerAction[] }) {
+function DangerZone({
+  actions,
+  onDone,
+}: {
+  actions: DangerAction[]
+  onDone: (action: DangerAction) => void
+}) {
   const [pending, setPending] = useState<DangerAction | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -363,6 +386,7 @@ function DangerZone({ actions }: { actions: DangerAction[] }) {
     setError(null)
     try {
       await pending.onConfirm()
+      onDone(pending)
       setPending(null)
     } catch (e) {
       setError(message(e))
@@ -430,6 +454,16 @@ export function FormPage<T>({
   children,
 }: FormPageProps<T>) {
   const [dirtySections, setDirtySections] = useState<ReadonlySet<string>>(() => new Set())
+  const [generations, setGenerations] = useState<Readonly<Record<string, number>>>({})
+  const resetSections = useCallback((action: DangerAction) => {
+    const ids = action.resetSections ?? []
+    if (ids.length === 0) return
+    setGenerations((prev) => {
+      const next = { ...prev }
+      for (const id of ids) next[id] = (next[id] ?? 0) + 1
+      return next
+    })
+  }, [])
   const onDirtyChange = useCallback((id: string, dirty: boolean) => {
     setDirtySections((prev) => {
       if (prev.has(id) === dirty) return prev
@@ -449,9 +483,13 @@ export function FormPage<T>({
         <PageHeader {...header(data)} />
         {notes?.(data)}
         {sections(data).map((section) => (
-          <Section key={section.id} section={section} onDirtyChange={onDirtyChange} />
+          <Section
+            key={`${section.id}:${generations[section.id] ?? 0}`}
+            section={section}
+            onDirtyChange={onDirtyChange}
+          />
         ))}
-        {dangerActions.length > 0 && <DangerZone actions={dangerActions} />}
+        {dangerActions.length > 0 && <DangerZone actions={dangerActions} onDone={resetSections} />}
       </div>
       <LeaveGuard dirty={dirtySections.size > 0} />
       {children}

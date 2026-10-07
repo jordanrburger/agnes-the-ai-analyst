@@ -16861,21 +16861,21 @@
       "DatasourceSecretsResponse": {
         "description": "Presence and source of every known datasource secret, and whether the vault can accept writes.",
         "properties": {
+          "can_store_secrets": {
+            "title": "Can Store Secrets",
+            "type": "boolean"
+          },
           "secrets": {
             "items": {
               "$ref": "#/components/schemas/DatasourceSecretStatus"
             },
             "title": "Secrets",
             "type": "array"
-          },
-          "vault_key_configured": {
-            "title": "Vault Key Configured",
-            "type": "boolean"
           }
         },
         "required": [
           "secrets",
-          "vault_key_configured"
+          "can_store_secrets"
         ],
         "title": "DatasourceSecretsResponse",
         "type": "object"

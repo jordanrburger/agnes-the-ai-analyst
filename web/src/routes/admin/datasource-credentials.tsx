@@ -2,7 +2,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import { ToastStack, useToasts } from '../../components/Toaster'
-import { datasourceCredentialsApi } from '../../features/datasource-credentials/api'
+import {
+  datasourceCredentialsApi,
+  type SecretsStatus,
+} from '../../features/datasource-credentials/api'
 import {
   bigQuerySection,
   clearActions,
@@ -42,14 +45,17 @@ function DatasourceCredentialsRoute() {
   const { toasts, toast } = useToasts()
   const status = useQuery({ queryKey: QUERY_KEY, queryFn: client.status })
 
-  const deps: SectionDeps = {
+  const refresh = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+  const deps = (s: SecretsStatus): SectionDeps => ({
     client,
     brand: bootstrap.instance.brand || 'Agnes',
+    writable: s.can_store_secrets,
+    refresh,
     saved: async (message) => {
-      await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+      await refresh()
       toast(message, 'success')
     },
-  }
+  })
 
   return (
     <FormPage
@@ -57,7 +63,7 @@ function DatasourceCredentialsRoute() {
       header={() => ({ eyebrow: 'Secrets', title: 'Instance secrets', subtitle: SUBTITLE })}
       notes={(s) => (
         <>
-          {!s.vault_key_configured && <VaultKeyMissing />}
+          {!s.can_store_secrets && <VaultKeyMissing />}
           <Note
             tone="neutral"
             action={{ label: 'Data sources', href: '/admin/data-sources', variant: 'secondary' }}
@@ -66,8 +72,8 @@ function DatasourceCredentialsRoute() {
           </Note>
         </>
       )}
-      sections={(s) => [gwsSection(s, deps), bigQuerySection(s, deps)]}
-      danger={(s) => clearActions(s, deps)}
+      sections={(s) => [gwsSection(s, deps(s)), bigQuerySection(s, deps(s))]}
+      danger={(s) => clearActions(s, deps(s))}
       loading={<StateView state="loading" message="Loading secrets…" />}
       failed={<StateView state="failed" message="Failed to load secrets" />}
     >

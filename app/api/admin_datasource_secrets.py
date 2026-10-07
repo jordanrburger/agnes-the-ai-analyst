@@ -52,7 +52,7 @@ class DatasourceSecretsResponse(BaseModel):
     """Presence and source of every known datasource secret, and whether the vault can accept writes."""
 
     secrets: list[DatasourceSecretStatus]
-    vault_key_configured: bool
+    can_store_secrets: bool
 
 
 class ValidateGwsResponse(BaseModel):
@@ -104,7 +104,7 @@ async def list_datasource_secrets(user: dict = Depends(require_admin)) -> Dataso
         out.append(DatasourceSecretStatus(name=name, source=source, has_value=has_value))
     # NEVER a value — this endpoint only ever reports presence/source.
     log_safe(user_id=user.get("id"), action="datasource.secret.read", resource="datasource_secrets")
-    return DatasourceSecretsResponse(secrets=out, vault_key_configured=can_store_secrets())
+    return DatasourceSecretsResponse(secrets=out, can_store_secrets=can_store_secrets())
 
 
 @router.put("/datasource-secrets/{name}", status_code=204)

@@ -34309,10 +34309,10 @@ export interface components {
          * @description Presence and source of every known datasource secret, and whether the vault can accept writes.
          */
         DatasourceSecretsResponse: {
+            /** Can Store Secrets */
+            can_store_secrets: boolean;
             /** Secrets */
             secrets: components["schemas"]["DatasourceSecretStatus"][];
-            /** Vault Key Configured */
-            vault_key_configured: boolean;
         };
         /**
          * DbJobStatus

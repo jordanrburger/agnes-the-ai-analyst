@@ -43,7 +43,7 @@ function statusBody(
       entry('AGNES_GWS_CLIENT_SECRET', sources.secret),
       entry('BIGQUERY_SERVICE_ACCOUNT_JSON', sources.bq),
     ],
-    vault_key_configured: vaultKeyConfigured,
+    can_store_secrets: vaultKeyConfigured,
   }
 }
 
@@ -111,6 +111,31 @@ describe('DatasourceCredentialsPage', () => {
   it('warns when the vault key is missing', async () => {
     mount({ [`GET ${STATUS}`]: () => json(statusBody({}, false)) })
     expect(await screen.findByText(/Vault key not configured/)).toBeInTheDocument()
+    const gws = await section('Google Drive, Gmail & Calendar')
+    expect(gws.getByRole('button', { name: 'Save' })).toBeDisabled()
+    const bq = await section('BigQuery')
+    expect(bq.getByRole('button', { name: 'Save' })).toBeDisabled()
+  })
+
+  it('reports a partial save and refreshes the stored state', async () => {
+    const user = userEvent.setup()
+    let statusLoads = 0
+    mount({
+      [`GET ${STATUS}`]: () => {
+        statusLoads += 1
+        return json(statusBody())
+      },
+      [`PUT ${GWS_ID}`]: () => new Response(null, { status: 204 }),
+      [`PUT ${GWS_SECRET}`]: () => json({ detail: 'boom' }, 500),
+    })
+    const gws = await section('Google Drive, Gmail & Calendar')
+    await user.type(gws.getByLabelText(/^Client ID/), '1-abc.apps.googleusercontent.com')
+    await user.type(gws.getByLabelText(/^Client Secret/), 's3cret')
+    await user.click(gws.getByRole('button', { name: 'Save' }))
+    expect(
+      await screen.findByText(/Client ID saved, but Client Secret was not/),
+    ).toBeInTheDocument()
+    expect(statusLoads).toBeGreaterThan(1)
   })
 
   it('stores only the typed Workspace secrets with the CSRF token', async () => {

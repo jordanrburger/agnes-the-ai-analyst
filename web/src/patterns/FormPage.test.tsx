@@ -372,4 +372,82 @@ describe('FormPage — secrets, selects, read-only rows and tests', () => {
     await user.click(within(form).getByRole('button', { name: 'Test connection' }))
     expect(await within(form).findByRole('status')).toHaveTextContent('Connection refused')
   })
+
+  it('keeps a secret typed while its save is in flight, still marked unsaved', async () => {
+    const user = userEvent.setup()
+    let finish: () => void = () => {}
+    const onSubmit = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+    )
+    renderPage(props({ sections: () => [credentials(onSubmit)] }))
+    const form = await screen.findByRole('form', { name: 'Credentials' })
+    const secret = within(form).getByLabelText('Client Secret')
+    await user.type(secret, 'old-token')
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    await user.clear(secret)
+    await user.type(secret, 'replacement-token')
+    finish()
+    await waitFor(() => expect(within(form).getByRole('button', { name: 'Save' })).toBeEnabled())
+    expect(secret).toHaveValue('replacement-token')
+    await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
+    expect(await screen.findByRole('dialog', { name: 'Leave with unsaved changes?' })).toHaveClass(
+      'is-open',
+    )
+  })
+
+  it('hides a test result once the tested values change or the section saves', async () => {
+    const user = userEvent.setup()
+    const run = vi.fn().mockResolvedValue({ ok: true, message: 'Valid Client ID format' })
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    renderPage(props({ sections: () => [credentials(onSubmit, { test: { label: 'Test', run } })] }))
+    const form = await screen.findByRole('form', { name: 'Credentials' })
+    const clientId = within(form).getByLabelText('Client ID')
+    await user.type(clientId, 'abc')
+    await user.click(within(form).getByRole('button', { name: 'Test' }))
+    expect(await within(form).findByRole('status')).toHaveTextContent('Valid Client ID format')
+    await user.type(clientId, 'x')
+    expect(within(form).queryByRole('status')).toBeNull()
+    await user.click(within(form).getByRole('button', { name: 'Test' }))
+    expect(await within(form).findByRole('status')).toBeInTheDocument()
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(within(form).queryByRole('status')).toBeNull())
+  })
+
+  it('disables Save when the section says it cannot be saved', async () => {
+    renderPage(props({ sections: () => [credentials(vi.fn(), { submitDisabled: true })] }))
+    const form = await screen.findByRole('form', { name: 'Credentials' })
+    expect(within(form).getByRole('button', { name: 'Save' })).toBeDisabled()
+  })
+
+  it('discards the drafts of the sections a danger action resets', async () => {
+    const user = userEvent.setup()
+    const clear: DangerAction = {
+      id: 'clear',
+      title: 'Clear credentials',
+      description: 'Removes them.',
+      actionLabel: 'Clear',
+      confirmTitle: 'Clear credentials?',
+      confirmLabel: 'Clear now',
+      resetSections: ['credentials'],
+      onConfirm: vi.fn().mockResolvedValue(undefined),
+    }
+    renderPage(props({ sections: () => [credentials(vi.fn())], danger: () => [clear] }))
+    const form = await screen.findByRole('form', { name: 'Credentials' })
+    await user.type(within(form).getByLabelText('Client Secret'), 'draft')
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    const dialog = screen.getByRole('dialog', { name: 'Clear credentials?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Clear now' }))
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('form', { name: 'Credentials' })).getByLabelText('Client Secret'),
+      ).toHaveValue(''),
+    )
+    await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
+    expect(await screen.findByText('Somewhere else')).toBeInTheDocument()
+  })
 })

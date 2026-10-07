@@ -38,6 +38,8 @@ const SOURCE_BADGE: Record<
 export interface SectionDeps {
   client: DatasourceCredentialsApi
   brand: string
+  writable: boolean
+  refresh: () => Promise<void>
   saved: (message: string) => Promise<void>
 }
 
@@ -164,16 +166,29 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+interface PendingSecret {
+  name: string
+  label: string
+  value: string
+}
+
 async function storeAll(
   deps: SectionDeps,
-  pairs: [string, string][],
+  pending: PendingSecret[],
   errors: Record<string, string>,
 ): Promise<void> {
-  for (const [name, value] of pairs) {
+  const stored: string[] = []
+  for (const { name, label, value } of pending) {
     try {
       await deps.client.store(name, value)
+      stored.push(label)
     } catch (error) {
-      throw new Error(saveFailure(error, errors), { cause: error })
+      const failure = saveFailure(error, errors)
+      if (stored.length === 0) throw new Error(failure, { cause: error })
+      await deps.refresh()
+      throw new Error(`${stored.join(' and ')} saved, but ${label} was not: ${failure}`, {
+        cause: error,
+      })
     }
   }
 }
@@ -209,6 +224,7 @@ export function gwsSection(status: SecretsStatus, deps: SectionDeps): FormSectio
       },
     ],
     values: {},
+    submitDisabled: !deps.writable,
     test: {
       label: 'Test',
       run: async (values) => {
@@ -220,11 +236,19 @@ export function gwsSection(status: SecretsStatus, deps: SectionDeps): FormSectio
       },
     },
     onSubmit: async (values) => {
-      const pairs: [string, string][] = []
-      if (text(values.clientId)) pairs.push([GWS_CLIENT_ID, text(values.clientId)])
-      if (text(values.clientSecret)) pairs.push([GWS_CLIENT_SECRET, text(values.clientSecret)])
-      if (pairs.length === 0) throw new Error('Enter Client ID and/or Client Secret.')
-      await storeAll(deps, pairs, GWS_SAVE_ERRORS)
+      const pending: PendingSecret[] = []
+      if (text(values.clientId)) {
+        pending.push({ name: GWS_CLIENT_ID, label: 'Client ID', value: text(values.clientId) })
+      }
+      if (text(values.clientSecret)) {
+        pending.push({
+          name: GWS_CLIENT_SECRET,
+          label: 'Client Secret',
+          value: text(values.clientSecret),
+        })
+      }
+      if (pending.length === 0) throw new Error('Enter Client ID and/or Client Secret.')
+      await storeAll(deps, pending, GWS_SAVE_ERRORS)
       await deps.saved(`${GWS_LABEL} saved.`)
     },
   }
@@ -268,6 +292,7 @@ export function bigQuerySection(status: SecretsStatus, deps: SectionDeps): FormS
       },
     ],
     values: {},
+    submitDisabled: !deps.writable,
     test: {
       label: 'Test connection',
       run: async () => {
@@ -285,7 +310,11 @@ export function bigQuerySection(status: SecretsStatus, deps: SectionDeps): FormS
     onSubmit: async (values) => {
       const json = text(values.serviceAccount)
       if (!json) throw new Error('Paste the service account JSON first.')
-      await storeAll(deps, [[BQ_SERVICE_ACCOUNT, json]], BQ_SAVE_ERRORS)
+      await storeAll(
+        deps,
+        [{ name: BQ_SERVICE_ACCOUNT, label: 'Service account', value: json }],
+        BQ_SAVE_ERRORS,
+      )
       await deps.saved('BigQuery service account saved.')
     },
   }
@@ -307,6 +336,7 @@ export function clearActions(status: SecretsStatus, deps: SectionDeps): DangerAc
         'They will be removed from the vault. The environment variables (if set) will still be used.',
       confirmLabel: 'Clear',
       busyLabel: 'Clearing…',
+      resetSections: ['gws'],
       onConfirm: async () => {
         await Promise.all(gwsInVault.map((name) => deps.client.clear(name)))
         await deps.saved(`${GWS_LABEL} cleared.`)
@@ -324,6 +354,7 @@ export function clearActions(status: SecretsStatus, deps: SectionDeps): DangerAc
         'It will be removed from the vault. The environment variable (if set) will still be used.',
       confirmLabel: 'Clear',
       busyLabel: 'Clearing…',
+      resetSections: ['bigquery'],
       onConfirm: async () => {
         await deps.client.clear(BQ_SERVICE_ACCOUNT)
         await deps.saved('BigQuery service account cleared.')
