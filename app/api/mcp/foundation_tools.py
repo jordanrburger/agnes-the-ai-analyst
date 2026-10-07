@@ -206,12 +206,13 @@ async def _signed_link_result(base_url: str, headers: dict, session_id: str, pat
         return result
     if r.status_code == 404:
         result["download_url"] = None
-        result["authenticated_url"] = (
-            f"{base_url}/api/v1/sessions/{_path_segment(session_id)}/files/download?path={quote(path, safe='')}"
+        result["authenticated_path"] = (
+            f"/api/v1/sessions/{_path_segment(session_id)}/files/download?path={quote(path, safe='')}"
         )
         result["note"] = (
             "File exceeds the inline size cap and is not under outputs/, so no signed link can be made for it. "
-            "Fetch authenticated_url with your Authorization header."
+            "Prefix authenticated_path with the Agnes server URL you are connected to and fetch it "
+            "with your Authorization header."
         )
         return result
     _raise_for_status_with_detail(r)
@@ -7219,8 +7220,8 @@ def register_foundation_tools(
         ``false``). ``download_url`` is ``null`` (with an explanatory
         ``note``) if this instance has no public URL configured
         (``server.public_url``), and for a file outside ``outputs/``, which
-        gets ``authenticated_url`` (fetch it with your Authorization header)
-        instead of a signed link; ``size_bytes`` is ``null`` when the server
+        gets ``authenticated_path`` (prefix it with the Agnes server URL and
+        fetch it with your Authorization header) instead of a signed link; ``size_bytes`` is ``null`` when the server
         streamed the file without announcing its length. A file written by a
         delegated agent is fetched with ``agent_session_file_download`` and the
         ``session_id`` its listing entry carries. 404 if the job doesn't exist,
@@ -7300,8 +7301,8 @@ def register_foundation_tools(
         ``"content_base64"`` or ``"download_url"`` + ``"expires_at"`` +
         ``"note"``. ``download_url`` is ``null`` (with a ``note``) when the
         instance has no public URL configured (``server.public_url``) and for
-        a file outside ``outputs/``, which gets ``authenticated_url`` (fetch it
-        with your Authorization header) instead of a signed link;
+        a file outside ``outputs/``, which gets ``authenticated_path`` (prefix it
+        with the Agnes server URL and fetch it with your Authorization header) instead of a signed link;
         ``size_bytes`` is ``null`` when the file was streamed without a length.
         404 if the session isn't yours (an agent PAT may also reach sessions its
         own agent delegated) or

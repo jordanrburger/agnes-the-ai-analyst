@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from urllib.parse import urlsplit
 import base64
 import json
 import os
@@ -669,7 +668,7 @@ def test_link_refuses_a_workspace_file_the_agent_did_not_produce(env):
     assert refused.status_code == 404
 
 
-def test_mcp_large_workspace_file_outside_outputs_gets_an_authenticated_url_not_an_error(env):
+def test_mcp_large_workspace_file_outside_outputs_gets_an_authenticated_path_not_an_error(env):
     from app.api.mcp.foundation_tools import _MCP_INLINE_MAX_BYTES
 
     _install_producing_turn(env)
@@ -682,15 +681,16 @@ def test_mcp_large_workspace_file_outside_outputs_gets_an_authenticated_url_not_
     )
     assert body["inline"] is False
     assert body["download_url"] is None
-    assert body["authenticated_url"].endswith(f"/api/v1/sessions/{session_id}/files/download?path=scratch%2Fnotes.csv")
+    assert body["authenticated_path"] == f"/api/v1/sessions/{session_id}/files/download?path=scratch%2Fnotes.csv"
     assert "outputs/" in body["note"]
-    parts = urlsplit(body["authenticated_url"])
-    fetched = env["client"].get(f"{parts.path}?{parts.query}", headers=_auth(env["owner_token"]))
+    for internal in ("localhost", "testserver", "http"):
+        assert internal not in json.dumps(body)
+    fetched = env["client"].get(body["authenticated_path"], headers=_auth(env["owner_token"]))
     assert fetched.status_code == 200
     assert fetched.content == big
 
 
-def test_mcp_job_large_workspace_file_outside_outputs_gets_an_authenticated_url(env):
+def test_mcp_job_large_workspace_file_outside_outputs_gets_an_authenticated_path(env):
     from app.api.mcp.foundation_tools import _MCP_INLINE_MAX_BYTES
 
     env["repo"].add(SYNC_SESSION, user_email=OWNER_EMAIL, agent_id=env["agent_id"])
@@ -701,9 +701,12 @@ def test_mcp_job_large_workspace_file_outside_outputs_gets_an_authenticated_url(
         "agent_job_file_download", as_token=env["owner_token"], job_id=job_id, path="scratch/notes.csv"
     )
     assert body["download_url"] is None
-    assert body["authenticated_url"].endswith(
-        f"/api/v1/sessions/{SYNC_SESSION}/files/download?path=scratch%2Fnotes.csv"
-    )
+    assert body["authenticated_path"].startswith("/api/v1/sessions/")
+    assert body["authenticated_path"] == f"/api/v1/sessions/{SYNC_SESSION}/files/download?path=scratch%2Fnotes.csv"
+    for internal in ("localhost", "testserver", "http"):
+        assert internal not in json.dumps(body)
+    fetched = env["client"].get(body["authenticated_path"], headers=_auth(env["owner_token"]))
+    assert fetched.status_code == 200
 
 
 def test_link_reaches_a_deliverable_beyond_the_listing_cap(env):
