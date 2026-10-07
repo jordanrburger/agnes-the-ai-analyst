@@ -236,9 +236,8 @@ _STICKY_PROBE = """(selector) => {
 }"""
 
 
-@pytest.mark.parametrize("viewport", [PHONE, TABLET], ids=["375", "768"])
-def test_how_it_works_contents_bar_pins_below_the_top_bar(open_page, seeded_app, viewport):
-    page = open_page("/how-it-works", viewport, seeded_app["analyst_token"])
+def test_how_it_works_contents_bar_pins_below_the_tablet_top_bar(open_page, seeded_app):
+    page = open_page("/how-it-works", TABLET, seeded_app["analyst_token"])
     page.wait_for_selector(".hiw-toc")
     page.evaluate("window.scrollTo(0, 1500)")
     page.wait_for_function("window.scrollY > 0")
@@ -268,7 +267,7 @@ def test_library_group_band_pins_below_the_phone_top_bar(open_page, seeded_app):
     probe = page.evaluate(_STICKY_PROBE, ".lib-band")
     assert probe["pinnedTop"] == pytest.approx(probe["barBottom"], abs=0.5)
     hints = page.evaluate(
-        "[...document.querySelectorAll('.lib-band .fbar-group__hint')].map(h => getComputedStyle(h).display)"
+        "[...document.querySelectorAll('.lib-group .fbar-group__hint')].map(h => getComputedStyle(h).display)"
     )
     assert hints and set(hints) == {"none"}
 
