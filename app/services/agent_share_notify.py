@@ -43,7 +43,102 @@ def decision_message(row: dict[str, Any], *, agent_name: str, group: str, decide
 
 
 def notify_decision(row: dict[str, Any]) -> None:
-    threading.Thread(target=_notify_decision_safely, args=(dict(row),), daemon=True).start()
+    """Tell the requester about a decision.
+
+    The in-app inbox entry is written right here (one cheap insert, always
+    available); email and chat go out on a background thread and only when
+    those channels are configured. Never raises into the request."""
+    snapshot = dict(row)
+    try:
+        _inbox_decision(snapshot)
+    except Exception:
+        logger.warning("agent-share: inbox notice failed for %s", row.get("id"), exc_info=True)
+    threading.Thread(target=_notify_decision_safely, args=(snapshot,), daemon=True).start()
+
+
+def _agent_display_name(agent_id: str) -> tuple[str, bool]:
+    """``(name, live)`` — a missing or deleted agent reads as live=False."""
+    from src.repositories import agents_repo
+
+    agent = agents_repo().get_by_id(agent_id) or {}
+    return _one_line(agent.get("name") or "your agent"), bool(agent) and agent.get("deleted_at") is None
+
+
+def _inbox_decision(row: dict[str, Any]) -> None:
+    if row.get("resource_type") != "agent" or row.get("status") not in ("approved", "rejected"):
+        return
+    if row.get("decided_by") == row.get("requested_by"):
+        return
+    from app.notifications import publish_notification
+    from src.repositories import users_repo
+
+    requester = users_repo().get_by_id(row["requested_by"])
+    if requester is None or requester.get("active") is False:
+        return
+    agent_name, live = _agent_display_name(row["resource_id"])
+    if not live:
+        return
+    group = _group_label(row)
+    if row["status"] == "approved":
+        title = f"{'Everyone' if group == 'everyone' else group} can now use “{agent_name}”"
+        body = None
+    else:
+        title = f"Sharing “{agent_name}” with {group} was declined"
+        body = _one_line(row.get("note") or "") or None
+    publish_notification(
+        str(requester["id"]),
+        {
+            "kind": "agent_share_decision",
+            "title": title,
+            "body": body,
+            "url": f"/agents?open={row['resource_id']}",
+            "event_key": f"agent_share_decision:{row['id']}",
+            "target_type": "agent",
+            "target_id": row["resource_id"],
+        },
+    )
+
+
+def notify_request_queued(row: dict[str, Any]) -> None:
+    """Tell every admin that a non-admin's share request is waiting.
+
+    Same fan-out as the Corporate Memory review notice: active members of the
+    Admin group. Best-effort — never raises into the sharing request."""
+    try:
+        if row.get("resource_type") != "agent":
+            return
+        from app.notifications import publish_notification
+        from src.db import SYSTEM_ADMIN_GROUP
+        from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+
+        admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+        if not admin_group:
+            return
+        agent_name, live = _agent_display_name(row["resource_id"])
+        if not live:
+            return
+        requester = users_repo().get_by_id(row["requested_by"])
+        who = _one_line((requester or {}).get("name") or (requester or {}).get("email") or "Someone")
+        title = f"{who} asked to share “{agent_name}” with {_group_label(row)}"
+        for member in user_group_members_repo().list_members_for_group(admin_group["id"]):
+            if not member.get("active", True) or member["id"] == row["requested_by"]:
+                continue
+            try:
+                publish_notification(
+                    str(member["id"]),
+                    {
+                        "kind": "agent_share_request",
+                        "title": title,
+                        "url": "/admin/agents?pending=1",
+                        "event_key": f"agent_share_request:{row['id']}",
+                        "target_type": "agent",
+                        "target_id": row["resource_id"],
+                    },
+                )
+            except Exception:
+                logger.warning("agent-share: admin notice dropped for %s", member.get("id"), exc_info=True)
+    except Exception:
+        logger.warning("agent-share: request notification failed for %s", row.get("id"), exc_info=True)
 
 
 def _notify_decision_safely(row: dict[str, Any]) -> None:

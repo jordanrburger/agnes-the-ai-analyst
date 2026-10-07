@@ -161,12 +161,30 @@ An agent shared with one of your groups appears in your own list at
 [Agents](/agents), marked with its owner. You can chat with it, but only the
 owner can change or delete it.
 
-To share one of your agents with a group, ask an admin — agent sharing is
-managed by admins, and on some instances a share request waits for an
-admin's approval.
+To share one of your agents, open **Share** from the card's **⋮** menu, from
+the sharing status on the card, or from the builder header. Tick the groups
+that should use it; you can share only with groups you are in, or with
+everyone.
+
+- **Instant or waiting.** If you are an admin, or your instance has no
+  approval step, a tick takes effect right away. Otherwise a group you add
+  waits for an admin to approve it, and the card shows it as waiting. Groups
+  that already had the agent keep it meanwhile.
+- **You are told.** When an admin approves or declines, the decision lands in
+  your notifications (and by email or chat where your instance has those set
+  up).
+- **Withdraw by unticking.** Unticking a waiting group cancels the request;
+  unticking a group that has the agent removes its access immediately.
+- **Declined shares say why.** A declined group shows the admin's reason in
+  the Share dialog until you ask for that group again or dismiss it.
+- **Edits reach colleagues right away.** People you share with use the
+  current version of the agent, so a change you save applies to them
+  immediately.
+
+Colleagues use the agent with *your* data access, limited to what you attached.
 
 **Before you share, check what you attached.** A shared agent works within
-*your* access, narrowed to what you attached — not the other person's. Treat
+your access, narrowed to what you attached, not the other person's. Treat
 everything under **Data & resources** as something the people you share it
 with may get answers from.
 

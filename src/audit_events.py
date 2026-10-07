@@ -1439,6 +1439,11 @@ CATALOG: dict[str, AuditEvent] = {
     "share_request.decide": AuditEvent(
         "share_request.decide", "mutation", "An admin approved or denied a pending share request."
     ),
+    "agent.share_added": AuditEvent(
+        "agent.share_added",
+        "mutation",
+        "A group gained access to an agent without a share request (owner, admin share, or Access page).",
+    ),
     "agent.share_removed": AuditEvent(
         "agent.share_removed", "mutation", "A group lost access to an agent (owner, admin share, or Access page)."
     ),

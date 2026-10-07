@@ -295,7 +295,8 @@ class DeclinesSeenRequest(BaseModel):
         default=None, description="Newest decline the owner was shown; later ones stay unseen."
     )
     group_id: str | None = Field(
-        default=None, description="Dismiss only this group's decline (`everyone` for the workspace); omitted dismisses all."
+        default=None,
+        description="Dismiss only this group's decline (`everyone` for the workspace); omitted dismisses all.",
     )
 
 
@@ -433,20 +434,27 @@ async def mark_share_declines_seen(
     payload: DeclinesSeenRequest | None = None,
     user: dict = Depends(get_current_user),
 ):
-    """The owner has seen why sharing this agent with a group was declined.
-    Clears the decline from the owner's card; the decision itself stays in the
-    admin's history. ``acknowledged`` counts the declines this call cleared."""
+    """The owner dismisses a decline. With ``group_id`` only that group's decline
+    is cleared (``everyone`` for the workspace); without it every decline up to
+    ``until`` is. Declines otherwise stay until the owner asks again. The
+    decision itself stays in the admin's history. ``acknowledged`` counts the declines this call cleared."""
     _require_owned(resource_type, resource_id, user)
     owner_id = resolve_owner(resource_type, resource_id)
     if owner_id != user["id"]:
         return {"acknowledged": 0}
-    count = mark_declines_seen(resource_type, resource_id, owner_id=owner_id, until=payload.until if payload else None)
+    count = mark_declines_seen(
+        resource_type,
+        resource_id,
+        owner_id=owner_id,
+        until=payload.until if payload else None,
+        group_id=payload.group_id if payload else None,
+    )
     if count:
         log_safe(
             user_id=user["id"],
             action="share_request.acknowledged",
             resource=f"{resource_type}:{resource_id}",
-            params={"count": count},
+            params={"count": count, **({"group_id": payload.group_id} if payload and payload.group_id else {})},
         )
     return {"acknowledged": count}
 

@@ -363,7 +363,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
             {
                 "label": "Agents",
                 "href": "/admin/agents",
-                "gloss": "Every agent people built — owner, reach, who can use it, share requests",
+                "gloss": "Who can use each agent, and share requests to approve",
                 "match": ["/admin/agents"],
             },
             {

@@ -21309,9 +21309,10 @@ export interface paths {
         put?: never;
         /**
          * Mark Share Declines Seen
-         * @description The owner has seen why sharing this agent with a group was declined.
-         *     Clears the decline from the owner's card; the decision itself stays in the
-         *     admin's history. ``acknowledged`` counts the declines this call cleared.
+         * @description The owner dismisses a decline. With ``group_id`` only that group's decline
+         *     is cleared (``everyone`` for the workspace); without it every decline up to
+         *     ``until`` is. Declines otherwise stay until the owner asks again. The
+         *     decision itself stays in the admin's history. ``acknowledged`` counts the declines this call cleared.
          */
         post: operations["mark_share_declines_seen_api_sharing__resource_type___resource_id__declines_seen_post"];
         delete?: never;

@@ -845,6 +845,15 @@ async def list_agents(
     }
 
 
+def _attach_sharing(out: dict[str, Any], user: dict, auth: Any) -> None:
+    """Give the owner's own single-agent card the same ``sharing`` summary the
+    list carries, so a re-rendered card (after a save) keeps its Share state."""
+    if out.get("mine") and isinstance(out.get("card"), dict):
+        summary = sharing_summaries([out["id"]], actor_is_admin=auth.is_admin, owner_id=user["id"])
+        if out["id"] in summary:
+            out["card"]["sharing"] = summary[out["id"]]
+
+
 @router.get("/{agent_id}")
 async def get_agent(
     agent_id: str,
@@ -855,7 +864,9 @@ async def get_agent(
     # One scope read, reused both for the builder-shape hydration in
     # `_serialize` and for the raw `scope` list below.
     scope_rows = agents_repo().get_scope(agent_id)
-    out = _serialize(row, scope_rows=scope_rows, uid=user["id"], auth=build_auth_context(user, conn=conn))
+    auth = build_auth_context(user, conn=conn)
+    out = _serialize(row, scope_rows=scope_rows, uid=user["id"], auth=auth)
+    _attach_sharing(out, user, auth)
     # Detail view carries the scope items so callers (the CLI's replace-not-
     # merge warning, the wiring runbooks) can see what a scope PUT would drop
     # without a second bespoke endpoint. List view stays lean.
@@ -1045,7 +1056,10 @@ async def update_agent(
             connections=supplied.get("connections"),
         )
 
-    return _serialize(agents_repo().get_by_id(agent_id), uid=user["id"], auth=build_auth_context(user, conn=conn))  # type: ignore[arg-type]
+    auth = build_auth_context(user, conn=conn)
+    out = _serialize(agents_repo().get_by_id(agent_id), uid=user["id"], auth=auth)  # type: ignore[arg-type]
+    _attach_sharing(out, user, auth)
+    return out
 
 
 @router.delete("/{agent_id}", status_code=204)
