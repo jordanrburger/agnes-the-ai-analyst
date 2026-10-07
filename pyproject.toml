@@ -1,6 +1,6 @@
 [project]
 name = "agnes-the-ai-analyst"
-version = "1.4.0"
+version = "1.5.0"
 description = "Agnes — self-hosted AI harness for organizations: governed data access, agents as an API, skills marketplace, corporate memory, hosted data apps, and agent surfaces (web chat, Slack, MCP, CLI)"
 requires-python = ">=3.11,<3.14"
 license = {file = "LICENSE"}
@@ -65,19 +65,13 @@ dependencies = [
     # stale-lock detection required). Used by cli/lib/push_lock.py and by
     # src/memory_rules.py, which serializes the corporate-memory rule
     # write+prune against concurrent chat-workspace convergences.
-    "filelock>=3.13,<4",
+    "filelock>=3.13,<5",
     # MCP (Model Context Protocol) server for Claude Desktop Cowork integration.
     # `agnes mcp` starts a stdio subprocess that Claude Desktop connects to;
     # the subprocess has full network access so tools like catalog/query can
     # reach the Agnes server even though the Bash tool sandbox cannot.
-    # mcp>=1.0 ships FastMCP (mcp.server.fastmcp) — no separate fastmcp dep.
-    # Capped below 2.0: the 2.x SDK removed `mcp.server.fastmcp` (imported by
-    # five modules, incl. `app/api/mcp/foundation_tools.py`) and replaced the
-    # streamable-HTTP entry point with a differently-shaped one. CI installs
-    # from this range and not from uv.lock, so an unbounded `>=` resolved 2.x
-    # and every shard went red on import. Lifting the cap is a migration, not
-    # a version bump — do it with the callsites, not ahead of them.
-    "mcp>=1.28.1,<2",
+    "mcp>=2.3.0,<3",
+    "httpx2>=2.10.0",
     # Transitive dependency hardened directly to dodge 5 dependabot advisories
     # (4 high, 1 medium) flagged on urllib3<2.7.0: cross-origin sensitive
     # header leak on proxied low-level redirects, decompression-bomb bypass
@@ -129,6 +123,9 @@ dependencies = [
 # .[server]`, so nothing here is missing from a server deployment.
 server = [
     "kbcstorage>=0.9.0",
+    "boto3>=1.34",
+    "eth-account>=0.13.0",
+    "google-cloud-storage>=2.0",
     # FastAPI debug toolbar. Shipped in the single production image
     # (build-once / promote-the-same-artifact): the image validated in dev is
     # the exact one promoted to prod, differing only by the DEBUG env var.
@@ -141,11 +138,6 @@ server = [
     # ``connectors.snowflake.attach.install_snowflake_adbc_driver`` copies it from
     # the installed package at runtime, but the package must be on disk.
     "adbc-driver-snowflake>=1.0.0",
-    # Opt-in OpenTelemetry export (docs/observability.md → "OpenTelemetry
-    # export"): the SDK plus the OTLP/HTTP exporter. Inert without
-    # observability.otlp.endpoint (or OTEL_EXPORTER_OTLP_ENDPOINT). The API package the instrumented code
-    # imports is a dependency of the SDK; a core (CLI-only) install has
-    # neither, and src/observability/otel.py degrades to a no-op there.
     "opentelemetry-sdk>=1.27.0",
     "opentelemetry-exporter-otlp-proto-http>=1.27.0",
     # Web framework (FastAPI). Upper-bounded below 0.137.0: that release
@@ -214,7 +206,7 @@ server = [
     # google-auth, declared explicitly here because we depend on it directly).
     "cachetools>=5.3.0",
     # Claude agent SDK for in-process chat sessions
-    "claude-agent-sdk>=0.2.87,<0.3.0",
+    "claude-agent-sdk>=0.2.140,<0.3.0",
     # Per-IP rate limiting on auth endpoints (#45). In-process counters by
     # default — fine for single-replica deploys. Multi-replica rollouts
     # (`coordination.backend=redis`) automatically point slowapi's
@@ -224,7 +216,7 @@ server = [
     "slowapi>=0.1.9",
     # SSE (Server-Sent Events) transport for the admin cache-warmup progress
     # stream (app/api/cache_warmup.py).
-    "sse-starlette>=2.0",
+    "sse-starlette>=3.0",
     # Rust-backed (ammonia) HTML sanitizer for admin-edited rich content
     # (news intro + body, curated marketplace-metadata.json descriptions).
     # Allowlist-based with per-tag attribute scoping; closes the bypass
@@ -361,10 +353,6 @@ extraction = [
     "pypdfium2>=5.13.0,<6",
 ]
 # Jev (TypeSafe AI) judge stages for the extraction bench only
-# (scripts/bench_extraction/adapters/jev.py). Deliberately its own extra and
-# NOT part of `dev`: the SDK pulls in httpx2, which Starlette's TestClient
-# picks up when present, and that must not silently change how the API suite
-# runs. Pinned exactly -- a judge model's SDK moving is a benchmark change.
 jev = [
     "typesafe-sdk==0.7.1",
 ]
@@ -378,6 +366,7 @@ dev = [
     "pytest-split>=0.9.0",
     "hypothesis>=6.100.0",
     "faker>=24.0.0",
+    "beautifulsoup4>=4.12",
     # jsonschema is a core dependency now (see [project].dependencies —
     # app/chat/structured_output.py needs it in production), so no separate
     # dev-extra entry here. It also covers the corporate-memory
@@ -547,4 +536,4 @@ dev-dependencies = [
 override-dependencies = ["urllib3>=2.7.0"]
 
 [tool.agnes]
-released_changelog_sha256 = "964766a89930d4244fed514d4a6b72f91603ae5b178ba3dbc223e67279295bc6"
+released_changelog_sha256 = "d28813ad7088ea73befc4cd3f434a416f7f4f912ac5bf7265af425c4b68ffe49"

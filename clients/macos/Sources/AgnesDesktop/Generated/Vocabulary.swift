@@ -29,11 +29,16 @@ public enum Vocabulary {
   public static let brandDefaultName = "Agnes"
   public static let commonCancel = "Cancel"
   public static let railNewChat = "New chat"
+  public static let railSearch = "Search"
+  public static let railChatsHeading = "Chats"
+  public static let railViewAll = "View all"
   public static let railViewAllChats = "View all chats"
   public static let railChats = "Chats"
   public static let railNoConversations = "No conversations yet."
   public static let railConversationsError = "Couldn't load your conversations"
-  public static let railSearchPlaceholder = "Search data, knowledge, documents…"
+  public static func searchPlaceholder(brand: CustomStringConvertible) -> String {
+    "Search or ask \(brand)…"
+  }
   public static let railLibrary = "Library"
   public static let railAgents = "Agents"
   public static func railTakeToYourTools(brand: CustomStringConvertible) -> String {
@@ -41,7 +46,6 @@ public enum Vocabulary {
   }
   public static let railGettingStarted = "Getting started"
   public static let railCollapseToggle = "Collapse navigation"
-  public static let railAdminTag = "Admin"
   public static let menuProfile = "Profile"
   public static let menuChangePassword = "Change password"
   public static let menuMyConnections = "My connections"
@@ -89,7 +93,7 @@ public enum Vocabulary {
   public static let libraryEmpty = "Your library is empty"
   public static let libraryEmptyFiltered = "Nothing matches these filters"
   public static let agentsTitle = "Agents"
-  public static let agentsLede = "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Describe what you need and the builder configures it, grounded in anything you can access. Try it in Preview before you mark it ready."
+  public static let agentsLede = "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready; Schedules shows what your agents have been doing on their own."
   public static let agentsReady = "Ready"
   public static let agentsReadyLede = "Click one to open its builder — Chat starts a conversation."
   public static let agentsDrafts = "Drafts"
@@ -99,8 +103,9 @@ public enum Vocabulary {
   public static let agentsUntitled = "Untitled"
   public static let agentsNoRole = "No role yet — open to configure."
   public static let agentsChat = "Chat"
+  public static let agentsEdit = "Edit"
   public static let agentsDelete = "Delete"
-  public static let agentsDefault = "Default"
+  public static let agentsDefault = "Default agent"
   public static let agentsSharedWithYou = "Shared with you"
   public static func agentsOwnedBy(name: CustomStringConvertible) -> String {
     "Owned by \(name)"
@@ -119,8 +124,8 @@ public enum Vocabulary {
   public static func chatsDeletePermanentlyConfirmation(name: CustomStringConvertible) -> String {
     "\"\(name)\" and every message in it will be permanently deleted. Archive it instead to keep it and take it out of your list."
   }
-  public static let searchNoResults = "No results."
-  public static let searchFailed = "Search failed. Try again."
+  public static let searchNoResults = "No matches."
+  public static let searchPartialFailure = "Some results could not be loaded. Try again."
   public static let librarySortRecentlyAdded = "Recently added"
   public static let librarySortOldestFirst = "Oldest first"
   public static let librarySortNameAsc = "Name A–Z"
@@ -137,7 +142,9 @@ public enum Vocabulary {
   public static let libraryDetailMcpServers = "MCP servers"
   public static let libraryDetailUseCases = "When to use it"
   public static let libraryDetailTables = "Tables in this package"
-  public static let chatsDefaultAgent = "Default agent"
+  public static func chatsDefaultAgent(brandShort: CustomStringConvertible) -> String {
+    "\(brandShort)"
+  }
   public static let commonTimeJustNow = "just now"
   public static func commonTimeMinutesAgo(minutes: CustomStringConvertible) -> String {
     "\(minutes)m ago"
@@ -151,13 +158,20 @@ public enum Vocabulary {
   public static let chatStop = "Stop"
   public static let chatUploadTableNamePlaceholder = "Table name (optional, defaults to filename)"
   public static let chatUploadConfirm = "Upload"
-  public static let searchGroupTable = "Tables"
-  public static let searchGroupMetric = "Metrics"
-  public static let searchGroupGlossary = "Glossary"
-  public static let searchGroupPlugin = "Plugins"
-  public static let searchGroupKnowledge = "Knowledge"
-  public static let searchGroupChunk = "Documents"
+  public static let searchSearching = "Searching…"
+  public static func searchAsk(brandShort: CustomStringConvertible) -> String {
+    "Ask \(brandShort)"
+  }
+  public static let searchGroupGoTo = "Go to"
+  public static let searchGroupPages = "Pages"
+  public static let searchGroupChats = "Chats"
+  public static let searchGroupAgents = "Agents"
+  public static let searchGroupArtifacts = "Artifacts"
+  public static let searchGroupLibrary = "Library"
+  public static let searchGroupData = "Data and knowledge"
 
+  public static let railAdminTag = "Admin"
+  public static let desktopAgentsLede = "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready."
   public static let desktopSettings = "Desktop settings…"
   public static let desktopSettingsHeading = "Desktop settings"
   public static let desktopSettingsLede = "Connect the desktop app to the Agnes CLI already configured on this Mac."
@@ -200,6 +214,14 @@ public enum Vocabulary {
   public static let desktopLibraryOpenOnTheWeb = "Open on the web"
   public static let desktopCliNotFound = "Agnes CLI was not found. Choose its executable in Desktop settings."
   public static let desktopLoading = "Loading…"
+  public static let railSearchPlaceholder = "Search data, knowledge, documents…"
+  public static let searchFailed = "Search failed. Try again."
+  public static let searchGroupTable = "Tables"
+  public static let searchGroupMetric = "Metrics"
+  public static let searchGroupGlossary = "Glossary"
+  public static let searchGroupPlugin = "Plugins"
+  public static let searchGroupKnowledge = "Knowledge"
+  public static let searchGroupChunk = "Documents"
   public static let railPinned = "Pinned"
   public static let railRecent = "Recent"
   public static let chatFilesUploaded = "Uploaded"
@@ -306,6 +328,8 @@ public enum Vocabulary {
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
+    VocabularyException(key: "rail.admin_tag", text: "Admin", rationale: "The desktop's account block tags an admin; the web sidebar's account row no longer shows a role badge (it truncated the name), and the account menu header still names the role."),
+    VocabularyException(key: "desktop.agents_lede", text: "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready.", rationale: "The web's agents.lede closes by pointing at the Schedules page, which the desktop app has no screen for; this is the same sentence without that pointer."),
     VocabularyException(key: "desktop.settings", text: "Desktop settings…", rationale: "The desktop's own CLI path and developer switch; the web has no such screen."),
     VocabularyException(key: "desktop.settings_heading", text: "Desktop settings", rationale: "The screen's own heading needs an ellipsis-free key distinct from desktop.settings, whose trailing '…' belongs to the menu item that opens it, not to a page title."),
     VocabularyException(key: "desktop.settings_lede", text: "Connect the desktop app to the Agnes CLI already configured on this Mac.", rationale: "The Desktop settings screen's own subheading, no web counterpart."),
@@ -348,6 +372,14 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.library_open_on_the_web", text: "Open on the web", rationale: "The browser jump from a detail sheet to the web detail page (spec 3.7)."),
     VocabularyException(key: "desktop.cli_not_found", text: "Agnes CLI was not found. Choose its executable in Desktop settings.", rationale: "The desktop's own executable-location failure."),
     VocabularyException(key: "desktop.loading", text: "Loading…", rationale: "Generic in-flight state for a native list."),
+    VocabularyException(key: "rail.search_placeholder", text: "Search data, knowledge, documents…", rationale: "The desktop's rail search field searches tables, knowledge and documents only; the web's search (search.placeholder) also finds pages and chats and offers to ask."),
+    VocabularyException(key: "search.failed", text: "Search failed. Try again.", rationale: "The desktop's search popover has one source, so a failure is the whole search; the web's search keeps page and chat matches when only its server part fails (search.partial_failure)."),
+    VocabularyException(key: "search.group_table", text: "Tables", rationale: "The desktop's search popover groups knowledge results by kind; the web's search puts them under one Data and knowledge group (search.group_data)."),
+    VocabularyException(key: "search.group_metric", text: "Metrics", rationale: "The desktop's search popover groups knowledge results by kind; the web's search puts them under one Data and knowledge group (search.group_data)."),
+    VocabularyException(key: "search.group_glossary", text: "Glossary", rationale: "The desktop's search popover groups knowledge results by kind; the web's search puts them under one Data and knowledge group (search.group_data)."),
+    VocabularyException(key: "search.group_plugin", text: "Plugins", rationale: "The desktop's search popover groups knowledge results by kind; the web's search puts them under one Data and knowledge group (search.group_data)."),
+    VocabularyException(key: "search.group_knowledge", text: "Knowledge", rationale: "The desktop's search popover groups knowledge results by kind; the web's search puts them under one Data and knowledge group (search.group_data)."),
+    VocabularyException(key: "search.group_chunk", text: "Documents", rationale: "The desktop's search popover groups knowledge results by kind; the web's search puts them under one Data and knowledge group (search.group_data)."),
     VocabularyException(key: "rail.pinned", text: "Pinned", rationale: "The web deliberately removed the literal \"Pinned\" section header as dead chrome (see app/web/templates/_app_rail.html comments: \"there instead of emitting a 'Pinned' group header\"); the desktop keeps a native list-section header for accessibility and clarity."),
     VocabularyException(key: "rail.recent", text: "Recent", rationale: "Same as rail.pinned: the web removed the literal \"Recent\" header (\"No label here either\"); the desktop keeps a native section header."),
     VocabularyException(key: "chat.files_uploaded", text: "Uploaded", rationale: "Native Files-drawer group heading; no verified single-string web analogue (the web's files list has no such static heading text)."),

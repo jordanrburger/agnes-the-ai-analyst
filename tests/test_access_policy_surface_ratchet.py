@@ -331,6 +331,13 @@ COVERED: frozenset[str] = frozenset(
 # because the justification classes repeat across files.
 # ---------------------------------------------------------------------------
 
+EXEMPT_WITH_REASON: dict[str, str] = {
+    "src/source_access/refusals.py::tables_visible_to": (
+        "decides whether a source-access refusal may name tables by comparing registry ids and names against "
+        "the caller's granted ids; it returns a bool and reads or returns no row, column or value"
+    ),
+}
+
 EXEMPT: frozenset[str] = frozenset(
     {
         # ── the chat citation panel (app/api/chat_citation.py, #2258) ──
@@ -675,7 +682,7 @@ EXEMPT: frozenset[str] = frozenset(
         # the ALREADY-POLICY-FILTERED result to a local parquet and
         # registers a LOCAL DuckDB view over it. Enforcement already
         # happened server-side by the time this code runs.
-        "cli/commands/snapshot.py::_create_snapshot",
+        "cli/lib/snapshot.py::create_snapshot_core",
         # `agnes pull` -- client-side CLI, same "already enforced server-side"
         # shape as the snapshot command above: these three functions rebuild
         # LOCAL DuckDB views over parquets `agnes pull` already downloaded
@@ -699,6 +706,8 @@ EXEMPT: frozenset[str] = frozenset(
         # by the same stack check `app/api/metrics.py::list_metrics` already
         # covers as EXEMPT above -- never a metric's SQL, let alone a row.
         "src/claude_md.py::_metrics_summary",
+        "app/chat/data_overview_source.py::_accessible_table_ids",
+        "app/chat/data_overview_source.py::_metrics_for",
         # `get_ducklake_write`'s docstring PROSE describes the writer's
         # `CREATE OR REPLACE TABLE ... AS SELECT * FROM read_parquet(...)`
         # shape -- the `read_parquet(` substring the scanner matches lives
@@ -716,6 +725,11 @@ EXEMPT: frozenset[str] = frozenset(
         # root's detector fires, so no access policy could possibly be
         # attached to it.
         "src/ingest/tabular.py::ingest_tabular",
+        # `master_view_answers` runs a `SELECT 1 ... LIMIT 0` existence probe
+        # against the master view of a table the ingest worker has just
+        # written, and returns only a bool -- no row, column or value reaches
+        # any caller, and it has no principal to filter by.
+        "src/ingest/collection_lock.py::master_view_answers",
         # `SyncOrchestrator._attach_and_create_views` -- ATTACHes each
         # source's `extract.duckdb` and creates the RAW master views
         # themselves: the exact `SELECT * FROM <name>` base view every
@@ -745,6 +759,7 @@ EXEMPT: frozenset[str] = frozenset(
         # handler's `rewrite_sql` step for the SQL that actually can be
         # policied.
         "src/rbac.py::require_table_access",
+        *EXEMPT_WITH_REASON,
         # ── internal helper, not itself an HTTP route: named "uncached",
         # skips RBAC by its own docstring ("Skips RBAC and cache-hit
         # short-circuit -- call only from contexts where those are
@@ -755,6 +770,11 @@ EXEMPT: frozenset[str] = frozenset(
         "app/api/v2_schema.py::build_schema_uncached",
     }
 )
+
+
+def test_every_reasoned_exemption_states_its_reason():
+    assert all(isinstance(reason, str) and reason.strip() for reason in EXEMPT_WITH_REASON.values())
+    assert set(EXEMPT_WITH_REASON) <= EXEMPT
 
 
 def test_every_data_read_surface_is_policy_covered_or_exempt():

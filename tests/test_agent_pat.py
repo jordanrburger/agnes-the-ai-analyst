@@ -376,7 +376,7 @@ def test_agent_pat_rejected_by_require_session_token(client, seeded_user, seeded
         asyncio.run(require_session_token(request=request, user=seeded_user))
     except HTTPException as exc:
         assert exc.status_code == 403
-        assert "interactive" in exc.detail.lower()
+        assert exc.detail["code"] == "interactive_session_required"
     else:
         raise AssertionError("require_session_token must reject an agent PAT")
 

@@ -129,6 +129,13 @@ def test_list_sessions(api_client: TestClient, logged_in_user):
     assert arr[0]["surface"] == "web"
 
 
+def test_created_session_and_its_list_row_say_whether_memory_is_off(api_client: TestClient, logged_in_user):
+    created = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    assert created["memory_off"] is False
+    rows = api_client.get("/api/chat/sessions").json()
+    assert [row["memory_off"] for row in rows] == [False]
+
+
 def test_create_session_reports_the_agent_it_runs_as(api_client: TestClient, logged_in_user):
     """``agent_id`` on the wire.
 
@@ -844,7 +851,7 @@ def _attachable_world(monkeypatch, readable: bool):
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Artifacts())
     monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
     monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read" if readable else None)
-    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": "allow"})
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True, "external_access": "allow"})
 
 
 def test_ws_stream_attaches_artifacts_on_a_plain_session(fake_provider_client: TestClient, monkeypatch):
@@ -934,6 +941,7 @@ def test_ws_stream_answers_a_typed_501_frame_for_artifacts_on_the_duckdb_backend
     closed the conversation. Answered instead as an `error` naming the
     submit (`requires_postgres_backend`, `persisted: false`) plus a nack;
     the socket stays, a plain frame still goes through."""
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     app = fake_provider_client.app
     mgr = app.state.chat_manager
     created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
@@ -2544,6 +2552,103 @@ def test_the_sessions_own_subject_is_listed_as_discussed(monkeypatch):
     assert [(a["artifact_id"], a["roles"], a["version"]) for a in row["artifacts"]] == [("art1", ["discussed"], 2)]
 
 
+def test_files_by_turn_groups_harvested_rows_by_turn(monkeypatch):
+    from types import SimpleNamespace
+
+    import app.api.chat as chat_api
+
+    rows = [
+        {"filename": "report.docx", "size_bytes": 42, "turn_id": "t1"},
+        {"filename": "chart.png", "size_bytes": 7, "turn_id": "t1"},
+        {"filename": "old.csv", "size_bytes": 3, "turn_id": None},
+    ]
+    monkeypatch.setattr(
+        "app.api.chat_session_files.agent_artifacts_repo",
+        lambda: SimpleNamespace(list_for_session=lambda chat_id: rows),
+    )
+
+    by_turn = chat_api._files_by_turn("c1")
+
+    assert set(by_turn.keys()) == {"t1"}
+    assert {f["name"] for f in by_turn["t1"]} == {"report.docx", "chart.png"}
+    assert all(f["path"].startswith("outputs/") for f in by_turn["t1"])
+    assert all("size_bytes" in f for f in by_turn["t1"])
+
+
+def test_message_rows_attaches_files_for_the_assistant_rows_own_turn():
+    from types import SimpleNamespace
+
+    from app.api.chat import _message_rows
+
+    m_assistant = SimpleNamespace(
+        id="m1",
+        role="assistant",
+        content="here",
+        tool_calls=None,
+        parts=None,
+        sender_email=None,
+        created_at=None,
+        turn_id="t1",
+    )
+    m_other_turn = SimpleNamespace(
+        id="m2",
+        role="assistant",
+        content="later",
+        tool_calls=None,
+        parts=None,
+        sender_email=None,
+        created_at=None,
+        turn_id="t2",
+    )
+    m_user = SimpleNamespace(
+        id="m0",
+        role="user",
+        content="hi",
+        tool_calls=None,
+        parts=None,
+        sender_email=None,
+        created_at=None,
+    )
+    files_by_turn = {"t1": [{"path": "outputs/report.docx", "name": "report.docx", "size_bytes": 42}]}
+
+    rows = _message_rows([m_user, m_assistant, m_other_turn], TEST_USER, files_by_turn=files_by_turn)
+
+    assert "files" not in rows[0]
+    assert rows[1]["files"] == files_by_turn["t1"]
+    assert rows[2]["files"] == []
+
+
+def test_message_rows_omits_files_when_no_map_is_given():
+    from types import SimpleNamespace
+
+    from app.api.chat import _message_rows
+
+    m = SimpleNamespace(
+        id="m1",
+        role="assistant",
+        content="hi",
+        tool_calls=None,
+        parts=None,
+        sender_email=None,
+        created_at=None,
+        turn_id="t1",
+    )
+    (row,) = _message_rows([m], TEST_USER)
+    assert "files" not in row
+
+
+def test_get_messages_carries_a_files_list_on_every_assistant_row(api_client: TestClient, logged_in_user):
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    api_client.app.state.chat_repo.append_message(session_id=c["id"], role="user", content="make me a doc")
+    api_client.app.state.chat_repo.append_message(session_id=c["id"], role="assistant", content="here it is")
+
+    r = api_client.get(f"/api/chat/sessions/{c['id']}/messages")
+    assert r.status_code == 200
+    rows = r.json()
+    assert "files" not in rows[0]
+    assert rows[1]["files"] == []
+
+
 def test_a_reload_resolves_each_artifact_once_per_request(api_client: TestClient, logged_in_user, monkeypatch):
     """Review on PR E (perf): a fresh resolver cache per row was ~one lookup
     per assistant row per artifact on the event loop. One cache per request."""
@@ -2657,3 +2762,133 @@ def test_a_declared_artifact_the_reader_cannot_open_never_reaches_the_transcript
     assert "art_secret" not in json.dumps(row["sources"]), "an artifact the reader cannot open is never named"
     assert [(cl["ref"], cl.get("title")) for cl in row["sources"]["claims"]] == [("art1", "Infra cost")]
     assert row["artifacts"] == [], "the strip is stamped even when nothing was touched"
+
+
+def _spy_on_create_session(api_client, monkeypatch) -> dict:
+    seen: dict = {}
+    mgr = api_client.app.state.chat_manager
+    real = mgr.create_session
+
+    async def spy(**kwargs):
+        seen.update(kwargs)
+        kwargs.pop("memory_off", None)
+        return await real(**kwargs)
+
+    monkeypatch.setattr(mgr, "create_session", spy)
+    return seen
+
+
+def test_create_session_passes_memory_off_only_when_the_feature_is_available(
+    api_client: TestClient, logged_in_user, monkeypatch
+):
+    import app.api.chat as chat_mod
+
+    seen = _spy_on_create_session(api_client, monkeypatch)
+
+    monkeypatch.setattr(chat_mod, "chat_user_memory_available", lambda: True)
+    assert api_client.post("/api/chat/sessions", json={"surface": "web", "memory_off": True}).status_code == 201
+    assert seen["memory_off"] is True
+
+    monkeypatch.setattr(chat_mod, "chat_user_memory_available", lambda: False)
+    assert api_client.post("/api/chat/sessions", json={"surface": "web", "memory_off": True}).status_code == 201
+    assert seen["memory_off"] is False
+
+    assert api_client.post("/api/chat/sessions", json={"surface": "web"}).status_code == 201
+    assert seen["memory_off"] is False
+
+
+def test_the_frozen_backend_refuses_to_store_memory_off():
+    import duckdb
+
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+    from src.db import _ensure_schema
+    from src.repository_errors import RequiresPostgresBackend
+
+    conn = duckdb.connect(":memory:")
+    _ensure_schema(conn)
+    repo = ChatRepository(conn)
+
+    assert repo.create_session(user_email="a@example.com", surface=Surface.WEB).memory_off in (None, False)
+    with pytest.raises(RequiresPostgresBackend):
+        repo.create_session(user_email="a@example.com", surface=Surface.WEB, memory_off=True)
+
+
+@pytest.fixture
+def carried_uploads(tmp_path, monkeypatch):
+    import src.repositories as repos_module
+    from tests.test_chat_uploads_attach_endpoint import _FakeChatUploadsRepo, _write_upload
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    repo = _FakeChatUploadsRepo()
+    monkeypatch.setattr(repos_module, "chat_uploads_repo", lambda: repo)
+
+    def stored(owner_email: str, filename: str, chat_id: str = "older_chat"):
+        _write_upload(data_dir, owner_email, filename, b"x" * 2048)
+        return repo.record_upload(owner_email=owner_email, chat_id=chat_id, filename=filename)
+
+    return repo, stored
+
+
+def _session_count(api_client) -> int:
+    return len(api_client.get("/api/chat/sessions").json())
+
+
+def test_create_session_attaches_the_callers_uploads_before_it_answers(api_client, carried_uploads):
+    repo, stored = carried_uploads
+    big = stored(TEST_USER["email"], "big.csv")
+
+    r = api_client.post("/api/chat/sessions", json={"surface": "web", "attach_upload_ids": [big.id]})
+
+    assert r.status_code == 201, r.text
+    created = r.json()
+    assert created["attached_upload_ids"] == [big.id]
+    assert created["id"] in repo.get(big.id).visible_chat_ids
+
+
+def test_create_session_without_uploads_attaches_nothing(api_client, carried_uploads):
+    repo, stored = carried_uploads
+    other = stored(TEST_USER["email"], "other.csv")
+
+    r = api_client.post("/api/chat/sessions", json={"surface": "web"})
+
+    assert r.status_code == 201
+    assert r.json()["attached_upload_ids"] == []
+    assert repo.get(other.id).visible_chat_ids == ["older_chat"]
+
+
+def test_create_session_refuses_another_users_upload_and_creates_nothing(api_client, carried_uploads):
+    repo, stored = carried_uploads
+    foreign = stored("bob@test.com", "secret.csv")
+    before = _session_count(api_client)
+
+    r = api_client.post("/api/chat/sessions", json={"surface": "web", "attach_upload_ids": [foreign.id]})
+
+    assert r.status_code == 404
+    assert _session_count(api_client) == before
+    assert repo.get(foreign.id).visible_chat_ids == ["older_chat"]
+
+
+def test_create_session_refuses_an_upload_whose_file_is_gone(api_client, carried_uploads):
+    repo, _ = carried_uploads
+    ghost = repo.record_upload(owner_email=TEST_USER["email"], chat_id="older_chat", filename="gone.csv")
+    before = _session_count(api_client)
+
+    r = api_client.post("/api/chat/sessions", json={"surface": "web", "attach_upload_ids": [ghost.id]})
+
+    assert r.status_code == 404
+    assert _session_count(api_client) == before
+
+
+def test_create_session_refuses_two_uploads_with_the_same_name(api_client, carried_uploads):
+    _, stored = carried_uploads
+    first = stored(TEST_USER["email"], "data.csv", chat_id="chat_a")
+    second = stored(TEST_USER["email"], "data.csv", chat_id="chat_b")
+    before = _session_count(api_client)
+
+    r = api_client.post("/api/chat/sessions", json={"surface": "web", "attach_upload_ids": [first.id, second.id]})
+
+    assert r.status_code == 409
+    assert _session_count(api_client) == before

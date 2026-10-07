@@ -74,6 +74,23 @@ you share it with a broad group. For the same reason, {{ brand }} may ask
 you to confirm before sharing an owner-mode app widely. Changing the mode
 restarts the app.
 
+When the data packages an app is built on carry row-level access rules,
+the confirmation names those packages. In owner mode every viewer then sees
+the rows *you* are allowed to see, not their own. Choose **Viewer** when the
+app is a per-person report ("your team's numbers"). Stay in **Owner** when
+the app deliberately shows everyone the same view, such as a comparison of
+all teams side by side, because Viewer would quietly show some people fewer
+rows than the chart is meant to compare. {{ brand }} only tells you about the
+rules; it never switches the mode for you.
+
+Where BigQuery reads as each person (see
+[Connecting your Google account for BigQuery](/documentation/connect-bigquery-account)), a
+Viewer app reads BigQuery with the viewer's own Google account. The app never
+receives that account's credentials, only the rows: an app's code gets
+exactly the rows the person viewing it may read, so publish Viewer apps only
+from authors you trust. An admin viewing {{ brand }} as someone else cannot
+open such an app's data in that person's name.
+
 ## Collecting data: app-owned tables
 
 A form or survey app can save what people submit into its own tables.
@@ -124,6 +141,7 @@ agnes app show <slug>                           # state, address, what it is bui
 agnes app open <slug>                           # print the app's address
 agnes app create <slug> "Regional dashboard"    # create a hosted app (needs authoring access)
 agnes app deploy <slug>                         # deploy the latest commit
+agnes app deploy <slug> --wait                  # ...and wait until the app is serving
 agnes app logs <slug>
 agnes app stop <slug>
 agnes app share <slug> --group Sales            # replaces the whole audience
@@ -132,6 +150,14 @@ agnes app set-identity <slug> viewer            # or: owner
 agnes app link <slug> "Sales BI report" --url https://bi.example.com/report
 agnes app tables list <slug>                    # the app's own tables
 ```
+
+`agnes app deploy` reports what actually happened. **running** means the app
+passed its health check and is serving. **deploying** means it is still
+coming up — a first deploy installs and builds, which takes a minute or two —
+so add `--wait` to block until it serves. An app that was never deployed
+shows **not deployed**. If the app's container exits during
+the deploy, the command fails and the app shows the state **error**; read
+`agnes app logs <slug>` to see why.
 
 `agnes app share` sets the **complete** list of groups each time, so name
 every group that should keep access. A hosted app's code lives in a git

@@ -91,3 +91,16 @@ def test_run_job_persists_last_run(tmp_path, monkeypatch):
         threading.Lock(),
     )
     assert json.loads(path.read_text())["verification"] == "2026-05-05T12:00:00"
+
+
+def test_keep_others_carries_rows_absent_from_the_job_set(tmp_path, monkeypatch):
+    """A row not configured at start (#2855) keeps its persisted run, so a
+    completed job's write of the in-memory dict cannot erase it before the row
+    is reconciled in."""
+    path = _point_at(tmp_path, monkeypatch)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"kept": "2026-01-01T00:00:00", "optional": "2026-01-02T00:00:00"}))
+    loaded = sched._load_last_run({"kept", "added"}, keep_others=True)
+    assert loaded == {"kept": "2026-01-01T00:00:00", "optional": "2026-01-02T00:00:00", "added": None}
+    sched._persist_last_run(loaded)  # what _run_job does after any job
+    assert sched._load_last_run({"optional"}) == {"optional": "2026-01-02T00:00:00"}

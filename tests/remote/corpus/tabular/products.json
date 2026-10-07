@@ -1,0 +1,2162 @@
+[
+  {
+    "sku": "NW-SKU-30001",
+    "name": "Trailhead 40 backpack Classic Moss",
+    "category": "backpack",
+    "list_price_eur": 236.22,
+    "launched_on": "2024-04-02",
+    "discontinued": false,
+    "weight_kg": 3.526
+  },
+  {
+    "sku": "NW-SKU-30002",
+    "name": "Ridge rain jacket Classic Moss",
+    "category": "jacket",
+    "list_price_eur": 641.57,
+    "launched_on": "2021-11-05",
+    "discontinued": false,
+    "weight_kg": 5.975
+  },
+  {
+    "sku": "NW-SKU-30003",
+    "name": "Summit trekking pole Classic Moss",
+    "category": "pole",
+    "list_price_eur": 440.42,
+    "launched_on": "2022-09-09",
+    "discontinued": false,
+    "weight_kg": 5.033
+  },
+  {
+    "sku": "NW-SKU-30004",
+    "name": "Fjord fleece Classic Moss",
+    "category": "fleece",
+    "list_price_eur": 577.34,
+    "launched_on": "2023-12-04",
+    "discontinued": false,
+    "weight_kg": 6.273
+  },
+  {
+    "sku": "NW-SKU-30005",
+    "name": "Cairn tent Classic Moss",
+    "category": "tent",
+    "list_price_eur": 448.58,
+    "launched_on": "2023-12-15",
+    "discontinued": false,
+    "weight_kg": 2.604
+  },
+  {
+    "sku": "NW-SKU-30006",
+    "name": "Glacier sleeping bag Classic Moss",
+    "category": "bag",
+    "list_price_eur": 437.92,
+    "launched_on": "2023-12-14",
+    "discontinued": false,
+    "weight_kg": 5.074
+  },
+  {
+    "sku": "NW-SKU-30007",
+    "name": "Pathfinder boots Classic Moss",
+    "category": "boots",
+    "list_price_eur": 566.22,
+    "launched_on": "2023-10-28",
+    "discontinued": true,
+    "weight_kg": 0.559
+  },
+  {
+    "sku": "NW-SKU-30008",
+    "name": "Canopy hammock Classic Moss",
+    "category": "hammock",
+    "list_price_eur": 43.38,
+    "launched_on": "2023-07-06",
+    "discontinued": false,
+    "weight_kg": 5.22
+  },
+  {
+    "sku": "NW-SKU-30009",
+    "name": "Tarn water bottle Classic Moss",
+    "category": "bottle",
+    "list_price_eur": 457.29,
+    "launched_on": "2023-04-04",
+    "discontinued": false,
+    "weight_kg": 3.414
+  },
+  {
+    "sku": "NW-SKU-30010",
+    "name": "Ember stove Classic Moss",
+    "category": "stove",
+    "list_price_eur": 605.96,
+    "launched_on": "2023-11-06",
+    "discontinued": false,
+    "weight_kg": 5.026
+  },
+  {
+    "sku": "NW-SKU-30011",
+    "name": "Trailhead 40 backpack Lite Moss",
+    "category": "backpack",
+    "list_price_eur": 109.67,
+    "launched_on": "2023-03-13",
+    "discontinued": false,
+    "weight_kg": 3.712
+  },
+  {
+    "sku": "NW-SKU-30012",
+    "name": "Ridge rain jacket Lite Moss",
+    "category": "jacket",
+    "list_price_eur": 197.6,
+    "launched_on": "2022-12-01",
+    "discontinued": false,
+    "weight_kg": 1.528
+  },
+  {
+    "sku": "NW-SKU-30013",
+    "name": "Summit trekking pole Lite Moss",
+    "category": "pole",
+    "list_price_eur": 463.89,
+    "launched_on": "2022-01-23",
+    "discontinued": false,
+    "weight_kg": 2.708
+  },
+  {
+    "sku": "NW-SKU-30014",
+    "name": "Fjord fleece Lite Moss",
+    "category": "fleece",
+    "list_price_eur": 10.28,
+    "launched_on": "2022-08-01",
+    "discontinued": false,
+    "weight_kg": 5.951
+  },
+  {
+    "sku": "NW-SKU-30015",
+    "name": "Cairn tent Lite Moss",
+    "category": "tent",
+    "list_price_eur": 563.4,
+    "launched_on": "2026-02-22",
+    "discontinued": false,
+    "weight_kg": 1.269
+  },
+  {
+    "sku": "NW-SKU-30016",
+    "name": "Glacier sleeping bag Lite Moss",
+    "category": "bag",
+    "list_price_eur": 608.71,
+    "launched_on": "2023-10-12",
+    "discontinued": false,
+    "weight_kg": 3.644
+  },
+  {
+    "sku": "NW-SKU-30017",
+    "name": "Pathfinder boots Lite Moss",
+    "category": "boots",
+    "list_price_eur": 299.74,
+    "launched_on": "2021-09-19",
+    "discontinued": false,
+    "weight_kg": 2.542
+  },
+  {
+    "sku": "NW-SKU-30018",
+    "name": "Canopy hammock Lite Moss",
+    "category": "hammock",
+    "list_price_eur": 419.1,
+    "launched_on": "2025-03-02",
+    "discontinued": false,
+    "weight_kg": 1.885
+  },
+  {
+    "sku": "NW-SKU-30019",
+    "name": "Tarn water bottle Lite Moss",
+    "category": "bottle",
+    "list_price_eur": 48.74,
+    "launched_on": "2025-12-06",
+    "discontinued": false,
+    "weight_kg": 2.944
+  },
+  {
+    "sku": "NW-SKU-30020",
+    "name": "Ember stove Lite Moss",
+    "category": "stove",
+    "list_price_eur": 113.57,
+    "launched_on": "2021-04-02",
+    "discontinued": false,
+    "weight_kg": 5.448
+  },
+  {
+    "sku": "NW-SKU-30021",
+    "name": "Trailhead 40 backpack Pro Moss",
+    "category": "backpack",
+    "list_price_eur": 404.27,
+    "launched_on": "2024-12-12",
+    "discontinued": true,
+    "weight_kg": null
+  },
+  {
+    "sku": "NW-SKU-30022",
+    "name": "Ridge rain jacket Pro Moss",
+    "category": "jacket",
+    "list_price_eur": 536.97,
+    "launched_on": "2021-10-18",
+    "discontinued": false,
+    "weight_kg": null
+  },
+  {
+    "sku": "NW-SKU-30023",
+    "name": "Summit trekking pole Pro Moss",
+    "category": "pole",
+    "list_price_eur": 273.95,
+    "launched_on": "2025-07-10",
+    "discontinued": false,
+    "weight_kg": 0.434
+  },
+  {
+    "sku": "NW-SKU-30024",
+    "name": "Fjord fleece Pro Moss",
+    "category": "fleece",
+    "list_price_eur": 111.02,
+    "launched_on": "2024-08-11",
+    "discontinued": false,
+    "weight_kg": 3.323
+  },
+  {
+    "sku": "NW-SKU-30025",
+    "name": "Cairn tent Pro Moss",
+    "category": "tent",
+    "list_price_eur": 295.76,
+    "launched_on": "2024-01-02",
+    "discontinued": false,
+    "weight_kg": 0.335
+  },
+  {
+    "sku": "NW-SKU-30026",
+    "name": "Glacier sleeping bag Pro Moss",
+    "category": "bag",
+    "list_price_eur": 476.34,
+    "launched_on": "2024-09-21",
+    "discontinued": false,
+    "weight_kg": 1.853
+  },
+  {
+    "sku": "NW-SKU-30027",
+    "name": "Pathfinder boots Pro Moss",
+    "category": "boots",
+    "list_price_eur": 61.51,
+    "launched_on": "2022-03-08",
+    "discontinued": false,
+    "weight_kg": 1.497
+  },
+  {
+    "sku": "NW-SKU-30028",
+    "name": "Canopy hammock Pro Moss",
+    "category": "hammock",
+    "list_price_eur": 424.36,
+    "launched_on": "2025-03-27",
+    "discontinued": false,
+    "weight_kg": 4.812
+  },
+  {
+    "sku": "NW-SKU-30029",
+    "name": "Tarn water bottle Pro Moss",
+    "category": "bottle",
+    "list_price_eur": 393.84,
+    "launched_on": "2026-01-16",
+    "discontinued": false,
+    "weight_kg": 1.632
+  },
+  {
+    "sku": "NW-SKU-30030",
+    "name": "Ember stove Pro Moss",
+    "category": "stove",
+    "list_price_eur": 417.04,
+    "launched_on": "2025-12-12",
+    "discontinued": false,
+    "weight_kg": 0.714
+  },
+  {
+    "sku": "NW-SKU-30031",
+    "name": "Trailhead 40 backpack Kids Moss",
+    "category": "backpack",
+    "list_price_eur": 628.49,
+    "launched_on": "2025-09-12",
+    "discontinued": false,
+    "weight_kg": 6.331
+  },
+  {
+    "sku": "NW-SKU-30032",
+    "name": "Ridge rain jacket Kids Moss",
+    "category": "jacket",
+    "list_price_eur": 351.77,
+    "launched_on": "2025-01-24",
+    "discontinued": false,
+    "weight_kg": 1.121
+  },
+  {
+    "sku": "NW-SKU-30033",
+    "name": "Summit trekking pole Kids Moss",
+    "category": "pole",
+    "list_price_eur": 81.9,
+    "launched_on": "2026-03-28",
+    "discontinued": false,
+    "weight_kg": 1.723
+  },
+  {
+    "sku": "NW-SKU-30034",
+    "name": "Fjord fleece Kids Moss",
+    "category": "fleece",
+    "list_price_eur": 87.71,
+    "launched_on": "2023-05-20",
+    "discontinued": false,
+    "weight_kg": null
+  },
+  {
+    "sku": "NW-SKU-30035",
+    "name": "Cairn tent Kids Moss",
+    "category": "tent",
+    "list_price_eur": 64.23,
+    "launched_on": "2023-09-17",
+    "discontinued": false,
+    "weight_kg": 0.92
+  },
+  {
+    "sku": "NW-SKU-30036",
+    "name": "Glacier sleeping bag Kids Moss",
+    "category": "bag",
+    "list_price_eur": 601.15,
+    "launched_on": "2025-06-22",
+    "discontinued": false,
+    "weight_kg": 5.042
+  },
+  {
+    "sku": "NW-SKU-30037",
+    "name": "Pathfinder boots Kids Moss",
+    "category": "boots",
+    "list_price_eur": 55.72,
+    "launched_on": "2024-11-15",
+    "discontinued": false,
+    "weight_kg": 1.403
+  },
+  {
+    "sku": "NW-SKU-30038",
+    "name": "Canopy hammock Kids Moss",
+    "category": "hammock",
+    "list_price_eur": 260.04,
+    "launched_on": "2024-02-21",
+    "discontinued": false,
+    "weight_kg": 6.028
+  },
+  {
+    "sku": "NW-SKU-30039",
+    "name": "Tarn water bottle Kids Moss",
+    "category": "bottle",
+    "list_price_eur": 261.51,
+    "launched_on": "2024-11-23",
+    "discontinued": false,
+    "weight_kg": 4.102
+  },
+  {
+    "sku": "NW-SKU-30040",
+    "name": "Ember stove Kids Moss",
+    "category": "stove",
+    "list_price_eur": 646.04,
+    "launched_on": "2024-01-21",
+    "discontinued": false,
+    "weight_kg": 1.973
+  },
+  {
+    "sku": "NW-SKU-30041",
+    "name": "Trailhead 40 backpack Expedition Moss",
+    "category": "backpack",
+    "list_price_eur": 32.58,
+    "launched_on": "2024-11-25",
+    "discontinued": false,
+    "weight_kg": 0.993
+  },
+  {
+    "sku": "NW-SKU-30042",
+    "name": "Ridge rain jacket Expedition Moss",
+    "category": "jacket",
+    "list_price_eur": 249.56,
+    "launched_on": "2022-09-15",
+    "discontinued": true,
+    "weight_kg": 0.658
+  },
+  {
+    "sku": "NW-SKU-30043",
+    "name": "Summit trekking pole Expedition Moss",
+    "category": "pole",
+    "list_price_eur": 524.13,
+    "launched_on": "2024-01-05",
+    "discontinued": false,
+    "weight_kg": 1.411
+  },
+  {
+    "sku": "NW-SKU-30044",
+    "name": "Fjord fleece Expedition Moss",
+    "category": "fleece",
+    "list_price_eur": 14.32,
+    "launched_on": "2025-08-31",
+    "discontinued": false,
+    "weight_kg": 5.466
+  },
+  {
+    "sku": "NW-SKU-30045",
+    "name": "Cairn tent Expedition Moss",
+    "category": "tent",
+    "list_price_eur": 485.02,
+    "launched_on": "2025-12-12",
+    "discontinued": false,
+    "weight_kg": 3.965
+  },
+  {
+    "sku": "NW-SKU-30046",
+    "name": "Glacier sleeping bag Expedition Moss",
+    "category": "bag",
+    "list_price_eur": 338.64,
+    "launched_on": "2026-02-10",
+    "discontinued": false,
+    "weight_kg": 5.333
+  },
+  {
+    "sku": "NW-SKU-30047",
+    "name": "Pathfinder boots Expedition Moss",
+    "category": "boots",
+    "list_price_eur": 78.75,
+    "launched_on": "2025-11-12",
+    "discontinued": false,
+    "weight_kg": 3.518
+  },
+  {
+    "sku": "NW-SKU-30048",
+    "name": "Canopy hammock Expedition Moss",
+    "category": "hammock",
+    "list_price_eur": 328.8,
+    "launched_on": "2022-06-15",
+    "discontinued": false,
+    "weight_kg": 4.355
+  },
+  {
+    "sku": "NW-SKU-30049",
+    "name": "Tarn water bottle Expedition Moss",
+    "category": "bottle",
+    "list_price_eur": 241.34,
+    "launched_on": "2024-03-13",
+    "discontinued": false,
+    "weight_kg": 3.11
+  },
+  {
+    "sku": "NW-SKU-30050",
+    "name": "Ember stove Expedition Moss",
+    "category": "stove",
+    "list_price_eur": 199.21,
+    "launched_on": "2024-12-27",
+    "discontinued": false,
+    "weight_kg": 5.734
+  },
+  {
+    "sku": "NW-SKU-30051",
+    "name": "Trailhead 40 backpack Urban Moss",
+    "category": "backpack",
+    "list_price_eur": 92.39,
+    "launched_on": "2022-08-01",
+    "discontinued": false,
+    "weight_kg": 0.209
+  },
+  {
+    "sku": "NW-SKU-30052",
+    "name": "Ridge rain jacket Urban Moss",
+    "category": "jacket",
+    "list_price_eur": 388.71,
+    "launched_on": "2022-04-24",
+    "discontinued": false,
+    "weight_kg": 0.808
+  },
+  {
+    "sku": "NW-SKU-30053",
+    "name": "Summit trekking pole Urban Moss",
+    "category": "pole",
+    "list_price_eur": 454.06,
+    "launched_on": "2024-03-21",
+    "discontinued": false,
+    "weight_kg": 3.097
+  },
+  {
+    "sku": "NW-SKU-30054",
+    "name": "Fjord fleece Urban Moss",
+    "category": "fleece",
+    "list_price_eur": 613.33,
+    "launched_on": "2024-11-26",
+    "discontinued": false,
+    "weight_kg": null
+  },
+  {
+    "sku": "NW-SKU-30055",
+    "name": "Cairn tent Urban Moss",
+    "category": "tent",
+    "list_price_eur": 535.29,
+    "launched_on": "2025-07-08",
+    "discontinued": false,
+    "weight_kg": 1.308
+  },
+  {
+    "sku": "NW-SKU-30056",
+    "name": "Glacier sleeping bag Urban Moss",
+    "category": "bag",
+    "list_price_eur": 31.59,
+    "launched_on": "2023-06-22",
+    "discontinued": false,
+    "weight_kg": 1.214
+  },
+  {
+    "sku": "NW-SKU-30057",
+    "name": "Pathfinder boots Urban Moss",
+    "category": "boots",
+    "list_price_eur": 266.25,
+    "launched_on": "2021-11-27",
+    "discontinued": false,
+    "weight_kg": 2.587
+  },
+  {
+    "sku": "NW-SKU-30058",
+    "name": "Canopy hammock Urban Moss",
+    "category": "hammock",
+    "list_price_eur": 306.11,
+    "launched_on": "2024-12-15",
+    "discontinued": false,
+    "weight_kg": 1.287
+  },
+  {
+    "sku": "NW-SKU-30059",
+    "name": "Tarn water bottle Urban Moss",
+    "category": "bottle",
+    "list_price_eur": 210.92,
+    "launched_on": "2024-09-25",
+    "discontinued": false,
+    "weight_kg": 5.498
+  },
+  {
+    "sku": "NW-SKU-30060",
+    "name": "Ember stove Urban Moss",
+    "category": "stove",
+    "list_price_eur": 516.79,
+    "launched_on": "2022-09-12",
+    "discontinued": false,
+    "weight_kg": null
+  },
+  {
+    "sku": "NW-SKU-30061",
+    "name": "Trailhead 40 backpack Classic Slate",
+    "category": "backpack",
+    "list_price_eur": 596.79,
+    "launched_on": "2021-05-25",
+    "discontinued": true,
+    "weight_kg": 4.44
+  },
+  {
+    "sku": "NW-SKU-30062",
+    "name": "Ridge rain jacket Classic Slate",
+    "category": "jacket",
+    "list_price_eur": 464.96,
+    "launched_on": "2025-10-10",
+    "discontinued": false,
+    "weight_kg": 1.351
+  },
+  {
+    "sku": "NW-SKU-30063",
+    "name": "Summit trekking pole Classic Slate",
+    "category": "pole",
+    "list_price_eur": 57.97,
+    "launched_on": "2023-12-10",
+    "discontinued": true,
+    "weight_kg": 5.053
+  },
+  {
+    "sku": "NW-SKU-30064",
+    "name": "Fjord fleece Classic Slate",
+    "category": "fleece",
+    "list_price_eur": 34.63,
+    "launched_on": "2023-09-13",
+    "discontinued": false,
+    "weight_kg": 4.901
+  },
+  {
+    "sku": "NW-SKU-30065",
+    "name": "Cairn tent Classic Slate",
+    "category": "tent",
+    "list_price_eur": 149.16,
+    "launched_on": "2024-03-09",
+    "discontinued": false,
+    "weight_kg": 3.446
+  },
+  {
+    "sku": "NW-SKU-30066",
+    "name": "Glacier sleeping bag Classic Slate",
+    "category": "bag",
+    "list_price_eur": 256.96,
+    "launched_on": "2021-09-25",
+    "discontinued": false,
+    "weight_kg": 6.094
+  },
+  {
+    "sku": "NW-SKU-30067",
+    "name": "Pathfinder boots Classic Slate",
+    "category": "boots",
+    "list_price_eur": 434.04,
+    "launched_on": "2025-09-24",
+    "discontinued": false,
+    "weight_kg": 2.825
+  },
+  {
+    "sku": "NW-SKU-30068",
+    "name": "Canopy hammock Classic Slate",
+    "category": "hammock",
+    "list_price_eur": 641.37,
+    "launched_on": "2023-07-09",
+    "discontinued": false,
+    "weight_kg": 0.911
+  },
+  {
+    "sku": "NW-SKU-30069",
+    "name": "Tarn water bottle Classic Slate",
+    "category": "bottle",
+    "list_price_eur": 403.74,
+    "launched_on": "2022-01-10",
+    "discontinued": false,
+    "weight_kg": 3.175
+  },
+  {
+    "sku": "NW-SKU-30070",
+    "name": "Ember stove Classic Slate",
+    "category": "stove",
+    "list_price_eur": 578.59,
+    "launched_on": "2024-01-21",
+    "discontinued": true,
+    "weight_kg": 6.491
+  },
+  {
+    "sku": "NW-SKU-30071",
+    "name": "Trailhead 40 backpack Lite Slate",
+    "category": "backpack",
+    "list_price_eur": 240.65,
+    "launched_on": "2023-11-15",
+    "discontinued": false,
+    "weight_kg": 3.789
+  },
+  {
+    "sku": "NW-SKU-30072",
+    "name": "Ridge rain jacket Lite Slate",
+    "category": "jacket",
+    "list_price_eur": 254.34,
+    "launched_on": "2023-04-02",
+    "discontinued": false,
+    "weight_kg": 5.369
+  },
+  {
+    "sku": "NW-SKU-30073",
+    "name": "Summit trekking pole Lite Slate",
+    "category": "pole",
+    "list_price_eur": 496.28,
+    "launched_on": "2023-04-09",
+    "discontinued": false,
+    "weight_kg": 2.379
+  },
+  {
+    "sku": "NW-SKU-30074",
+    "name": "Fjord fleece Lite Slate",
+    "category": "fleece",
+    "list_price_eur": 531.93,
+    "launched_on": "2024-06-08",
+    "discontinued": false,
+    "weight_kg": 3.423
+  },
+  {
+    "sku": "NW-SKU-30075",
+    "name": "Cairn tent Lite Slate",
+    "category": "tent",
+    "list_price_eur": 304.5,
+    "launched_on": "2022-04-27",
+    "discontinued": true,
+    "weight_kg": 1.95
+  },
+  {
+    "sku": "NW-SKU-30076",
+    "name": "Glacier sleeping bag Lite Slate",
+    "category": "bag",
+    "list_price_eur": 61.11,
+    "launched_on": "2022-07-15",
+    "discontinued": false,
+    "weight_kg": 5.295
+  },
+  {
+    "sku": "NW-SKU-30077",
+    "name": "Pathfinder boots Lite Slate",
+    "category": "boots",
+    "list_price_eur": 332.05,
+    "launched_on": "2022-08-06",
+    "discontinued": false,
+    "weight_kg": 6.294
+  },
+  {
+    "sku": "NW-SKU-30078",
+    "name": "Canopy hammock Lite Slate",
+    "category": "hammock",
+    "list_price_eur": 23.83,
+    "launched_on": "2022-01-09",
+    "discontinued": false,
+    "weight_kg": 5.694
+  },
+  {
+    "sku": "NW-SKU-30079",
+    "name": "Tarn water bottle Lite Slate",
+    "category": "bottle",
+    "list_price_eur": 438.52,
+    "launched_on": "2023-08-27",
+    "discontinued": false,
+    "weight_kg": 0.761
+  },
+  {
+    "sku": "NW-SKU-30080",
+    "name": "Ember stove Lite Slate",
+    "category": "stove",
+    "list_price_eur": 168.17,
+    "launched_on": "2022-11-01",
+    "discontinued": false,
+    "weight_kg": 0.943
+  },
+  {
+    "sku": "NW-SKU-30081",
+    "name": "Trailhead 40 backpack Pro Slate",
+    "category": "backpack",
+    "list_price_eur": 454.52,
+    "launched_on": "2021-03-01",
+    "discontinued": false,
+    "weight_kg": 6.056
+  },
+  {
+    "sku": "NW-SKU-30082",
+    "name": "Ridge rain jacket Pro Slate",
+    "category": "jacket",
+    "list_price_eur": 456.23,
+    "launched_on": "2024-07-21",
+    "discontinued": false,
+    "weight_kg": 3.532
+  },
+  {
+    "sku": "NW-SKU-30083",
+    "name": "Summit trekking pole Pro Slate",
+    "category": "pole",
+    "list_price_eur": 444.93,
+    "launched_on": "2021-09-25",
+    "discontinued": false,
+    "weight_kg": 0.3
+  },
+  {
+    "sku": "NW-SKU-30084",
+    "name": "Fjord fleece Pro Slate",
+    "category": "fleece",
+    "list_price_eur": 509.82,
+    "launched_on": "2023-02-03",
+    "discontinued": false,
+    "weight_kg": 1.734
+  },
+  {
+    "sku": "NW-SKU-30085",
+    "name": "Cairn tent Pro Slate",
+    "category": "tent",
+    "list_price_eur": 279.63,
+    "launched_on": "2021-03-28",
+    "discontinued": false,
+    "weight_kg": 2.429
+  },
+  {
+    "sku": "NW-SKU-30086",
+    "name": "Glacier sleeping bag Pro Slate",
+    "category": "bag",
+    "list_price_eur": 319.05,
+    "launched_on": "2021-09-02",
+    "discontinued": false,
+    "weight_kg": 4.836
+  },
+  {
+    "sku": "NW-SKU-30087",
+    "name": "Pathfinder boots Pro Slate",
+    "category": "boots",
+    "list_price_eur": 175.47,
+    "launched_on": "2025-08-16",
+    "discontinued": false,
+    "weight_kg": 6.136
+  },
+  {
+    "sku": "NW-SKU-30088",
+    "name": "Canopy hammock Pro Slate",
+    "category": "hammock",
+    "list_price_eur": 193.5,
+    "launched_on": "2023-12-21",
+    "discontinued": false,
+    "weight_kg": 5.193
+  },
+  {
+    "sku": "NW-SKU-30089",
+    "name": "Tarn water bottle Pro Slate",
+    "category": "bottle",
+    "list_price_eur": 116.19,
+    "launched_on": "2022-03-22",
+    "discontinued": true,
+    "weight_kg": 2.395
+  },
+  {
+    "sku": "NW-SKU-30090",
+    "name": "Ember stove Pro Slate",
+    "category": "stove",
+    "list_price_eur": 122.5,
+    "launched_on": "2022-07-11",
+    "discontinued": false,
+    "weight_kg": 2.961
+  },
+  {
+    "sku": "NW-SKU-30091",
+    "name": "Trailhead 40 backpack Kids Slate",
+    "category": "backpack",
+    "list_price_eur": 436.94,
+    "launched_on": "2023-04-20",
+    "discontinued": false,
+    "weight_kg": 2.672
+  },
+  {
+    "sku": "NW-SKU-30092",
+    "name": "Ridge rain jacket Kids Slate",
+    "category": "jacket",
+    "list_price_eur": 180.11,
+    "launched_on": "2023-10-04",
+    "discontinued": false,
+    "weight_kg": 5.903
+  },
+  {
+    "sku": "NW-SKU-30093",
+    "name": "Summit trekking pole Kids Slate",
+    "category": "pole",
+    "list_price_eur": 522.19,
+    "launched_on": "2021-07-09",
+    "discontinued": false,
+    "weight_kg": 5.913
+  },
+  {
+    "sku": "NW-SKU-30094",
+    "name": "Fjord fleece Kids Slate",
+    "category": "fleece",
+    "list_price_eur": 438.44,
+    "launched_on": "2026-04-17",
+    "discontinued": false,
+    "weight_kg": 3.668
+  },
+  {
+    "sku": "NW-SKU-30095",
+    "name": "Cairn tent Kids Slate",
+    "category": "tent",
+    "list_price_eur": 286.5,
+    "launched_on": "2022-11-23",
+    "discontinued": false,
+    "weight_kg": 3.657
+  },
+  {
+    "sku": "NW-SKU-30096",
+    "name": "Glacier sleeping bag Kids Slate",
+    "category": "bag",
+    "list_price_eur": 423.62,
+    "launched_on": "2024-09-09",
+    "discontinued": false,
+    "weight_kg": 1.227
+  },
+  {
+    "sku": "NW-SKU-30097",
+    "name": "Pathfinder boots Kids Slate",
+    "category": "boots",
+    "list_price_eur": 70.83,
+    "launched_on": "2024-03-25",
+    "discontinued": false,
+    "weight_kg": 0.764
+  },
+  {
+    "sku": "NW-SKU-30098",
+    "name": "Canopy hammock Kids Slate",
+    "category": "hammock",
+    "list_price_eur": 268.48,
+    "launched_on": "2026-03-01",
+    "discontinued": false,
+    "weight_kg": 4.219
+  },
+  {
+    "sku": "NW-SKU-30099",
+    "name": "Tarn water bottle Kids Slate",
+    "category": "bottle",
+    "list_price_eur": 266.32,
+    "launched_on": "2023-02-03",
+    "discontinued": false,
+    "weight_kg": 1.022
+  },
+  {
+    "sku": "NW-SKU-30100",
+    "name": "Ember stove Kids Slate",
+    "category": "stove",
+    "list_price_eur": 162.2,
+    "launched_on": "2022-11-25",
+    "discontinued": true,
+    "weight_kg": 2.262
+  },
+  {
+    "sku": "NW-SKU-30101",
+    "name": "Trailhead 40 backpack Expedition Slate",
+    "category": "backpack",
+    "list_price_eur": 431.24,
+    "launched_on": "2023-12-10",
+    "discontinued": false,
+    "weight_kg": 5.531
+  },
+  {
+    "sku": "NW-SKU-30102",
+    "name": "Ridge rain jacket Expedition Slate",
+    "category": "jacket",
+    "list_price_eur": 360.91,
+    "launched_on": "2024-06-13",
+    "discontinued": false,
+    "weight_kg": 6.305
+  },
+  {
+    "sku": "NW-SKU-30103",
+    "name": "Summit trekking pole Expedition Slate",
+    "category": "pole",
+    "list_price_eur": 14.61,
+    "launched_on": "2026-04-26",
+    "discontinued": false,
+    "weight_kg": 3.137
+  },
+  {
+    "sku": "NW-SKU-30104",
+    "name": "Fjord fleece Expedition Slate",
+    "category": "fleece",
+    "list_price_eur": 41.36,
+    "launched_on": "2025-07-02",
+    "discontinued": false,
+    "weight_kg": 0.456
+  },
+  {
+    "sku": "NW-SKU-30105",
+    "name": "Cairn tent Expedition Slate",
+    "category": "tent",
+    "list_price_eur": 52.48,
+    "launched_on": "2024-11-20",
+    "discontinued": false,
+    "weight_kg": 5.799
+  },
+  {
+    "sku": "NW-SKU-30106",
+    "name": "Glacier sleeping bag Expedition Slate",
+    "category": "bag",
+    "list_price_eur": 255.56,
+    "launched_on": "2024-07-07",
+    "discontinued": false,
+    "weight_kg": 0.424
+  },
+  {
+    "sku": "NW-SKU-30107",
+    "name": "Pathfinder boots Expedition Slate",
+    "category": "boots",
+    "list_price_eur": 565.28,
+    "launched_on": "2021-03-07",
+    "discontinued": false,
+    "weight_kg": 0.938
+  },
+  {
+    "sku": "NW-SKU-30108",
+    "name": "Canopy hammock Expedition Slate",
+    "category": "hammock",
+    "list_price_eur": 399.45,
+    "launched_on": "2025-03-15",
+    "discontinued": false,
+    "weight_kg": 6.064
+  },
+  {
+    "sku": "NW-SKU-30109",
+    "name": "Tarn water bottle Expedition Slate",
+    "category": "bottle",
+    "list_price_eur": 570.68,
+    "launched_on": "2022-10-03",
+    "discontinued": false,
+    "weight_kg": 3.216
+  },
+  {
+    "sku": "NW-SKU-30110",
+    "name": "Ember stove Expedition Slate",
+    "category": "stove",
+    "list_price_eur": 399.77,
+    "launched_on": "2026-04-26",
+    "discontinued": false,
+    "weight_kg": 4.499
+  },
+  {
+    "sku": "NW-SKU-30111",
+    "name": "Trailhead 40 backpack Urban Slate",
+    "category": "backpack",
+    "list_price_eur": 65.22,
+    "launched_on": "2026-02-01",
+    "discontinued": false,
+    "weight_kg": 3.794
+  },
+  {
+    "sku": "NW-SKU-30112",
+    "name": "Ridge rain jacket Urban Slate",
+    "category": "jacket",
+    "list_price_eur": 557.72,
+    "launched_on": "2022-09-27",
+    "discontinued": false,
+    "weight_kg": 4.144
+  },
+  {
+    "sku": "NW-SKU-30113",
+    "name": "Summit trekking pole Urban Slate",
+    "category": "pole",
+    "list_price_eur": 272.66,
+    "launched_on": "2021-10-19",
+    "discontinued": false,
+    "weight_kg": 5.7
+  },
+  {
+    "sku": "NW-SKU-30114",
+    "name": "Fjord fleece Urban Slate",
+    "category": "fleece",
+    "list_price_eur": 312.65,
+    "launched_on": "2022-11-12",
+    "discontinued": false,
+    "weight_kg": 4.142
+  },
+  {
+    "sku": "NW-SKU-30115",
+    "name": "Cairn tent Urban Slate",
+    "category": "tent",
+    "list_price_eur": 421.89,
+    "launched_on": "2021-12-27",
+    "discontinued": false,
+    "weight_kg": 5.642
+  },
+  {
+    "sku": "NW-SKU-30116",
+    "name": "Glacier sleeping bag Urban Slate",
+    "category": "bag",
+    "list_price_eur": 286.82,
+    "launched_on": "2023-09-15",
+    "discontinued": false,
+    "weight_kg": 3.25
+  },
+  {
+    "sku": "NW-SKU-30117",
+    "name": "Pathfinder boots Urban Slate",
+    "category": "boots",
+    "list_price_eur": 595.9,
+    "launched_on": "2021-11-16",
+    "discontinued": false,
+    "weight_kg": 5.176
+  },
+  {
+    "sku": "NW-SKU-30118",
+    "name": "Canopy hammock Urban Slate",
+    "category": "hammock",
+    "list_price_eur": 31.77,
+    "launched_on": "2025-06-07",
+    "discontinued": true,
+    "weight_kg": 6.391
+  },
+  {
+    "sku": "NW-SKU-30119",
+    "name": "Tarn water bottle Urban Slate",
+    "category": "bottle",
+    "list_price_eur": 111.57,
+    "launched_on": "2023-09-10",
+    "discontinued": false,
+    "weight_kg": 0.841
+  },
+  {
+    "sku": "NW-SKU-30120",
+    "name": "Ember stove Urban Slate",
+    "category": "stove",
+    "list_price_eur": 120.41,
+    "launched_on": "2025-04-24",
+    "discontinued": false,
+    "weight_kg": 2.585
+  },
+  {
+    "sku": "NW-SKU-30121",
+    "name": "Trailhead 40 backpack Classic Rust",
+    "category": "backpack",
+    "list_price_eur": 97.92,
+    "launched_on": "2023-09-07",
+    "discontinued": false,
+    "weight_kg": 4.594
+  },
+  {
+    "sku": "NW-SKU-30122",
+    "name": "Ridge rain jacket Classic Rust",
+    "category": "jacket",
+    "list_price_eur": 349.69,
+    "launched_on": "2024-08-05",
+    "discontinued": false,
+    "weight_kg": 4.804
+  },
+  {
+    "sku": "NW-SKU-30123",
+    "name": "Summit trekking pole Classic Rust",
+    "category": "pole",
+    "list_price_eur": 274.77,
+    "launched_on": "2021-10-14",
+    "discontinued": false,
+    "weight_kg": 2.209
+  },
+  {
+    "sku": "NW-SKU-30124",
+    "name": "Fjord fleece Classic Rust",
+    "category": "fleece",
+    "list_price_eur": 505.07,
+    "launched_on": "2024-05-19",
+    "discontinued": false,
+    "weight_kg": 5.466
+  },
+  {
+    "sku": "NW-SKU-30125",
+    "name": "Cairn tent Classic Rust",
+    "category": "tent",
+    "list_price_eur": 106.92,
+    "launched_on": "2025-06-20",
+    "discontinued": false,
+    "weight_kg": 4.861
+  },
+  {
+    "sku": "NW-SKU-30126",
+    "name": "Glacier sleeping bag Classic Rust",
+    "category": "bag",
+    "list_price_eur": 316.71,
+    "launched_on": "2021-06-28",
+    "discontinued": true,
+    "weight_kg": 1.277
+  },
+  {
+    "sku": "NW-SKU-30127",
+    "name": "Pathfinder boots Classic Rust",
+    "category": "boots",
+    "list_price_eur": 390.88,
+    "launched_on": "2026-02-08",
+    "discontinued": false,
+    "weight_kg": 3.107
+  },
+  {
+    "sku": "NW-SKU-30128",
+    "name": "Canopy hammock Classic Rust",
+    "category": "hammock",
+    "list_price_eur": 529.06,
+    "launched_on": "2025-07-01",
+    "discontinued": false,
+    "weight_kg": null
+  },
+  {
+    "sku": "NW-SKU-30129",
+    "name": "Tarn water bottle Classic Rust",
+    "category": "bottle",
+    "list_price_eur": 164.69,
+    "launched_on": "2025-02-19",
+    "discontinued": true,
+    "weight_kg": 0.634
+  },
+  {
+    "sku": "NW-SKU-30130",
+    "name": "Ember stove Classic Rust",
+    "category": "stove",
+    "list_price_eur": 144.39,
+    "launched_on": "2022-10-01",
+    "discontinued": false,
+    "weight_kg": 5.378
+  },
+  {
+    "sku": "NW-SKU-30131",
+    "name": "Trailhead 40 backpack Lite Rust",
+    "category": "backpack",
+    "list_price_eur": 357.11,
+    "launched_on": "2021-06-16",
+    "discontinued": false,
+    "weight_kg": 4.054
+  },
+  {
+    "sku": "NW-SKU-30132",
+    "name": "Ridge rain jacket Lite Rust",
+    "category": "jacket",
+    "list_price_eur": 235.53,
+    "launched_on": "2025-04-24",
+    "discontinued": false,
+    "weight_kg": 3.115
+  },
+  {
+    "sku": "NW-SKU-30133",
+    "name": "Summit trekking pole Lite Rust",
+    "category": "pole",
+    "list_price_eur": 374.74,
+    "launched_on": "2023-09-25",
+    "discontinued": false,
+    "weight_kg": 5.4
+  },
+  {
+    "sku": "NW-SKU-30134",
+    "name": "Fjord fleece Lite Rust",
+    "category": "fleece",
+    "list_price_eur": 333.3,
+    "launched_on": "2024-10-26",
+    "discontinued": false,
+    "weight_kg": 5.648
+  },
+  {
+    "sku": "NW-SKU-30135",
+    "name": "Cairn tent Lite Rust",
+    "category": "tent",
+    "list_price_eur": 179.26,
+    "launched_on": "2024-03-26",
+    "discontinued": false,
+    "weight_kg": 5.257
+  },
+  {
+    "sku": "NW-SKU-30136",
+    "name": "Glacier sleeping bag Lite Rust",
+    "category": "bag",
+    "list_price_eur": 348.63,
+    "launched_on": "2023-04-07",
+    "discontinued": false,
+    "weight_kg": 0.238
+  },
+  {
+    "sku": "NW-SKU-30137",
+    "name": "Pathfinder boots Lite Rust",
+    "category": "boots",
+    "list_price_eur": 338.67,
+    "launched_on": "2026-04-03",
+    "discontinued": false,
+    "weight_kg": 0.933
+  },
+  {
+    "sku": "NW-SKU-30138",
+    "name": "Canopy hammock Lite Rust",
+    "category": "hammock",
+    "list_price_eur": 539.02,
+    "launched_on": "2023-03-16",
+    "discontinued": false,
+    "weight_kg": 3.041
+  },
+  {
+    "sku": "NW-SKU-30139",
+    "name": "Tarn water bottle Lite Rust",
+    "category": "bottle",
+    "list_price_eur": 376.91,
+    "launched_on": "2025-10-09",
+    "discontinued": false,
+    "weight_kg": 6.13
+  },
+  {
+    "sku": "NW-SKU-30140",
+    "name": "Ember stove Lite Rust",
+    "category": "stove",
+    "list_price_eur": 461.13,
+    "launched_on": "2023-09-22",
+    "discontinued": false,
+    "weight_kg": 6.034
+  },
+  {
+    "sku": "NW-SKU-30141",
+    "name": "Trailhead 40 backpack Pro Rust",
+    "category": "backpack",
+    "list_price_eur": 398.48,
+    "launched_on": "2025-12-17",
+    "discontinued": false,
+    "weight_kg": 6.12
+  },
+  {
+    "sku": "NW-SKU-30142",
+    "name": "Ridge rain jacket Pro Rust",
+    "category": "jacket",
+    "list_price_eur": 76.34,
+    "launched_on": "2025-02-09",
+    "discontinued": false,
+    "weight_kg": 0.574
+  },
+  {
+    "sku": "NW-SKU-30143",
+    "name": "Summit trekking pole Pro Rust",
+    "category": "pole",
+    "list_price_eur": 616.37,
+    "launched_on": "2025-04-07",
+    "discontinued": false,
+    "weight_kg": 5.191
+  },
+  {
+    "sku": "NW-SKU-30144",
+    "name": "Fjord fleece Pro Rust",
+    "category": "fleece",
+    "list_price_eur": 545.15,
+    "launched_on": "2022-03-29",
+    "discontinued": false,
+    "weight_kg": 1.249
+  },
+  {
+    "sku": "NW-SKU-30145",
+    "name": "Cairn tent Pro Rust",
+    "category": "tent",
+    "list_price_eur": 488.89,
+    "launched_on": "2023-04-08",
+    "discontinued": false,
+    "weight_kg": 6.046
+  },
+  {
+    "sku": "NW-SKU-30146",
+    "name": "Glacier sleeping bag Pro Rust",
+    "category": "bag",
+    "list_price_eur": 126.97,
+    "launched_on": "2023-10-16",
+    "discontinued": false,
+    "weight_kg": 1.469
+  },
+  {
+    "sku": "NW-SKU-30147",
+    "name": "Pathfinder boots Pro Rust",
+    "category": "boots",
+    "list_price_eur": 356.32,
+    "launched_on": "2021-08-03",
+    "discontinued": false,
+    "weight_kg": 4.046
+  },
+  {
+    "sku": "NW-SKU-30148",
+    "name": "Canopy hammock Pro Rust",
+    "category": "hammock",
+    "list_price_eur": 595.81,
+    "launched_on": "2026-05-13",
+    "discontinued": false,
+    "weight_kg": 4.287
+  },
+  {
+    "sku": "NW-SKU-30149",
+    "name": "Tarn water bottle Pro Rust",
+    "category": "bottle",
+    "list_price_eur": 225.66,
+    "launched_on": "2026-03-13",
+    "discontinued": false,
+    "weight_kg": 2.819
+  },
+  {
+    "sku": "NW-SKU-30150",
+    "name": "Ember stove Pro Rust",
+    "category": "stove",
+    "list_price_eur": 336.77,
+    "launched_on": "2025-12-23",
+    "discontinued": false,
+    "weight_kg": 4.766
+  },
+  {
+    "sku": "NW-SKU-30151",
+    "name": "Trailhead 40 backpack Kids Rust",
+    "category": "backpack",
+    "list_price_eur": 442.71,
+    "launched_on": "2022-03-24",
+    "discontinued": false,
+    "weight_kg": 3.155
+  },
+  {
+    "sku": "NW-SKU-30152",
+    "name": "Ridge rain jacket Kids Rust",
+    "category": "jacket",
+    "list_price_eur": 514.93,
+    "launched_on": "2021-07-23",
+    "discontinued": false,
+    "weight_kg": 5.684
+  },
+  {
+    "sku": "NW-SKU-30153",
+    "name": "Summit trekking pole Kids Rust",
+    "category": "pole",
+    "list_price_eur": 108.25,
+    "launched_on": "2023-07-30",
+    "discontinued": false,
+    "weight_kg": 5.267
+  },
+  {
+    "sku": "NW-SKU-30154",
+    "name": "Fjord fleece Kids Rust",
+    "category": "fleece",
+    "list_price_eur": 448.46,
+    "launched_on": "2024-08-24",
+    "discontinued": false,
+    "weight_kg": 6.395
+  },
+  {
+    "sku": "NW-SKU-30155",
+    "name": "Cairn tent Kids Rust",
+    "category": "tent",
+    "list_price_eur": 398.29,
+    "launched_on": "2022-04-19",
+    "discontinued": false,
+    "weight_kg": 4.501
+  },
+  {
+    "sku": "NW-SKU-30156",
+    "name": "Glacier sleeping bag Kids Rust",
+    "category": "bag",
+    "list_price_eur": 179.48,
+    "launched_on": "2026-01-21",
+    "discontinued": true,
+    "weight_kg": 4.195
+  },
+  {
+    "sku": "NW-SKU-30157",
+    "name": "Pathfinder boots Kids Rust",
+    "category": "boots",
+    "list_price_eur": 534.49,
+    "launched_on": "2022-02-21",
+    "discontinued": false,
+    "weight_kg": 4.714
+  },
+  {
+    "sku": "NW-SKU-30158",
+    "name": "Canopy hammock Kids Rust",
+    "category": "hammock",
+    "list_price_eur": 468.07,
+    "launched_on": "2021-04-16",
+    "discontinued": false,
+    "weight_kg": 3.563
+  },
+  {
+    "sku": "NW-SKU-30159",
+    "name": "Tarn water bottle Kids Rust",
+    "category": "bottle",
+    "list_price_eur": 64.49,
+    "launched_on": "2022-10-03",
+    "discontinued": true,
+    "weight_kg": 6.403
+  },
+  {
+    "sku": "NW-SKU-30160",
+    "name": "Ember stove Kids Rust",
+    "category": "stove",
+    "list_price_eur": 62.19,
+    "launched_on": "2026-01-15",
+    "discontinued": false,
+    "weight_kg": 6.235
+  },
+  {
+    "sku": "NW-SKU-30161",
+    "name": "Trailhead 40 backpack Expedition Rust",
+    "category": "backpack",
+    "list_price_eur": 537.93,
+    "launched_on": "2026-04-09",
+    "discontinued": false,
+    "weight_kg": 3.556
+  },
+  {
+    "sku": "NW-SKU-30162",
+    "name": "Ridge rain jacket Expedition Rust",
+    "category": "jacket",
+    "list_price_eur": 241.9,
+    "launched_on": "2023-03-20",
+    "discontinued": false,
+    "weight_kg": 6.11
+  },
+  {
+    "sku": "NW-SKU-30163",
+    "name": "Summit trekking pole Expedition Rust",
+    "category": "pole",
+    "list_price_eur": 502.95,
+    "launched_on": "2023-03-15",
+    "discontinued": true,
+    "weight_kg": 0.672
+  },
+  {
+    "sku": "NW-SKU-30164",
+    "name": "Fjord fleece Expedition Rust",
+    "category": "fleece",
+    "list_price_eur": 92.06,
+    "launched_on": "2025-09-24",
+    "discontinued": false,
+    "weight_kg": 1.338
+  },
+  {
+    "sku": "NW-SKU-30165",
+    "name": "Cairn tent Expedition Rust",
+    "category": "tent",
+    "list_price_eur": 185.05,
+    "launched_on": "2026-03-01",
+    "discontinued": false,
+    "weight_kg": 2.333
+  },
+  {
+    "sku": "NW-SKU-30166",
+    "name": "Glacier sleeping bag Expedition Rust",
+    "category": "bag",
+    "list_price_eur": 354.55,
+    "launched_on": "2023-01-28",
+    "discontinued": true,
+    "weight_kg": 5.663
+  },
+  {
+    "sku": "NW-SKU-30167",
+    "name": "Pathfinder boots Expedition Rust",
+    "category": "boots",
+    "list_price_eur": 489.42,
+    "launched_on": "2022-10-10",
+    "discontinued": false,
+    "weight_kg": 6.171
+  },
+  {
+    "sku": "NW-SKU-30168",
+    "name": "Canopy hammock Expedition Rust",
+    "category": "hammock",
+    "list_price_eur": 214.06,
+    "launched_on": "2022-05-19",
+    "discontinued": false,
+    "weight_kg": 0.772
+  },
+  {
+    "sku": "NW-SKU-30169",
+    "name": "Tarn water bottle Expedition Rust",
+    "category": "bottle",
+    "list_price_eur": 304.62,
+    "launched_on": "2022-06-18",
+    "discontinued": false,
+    "weight_kg": 1.516
+  },
+  {
+    "sku": "NW-SKU-30170",
+    "name": "Ember stove Expedition Rust",
+    "category": "stove",
+    "list_price_eur": 242.61,
+    "launched_on": "2025-05-21",
+    "discontinued": false,
+    "weight_kg": null
+  },
+  {
+    "sku": "NW-SKU-30171",
+    "name": "Trailhead 40 backpack Urban Rust",
+    "category": "backpack",
+    "list_price_eur": 420.95,
+    "launched_on": "2021-07-22",
+    "discontinued": false,
+    "weight_kg": null
+  },
+  {
+    "sku": "NW-SKU-30172",
+    "name": "Ridge rain jacket Urban Rust",
+    "category": "jacket",
+    "list_price_eur": 201.93,
+    "launched_on": "2024-10-14",
+    "discontinued": false,
+    "weight_kg": 6.185
+  },
+  {
+    "sku": "NW-SKU-30173",
+    "name": "Summit trekking pole Urban Rust",
+    "category": "pole",
+    "list_price_eur": 361.4,
+    "launched_on": "2024-04-06",
+    "discontinued": false,
+    "weight_kg": 1.398
+  },
+  {
+    "sku": "NW-SKU-30174",
+    "name": "Fjord fleece Urban Rust",
+    "category": "fleece",
+    "list_price_eur": 117.11,
+    "launched_on": "2022-05-15",
+    "discontinued": false,
+    "weight_kg": 4.646
+  },
+  {
+    "sku": "NW-SKU-30175",
+    "name": "Cairn tent Urban Rust",
+    "category": "tent",
+    "list_price_eur": 405.09,
+    "launched_on": "2021-07-06",
+    "discontinued": false,
+    "weight_kg": 2.791
+  },
+  {
+    "sku": "NW-SKU-30176",
+    "name": "Glacier sleeping bag Urban Rust",
+    "category": "bag",
+    "list_price_eur": 602.37,
+    "launched_on": "2026-04-18",
+    "discontinued": false,
+    "weight_kg": null
+  },
+  {
+    "sku": "NW-SKU-30177",
+    "name": "Pathfinder boots Urban Rust",
+    "category": "boots",
+    "list_price_eur": 545.15,
+    "launched_on": "2024-04-20",
+    "discontinued": false,
+    "weight_kg": 3.342
+  },
+  {
+    "sku": "NW-SKU-30178",
+    "name": "Canopy hammock Urban Rust",
+    "category": "hammock",
+    "list_price_eur": 18.13,
+    "launched_on": "2022-03-15",
+    "discontinued": false,
+    "weight_kg": 0.769
+  },
+  {
+    "sku": "NW-SKU-30179",
+    "name": "Tarn water bottle Urban Rust",
+    "category": "bottle",
+    "list_price_eur": 213.71,
+    "launched_on": "2023-06-19",
+    "discontinued": false,
+    "weight_kg": 5.183
+  },
+  {
+    "sku": "NW-SKU-30180",
+    "name": "Ember stove Urban Rust",
+    "category": "stove",
+    "list_price_eur": 20.91,
+    "launched_on": "2022-11-22",
+    "discontinued": false,
+    "weight_kg": 4.34
+  },
+  {
+    "sku": "NW-SKU-30181",
+    "name": "Trailhead 40 backpack Classic Ocean",
+    "category": "backpack",
+    "list_price_eur": 18.43,
+    "launched_on": "2025-08-15",
+    "discontinued": false,
+    "weight_kg": 2.371
+  },
+  {
+    "sku": "NW-SKU-30182",
+    "name": "Ridge rain jacket Classic Ocean",
+    "category": "jacket",
+    "list_price_eur": 49.03,
+    "launched_on": "2023-05-04",
+    "discontinued": true,
+    "weight_kg": 5.556
+  },
+  {
+    "sku": "NW-SKU-30183",
+    "name": "Summit trekking pole Classic Ocean",
+    "category": "pole",
+    "list_price_eur": 404.11,
+    "launched_on": "2025-06-12",
+    "discontinued": false,
+    "weight_kg": 0.885
+  },
+  {
+    "sku": "NW-SKU-30184",
+    "name": "Fjord fleece Classic Ocean",
+    "category": "fleece",
+    "list_price_eur": 499.14,
+    "launched_on": "2025-03-26",
+    "discontinued": false,
+    "weight_kg": 0.552
+  },
+  {
+    "sku": "NW-SKU-30185",
+    "name": "Cairn tent Classic Ocean",
+    "category": "tent",
+    "list_price_eur": 642.54,
+    "launched_on": "2023-05-31",
+    "discontinued": false,
+    "weight_kg": 0.551
+  },
+  {
+    "sku": "NW-SKU-30186",
+    "name": "Glacier sleeping bag Classic Ocean",
+    "category": "bag",
+    "list_price_eur": 91.9,
+    "launched_on": "2021-07-18",
+    "discontinued": false,
+    "weight_kg": 6.177
+  },
+  {
+    "sku": "NW-SKU-30187",
+    "name": "Pathfinder boots Classic Ocean",
+    "category": "boots",
+    "list_price_eur": 95.99,
+    "launched_on": "2025-07-01",
+    "discontinued": false,
+    "weight_kg": 2.463
+  },
+  {
+    "sku": "NW-SKU-30188",
+    "name": "Canopy hammock Classic Ocean",
+    "category": "hammock",
+    "list_price_eur": 195.09,
+    "launched_on": "2022-01-16",
+    "discontinued": false,
+    "weight_kg": 2.151
+  },
+  {
+    "sku": "NW-SKU-30189",
+    "name": "Tarn water bottle Classic Ocean",
+    "category": "bottle",
+    "list_price_eur": 203.18,
+    "launched_on": "2024-06-24",
+    "discontinued": false,
+    "weight_kg": 1.904
+  },
+  {
+    "sku": "NW-SKU-30190",
+    "name": "Ember stove Classic Ocean",
+    "category": "stove",
+    "list_price_eur": 247.06,
+    "launched_on": "2025-06-16",
+    "discontinued": false,
+    "weight_kg": null
+  },
+  {
+    "sku": "NW-SKU-30191",
+    "name": "Trailhead 40 backpack Lite Ocean",
+    "category": "backpack",
+    "list_price_eur": 450.69,
+    "launched_on": "2023-03-16",
+    "discontinued": false,
+    "weight_kg": null
+  },
+  {
+    "sku": "NW-SKU-30192",
+    "name": "Ridge rain jacket Lite Ocean",
+    "category": "jacket",
+    "list_price_eur": 584.51,
+    "launched_on": "2024-10-27",
+    "discontinued": false,
+    "weight_kg": 6.238
+  },
+  {
+    "sku": "NW-SKU-30193",
+    "name": "Summit trekking pole Lite Ocean",
+    "category": "pole",
+    "list_price_eur": 374.25,
+    "launched_on": "2023-09-18",
+    "discontinued": false,
+    "weight_kg": null
+  },
+  {
+    "sku": "NW-SKU-30194",
+    "name": "Fjord fleece Lite Ocean",
+    "category": "fleece",
+    "list_price_eur": 220.54,
+    "launched_on": "2024-10-11",
+    "discontinued": false,
+    "weight_kg": 2.828
+  },
+  {
+    "sku": "NW-SKU-30195",
+    "name": "Cairn tent Lite Ocean",
+    "category": "tent",
+    "list_price_eur": 351.58,
+    "launched_on": "2025-03-28",
+    "discontinued": true,
+    "weight_kg": 5.751
+  },
+  {
+    "sku": "NW-SKU-30196",
+    "name": "Glacier sleeping bag Lite Ocean",
+    "category": "bag",
+    "list_price_eur": 125.81,
+    "launched_on": "2021-09-30",
+    "discontinued": false,
+    "weight_kg": 4.836
+  },
+  {
+    "sku": "NW-SKU-30197",
+    "name": "Pathfinder boots Lite Ocean",
+    "category": "boots",
+    "list_price_eur": 108.98,
+    "launched_on": "2025-03-30",
+    "discontinued": false,
+    "weight_kg": 3.519
+  },
+  {
+    "sku": "NW-SKU-30198",
+    "name": "Canopy hammock Lite Ocean",
+    "category": "hammock",
+    "list_price_eur": 548.43,
+    "launched_on": "2023-08-12",
+    "discontinued": false,
+    "weight_kg": 2.019
+  },
+  {
+    "sku": "NW-SKU-30199",
+    "name": "Tarn water bottle Lite Ocean",
+    "category": "bottle",
+    "list_price_eur": 475.23,
+    "launched_on": "2025-11-30",
+    "discontinued": false,
+    "weight_kg": 4.858
+  },
+  {
+    "sku": "NW-SKU-30200",
+    "name": "Ember stove Lite Ocean",
+    "category": "stove",
+    "list_price_eur": 603.81,
+    "launched_on": "2024-02-17",
+    "discontinued": false,
+    "weight_kg": 6.052
+  },
+  {
+    "sku": "NW-SKU-30201",
+    "name": "Trailhead 40 backpack Pro Ocean",
+    "category": "backpack",
+    "list_price_eur": 550.49,
+    "launched_on": "2023-11-27",
+    "discontinued": false,
+    "weight_kg": 2.271
+  },
+  {
+    "sku": "NW-SKU-30202",
+    "name": "Ridge rain jacket Pro Ocean",
+    "category": "jacket",
+    "list_price_eur": 198.73,
+    "launched_on": "2024-06-10",
+    "discontinued": false,
+    "weight_kg": 2.56
+  },
+  {
+    "sku": "NW-SKU-30203",
+    "name": "Summit trekking pole Pro Ocean",
+    "category": "pole",
+    "list_price_eur": 364.3,
+    "launched_on": "2026-04-04",
+    "discontinued": true,
+    "weight_kg": 4.826
+  },
+  {
+    "sku": "NW-SKU-30204",
+    "name": "Fjord fleece Pro Ocean",
+    "category": "fleece",
+    "list_price_eur": 24.03,
+    "launched_on": "2025-03-13",
+    "discontinued": false,
+    "weight_kg": 4.087
+  },
+  {
+    "sku": "NW-SKU-30205",
+    "name": "Cairn tent Pro Ocean",
+    "category": "tent",
+    "list_price_eur": 96.39,
+    "launched_on": "2022-07-07",
+    "discontinued": false,
+    "weight_kg": 3.747
+  },
+  {
+    "sku": "NW-SKU-30206",
+    "name": "Glacier sleeping bag Pro Ocean",
+    "category": "bag",
+    "list_price_eur": 137.46,
+    "launched_on": "2022-12-17",
+    "discontinued": false,
+    "weight_kg": 0.991
+  },
+  {
+    "sku": "NW-SKU-30207",
+    "name": "Pathfinder boots Pro Ocean",
+    "category": "boots",
+    "list_price_eur": 370.99,
+    "launched_on": "2021-12-23",
+    "discontinued": false,
+    "weight_kg": 0.871
+  },
+  {
+    "sku": "NW-SKU-30208",
+    "name": "Canopy hammock Pro Ocean",
+    "category": "hammock",
+    "list_price_eur": 100.45,
+    "launched_on": "2023-02-20",
+    "discontinued": false,
+    "weight_kg": 0.653
+  },
+  {
+    "sku": "NW-SKU-30209",
+    "name": "Tarn water bottle Pro Ocean",
+    "category": "bottle",
+    "list_price_eur": 486.14,
+    "launched_on": "2023-08-12",
+    "discontinued": false,
+    "weight_kg": 1.128
+  },
+  {
+    "sku": "NW-SKU-30210",
+    "name": "Ember stove Pro Ocean",
+    "category": "stove",
+    "list_price_eur": 178.63,
+    "launched_on": "2024-01-22",
+    "discontinued": false,
+    "weight_kg": 6.299
+  },
+  {
+    "sku": "NW-SKU-30211",
+    "name": "Trailhead 40 backpack Kids Ocean",
+    "category": "backpack",
+    "list_price_eur": 20.56,
+    "launched_on": "2021-07-31",
+    "discontinued": false,
+    "weight_kg": 0.515
+  },
+  {
+    "sku": "NW-SKU-30212",
+    "name": "Ridge rain jacket Kids Ocean",
+    "category": "jacket",
+    "list_price_eur": 330.64,
+    "launched_on": "2022-03-04",
+    "discontinued": false,
+    "weight_kg": null
+  },
+  {
+    "sku": "NW-SKU-30213",
+    "name": "Summit trekking pole Kids Ocean",
+    "category": "pole",
+    "list_price_eur": 551.72,
+    "launched_on": "2021-11-12",
+    "discontinued": false,
+    "weight_kg": 4.716
+  },
+  {
+    "sku": "NW-SKU-30214",
+    "name": "Fjord fleece Kids Ocean",
+    "category": "fleece",
+    "list_price_eur": 433.8,
+    "launched_on": "2022-05-03",
+    "discontinued": false,
+    "weight_kg": 0.859
+  },
+  {
+    "sku": "NW-SKU-30215",
+    "name": "Cairn tent Kids Ocean",
+    "category": "tent",
+    "list_price_eur": 264.68,
+    "launched_on": "2025-03-10",
+    "discontinued": false,
+    "weight_kg": 0.898
+  },
+  {
+    "sku": "NW-SKU-30216",
+    "name": "Glacier sleeping bag Kids Ocean",
+    "category": "bag",
+    "list_price_eur": 149.17,
+    "launched_on": "2021-04-10",
+    "discontinued": false,
+    "weight_kg": 4.341
+  },
+  {
+    "sku": "NW-SKU-30217",
+    "name": "Pathfinder boots Kids Ocean",
+    "category": "boots",
+    "list_price_eur": 359.91,
+    "launched_on": "2022-01-25",
+    "discontinued": false,
+    "weight_kg": 5.27
+  },
+  {
+    "sku": "NW-SKU-30218",
+    "name": "Canopy hammock Kids Ocean",
+    "category": "hammock",
+    "list_price_eur": 337.63,
+    "launched_on": "2023-02-18",
+    "discontinued": false,
+    "weight_kg": 3.016
+  },
+  {
+    "sku": "NW-SKU-30219",
+    "name": "Tarn water bottle Kids Ocean",
+    "category": "bottle",
+    "list_price_eur": 317.73,
+    "launched_on": "2021-03-30",
+    "discontinued": false,
+    "weight_kg": 4.616
+  },
+  {
+    "sku": "NW-SKU-30220",
+    "name": "Ember stove Kids Ocean",
+    "category": "stove",
+    "list_price_eur": 469.04,
+    "launched_on": "2023-02-14",
+    "discontinued": false,
+    "weight_kg": null
+  },
+  {
+    "sku": "NW-SKU-30221",
+    "name": "Trailhead 40 backpack Expedition Ocean",
+    "category": "backpack",
+    "list_price_eur": 27.79,
+    "launched_on": "2024-11-07",
+    "discontinued": false,
+    "weight_kg": 6.367
+  },
+  {
+    "sku": "NW-SKU-30222",
+    "name": "Ridge rain jacket Expedition Ocean",
+    "category": "jacket",
+    "list_price_eur": 332.84,
+    "launched_on": "2024-03-11",
+    "discontinued": false,
+    "weight_kg": 6.121
+  },
+  {
+    "sku": "NW-SKU-30223",
+    "name": "Summit trekking pole Expedition Ocean",
+    "category": "pole",
+    "list_price_eur": 467.9,
+    "launched_on": "2023-09-29",
+    "discontinued": false,
+    "weight_kg": 3.561
+  },
+  {
+    "sku": "NW-SKU-30224",
+    "name": "Fjord fleece Expedition Ocean",
+    "category": "fleece",
+    "list_price_eur": 534.38,
+    "launched_on": "2023-12-11",
+    "discontinued": false,
+    "weight_kg": 4.603
+  },
+  {
+    "sku": "NW-SKU-30225",
+    "name": "Cairn tent Expedition Ocean",
+    "category": "tent",
+    "list_price_eur": 160.75,
+    "launched_on": "2025-04-15",
+    "discontinued": false,
+    "weight_kg": 0.832
+  },
+  {
+    "sku": "NW-SKU-30226",
+    "name": "Glacier sleeping bag Expedition Ocean",
+    "category": "bag",
+    "list_price_eur": 220.5,
+    "launched_on": "2023-07-17",
+    "discontinued": false,
+    "weight_kg": 0.732
+  },
+  {
+    "sku": "NW-SKU-30227",
+    "name": "Pathfinder boots Expedition Ocean",
+    "category": "boots",
+    "list_price_eur": 420.29,
+    "launched_on": "2026-01-20",
+    "discontinued": false,
+    "weight_kg": 3.988
+  },
+  {
+    "sku": "NW-SKU-30228",
+    "name": "Canopy hammock Expedition Ocean",
+    "category": "hammock",
+    "list_price_eur": 182.99,
+    "launched_on": "2021-06-26",
+    "discontinued": true,
+    "weight_kg": 6.328
+  },
+  {
+    "sku": "NW-SKU-30229",
+    "name": "Tarn water bottle Expedition Ocean",
+    "category": "bottle",
+    "list_price_eur": 116.76,
+    "launched_on": "2022-01-27",
+    "discontinued": false,
+    "weight_kg": null
+  },
+  {
+    "sku": "NW-SKU-30230",
+    "name": "Ember stove Expedition Ocean",
+    "category": "stove",
+    "list_price_eur": 477.99,
+    "launched_on": "2024-08-11",
+    "discontinued": false,
+    "weight_kg": null
+  },
+  {
+    "sku": "NW-SKU-30231",
+    "name": "Trailhead 40 backpack Urban Ocean",
+    "category": "backpack",
+    "list_price_eur": 140.05,
+    "launched_on": "2024-11-01",
+    "discontinued": false,
+    "weight_kg": 5.057
+  },
+  {
+    "sku": "NW-SKU-30232",
+    "name": "Ridge rain jacket Urban Ocean",
+    "category": "jacket",
+    "list_price_eur": 611.82,
+    "launched_on": "2022-01-07",
+    "discontinued": false,
+    "weight_kg": 0.701
+  },
+  {
+    "sku": "NW-SKU-30233",
+    "name": "Summit trekking pole Urban Ocean",
+    "category": "pole",
+    "list_price_eur": 493.64,
+    "launched_on": "2022-10-29",
+    "discontinued": false,
+    "weight_kg": 4.857
+  },
+  {
+    "sku": "NW-SKU-30234",
+    "name": "Fjord fleece Urban Ocean",
+    "category": "fleece",
+    "list_price_eur": 642.03,
+    "launched_on": "2022-06-06",
+    "discontinued": false,
+    "weight_kg": 4.922
+  },
+  {
+    "sku": "NW-SKU-30235",
+    "name": "Cairn tent Urban Ocean",
+    "category": "tent",
+    "list_price_eur": 188.56,
+    "launched_on": "2022-05-15",
+    "discontinued": false,
+    "weight_kg": null
+  },
+  {
+    "sku": "NW-SKU-30236",
+    "name": "Glacier sleeping bag Urban Ocean",
+    "category": "bag",
+    "list_price_eur": 599.83,
+    "launched_on": "2024-07-29",
+    "discontinued": false,
+    "weight_kg": 5.081
+  },
+  {
+    "sku": "NW-SKU-30237",
+    "name": "Pathfinder boots Urban Ocean",
+    "category": "boots",
+    "list_price_eur": 239.29,
+    "launched_on": "2025-10-30",
+    "discontinued": false,
+    "weight_kg": 0.981
+  },
+  {
+    "sku": "NW-SKU-30238",
+    "name": "Canopy hammock Urban Ocean",
+    "category": "hammock",
+    "list_price_eur": 121.55,
+    "launched_on": "2022-04-13",
+    "discontinued": false,
+    "weight_kg": 0.652
+  },
+  {
+    "sku": "NW-SKU-30239",
+    "name": "Tarn water bottle Urban Ocean",
+    "category": "bottle",
+    "list_price_eur": 313.46,
+    "launched_on": "2022-12-27",
+    "discontinued": false,
+    "weight_kg": 2.745
+  },
+  {
+    "sku": "NW-SKU-30240",
+    "name": "Ember stove Urban Ocean",
+    "category": "stove",
+    "list_price_eur": 66.56,
+    "launched_on": "2022-06-25",
+    "discontinued": false,
+    "weight_kg": 0.97
+  }
+]

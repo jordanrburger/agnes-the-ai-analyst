@@ -778,6 +778,33 @@ def test_spawn_runner_env_forwards_configured_brand(manager: ChatManager, tmp_pa
     assert env["AGNES_INSTANCE_BRAND_SHORT"] == "Acme IQ"
 
 
+@pytest.mark.parametrize("switch_on", [True, False])
+def test_spawn_runner_env_withholds_the_foundation_server_only_when_the_switch_is_off(
+    manager: ChatManager, tmp_path, monkeypatch, switch_on
+):
+    monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+    monkeypatch.setattr("app.chat.manager.foundation_mcp_enabled", lambda: switch_on)
+
+    captured = {}
+
+    async def fake_spawn(**kw):
+        captured.update(kw)
+        return FakeHandle()
+
+    manager._provider.spawn = fake_spawn
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = manager._repo.get_session(s.id)
+        await manager._spawn_runner(sess, tmp_path)
+
+    asyncio.run(_run())
+
+    assert ("AGNES_FOUNDATION_MCP" in captured["env"]) is (not switch_on)
+    if not switch_on:
+        assert captured["env"]["AGNES_FOUNDATION_MCP"] == "0"
+
+
 def test_provider_resume_env_forwards_configured_brand(manager: ChatManager, monkeypatch):
     """Same forwarding for the resume env dict — a rebuilt handle must not
     lose the configured brand either."""
@@ -3602,8 +3629,9 @@ def test_spawn_pushes_ticket_frame(manager: ChatManager, monkeypatch):
     ticket_frames = [f for f in frames if f.get("type") == "ticket_push"]
     assert ticket_frames, f"expected a ticket_push frame on stdin; got {frames}"
     assert ticket_frames[0]["main"] and ticket_frames[0]["mcp"] and ticket_frames[0]["data_apps"]
+    assert ticket_frames[0]["foundation_mcp"]
     scopes = {scope for (_sid, scope) in fake_tickets.minted}
-    assert scopes == {"main", "mcp", "data_apps"}
+    assert scopes == {"main", "mcp", "data_apps", "foundation_mcp"}
 
 
 def test_resume_pushes_fresh_ticket_before_messages(tmp_path, monkeypatch):
@@ -3647,7 +3675,7 @@ def test_resume_pushes_fresh_ticket_before_messages(tmp_path, monkeypatch):
             f"expected the FIRST stdin frame after resume to be ticket_push; got {frames}"
         )
         scopes = {scope for (_sid, scope) in fake_tickets.minted}
-        assert scopes == {"main", "mcp", "data_apps"}
+        assert scopes == {"main", "mcp", "data_apps", "foundation_mcp"}
         assert fake_tickets.revoked == [s.id]
 
         await mgr.kill(s.id, reason="test_done")
@@ -4539,6 +4567,45 @@ def test_reap_once_paused_sweep_runs_even_if_kill_raises(tmp_path):
         # the expired sandbox and cleared its ref.
         assert "sbx-paused" in provider.destroyed, "paused sweep did not run after kill raised"
         assert mgr._repo.get_session(s.id).sandbox_id is None
+
+    asyncio.run(_run())
+
+
+def test_a_tool_being_composed_is_replayed_after_the_buffered_text(manager: ChatManager):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws1 = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws1)
+        await manager.send_user_message(s.id, "hello")
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "token", "text": "I'll check"})
+        live.handle.emit({"type": "activity", "kind": "tool_input", "tool": "Bash", "tool_use_id": "toolu_1"})
+        await _wait_until(lambda: live.live_activity is not None)
+
+        ws2 = FakeWS()
+        await manager.add_sink(s.id, ws2, "u@x")
+        replayed = [f["type"] for f in ws2.sent if f.get("type") in ("token", "activity")]
+        assert replayed == ["token", "activity"]
+        activity = next(f for f in ws2.sent if f.get("type") == "activity")
+        assert activity["tool"] == "Bash" and activity["tool_use_id"] == "toolu_1"
+
+        live.handle.emit({"type": "tool_call", "tool_use_id": "toolu_1", "tool": "Bash", "args": {}})
+        await _wait_until(lambda: live.live_activity is None)
+        ws3 = FakeWS()
+        await manager.add_sink(s.id, ws3, "u@x")
+        assert not [f for f in ws3.sent if f.get("type") == "activity"]
+
+        live.handle.emit({"type": "activity", "kind": "tool_input", "tool": "Read", "tool_use_id": "toolu_2"})
+        await _wait_until(lambda: live.live_activity is not None)
+        live.handle.emit({"type": "assistant_message", "content": "done", "tokens_in": 1, "tokens_out": 1})
+        await _wait_until(lambda: not live.turn_in_flight)
+        assert live.live_activity is None
+
+        pump_task.cancel()
+        try:
+            await pump_task
+        except asyncio.CancelledError:
+            pass
 
     asyncio.run(_run())
 
@@ -7354,3 +7421,24 @@ def test_unattended_resolution_still_works_when_delivery_reports(manager: ChatMa
         ]
 
     asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    ("reason", "exported"),
+    [("idle_ttl", True), ("user_archive", True), ("user_delete", False)],
+)
+def test_only_a_permanent_delete_tears_down_without_exporting_a_transcript(
+    manager: ChatManager, monkeypatch, reason, exported
+):
+    calls: list[str] = []
+    monkeypatch.setattr("app.chat.session_export.export_chat_session_jsonl", lambda chat_id: calls.append(chat_id))
+
+    async def _run() -> str:
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        await manager.kill(s.id, reason=reason)
+        return s.id
+
+    chat_id = asyncio.run(_run())
+
+    assert calls == ([chat_id] if exported else [])

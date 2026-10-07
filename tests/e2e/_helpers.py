@@ -146,6 +146,9 @@ class AgnesClient:
 # ---------------------------------------------------------------------------
 
 
+_ADMIN_TOKENS: dict[tuple[str, str, str], str] = {}
+
+
 def bootstrap_admin(base_url: str, *, email: str, password: str) -> AgnesClient:
     """Bootstrap an admin via ``POST /auth/bootstrap`` and return an AgnesClient.
 
@@ -154,6 +157,15 @@ def bootstrap_admin(base_url: str, *, email: str, password: str) -> AgnesClient:
     the docker volume wasn't torn down). The combination covers
     session-scoped fixture reuse as well as cold starts.
     """
+    key = (base_url.rstrip("/"), email, password)
+    if key in _ADMIN_TOKENS:
+        return AgnesClient(base_url, email=email, token=_ADMIN_TOKENS[key])
+    client = _mint_admin(base_url, email=email, password=password)
+    _ADMIN_TOKENS[key] = client.token
+    return client
+
+
+def _mint_admin(base_url: str, *, email: str, password: str) -> AgnesClient:
     body = {"email": email, "password": password}
     req = urllib.request.Request(
         base_url.rstrip("/") + "/auth/bootstrap",

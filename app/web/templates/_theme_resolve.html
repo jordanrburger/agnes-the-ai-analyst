@@ -56,13 +56,10 @@
       return (p === 'light' || p === 'dark' || p === 'system') ? p : null;
     }
 
-    // The toggle position to show when nothing is stored — mirror the instance
-    // default so the control reflects reality on first load.
     function current() {
       var p = stored();
       if (p) return p;
-      if (server === 'dark') return 'dark';
-      return (server === 'auto') ? 'system' : 'light';
+      return (server === 'dark') ? 'dark' : 'system';
     }
 
     function apply(choice, persist) {

@@ -134,14 +134,13 @@ This clears `session_processor_state` rows for `processor_name IN ('usage', 'mar
 
 ## 6. Privacy posture
 
-- **Per-session opt-out**: `agnes mark-private` excludes the current Claude Code session from `agnes push`. The CLI statusline shows 🔒 when a session is marked private. The server never receives that session's JSONL.
+- **Per-session opt-out**: `agnes mark-private` excludes the current Claude Code session from `agnes push`. The CLI statusline shows 🔒 when a session is marked private. The server does not keep that session's JSONL.
 - **Per-user opt-out**: not implemented in v1. If needed: env var or a `users.telemetry_opt_out` column — design parked for v2.
-- **What "private" means**: the JSONL for that session is not uploaded. Previously uploaded sessions are not deleted. The opt-out is per-session, not retroactive.
+- **What "private" means**: the JSONL for that session is not uploaded, and a copy `agnes push` or `agnes update` already uploaded is removed.
 
-  > **Important — `mark-private` is not retroactive.**
-  > - It prevents the **current** session from being uploaded by `agnes push`.
-  > - It does **not** remove previously-uploaded sessions from the server. Once a session reaches the server, the `UsageProcessor` will extract its events and admins can access it via `/admin/users/<id>/sessions`.
-  > - If you need to redact a previously-uploaded session, contact your operator — they can delete the JSONL from `${SESSION_DATA_DIR}/<user>/` **and** run `agnes admin telemetry reprocess` to wipe extracted events.
+  > **`mark-private` removes the uploaded copy.**
+  > - `agnes mark-private` calls `DELETE /api/upload/sessions/{filename}` for the session, which deletes the stored JSONL and the rows derived from it (usage events, turns, facets, processor state, annotations). If the server is unreachable, `agnes push` retries on its next run.
+  > - A server that predates the `session-retract` capability cannot do this; the CLI says so, and an operator must delete the JSONL from `${SESSION_DATA_DIR}/<user>/` **and** run `agnes admin telemetry reprocess`.
 - **Audit log**: every admin action, every telemetry export, and every `agnes admin ask` query is written to `audit_log`. Visible at `/admin/activity`.
 - **Structured logs**: one JSON object per line on stdout (`severity`, `message`, `time`, `service`, `env`, `request_id`), so whatever already collects the container's output can filter them. No telemetry account to configure — see [`observability.md`](observability.md).
 

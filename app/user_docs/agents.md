@@ -17,6 +17,12 @@ Two rules hold for every agent:
 - **It can never see more than you.** An agent works on *your* access,
   narrowed to what you attach to it. If you lose access to a table, your
   agent loses it too, straight away.
+- **The builder sees what you see; the agent sees what you attach.** The
+  conversation that helps you build an agent works on your whole access, like
+  your chat. The finished agent reaches only the data packages, memory and
+  files you attach under **Data & resources**, plus the semantic models you
+  hold or that belong to an attached data package. Data you can see in chat
+  but did not attach is out of its reach.
 - **Outside its scope it says it cannot help**, rather than guessing from
   data it was not given.
 
@@ -56,10 +62,10 @@ The configuration panel's sections:
 |---|---|
 | **Identity** | Role (one line), Instructions, Tone, Greeting and Name |
 | **Data & resources** | The data, memory and files it may reach |
-| **Capabilities** | The plugins and skills it may use |
+| **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups. Each connection says what it signs in with — one shared login, the agent's own token, or your own sign-in — and **Give the agent its own token** sets the token right there |
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Schedules** | Unattended runs on a cadence (see below) |
-| **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run |
+| **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
 | **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation |
 
 Try it in **Preview** before you finish. Preview is a real conversation with
@@ -138,6 +144,10 @@ with one next step:
 - **Raise the run budget** / **See its monthly token cap** open the part of
   the agent that sets them; a cause only an admin can fix says so.
 
+A run that reaches its run budget stops there: the conversation says the
+run budget was reached, and the run is recorded as failed for that reason, so
+it is never filed as a generic engine error. Raising the budget is the fix.
+
 A later successful run clears a schedule's earlier failures on its own.
 **Dismiss** (or **Dismiss all**) stops the rest asking once you have dealt
 with them; the runs stay in the schedule's history.
@@ -159,6 +169,24 @@ admin's approval.
 *your* access, narrowed to what you attached — not the other person's. Treat
 everything under **Data & resources** as something the people you share it
 with may get answers from.
+
+The same goes for **Capabilities**: when someone chats with an agent you
+shared, its connections reach the tools you may use there. A connection with
+one login for everyone works for them straight away. A connection where each
+person signs in with their own login offers three choices under
+**Capabilities**:
+
+- **Their own account** (the default): whoever chats with the agent signs in
+  themselves, and only if your admin lets them use that tool too. Someone who
+  has not connected their account yet is told where to do it.
+- **My account**: they act as you, so anything they change there
+  changes as you.
+- **Nobody else**: nobody but you gets that connection's tools in this agent.
+
+A token you gave the agent itself for a connection is the agent's own and
+works for everyone, whatever you choose. From the command line:
+`agnes agent sign-ins <agent> --mine <connection>`, `--only-me <connection>`
+or `--each-person <connection>`.
 
 ## Agent memory
 
@@ -198,7 +226,20 @@ agnes agent schedule list [<slug>]        # every schedule you own when no slug 
 agnes agent schedule edit <slug> <name> --prompt "…"
 agnes agent schedule run <slug> <name>    # Run now
 agnes agent runs <slug>                   # recent runs and their status
+agnes agent ask <slug> "…" --background   # start a long run, print job and run ids, exit
+agnes agent job <job-id> --wait           # fetch a background run's answer
 ```
+
+For an agent shared with you, use its id (shown in `agnes agent list`) instead
+of the slug: a slug is only unique among its owner's agents. If a slug matches
+more than one agent you can use, the CLI lists them with owner and id and asks
+you to pass the id.
+
+**Long runs.** Every `agnes agent ask` sends an idempotency key and prints it. If the
+connection drops before you see an answer, rerun the same prompt with
+`--idempotency-key <key>` and no second run starts. The job and run ids are printed as
+soon as the server accepts the run. `agnes agent job <job-id> --wait` stops waiting after
+`--timeout` seconds, but the run itself keeps going.
 
 `list`, `show`, `ask` and `chat` work with your normal CLI login.
 Reading memories needs a full-access token, and anything that *changes* an
@@ -223,6 +264,16 @@ only as that agent. Tokens can be issued only for an agent whose scope is
 fully selected — never for the default agent or one that mirrors your whole
 stack — and the token is shown once. The full reference is at
 [API documentation](/documentation/api).
+
+**Fetching a run's generated files.** A one-shot run (`agent_ask` /
+`POST /responses`) that writes a file — a report, a spreadsheet, a generated
+deck — used to leave it reachable only from the web chat UI. From Desktop or
+an MCP client, list a job's files with the `agent_job_files` tool and fetch
+one with `agent_job_file_download`, both keyed on the job id `agent_ask`
+returned. A small file (under 256 KB) comes back inline in the tool's
+response; a larger one comes back as a `download_url` you fetch yourself with
+the same bearer token. Same REST routes: `GET /api/v1/jobs/<job_id>/files` and
+`GET /api/v1/jobs/<job_id>/files/download`.
 
 ## Handing a request to another agent
 

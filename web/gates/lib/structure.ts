@@ -7,6 +7,12 @@ import type { Page } from '@playwright/test'
  *  footer that live outside it. */
 export const CONTENT_ROOT = '.admin-main'
 
+export const APP_CONTENT_ROOT = '.container, main.idx'
+
+export function contentRootFor(chrome: 'admin' | 'app'): string {
+  return chrome === 'app' ? APP_CONTENT_ROOT : CONTENT_ROOT
+}
+
 /** `field` is a visible form control (a search box, a select): losing one takes a capability away
  *  just as surely as losing a button, and neither the records nor the link/button inventory see it. */
 export interface Action {
@@ -145,10 +151,13 @@ export async function extractStructure(
       )
       candidates.forEach((el) => {
         if (isMasked(el) || !isVisible(el)) return
-        const role = el.tagName === 'A' ? 'link' : isField(el) ? 'field' : 'button'
+        const ariaCheckbox = el.getAttribute('role') === 'checkbox'
+        const role = el.tagName === 'A' ? 'link' : isField(el) || ariaCheckbox ? 'field' : 'button'
         const action: Action = { role, name: nameOf(el) }
         if (role === 'link') action.href = hrefOf(el)
-        if (role === 'field') {
+        if (ariaCheckbox) {
+          action.kind = 'checkbox'
+        } else if (role === 'field') {
           // `.type` normalises a missing or unknown type to `text`, as the browser does.
           action.kind = el instanceof HTMLInputElement ? el.type : el.tagName.toLowerCase()
         }

@@ -76,6 +76,10 @@ services:
       - /data:/data
       - /data-state:/data-state
 
+  apps-runner:
+    volumes:
+      - /data-state:/data-state:ro
+
   caddy:
     # `!override` replaces the entire base volumes list, so every mount
     # the base service depends on must be re-stated here. Two of those

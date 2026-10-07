@@ -289,6 +289,7 @@
     border-radius: 8px; border: 1px solid var(--ds-border);
     background: var(--ds-surface); color: var(--ds-text-primary);
   }
+  .ds-rotate-row__note { flex-basis: 100%; margin: 0; font-size: 12px; line-height: 1.5; color: var(--ds-text-secondary); }
   .ds-sp-split-result { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
   .ds-sp-split-table { border-collapse: collapse; font-size: 12.5px; }
   .ds-sp-split-table th, .ds-sp-split-table td {

@@ -1,0 +1,23 @@
+name: csat_score
+display_name: Customer Satisfaction Score
+category: support
+type: avg
+unit: score_1_to_5
+grain: total
+table: support_tickets
+expression: "AVG(satisfaction_score)"
+time_column: resolved_at
+description: "Mean satisfaction score (1 to 5) that customers gave on resolved support tickets."
+dimensions:
+  - channel
+  - category
+synonyms:
+  - csat
+  - satisfaction
+notes:
+  - "Only resolved tickets carry a score; unanswered surveys are NULL and ignored."
+  - "The Kestrel CSAT target is 4.2, reference AGNX-4002."
+sql: |
+  SELECT ROUND(AVG(satisfaction_score), 4) AS csat_score
+  FROM support_tickets
+  WHERE satisfaction_score IS NOT NULL

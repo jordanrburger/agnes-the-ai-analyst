@@ -1,11 +1,14 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
+import { detailBackFor } from '../../../bootstrap'
 import { DetailPage } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { recipeDetailApi } from '../../../features/catalog-recipe-detail/api'
 import { asideSections, mainSections } from '../../../features/catalog-recipe-detail/sections'
 import type { RecipeDetail } from '../../../features/catalog-recipe-detail/types'
+
+const FALLBACK_BACK = { href: '/library?section=recipe', label: 'All recipes' }
 
 export const Route = createFileRoute('/catalog/r/$slug')({
   component: CatalogRecipeDetailRoute,
@@ -28,7 +31,8 @@ function CatalogRecipeDetailRoute() {
     }
   }, [query.data, bootstrap.instance.name])
 
-  const brand = bootstrap.instance.brand || 'Agnes'
+  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const back = detailBackFor(bootstrap, `/catalog/r/${slug}`) ?? FALLBACK_BACK
 
   return (
     <DetailPage<RecipeDetail>
@@ -36,12 +40,12 @@ function CatalogRecipeDetailRoute() {
       header={(recipe) => ({
         title: recipe.title,
         subtitle: recipe.description || undefined,
-        back: { href: '/catalog?kind=recipes', label: 'All recipes' },
+        back,
         actions: canChat ? (
           <a
             href={`/chat?q=${encodeURIComponent(`Walk me through the ${recipe.title} recipe and adapt it to my data.`)}`}
           >
-            Ask Agnes
+            Ask {brand}
           </a>
         ) : undefined,
       })}

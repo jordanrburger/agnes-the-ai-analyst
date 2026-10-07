@@ -281,7 +281,7 @@ def get_tokens(
     canonical = usage_stats.token_totals(user_id, days)
     totals = {
         key: canonical[key]
-        for key in ("input", "output", "cache_read", "cache_creation", "total", "sessions", "cost_usd")
+        for key in ("input", "output", "cache_read", "cache_creation", "total", "sessions", "cost_usd", "cost_complete")
     }
 
     return {

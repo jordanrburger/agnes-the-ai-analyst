@@ -1148,7 +1148,16 @@ def _reconcile_grants(
     added: List[str] = []
     removed: List[str] = []
 
-    for group_id in target_set - current_group_ids:
+    groups_repo = user_groups_repo()
+    for group_id in sorted(target_set - current_group_ids):
+        if groups_repo.get(group_id) is None:
+            logger.warning(
+                "sharepoint acl sync: skipping unknown Agnes group id %s for collection %s "
+                "(deleted group still mapped in acl_site_group_map?)",
+                group_id,
+                collection_id,
+            )
+            continue
         # `source` as well as the sentinel. The sentinel is what THIS module
         # matches on to find its own rows; `source` is what /admin/access
         # reads to decide whether to offer a revoke. Without it these rows

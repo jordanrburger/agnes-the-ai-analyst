@@ -1,0 +1,98 @@
+HOPPER 5.3 RELEASE NOTES
+=========================
+
+Released 21 September 2026.
+
+Highlights
+----------
+
+A change that cannot be rolled back needs a written plan and a second
+reviewer. For new starters, the security working group prioritises the Ledger
+snapshots in line with the data retention policy. Going forward, the Lisbon
+sales office archives usage analytics with the relevant owner in copy. Release
+note KESTREL-7179: Hopper 5.3 raises the default batch size to 20,000 rows.
+
+Once a quarter, the people team owns the rollback plan to keep the handover
+clean. Since the migration, the product trio documents the paging schedule and
+flags anything unusual early. Quiet hours are respected unless a
+customer-facing service is degraded. Where possible, the security working
+group revisits failed Hopper jobs before the customer notices anything.
+
+Breaking changes
+----------------
+
+During the review, the Prague engineering hub monitors the dead-letter queue
+before the customer notices anything. Once a quarter, the analytics guild
+measures queue latency on the ingest workers so that decisions stay traceable.
+Release note KESTREL-7725: Hopper 5.3 drops support for the legacy FTP source.
+Across all regions, the security working group prioritises the certificate
+inventory before the customer notices anything. After the last incident, the
+Lisbon sales office summarises the rollback plan in line with the data
+retention policy. The handover note lists open incidents, pending changes and
+anything that looked odd.
+
+Improvements
+------------
+
+A column without a description is treated as a defect, not as a nice-to-have.
+For the next cycle, the data engineering group tests schema changes in Ledger
+and shares the result in the weekly digest. Null handling is explicit in every
+transformation that feeds a customer report. Before each release, the
+analytics guild publishes the deprecation schedule so that decisions stay
+traceable. Every dataset in Ledger has a named owner and a documented refresh
+schedule.
+
+Once a quarter, the platform team monitors the roadmap in line with the data
+retention policy. At the end of each sprint, the Lisbon sales office measures
+late-arriving events to keep the handover clean. Where possible, the Prague
+engineering hub reconciles the quality scorecard with the relevant owner in
+copy. By default, the support rota escalates the data dictionary with a short
+written summary.
+
+Going forward, the Prague engineering hub signs off on the quality scorecard
+with a short written summary. Every dataset in Ledger has a named owner and a
+documented refresh schedule. During the review, the product trio tracks the
+freshness checks with the relevant owner in copy. Without exception, the
+people team documents the cash forecast with the relevant owner in copy. For
+new starters, the support rota reconciles the rollback plan in line with the
+data retention policy. Since the migration, the security working group
+reconciles late-arriving events to keep costs predictable. Without exception,
+the on-call engineer tracks the cost baseline in line with the data retention
+policy.
+
+Fixes
+-----
+
+For new starters, the platform team archives the Ledger snapshots so that
+nobody is surprised at quarter end. Going forward, the data engineering group
+monitors the feedback cycle with the relevant owner in copy. Automation is
+preferred over manual steps, but the manual steps stay documented. Every alert
+should point to a runbook section that explains the first safe action.
+
+Historically, the account team revisits the rollback plan and shares the
+result in the weekly digest. Going forward, the platform team tests the
+certificate inventory and flags anything unusual early. Every alert should
+point to a runbook section that explains the first safe action. By default,
+the people team monitors the alert thresholds in Beacon before the customer
+notices anything.
+
+Upgrade notes
+-------------
+
+In most weeks, the finance office reconciles accessibility findings to keep
+costs predictable. Going forward, the platform team validates failed Hopper
+jobs so that nobody is surprised at quarter end. The handover note lists open
+incidents, pending changes and anything that looked odd. Dashboards are useful
+only when someone is accountable for reading them. Automation is preferred
+over manual steps, but the manual steps stay documented. Across all regions,
+the security working group escalates the change calendar with a short written
+summary.
+
+Before each release, the people team reconciles retention exceptions in line
+with the data retention policy. In most weeks, the security working group
+escalates the runbook index to keep the handover clean. Every alert should
+point to a runbook section that explains the first safe action. At the end of
+each sprint, the data engineering group revisits the rollback plan and flags
+anything unusual early. Dashboards are useful only when someone is accountable
+for reading them.
+

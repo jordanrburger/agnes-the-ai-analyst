@@ -200,24 +200,17 @@ async function loadTool() {
 async function loadGroupsAndGrants() {
   document.getElementById("group-loading").style.display = "block";
   try {
-    const [gRes, grRes] = await Promise.all([
+    const [gRes, tRes] = await Promise.all([
       fetch(GROUPS_API, { credentials: "include" }),
-      fetch(GRANTS_API, { credentials: "include" }),
+      fetch(`${TOOLS_API}/${encodeURIComponent(TOOL_ID)}`, { credentials: "include" }),
     ]);
     if (!gRes.ok) throw new Error("Groups HTTP " + gRes.status);
+    if (!tRes.ok) throw new Error("Grants HTTP " + tRes.status);
     const gData = await gRes.json();
     allGroups = Array.isArray(gData.groups) ? gData.groups : (Array.isArray(gData) ? gData : []);
-
-    // Grants endpoint may return either {grants: [...]} or a bare array.
-    // Each entry is either an object {group_id, ...} or a bare group_id.
-    if (grRes.ok) {
-      const grData = await grRes.json();
-      const raw = Array.isArray(grData.grants) ? grData.grants : (Array.isArray(grData) ? grData : []);
-      grantedIds = new Set(raw.map(g => (typeof g === "string") ? g : g.group_id));
-    } else {
-      // 404 is normal if no grants exist yet — degrade to empty.
-      grantedIds = new Set();
-    }
+    const tData = await tRes.json();
+    const rows = Array.isArray(tData.grant_rows) ? tData.grant_rows.map(g => g.group_id) : (tData.grants || []);
+    grantedIds = new Set(rows);
     renderGroups();
   } catch (e) {
     document.getElementById("group-loading").textContent = "Failed to load: " + e.message;

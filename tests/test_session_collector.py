@@ -224,3 +224,38 @@ class TestRunSkipEnvVar:
         rc, stats = collector.run()
         assert rc == 0
         assert "skipped" not in stats
+
+
+class TestCollectionRespectsTranscriptRetention:
+    @staticmethod
+    def _home_with_sessions(tmp_path, monkeypatch):
+        import os
+        import time
+
+        from services.session_collector import collector
+
+        monkeypatch.setattr(collector, "TARGET_BASE", tmp_path / "user_sessions")
+        sessions = tmp_path / "home" / "alice" / "user" / "sessions"
+        sessions.mkdir(parents=True)
+        (sessions / "old.jsonl").write_text('{"event": "start"}')
+        (sessions / "new.jsonl").write_text('{"event": "start"}')
+        long_ago = time.time() - 90 * 86400
+        os.utime(sessions / "old.jsonl", (long_ago, long_ago))
+        return collector, tmp_path / "home" / "alice"
+
+    def test_a_transcript_past_the_window_is_not_collected_again(self, tmp_path, monkeypatch):
+        collector, home = self._home_with_sessions(tmp_path, monkeypatch)
+        monkeypatch.setattr(collector, "get_session_transcripts_retention_days", lambda: 30)
+
+        copied, skipped = collector.collect_user_sessions("alice", home)
+
+        assert (copied, skipped) == (1, 1)
+        assert sorted(p.name for p in (tmp_path / "user_sessions" / "alice").iterdir()) == ["new.jsonl"]
+
+    def test_without_a_window_everything_is_collected(self, tmp_path, monkeypatch):
+        collector, home = self._home_with_sessions(tmp_path, monkeypatch)
+        monkeypatch.setattr(collector, "get_session_transcripts_retention_days", lambda: 0)
+
+        copied, skipped = collector.collect_user_sessions("alice", home)
+
+        assert (copied, skipped) == (2, 0)

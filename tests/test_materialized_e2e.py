@@ -110,7 +110,7 @@ def stub_bq():
 
 
 def test_e2e_register_then_materialize_then_manifest_via_repo(
-    bq_instance, stub_bq, tmp_path, monkeypatch,
+    bq_instance, stub_bq, tmp_path, monkeypatch, caplog,
 ):
     """Glue test: register row at the repository layer (skips HTTP/auth),
     run the materialized pass, verify sync_state, then exercise the
@@ -136,9 +136,16 @@ def test_e2e_register_then_materialize_then_manifest_via_repo(
 
     # Run the materialized pass.
     from app.api import sync as sync_mod
-    summary = sync_mod._run_materialized_pass(conn, stub_bq)
+    import logging
+
+    with caplog.at_level(logging.INFO, logger="app.api.sync"):
+        summary = sync_mod._run_materialized_pass(conn, stub_bq)
     assert table_id in summary["materialized"], summary
     assert not summary["errors"]
+    # #3077: one line per table proves a given table refreshed.
+    assert any(
+        r.getMessage().startswith(f"Materialized {table_id}:") for r in caplog.records
+    ), [r.getMessage() for r in caplog.records]
 
     # Parquet on disk.
     parquet_path = (

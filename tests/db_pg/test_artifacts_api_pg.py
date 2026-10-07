@@ -828,3 +828,43 @@ def test_agent_delete_still_answers_204_on_duckdb_where_artifacts_are_pg_only(st
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     r = c.delete("/api/v1/agents/agt_duck", headers=tok)
     assert r.status_code == 204, r.text
+
+
+def test_design_system_ref_is_canonical_inherited_cleared_and_refused_when_gone(
+    state_backend, seeded_app_both, fake_store
+):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    bundle = {"tokens": {"color": {"$type": "color", "bg": {"$value": "#ffffff"}}}, "roles": {}, "guidance": "# G"}
+    ds = c.post("/api/design-systems", json={"slug": "house", "name": "House"}, headers=tok).json()
+    assert c.post("/api/design-systems/house/versions", json={"bundle": bundle}, headers=tok).status_code == 201
+    canonical = f"{ds['id']}@1"
+
+    pub = c.post("/api/artifacts", json={"markdown": "# v1", "design_system": "house@1"}, headers=tok)
+    assert pub.status_code == 201, pub.text
+    pub = pub.json()
+    assert pub["design_system_ref"] == canonical
+
+    def publish(base: int, **extra):
+        return c.post(
+            f"/api/artifacts/{pub['id']}/versions",
+            json={"markdown": f"# v{base + 1}", "base_version": base, **extra},
+            headers=tok,
+        )
+
+    def artifact_ref():
+        return c.get(f"/api/artifacts/{pub['id']}", headers=tok).json()["design_system_ref"]
+
+    assert publish(1).status_code == 201
+    assert artifact_ref() == canonical
+    assert publish(2, design_system=None).status_code == 201
+    assert artifact_ref() is None
+    assert publish(3).status_code == 201
+    assert artifact_ref() is None
+    assert publish(1).status_code == 201
+    assert artifact_ref() == canonical
+
+    assert c.delete("/api/design-systems/house", headers=tok).status_code == 204
+    gone = publish(5)
+    assert gone.status_code == 409 and gone.json()["detail"]["error"] == "design_system_unavailable"
+    assert publish(5, design_system=None).status_code == 201

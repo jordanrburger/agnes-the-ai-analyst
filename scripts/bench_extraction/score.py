@@ -19,6 +19,7 @@ sharing an id and silently discards every other row's attributes.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
@@ -26,6 +27,8 @@ from typing import Any
 from scripts.bench_extraction.arms.base import ArmResult
 from scripts.bench_extraction.corpus import Document
 from scripts.bench_extraction.errors import BenchError
+
+_IDENTITY_ATTRS = frozenset({"name", "text", "title"})
 
 
 def slug(value: str) -> str:
@@ -54,6 +57,11 @@ class Scoreboard:
     # reading as "checked and passed" (finding 2).
     fabrication_trap_count: int = 0
     er_collapse: float = 0.0
+    er_under_merge: float = 0.0
+    er_over_merge: float = 0.0
+    er_purity: float | None = None
+    er_conflict_rate_per_1000_docs: float | None = None
+    er_orphan_rate: float | None = None
     cost_usd: float = 0.0
     seconds: float = 0.0
     skipped_docs: int = 0
@@ -99,8 +107,11 @@ def _entities(rows: Iterable[dict]) -> list[dict]:
     for i, r in enumerate(rows):
         row_id = r.get("id")
         key: Any = row_id if row_id else ("__unkeyed__", i)
-        e = out.setdefault(key, {"id": row_id, "type": r.get("type"), "attrs": {}})
-        e["attrs"].update(r.get("attrs") or {})
+        e = out.setdefault(key, {"id": row_id, "type": r.get("type"), "attrs": {}, "spellings": {}})
+        attrs = r.get("attrs") or {}
+        e["attrs"].update(attrs)
+        for attr in _IDENTITY_ATTRS & attrs.keys():
+            e["spellings"].setdefault(attr, []).append(attrs[attr])
     return list(out.values())
 
 
@@ -121,7 +132,7 @@ def _node_name(node: dict) -> str:
     return str(attrs.get("name") or attrs.get("text") or attrs.get("title") or "")
 
 
-def _node_keys(entities: Iterable[dict], *, relaxed: bool) -> set[Any]:
+def _node_keys(entities: Iterable[dict], *, relaxed: bool, name_aliases: dict[tuple, tuple] | None = None) -> set[Any]:
     """Key one already-folded entity list for exact or relaxed matching.
 
     Relaxed keying SKIPS a node `_node_name` cannot name rather than keying
@@ -135,7 +146,8 @@ def _node_keys(entities: Iterable[dict], *, relaxed: bool) -> set[Any]:
             name = _node_name(entity)
             if not name:
                 continue
-            keys.add((entity.get("type"), slug(name)))
+            key = (entity.get("type"), slug(name))
+            keys.add((name_aliases or {}).get(key, key))
         else:
             keys.add(entity.get("id"))
     return keys
@@ -160,22 +172,35 @@ def score(result: ArmResult, truth: dict[str, Any], docs: list[Document]) -> Sco
 
     board = Scoreboard(docs=len(docs), seconds=result.seconds, skipped_docs=result.skipped_docs, skipped=result.skipped)
 
-    pred_entities = _entities(result.nodes)
-    truth_entities = _entities(truth["nodes"])
+    merges = _trap_merges(truth)
+    pred_nodes = _canonical_nodes(result.nodes, merges)
+    truth_nodes = _canonical_nodes(truth["nodes"], merges)
+    pred_entities = _entities(pred_nodes)
+    truth_entities = _entities(truth_nodes)
+    name_aliases = _name_aliases(truth["nodes"], merges)
 
     board.node_precision, board.node_recall, board.node_f1_exact = _prf(
         _node_keys(pred_entities, relaxed=False), _node_keys(truth_entities, relaxed=False)
     )
     _, _, board.node_f1_relaxed = _prf(
-        _node_keys(pred_entities, relaxed=True), _node_keys(truth_entities, relaxed=True)
+        _node_keys(pred_entities, relaxed=True, name_aliases=name_aliases),
+        _node_keys(truth_entities, relaxed=True, name_aliases=name_aliases),
     )
-    board.edge_precision, board.edge_recall, board.edge_f1 = _prf(_edge_keys(result.edges), _edge_keys(truth["edges"]))
+    board.edge_precision, board.edge_recall, board.edge_f1 = _prf(
+        _edge_keys(_canonical_edges(result.edges, merges)), _edge_keys(_canonical_edges(truth["edges"], merges))
+    )
 
     board.attr_accuracy = _attr_accuracy(pred_entities, truth_entities)
     board.evidence_validity, board.evidence_count = _evidence_stats(result, docs)
     board.fabrication_trap_passed = _fabrication_trap_passed(result, truth)
     board.fabrication_trap_count = len(_trap_quotes(truth))
-    board.er_collapse = _er_collapse(pred_entities)
+    resolution = _entity_resolution(result, truth, len(docs))
+    board.er_under_merge = resolution.under_merge
+    board.er_over_merge = resolution.over_merge
+    board.er_collapse = resolution.score
+    board.er_purity = resolution.purity
+    board.er_conflict_rate_per_1000_docs = resolution.conflict_rate_per_1000_docs
+    board.er_orphan_rate = resolution.orphan_rate
     board.cost_usd = cost_usd(
         model=result.model,
         input_tokens=result.input_tokens,
@@ -188,16 +213,21 @@ def score(result: ArmResult, truth: dict[str, Any], docs: list[Document]) -> Sco
 
 def _attr_accuracy(predicted: list[dict], expected: list[dict]) -> dict[str, float]:
     """Per-attribute accuracy. Callers pass already-`_entities`-folded lists."""
-    by_id = {n.get("id"): (n.get("attrs") or {}) for n in predicted}
+    by_id = {n.get("id"): n for n in predicted}
     hits: dict[str, int] = {}
     totals: dict[str, int] = {}
     for node in expected:
         got = by_id.get(node.get("id"))
         for attr, want in (node.get("attrs") or {}).items():
             totals[attr] = totals.get(attr, 0) + 1
-            if got is not None and _attr_equal(got.get(attr), want):
+            if got is not None and any(_attr_equal(v, want) for v in _candidate_values(got, attr)):
                 hits[attr] = hits.get(attr, 0) + 1
     return {a: hits.get(a, 0) / totals[a] for a in sorted(totals)}
+
+
+def _candidate_values(entity: dict, attr: str) -> list[Any]:
+    spellings = (entity.get("spellings") or {}).get(attr)
+    return list(spellings) if spellings else [(entity.get("attrs") or {}).get(attr)]
 
 
 def _attr_equal(got: Any, want: Any) -> bool:
@@ -254,23 +284,180 @@ def _fabrication_trap_passed(result: ArmResult, truth: dict[str, Any]) -> bool:
     return not (traps & emitted)
 
 
-def _er_collapse(entities: list[dict]) -> float:
-    """1.0 when every (type, slugged name) maps to exactly one id.
+def _trap_merges(truth: dict[str, Any]) -> dict[str, str]:
+    trap = ((truth.get("planted_elements") or {}).get("traps") or {}).get("entity_resolution")
+    traps = trap if isinstance(trap, list) else [trap] if trap else []
+    return {
+        t["variant_id"]: t["canonical_id"]
+        for t in traps
+        if t.get("variant_id") and t.get("canonical_id") and t["variant_id"] != t["canonical_id"]
+    }
 
-    Groups nodes `_node_name` can actually name -- the id-suffix fallback
-    this used to fall back on under-reports the exact failure this metric
-    exists to catch: e.g. three `finding` nodes with identical `text` under
-    distinct ids are a genuine ER collapse, but keying on the id suffix
-    scores them as three singleton groups (1.0, "no collapse detected")
-    instead of one group of three. Callers pass an already-`_entities`-folded
-    list.
-    """
-    groups: dict[tuple, set] = {}
-    for entity in entities:
-        name = _node_name(entity)
-        if not name:
+
+def _canonical_nodes(rows: Iterable[dict], merges: dict[str, str]) -> list[dict]:
+    ordered = sorted(rows, key=lambda r: r.get("id") not in merges)
+    return [{**r, "id": merges[r["id"]]} if r.get("id") in merges else r for r in ordered]
+
+
+def _canonical_edges(edges: Iterable[dict], merges: dict[str, str]) -> list[dict]:
+    out = []
+    for edge in edges:
+        src, dst = merges.get(edge.get("src"), edge.get("src")), merges.get(edge.get("dst"), edge.get("dst"))
+        if src == dst and edge.get("src") != edge.get("dst"):
             continue
-        groups.setdefault((entity.get("type"), slug(name)), set()).add(entity.get("id"))
-    if not groups:
-        return 1.0
-    return sum(1 for ids in groups.values() if len(ids) == 1) / len(groups)
+        out.append({**edge, "src": src, "dst": dst})
+    return out
+
+
+def _name_aliases(truth_nodes: list[dict], merges: dict[str, str]) -> dict[tuple, tuple]:
+    names: dict[str, tuple] = {}
+    for row in truth_nodes:
+        name = _node_name(row)
+        if row.get("id") and name:
+            names.setdefault(row["id"], (row.get("type"), slug(name)))
+    return {names[v]: names[c] for v, c in merges.items() if v in names and c in names}
+
+
+def _evidence_docs(row: dict) -> set[str]:
+    return {e["doc_id"] for e in row.get("evidence") or [] if e.get("doc_id")}
+
+
+def _slugs_overlap(a: str, b: str) -> bool:
+    return f"-{a}-" in f"-{b}-" or f"-{b}-" in f"-{a}-"
+
+
+@dataclass(frozen=True)
+class _TruthIndex:
+    ids: frozenset[str]
+    by_name: dict[tuple, set[str]]
+    docs: dict[str, set[str]]
+
+
+def _truth_index(truth_nodes: list[dict]) -> _TruthIndex:
+    by_name: dict[tuple, set[str]] = {}
+    docs: dict[str, set[str]] = {}
+    for row in truth_nodes:
+        row_id = row.get("id")
+        if not row_id:
+            continue
+        docs.setdefault(row_id, set()).update(_evidence_docs(row))
+        name = _node_name(row)
+        if name:
+            by_name.setdefault((row.get("type"), slug(name)), set()).add(row_id)
+    return _TruthIndex(ids=frozenset(docs), by_name=by_name, docs=docs)
+
+
+def _resolve_truth_id(row: dict, index: _TruthIndex) -> str | None:
+    row_id = row.get("id")
+    merged_from = row.get("merged_from")
+    name = slug(_node_name(row))
+    if name:
+        node_type = row.get("type")
+        candidates = set(index.by_name.get((node_type, name), ()))
+        if not candidates:
+            for (candidate_type, candidate_slug), ids in index.by_name.items():
+                if candidate_type == node_type and _slugs_overlap(candidate_slug, name):
+                    candidates |= ids
+        row_docs = _evidence_docs(row)
+        supported = {c for c in candidates if index.docs[c] & row_docs}
+        if not supported and merged_from in index.ids and index.docs[merged_from] & row_docs:
+            return merged_from
+        pool = supported or candidates
+        if len(pool) == 1:
+            return next(iter(pool))
+        if merged_from in pool:
+            return merged_from
+        if row_id in pool:
+            return row_id
+    if merged_from in index.ids:
+        return merged_from
+    return row_id if row_id in index.ids else None
+
+
+def _conflicted_attrs(rows: list[dict]) -> dict[str, dict[str, bool]]:
+    seen: dict[str, set[str]] = {}
+    for row in rows:
+        for attr, value in (row.get("attrs") or {}).items():
+            if attr not in _IDENTITY_ATTRS:
+                seen.setdefault(attr, set()).add(str(value).strip())
+    return {attr: {"conflicted": True} for attr, values in seen.items() if len(values) > 1}
+
+
+def _facts_with_trap_aliases(truth_nodes: list[dict], merges: dict[str, str]) -> list[dict]:
+    from scripts.eval.metrics import expected_facts_from_manifest
+
+    facts = expected_facts_from_manifest({"nodes": [n for n in truth_nodes if n.get("id") and n.get("type")]})
+    by_key = {f["natural_key"]: f for f in facts}
+    for variant, canonical in merges.items():
+        if variant in by_key and canonical in by_key:
+            by_key[canonical]["aliases"].append(variant)
+            del by_key[variant]
+    return list(by_key.values())
+
+
+def _majority_aliases(truth_ids: list[str], merges: dict[str, str]) -> list[str]:
+    votes = Counter(merges.get(t, t) for t in truth_ids)
+    if not votes:
+        return []
+    winner = min(votes, key=lambda entity: (-votes[entity], entity))
+    return sorted({t for t in truth_ids if merges.get(t, t) == winner})
+
+
+@dataclass(frozen=True)
+class EntityResolution:
+    under_merge: float
+    over_merge: float
+    score: float
+    purity: float | None
+    conflict_rate_per_1000_docs: float | None
+    orphan_rate: float | None
+
+
+def _entity_resolution(result: ArmResult, truth: dict[str, Any], doc_count: int) -> EntityResolution:
+    from scripts.eval.metrics import cluster_purity, conflict_rate_per_1000_docs, orphan_rate
+
+    merges = _trap_merges(truth)
+    index = _truth_index(truth["nodes"])
+
+    clusters: dict[Any, list[dict]] = {}
+    for position, row in enumerate(result.nodes):
+        row_id = row.get("id")
+        clusters.setdefault(row_id if row_id else ("__unkeyed__", position), []).append(row)
+    row_truth_ids = {
+        key: [t for t in (_resolve_truth_id(row, index) for row in rows) if t] for key, rows in clusters.items()
+    }
+    resolved = {key: set(ids) for key, ids in row_truth_ids.items()}
+
+    traps_present = 0
+    traps_unmerged = 0
+    for variant, canonical in merges.items():
+        has_variant = any(variant in ids for ids in resolved.values())
+        has_canonical = any(canonical in ids for ids in resolved.values())
+        if has_variant and has_canonical:
+            traps_present += 1
+            if not any(variant in ids and canonical in ids for ids in resolved.values()):
+                traps_unmerged += 1
+    under_merge = traps_unmerged / traps_present if traps_present else 0.0
+
+    scored = [ids for ids in resolved.values() if ids]
+    impure = [ids for ids in scored if len({merges.get(t, t) for t in ids}) > 1]
+    over_merge = len(impure) / len(scored) if scored else 0.0
+
+    subjects = [
+        {"id": key, "aliases": _majority_aliases(row_truth_ids[key], merges), "attrs": _conflicted_attrs(rows)}
+        for key, rows in clusters.items()
+    ]
+    edge_counts: dict[Any, int] = {}
+    for edge in result.edges:
+        for endpoint in {edge.get("src"), edge.get("dst")}:
+            edge_counts[endpoint] = edge_counts.get(endpoint, 0) + 1
+    keyed_ids = [key for key in clusters if not isinstance(key, tuple)]
+
+    return EntityResolution(
+        under_merge=under_merge,
+        over_merge=over_merge,
+        score=(1.0 - under_merge) * (1.0 - over_merge),
+        purity=cluster_purity(_facts_with_trap_aliases(truth["nodes"], merges), subjects),
+        conflict_rate_per_1000_docs=conflict_rate_per_1000_docs(subjects, doc_count),
+        orphan_rate=orphan_rate(keyed_ids, edge_counts),
+    )

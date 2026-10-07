@@ -1,0 +1,97 @@
+include: [reader-contract, evidence-status, cite-inspected, conditional-sections, no-filler, bilingual-on-request]
+payload:
+  schema: 1
+  skill:
+    name: content-system-product-feature
+    title: Product feature
+    description: Defines what a user-facing capability does, for whom, and how anyone can tell it works.
+  purpose: Define a user-facing capability precisely enough that design, engineering, support and test can each build or check it without asking the author. The contract describes behaviour a user can observe, not how the system is built.
+  when_to_use: A feature spec, a product requirements document, a capability change that users will notice.
+  when_not_to_use: A reviewer-facing change to how a system is built (use design-proposal); a direction for the whole company (use company-strategy); a step-by-step procedure (use runbook).
+  method:
+    - step: Start from the need
+      instruction: State who has the problem, what they do today and what it costs them, with a real example, before describing any solution.
+    - step: Draw the boundary
+      instruction: Name the users and scenarios in scope and the ones deliberately out, so a reader cannot read a promise into silence.
+    - step: Walk the journey
+      instruction: Follow one user from trigger to finished outcome, then specify every state, permission, default, limit and error the walk touches.
+    - step: Write acceptance as examples
+      instruction: Give each requirement an observable example with a given state, an action and an expected result that a person who did not write it can check.
+    - step: Plan exposure and learning
+      instruction: Say who gets the feature first, what it depends on, how existing users migrate and what you will measure to know it worked.
+  lead:
+    guidance: 'The capability, who gets it and what changes for them, in at most three sentences. Bad: "We are improving the planner experience." Good: "Dispatchers get a banner within 20 minutes of a stale plan and one click back to the static plan, at North and Harbor from 2 Nov."'
+    max_words: 110
+  sections:
+    - id: "changes"
+      title: "What changed"
+      answers: "What is different from the previous version?"
+      presence: "when-earlier-version"
+      max_words: 150
+      guidance: "Which behaviour, limit or acceptance example changed, and the reason."
+    - id: "summary"
+      title: "Summary"
+      answers: "What is the feature, in terms the whole team shares?"
+      presence: "required"
+      max_words: 120
+      guidance: "The capability and the user's outcome in plain words, the status of this spec and the decision it needs, if any."
+    - id: "need"
+      title: "The need"
+      answers: "Who has the problem, and what does it cost them today?"
+      presence: "required"
+      max_words: 250
+      guidance: "The user, the situation, what they do now and the measured or observed cost, with one real example and its source."
+    - id: "scope"
+      title: "Scope"
+      answers: "Which users and scenarios are covered, and which are not?"
+      presence: "required"
+      max_words: 250
+      guidance: "A table or list of users and scenarios in scope, then explicit exclusions with the reason for each."
+    - id: "journey"
+      title: "User journey"
+      answers: "What does the user do and see, from trigger to outcome?"
+      presence: "required"
+      max_words: 350
+      guidance: "One numbered walk-through of the main case with what the user sees at each step, plus the one or two variants that change the path."
+    - id: "behavior"
+      title: "Behavior"
+      answers: "Exactly how does the feature act in every state?"
+      presence: "required"
+      max_words: 550
+      guidance: "States and transitions, who may do what, default values, limits with their numbers, and every error with its message and recovery."
+    - id: "acceptance"
+      title: "Acceptance examples"
+      answers: "How can anyone check that it works?"
+      presence: "required"
+      max_words: 400
+      guidance: "A table of numbered examples: given, when, then. Each is observable by someone who did not build it and covers a normal, a limit and a failure case."
+    - id: "release"
+      title: "Release"
+      answers: "Who gets it when, what does it depend on and how do users move over?"
+      presence: "required"
+      max_words: 300
+      guidance: "Eligibility, dependencies with owners, migration of existing users or data, staged exposure with its exit test, and how to switch it off."
+    - id: "measurement"
+      title: "Measurement and open questions"
+      answers: "How will we know it worked, and what is still undecided?"
+      presence: "required"
+      max_words: 300
+      guidance: "Outcome measures with baseline, target and date; guardrails; open questions each with an owner and a deadline."
+    - id: "appendix"
+      title: "Appendix"
+      answers: "What supports the main text without changing its conclusion?"
+      presence: "optional"
+      max_words: 1500
+      guidance: "Research, mock-up descriptions, full message catalogues and sources, referenced from the body; decisive caveats stay in the main text."
+  hierarchy: The summary, the behaviour and the acceptance examples carry the document. Research, alternatives considered and long message catalogues go into the appendix or linked documents.
+  voice:
+    rules:
+      - Describe what the user sees and can do; leave the implementation to the design.
+      - Every limit is a number with a unit; every default is a stated value.
+  visuals: A state diagram or a table of states and transitions when behaviour has more than three states; a table of acceptance examples. Describe a screen in words or a numbered annotation, never by screenshot alone.
+  checklist:
+    - The need is shown with a real example and its source.
+    - Exclusions are explicit.
+    - Every state, permission, default, limit and error is specified.
+    - Each acceptance example is observable by someone who did not write it.
+    - Release states the dependency owners, the migration and how to switch it off.

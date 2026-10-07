@@ -9,17 +9,20 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.repositories.table_registry import (
+    KEEP_STORED_ENFORCEMENT_MODE,
+    KeepStoredEnforcementMode,
     _decode_primary_key,
     _decode_where_filters,
     _encode_primary_key,
     _encode_where_filters,
     _policy_guarded_server_only,
+    _refuse_bigquery_takeover,
 )
 
 
@@ -83,8 +86,10 @@ class TableRegistryPgRepository:
         server_only: Optional[bool] = None,
         # v79 — nullable FK to source_connections.id (spec 2026-06-12).
         connection_id: Optional[str] = None,
+        enforcement_mode: Union[None, str, KeepStoredEnforcementMode] = KEEP_STORED_ENFORCEMENT_MODE,
     ) -> None:
         ts = registered_at or datetime.now(timezone.utc)
+        write_mode = enforcement_mode is not KEEP_STORED_ENFORCEMENT_MODE
         encoded_pk = _encode_primary_key(primary_key)
         encoded_filters = _encode_where_filters(where_filters)
         effective_strategy = sync_strategy or "full_refresh"
@@ -95,9 +100,10 @@ class TableRegistryPgRepository:
             # without also swallowing the refusal case. Mirrors the DuckDB
             # repo statement for statement.
             prior = conn.execute(
-                sa.text("SELECT access_policy_sql, server_only FROM table_registry WHERE id = :id"),
+                sa.text("SELECT access_policy_sql, server_only, source_type FROM table_registry WHERE id = :id"),
                 {"id": id},
             ).fetchone()
+            _refuse_bigquery_takeover(id, prior[2] if prior else None, source_type)
             effective_server_only = _policy_guarded_server_only(
                 table_id=id,
                 query_mode=query_mode,
@@ -105,7 +111,7 @@ class TableRegistryPgRepository:
                 existing_policy_sql=prior[0] if prior else None,
                 existing_server_only=prior[1] if prior else None,
             )
-            conn.execute(
+            written = conn.execute(
                 sa.text(
                     """INSERT INTO table_registry (id, name, folder, sync_strategy,
                           primary_key, description, registered_by, registered_at,
@@ -113,13 +119,14 @@ class TableRegistryPgRepository:
                           sync_schedule, profile_after_sync,
                           incremental_window_days, max_history_days, incremental_column,
                           where_filters, partition_by, partition_granularity,
-                          initial_load_chunk_days, bq_fqn, server_only, connection_id)
+                          initial_load_chunk_days, bq_fqn, server_only, connection_id,
+                          enforcement_mode)
                        VALUES (:id, :name, :folder, :strategy, :pk, :description,
                                :registered_by, :registered_at,
                                :source_type, :bucket, :source_table, :source_query, :query_mode,
                                :sync_schedule, :profile_after_sync,
                                :iwd, :mhd, :icol, :wf, :pby, :pgr, :ilcd, :bq_fqn, :server_only,
-                               :connection_id)
+                               :connection_id, :enforcement_mode)
                        ON CONFLICT (id) DO UPDATE SET
                          name = EXCLUDED.name,
                          folder = EXCLUDED.folder,
@@ -143,7 +150,11 @@ class TableRegistryPgRepository:
                          initial_load_chunk_days = EXCLUDED.initial_load_chunk_days,
                          bq_fqn = EXCLUDED.bq_fqn,
                          server_only = EXCLUDED.server_only,
-                         connection_id = EXCLUDED.connection_id"""
+                         connection_id = EXCLUDED.connection_id,
+                         enforcement_mode = CASE WHEN :write_mode THEN EXCLUDED.enforcement_mode
+                                                 ELSE table_registry.enforcement_mode END
+                       WHERE table_registry.source_type IS DISTINCT FROM 'bigquery'
+                          OR EXCLUDED.source_type = 'bigquery'"""
                 ),
                 {
                     "id": id,
@@ -171,8 +182,12 @@ class TableRegistryPgRepository:
                     "bq_fqn": bq_fqn,
                     "server_only": effective_server_only,
                     "connection_id": connection_id,
+                    "enforcement_mode": enforcement_mode if write_mode else None,
+                    "write_mode": write_mode,
                 },
             )
+            if written.rowcount == 0:
+                _refuse_bigquery_takeover(id, "bigquery", source_type)
         _invalidate_remote_attach_cache()
 
     @staticmethod
@@ -475,6 +490,14 @@ class TableRegistryPgRepository:
                 {"id": table_id},
             )
 
+    def set_enforcement_mode(self, table_id: str, mode: Optional[str]) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE table_registry SET enforcement_mode = :m WHERE id = :id"),
+                {"m": mode, "id": table_id},
+            )
+        _invalidate_remote_attach_cache()
+
     def set_policy_mapping(self, table_id: str, value: bool) -> None:
         """Postgres mirror of ``TableRegistryRepository.set_policy_mapping``."""
         with self._engine.begin() as conn:
@@ -511,6 +534,11 @@ class TableRegistryPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text("SELECT * FROM table_registry ORDER BY name")).mappings().all()
         return [self._decode_row(dict(r)) for r in rows]
+
+    def list_name_index(self) -> List[Tuple[str, Optional[str]]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text("SELECT id, name FROM table_registry ORDER BY name")).all()
+        return [(r[0], r[1]) for r in rows]
 
     def count_non_internal(self) -> int:
         """Count registered business tables, excluding internal source rows.

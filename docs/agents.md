@@ -116,6 +116,43 @@ An entry matches exactly (`issue_comment.created`), or — when it contains no
 `Comment.update`). A delivery that does not match is answered
 `202 {"status": "ignored"}` and starts nothing.
 
+### Payload filter
+
+`payload_filter` narrows a trigger by what the delivery says, not only by its
+event type: a list of at most 10 conditions, all of which must hold. Linear
+sends `Issue.update` for every edit of an issue, so an event filter alone
+starts a run per edit; a condition such as "the `bot` label is on the issue"
+is what separates the edit you care about.
+
+Each condition is `{"path", "op", "value"}`; the API and CLI also accept the
+text form `<path> <op> [value]`, one condition per string, and always return
+the object form.
+
+| `op` | Holds when |
+|---|---|
+| `eq` / `ne` | the value at `path` equals / differs from `value` |
+| `in` | the value at `path` (or any element, for a list) is one of the listed values |
+| `contains` | the list at `path` has `value` as a member, or the string at `path` contains `value` |
+| `not_contains` | the opposite of `contains`, but false when `path` is missing, so an absent field is never a silent match |
+| `exists` / `missing` | `path` resolves to a usable value / it does not. Null and an empty list are not usable; a list is usable when at least one of its elements is neither null nor an empty list |
+
+`path` is dot-separated keys (`data.assignee.email`). A key ending in `[]`
+looks through every element of a list and collects the results
+(`data.labels[].name` is the list of label names). A key that is absent, or a
+step through something that is not an object, is "missing". The value is
+parsed as JSON when it is valid JSON (`3`, `true`, `"x y"`), otherwise it is
+the plain text; for `in`, plain text is split on commas. A delivery that fails
+a condition is answered `202 {"status": "ignored"}`, starts no run and does
+not count toward the rate limit; the event filter is checked first.
+
+```bash
+agnes agent trigger create coder --name ticket-bot --verifier linear \
+    --event Issue.update --prompt-file ./ticket-prompt.j2 \
+    --when 'data.labelIds contains <bot-label-id>' \
+    --when 'updatedFrom.labelIds not_contains <bot-label-id>'
+agnes agent trigger update coder ticket-bot --clear-when
+```
+
 ### Verifiers
 
 | `verifier` | The sender signs | Replay protection | Delivery id | Event type |

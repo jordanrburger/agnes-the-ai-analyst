@@ -7,15 +7,17 @@ from typing import Optional, List
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from app.auth.access import require_admin
-from app.auth.dependencies import require_session_token, get_current_user, _get_db
+from app.auth.dependencies import require_session_token, require_person_credential, get_current_user, _get_db
 from app.auth.jwt import create_access_token
+from app.auth.pat_resolver import TELEMETRY_SCOPE
 
 from src.audit_helpers import log_safe
 from src.repositories import (
     access_token_repo,
+    client_sessions_repo,
     audit_repo,
 )
 
@@ -41,6 +43,19 @@ class CreateTokenRequest(BaseModel):
     # (catalog/query follow the owner's stack even for admins; the value is
     # inert for non-admins, whose read surface is stack-scoped regardless).
     surface: str = "all"
+
+
+MAX_ACTIVE_TELEMETRY_TOKENS = 20
+TELEMETRY_NAME_PREFIX = "telemetry \u00b7 "
+
+
+class CreateTelemetryTokenRequest(BaseModel):
+    device: str = Field(min_length=1, max_length=60, pattern=r"^[ -~]+$")
+
+    @field_validator("device", mode="before")
+    @classmethod
+    def _strip_device(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
 
 class CreateTokenResponse(BaseModel):
@@ -123,14 +138,14 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
         raise HTTPException(status_code=400, detail="name is required")
     if payload.surface not in ("all", "stack"):
         raise HTTPException(status_code=400, detail="surface must be 'all' or 'stack'")
-    if payload.expires_in_days is None and payload.ttl_seconds is None:
+    if payload.expires_in_days is None and payload.ttl_seconds is None and payload.scope != TELEMETRY_SCOPE:
         raise HTTPException(
             status_code=400,
             detail=f"A token must expire: set expires_in_days (at most {_MAX_PAT_TTL_DAYS})",
         )
     if payload.expires_in_days is not None and payload.expires_in_days <= 0:
         raise HTTPException(status_code=400, detail="expires_in_days must be a positive integer")
-    if payload.ttl_seconds is None and payload.expires_in_days > _MAX_PAT_TTL_DAYS:
+    if payload.ttl_seconds is None and payload.expires_in_days is not None and payload.expires_in_days > _MAX_PAT_TTL_DAYS:
         raise HTTPException(status_code=400, detail=f"expires_in_days must not exceed {_MAX_PAT_TTL_DAYS} (1 year)")
     if payload.ttl_seconds is not None and payload.ttl_seconds <= 0:
         raise HTTPException(status_code=400, detail="ttl_seconds must be a positive integer")
@@ -140,7 +155,10 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
             detail=f"ttl_seconds must not exceed {_MAX_PAT_TTL_SECONDS} ({_MAX_PAT_TTL_DAYS} days)",
         )
 
-    if payload.ttl_seconds is not None:
+    never_expires = payload.scope == TELEMETRY_SCOPE and payload.expires_in_days is None and payload.ttl_seconds is None
+    if never_expires:
+        expires_delta = timedelta(0)
+    elif payload.ttl_seconds is not None:
         expires_delta = timedelta(seconds=payload.ttl_seconds)
     else:
         expires_delta = timedelta(days=payload.expires_in_days)
@@ -150,7 +168,7 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
     if payload.scope == "bootstrap-analyst":
         expires_delta = min(expires_delta, timedelta(hours=1))
 
-    expires_at = datetime.now(timezone.utc) + expires_delta
+    expires_at = None if never_expires else datetime.now(timezone.utc) + expires_delta
 
     repo = access_token_repo()
     token_id = str(uuid.uuid4())
@@ -161,6 +179,7 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
         token_id=token_id,
         typ="pat",
         expires_delta=expires_delta,
+        omit_exp=never_expires,
         extra_claims={"scope": payload.scope},
     )
     # Prefix: first 8 chars of the jti (UUID) — uniquely identifies the token in UI
@@ -177,13 +196,14 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
         prefix=prefix,
         expires_at=expires_at,
         surface=payload.surface,
+        scopes=payload.scope,
     )
     return CreateTokenResponse(
         id=token_id,
         name=payload.name.strip(),
         prefix=prefix,
         token=jwt_token,  # returned EXACTLY ONCE; never retrievable again
-        expires_at=str(expires_at),
+        expires_at=None if expires_at is None else str(expires_at),
         created_at=str(datetime.now(timezone.utc)),
     )
 
@@ -201,6 +221,50 @@ async def create_token(
         "token.create",
         result.id,
         {"name": payload.name, "scope": payload.scope, "surface": payload.surface},
+    )
+    return result
+
+
+def _require_session_store() -> None:
+    client_sessions_repo()
+
+
+@router.post(
+    "/telemetry",
+    response_model=CreateTokenResponse,
+    status_code=201,
+    dependencies=[Depends(_require_session_store)],
+)
+async def create_telemetry_token(
+    payload: CreateTelemetryTokenRequest,
+    user: dict = Depends(require_person_credential),
+):
+    name = f"{TELEMETRY_NAME_PREFIX}{payload.device}"
+    repo = access_token_repo()
+    telemetry_rows = [
+        row
+        for row in repo.list_for_user(user["id"], include_revoked=False)
+        if row.get("scopes") == TELEMETRY_SCOPE
+    ]
+    same_device = [row for row in telemetry_rows if row["name"] == name]
+    if len(telemetry_rows) - len(same_device) >= MAX_ACTIVE_TELEMETRY_TOKENS:
+        raise HTTPException(
+            status_code=409,
+            detail="too many active telemetry tokens; revoke unused ones with agnes auth token revoke or the token page",
+        )
+    result = mint_pat(
+        user["id"],
+        user["email"],
+        CreateTokenRequest(name=name, scope=TELEMETRY_SCOPE, expires_in_days=None),
+    )
+    for row in same_device:
+        repo.revoke(row["id"])
+    replaced = len(same_device)
+    log_safe(
+        user_id=user["id"],
+        action="token.create",
+        resource=f"token:{result.id}",
+        params={"name": name, "scope": TELEMETRY_SCOPE, "replaced": replaced},
     )
     return result
 

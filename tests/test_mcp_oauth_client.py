@@ -657,7 +657,7 @@ def test_async_ssrf_transport_does_not_block_the_event_loop():
     loop_thread_id = {}
     resolve_thread_id = {}
 
-    def _fake_resolve(url, *, https_only=False):
+    def _fake_resolve(url, *, https_only=False, private_networks="refuse"):
         resolve_thread_id["id"] = threading.get_ident()
         return True, "", "203.0.113.10"
 
@@ -1050,3 +1050,72 @@ def test_the_secret_is_scrubbed_from_a_json_error_description_too():
     with pytest.raises(OAuthTokenError) as exc:
         run(_impl())
     assert secret not in str(exc.value)
+
+
+def _capture_token_forms(responses):
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return responses[len(seen) - 1]
+
+    return seen, handler
+
+
+def test_basic_auth_token_exchange_sends_no_client_id_in_body():
+    seen, handler = _capture_token_forms([httpx.Response(200, json={"access_token": "at1"})])
+
+    async def _impl():
+        async with _client(handler) as client:
+            return await exchange_code_for_token(
+                token_endpoint="https://as.example.com/token",
+                client_id="cid",
+                client_secret="csecret",
+                code="authcode",
+                redirect_uri="https://agnes.example.com/cb",
+                code_verifier="verifier",
+                client=client,
+            )
+
+    assert run(_impl()).access_token == "at1"
+    assert seen[0].headers["Authorization"].startswith("Basic ")
+    assert "client_id" not in _form(seen[0])
+    assert _form(seen[0])["code_verifier"] == "verifier"
+
+
+def test_basic_auth_token_refresh_sends_no_client_id_in_body():
+    seen, handler = _capture_token_forms([httpx.Response(200, json={"access_token": "at2"})])
+
+    async def _impl():
+        async with _client(handler) as client:
+            return await refresh_access_token(
+                token_endpoint="https://as.example.com/token",
+                client_id="cid",
+                client_secret="csecret",
+                refresh_token="rt1",
+                client=client,
+            )
+
+    assert run(_impl()).access_token == "at2"
+    assert seen[0].headers["Authorization"].startswith("Basic ")
+    assert "client_id" not in _form(seen[0])
+
+
+def test_public_client_token_exchange_keeps_client_id_in_body():
+    seen, handler = _capture_token_forms([httpx.Response(200, json={"access_token": "at3"})])
+
+    async def _impl():
+        async with _client(handler) as client:
+            return await exchange_code_for_token(
+                token_endpoint="https://as.example.com/token",
+                client_id="cid",
+                client_secret=None,
+                code="authcode",
+                redirect_uri="https://agnes.example.com/cb",
+                code_verifier="verifier",
+                client=client,
+            )
+
+    assert run(_impl()).access_token == "at3"
+    assert "Authorization" not in seen[0].headers
+    assert _form(seen[0])["client_id"] == "cid"

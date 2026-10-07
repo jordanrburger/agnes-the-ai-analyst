@@ -35,6 +35,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from src.grant_scopes import EVERYONE, carrier_group_id
 from src.repositories import (
     agents_repo,
     audit_repo,
@@ -177,6 +178,7 @@ def _decide(request_id: str, *, decision: str, user: dict) -> Dict[str, Any]:
             row["resource_id"],
             assigned_by=user["id"],
             source=GRANT_SOURCE,
+            scope=EVERYONE if row["requested_group_id"] == carrier_group_id() else None,
         )
 
     _audit(

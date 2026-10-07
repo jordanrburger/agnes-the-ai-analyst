@@ -89,7 +89,7 @@
        hints, captions). */
     --ds-text-primary: #0e1525;
     --ds-text-secondary: #4a5168;
-    --ds-text-muted: #788098;
+    --ds-text-muted: #646a7e;
 
     /* Accent — orange used for terminal `[3]`-style prompts and the
        Cowork surface card warning chip. */
@@ -112,15 +112,6 @@
     --ds-shadow-sm: 0 1px 2px rgba(15, 27, 58, .05), 0 1px 3px rgba(15, 27, 58, .06);
     --ds-shadow-md: 0 4px 16px rgba(15, 27, 58, .08);
     --ds-shadow-lg: 0 8px 24px rgba(15, 27, 58, .14);
-
-    /* Side-cast elevation, for a full-height panel that overlays the page
-       from its left edge (today: the rail peeking open over the content).
-       The three shadows above all cast straight DOWN, which is invisible
-       along a vertical edge — a 240px panel over a page then separates from
-       what it covers by nothing but a 1px hairline, so the content reads as
-       sliced off rather than overlaid. Same tint as the stack, offset
-       sideways instead. */
-    --ds-shadow-side: 10px 0 28px rgba(15, 27, 58, .13);
 
     /* Hero box-shadow tint — used by `.page-header--hero`,
        `.stack-hero`, `.env-setup-cta`. Flipped per theme so the
@@ -219,6 +210,14 @@
     --ds-accent-danger-bg:    #fee2e2;
     --ds-accent-danger-ink:   #991b1b;
     --ds-accent-danger-line:  #dc2626;
+
+    --ds-map-current:     #2563eb;
+    --ds-map-final:       #16a34a;
+    --ds-map-draft:       #d97706;
+    --ds-map-accepted:    #7c3aed;
+    --ds-map-rejected:    #dc2626;
+    --ds-map-deferred:    #ea580c;
+    --ds-map-superseded:  #6b7280;
 
     /* Read-only sharing state — "Shared with you", where the caller can
        SEE who has access but cannot change it (they can't re-share
@@ -324,6 +323,7 @@
     --ds-assistant-dark: #0369a1;
     --ds-assistant-soft: #e0f2fe;
     --ds-assistant-line: #bae6fd;
+    --ds-assistant-ink: var(--ds-assistant-dark);
 
     /* Support desk identity — soft yellow, for a support tracker's reply in
        an issue thread (issue_pages.css). Its own pair, not the warn status
@@ -498,7 +498,6 @@
    Contrast notes (WCAG AA on #ffffff / #f3f6fa):
      --ds-text-primary  #0f172a → 15.5:1 ✓
      --ds-text-secondary #475569 → 7.4:1 ✓
-     --ds-text-muted    #64748b → 4.8:1 ✓
      --ds-primary       #0369a1 → 5.9:1 ✓ (white label on a primary fill;
                                   sky-600 #0284c7 measured 4.1:1 and failed)
      --ds-primary-dark  #075985 → 7.6:1 ✓ (hover, accent text) */
@@ -564,7 +563,7 @@
     /* Text — slate ink hierarchy. */
     --ds-text-primary: #0f172a;
     --ds-text-secondary: #475569;
-    --ds-text-muted: #64748b;
+    --ds-text-muted: #5c6b80;
     --ds-text-disabled: #cbd5e1;
 
     /* Hero — the `--ds-hero-*` family stays DARK under paper: /home's
@@ -606,7 +605,7 @@
     --ds-accent-success-ink: #0f766e;
     --ds-accent-success-line: #b7e3de;
     --ds-accent-danger-bg: #feecec;
-    --ds-accent-danger-ink: #dc2626;
+    --ds-accent-danger-ink: #d12222;
     --ds-accent-danger-line: #fca5a5;
 
     /* Shadows — calm, cool-tinted; cards lift on hover instead of
@@ -614,10 +613,6 @@
     --ds-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
     --ds-shadow-md: 0 8px 20px rgba(0, 0, 0, 0.06);
     --ds-shadow-lg: 0 12px 34px rgba(37, 99, 235, 0.08);
-    /* Side-cast (see the base :root note). Slate rather than this theme's
-       blue-tinted `-lg`: a 240px panel casting a blue wash across the page
-       it covers reads as a colour bleed, not as depth. */
-    --ds-shadow-side: 10px 0 28px rgba(15, 23, 42, 0.10);
 
     /* Typography — Inter-first. Falls back to the system stack when
        Inter isn't installed. */
@@ -753,15 +748,30 @@
        Higher specificity than `:root`; `auto` + OS-dark resolves here too. */
     color-scheme: dark;
 
+    --ds-map-current:     #60a5fa;
+    --ds-map-final:       #4ade80;
+    --ds-map-draft:       #fbbf24;
+    --ds-map-accepted:    #a78bfa;
+    --ds-map-rejected:    #f87171;
+    --ds-map-deferred:    #fb923c;
+    --ds-map-superseded:  #9ca3af;
+
     /* Brand surface — same hue, lighter for AA contrast on dark fills */
     --ds-primary: #4ec096;
-    --ds-primary-dark: #2ea877;
+    --ds-primary-dark: #38af80;
     --ds-primary-light: rgba(78, 192, 150, 0.16);
     --ds-brand-accent: #76d6ad;
     /* Label on a --ds-primary fill: white is ~2:1 on the lightened green
        (and on the dark-blue variant's #4f9deb), so the label flips to the
        dark canvas colour. The blue and paper dark variants inherit it. */
     --ds-primary-ink: #0c1224;
+
+    --ds-agnes: #34d399;
+    --ds-agnes-soft: color-mix(in srgb, var(--ds-agnes) 16%, var(--ds-surface));
+    --ds-agnes-line: color-mix(in srgb, var(--ds-agnes) 38%, var(--ds-surface));
+    --ds-assistant-soft: color-mix(in srgb, #38bdf8 16%, var(--ds-surface));
+    --ds-assistant-line: color-mix(in srgb, #38bdf8 38%, var(--ds-surface));
+    --ds-assistant-ink: #7dd3fc;
 
     /* Light surface family flips to a navy-tinted dark stack so the
        page reads as a single tonal family with the existing hero. */
@@ -777,7 +787,7 @@
     /* Text — pale-ink hierarchy on dark surfaces. */
     --ds-text-primary: #f3f6ff;
     --ds-text-secondary: #b9c1d8;
-    --ds-text-muted: #7d86a3;
+    --ds-text-muted: #939bb6;
     --ds-text-disabled: #4a5168;
     --ds-text-inverse: #0e1525;
 
@@ -843,9 +853,6 @@
     --ds-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.25);
     --ds-shadow-md: 0 4px 16px rgba(0, 0, 0, 0.45);
     --ds-shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.55);
-    /* Side-cast (see the base :root note), carrying the same extra weight
-       the rest of this stack needs to register on a dark surface. */
-    --ds-shadow-side: 10px 0 28px rgba(0, 0, 0, 0.5);
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.25);
     --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.45);
     --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.45);

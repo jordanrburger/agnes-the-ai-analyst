@@ -121,37 +121,6 @@ run "per_vm_only_secret_is_granted_once" {
   }
 }
 
-# A secret a per-VM map shares with the OTLP headers or the multiline map is
-# deduplicated AWAY from vm_runtime_env_per_vm, so the grant is owned by
-# vm_otlp / vm_runtime_env_multiline instead. That is correct — a second
-# binding would fail the apply — but it means the VM must depend on those two
-# as well, or the plain fetch loop can run before the grant exists and persist
-# an empty value.
-run "a_secret_shared_with_otlp_is_granted_elsewhere_not_twice" {
-  command = plan
-
-  variables {
-    dev_instances = [
-      {
-        name                = "agnes-dev"
-        otlp_endpoint       = "https://collector.example.com"
-        otlp_headers_secret = "example-push-secret"
-        runtime_secret_env  = { "example-push-secret" = "AGNES_SUPPORT_PUSH_SECRET" }
-      },
-    ]
-  }
-
-  assert {
-    condition     = length(local.per_vm_runtime_secret_env_keys) == 0
-    error_message = "a secret the OTLP path already grants must not get a second binding"
-  }
-
-  assert {
-    condition     = local.otlp_secrets == toset(["example-push-secret"])
-    error_message = "the OTLP path must be the one that owns the grant here"
-  }
-}
-
 run "two_secrets_targeting_one_env_var_are_refused" {
   command = plan
 

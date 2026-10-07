@@ -55,7 +55,7 @@ There are several ways knowledge enters corporate memory. Which ones are active 
 - **From your personal notes**, if you use the CLI. See below.
 - **Memory mining**, if you opt in. See the next section.
 
-By default, an automatically detected item doesn't reach other people's agents until an admin approves it. Your admin can choose a different policy for your instance. Admins also merge duplicates and resolve contradictions between items.
+By default, an automatically detected item doesn't reach other people's agents until an admin approves it. Your admin can choose a different policy for your instance. Admins also merge duplicates and resolve contradictions between items. If you add an item that is almost word for word an existing one but negates it or changes a number, it is kept as its own item and flagged as a possible contradiction for an admin to review, instead of being merged into the original.
 
 ## Memory mining and your consent
 
@@ -84,4 +84,4 @@ If you work with the {{ brand }} CLI (see [The {{ brand }} CLI and Claude Code](
 - `agnes pull` writes the memory you have access to into your workspace. Claude Code loads it automatically at the start of every session. Run `agnes pull` again to refresh it.
 - Your workspace's `.claude/CLAUDE.local.md` holds your personal notes. It is uploaded to the server when you run `agnes push`, and your instance may use it as a source of candidate knowledge. Don't keep anything there that you wouldn't want an admin to review.
 - `agnes search "<words>"` searches documents, knowledge, metrics, glossary terms and tables in one go.
-- Type `/agnes-private` in a Claude Code session to keep that session's transcript from being uploaded. Do it early, because uploads that have already finished aren't undone.
+- Type `/agnes-private` in a Claude Code session to keep that session's transcript from being uploaded. It also removes any copy of that session that was already uploaded.

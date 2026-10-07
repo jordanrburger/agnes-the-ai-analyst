@@ -26,8 +26,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, field_validator
 
 from app.api.data_packages import _validate_color, _validate_status
-from app.auth.access import can_access, is_user_admin, require_admin
+from app.auth.access import _allowed_ids_for_user, can_access, is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.elevation import elevation_paused
 from app.resource_types import ResourceType
 from src.rbac import get_accessible_ids
 from src.repositories import audit_repo, recipes_repo, table_registry_repo
@@ -135,6 +136,17 @@ def _serialize(r: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def _recipe_scope(user, conn: duckdb.DuckDBPyConnection | None) -> frozenset[str] | None:
+    allowed = get_accessible_ids(user, ResourceType.RECIPE.value, conn)
+    if allowed is None and elevation_paused(user.get("id")):
+        return _allowed_ids_for_user(user["id"], ResourceType.RECIPE.value, conn)
+    return allowed
+
+
+def _recipe_visible(recipe: dict, allowed: frozenset[str] | None) -> bool:
+    return allowed is None or ((recipe.get("status") or "prod") == "prod" and recipe["id"] in allowed)
+
+
 @public_router.get("")
 async def list_recipes(
     search: str | None = None,
@@ -150,9 +162,8 @@ async def list_recipes(
     (``get_accessible_ids``) instead of a per-row ``can_access`` check —
     collapses an N+1 of resource_grants lookups into one."""
     rows = recipes_repo().list(search=search)
-    allowed = get_accessible_ids(user, ResourceType.RECIPE.value, conn)
-    if allowed is not None:
-        rows = [r for r in rows if (r.get("status") or "prod") == "prod" and r["id"] in allowed]
+    allowed = _recipe_scope(user, conn)
+    rows = [r for r in rows if _recipe_visible(r, allowed)]
     return {"items": [_serialize(r) for r in rows]}
 
 
@@ -220,19 +231,13 @@ def visible_recipe_by_slug(
     conn: duckdb.DuckDBPyConnection | None = None,
 ) -> dict[str, Any] | None:
     recipe = recipes_repo().get_by_slug(slug)
-    if not recipe:
-        return None
-    if is_user_admin(user["id"], conn):
-        return recipe
-    if (recipe.get("status") or "prod") != "prod":
-        return None
-    if not can_access(user["id"], ResourceType.RECIPE.value, recipe["id"], conn):
+    if not recipe or not _recipe_visible(recipe, _recipe_scope(user, conn)):
         return None
     return recipe
 
 
 @public_router.get("/{slug}/detail", response_model=RecipeDetail)
-async def get_recipe_detail(
+def get_recipe_detail(
     slug: str,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

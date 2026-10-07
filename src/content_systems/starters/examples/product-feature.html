@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Stale-plan banner and one-click fallback: what a dispatcher sees, can do and is protected from</title>
+<style>
+:root{color-scheme:light dark;--bg:#fbfaf7;--fg:#1d1c1a;--mu:#5e5a52;--ln:#ddd8cc;--cd:#ffffff;--ac:#1f5fbf;--ac2:#b8500a;--acs:#e9f0fc;--wr:#fdf1e6}
+@media (prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#ecebe8;--mu:#a6a39b;--ln:#34373d;--cd:#1b1e24;--ac:#82b1ff;--ac2:#ffa561;--acs:#1c2a40;--wr:#33261a}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:880px;margin:0 auto;padding:56px 24px 110px}
+h1{font-size:clamp(1.7rem,4.2vw,2.5rem);line-height:1.18;letter-spacing:-.022em;margin:0 0 .6em;padding-top:22px;border-top:6px solid var(--ac);text-wrap:balance}
+h2{font-size:1.45rem;line-height:1.3;letter-spacing:-.012em;margin:2.6em 0 .7em;padding-top:1.1em;border-top:1px solid var(--ln)}
+h3{font-size:1.1rem;margin:2em 0 .6em;padding:.35em .7em;background:var(--acs);border-left:4px solid var(--ac);border-radius:0 6px 6px 0}
+p{margin:.9em 0}
+.fiction{font-style:italic;color:var(--mu);font-size:.9rem;border-left:3px solid var(--ln);padding-left:.8em;margin:0 0 1.2em}
+.meta{font-size:.84rem;color:var(--mu);margin:0 0 1.4em}
+.lead{font-size:1.12rem;line-height:1.6;background:var(--acs);border-left:5px solid var(--ac);border-radius:0 10px 10px 0;padding:1em 1.2em;margin:0 0 1.6em}
+nav.toc{display:flex;flex-wrap:wrap;gap:.4em .5em;margin:0 0 2.2em;padding:0;font-size:.82rem}
+nav.toc a{color:var(--ac);text-decoration:none;border:1px solid var(--ln);border-radius:99px;padding:.15em .8em;background:var(--cd)}
+nav.toc a:hover,nav.toc a:focus{border-color:var(--ac);text-decoration:underline}
+a{color:var(--ac)}
+ul,ol{padding-left:1.4em}
+li{margin:.45em 0}
+ol li::marker{font-weight:700;color:var(--ac)}
+code{font:.86em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--acs);padding:.1em .35em;border-radius:4px}
+pre{background:var(--cd);border:1px solid var(--ln);border-radius:8px;padding:1em;overflow-x:auto;font:.82rem/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+pre code{background:none;padding:0}
+.tw{overflow-x:auto;margin:1.3em 0;border:1px solid var(--ln);border-radius:10px;background:var(--cd)}
+table{border-collapse:collapse;width:100%;font-size:.88rem;min-width:520px}
+table.wide{min-width:980px}
+th,td{padding:.55em .85em;border-bottom:1px solid var(--ln);vertical-align:top;text-align:left}
+th{background:var(--acs);font-weight:650}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:nth-child(even){background:color-mix(in srgb,var(--acs) 35%,transparent)}
+table[data-col="3"] th:nth-child(3),table[data-col="3"] td:nth-child(3){border-left:2px solid var(--ac);border-right:2px solid var(--ac)}
+table[data-col="3"] th:nth-child(3)::after{content:" (recommended)";font-weight:500;color:var(--mu)}
+figure{margin:2em 0;padding:18px 18px 14px;background:var(--cd);border:1px solid var(--ln);border-radius:14px}
+figure svg{width:100%;height:auto;display:block}
+figcaption{font-size:.86rem;color:var(--mu);margin-top:.9em;line-height:1.55}
+figcaption strong{color:var(--fg)}
+figcaption .tx{display:block;margin-top:.35em}
+details{margin-top:.8em;font-size:.86rem}
+summary{cursor:pointer;color:var(--ac)}
+svg text{fill:var(--fg);font:13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+svg .tm{fill:var(--mu)}
+svg .tb{font-weight:700}
+svg .ts{font-size:11px}
+svg .tl{font-size:15px;font-weight:700}
+svg .grid{stroke:var(--ln);stroke-width:1}
+svg .ax{stroke:var(--mu);stroke-width:1.2}
+svg .zero{stroke:var(--fg);stroke-width:1.5;stroke-dasharray:5 4}
+svg .s1{stroke:var(--ac);fill:var(--ac)}
+svg .s2{stroke:var(--ac2);fill:var(--ac2)}
+svg .l1{stroke:var(--ac);stroke-width:3;fill:none}
+svg .l2{stroke:var(--ac2);stroke-width:3;fill:none;stroke-dasharray:8 5}
+svg .box{fill:var(--bg);stroke:var(--fg);stroke-width:1.5}
+svg .boxa{fill:var(--acs);stroke:var(--ac);stroke-width:2}
+svg .boxw{fill:var(--wr);stroke:var(--ac2);stroke-width:2}
+svg .dbl{fill:none;stroke:var(--ac2);stroke-width:2}
+svg .dash{fill:var(--bg);stroke:var(--fg);stroke-width:1.5;stroke-dasharray:5 3}
+svg .arr{stroke:var(--fg);stroke-width:1.8;fill:none}
+svg .arrh{fill:var(--fg)}
+svg .pbg{fill:var(--cd)}
+svg .pln{stroke:var(--fg);stroke-width:2}
+svg .pdt{fill:var(--fg)}
+svg .out{stroke:var(--fg);stroke-width:1.4}
+svg .bar1{fill:var(--ac)}
+svg .bad{fill:var(--ac2)}
+svg .badge{fill:var(--fg)}
+svg text.badget{fill:var(--bg);font-size:11px;font-weight:700}
+svg text.onbar{fill:#fff;font-weight:700}
+@media print{body{background:#fff}}
+</style>
+</head>
+<body>
+<main>
+<article>
+<h1>Stale-plan banner and one-click fallback: what a dispatcher sees, can do and is protected from</h1>
+<p class="fiction"><em>Copper Finch Meals and every number here are fictional; this is a worked example of <code>agnes/product-feature@1</code>.</em></p>
+<p class="meta">Reader: the planner platform owner, the dispatch console designer, the Dispatch training lead and the test lead. Owner: Head of Product. Status: for approval. Updated 6 Oct 2026; evidence as of 5 Oct 2026.</p>
+<p class="lead">Dispatchers at North and Harbor get a banner within 20 minutes of a stale plan, one click back to the 05:00 static plan, and loaded parcels that stay on their van, from 2 Nov 2026.</p>
+<nav class="toc" aria-label="Sections"><a href="#summary">Summary</a><a href="#need">The need</a><a href="#scope">Scope</a><a href="#journey">User journey</a><a href="#behavior">Behavior</a><a href="#acceptance">Acceptance examples</a><a href="#release">Release</a><a href="#measurement">Measurement and open questions</a><a href="#appendix">Appendix</a></nav>
+<!-- cs:summary -->
+<h2 id="summary">Summary</h2>
+<p>The route planner console tells a dispatcher when the hourly plan can no longer be trusted, offers a confirmed switch to the static plan, and stops a refresh from moving a parcel that is already loaded. The feature is the user-facing half of the design proposal on guarded re-planning. Decision PF-D1 below needs an answer by 9 Oct 2026.</p>
+<!-- cs:need -->
+<h2 id="need">The need</h2>
+<p>A dispatcher who runs hourly mode cannot tell a fresh plan from a stale one. When the traffic feed times out, the console keeps the previous plan and still reads "Plan current". Three production episodes (12 Sep at Harbor, 28 Sep and 1 Oct at North) left plans stale for up to 2 h 40 min and touched 212 orders, 163 of them late (planner incident log E2, verified). In a survey, 6 of 14 dispatchers could not find the static-plan control unaided (E4, verified; four did not answer). Today a dispatcher notices only when a driver phones about a closed road.</p>
+<!-- cs:scope -->
+<h2 id="scope">Scope</h2>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Users"><table><thead><tr><th scope="col">Users</th><th scope="col">Scenario</th><th scope="col">In scope</th></tr></thead><tbody><tr><td>Shift dispatcher</td><td>Plan goes stale</td><td>Yes</td></tr><tr><td>Shift dispatcher</td><td>Parcel scanned as loaded, then a refresh runs</td><td>Yes</td></tr><tr><td>Shift lead</td><td>Approves the switch to static plan, acknowledges an unanswered banner</td><td>Yes</td></tr><tr><td>Depot manager</td><td>Reads the count of banners per week</td><td>Yes, read-only</td></tr><tr><td>Driver</td><td>Receives the corrected route</td><td>Only through the existing driver app</td></tr></tbody></table></div>
+<p><strong>Excluded.</strong> The seven static-mode depots, because they run no hourly refresh. Changes to the driver app, because the vendor interface is fixed. Delivery-window changes after 05:00 (F-03), because that defect is not yet reproduced. Automatic return to hourly mode, because a dispatcher must decide when the feed is trustworthy.</p>
+<!-- cs:journey -->
+<h2 id="journey">User journey</h2>
+<p>Main case: Harbor, Tuesday, hourly refresh at 11:00, feed times out.</p>
+<ol><li>At 11:00 the refresh fails. The console still shows the 10:00 plan and its age, "Plan 1 h old".</li><li>At 11:20 a banner appears over the route list: "Plan stale since 11:00. Use static plan." A sound plays once.</li><li>The dispatcher selects "Use static plan" in the banner. A dialog states: "This keeps today's saved manual edits and discards edits made on the stale plan since 10:00."</li><li>The dispatcher confirms. By 11:21 the console shows "Static plan (05:00) with manual edits".</li><li>Vans released after that follow static routes.</li></ol>
+<p>Variant A: the dispatcher does not act. After 10 minutes the banner escalates to the shift lead's console.</p>
+<p>Variant B: the feed recovers at 11:30. The console shows "Feed healthy" but stays on the static plan until the dispatcher selects "Enable hourly mode".</p>
+<figure><svg viewBox="0 0 760 282" role="img" aria-labelledby="p12t p12e"><title id="p12t">Dispatcher journey from stale plan to static plan</title><desc id="p12e">Five steps from the 11:00 refresh failure to vans following static routes, with two variants: an unanswered banner and a feed recovery.</desc><defs><pattern id="p12h" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="pbg" width="8" height="8"/><line class="pln" x1="0" y1="0" x2="0" y2="8"/></pattern><pattern id="p12d" width="7" height="7" patternUnits="userSpaceOnUse"><rect class="pbg" width="7" height="7"/><circle class="pdt" cx="3.5" cy="3.5" r="1.4"/></pattern><pattern id="p12x" width="8" height="8" patternUnits="userSpaceOnUse"><rect class="pbg" width="8" height="8"/><path class="pln" d="M0 0L8 8M8 0L0 8" style="stroke-width:1.4"/></pattern><marker id="p12a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="arrh" d="M0 0L10 5L0 10z"/></marker></defs><text x="8" y="24" class="tb" text-anchor="start"><tspan x="8" dy="0">Main case: Harbor, Tuesday, hourly refresh at 11:00, feed times out</tspan></text><rect x="8" y="40" width="130" height="84" rx="8" class="box"/><text x="73.0" y="70.0" class="ts" text-anchor="middle"><tspan x="73.0" dy="0">11:00 refresh fails;</tspan><tspan x="73.0" dy="16">console shows</tspan><tspan x="73.0" dy="16">“Plan 1 h old”</tspan></text><circle cx="12" cy="44" r="11" class="badge"/><text x="12" y="48" class="badget" text-anchor="middle">1</text><path class="arr" d="M139 82L161 82" marker-end="url(#p12a)"/><rect x="162" y="40" width="130" height="84" rx="8" class="boxa"/><text x="227.0" y="70.0" class="ts" text-anchor="middle"><tspan x="227.0" dy="0">11:20 banner over the</tspan><tspan x="227.0" dy="16">route list; one sound</tspan><tspan x="227.0" dy="16">plays once</tspan></text><circle cx="166" cy="44" r="11" class="badge"/><text x="166" y="48" class="badget" text-anchor="middle">2</text><path class="arr" d="M293 82L315 82" marker-end="url(#p12a)"/><rect x="316" y="40" width="130" height="84" rx="8" class="boxa"/><text x="381.0" y="70.0" class="ts" text-anchor="middle"><tspan x="381.0" dy="0">Dispatcher selects</tspan><tspan x="381.0" dy="16">“Use static plan”;</tspan><tspan x="381.0" dy="16">dialog names edits</tspan></text><circle cx="320" cy="44" r="11" class="badge"/><text x="320" y="48" class="badget" text-anchor="middle">3</text><path class="arr" d="M447 82L469 82" marker-end="url(#p12a)"/><rect x="470" y="40" width="130" height="84" rx="8" class="boxa"/><text x="535.0" y="70.0" class="ts" text-anchor="middle"><tspan x="535.0" dy="0">Dispatcher confirms;</tspan><tspan x="535.0" dy="16">by 11:21 console shows</tspan><tspan x="535.0" dy="16">the static plan</tspan></text><circle cx="474" cy="44" r="11" class="badge"/><text x="474" y="48" class="badget" text-anchor="middle">4</text><path class="arr" d="M601 82L623 82" marker-end="url(#p12a)"/><rect x="624" y="40" width="130" height="84" rx="8" class="box"/><text x="689.0" y="78.0" class="ts" text-anchor="middle"><tspan x="689.0" dy="0">Vans released after</tspan><tspan x="689.0" dy="16">follow static routes</tspan></text><circle cx="628" cy="44" r="11" class="badge"/><text x="628" y="48" class="badget" text-anchor="middle">5</text><path class="arr" d="M227.0 124L227.0 176" marker-end="url(#p12a)" style="stroke-dasharray:5 3"/><rect x="28" y="178" width="300" height="86" rx="8" class="dash"/><text x="178.0" y="208.0" class="ts" text-anchor="middle"><tspan x="178.0" dy="0">Variant A: the dispatcher does not act.</tspan><tspan x="178.0" dy="17">After 10 minutes the banner escalates</tspan><tspan x="178.0" dy="17">to the shift lead's console.</tspan></text><path class="arr" d="M535.0 124L535.0 176" marker-end="url(#p12a)" style="stroke-dasharray:5 3"/><rect x="376" y="178" width="330" height="86" rx="8" class="dash"/><text x="541.0" y="208.0" class="ts" text-anchor="middle"><tspan x="541.0" dy="0">Variant B: the feed recovers at 11:30.</tspan><tspan x="541.0" dy="17">The console shows “Feed healthy” but stays on</tspan><tspan x="541.0" dy="17">the static plan until “Enable hourly mode”.</tspan></text></svg><figcaption><strong>Takeaway:</strong> the dispatcher is told within 20 minutes and is back on valid routes one minute after acting.<span class="tx">Text equivalent: the numbered steps of the User journey section: 1 refresh fails at 11:00; 2 banner at 11:20; 3 the dispatcher selects “Use static plan”; 4 the dispatcher confirms and the console shows the static plan by 11:21; 5 vans released after follow static routes. Variant A: no action, the banner escalates to the shift lead after 10 minutes. Variant B: the feed recovers at 11:30 but the depot stays on the static plan until “Enable hourly mode”.</span></figcaption></figure>
+<!-- cs:behavior -->
+<h2 id="behavior">Behavior</h2>
+<p><strong>States.</strong> Plan current, Plan stale, Static plan active, Hourly paused. Current becomes stale when no successful refresh has finished 20 minutes after it was due. Stale becomes Static plan active on confirmed switch. Static plan active becomes Current only on "Enable hourly mode".</p>
+<figure><svg viewBox="0 0 760 346" role="img" aria-labelledby="p11t p11e"><title id="p11t">States of the plan in the console</title><desc id="p11e">Plan current becomes Plan stale, then Static plan active, and returns to Plan current only on Enable hourly mode. Hourly paused is a fourth listed state.</desc><defs><pattern id="p11h" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="pbg" width="8" height="8"/><line class="pln" x1="0" y1="0" x2="0" y2="8"/></pattern><pattern id="p11d" width="7" height="7" patternUnits="userSpaceOnUse"><rect class="pbg" width="7" height="7"/><circle class="pdt" cx="3.5" cy="3.5" r="1.4"/></pattern><pattern id="p11x" width="8" height="8" patternUnits="userSpaceOnUse"><rect class="pbg" width="8" height="8"/><path class="pln" d="M0 0L8 8M8 0L0 8" style="stroke-width:1.4"/></pattern><marker id="p11a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="arrh" d="M0 0L10 5L0 10z"/></marker></defs><rect x="20" y="50" width="180" height="64" rx="8" class="boxa"/><text x="110.0" y="86.0" class="tb" text-anchor="middle"><tspan x="110.0" dy="0">Plan current</tspan></text><rect x="290" y="50" width="180" height="64" rx="8" class="boxw"/><text x="380.0" y="86.0" class="tb" text-anchor="middle"><tspan x="380.0" dy="0">Plan stale</tspan></text><rect x="560" y="50" width="180" height="64" rx="8" class="boxa"/><text x="650.0" y="86.0" class="tb" text-anchor="middle"><tspan x="650.0" dy="0">Static plan active</tspan></text><path class="arr" d="M202 82L288 82" marker-end="url(#p11a)"/><circle cx="245" cy="66" r="11" class="badge"/><text x="245" y="70" class="badget" text-anchor="middle">T1</text><path class="arr" d="M472 82L558 82" marker-end="url(#p11a)"/><circle cx="515" cy="66" r="11" class="badge"/><text x="515" y="70" class="badget" text-anchor="middle">T2</text><path class="arr" d="M650 114L650 170L110 170L110 116" marker-end="url(#p11a)"/><circle cx="380" cy="170" r="11" class="badge"/><text x="380" y="174" class="badget" text-anchor="middle">T3</text><rect x="290" y="210" width="180" height="50" rx="8" class="dash"/><text x="380.0" y="239.0" class="tb" text-anchor="middle"><tspan x="380.0" dy="0">Hourly paused</tspan></text><text x="8" y="24" class="tb" text-anchor="start"><tspan x="8" dy="0">Four states, three transitions</tspan></text><text x="20" y="296" class="ts" text-anchor="start"><tspan x="20" dy="0">T1: no successful refresh has finished 20 minutes after it was due.</tspan></text><text x="20" y="314" class="ts" text-anchor="start"><tspan x="20" dy="0">T2: a confirmed switch to the static plan.</tspan></text><text x="20" y="332" class="ts" text-anchor="start"><tspan x="20" dy="0">T3: only when the dispatcher selects “Enable hourly mode”.</tspan></text><text x="480" y="240" class="ts tm" text-anchor="start"><tspan x="480" dy="0">Listed state; no transition into it is defined here.</tspan></text></svg><figcaption><strong>Takeaway:</strong> there is no automatic way back to hourly mode: a dispatcher must choose it.<span class="tx">Text equivalent: states: Plan current, Plan stale, Static plan active, Hourly paused. Current becomes stale when no successful refresh has finished 20 minutes after it was due; stale becomes static plan active on a confirmed switch; static plan active becomes current only on “Enable hourly mode”.</span></figcaption></figure>
+<p><strong>Staleness threshold.</strong> 20 minutes by default, configurable per depot from 10 to 30 minutes. The default is open decision PF-D1.</p>
+<p><strong>Banner.</strong> Text, an icon and one sound, never colour alone. It stays until the plan is current or static. It cannot be dismissed without choosing an action.</p>
+<p><strong>Permissions.</strong></p>
+<ul><li>A dispatcher may switch to the static plan, once the shift lead has approved in the depot channel.</li><li>Only the Head of Dispatch may change the threshold.</li><li>Only a shift lead may acknowledge an escalated banner.</li></ul>
+<p><strong>Static plan.</strong> The 05:00 plan plus the day's saved manual edits. If the 05:00 job failed, the console offers the last manual plan and says so.</p>
+<p><strong>Load pinning.</strong> From the loaded scan onward a parcel stays on its van through every refresh. A refresh may reorder that van's stops. A dispatcher may unpin a parcel; the unpin is logged with the dispatcher's name and the time.</p>
+<p><strong>Defaults and limits.</strong></p>
+<ul><li>Banner escalates after 10 minutes without action.</li><li>Unpin log keeps 90 days.</li><li>The static plan is never deleted by the feature.</li></ul>
+<p><strong>Errors.</strong></p>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Condition"><table><thead><tr><th scope="col">Condition</th><th scope="col">Message</th><th scope="col">Recovery</th></tr></thead><tbody><tr><td>Switch control fails twice</td><td>"Could not switch. Call platform on-call."</td><td>Runbook rule R1</td></tr><tr><td>Static plan missing</td><td>"05:00 plan not found. Last manual plan shown."</td><td>Confirm with shift lead; call on-call</td></tr><tr><td>Unpin without permission</td><td>"Only a dispatcher may unpin."</td><td>None</td></tr></tbody></table></div>
+<!-- cs:acceptance -->
+<h2 id="acceptance">Acceptance examples</h2>
+<div class="tw" role="region" tabindex="0" aria-label="Table: ID"><table><thead><tr><th scope="col">ID</th><th scope="col">Given</th><th scope="col">When</th><th scope="col">Then</th></tr></thead><tbody><tr><td>AC-1</td><td>Hourly mode, feed blocked</td><td>A refresh is due at 11:00</td><td>The banner shows by 11:20; 10 of 10 runs</td></tr><tr><td>AC-2</td><td>The banner is showing</td><td>The dispatcher selects "Use static plan"</td><td>A confirmation dialog names the discarded edits</td></tr><tr><td>AC-3</td><td>The dialog is open</td><td>The dispatcher confirms</td><td>The console reads "Static plan (05:00) with manual edits" within 30 seconds</td></tr><tr><td>AC-4</td><td>The banner is unanswered</td><td>10 minutes pass</td><td>The shift lead's console shows the banner</td></tr><tr><td>AC-5</td><td>A parcel is scanned as loaded</td><td>20 forced refreshes run</td><td>The parcel stays on its van every time</td></tr><tr><td>AC-6</td><td>A pinned parcel blocks a better route</td><td>The dispatcher unpins it</td><td>The parcel can move, and the log holds the name and time</td></tr><tr><td>AC-7</td><td>The 05:00 plan is missing</td><td>The dispatcher selects "Use static plan"</td><td>The last manual plan is shown with the missing-plan message</td></tr><tr><td>AC-8</td><td>Static plan active, feed healthy</td><td>Nobody acts</td><td>The depot stays on the static plan</td></tr><tr><td>AC-9</td><td>Ten dispatchers, first sight of the banner</td><td>A timed walk-through</td><td>At least 9 reach the static plan within two minutes</td></tr></tbody></table></div>
+<p>AC-1, AC-5 and AC-9 are the design proposal's AT-1, AT-2 and AT-3.</p>
+<!-- cs:release -->
+<h2 id="release">Release</h2>
+<p><strong>Eligibility.</strong> North and Harbor only, enabled by a per-depot setting.</p>
+<p><strong>Dependencies.</strong> Planner 0.9.4, owner Planner platform owner, due 16 Oct 2026. The 05:00 static job stays and cannot be retired. Dispatcher drills need the Dispatch training lead in the shadow week.</p>
+<p><strong>Migration.</strong> No data moves. Existing manual edits carry over because the static plan already stores them.</p>
+<p><strong>Staged exposure.</strong> Shadow week 26 Oct to 1 Nov: banner and fallback visible, no live route changes, drills run. Live 2 Nov to 27 Dec. Exit test for each stage: AC-1 to AC-9 pass.</p>
+<p><strong>Switch off.</strong> The depot setting returns the depot to static mode in 5 minutes; the banner disappears with hourly mode.</p>
+<!-- cs:measurement -->
+<h2 id="measurement">Measurement and open questions</h2>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Measure"><table><thead><tr><th scope="col">Measure</th><th scope="col">Baseline</th><th scope="col">Target</th><th scope="col">Guardrail</th></tr></thead><tbody><tr><td>Time from stale plan to static plan</td><td>Not measured; 2 h 40 min on 12 Sep</td><td>Median under 3 minutes after the banner</td><td>No stale plan unflagged beyond 20 minutes</td></tr><tr><td>Dispatchers finding the fallback unaided</td><td>8 of 14 (E4)</td><td>At least 9 of 10 in the drill</td><td>Drill uses the final console build</td></tr><tr><td>Loaded parcels moved without an unpin</td><td>17 orders in six weeks (inferred)</td><td>0</td><td>Route kilometres up by no more than 3%</td></tr></tbody></table></div>
+<p><strong>Open questions.</strong></p>
+<ul><li><strong>PF-D1.</strong> Is the staleness threshold 20 or 30 minutes? Recommended: 20. Owner: Planner platform owner, Head of Dispatch consulted. By 9 Oct 2026.</li><li>Should depot managers see the unpin log? Owner: Head of Product. By 23 Oct 2026.</li></ul>
+<!-- cs:appendix -->
+<h2 id="appendix">Appendix</h2>
+<p><strong>Banner copy by threshold.</strong> Takeaway: the banner always names the time the plan went stale, so a dispatcher can judge exposure without opening another screen. Text equivalent: the table.</p>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Threshold"><table><thead><tr><th scope="col">Threshold</th><th scope="col">Shows at</th><th scope="col">Example text</th></tr></thead><tbody><tr><td>20 minutes</td><td>11:20 for a 11:00 refresh</td><td>"Plan stale since 11:00. Use static plan."</td></tr><tr><td>30 minutes</td><td>11:30 for a 11:00 refresh</td><td>"Plan stale since 11:00. Use static plan."</td></tr></tbody></table></div>
+<p><strong>Sources.</strong> E2 planner incident log, entries of 12 Sep, 28 Sep and 1 Oct. E4 dispatcher survey, 14 of 18 responses. F-01 to F-04 in the findings report on planner 0.9.3.</p>
+</article>
+</main>
+</body>
+</html>

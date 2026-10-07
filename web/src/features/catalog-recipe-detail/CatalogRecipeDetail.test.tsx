@@ -60,7 +60,17 @@ const failWith =
   () =>
     json({ detail: 'boom' }, status)
 
-function mount(path: string, respond: Handler, canChat = true) {
+type MountOptions = {
+  canChat?: boolean
+  brandShort?: string
+  detailBack?: { href: string; label: string }
+}
+
+function mount(
+  path: string,
+  respond: Handler,
+  { canChat = true, brandShort, detailBack }: MountOptions = {},
+) {
   handlers.set('GET /api/recipes/weekly-revenue/detail', respond)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -75,9 +85,9 @@ function mount(path: string, respond: Handler, canChat = true) {
       can_chat: canChat,
     },
     csrf_token: 'csrf-test',
-    instance: { name: 'Agnes', brand: 'Agnes' },
+    instance: { name: 'Agnes', brand: 'Agnes', brand_short: brandShort },
     route: path,
-    routes: [{ path: PATH, spa: true }],
+    routes: [{ path: PATH, spa: true, detail_back: detailBack }],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
   return render(
@@ -117,11 +127,21 @@ describe('CatalogRecipeDetail — header', () => {
     await waitFor(() => expect(document.title).toBe('Weekly Revenue — Recipe — Agnes'))
   })
 
-  it('points the back link at the recipes catalog section', async () => {
+  it('points the back link at the section the route declares', async () => {
+    mount(PATH, ok(recipe()), {
+      detailBack: { href: '/library?section=recipe', label: 'Library: Recipes' },
+    })
+    await screen.findByRole('heading', { name: 'Weekly Revenue' })
+    const back = document.querySelector('.page-header__back')
+    expect(back).toHaveAttribute('href', '/library?section=recipe')
+    expect(back).toHaveTextContent('Library: Recipes')
+  })
+
+  it('falls back to the Library recipes section when the route declares no back link', async () => {
     mount(PATH, ok(recipe()))
     await screen.findByRole('heading', { name: 'Weekly Revenue' })
     const back = document.querySelector('.page-header__back')
-    expect(back).toHaveAttribute('href', '/catalog?kind=recipes')
+    expect(back).toHaveAttribute('href', '/library?section=recipe')
     expect(back).toHaveTextContent('All recipes')
   })
 
@@ -131,8 +151,14 @@ describe('CatalogRecipeDetail — header', () => {
     expect(link.getAttribute('href')).toContain(encodeURIComponent('Weekly Revenue'))
   })
 
+  it('names the short brand in the Ask link and the usage hint', async () => {
+    mount(PATH, ok(recipe()), { brandShort: 'Ada' })
+    expect(await screen.findByRole('link', { name: 'Ask Ada' })).toBeInTheDocument()
+    expect(screen.getByText(/ask Ada to adapt it/)).toBeInTheDocument()
+  })
+
   it('hides Ask Agnes when the user cannot chat', async () => {
-    mount(PATH, ok(recipe()), false)
+    mount(PATH, ok(recipe()), { canChat: false })
     await screen.findByRole('heading', { name: 'Weekly Revenue' })
     expect(screen.queryByRole('link', { name: 'Ask Agnes' })).not.toBeInTheDocument()
   })
@@ -150,6 +176,22 @@ describe('CatalogRecipeDetail — Query template', () => {
       'SELECT week, SUM(amount) FROM orders GROUP BY 1',
     )
     expect(await screen.findByRole('button', { name: '✓ Copied' })).toBeInTheDocument()
+  })
+
+  it('says the copy failed when the clipboard rejects the write', async () => {
+    Object.assign(navigator, {
+      clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+    })
+    mount(PATH, ok(recipe()))
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy SQL' }))
+    expect(await screen.findByRole('button', { name: 'Copy failed' })).toBeInTheDocument()
+  })
+
+  it('says the copy failed when the clipboard is unavailable', async () => {
+    Object.assign(navigator, { clipboard: undefined })
+    mount(PATH, ok(recipe()))
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy SQL' }))
+    expect(await screen.findByRole('button', { name: 'Copy failed' })).toBeInTheDocument()
   })
 
   it('shows an empty state when no SQL template is authored', async () => {

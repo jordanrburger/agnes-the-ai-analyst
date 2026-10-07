@@ -4,20 +4,27 @@ import { FactList, type DetailSection } from '../../patterns'
 import type { RecipeDetail } from './types'
 
 function CopySqlButton({ sql }: { sql: string }) {
-  const [copied, setCopied] = useState(false)
+  const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
+
+  const settle = (state: 'copied' | 'failed') => {
+    setCopy(state)
+    setTimeout(() => setCopy('idle'), 1500)
+  }
+
+  const copySql = () => {
+    if (!navigator.clipboard) {
+      settle('failed')
+      return
+    }
+    navigator.clipboard.writeText(sql).then(
+      () => settle('copied'),
+      () => settle('failed'),
+    )
+  }
 
   return (
-    <Button
-      type="button"
-      variant="outline"
-      onClick={() => {
-        void navigator.clipboard.writeText(sql).then(() => {
-          setCopied(true)
-          setTimeout(() => setCopied(false), 1500)
-        })
-      }}
-    >
-      {copied ? '✓ Copied' : 'Copy SQL'}
+    <Button type="button" variant="outline" onClick={copySql}>
+      {copy === 'copied' ? '✓ Copied' : copy === 'failed' ? 'Copy failed' : 'Copy SQL'}
     </Button>
   )
 }
@@ -41,7 +48,12 @@ export function mainSections(recipe: RecipeDetail): DetailSection[] {
       title: 'Query template',
       actions: recipe.sql_template ? <CopySqlButton sql={recipe.sql_template} /> : undefined,
       body: recipe.sql_template ? (
-        <pre id="rcp-sql">{recipe.sql_template}</pre>
+        <pre
+          id="rcp-sql"
+          className="tw:m-0 tw:max-h-96 tw:overflow-auto tw:rounded-md tw:bg-muted tw:p-3 tw:font-mono tw:text-xs"
+        >
+          {recipe.sql_template}
+        </pre>
       ) : (
         <p>No SQL template authored yet.</p>
       ),

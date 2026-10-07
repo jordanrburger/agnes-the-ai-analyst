@@ -1,0 +1,31 @@
+name: average_order_value
+display_name: Average Order Value
+category: revenue
+type: avg
+unit: EUR
+grain: total
+table: orders
+expression: "AVG(total_amount)"
+time_column: created_at
+description: "Mean order total of Northwind Outfitters orders that were neither cancelled nor returned."
+dimensions:
+  - channel
+filters:
+  - "status NOT IN ('cancelled', 'returned')"
+synonyms:
+  - aov
+  - basket_size
+  - average_basket
+notes:
+  - "Uses the same order filter as net_revenue, so AOV = net_revenue / completed order count."
+sql: |
+  SELECT ROUND(AVG(total_amount), 2) AS average_order_value
+  FROM orders
+  WHERE status NOT IN ('cancelled', 'returned')
+sql_by_channel: |
+  SELECT channel,
+         ROUND(AVG(total_amount), 2) AS average_order_value
+  FROM orders
+  WHERE status NOT IN ('cancelled', 'returned')
+  GROUP BY 1
+  ORDER BY 1

@@ -819,3 +819,69 @@ def test_contradiction_candidates_unknown_domain_slug_is_empty(k_repo, ops_domai
     _create_with_status(k_repo, "cand", "approved")
 
     assert k_repo.find_contradiction_candidates(new_item_id="seed", domain="no-such-domain") == []
+
+
+def test_create_contradiction_unless_open_is_idempotent_per_unordered_pair(k_repo):
+    _create_item(k_repo, "item-a")
+    _create_item(k_repo, "item-b")
+    _create_item(k_repo, "item-c")
+
+    first_id, first_created = k_repo.create_contradiction_unless_open(
+        "item-a", "item-b", "they disagree", severity="soft"
+    )
+    again_id, again_created = k_repo.create_contradiction_unless_open("item-a", "item-b", "again")
+    swapped_id, swapped_created = k_repo.create_contradiction_unless_open("item-b", "item-a", "swapped")
+    other_id, other_created = k_repo.create_contradiction_unless_open("item-a", "item-c", "other pair")
+
+    assert first_created is True
+    assert (again_created, swapped_created) == (False, False)
+    assert again_id == swapped_id == first_id
+    assert other_created is True and other_id != first_id
+    stored = k_repo.get_contradiction(first_id)
+    assert stored["severity"] == "soft" and stored["explanation"] == "they disagree"
+    assert len(k_repo.list_contradictions()) == 2
+
+
+def test_create_contradiction_unless_open_allows_a_new_record_once_resolved(k_repo):
+    _create_item(k_repo, "item-a")
+    _create_item(k_repo, "item-b")
+    first_id, _ = k_repo.create_contradiction_unless_open("item-a", "item-b", "they disagree")
+    k_repo.resolve_contradiction(first_id, "admin", "both_valid")
+
+    newer_id, created = k_repo.create_contradiction_unless_open("item-b", "item-a", "again")
+    assert created is True and newer_id != first_id
+
+    repeat_id, repeat_created = k_repo.create_contradiction_unless_open("item-a", "item-b", "third")
+    assert (repeat_id, repeat_created) == (newer_id, False)
+
+
+def test_create_contradiction_unless_open_keeps_structured_resolution(k_repo):
+    _create_item(k_repo, "item-a")
+    _create_item(k_repo, "item-b")
+    cid, _ = k_repo.create_contradiction_unless_open(
+        "item-a", "item-b", "they disagree", suggested_resolution={"action": "kept_a", "justification": "newer"}
+    )
+    assert k_repo.get_contradiction(cid)["suggested_resolution"] == {"action": "kept_a", "justification": "newer"}
+
+
+def test_concurrent_create_contradiction_unless_open_stores_one_row_on_pg(pg_engine, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+    _create_item(repo, "item-a")
+    _create_item(repo, "item-b")
+    workers = 8
+    barrier = Barrier(workers)
+
+    def submit(index):
+        barrier.wait()
+        a, b = ("item-a", "item-b") if index % 2 else ("item-b", "item-a")
+        return repo.create_contradiction_unless_open(a, b, f"racer {index}")
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(submit, range(workers)))
+
+    assert sorted(created for _, created in results) == [False] * (workers - 1) + [True]
+    assert len({cid for cid, _ in results}) == 1
+    assert len(repo.list_contradictions()) == 1

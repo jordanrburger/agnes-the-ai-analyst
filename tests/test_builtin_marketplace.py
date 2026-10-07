@@ -45,6 +45,19 @@ def test_builtin_marketplace_json_present():
     assert "agnes-operator" in names
 
 
+def test_every_builtin_plugin_lists_the_version_its_plugin_json_declares():
+    from src.marketplace import _BUILTIN_CONTENT_DIR, PLUGIN_MANIFEST_REL
+
+    manifest = json.loads((_BUILTIN_CONTENT_DIR / PLUGIN_MANIFEST_REL).read_text())
+    for entry in manifest["plugins"]:
+        plugin_json = _BUILTIN_CONTENT_DIR / entry["source"] / ".claude-plugin" / "plugin.json"
+        declared = json.loads(plugin_json.read_text()).get("version")
+        assert entry["version"] == declared, (
+            f"{entry['name']}: marketplace.json lists {entry['version']} but plugin.json declares {declared}; "
+            "agnes refresh-marketplace updates a plugin only when the listed version changes"
+        )
+
+
 def test_builtin_plugin_dirs_exist():
     """Both plugin directories are present under plugins/.
 
@@ -88,7 +101,13 @@ def test_builtin_plugin_skills_are_discoverable():
         "agnes-operator": ["agnes-operator"],
         # artifact-collaboration (wave 3) teaches both sides of the feedback
         # loop; artifact-live-data and artifact-publisher predate it.
-        "artifact-publisher": ["artifact-collaboration", "artifact-live-data", "artifact-publisher"],
+        "agent-wallet": ["agent-wallet"],
+        "artifact-publisher": [
+            "artifact-collaboration",
+            "artifact-content-systems",
+            "artifact-live-data",
+            "artifact-publisher",
+        ],
     }
     for slug, skills in expected.items():
         plugin_dir = _BUILTIN_CONTENT_DIR / "plugins" / slug
@@ -287,6 +306,7 @@ def test_seed_builtin_marketplace_seeds_rbac_grants(tmp_path, monkeypatch):
         f"{slug}/agnes-analyst": "Everyone",
         f"{slug}/agnes-operator": "Admin",
         f"{slug}/artifact-publisher": "Everyone",
+        f"{slug}/agent-wallet": "Everyone",
     }
     for resource_id, group_name in expected.items():
         row = conn.execute(
@@ -802,3 +822,133 @@ def test_artifact_publisher_is_required_for_everyone_on_first_seed(tmp_path, mon
     again = conn.execute("SELECT requirement FROM resource_grants WHERE id = ?", [row[0]]).fetchone()
     assert again[0] == "available"
     conn.close()
+
+
+def _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch):
+    conn = _setup_duckdb_repos(tmp_path)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
+
+    from src.marketplace import seed_builtin_marketplace
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+
+    seed_builtin_marketplace()
+    users_repo().create(id="u-plain", email="plain@example.com", name="plain")
+    everyone = user_groups_repo().get_by_name("Everyone")["id"]
+    user_group_members_repo().add_member("u-plain", everyone, source="system_seed")
+    return conn
+
+
+def _served_plugin_names(conn, user) -> set[str]:
+    from src.marketplace_filter import resolve_user_marketplace
+
+    return {p["original_name"] for p in resolve_user_marketplace(conn, user)}
+
+
+def test_artifact_publisher_is_not_served_while_artifacts_are_off(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
+
+    assert _served_plugin_names(conn, {"id": "u-plain"}) == set()
+    conn.close()
+
+
+def test_artifact_publisher_is_served_once_artifacts_are_on(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+
+    assert "artifact-publisher" in _served_plugin_names(conn, {"id": "u-plain"})
+    conn.close()
+
+
+def test_artifact_publisher_gate_follows_the_switch_on_every_call(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    user = {"id": "u-plain"}
+
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    assert "artifact-publisher" in _served_plugin_names(conn, user)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
+    assert "artifact-publisher" not in _served_plugin_names(conn, user)
+    conn.close()
+
+
+def test_artifact_publisher_is_not_resolved_for_an_agent_scope_while_artifacts_are_off(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    from src.marketplace_filter import _entries_for_grant_keys
+
+    keys = frozenset({"agnes-builtin/artifact-publisher"})
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
+    assert _entries_for_grant_keys(keys) == []
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    assert [e["original_name"] for e in _entries_for_grant_keys(keys)] == ["artifact-publisher"]
+    conn.close()
+
+
+def test_my_stack_lists_no_artifact_publisher_while_artifacts_are_off(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    import asyncio
+
+    from app.api.my_stack import get_my_stack
+
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
+    off = asyncio.run(get_my_stack(user={"id": "u-plain"}, conn=conn))
+    assert "artifact-publisher" not in {p.plugin_name for p in off.curated}
+
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    on = asyncio.run(get_my_stack(user={"id": "u-plain"}, conn=conn))
+    publisher = next(p for p in on.curated if p.plugin_name == "artifact-publisher")
+    assert publisher.is_required is True
+    conn.close()
+
+
+def test_every_skill_of_a_feature_gated_builtin_plugin_is_feature_gated_too():
+    from app.chat.workdir import _FEATURE_GATED_SKILLS
+    from app.switches import get_switch
+    from src.marketplace import _BUILTIN_CONTENT_DIR, BUILTIN_MARKETPLACE_SLUG
+    from src.marketplace_filter import _FEATURE_GATED_PLUGINS
+
+    assert _FEATURE_GATED_PLUGINS
+    for (slug, plugin), switch_name in _FEATURE_GATED_PLUGINS.items():
+        assert slug == BUILTIN_MARKETPLACE_SLUG
+        switch = get_switch(switch_name)
+        skills = sorted(p.name for p in (_BUILTIN_CONTENT_DIR / "plugins" / plugin / "skills").iterdir() if p.is_dir())
+        assert skills
+        for skill in skills:
+            assert _FEATURE_GATED_SKILLS.get(skill) == (*switch.config_keys, switch.env_var, switch.default), skill
+
+
+def _wallet_switch(monkeypatch, on: bool):
+    monkeypatch.setattr("app.switches.switch_value", lambda name: on if name == "wallet" else False)
+
+
+def test_agent_wallet_is_not_served_while_the_wallet_is_off(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    _wallet_switch(monkeypatch, False)
+    assert "agent-wallet" not in _served_plugin_names(conn, {"id": "u-plain"})
+    conn.close()
+
+
+def test_agent_wallet_gate_follows_the_wallet_switch_on_every_call(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    user = {"id": "u-plain"}
+    _wallet_switch(monkeypatch, True)
+    assert "agent-wallet" in _served_plugin_names(conn, user)
+    _wallet_switch(monkeypatch, False)
+    assert "agent-wallet" not in _served_plugin_names(conn, user)
+    conn.close()
+
+
+def test_agent_wallet_plugin_describes_x402_and_usdc_and_carries_one_skill():
+    from src.marketplace import _BUILTIN_CONTENT_DIR, PLUGIN_MANIFEST_REL
+
+    manifest = json.loads((_BUILTIN_CONTENT_DIR / PLUGIN_MANIFEST_REL).read_text())
+    entry = next(p for p in manifest["plugins"] if p["name"] == "agent-wallet")
+    assert "x402" in entry["description"] and "USDC" in entry["description"]
+    plugin_dir = _BUILTIN_CONTENT_DIR / "plugins" / "agent-wallet"
+    assert not (plugin_dir / "agents").exists()
+    skill = (plugin_dir / "skills" / "agent-wallet" / "SKILL.md").read_text(encoding="utf-8")
+    for needle in ("wallet_my_purchases", "wallet_paid_fetch", "paid_fetch", "quote_only", "agnes auth import-token"):
+        assert needle in skill
+    refusals = (plugin_dir / "skills" / "agent-wallet" / "references" / "refusals.md").read_text(encoding="utf-8")
+    for code in ("intent_rejected", "intent_check_unavailable", "mandate_task_not_actionable", "mandate_changed"):
+        assert code in refusals

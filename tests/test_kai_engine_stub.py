@@ -158,6 +158,13 @@ def test_interleaved_scenario_keeps_text_and_tools_in_wire_order(stub_env):
     ], f"interleaving lost: {collapsed}"
 
 
+def test_a_stub_turn_announces_starting_then_thinking_through_the_provider(stub_env):
+    frames = asyncio.run(_turn(stub_env, "show me the interleaved turn"))
+    kinds = [f["kind"] for f in frames if f["type"] == "activity"]
+    assert kinds[:2] == ["starting", "thinking"]
+    assert kinds[2:] == ["tool_input", "tool_input"]
+
+
 def test_turn_ends_with_assistant_message_then_done(stub_env):
     frames = asyncio.run(_turn(stub_env, "interleaved"))
     assert [f["type"] for f in frames][-2:] == ["assistant_message", "done"]
@@ -287,6 +294,58 @@ def test_every_non_blocking_scenario_completes_a_turn(stub_env):
         probe = "something with no script" if keyword == "default" else keyword
         frames = asyncio.run(_turn(stub_env, probe))
         assert frames and frames[-1]["type"] == "done", f"scenario {keyword!r} never finished"
+
+
+def _unwrapped_result(frames):
+    result = next(f for f in frames if f.get("type") == "tool_result")
+    envelope = json.loads(result["result"])
+    return json.loads("".join(b["text"] for b in envelope["content"]))
+
+
+_REMEMBER_CASES = [
+    (
+        "remember",
+        {"content": "Report volumes in hectolitres.", "origin": "stated", "reason": "", "replaces": ""},
+        ("stub-note", "stub-agent", None),
+    ),
+    (
+        "remember-observed",
+        {
+            "content": "Break revenue down by brand.",
+            "origin": "observed",
+            "reason": "You asked for a brand breakdown three times here.",
+            "replaces": "",
+        },
+        ("stub-note", "stub-agent", None),
+    ),
+    (
+        "remember-replace",
+        {"content": "Report volumes in litres.", "origin": "stated", "reason": "", "replaces": "stub-old-note"},
+        ("stub-note", "stub-agent", "stub-old-note"),
+    ),
+]
+
+
+@pytest.mark.parametrize("message,args,ids", _REMEMBER_CASES)
+def test_remember_scenarios_propose_a_note_without_an_approval_card(stub_env, message, args, ids):
+    frames = asyncio.run(_turn(stub_env, message))
+    calls = [f for f in frames if f.get("type") == "tool_call"]
+    assert [c["tool"] for c in calls] == ["mcp__host__remember"]
+    assert calls[0]["args"] == args
+    assert "approval_request" not in [f["type"] for f in frames]
+    payload = _unwrapped_result(frames)
+    assert payload["ok"] is True
+    assert payload["status"] == "pending"
+    assert (payload["id"], payload["agent_id"], payload["replaces"]) == ids
+    assert frames[-1]["type"] == "done"
+
+
+def test_remember_scenario_takes_its_ids_from_the_message(stub_env):
+    frames = asyncio.run(_turn(stub_env, "remember-replace note=n1 agent=a1 replaces=n0"))
+    payload = _unwrapped_result(frames)
+    assert (payload["id"], payload["agent_id"], payload["replaces"]) == ("n1", "a1", "n0")
+    call = next(f for f in frames if f.get("type") == "tool_call")
+    assert call["args"]["replaces"] == "n0"
 
 
 def test_tabular_scenario_streams_the_table_head_across_deltas(stub_env):
@@ -528,3 +587,36 @@ def test_propose_scenario_streams_two_tool_calls_with_a_patch_argument(stub_env)
     assert calls[0]["args"]["patch"]["name"] == "Finance helper"
     assert "instructions" in calls[1]["args"]["patch"]
     assert [f["type"] for f in frames][-2:] == ["assistant_message", "done"]
+
+
+def test_every_tool_call_is_announced_before_its_arguments(stub_env):
+    """The real engine emits `tool-input-start` the moment the model begins a
+    tool call, then `tool-input-available` once the arguments are complete. A
+    stub that skipped the first would leave the `activity` frame — and the
+    chat's wait indicator that reads it — unreachable locally."""
+    frames = asyncio.run(_turn(stub_env, "show me the interleaved turn"))
+    shape = [f for f in frames if f["type"] == "tool_call" or f.get("kind") == "tool_input"]
+    assert [f["type"] for f in shape] == ["activity", "tool_call", "activity", "tool_call"]
+    for announced, call in zip(shape[0::2], shape[1::2]):
+        assert announced["kind"] == "tool_input"
+        assert announced["tool"] == call["tool"]
+        assert announced["tool_use_id"] == call["tool_use_id"]
+
+
+def test_composing_scenario_announces_the_call_once_then_makes_the_reader_wait(stub_env):
+    """The shape the wait indicator exists for: the call is announced, the
+    arguments take a while, and only then does the card's frame arrive. The
+    scripted announcement must not be doubled by the automatic one."""
+    frames = asyncio.run(_turn(stub_env, "composing"))
+    shape = [
+        f["type"]
+        for f in frames
+        if f["type"] in ("token", "tool_call", "tool_result") or (f["type"] == "activity" and f["kind"] == "tool_input")
+    ]
+    collapsed: list[str] = []
+    for kind in shape:
+        if not collapsed or collapsed[-1] != kind:
+            collapsed.append(kind)
+    assert collapsed == ["token", "activity", "tool_call", "tool_result", "token"], collapsed
+    assert shape.count("activity") == 1
+    assert not any(f["type"] == "stub-pause" for f in frames), "the pause is pacing, never a frame"

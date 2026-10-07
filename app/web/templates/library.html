@@ -1114,6 +1114,7 @@
      Skills, Data packages and Memory alike, and a nested file row rides exactly
      the grid of the folder above it. Fixed layout also means nothing can widen a
      column, so every cell that could overrun truncates. */
+  .lib-tablewrap { position: relative; }
   .lib-tablewrap[hidden] { display: none; }
   /* min-width = the fixed columns (610) + a floor for Name, so the wrapper
      scrolls horizontally rather than crushing the title on a narrow screen. */
@@ -2920,7 +2921,7 @@
   {# `hidden` on a section whose tab is not the active one — see the note on
      the count below. Written AFTER `data-lib-sec` so the attribute order the
      section-order guard matches on is untouched. #}
-  <section class="fbar-group lib-group" data-lib-sec="{{ sec.key }}"{% if sec.tab != library_active_tab %} hidden{% endif %}{% if sec.key == 'recipe' %} id="recipes"{% endif %}
+  <section class="fbar-group lib-group" data-lib-sec="{{ sec.key }}"{% if sec.tab != library_active_tab %} hidden{% endif %}{% if sec.key == 'recipe' %} id="recipes"{% else %} id="lib-sec-{{ sec.key }}"{% endif %}
            style="--lib-kind: var(--ds-kind-{{ sec.kind }}); --lib-kind-soft: var(--ds-kind-{{ sec.kind }}-soft);">
     {# The band is the block host of the shared component (`.fbar-groupband`),
        sticky at the top of its own section so the group you are reading stays

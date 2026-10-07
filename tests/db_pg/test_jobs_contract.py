@@ -733,6 +733,33 @@ def test_reap_exhausted_finalizes_stuck_running_job_at_max_attempts(repo):
     assert row["error"] == "lease expired after max attempts"
 
 
+def test_a_fresh_agent_response_whose_worker_was_lost_is_reaped_not_resent(repo):
+    from app.worker.registry import job_max_attempts
+
+    payload = {"mode": "fresh", "agent_id": "agent-1", "prompt": "pay for it once"}
+    job = repo.enqueue("agent_response", payload, max_attempts=job_max_attempts("agent_response", payload))
+    repo.claim_next(kinds=["agent_response"], worker_id="w1", lease_seconds=-5)
+
+    assert repo.claim_next(kinds=["agent_response"], worker_id="w2") is None
+    reaped = repo.reap_exhausted()
+    assert [r["id"] for r in reaped] == [job["id"]]
+    row = repo.get(job["id"])
+    assert row["status"] == "failed"
+    assert row["error"] == "lease expired after max attempts"
+
+
+def test_a_continue_agent_response_whose_worker_was_lost_is_reclaimed(repo):
+    from app.worker.registry import job_max_attempts
+
+    payload = {"mode": "continue", "agent_id": "agent-1", "chat_id": "c1"}
+    job = repo.enqueue("agent_response", payload, max_attempts=job_max_attempts("agent_response", payload))
+    repo.claim_next(kinds=["agent_response"], worker_id="w1", lease_seconds=-5)
+
+    again = repo.claim_next(kinds=["agent_response"], worker_id="w2", lease_seconds=60)
+    assert again is not None and again["id"] == job["id"]
+    assert again["attempts"] == 2
+
+
 def test_reap_exhausted_ignores_running_job_with_attempts_remaining(repo):
     job = repo.enqueue("not_stuck", {}, max_attempts=5)
     repo.claim_next(kinds=["not_stuck"], worker_id="w1", lease_seconds=-5)

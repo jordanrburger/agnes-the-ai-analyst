@@ -11,7 +11,7 @@ const COLUMN_COLUMNS: Column<TableColumn>[] = [
       <>
         <code>{c.name}</code>
         {c.masked && (
-          <Badge color="gray" title="masked by an access policy">
+          <Badge color="gray-inverse" title="masked by an access policy">
             masked
           </Badge>
         )}
@@ -81,7 +81,7 @@ export function mainSections(table: CatalogTableDetail, canChat: boolean): Detai
     sections.push({
       id: 'td-things-to-know',
       title: 'Good to know',
-      body: <p>{table.things_to_know}</p>,
+      body: <p style={{ whiteSpace: 'pre-wrap' }}>{table.things_to_know}</p>,
     })
   }
 
