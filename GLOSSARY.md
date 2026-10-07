@@ -531,6 +531,14 @@ _Avoid_: Spend, bill, charge
 The cost of usage on a model Agnes has no price for. It is shown as unknown, never as zero, and a total that includes it is marked incomplete (`cost_complete: false`).
 _Avoid_: Free, zero-cost, unpriced estimate
 
+## Instance Configuration
+
+The settings an admin changes at runtime on top of the configuration an instance is deployed with.
+
+**Null Leaf**:
+A setting an admin saved as empty before saving empty came to mean "remove my change". It still overrides the deployed value, so the instance runs on the built-in default. Removing it hands the setting back to the deployed configuration, which changes nothing only when that configuration sets no value either.
+_Avoid_: Unset key, blank setting, tombstone
+
 ## CLI
 
 The `agnes` command-line tool an analyst runs on their own computer.
