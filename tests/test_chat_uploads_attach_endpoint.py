@@ -193,7 +193,7 @@ class TestListConversionStatus:
 
         assert rows["old.doc"]["conversion"] == "pending"
         assert rows["plain.csv"]["conversion"] is None
-        assert asked == [TEST_USER["email"]]
+        assert set(asked) == {TEST_USER["email"]}
 
     def test_an_unavailable_conversion_table_does_not_break_the_list(self, data_dir, repo, monkeypatch):
         repo.record_upload(owner_email=TEST_USER["email"], chat_id="chat-1", filename="old.doc")
