@@ -214,8 +214,9 @@
     const active = document.activeElement;
     if (active && active !== document.body) return;
     const sid = from && from.dataset.sessionId;
-    const twin = sid
-      ? Array.from(document.querySelectorAll(".chat-rowmenu-btn")).find((b) => b.dataset.sessionId === sid && isShown(b))
+    const scope = inRail ? document.querySelector(".rail") : list;
+    const twin = sid && scope
+      ? Array.from(scope.querySelectorAll(".chat-rowmenu-btn")).find((b) => b.dataset.sessionId === sid && isShown(b))
       : null;
     const heading = inRail ? document.getElementById("rail-chats-toggle") : null;
     const neighbour = list && list.isConnected ? Array.from(list.querySelectorAll(".chat-rowmenu-btn")).find(isShown) : null;

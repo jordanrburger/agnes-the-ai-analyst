@@ -1934,6 +1934,7 @@ def test_a_row_menu_action_hands_focus_back():
     assert "active !== document.body) return;" in ret, "never steal focus the user already moved"
     assert "isShown(from) ? from : null" in ret, "a row a filter just hid cannot take focus"
     assert "b.dataset.sessionId === sid && isShown(b)" in ret, "a re-rendered row is found again by its conversation"
+    assert 'const scope = inRail ? document.querySelector(".rail") : list;' in ret, "never hand focus to the same chat in the other list, which may be about to re-render"
     assert 'getElementById("rail-chats-toggle")' in ret, "an archived rail row hands focus to the Chats heading"
     assert 'list.querySelectorAll(".chat-rowmenu-btn")).find(isShown)' in ret, "elsewhere the nearest visible row takes it"
     assert "el.getClientRects().length > 0" in menu
