@@ -50,7 +50,13 @@ SKIP_PARTS = frozenset({"vendor", "spa"})
 
 # relative-to-app/web path -> where the name is built dynamically
 _CONNECT_GUIDE_SITE = "app/web/agent_registry.py::_guide_if_exists builds f'_connect/{agent_id}.html'"
+_SPA_STYLESHEET_SITE = "app/web/spa.py links the stylesheets named by web/spa-routes.json"
 DYNAMIC_ASSET_ALLOWLIST: dict[str, str] = {
+    "static/css/admin_data_packages.css": _SPA_STYLESHEET_SITE,
+    "static/css/admin_mcp_sources.css": _SPA_STYLESHEET_SITE,
+    "static/css/admin_package_detail.css": _SPA_STYLESHEET_SITE,
+    "static/css/admin_store_lint.css": _SPA_STYLESHEET_SITE,
+    "static/css/knowledge_digests.css": _SPA_STYLESHEET_SITE,
     "templates/_connect/chatgpt.html": _CONNECT_GUIDE_SITE,
     "templates/_connect/claude-ai.html": _CONNECT_GUIDE_SITE,
     "templates/_connect/claude-code.html": _CONNECT_GUIDE_SITE,
