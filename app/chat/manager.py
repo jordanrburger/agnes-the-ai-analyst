@@ -2059,17 +2059,30 @@ class ChatManager:
             live, turn_id, TURN_ERROR, error_kind=error_kind, error_message=live.turn_error_message or error_kind
         )
 
-    def _persist_bound_answer(self, live: LiveSession, frame: dict, turn_id: str | None) -> bool:
+    def _persist_bound_answer(
+        self, live: LiveSession, frame: dict, turn_id: str | None
+    ) -> agent_job_turns.BoundWrite:
         if self._agent_job_turns.get(live.chat_id, turn_id) is None:
-            return False
+            return agent_job_turns.BoundWrite.UNBOUND
         content = frame.get("content", "")
         if live.turn_error_kind and not content:
             self._capture_bound_turn_end(live, turn_id)
-            return False
-        envelope = self._capture_bound_turn(live, turn_id, TURN_FINAL, answer=content)
-        repo = agent_job_turns.protocol_repo() if envelope is not None else None
-        if envelope is None or repo is None:
-            return False
+            return agent_job_turns.BoundWrite.UNBOUND
+        repo = agent_job_turns.protocol_repo()
+        if repo is None:
+            return agent_job_turns.BoundWrite.UNBOUND
+        if live.turn_error_kind:
+            error_kind = live.turn_error_kind
+            error_message = live.turn_error_message or error_kind
+            envelope = self._capture_bound_turn(
+                live, turn_id, TURN_ERROR, error_kind=error_kind, error_message=error_message
+            )
+        else:
+            error_kind = error_message = None
+            envelope = self._capture_bound_turn(live, turn_id, TURN_FINAL, answer=content)
+        if envelope is None:
+            logger.info("agent job turn %s of %s already settled; answer frame not persisted", turn_id, live.chat_id)
+            return agent_job_turns.BoundWrite.REJECTED
         try:
             message_id = repo.record_final_answer(
                 envelope.chat_id,
@@ -2080,11 +2093,20 @@ class ChatManager:
                 **{name: frame.get(name) for name in _ANSWER_FRAME_FIELDS},
                 unattended_denials=envelope.unattended_denials,
                 unattended_denied_tool=envelope.unattended_denied_tool,
+                error_kind=error_kind,
+                error_message=error_message,
             )
         except Exception:
             logger.exception("agent job %s: persisting the final answer failed for %s", envelope.job_id, live.chat_id)
-            return False
-        return message_id is not None
+            return agent_job_turns.BoundWrite.REJECTED
+        if message_id is None:
+            logger.info(
+                "agent job %s: answer for %s refused by the generation fence; not persisted",
+                envelope.job_id,
+                live.chat_id,
+            )
+            return agent_job_turns.BoundWrite.REJECTED
+        return agent_job_turns.BoundWrite.WRITTEN
 
     def _interrupt_bound_turns(self, live: LiveSession, reason: str) -> None:
         for turn_id in dict.fromkeys([*live.turns_undone, live.turn_id]):
@@ -2142,19 +2164,20 @@ class ChatManager:
             return True
 
     async def _refuse_if_job_session_busy(self, chat_id: str, turn_id: str | None) -> None:
-        try:
-            row = await agent_job_turns.open_binding_for_chat(chat_id)
-        except Exception:
-            if turn_id is not None:
-                raise
-            logger.warning("agent job binding lookup for %s failed; delivering unbound", chat_id, exc_info=True)
-            return
-        if row is None:
-            return
-        if row["turn_id"] != turn_id:
-            raise agent_job_turns.JobSessionBusy(chat_id, row["job_id"])
-        if row["state"] in agent_job_turns.LIVE_BINDING_STATES:
+        row = await agent_job_turns.refuse_if_job_session_busy(chat_id, turn_id)
+        if row is not None and row["state"] in agent_job_turns.LIVE_BINDING_STATES:
             self._agent_job_turns.remember(agent_job_turns.bound_turn_from_row(row))
+
+    async def _forwarded_turn_refused(self, chat_id: str, turn_id: str | None) -> bool:
+        try:
+            await self._refuse_if_job_session_busy(chat_id, turn_id)
+        except agent_job_turns.JobSessionBusy as busy:
+            logger.info("inbound consumer: dropping a forwarded message for %s (agent job %s)", chat_id, busy.job_id)
+            return True
+        except Exception:
+            logger.warning("inbound consumer: agent job binding lookup for %s failed; dropping", chat_id, exc_info=True)
+            return True
+        return False
 
     async def _rebind_jobs_for_takeover(self, chat_id: str) -> None:
         repo = agent_job_turns.protocol_repo()
@@ -5563,7 +5586,10 @@ class ChatManager:
                     # would put a second, near-empty assistant row next to
                     # the notice the user already sees.
                     self._capture_bound_turn_end(live, _executing_turn_id(live))
-                elif not self._persist_bound_answer(live, frame, _executing_turn_id(live)):
+                elif (
+                    self._persist_bound_answer(live, frame, _executing_turn_id(live))
+                    is agent_job_turns.BoundWrite.UNBOUND
+                ):
                     self._repo.append_message(
                         session_id=live.chat_id,
                         role="assistant",
@@ -7812,6 +7838,9 @@ class ChatManager:
                         # so a dead session's consumer doesn't spin
                         # re-fetching the same entries every tick until
                         # kill() cancels it.
+                        live.inbound_last_seq = seq
+                        continue
+                    if await self._forwarded_turn_refused(chat_id, entry.get("turn_id")):
                         live.inbound_last_seq = seq
                         continue
                     if live.state == SessionState.PAUSED:
@@ -10112,6 +10141,7 @@ async def produce_inbound_user_message(
     # B5a on the role-split ingress too: a forwarded companion turn is
     # refused before it is persisted, exactly as the direct path refuses it.
     await enforce_profile_access(repo, chat_id, sender, stage="turn")
+    await agent_job_turns.refuse_if_job_session_busy(chat_id, None)
     if not await claim_user_message(chat_id, client_msg_id):
         # Same rule as the local path: only an existing row is a duplicate;
         # a claim held by a producer still mid-insert is waited out.

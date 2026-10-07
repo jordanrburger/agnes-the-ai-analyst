@@ -529,8 +529,11 @@ class AgentJobProtocolPgRepository:
         model: str | None = None,
         unattended_denials: int | None = None,
         unattended_denied_tool: str | None = None,
+        error_kind: str | None = None,
+        error_message: str | None = None,
     ) -> str | None:
         now = _now()
+        outcome_kind = TURN_ERROR if error_kind else TURN_FINAL
         with self._engine.begin() as conn:
             _lock_chat(conn, chat_id)
             binding = _lock_binding(conn, job_id)
@@ -540,7 +543,7 @@ class AgentJobProtocolPgRepository:
                 sa.text("SELECT kind FROM agent_turn_outcomes WHERE chat_id = :c AND turn_id = :t FOR UPDATE"),
                 {"c": chat_id, "t": turn_id},
             ).scalar()
-            if existing == TURN_FINAL:
+            if existing == outcome_kind:
                 has_message = conn.execute(
                     sa.text(
                         "SELECT 1 FROM chat_messages "
@@ -580,8 +583,10 @@ class AgentJobProtocolPgRepository:
                 turn_id=turn_id,
                 job_id=job_id,
                 generation=generation,
-                kind=TURN_FINAL,
-                answer=content,
+                kind=outcome_kind,
+                answer=None if error_kind else content,
+                error_kind=error_kind,
+                error_message=error_message,
                 unattended_denials=unattended_denials,
                 unattended_denied_tool=unattended_denied_tool,
             )

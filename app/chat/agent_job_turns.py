@@ -1,15 +1,25 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 
 from src import repositories
 from src.repositories.agent_job_protocol_pg import DISPATCHING, RUNNING, SETTLED_TURN_KINDS, TURN_INTERRUPTED
 
+logger = logging.getLogger(__name__)
+
 BINDING_LEASE_S = 180
 LIVE_BINDING_STATES = frozenset({DISPATCHING, RUNNING})
+
+
+class BoundWrite(StrEnum):
+    UNBOUND = "unbound"
+    WRITTEN = "written"
+    REJECTED = "rejected"
 
 
 class JobSessionBusy(Exception):
@@ -96,6 +106,19 @@ async def binding_for_turn(chat_id: str, turn_id: str) -> dict[str, Any] | None:
     if repo is None:
         return None
     return await asyncio.to_thread(repo.get_binding_for_turn, chat_id, turn_id)
+
+
+async def refuse_if_job_session_busy(chat_id: str, turn_id: str | None) -> dict[str, Any] | None:
+    try:
+        row = await open_binding_for_chat(chat_id)
+    except Exception:
+        if turn_id is not None:
+            raise
+        logger.warning("agent job binding lookup for %s failed; delivering unbound", chat_id, exc_info=True)
+        return None
+    if row is not None and row["turn_id"] != turn_id:
+        raise JobSessionBusy(chat_id, row["job_id"])
+    return row
 
 
 def record_envelope(envelope: TurnEnvelope) -> bool:

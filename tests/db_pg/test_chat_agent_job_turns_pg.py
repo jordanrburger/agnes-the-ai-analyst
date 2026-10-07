@@ -492,3 +492,104 @@ def test_shutdown_drains_outcome_processing(env):
 
     asyncio.run(run())
     assert finished == ["final"]
+
+
+def test_partial_text_before_an_error_records_an_error_and_keeps_the_text(env):
+    async def run():
+        chat_id, task, _job_id, _generation = await _bound_turn_sent(env)
+        handle = _handle(env, chat_id)
+        handle.emit({"type": "error", "kind": "model_overloaded", "message": "try later"})
+        handle.emit({"type": "assistant_message", "content": "half an answ"})
+        handle.emit({"type": "done"})
+        await _wait_until(lambda: len(env.processed) == 1)
+        outcome = _outcome(env, chat_id, "turn-1")
+        rows = _assistant_rows(env, chat_id)
+        await _close(env, chat_id, task)
+        return outcome, rows
+
+    outcome, rows = asyncio.run(run())
+    assert (outcome["kind"], outcome["error_kind"], outcome["error_message"]) == (
+        "error",
+        "model_overloaded",
+        "try later",
+    )
+    assert rows == [{"content": "half an answ", "turn_id": "turn-1"}]
+    assert [e.kind for e in env.processed] == ["error"]
+
+
+def test_a_stale_generation_answer_is_not_appended(env):
+    async def run():
+        chat_id, task, job_id, _generation = await _bound_turn_sent(env)
+        with env.engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE agent_job_bindings SET generation = generation + 1 WHERE job_id = :j"),
+                {"j": job_id},
+            )
+        handle = _handle(env, chat_id)
+        handle.emit({"type": "assistant_message", "content": "late answer"})
+        await asyncio.sleep(0.3)
+        rows = _assistant_rows(env, chat_id)
+        await _close(env, chat_id, task)
+        return rows
+
+    assert asyncio.run(run()) == []
+
+
+def test_a_duplicate_answer_frame_lands_exactly_one_row(env):
+    async def run():
+        chat_id, task, _job_id, _generation = await _bound_turn_sent(env)
+        handle = _handle(env, chat_id)
+        handle.emit({"type": "assistant_message", "content": "the answer"})
+        handle.emit({"type": "assistant_message", "content": "the answer"})
+        await _wait_until(lambda: _outcome(env, chat_id, "turn-1") is not None)
+        await asyncio.sleep(0.3)
+        rows = _assistant_rows(env, chat_id)
+        await _close(env, chat_id, task)
+        return rows
+
+    assert asyncio.run(run()) == [{"content": "the answer", "turn_id": "turn-1"}]
+
+
+def _user_rows(env, chat_id: str) -> list[str]:
+    with env.engine.connect() as conn:
+        return [
+            r[0]
+            for r in conn.execute(
+                sa.text("SELECT content FROM chat_messages WHERE session_id = :s AND role = 'user'"),
+                {"s": chat_id},
+            )
+        ]
+
+
+def test_the_thin_producer_refuses_a_job_session_before_persisting(env):
+    from app.chat.manager import produce_inbound_user_message
+
+    async def run():
+        chat_id, task, job_id, _generation = await _bound_turn_sent(env)
+        with pytest.raises(JobSessionBusy) as refused:
+            await produce_inbound_user_message(env.repo, env.mgr._config, chat_id, "forwarded")
+        rows = _user_rows(env, chat_id)
+        await _close(env, chat_id, task)
+        return job_id, refused.value.job_id, rows
+
+    job_id, refused_job, rows = asyncio.run(run())
+    assert refused_job == job_id
+    assert rows == ["do the job"]
+
+
+def test_the_inbound_consumer_drops_a_forwarded_message_into_a_job_session(env):
+    from app.chat import inbound
+
+    async def run():
+        chat_id, task, _job_id, _generation = await _bound_turn_sent(env)
+        live = env.mgr._live[chat_id]
+        await asyncio.sleep(0.2)
+        before = live.inbound_last_seq
+        await inbound.publish_inbound(chat_id, "sneaked in", turn_id="turn-forwarded")
+        await _wait_until(lambda: live.inbound_last_seq > before)
+        await asyncio.sleep(0.1)
+        texts = [m["text"] for m in _user_msgs(_handle(env, chat_id))]
+        await _close(env, chat_id, task)
+        return texts
+
+    assert asyncio.run(run()) == ["do the job"]
