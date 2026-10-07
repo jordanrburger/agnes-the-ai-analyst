@@ -4211,6 +4211,18 @@ comment can be only files. It is stored as `""`, and if none of its files
 reaches the tracker it is not sent at all. Blank text with no files announced
 is `400 missing_body`.
 
+Once the support tracker has closed a report's replies
+(`external_replies_closed`, set only by `/api/support/changes` below), both
+`POST /api/issues/{issue_id}/comments` and the comment upload route answer
+`409 replies_closed` with the message "This report is closed. If you still
+need help, report a new problem." The reporter and an admin are refused
+alike, and the CLI and MCP comment commands go through the same route. A
+comment stored before the flag arrived is still sent, without any file the
+reporter tries to upload onto it after the flag arrived. The refusal is
+decided under the report's row lock in the same transaction as the insert, so
+a reply cannot slip in while a closing push is being applied. Every issue row carries
+`external_replies_closed` (`false` unless a push set it).
+
 `GET /api/admin/issues[?status=&limit=]` (admin) is the full queue across
 every reporter, same envelope as `/mine`. `POST
 /api/admin/issues/{issue_id}/resolve` (admin, `{resolution_note?}`) closes
@@ -4226,7 +4238,8 @@ key set wrongly — a sender pushing the wrong `issue_id`, or a tracker that
 was decommissioned — left the report unresolvable on every surface, with SQL
 against the database as the only way out. It clears the whole external
 linkage on the report (`external_key`, `external_filed_at`,
-`external_updated_at`, `external_error`, `external_category`) and answers the
+`external_updated_at`, `external_error`, `external_category`, and
+`external_replies_closed` back to `false`) and answers the
 refreshed row plus `cleared_external_key`; `issue_comments.external_comment_id`
 is deliberately untouched. `reason` is required and recorded on the audit
 trail (`issue.external_unlinked`) — clearing the key is a deliberate act, not
@@ -4264,6 +4277,7 @@ is a genuine new ticket. If that is the situation, turn the mirror off for the
 instance (unset `AGNES_SUPPORT_INTAKE_URL`) before unlinking; the unlink alone
 is a release, deliberately, and is not a way to keep a report away from a
 tracker that is still configured. `409 not_externally_managed` when there was no link
+(no key, no send failure and replies not closed)
 — never a silent `200`, which would put an audit row on the record for an
 unlink that released nothing.
 
@@ -4385,6 +4399,17 @@ side keeps, because its `admin` is a tracker-side agent while ours is an
 administrator of this instance. `"support"` is accepted as itself too: no
 sender says it today, and accepting it is what lets the translation be
 retired rather than making one wire word mean opposite parties by direction.
+
+A change may carry `replies_closed`, a JSON boolean: `true` when the ticket
+is closed in the tracker and takes no more replies. It is applied with
+`status` inside the same ordering fence, so a stale change sets or clears
+nothing, and a later change with `false` (or without the key, which an older
+sender omits) clears it. `status` is not derived from it: the sender pairs
+`true` with `resolved`, and this receiver stores both as sent. Any value that is not a boolean, `null` included, refuses the
+batch with `400 invalid_payload`. While it is set, replies to the report are
+refused (see `/api/issues` above). An instance older than this field ignores
+it, so the sender should only rely on it once the instance has it: a closed
+ticket does not change again, so nothing re-sends it.
 
 A change may carry `removed_attachments`: tracker attachment ids support
 removed from that ticket (1 to 128 ASCII digits each, strings, at most 500).

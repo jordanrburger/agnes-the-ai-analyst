@@ -280,6 +280,7 @@
 0212_session_projection_cols
 0213_agent_job_protocol
 0214_mcp_source_member_access
-0215_notifications_resolved
-0216_admin_queue_notify_state
-0217_notifications_resolution
+0215_issue_replies_closed
+0216_notifications_resolved
+0217_admin_queue_notify_state
+0218_notifications_resolution

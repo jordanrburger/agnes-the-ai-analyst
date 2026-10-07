@@ -225,6 +225,7 @@ class IssueQueueRow(BaseModel):
     external_error: str | None = None
     external_category: str | None = None
     external_updated_at: datetime | None = None
+    external_replies_closed: bool = False
     next_attempt_at: datetime
     external_attempts: int
     screenshot_expected: bool
@@ -303,6 +304,32 @@ def _err(status: int, code: str, message: str, hint: str | None = None) -> HTTPE
     if hint:
         detail["hint"] = hint
     return HTTPException(status_code=status, detail=detail)
+
+
+_REPLIES_CLOSED_MESSAGE = "This report is closed. If you still need help, report a new problem."
+
+
+def _replies_closed() -> HTTPException:
+    return _err(409, "replies_closed", _REPLIES_CLOSED_MESSAGE)
+
+
+def _add_comment(repo: Any, issue_id: str, **fields: Any) -> dict:
+    from src.repositories.issue_reports_pg import IssueRepliesClosed
+
+    try:
+        return repo.add_comment(issue_id, **fields)
+    except IssueRepliesClosed:
+        raise _replies_closed() from None
+
+
+def _create_upload(repo: Any, **fields: Any) -> dict | None:
+    from src.repositories.issue_reports_pg import IssueRepliesClosed
+
+    try:
+        return repo.create_upload(**fields)
+    except IssueRepliesClosed:
+        (upload_dir(fields["issue_id"]) / fields["upload_id"]).unlink(missing_ok=True)
+        raise _replies_closed() from None
 
 
 def _clean(value: str | None) -> str | None:
@@ -1077,6 +1104,9 @@ async def post_comment_upload(
     comment would attribute it to them. Nothing legitimate does it — a client
     uploads onto the comment it has just been handed a 201 for — and the
     answer is 404 rather than 403, like every other ownership refusal here.
+
+    ``409 replies_closed`` once the support tracker has closed the report,
+    the same refusal ``add_comment`` gives.
     """
     # **The free guards first, before a single database round trip.** The
     # content type and the filename are a string compare each, and they are
@@ -1105,6 +1135,8 @@ async def post_comment_upload(
         raise _err(400, "filename_too_long", "filename must be under 256 characters")
 
     row = _owned_or_admin(repo, issue_id, user)
+    if row.get("external_replies_closed"):
+        raise _replies_closed()
     author_id, _ = _reporter(user)
     comment = repo.get_comment(comment_id)
     if not comment or str(comment["issue_id"]) != str(row["id"]) or not _is_comment_author(comment, user):
@@ -1137,7 +1169,8 @@ async def post_comment_upload(
         if not size:
             raise _err(400, "empty_upload", "the upload body is empty")
 
-    upload = repo.create_upload(
+    upload = _create_upload(
+        repo,
         upload_id=upload_id,
         comment_id=comment_id,
         issue_id=row["id"],
@@ -1387,6 +1420,9 @@ async def add_comment(
     taken from the caller: ``reporter`` when the author filed the report,
     ``admin`` otherwise. The third kind, ``support``, is written only by the
     inbound push and is never one of these.
+
+    ``409 replies_closed`` once the support tracker has closed the report:
+    neither the reporter nor an admin can reply on it any more.
     """
     row = _owned_or_admin(repo, issue_id, user)
     # **The text may be empty when files are announced.** A reply that is only
@@ -1399,7 +1435,8 @@ async def add_comment(
         raise _err(400, "missing_body", "comment body is required")
     author_id, author_email = _reporter(user)
     kind = "reporter" if row["created_by"] == author_id else "admin"
-    comment = repo.add_comment(
+    comment = _add_comment(
+        repo,
         row["id"],
         author_id=author_id,
         author_email=author_email,
