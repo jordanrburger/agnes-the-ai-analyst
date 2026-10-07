@@ -3890,7 +3890,7 @@ export interface paths {
         get?: never;
         /**
          * Put Okta Config
-         * @description Save the Okta domain, client ID and group prefix. Changing the domain or client ID turns the source off.
+         * @description Save the Okta domain, client ID, group prefix, membership mode and optional fallback group IDs. Changing the domain, client ID, mode or group IDs turns the source off. Mode `group` discovers groups by prefix and reads their members; `user` (the default) reads each user's groups. Omitted `groups` and `membership_mode` stay as they are.
          */
         put: operations["put_okta_config_api_admin_group_sources_okta_config_put"];
         post?: never;
@@ -38943,6 +38943,23 @@ export interface components {
              * @default
              */
             group_prefix: string;
+            /** Groups */
+            groups?: string[] | null;
+            /** Membership Mode */
+            membership_mode?: string | null;
+        };
+        /** OktaGroupReport */
+        OktaGroupReport: {
+            /** Error Code */
+            error_code: string;
+            /** Hint */
+            hint: string;
+            /** Id */
+            id: string;
+            /** Member Count */
+            member_count: number;
+            /** Name */
+            name: string;
         };
         /** OktaSourceStatus */
         OktaSourceStatus: {
@@ -38958,6 +38975,8 @@ export interface components {
             enabled: boolean;
             /** Group Prefix */
             group_prefix: string;
+            /** Groups */
+            groups: string[];
             /** It Request */
             it_request: string;
             /** Key Present */
@@ -38968,6 +38987,8 @@ export interface components {
             last_failure_outcome: string | null;
             /** Last Success At */
             last_success_at: string | null;
+            /** Membership Mode */
+            membership_mode: string;
             /** Not Eligible Users */
             not_eligible_users: number;
             /** Okta Memberships */
@@ -39012,14 +39033,34 @@ export interface components {
         };
         /** OktaTestResult */
         OktaTestResult: {
+            /**
+             * Discovery Path
+             * @default
+             */
+            discovery_path: string;
             /** Enabled */
             enabled: boolean;
             /** Error Code */
             error_code: string;
+            /**
+             * Group Reports
+             * @default []
+             */
+            group_reports: components["schemas"]["OktaGroupReport"][];
             /** Groups */
             groups: components["schemas"]["OktaTestGroup"][];
             /** Hint */
             hint: string;
+            /**
+             * Listing Error Code
+             * @default
+             */
+            listing_error_code: string;
+            /**
+             * Listing Hint
+             * @default
+             */
+            listing_hint: string;
             /** Login */
             login: string;
             /** Ok */
