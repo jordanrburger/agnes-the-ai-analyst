@@ -13,12 +13,6 @@ import type { OverviewSearch, PackageOverview } from '../../../features/data-pac
 // `get_data_package_overview` compares `from_` against `"simulate"` and
 // `"access"` only, and app/services/package_overview.py's group-lens link is
 // `?from=access&group=<id>` (`resolve_access_group_ctx`'s `back_href`).
-//
-// An unfamiliar `from` means no arrival context, and `user`/`group` count only
-// beside the `from` they belong to. A schema that refused an unknown `from`
-// would turn a link that used to open the package into a route error.
-// TanStack's default parser JSON-decodes each value, so `?group=42` arrives as
-// a number.
 function validateSearch(raw: Record<string, unknown>): OverviewSearch {
   const text = (value: unknown) => (value == null ? undefined : String(value))
   const from = text(raw.from)

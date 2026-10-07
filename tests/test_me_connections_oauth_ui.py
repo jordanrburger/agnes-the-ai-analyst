@@ -1,10 +1,3 @@
-"""``/api/me/connections`` and the admin inline "Your connection" panel —
-oauth-source UI (2026-07-30 outbound MCP OAuth sources spec §3).
-
-The admin detail template is checked for its Connect/Disconnect markup; the
-caller's card state and banner are checked through the API the React page reads.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path

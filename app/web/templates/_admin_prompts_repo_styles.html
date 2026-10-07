@@ -9,9 +9,6 @@
    panel inside /admin/server-config; it now owns this standalone page. The
    .cfg-* / .section-* / .iw-form-field rules and the modal chrome are lifted
    so the relocated markup + JS render identically. #}
-<!-- The Auto-sync frequency control pairs a native <select> with the
-     `.ds-dropdown` paper-theme replacement (#1055). Neither stylesheet is part of
-     the admin-page base bundle, so it must be pulled in explicitly here. -->
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
 <style>

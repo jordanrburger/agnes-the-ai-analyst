@@ -1556,3 +1556,40 @@ def test_dry_run_meta_read_failure_skips_render_validation(monkeypatch):
     monkeypatch.setattr("src.repositories.welcome_template_repo", boom)
     summary = api._compute_render_dry_run()
     assert not any("does not render" in e for e in summary["errors"]), summary["errors"]
+
+
+def test_analyst_zip_and_status_build_off_the_event_loop(web_client, fake_remote, monkeypatch):
+    import asyncio
+
+    import app.api.initial_workspace as iw_api
+    from app.api.initial_workspace import _write_section
+    from src.initial_workspace import sync_template
+
+    _write_section({"url": fake_remote["url"], "branch": "main", "token_env": None})
+    result = sync_template(url=fake_remote["url"], branch="main")
+    _write_section({"last_synced_at": "2026-05-13T10:00:00+00:00", "last_commit_sha": result["commit_sha"]})
+
+    on_loop: list[str] = []
+
+    def _record(name, fn):
+        def wrapper(*args, **kwargs):
+            try:
+                asyncio.get_running_loop()
+                on_loop.append(name)
+            except RuntimeError:
+                pass
+            return fn(*args, **kwargs)
+
+        return wrapper
+
+    monkeypatch.setattr(iw_api, "build_zip", _record("build_zip", iw_api.build_zip))
+    monkeypatch.setattr(iw_api, "list_template_files", _record("list_template_files", iw_api.list_template_files))
+
+    headers = _make_user(web_client)
+    assert web_client.get("/api/initial-workspace.zip", headers=headers).status_code == 200
+    assert web_client.get("/api/initial-workspace", headers=headers).status_code == 200
+    admin_headers = _make_admin(web_client)
+    admin = web_client.get("/api/admin/initial-workspace", headers=admin_headers)
+    assert admin.status_code == 200
+    assert admin.json()["file_count"] > 0
+    assert on_loop == []

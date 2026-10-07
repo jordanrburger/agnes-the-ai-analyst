@@ -3691,11 +3691,15 @@ class TestWalletMandates:
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         body = {"daily_usd": "2", "monthly_usd": "10", "frozen": False}
         put = c.put("/api/v1/wallet/allowances/admin1", json=body, headers=h)
-        frozen = c.put("/api/v1/wallet/allowances/admin1/freeze", json={"frozen": True, "reason": "smoke"}, headers=h)
+        frozen = c.put(
+            "/api/v1/wallet/allowances/admin1/freeze", json={"frozen": True, "reason": "smoke"}, headers=h
+        )
         listed = c.get("/api/v1/wallet/allowances", headers=h)
         mandates = c.get("/api/v1/wallet/mandates", headers=h)
         revoked = c.delete("/api/v1/wallet/mandates/missing", headers=h)
-        edited = c.patch("/api/v1/wallet/mandates/missing", headers=h, json={"expected_revision": 1, "amount_usd": "2"})
+        edited = c.patch(
+            "/api/v1/wallet/mandates/missing", headers=h, json={"expected_revision": 1, "amount_usd": "2"}
+        )
         finance_mandates = c.get("/api/v1/wallet/finance/mandates", headers=h)
         revocation = c.put("/api/v1/wallet/finance/mandates/missing/revocation", headers=h, json={"reason": "smoke"})
         people = c.get("/api/v1/wallet/people", headers=h, params={"q": "admin"})
@@ -4778,6 +4782,9 @@ KNOWN_UNTESTED = {
     # Grant/revoke a whole MCP source at once — tested in test_keboola_chat_tools.py
     "POST /api/admin/mcp-sources/{source_id}/grants",
     "DELETE /api/admin/mcp-sources/{source_id}/grants/{group_id}",
+    "GET /api/admin/mcp-sources/{source_id}/member-access",
+    "PUT /api/admin/mcp-sources/{source_id}/member-access",
+    "DELETE /api/admin/mcp-sources/{source_id}/member-access",
     "GET /api/admin/mcp-sources",
     "GET /api/admin/mcp-sources/{source_id}",
     "GET /api/admin/mcp-catalog",

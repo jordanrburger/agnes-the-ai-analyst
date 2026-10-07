@@ -1,5 +1,3 @@
-"""The self-service per-user credential listing behind /me/connections."""
-
 from __future__ import annotations
 
 import pytest

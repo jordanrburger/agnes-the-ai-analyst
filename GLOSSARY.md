@@ -471,6 +471,10 @@ _Avoid_: surface, channel
 A telemetry session sent with a shared token whose client identity has no account yet. Admins see it; it counts toward no user until the identity is assigned.
 _Avoid_: anonymous session, orphan session
 
+**Merged Session**:
+A session that reached the instance both as telemetry and as an uploaded transcript and is listed once. The transcript wins for what it contains; telemetry adds what it lacks.
+_Avoid_: duplicate session, combined session
+
 ## Notifications
 
 What Agnes tells a person about events that concern them.
@@ -506,6 +510,10 @@ _Avoid_: MCP integration, connector, data source
 **Per-user MCP Source**:
 An MCP Source whose tools run with each person's own credential instead of one shared credential; each person connects it under My connections. Once it has enabled tools, the admin list shows its status as *Per user*, because whether it is connected depends on the person, not on the source.
 _Avoid_: personal source, user-scoped connection
+
+**Member Access**:
+An admin's standing rule on one MCP Source: these groups get every tool it offers, including tools found later when one of them connects their account. Write tools are included only when the admin allows them. Members of those groups can connect to the source before any of its tools are known.
+_Avoid_: Auto-grant, enablement, source policy
 
 **MCP Catalog**:
 The curated list of well-known MCP servers an admin can connect from, each with its endpoint and sign-in method already filled in. It lists servers; connecting one creates an MCP Source.

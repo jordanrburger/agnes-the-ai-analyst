@@ -434,6 +434,13 @@
       "chrome": "app",
       "admin": false,
       "entity": "data_app"
+    },
+    {
+      "path": "/admin/chat",
+      "spa": false,
+      "title": "Chat runners",
+      "chrome": "admin",
+      "admin": true
     }
   ]
 }

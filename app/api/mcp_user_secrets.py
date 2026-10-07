@@ -63,9 +63,7 @@ class HasSecretResponse(BaseModel):
 
 
 def _require_source_grant(source_id: str, user: dict) -> None:
-    """403 unless the caller is granted at least one tool on ``source_id``.
-
-    Uses the same ``_visible_passthrough_tools`` intersection as the connect
+    """Uses the same ``_visible_passthrough_tools`` intersection as the connect
     page and the ``/test`` endpoint (admin short-circuits to all sources), so a
     user can only read or manage their own credential for a source they're
     actually entitled to use — an ungranted caller can't probe an arbitrary
@@ -84,7 +82,12 @@ def _require_source_grant(source_id: str, user: dict) -> None:
     if caller_authority(user).is_admin:
         return
     granted_source_ids = {t["source_id"] for t in _visible_passthrough_tools(user)}
-    if source_id not in granted_source_ids:
+    if source_id in granted_source_ids:
+        return
+    from app.services.mcp_member_access import caller_has_member_access
+
+    authority = caller_authority(user)
+    if authority.restricted or not caller_has_member_access(source_id, authority.user_id):
         raise HTTPException(status_code=403, detail="not_granted")
 
 
@@ -119,6 +122,9 @@ async def set_my_secret(
         action="mcp_user_secret.set",
         resource=f"mcp_source:{source_id}",
     )
+    from app.services.mcp_member_access import discover_after_connect
+
+    await discover_after_connect(source_id, user["id"])
 
 
 @router.delete("/{source_id}/my-secret", status_code=204)
@@ -285,10 +291,6 @@ async def test_my_secret(source_id: str, user: dict = Depends(get_current_user))
     from app.api.admin_mcp import _source_url_verdict
 
     if not source.get("enabled", True):
-        # Human copy, not a machine slug: the /me/connections card renders
-        # `body.detail` straight into its status line, so a bare
-        # `mcp_source_disabled` would reach the analyst as literal snake_case.
-        # Same shape as the url-policy 400 below (Devin on #1204).
         raise HTTPException(
             status_code=409,
             detail=(f"{source.get('name') or source_id} is currently turned off by an admin, so it cannot be tested."),

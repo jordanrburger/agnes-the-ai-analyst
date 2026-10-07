@@ -1,6 +1,3 @@
-/* /admin/data-packages — the admin index of every Data Package and Memory
-   Domain. */
-
   /* Section heads are the shared `.apg-sechead` (css/admin_page.css) — the
      same row, count and type scale People, Access and Sources carry. */
   .adp-section + .adp-section { margin-top: 28px; }

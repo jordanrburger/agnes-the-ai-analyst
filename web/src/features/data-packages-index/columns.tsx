@@ -257,8 +257,6 @@ export const DOMAIN_FACETS: Facet<OverviewDomain>[] = [
   tierFacet(),
 ]
 
-// `description` is the API's displayed text, fallback sentence included, so
-// this matches the `data-search` attribute built from the same value.
 export const matchesPackage = (p: OverviewPackage, term: string) =>
   `${p.name} ${p.description} ${p.category ?? ''}`.toLowerCase().includes(term.toLowerCase())
 

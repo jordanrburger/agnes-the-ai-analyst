@@ -1,11 +1,6 @@
 """The admin inventory ``/admin/data-packages`` renders — every Data Package and
 Memory Domain on the instance, regardless of the admin's own grants.
 
-``GET /api/admin/data-packages/overview`` returns :func:`build_data_packages_overview`
-— the collection from :func:`collect_inventory` shaped as a typed model for the
-React page. It adds no repository method, so there is no DuckDB↔Postgres
-sibling to write.
-
 The model names carry an ``Inventory`` prefix because the package DETAIL read
 model (``app.services.package_overview``) already owns ``OverviewPackage``,
 ``OverviewShare`` and ``OverviewTable`` in the OpenAPI schema namespace.
@@ -20,14 +15,6 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
-
-
-# ── Displayed descriptions ─────────────────────────────────────────────────
-#
-# A package or domain without an admin-authored description renders a
-# generated sentence rather than a half-empty row. The router's card adapter
-# (`_memory_domain_entry_dict`) and this model both read these, so the Jinja
-# card and the JSON row carry the same text.
 
 
 def package_description(description: str | None, table_count: int) -> str:

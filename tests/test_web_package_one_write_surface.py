@@ -108,8 +108,6 @@ class TestTheTablesLensKeepsTheEntryPointsAndDropsTheMarkup:
 
 
 class TestThePackagePageReadsAndDoesNotWrite:
-    """The builder component carries the one write surface for a package."""
-
     def test_the_component_carries_an_edit_mode(self) -> None:
         src = COMPONENT.read_text()
         assert "'edit'" in src, "the drawer must branch on an edit mode"

@@ -21,9 +21,6 @@ const SUBTITLE =
 
 const QUERY_KEY = ['knowledge-digests'] as const
 
-// What a request in flight writes to — the digest, never the form that asked.
-// Every create shares one slot: an unsaved digest has no id to tell two of them
-// apart.
 const saveTarget = (target: DigestDetail | null) => 'save:' + (target?.id ?? 'new')
 const deleteTarget = (id: string) => 'delete:' + id
 const without = (targets: readonly string[], one: string) => {

@@ -26948,6 +26948,158 @@
         "title": "McpTurnRequest",
         "type": "object"
       },
+      "MemberAccess": {
+        "properties": {
+          "allow_writes": {
+            "title": "Allow Writes",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "group_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Group Ids",
+            "type": "array"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          }
+        },
+        "required": [
+          "source_id",
+          "enabled",
+          "group_ids",
+          "allow_writes"
+        ],
+        "title": "MemberAccess",
+        "type": "object"
+      },
+      "MemberAccessDiscovery": {
+        "properties": {
+          "attempted": {
+            "title": "Attempted",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "listed": {
+            "title": "Listed",
+            "type": "integer"
+          },
+          "registered": {
+            "title": "Registered",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attempted",
+          "listed",
+          "registered"
+        ],
+        "title": "MemberAccessDiscovery",
+        "type": "object"
+      },
+      "MemberAccessGrantChanges": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added",
+          "updated",
+          "removed"
+        ],
+        "title": "MemberAccessGrantChanges",
+        "type": "object"
+      },
+      "MemberAccessRequest": {
+        "properties": {
+          "allow_writes": {
+            "default": false,
+            "title": "Allow Writes",
+            "type": "boolean"
+          },
+          "group_ids": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Group Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "group_ids"
+        ],
+        "title": "MemberAccessRequest",
+        "type": "object"
+      },
+      "MemberAccessResult": {
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/MemberAccess"
+          },
+          "discovery": {
+            "$ref": "#/components/schemas/MemberAccessDiscovery"
+          },
+          "grants": {
+            "$ref": "#/components/schemas/MemberAccessGrantChanges"
+          }
+        },
+        "required": [
+          "access",
+          "grants",
+          "discovery"
+        ],
+        "title": "MemberAccessResult",
+        "type": "object"
+      },
       "MemberResponse": {
         "properties": {
           "active": {
@@ -59168,6 +59320,200 @@
           }
         },
         "summary": "Materialize Mcp Source",
+        "tags": [
+          "admin-mcp"
+        ]
+      }
+    },
+    "/api/admin/mcp-sources/{source_id}/member-access": {
+      "delete": {
+        "description": "Stop granting this source's future tools automatically. Grants already written stay; remove them per group with the source-grant endpoints.",
+        "operationId": "clear_mcp_source_member_access_api_admin_mcp_sources__source_id__member_access_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Mcp Source Member Access",
+        "tags": [
+          "admin-mcp"
+        ]
+      },
+      "get": {
+        "description": "Who an MCP source is enabled for. Groups with Member Access get every tool the source offers, including tools found when a member connects; write tools only when `allow_writes` is on.",
+        "operationId": "get_mcp_source_member_access_api_admin_mcp_sources__source_id__member_access_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberAccess"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Mcp Source Member Access",
+        "tags": [
+          "admin-mcp"
+        ]
+      },
+      "put": {
+        "description": "Enable an MCP source for groups. Replaces the source's group grants with exactly `group_ids`, grants every enabled tool to them (write tools only with `allow_writes`), and lists the source's tools now if a credential is available. Members of those groups can connect before any tool exists; their first connect finds the tools.",
+        "operationId": "set_mcp_source_member_access_api_admin_mcp_sources__source_id__member_access_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberAccessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberAccessResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Mcp Source Member Access",
         "tags": [
           "admin-mcp"
         ]

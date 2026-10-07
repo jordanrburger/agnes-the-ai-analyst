@@ -5937,10 +5937,6 @@ def _memory_domain_entry_dict(
     Always renders a meta line (`N items · K required` — even `0 items`)
     and a description fallback so seeded canonical domains without an
     admin-authored description don't render as half-empty cards.
-
-    Auto-membership: this dict's ``in_stack`` key mirrors
-    ``entry.materialized`` (local-download state), not raw stack membership
-    (always True post auto-membership).
     """
     meta = f"{items_count} item{'s' if items_count != 1 else ''}"
     if required_count:
@@ -6917,12 +6913,6 @@ def _simulate_preview_ctx(request: Request) -> dict | None:
     and a page that understands it can show "← Back to preview: Jane" and a
     "Re-check Jane →" return link — a closed loop, instead of dropping the
     person the moment you leave the audit.
-
-    Resolved server-side to a name plus their groups so the banner can say
-    "Jane — Everyone, product-team" rather than echoing a uuid. An unknown or
-    garbage id resolves to None and the page renders normally — the banner is
-    chrome, never a 500. The pure lookup is
-    `app.services.package_overview.resolve_simulate_preview_ctx`.
     """
     if request.query_params.get("from") != "simulate":
         return None
@@ -9148,10 +9138,6 @@ _DERIVED_SOURCES: dict[str, dict] = {
 #: `remote` rows answer server-side WITHOUT a package.
 _PACKAGEABLE_QUERY_MODES = ("", "local", "materialized")
 
-#: The verify step. The Access page's person lens previews a Library from the
-#: same `StackResolver.browse` projection `/library` runs, so it cannot drift
-#: from what they will really see. NOT the analyst page, which arrives as
-#: YOURSELF — a different question.
 _SIMULATE_LENS_HREF = "/admin/access?lens=simulate"
 
 
@@ -11275,6 +11261,18 @@ async def admin_initial_workspace_page(
 # REST API under /api/admin/mcp-sources and /api/admin/mcp-tools (built in
 # parallel; contract pinned in the RFC §5). Keeping the server side this
 # thin means a contract drift only requires touching the templates' JS.
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/chat",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+async def admin_chat_legacy_page(
+    request: Request,
+    user: dict = Depends(require_admin),
+):
+    return templates.TemplateResponse(request, "admin_chat.html", _build_context(request, user=user))
+
+
 @router.get("/admin/mcp-sources/{source_id}", response_class=HTMLResponse)
 async def admin_mcp_source_detail_page(
     source_id: str,
@@ -15427,7 +15425,9 @@ def _content_system_cards(user: dict) -> list[dict]:
         builtin = found.kind == "starter"
         slug = found.ref.split("/", 1)[1].split("@", 1)[0] if builtin else None
         example = starters.example_markdown(slug) if slug else None
-        example_title = next((line[2:].strip() for line in (example or "").splitlines() if line.startswith("# ")), None)
+        example_title = next(
+            (line[2:].strip() for line in (example or "").splitlines() if line.startswith("# ")), None
+        )
         is_style = found.content_kind == "style"
         cards.append(
             {

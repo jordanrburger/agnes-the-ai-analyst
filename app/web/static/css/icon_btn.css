@@ -1,11 +1,5 @@
 /* .icon-btn — small outline text/icon button (borderless-until-hover, with
-   `.primary`/`.danger` tinted-outline variants) — shared component.
-
-   Extracted from near-identical copies that had drifted across the admin
-   pages. Distinct from `.btn-secondary
-   .btn-sm` (flat, single tone): this component needs the tinted-outline
-   `.primary`/`.danger` states those don't carry, so it stays its own class
-   rather than folding into that pair. */
+   `.primary`/`.danger` tinted-outline variants) — shared component. */
 .icon-btn {
     background: transparent; border: 1px solid var(--ds-border); border-radius: 6px;
     padding: 5px 10px; font-size: 12px; cursor: pointer;

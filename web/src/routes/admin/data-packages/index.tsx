@@ -17,9 +17,6 @@ import {
 
 export const Route = createFileRoute('/admin/data-packages/')({ component: DataPackagesIndexRoute })
 
-/** The section head's readout, `.apg-sechead__count`: "{n} package(s)", Unlike
-    the toolbar count it always reads the unfiltered total, and while loading
-    it reads "0 <noun>s" — the head renders before the list ever does. */
 function headCount(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? '' : 's'}`
 }

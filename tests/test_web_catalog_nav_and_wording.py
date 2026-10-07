@@ -85,16 +85,6 @@ def test_projections_without_the_flag_keep_the_old_wording():
 
 
 def test_every_projection_declares_the_local_semantics():
-    """Every card projection that re-points `in_stack` at `entry.materialized`
-    must therefore ship the flag, or its cards read the old meaning.
-
-    The flag is resolved, not hardcoded: `in_stack` only means "a local copy
-    exists" under auto-membership. Under the classic subscribe model it means
-    membership again, and a card offering "Remove local copy" for a control
-    that unsubscribes tells the user they are freeing disk while they are
-    giving up access. So the guard requires the resolver, and a literal `True`
-    fails it.
-    """
     router = (ROOT / "app" / "web" / "router.py").read_text(encoding="utf-8")
     repoints = router.count('"in_stack": getattr(entry, "materialized", False),')
     flags = router.count('"in_stack_is_local": _resolve_in_stack_is_local(in_stack_is_local),')

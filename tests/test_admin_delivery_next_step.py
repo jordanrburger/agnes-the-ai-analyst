@@ -232,8 +232,6 @@ class TestEveryStepCarriesTheHonestCheck:
             assert s["verify_cta"]
 
     def test_the_verify_link_is_the_preview_not_the_analyst_page(self, seeded_app, source):
-        """Two different questions, deliberately kept apart: arriving as
-        YOURSELF is not previewing someone else's access."""
         step = _next_step(source["conn_id"])
         assert "lens=simulate" in step["verify_href"]
         assert not step["verify_href"].startswith("/catalog")

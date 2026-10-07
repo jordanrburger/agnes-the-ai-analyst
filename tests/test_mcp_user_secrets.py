@@ -577,10 +577,6 @@ def test_my_secret_test_does_not_leak_the_source_address_to_an_analyst(seeded_ap
 
 
 def test_the_disabled_refusal_reads_as_a_sentence_not_a_slug(seeded_app):
-    """The /me/connections card renders `body.detail` straight into its
-    status line, so a machine slug reaches the analyst verbatim. This branch is new — an admin turning a
-    source off is ordinary — and it must read like the other refusals here
-    (Devin on #1204)."""
     _seed_per_user_source(source_id="src_off_copy")
     # The credential gate runs first; without a stored secret this 403s and
     # never reaches the branch under test.

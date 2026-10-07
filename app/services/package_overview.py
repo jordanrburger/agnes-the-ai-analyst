@@ -1,9 +1,5 @@
 """A typed read model for ONE data package — its whole life in reading
 order: what is in it, who can use it, who actually has it.
-
-``GET /api/admin/data-packages/{pkg_id}/overview`` returns it as
-``response_model=PackageOverview`` directly, and the React package page reads
-only that endpoint.
 """
 
 from __future__ import annotations
@@ -35,12 +31,7 @@ _QUERY_MODE_WORDS: dict[str, tuple[str, str]] = {
 
 
 def _mode_words(query_mode: str | None) -> dict[str, str]:
-    """``{'label', 'word'}`` for a table's ``query_mode``.
-
-    Kept as a plain dict (not the pydantic ``OverviewTableMode`` below) —
-    ``tests/test_web_admin_package_detail.py`` compares its return value
-    against dict literals with ``==``.
-    """
+    """``{'label', 'word'}`` for a table's ``query_mode``."""
     key = (query_mode or "").strip()
     label, word = _QUERY_MODE_WORDS.get(key, (key or "—", key or "—"))
     return {"label": label, "word": word}
@@ -191,11 +182,6 @@ def build_package_overview(
     group_id: Optional[str] = None,
 ) -> Optional[PackageOverview]:
     """ONE package, end to end — what is in it, who can use it, who has it.
-
-    ``came_from`` / ``preview_user`` / ``group_id`` are the already-parsed
-    equivalent of the ``?from=simulate&user=`` / ``?from=access&group=``
-    query string, which the typed API route reads off its own declared query
-    parameters.
 
     Everything here rides EXISTING repositories — this function adds no repo
     method, so there is no DuckDB↔Postgres parity sibling to write.
@@ -352,7 +338,9 @@ def build_package_overview(
         optional = _people([s for s in sharing if s.requirement != "required"])
         cutoff = now - timedelta(days=delivery.cutoff_days)
         pulled = sum(
-            1 for uid in auto if (_aware(users_by_id[uid].get("last_pull_at")) or now - timedelta(days=3650)) >= cutoff
+            1
+            for uid in auto
+            if (_aware(users_by_id[uid].get("last_pull_at")) or now - timedelta(days=3650)) >= cutoff
         )
         delivery = OverviewDelivery(
             auto_people=len(auto),

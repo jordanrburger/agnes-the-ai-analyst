@@ -1,13 +1,3 @@
-"""Web surfaces for the skill linter (v89, Task 7):
-
-* ``/admin/store/lint`` admin curator page (the React shell over the lint API)
-* owner-visible findings on ``/marketplace/flea/{id}/edit``
-* the skill-author chat profile advertising the dry-run/lint step
-
-Reuses the ``web_client`` + ``_make_admin`` fixtures from
-``test_store_lint_api`` (fresh app per test, no LLM key → degraded lint).
-"""
-
 from __future__ import annotations
 
 from tests.test_store_api import _create_user
@@ -50,9 +40,11 @@ class TestLintIsReachable:
 
     def test_the_submissions_queue_links_the_lint_page(self, web_client):  # noqa: F811
         _, admin_cookies = _make_admin(web_client, "admin@x.com")
-        resp = web_client.get("/admin/store/submissions", cookies=admin_cookies, headers={"Accept": "text/html"})
+        resp = web_client.get(
+            "/admin/store/submissions", cookies=admin_cookies, headers={"Accept": "text/html"}
+        )
         assert resp.status_code == 200, resp.text
-        assert "/admin/store/lint" in resp.text, (
+        assert '/admin/store/lint' in resp.text, (
             "the Submissions queue no longer links /admin/store/lint — that link is the "
             "lint page's only door (see ADMIN_NAV_OFFNAV in app/web/admin_nav.py)"
         )

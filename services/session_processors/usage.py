@@ -10,6 +10,7 @@ import duckdb
 
 from services.session_pipeline.contract import ProcessorResult
 from services.session_pipeline.lib import parse_jsonl
+from services.session_processors.telemetry_merge import hand_off_to_store
 from services.session_processors.usage_lib import (
     PROCESSOR_SURFACE,
     TOKEN_COLUMNS,
@@ -66,6 +67,9 @@ class UsageProcessor:
         user_id: str | None = None,
     ) -> ProcessorResult:
         turns = parse_jsonl(session_path)
+        handed_off = hand_off_to_store(session_key, session_path.name, user_id, turns)
+        if handed_off:
+            return ProcessorResult(items_count=handed_off)
         events = list(iter_events(turns))
 
         # Derive session_id from first turn that carries one

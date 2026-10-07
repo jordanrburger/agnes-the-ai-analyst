@@ -27,6 +27,7 @@ MENU_CSS = Path("app/web/static/css/chat_row_menu.css")
 # The reference dropdown — the detail-page overflow menu this panel must match.
 DETAIL_CSS = Path("app/web/static/css/detail-page.css")
 BASE_DS = Path("app/web/templates/base_ds.html")
+LIST_STYLES = Path("app/web/templates/_conversation_list_styles.html")
 CHAT_HTML = Path("app/web/templates/chat.html")
 RAIL_HTML = Path("app/web/templates/_app_rail.html")
 
@@ -214,9 +215,24 @@ def test_panel_css_is_global_not_chat_only():
     assert MENU_CSS.exists(), "the row-menu panel needs its own globally loaded sheet"
     css = _read(MENU_CSS)
     assert ".chat-rowmenu {" in css and ".chat-rowmenu__item" in css
-    assert "css/chat_row_menu.css" in _read(BASE_DS), "base_ds.html must load the panel sheet"
+    assert "css/chat_row_menu.css" in _read(LIST_STYLES)
+    assert '{% include "_conversation_list_styles.html" %}' in _read(BASE_DS)
     # And it must not have been left behind in the /chat-only sheet.
     assert ".chat-rowmenu__item" not in _read(CHAT_CSS)
+
+
+def test_every_layout_rendering_the_rail_loads_the_conversation_list_styles():
+    styles = _read(LIST_STYLES)
+    assert "css/chat_row_menu.css" in styles
+    assert "css/agent_mark.css" in styles
+    rail_hosts = [
+        p
+        for p in Path("app/web/templates").glob("*.html")
+        if re.search(r"""{%\s*include\s+['"]_app_rail\.html['"]""", _read(p))
+    ]
+    assert {p.name for p in rail_hosts} >= {"base.html", "base_ds.html"}
+    missing = [p.name for p in rail_hosts if "_conversation_list_styles.html" not in _read(p)]
+    assert not missing, f"render the rail's chat list without its styles: {missing}"
 
 
 def test_panel_wears_the_house_dropdown_look():

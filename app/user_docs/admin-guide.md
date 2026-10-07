@@ -194,6 +194,12 @@ available to the API as `POST /api/admin/metrics/import` with
   your own account there, and use **Discover tools** to list and save the
   tools to expose. Each saved tool then has its own **Grants** page for
   choosing the groups that can call it.
+  To let groups use a server without choosing its tools first, give it
+  **Member Access** with `agnes admin mcp source member-access set <source>
+  --group <group id>`: people in those groups see it under My connections
+  and can sign in straight away, and the first person to connect makes its
+  tools available to everyone in the groups. Tools that change data are
+  included only with `--allow-writes`.
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from.
 
@@ -326,13 +332,34 @@ or unassigned.
   session count until its identity is assigned. Assigning it moves it to
   the account within a minute.
 - Totals of telemetry sessions include the model calls of subagents; the
-  Tokens tooltip shows their share. An uploaded Claude Code session does not
-  include them, so the two are not directly comparable.
+  Tokens tooltip shows their share. A session that was only uploaded as a
+  Claude Code transcript does not include them, so the two are not directly
+  comparable.
+- A session that arrives both as telemetry and as an uploaded transcript is
+  listed once, as **Uploaded + telemetry**, whichever comes first. The
+  uploaded transcript wins for what it contains, and telemetry adds what the
+  transcript lacks, such as subagent model calls; for Codex the uploaded
+  transcript replaces the telemetry rows. When telemetry came through a
+  proxy that hides request ids, the transcript's model calls replace the
+  ones telemetry recorded for the same session.
+- When the telemetry and the transcript of one session belong to two
+  different verified accounts (a shared machine), they stay two rows. A
+  transcript whose name is not its session's own, such as a resumed session
+  or a subagent file, is also processed on its own. `agnes admin telemetry
+  ingest-status` counts such sessions as duplicate summaries.
 - The **Source** filter, and `agnes admin sessions list --source upload` or
-  `--source telemetry`, narrow the page to one origin.
+  `--source telemetry`, narrow the page to one origin. A merged session
+  ("Uploaded + telemetry") appears under the telemetry filter, not the
+  upload one.
 - Deleting a telemetry session, through retention or by deleting the
   account, removes it from these overviews together with its tags, note
-  and review state.
+  and review state. When retention removes the telemetry of a merged
+  session, the uploaded transcript keeps its tags, note and review state
+  and reappears as a plain upload.
+- Deleting an uploaded transcript also removes its content from a merged
+  session, including the telemetry content the transcript had replaced. For
+  a Codex session that is the whole session; for a Claude Code session only
+  telemetry the transcript never covered remains.
 
 ### From the CLI (technical)
 
