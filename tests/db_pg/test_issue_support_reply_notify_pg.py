@@ -133,7 +133,7 @@ def test_a_failing_notification_never_fails_the_push(env, monkeypatch):
     assert _inbox(env) == []
 
 
-def test_one_ticket_twice_in_a_batch_is_one_item_titled_by_the_later_change(env):
+def test_one_ticket_twice_in_a_batch_is_one_item_titled_by_the_stored_status(env):
     first = _change(env, comments=[_comment("100")], status="open", updated_at=T0)
     second = _change(
         env, comments=[_comment("100"), _comment("101", created_at=T1)], status="awaiting_customer", updated_at=T1
@@ -148,18 +148,16 @@ def _report(**over) -> dict:
     return {"id": "iss_1", "number": 7, "title": "Tables render raw", "external_key": "AGNES-8", **over}
 
 
-def test_the_headline_follows_the_pushed_status_not_the_stored_one():
+def test_the_event_is_keyed_on_the_trackers_comment_id():
     from app.services.issue_reply_notify import reply_payload
 
-    payload = reply_payload(_report(status="resolved"), status="awaiting_customer", external_comment_id="100")
-    assert payload["title"] == "Support is waiting for your reply on AGNES-8 “Tables render raw”"
-    assert payload["event_key"] == "issue_comment:iss_1:100"
+    assert reply_payload(_report(), external_comment_id="100")["event_key"] == "issue_comment:iss_1:100"
 
 
 def test_a_report_without_a_ticket_key_is_named_by_its_number():
     from app.services.issue_reply_notify import reply_payload
 
-    payload = reply_payload(_report(external_key=None), status="open", external_comment_id="100")
+    payload = reply_payload(_report(external_key=None), external_comment_id="100")
     assert payload["title"] == "Support replied on #7 “Tables render raw”"
 
 
@@ -167,6 +165,6 @@ def test_a_long_title_is_cut_inside_its_quotes():
     from app.notifications import INBOX_TITLE_MAX
     from app.services.issue_reply_notify import reply_payload
 
-    title = reply_payload(_report(title="word " * 80), status="open", external_comment_id="100")["title"]
+    title = reply_payload(_report(title="word " * 80), external_comment_id="100")["title"]
     assert len(title) <= INBOX_TITLE_MAX
     assert title.endswith("\u2026”")

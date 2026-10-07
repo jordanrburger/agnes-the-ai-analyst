@@ -121,7 +121,7 @@ place to learn that the ball is yours. When support replies, the reporter
 also gets a [notification](../app/user_docs/notifications.md) (kind
 `issue_support_reply`) that opens the report: "Support replied on AGNES-8
 “…”", or "Support is waiting for your reply on …" when the report is
-`awaiting_customer` in that push. One per ticket per push from the tracker,
+`awaiting_customer`. One per ticket per push from the tracker,
 however many replies it carries, keyed on the tracker's id for one of them,
 so a re-push never repeats it. The reporter's own emailed replies and status
 changes alone notify nobody. A reminder from the tracker is a reply like any

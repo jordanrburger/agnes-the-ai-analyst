@@ -197,15 +197,9 @@ class TestComments:
             comments=[_comment("4", kind="support")],
         )
 
-        assert first["new_support_comment_ids"] == ["1"]
-        assert again["new_support_comment_ids"] == ["3"]
-        assert stale["new_support_comment_ids"] == []
-
-    def test_an_unknown_issue_returns_no_support_comments(self, repo):
-        result = repo.apply_external_change(
-            "iss_missing", status="open", external_category=None, external_updated_at=T0, comments=[]
-        )
-        assert result["new_support_comment_ids"] == []
+        assert first["last_new_support_comment_id"] == "1"
+        assert again["last_new_support_comment_id"] == "3"
+        assert stale["last_new_support_comment_id"] is None
 
     def test_author_kind_is_taken_verbatim(self, repo, issue):
         """Never re-derived. The sender classifies identity-first."""
