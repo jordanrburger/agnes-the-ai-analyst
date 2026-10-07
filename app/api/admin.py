@@ -4319,6 +4319,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "mcp": {
+        "oauth_redirect_uri_allowlist": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Full list of allowed redirect-URI prefixes. Absent = built-in list; "
+                "setting it replaces the built-in list. Loopback (127.0.0.1, ::1, "
+                "localhost, any port) is always allowed. Entries ending in / allow "
+                "paths with that prefix; other entries match an exact path. Defaults: "
+                "https://claude.ai/api/mcp/auth_callback, "
+                "https://claude.com/api/mcp/auth_callback, "
+                "claude://claude.ai/mcp-auth-callback/, https://vscode.dev/redirect, "
+                "https://insiders.vscode.dev/redirect, "
+                "https://chatgpt.com/connector_platform_oauth_redirect, "
+                "https://chatgpt.com/connector/oauth/, "
+                "https://www.cursor.com/agents/mcp/oauth/callback, "
+                "cursor://anysphere.cursor-mcp/oauth/."
+            ),
+        },
         "allow_query_param_token": {
             "kind": "bool",
             "default": _flag_default("mcp", "allow_query_param_token", False),
@@ -6227,9 +6246,10 @@ def _known_fields_resolved() -> dict:
     """
     import copy
 
-    from app.instance_config import preset_flag_default, preset_knob_default
+    from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS, preset_flag_default, preset_knob_default
 
     fields = copy.deepcopy(_KNOWN_FIELDS)
+    fields["mcp"]["oauth_redirect_uri_allowlist"]["default"] = list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)
     fields["features"]["stack_auto_membership"]["default"] = preset_flag_default("stack_auto_membership")
     fields["instance"]["theme"]["default"] = preset_knob_default("theme")
     # Same one-tier-up failure for the Keboola multi-project mode: the
