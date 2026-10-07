@@ -115,6 +115,12 @@
     if (!opts.resourceType || !opts.resourceId) return;
     build();
     current = opts;
+    // A running coach-mark sits on a higher layer than any dialog and would
+    // paint over this one; take it down the way the chat does when the user
+    // acts (not marked seen, so it can be replayed).
+    if (document.querySelector('.tour-overlay')) {
+      import(window._agTourUrl || '/static/js/tour.js').then(function (m) { m.dismissActiveTour(); }).catch(function () {});
+    }
     els.root.hidden = false;
     els.err.hidden = true;
     els.note.hidden = true;
@@ -298,7 +304,9 @@
     line.dataset.groupId = groupId;
     var who = d.decided_by_name ? 'Declined by ' + d.decided_by_name : 'Declined by an admin';
     var date = d.decided_at ? fmtDate(d.decided_at) : '';
-    var text = who + (date ? ' on ' + date : '') + (d.note ? ': \u201c' + d.note + '\u201d.' : '.') + ' ';
+    var note = d.note ? String(d.note).trim() : '';
+    var text = who + (date ? ' on ' + date : '') +
+      (note ? ': \u201c' + note + '\u201d' + (/[.!?]$/.test(note) ? '' : '.') : '.') + ' ';
     line.appendChild(document.createTextNode(text));
     var btn = document.createElement('button');
     btn.type = 'button';

@@ -198,7 +198,11 @@ function AdminAgentsRoute() {
               <Note
                 tone="warn"
                 id="adm-ag-pending"
-                action={{ label: 'Show only these', onClick: showWaiting, variant: 'primary' }}
+                action={
+                  selection[WAITING_FACET_KEY]?.includes(WAITING_FACET_VALUE)
+                    ? undefined
+                    : { label: 'Show only these', onClick: showWaiting, variant: 'primary' }
+                }
               >
                 {pendingText(inventory.pending_total)}
               </Note>

@@ -32,32 +32,43 @@ def _node(script: str) -> dict:
     return json.loads(out.stdout)
 
 
-# ─── SA-10: one readable chip ────────────────────────────────────────────────
+# ─── SA-10: readable chips — who has it, plus any status that needs the owner ─
 
 
 @pytest.mark.parametrize(
-    ("sharing", "label", "tone"),
+    ("sharing", "chips"),
     [
-        ({"visibility": "private", "groups": [], "pending": [], "rejected": []}, "Not shared", "none"),
-        ({"visibility": "shared", "groups": ["Finance"], "pending": [], "rejected": []}, "Finance", "shared"),
-        ({"visibility": "shared", "groups": ["A", "B", "C"], "pending": [], "rejected": []}, "3 groups", "shared"),
-        ({"visibility": "workspace", "groups": ["Everyone"], "pending": [], "rejected": []}, "Everyone", "shared"),
-        ({"visibility": "private", "groups": [], "pending": ["Everyone"], "rejected": []}, "Waiting for approval", "waiting"),
-        ({"visibility": "shared", "groups": ["A"], "pending": ["B"], "rejected": ["C"]}, "Declined", "declined"),
+        ({"visibility": "private", "groups": [], "pending": [], "rejected": []}, [("Not shared", "none")]),
+        ({"visibility": "shared", "groups": ["Finance"], "pending": [], "rejected": []}, [("Finance", "shared")]),
+        ({"visibility": "shared", "groups": ["A", "B", "C"], "pending": [], "rejected": []}, [("3 groups", "shared")]),
+        ({"visibility": "workspace", "groups": ["Everyone"], "pending": [], "rejected": []}, [("Everyone", "shared")]),
+        (
+            {"visibility": "private", "groups": [], "pending": ["Everyone"], "rejected": []},
+            [("Waiting for approval", "waiting")],
+        ),
+        # A decline never hides who already has the agent.
+        (
+            {"visibility": "shared", "groups": ["A"], "pending": ["B"], "rejected": ["C"]},
+            [("A", "shared"), ("Declined", "declined")],
+        ),
+        (
+            {"visibility": "shared", "groups": ["A", "B"], "pending": ["C"], "rejected": []},
+            [("2 groups", "shared"), ("Waiting for approval", "waiting")],
+        ),
     ],
 )
-def test_sharing_chip_states(sharing, label, tone):
+def test_sharing_chip_states(sharing, chips):
     script = "\n".join(
         [
             extract_function(TEMPLATE, "sharingSummary"),
-            extract_function(TEMPLATE, "sharingChip"),
+            extract_function(TEMPLATE, "sharingChips"),
             "function cardOf(a) { return a.card; }",
             f"const a = {{ card: {{ sharing: {json.dumps(sharing)} }} }};",
-            "const c = sharingChip(sharingSummary(a), a.card.sharing);",
+            "const c = sharingChips(sharingSummary(a), a.card.sharing).map(x => [x.label, x.tone]);",
             "process.stdout.write(JSON.stringify(c));",
         ]
     )
-    assert _node(script) == {"label": label, "tone": tone}
+    assert _node(script) == [list(c) for c in chips]
 
 
 def test_chip_has_no_count_or_dot():

@@ -41,7 +41,7 @@ describe('AGENT_FACETS', () => {
   it('buckets agents with waiting requests under Waiting for approval', () => {
     expect(facetValues('waiting', ROW)).toEqual([])
     const waiting = { ...ROW, pending_shares: [{ request_id: 'r1' }] } as unknown as AdminAgentRow
-    expect(facetValues('waiting', waiting)).toEqual(['Waiting for approval'])
+    expect(facetValues('waiting', waiting)).toEqual(['Only these'])
   })
 
   it('buckets unreadable tokens as Unknown, not no live tokens', () => {

@@ -14,7 +14,7 @@ const OWNER_FACET: Record<AdminAgentRow['owner_state'], string> = {
 export const LEAVER_FACET_KEY = 'leaver'
 export const LEAVER_FACET_VALUE = 'Left behind only'
 export const WAITING_FACET_KEY = 'waiting'
-export const WAITING_FACET_VALUE = 'Waiting for approval'
+export const WAITING_FACET_VALUE = 'Only these'
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`

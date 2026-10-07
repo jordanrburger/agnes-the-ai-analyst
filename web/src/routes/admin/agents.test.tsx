@@ -302,7 +302,7 @@ describe('AdminAgentsPage', () => {
       await screen.findByText('Pipeline notes')
       await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
       await userEvent.click(screen.getByRole('button', { name: /^Waiting for approval/ }))
-      await userEvent.click(screen.getByRole('checkbox', { name: 'Waiting for approval' }))
+      await userEvent.click(screen.getByRole('checkbox', { name: 'Only these' }))
       await userEvent.click(screen.getByRole('button', { name: 'Done' }))
       expect(screen.queryByText('Revenue helper')).toBeNull()
       expect(screen.getByText('Pipeline notes')).toBeInTheDocument()
@@ -317,6 +317,7 @@ describe('AdminAgentsPage', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Show only these' }))
       await waitFor(() => expect(screen.queryByText('Revenue helper')).toBeNull())
       expect(screen.getByText('Pipeline notes')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Show only these' })).toBeNull()
     })
 
     it('says so when the request queue could not be read', async () => {
