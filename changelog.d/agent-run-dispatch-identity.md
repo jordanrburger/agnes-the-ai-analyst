@@ -8,7 +8,9 @@
   the session of a run that is still going records a stop on the run; its later
   purchases, and those of agents it delegated to, are refused with
   `run_cancelled`, and the run closes `cancelled` with `error_code:
-  session_purged`.
+  session_purged`. A permanent delete records the stop before it tears the
+  sandbox down, and answers `503 run_fence_unavailable` (deleting nothing) if
+  it cannot.
 
 ### Changed
 - **On Postgres every agent run is recorded before it starts.** API calls,

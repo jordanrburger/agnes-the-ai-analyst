@@ -2139,6 +2139,21 @@ async def set_session_archived(
     return {"id": chat_id, "archived": body.archived}
 
 
+def _fence_runs_before_teardown(chat_id: str) -> None:
+    from src.repositories import RequiresPostgresBackend, agent_runs_repo
+
+    try:
+        agent_runs_repo().fence_sessions([chat_id])
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("permanent delete: could not stop the runs of %s before teardown", chat_id)
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "run_fence_unavailable", "message": "the conversation could not be stopped; retry"},
+        ) from None
+
+
 @router.delete("/sessions/{chat_id}/permanent", status_code=204)
 async def delete_session_permanently(
     chat_id: str,
@@ -2179,6 +2194,7 @@ async def delete_session_permanently(
         # `require_archived=` on the delete below, which decides the
         # condition inside the statement.
         raise HTTPException(409, detail=dict(_NOT_ARCHIVED_DETAIL))
+    await asyncio.to_thread(_fence_runs_before_teardown, chat_id)
     # A teardown that FAILED must not be followed by deleting the row
     # (Devin Review on #2529, round 10): the session row is the only handle
     # an operator has on a sandbox that is still running, so deleting it

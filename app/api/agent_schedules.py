@@ -513,8 +513,6 @@ def _enqueue_schedule_job(
     validates the final answer against `response_format` but never adds the
     JSON directive itself -- only whoever enqueues the job does. Without it a
     schedule's prose answer fails EVERY run with `schema_validation_failed`.
-    `row["prompt"]` stays what `agent_runs.prompt` records: the directive is
-    transport, not authorship.
     """
     response_format = row.get("response_format")
     prompt = row["prompt"]

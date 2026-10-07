@@ -388,3 +388,32 @@ def test_an_unfenced_signer_is_why_cancel_surfaces_ship_after_the_fence(env, mon
     other = _mandate(env, session_id=session)
     with pytest.raises(WalletRefused):
         _reserve(env, other, session)
+
+
+def test_a_teardown_that_finalizes_the_run_first_still_leaves_it_fenced(env):
+    parent = _session(env, "chat_a")
+    child = _session(env, "chat_child", delegated_from=parent)
+    _run(env, "run_a", parent)
+    _run(env, "run_child", child, trigger_kind="delegation")
+    mandate = _mandate(env)
+    own = _reserve(env, mandate, parent)
+    assert env.runs.fence_sessions([parent]) == 1
+    assert env.runs.close_run("run_a", "succeeded", summary="done") is True
+    env.runs.scrub_sessions([parent])
+    run = env.runs.get("run_a")
+    assert (run["session_id"], run["status"], run["error_code"]) == ("chat_a", "cancelled", "session_purged")
+    assert _sign(env, own) is False
+    assert _state(env, own["id"]) == ("released", Refusal.run_cancelled.value)
+    with pytest.raises(WalletRefused) as refused:
+        _reserve(env, mandate, child)
+    assert refused.value.code is Refusal.run_cancelled
+
+
+def test_without_the_pre_teardown_fence_a_finalized_run_loses_its_fence(env):
+    session = _session(env, "chat_a")
+    _run(env, "run_a", session)
+    purchase = _reserve(env, _mandate(env), session)
+    env.runs.close_run("run_a", "succeeded")
+    env.runs.scrub_sessions([session])
+    assert env.runs.get("run_a")["session_id"] is None
+    assert _sign(env, purchase) is True

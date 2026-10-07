@@ -1300,9 +1300,6 @@ def test_responses_matching_schema_persists_the_outcome(env, monkeypatch):
 
 
 def test_responses_timed_out_partial_answer_waits_for_the_turn_instead(env, monkeypatch):
-    """A wait that timed out while the answer was still being written must not
-    serve that partial answer and close the run: the turn is still running.
-    The call degrades to the job that keeps waiting on the same turn."""
     import app.api.agent_runtime as runtime
     from src.repositories import jobs_repo
 

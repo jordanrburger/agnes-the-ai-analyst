@@ -342,9 +342,6 @@ def test_sync_timeout_degrades_to_background_job(env, monkeypatch):
 
 
 def test_sync_timeout_with_partial_answer_degrades_while_the_turn_runs(env, monkeypatch):
-    """The wait timed out while the answer was still being written: that text
-    is not the answer, so the call degrades to the job that keeps waiting on
-    the same session instead of serving it as a 200."""
     _patch_run_one_shot(monkeypatch, chat_id="chat-partial", answer="partial, still writi", timed_out=True)
     r = env["client"].post(
         "/api/v1/agents/support-bot/responses",
@@ -360,9 +357,6 @@ def test_sync_timeout_with_partial_answer_degrades_while_the_turn_runs(env, monk
 
 
 def test_sync_timeout_after_the_turn_ended_returns_200_not_job(env, monkeypatch):
-    """`timed_out=True` but the turn had already ended (its `done` frame was
-    missed by a hair) — serve the answer now (200) instead of degrading to a
-    background job for an answer already complete."""
     calls = []
     _patch_run_one_shot(
         monkeypatch,

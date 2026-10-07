@@ -747,9 +747,6 @@ class TestFire:
         assert len(_jobs(env)) == 1
 
     def test_a_job_an_older_replica_queued_without_its_run_is_bound_by_the_retry(self, trig_env, monkeypatch):
-        """A job queued without its run (an older replica enqueued first and
-        opened the run after, and died in between): the sender's retry opens
-        the run bound to that same job, never a second job."""
         env = trig_env
         t = _created(env)
         from app.chat import agent_jobs
