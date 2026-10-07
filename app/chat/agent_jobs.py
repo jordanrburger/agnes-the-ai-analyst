@@ -137,17 +137,23 @@ def finalize_job(
     return won
 
 
-def resolve_job(job_id: str, *, generation: int | None = None, require_expired: bool = False) -> bool:
+def resolve_job(
+    job_id: str, *, generation: int | None = None, require_expired: bool = False, settle_retry: bool = True
+) -> bool:
     job = _jobs().get(job_id) or {"id": job_id}
     decision = protocol().resolve(
         job_id,
         generation=generation,
         require_expired=require_expired,
         deliveries_for=lambda status: deliveries_for(job, status),
+        only_without_outcome=True,
     )
-    if decision is not None:
-        after_terminal(job_id)
-    return decision is not None
+    if decision is None:
+        return False
+    if decision.get("has_outcome"):
+        return settle_retry and settle_from_outcome(job_id, generation, settle_retry=False)
+    after_terminal(job_id)
+    return True
 
 
 def reconcile_job(job_id: str) -> bool:
@@ -191,7 +197,7 @@ def _run_result_from_outcome(binding: Mapping[str, Any], row: Mapping[str, Any])
     }
 
 
-def settle_from_outcome(job_id: str, generation: int | None = None) -> bool:
+def settle_from_outcome(job_id: str, generation: int | None = None, *, settle_retry: bool = True) -> bool:
     repo = protocol()
     binding = repo.get_binding(job_id)
     if binding is None or binding["state"] == TERMINAL:
@@ -203,7 +209,7 @@ def settle_from_outcome(job_id: str, generation: int | None = None) -> bool:
     if binding.get("chat_id") and binding.get("turn_id"):
         row = repo.get_turn_outcome(binding["chat_id"], binding["turn_id"])
     if row is None or row.get("job_id") != job_id or row["kind"] not in SETTLED_TURN_KINDS:
-        return resolve_job(job_id, generation=current)
+        return resolve_job(job_id, generation=current, settle_retry=settle_retry)
     job = _jobs().get(job_id)
     if job is None:
         return False

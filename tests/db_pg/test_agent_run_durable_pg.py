@@ -630,3 +630,46 @@ def test_reconciling_a_reaped_run_inserts_its_terminal_deliveries_once(env):
     assert _destinations(hooked["id"]) == [("webhook", "wh_a"), ("webhook", "wh_b")]
     payloads = [json.loads(r["payload_json"]) for r in _deliveries(env, hooked["id"])]
     assert {p["event_id"] for p in payloads} == {f"evt_{hooked['id']}_terminal"}
+
+
+def test_raw_resolution_refuses_to_decide_a_turn_that_has_an_outcome(env, chat_x):
+    job_id, generation = _handed_off_with_answer(env)
+
+    decision = env.protocol.resolve(job_id, generation=generation, only_without_outcome=True)
+
+    assert decision == {"job_id": job_id, "has_outcome": True}
+    assert env.jobs.get(job_id)["status"] == "running"
+    assert env.protocol.get_binding(job_id)["state"] == "running"
+    assert _deliveries(env, job_id) == []
+
+
+def test_an_outcome_written_after_the_settle_read_still_goes_through_the_pipeline(env, chat_x, monkeypatch):
+    from app.chat import structured_output
+    from src.repositories.agent_job_protocol_pg import AgentJobProtocolPgRepository
+
+    monkeypatch.setattr(structured_output, "validate", lambda answer, fmt: (False, None, "missing field x"))
+    job_id, generation = _handed_off_with_answer(env, response_format={"type": "object"})
+    real_read = AgentJobProtocolPgRepository.get_turn_outcome
+    reads = []
+
+    def _read_before_the_write(self, chat_id, turn_id):
+        reads.append(chat_id)
+        return None if len(reads) == 1 else real_read(self, chat_id, turn_id)
+
+    monkeypatch.setattr(AgentJobProtocolPgRepository, "get_turn_outcome", _read_before_the_write)
+
+    assert agent_jobs.settle_from_outcome(job_id, generation)
+
+    _assert_failed_schema_validation(env, job_id)
+
+
+def test_a_settle_that_never_sees_the_outcome_leaves_the_job_for_the_sweeper(env, chat_x, monkeypatch):
+    from src.repositories.agent_job_protocol_pg import AgentJobProtocolPgRepository
+
+    job_id, generation = _handed_off_with_answer(env)
+    monkeypatch.setattr(AgentJobProtocolPgRepository, "get_turn_outcome", lambda self, chat_id, turn_id: None)
+
+    assert not agent_jobs.settle_from_outcome(job_id, generation)
+
+    assert env.jobs.get(job_id)["status"] == "running"
+    assert env.protocol.get_binding(job_id)["state"] == "running"

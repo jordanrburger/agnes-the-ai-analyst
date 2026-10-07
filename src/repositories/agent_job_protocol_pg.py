@@ -712,6 +712,7 @@ class AgentJobProtocolPgRepository:
         require_expired: bool = False,
         run_fields: Mapping[str, Any] | None = None,
         deliveries_for: Callable[[str], Iterable[Mapping[str, Any]]] | None = None,
+        only_without_outcome: bool = False,
     ) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
             job, binding = _enter(conn, job_id)
@@ -723,6 +724,8 @@ class AgentJobProtocolPgRepository:
                 return None
             if require_expired and not self._expired(job, binding, _now()):
                 return None
+            if only_without_outcome and self._has_settled_outcome(conn, binding):
+                return {"job_id": job_id, "has_outcome": True}
             decision = self._decide(conn, binding)
             won = self._finalize_locked(
                 conn,
@@ -748,19 +751,28 @@ class AgentJobProtocolPgRepository:
         return lease is not None and lease < now
 
     @staticmethod
-    def _decide(conn: Connection, binding: dict[str, Any]) -> dict[str, Any]:
+    def _bound_outcome(conn: Connection, binding: dict[str, Any]) -> Any:
+        if not (binding["chat_id"] and binding["turn_id"]):
+            return None
+        return (
+            conn.execute(
+                sa.text("SELECT * FROM agent_turn_outcomes WHERE chat_id = :c AND turn_id = :t AND job_id = :j"),
+                {"c": binding["chat_id"], "t": binding["turn_id"], "j": binding["job_id"]},
+            )
+            .mappings()
+            .first()
+        )
+
+    @classmethod
+    def _has_settled_outcome(cls, conn: Connection, binding: dict[str, Any]) -> bool:
+        row = cls._bound_outcome(conn, binding)
+        return row is not None and row["kind"] in SETTLED_TURN_KINDS
+
+    @classmethod
+    def _decide(cls, conn: Connection, binding: dict[str, Any]) -> dict[str, Any]:
         if binding["state"] == NOT_STARTED:
             return {"status": "failed", "outcome": OUTCOME_FAILED, "error": NOT_DISPATCHED_ERROR}
-        row = None
-        if binding["chat_id"] and binding["turn_id"]:
-            row = (
-                conn.execute(
-                    sa.text("SELECT * FROM agent_turn_outcomes WHERE chat_id = :c AND turn_id = :t AND job_id = :j"),
-                    {"c": binding["chat_id"], "t": binding["turn_id"], "j": binding["job_id"]},
-                )
-                .mappings()
-                .first()
-            )
+        row = cls._bound_outcome(conn, binding)
         if row is not None and row["kind"] == TURN_FINAL:
             result: dict[str, Any] = {"answer": row["answer"], "session_id": binding["chat_id"]}
             if row["unattended_denials"] is not None:
