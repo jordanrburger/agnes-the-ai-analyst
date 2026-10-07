@@ -2634,7 +2634,13 @@ def register_foundation_tools(
         from app.chat import runner as chat_runner
 
         params: dict[str, Any] = {"limit": max(1, min(200, int(limit)))}
-        for name, value in (("agent", agent), ("status", status), ("since", since), ("until", until), ("cursor", cursor)):
+        for name, value in (
+            ("agent", agent),
+            ("status", status),
+            ("since", since),
+            ("until", until),
+            ("cursor", cursor),
+        ):
             if value.strip():
                 params[name] = value.strip()
         status_code, data = await _wallet_call("GET", "/api/v1/wallet/my/purchases", params=params)
@@ -3266,15 +3272,18 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False)
-    async def collection_folder_reindex(collection_id: str, path: str, confirm_large: bool = False) -> dict:
+    async def collection_folder_reindex(
+        collection_id: str, path: str = "", link: str = "", confirm_large: bool = False
+    ) -> dict:
         """Reindex one SharePoint folder of a Collection now, apart from the connection's background sync.
 
         Use when a user says files they just added to (or deleted from) a
-        SharePoint folder are missing from a Collection. New and changed files
-        in the folder and all its subfolders are indexed, and files deleted
-        from it are removed. Pick the deepest folder that holds what the user
-        is missing: a smaller folder finishes sooner. Any reader of the
-        Collection may ask for it.
+        SharePoint folder are missing from a Collection, or pastes a link to
+        a SharePoint folder and asks to bring it up to date. New and changed
+        files in the folder and all its subfolders are indexed, and files
+        deleted from it are removed. Give exactly one of ``path`` or ``link``.
+        Pick the deepest folder that holds what the user is missing: a smaller
+        folder finishes sooner.
 
         A folder of more than 5,000 files is not started on the first call:
         the answer is ``{"error": "folder_is_large", "path", "files_in_folder",
@@ -3283,20 +3292,25 @@ def register_foundation_tools(
         minutes; "warning": hours, suggest a subfolder), and call again with
         ``confirm_large=true`` only after they agree. Otherwise the answer is
         the queued job; the user sees the result in the Library. A 404
-        ``folder_not_reindexable`` means the path is not a folder this
-        Collection already shows.
+        ``folder_not_reindexable`` means the folder is not part of this
+        Collection that the caller may reindex.
 
         Args:
             collection_id: Collection id from ``collections_list`` (``col_...``).
             path: Folder path inside the SharePoint library, as the Collection
-                shows it in file paths (e.g. ``Projects/Aurora``).
+                shows it in file paths (e.g. ``Projects/Aurora``). The
+                Collection must already show a file under it.
+            link: A SharePoint link to the folder exactly as the user pasted it
+                (the address-bar URL or a "Copy link" sharing link). Works for
+                a brand-new folder the Collection does not show yet.
             confirm_large: True only after the user agreed to reindex a folder
                 this tool reported as ``folder_is_large``.
         """
+        target = {"link": link} if link else {"path": path}
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/collections/{_path_segment(collection_id)}/folder-reindex",
-                json={"path": path, "confirm_large": confirm_large},
+                json={**target, "confirm_large": confirm_large},
                 headers=headers_fn(),
                 timeout=60,
             )

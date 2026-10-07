@@ -89,3 +89,38 @@ def test_no_button_on_the_duckdb_app_state_backend(seeded_app, collection, feed,
 )
 def test_the_size_level_follows_the_folder_file_count(files, level):
     assert route_module.folder_size_level(files) == level
+
+
+LINK = "https://agnes.sharepoint.com/:f:/s/team/EabcDEF"
+
+
+def _link_resolves_to(monkeypatch, result):
+    from connectors.sharepoint.folder_reindex import ResolvedFolder
+
+    async def _resolve_link(collection_id, link, *, can_access):
+        if result is None:
+            from connectors.sharepoint.folder_reindex import FolderRefusal, RefusalReason
+
+            return FolderRefusal(RefusalReason.NOT_FOUND)
+        return ResolvedFolder("conn1", "b!drive1", "b!drive1", "01NEW", collection_id, result, (collection_id,))
+
+    monkeypatch.setattr(route_module, "resolve_link", _resolve_link)
+
+
+def test_a_pasted_link_filters_to_its_folder_and_offers_the_button_even_before_it_is_shown(
+    seeded_app, collection, feed, monkeypatch
+):
+    _link_resolves_to(monkeypatch, "Projects/Brand New")
+    html = _page(seeded_app, collection["slug"], f"?q={LINK}")
+    assert "Reindex folder “Projects/Brand New”" in html
+    assert f'data-link="{LINK}"' in html
+    assert 'value="Projects/Brand New"' in html
+
+
+def test_a_link_that_is_not_a_folder_of_the_collection_says_so_and_offers_nothing(
+    seeded_app, collection, feed, monkeypatch
+):
+    _link_resolves_to(monkeypatch, None)
+    html = _page(seeded_app, collection["slug"], f"?q={LINK}")
+    assert "This SharePoint link is not a folder of this collection that you can reindex." in html
+    assert 'id="folder-reindex-btn"' not in html

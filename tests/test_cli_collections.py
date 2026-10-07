@@ -898,7 +898,13 @@ def test_reindex_folder_queues_and_waits_until_done(monkeypatch):
 
     def fake_post(path, payload):
         posts.append((path, payload))
-        return {"job_id": "job_1", "state": "queued", "files_in_folder": 12_000, "size_level": "notice"}
+        return {
+            "job_id": "job_1",
+            "state": "queued",
+            "path": "Projects/Aurora",
+            "files_in_folder": 12_000,
+            "size_level": "notice",
+        }
 
     with (
         patch("cli.commands.collections.api_post_json", fake_post),
@@ -998,3 +1004,22 @@ def test_reindex_folder_refusal_hints_the_next_step():
         r = runner.invoke(collections_app, ["reindex-folder", "col_1", "Nope"])
     assert r.exit_code == 1
     assert "agnes collections show col_1" in r.output
+
+
+def test_reindex_folder_sends_a_pasted_sharepoint_link_as_a_link():
+    posts: list = []
+
+    def fake_post(path, payload):
+        posts.append(payload)
+        return {"job_id": "job_1", "state": "queued", "path": "Projects/New", "files_in_folder": 0, "size_level": None}
+
+    link = "https://contoso.sharepoint.com/:f:/s/team/EabcDEF"
+    with (
+        patch("cli.commands.collections.api_post_json", fake_post),
+        patch("cli.commands.collections.api_get_json", lambda path: _reindex_status("queued", path="Projects/New")),
+    ):
+        r = runner.invoke(collections_app, ["reindex-folder", "col_1", link])
+
+    assert r.exit_code == 0, r.output
+    assert posts == [{"link": link}]
+    assert "in Projects/New" in r.output

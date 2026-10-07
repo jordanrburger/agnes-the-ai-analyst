@@ -5677,10 +5677,13 @@ restricted principal cannot own an artifact).
 
 `POST …/folder-reindex` (Folder Reindex, #3622) queues a reindex of one
 SharePoint folder of the collection, apart from the connection's background
-sync. Body `{path, confirm_large}`: the folder's drive-relative path as the
-collection shows it in file paths, and `confirm_large` (default `false`). Any reader of the collection may call it; the caller must
+sync. Body `{path}` — the folder's drive-relative path as the collection shows
+it in file paths — or `{link}`, a SharePoint URL to the folder (address bar or
+"Copy link"); exactly one, plus `confirm_large` (default `false`). A `link` must be `https` on the host of a drive that
+feeds the collection, is resolved with Graph `/shares/{token}/driveItem`, and
+works for a folder the collection does not show yet. Any reader of the collection may call it; the caller must
 also be able to read every collection the folder's files are routed to. It
-answers `202 {job_id, state, files_in_folder, size_level}` — `size_level` is
+answers `202 {job_id, state, path, files_in_folder, size_level}` — `size_level` is
 `null`, `notice` (over 5,000 indexed files) or `warning` (over 50,000), and
 `files_in_folder` is capped at 50,001. A folder over 5,000 indexed files with
 `confirm_large` false queues nothing and answers `409 {"error":
@@ -5689,8 +5692,10 @@ person and repeats the request with `confirm_large: true`. Every refusal (a path
 does not show, an anonymised or ambiguous source, an excluded subtree, a
 folder routed to another collection, a destination the caller cannot read)
 is the same `404 {"error": "folder_not_reindexable"}`, so the endpoint cannot
-be used to probe for folders; the reason goes to the server log. `403` for an
-agent or co-session principal, `502 sharepoint_unavailable` when Graph does
+be used to probe for folders; the reason goes to the server log. An agent
+principal is authorized through its own effective scope for every destination
+collection, and the audit record names the agent; `403` for a co-session or
+data-app viewer principal, `502 sharepoint_unavailable` when Graph does
 not answer, `501` on the DuckDB app-state backend. A second request for the
 same folder while one is queued or running returns that job.
 `GET …/folder-reindex/{job_id}` reports `state` (`queued`/`running`/`done`/

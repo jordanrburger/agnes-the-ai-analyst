@@ -35247,6 +35247,8 @@ export interface components {
             files_in_folder: number;
             /** Job Id */
             job_id: string;
+            /** Path */
+            path: string;
             /** Size Level */
             size_level: ("notice" | "warning") | null;
             /**
@@ -35262,8 +35264,10 @@ export interface components {
              * @default false
              */
             confirm_large: boolean;
+            /** Link */
+            link?: string | null;
             /** Path */
-            path: string;
+            path?: string | null;
         };
         /** FolderReindexStatus */
         FolderReindexStatus: {

@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from connectors.sharepoint import crawler, graph_client
 from connectors.sharepoint.acl_sync import active_zone_rows
@@ -240,20 +241,13 @@ def destination_collections(
     return tuple(ordered)
 
 
-async def resolve_folder(
-    collection_id: str, rel_path: str, *, can_access: Callable[[str], bool]
+async def _authorize(
+    collection_id: str,
+    owner: FeedingScope,
+    transport: crawler.GraphTransport,
+    item: dict[str, Any],
+    can_access: Callable[[str], bool],
 ) -> ResolvedFolder | FolderRefusal:
-    folder = normalize_rel_path(rel_path)
-    if folder is None:
-        return FolderRefusal(RefusalReason.NOT_FOUND)
-    feeds = feeding_scopes(sharepoint_connections(), collection_id)
-    plain = [feed for feed in feeds if not feed.scope.get("anonymize")]
-    if not plain:
-        return FolderRefusal(RefusalReason.ANONYMIZED_SCOPE if feeds else RefusalReason.NOT_FOUND)
-    located = await _locate(plain, folder)
-    if isinstance(located, FolderRefusal):
-        return located
-    owner, transport, item = located
     drive_id = scope_drive_id(owner)
     canonical = drive_relative_path(item.get("parentReference") or {}, str(item.get("name") or ""))
     if not canonical:
@@ -276,6 +270,104 @@ async def resolve_folder(
         rel_path=canonical,
         destination_collection_ids=destinations,
     )
+
+
+def _plain_feeds_or_refusal(collection_id: str) -> list[FeedingScope] | FolderRefusal:
+    feeds = feeding_scopes(sharepoint_connections(), collection_id)
+    plain = [feed for feed in feeds if not feed.scope.get("anonymize")]
+    if not plain:
+        return FolderRefusal(RefusalReason.ANONYMIZED_SCOPE if feeds else RefusalReason.NOT_FOUND)
+    return plain
+
+
+async def resolve_folder(
+    collection_id: str, rel_path: str, *, can_access: Callable[[str], bool]
+) -> ResolvedFolder | FolderRefusal:
+    folder = normalize_rel_path(rel_path)
+    if folder is None:
+        return FolderRefusal(RefusalReason.NOT_FOUND)
+    plain = _plain_feeds_or_refusal(collection_id)
+    if isinstance(plain, FolderRefusal):
+        return plain
+    located = await _locate(plain, folder)
+    if isinstance(located, FolderRefusal):
+        return located
+    owner, transport, item = located
+    return await _authorize(collection_id, owner, transport, item, can_access)
+
+
+def sharepoint_link_host(link: str) -> str | None:
+    parts = urlsplit(link.strip())
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or parts.port:
+        return None
+    return parts.hostname.lower()
+
+
+def share_token(link: str) -> str:
+    return "u!" + base64.urlsafe_b64encode(link.strip().encode()).decode().rstrip("=")
+
+
+async def _drive_host(transport: crawler.GraphTransport, drive_id: str) -> str | None:
+    try:
+        body = await transport.get_json(f"{crawler.GRAPH_BASE}/drives/{drive_id}?$select=webUrl")
+    except (graph_client.SharePointGraphError, crawler.GraphGone):
+        return None
+    return (urlsplit(str(body.get("webUrl") or "")).hostname or "").lower() or None
+
+
+async def _shared_item(transport: crawler.GraphTransport, link: str) -> dict[str, Any] | None:
+    try:
+        body = await transport.get_json(
+            f"{crawler.GRAPH_BASE}/shares/{share_token(link)}/driveItem?$select=id,name,folder,parentReference"
+        )
+    except graph_client.SharePointGraphError as exc:
+        if exc.status_code in (400, 403, 404):
+            return None
+        raise
+    if not isinstance(body, dict) or body.get("folder") is None or not body.get("id"):
+        return None
+    return body
+
+
+async def resolve_link(
+    collection_id: str, link: str, *, can_access: Callable[[str], bool]
+) -> ResolvedFolder | FolderRefusal:
+    host = sharepoint_link_host(link)
+    if host is None:
+        return FolderRefusal(RefusalReason.NOT_FOUND)
+    plain = _plain_feeds_or_refusal(collection_id)
+    if isinstance(plain, FolderRefusal):
+        return plain
+    feeds_by_connection: dict[str, list[FeedingScope]] = {}
+    for feed in plain:
+        feeds_by_connection.setdefault(feed.connection_id, []).append(feed)
+    for feeds in feeds_by_connection.values():
+        try:
+            transport = graph_transport_for(feeds[0].connection, crawler.CrawlStats())
+        except SharePointSettingsError as exc:
+            logger.warning(
+                "folder reindex: skipping connection %s, its settings are unusable: %s", feeds[0].connection_id, exc
+            )
+            continue
+        drives = {scope_drive_id(feed) for feed in feeds} - {""}
+        if host not in {await _drive_host(transport, drive) for drive in sorted(drives)}:
+            continue
+        item = await _shared_item(transport, link)
+        if item is None:
+            continue
+        drive_id = str((item.get("parentReference") or {}).get("driveId") or "")
+        folder = drive_relative_path(item.get("parentReference") or {}, str(item.get("name") or ""))
+        same_drive = [feed for feed in feeds if scope_drive_id(feed) == drive_id]
+        if not folder or not same_drive:
+            return FolderRefusal(RefusalReason.NOT_FOUND)
+        owner = owning_scope(same_drive, folder)
+        if owner is None:
+            await _backfill_missing_rel_roots(same_drive)
+            owner = owning_scope(same_drive, folder)
+        if not isinstance(owner, FeedingScope):
+            return owner or FolderRefusal(RefusalReason.AMBIGUOUS_SCOPE)
+        return await _authorize(collection_id, owner, transport, item, can_access)
+    return FolderRefusal(RefusalReason.NOT_FOUND)
 
 
 def _counts(stats: crawler.CrawlStats) -> FolderReindexResult:
