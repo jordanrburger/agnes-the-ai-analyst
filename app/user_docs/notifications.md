@@ -6,7 +6,7 @@ order: 40
 requires: notifications
 ---
 
-{{ brand }} keeps a short list of things that concern you: someone asked for access to an artifact you own, someone mentioned you in a comment, an artifact was shared with you, one of your scheduled agents needs you, and similar. Open [Notifications](/notifications) to see them. The **Notifications** bell beside your account shows how many you have not read yet; on a phone or tablet, a dot on the menu button tells you there is something unread.
+{{ brand }} keeps a short list of things that concern you: someone asked for access to an artifact you own, someone mentioned you in a comment, an artifact was shared with you, one of your scheduled agents needs you, support replied to a problem you reported, and similar. Open [Notifications](/notifications) to see them. The **Notifications** bell beside your account shows how many you have not read yet; on a phone or tablet, a dot on the menu button tells you there is something unread.
 
 ## What each notification tells you
 

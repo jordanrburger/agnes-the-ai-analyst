@@ -494,6 +494,7 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
 
     repo = issue_reports_repo()
     applied = stale = unknown = conflicts = comments_added = attachments_added = attachments_removed = 0
+    support_replies: list[tuple[str, str]] = []
     for change in changes:
         try:
             result = repo.apply_external_change(**change)
@@ -528,6 +529,8 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             applied += 1
             comments_added += result["comments_added"]
             attachments_added += result["attachments_added"]
+            if result["support_comment_ids"]:
+                support_replies.append((change["issue_id"], result["support_comment_ids"][-1]))
         elif result["reason"] == "unknown_issue":
             unknown += 1
         else:
@@ -554,6 +557,11 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             "attachments_removed": attachments_removed,
         },
     )
+
+    if support_replies:
+        from app.services.issue_reply_notify import notify_support_replies
+
+        background.add_task(notify_support_replies, support_replies)
 
     if attachments_added:
         # **After the response, never inside it.** The push is 200 once the

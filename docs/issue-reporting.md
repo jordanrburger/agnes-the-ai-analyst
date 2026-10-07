@@ -117,7 +117,16 @@ that is not resolved**, which includes one the support tracker has moved to
 `awaiting_customer`: that one badges as **Waiting for you** (**Waiting on
 reporter** in the admin queue) and means support has answered and is waiting
 on you. It is deliberately not a fourth tab, because a filter is the wrong
-place to learn that the ball is yours. Opening one shows the
+place to learn that the ball is yours. When support replies, the reporter
+also gets a [notification](../app/user_docs/notifications.md) (kind
+`issue_support_reply`) that opens the report: "Support replied on AGNES-8
+“…”", or "Support is waiting for your reply on …" when the report is
+`awaiting_customer`. One per ticket per push from the tracker, whatever the
+number of replies in it, keyed on the newest reply so a re-push never repeats
+it. The reporter's own emailed replies and status changes alone notify
+nobody. A reminder from the tracker is a reply like any other, so a tracker
+rule that nudges by posting a public comment reaches the reporter this way.
+Opening one shows the
 body, the auto-captured context rendered readably (page, version, browser,
 chat session, recent client errors), the screenshot when there is one, the
 comment thread, and a box to add a comment. It is a static page: everything
