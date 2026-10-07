@@ -80,6 +80,7 @@ from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
 from src.sql_ident import quote_ident
 from src.sql_length import SqlTooLongError, check_sql_length
 from src.sql_masking import strip_trailing_statement_separator, terminate_subquery_body
+from src.sql_safe import SQL_INTROSPECTION_RE
 
 logger = logging.getLogger(__name__)
 
@@ -1492,8 +1493,10 @@ _BLOCKED_CATALOG_METADATA_TOKENS: tuple[str, ...] = (
     "pragma_storage_info",
 )
 _CATALOG_METADATA_MESSAGE = (
-    "Catalog/metadata views (information_schema, duckdb_*, sqlite_*) are "
-    "not allowed — they disclose schema details regardless of access "
+    "Catalog/metadata views and functions (information_schema, duckdb_*, "
+    "pragma_*, pg_catalog/pg_*, sqlite_*, current_setting, getvariable, "
+    "which_secret) are not allowed — they disclose server paths, settings, "
+    "secrets and schema details regardless of access "
     "rules. Use the `schema` tool (or `agnes schema <table>`) to inspect a "
     "table's columns, and `catalog` (or `agnes catalog`) to list what's "
     "registered."
@@ -1543,6 +1546,8 @@ def _blocked_token_message(masked_body: str, *, scan_statement_separator: bool =
         if not scan_statement_separator and tokens is _BLOCKED_MULTI_STATEMENT_TOKENS:
             continue
         if any(token in masked_body for token in tokens):
+            return message
+        if tokens is _BLOCKED_CATALOG_METADATA_TOKENS and SQL_INTROSPECTION_RE.search(masked_body):
             return message
     return None
 
