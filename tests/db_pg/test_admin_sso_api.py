@@ -16,6 +16,7 @@ from cryptography.fernet import Fernet
 from tests.db_pg._parity_sweep_util import build_seeded_client
 
 TENANT_GUID = "11111111-2222-3333-4444-555555555555"
+OKTA_ISSUER = "https://example.okta.com"
 
 
 @pytest.fixture
@@ -47,6 +48,23 @@ def _valid_body(**overrides):
 
 def _put_config(client, token, **overrides):
     return client.put("/api/admin/sso/config", json=_valid_body(**overrides), headers=_h(token))
+
+
+def _okta_body(**overrides):
+    body = {
+        "preset": "okta",
+        "issuer": OKTA_ISSUER,
+        "client_id": "okta-client-id",
+        "display_name": "Example Okta",
+        "allowed_email_domains": ["example.com"],
+        "enabled": False,
+    }
+    body.update(overrides)
+    return body
+
+
+def _put_okta(client, token, **overrides):
+    return client.put("/api/admin/sso/config", json=_okta_body(**overrides), headers=_h(token))
 
 
 def _audit_actions(pg_engine) -> list[str]:
@@ -111,6 +129,98 @@ def test_put_config_round_trip_and_audit(sso_env, pg_engine):
 def test_put_config_accepts_verified_domain_tenant(sso_env):
     client, admin_token, _ = sso_env
     assert _put_config(client, admin_token, tenant_id="fabrikam.onmicrosoft.com").status_code == 200
+
+
+def test_put_config_without_preset_reads_as_entra(sso_env):
+    client, admin_token, _ = sso_env
+    body = _valid_body()
+    del body["enabled"]
+    r = client.put("/api/admin/sso/config", json=body, headers=_h(admin_token))
+    assert r.status_code == 200
+    data = r.json()
+    assert data["preset"] == "entra"
+    assert data["provider_type"] == "entra_oidc"
+    assert data["issuer"] is None
+
+
+def test_put_config_rejects_unknown_preset(sso_env):
+    client, admin_token, _ = sso_env
+    r = _put_config(client, admin_token, preset="saml")
+    assert r.status_code == 422
+    assert "preset" in r.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "issuer",
+    [
+        None,
+        "",
+        "example.okta.com",
+        "http://example.okta.com",
+        "https://example.okta.com?x=1",
+        "https://example.okta.com#f",
+        "https://10.0.0.5",
+        "https://example.okta.com/.well-known/openid-configuration",
+    ],
+)
+def test_put_okta_rejects_bad_issuer_with_422(sso_env, issuer):
+    client, admin_token, _ = sso_env
+    r = _put_okta(client, admin_token, issuer=issuer)
+    assert r.status_code == 422, issuer
+    assert "issuer" in r.json()["detail"]
+
+
+def test_put_okta_ignores_the_tenant_and_entra_ignores_the_issuer(sso_env):
+    client, admin_token, _ = sso_env
+    assert _put_okta(client, admin_token, tenant_id="common").status_code == 200
+    data = client.get("/api/admin/sso/config", headers=_h(admin_token)).json()
+    assert data["tenant_id"] is None
+    assert _put_config(client, admin_token, issuer="not a url").status_code == 200
+    data = client.get("/api/admin/sso/config", headers=_h(admin_token)).json()
+    assert data["issuer"] is None
+    assert data["tenant_id"] == TENANT_GUID
+
+
+def test_put_okta_round_trip_and_registration_block(sso_env, pg_engine):
+    client, admin_token, _ = sso_env
+    r = _put_okta(client, admin_token, issuer=OKTA_ISSUER + "/")
+    assert r.status_code == 200
+
+    data = client.get("/api/admin/sso/config", headers=_h(admin_token)).json()
+    assert data["configured"] is True
+    assert data["preset"] == "okta"
+    assert data["provider_type"] == "okta_oidc"
+    assert data["issuer"] == OKTA_ISSUER
+    assert data["tenant_id"] is None
+    assert data["client_id"] == "okta-client-id"
+    registration = data["idp_registration"]["okta"]
+    assert registration["redirect_uri"].endswith("/auth/sso/callback")
+    assert registration["scopes"] == "openid email profile"
+    assert registration["subject_claim"] == "sub"
+    assert "sub" in registration["required_claims"]
+    assert data["idp_registration"]["entra"]["subject_claim"] == "oid"
+    with pg_engine.connect() as conn:
+        row = conn.execute(sa.text("SELECT provider_type, tenant_id, issuer FROM sso_config")).first()
+    assert tuple(row) == ("okta_oidc", None, OKTA_ISSUER)
+
+
+def test_unconfigured_response_still_lists_registrations(sso_env):
+    client, admin_token, _ = sso_env
+    data = client.get("/api/admin/sso/config", headers=_h(admin_token)).json()
+    assert data["preset"] is None
+    assert set(data["idp_registration"]) == {"entra", "okta", "generic"}
+    assert data["idp_registration"]["generic"]["redirect_uri"].endswith("/auth/sso/callback")
+
+
+def test_switching_preset_clears_the_other_locator(sso_env):
+    client, admin_token, _ = sso_env
+    assert _put_config(client, admin_token).status_code == 200
+    assert _put_okta(client, admin_token).status_code == 200
+    data = client.get("/api/admin/sso/config", headers=_h(admin_token)).json()
+    assert (data["preset"], data["tenant_id"], data["issuer"]) == ("okta", None, OKTA_ISSUER)
+    assert _put_config(client, admin_token).status_code == 200
+    data = client.get("/api/admin/sso/config", headers=_h(admin_token)).json()
+    assert (data["preset"], data["tenant_id"], data["issuer"]) == ("entra", TENANT_GUID, None)
 
 
 def test_enable_requires_stored_decryptable_secret(sso_env, pg_engine):
@@ -341,6 +451,66 @@ def test_test_config_fetches_discovery(sso_env, monkeypatch):
     assert body["token_endpoint"]
     # Fixed host, tenant quoted into a single path segment.
     assert seen["url"] == (f"https://login.microsoftonline.com/{TENANT_GUID}/v2.0/.well-known/openid-configuration")
+
+
+def _okta_with_secret(client, admin_token, **overrides):
+    assert _put_okta(client, admin_token, **overrides).status_code == 200
+    assert (
+        client.put("/api/admin/sso/client-secret", json={"value": "s3cret"}, headers=_h(admin_token)).status_code == 204
+    )
+
+
+def test_test_config_okta_fetches_discovery_from_the_issuer(sso_env, monkeypatch):
+    client, admin_token, _ = sso_env
+    _okta_with_secret(client, admin_token, issuer="https://example.okta.com/oauth2/default")
+
+    from app.api import admin_sso
+
+    seen: dict = {}
+
+    def fake_fetch(url: str) -> dict:
+        seen["url"] = url
+        return {
+            "issuer": "https://example.okta.com/oauth2/default",
+            "authorization_endpoint": "https://example.okta.com/oauth2/default/v1/authorize",
+            "token_endpoint": "https://example.okta.com/oauth2/default/v1/token",
+        }
+
+    monkeypatch.setattr(admin_sso, "_fetch_discovery_document", fake_fetch)
+    r = client.post("/api/admin/sso/test-config", headers=_h(admin_token))
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+    assert body["preset"] == "okta"
+    assert body["issuer"] == "https://example.okta.com/oauth2/default"
+    assert seen["url"] == "https://example.okta.com/oauth2/default/.well-known/openid-configuration"
+
+
+def test_test_config_okta_refuses_an_issuer_the_document_does_not_publish(sso_env, monkeypatch):
+    client, admin_token, _ = sso_env
+    _okta_with_secret(client, admin_token)
+
+    from app.api import admin_sso
+
+    monkeypatch.setattr(
+        admin_sso,
+        "_fetch_discovery_document",
+        lambda url: {"issuer": "https://example.okta.com/oauth2/default"},
+    )
+    body = client.post("/api/admin/sso/test-config", headers=_h(admin_token)).json()
+    assert body["ok"] is False
+    assert "issuer mismatch" in body["error"]
+    assert "https://example.okta.com/oauth2/default" in body["error"]
+
+
+def test_test_config_okta_tolerates_a_trailing_slash_difference(sso_env, monkeypatch):
+    client, admin_token, _ = sso_env
+    _okta_with_secret(client, admin_token)
+
+    from app.api import admin_sso
+
+    monkeypatch.setattr(admin_sso, "_fetch_discovery_document", lambda url: {"issuer": OKTA_ISSUER + "/"})
+    assert client.post("/api/admin/sso/test-config", headers=_h(admin_token)).json()["ok"] is True
 
 
 # ---------------------------------------------------------------------------
