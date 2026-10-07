@@ -4779,12 +4779,6 @@ a.news-cta:hover { background: #0056A3; }
    The 4 canonical variants (primary / secondary / ghost / danger) cover
    every honest CTA without inventing a 5th amber-fill axis. */
 
-/* `.btn-required` — amber-disabled affordance for the "already in stack,
-   mandated by your org" state on memory_domain_detail.
-   Always paired with the `disabled` attribute, so the base `.btn:disabled`
-   rule below applies its opacity wash on top of the amber accent. Uses the
-   canonical --ds-accent-warn-* vocabulary so a future warn-palette tweak
-   propagates here. */
 .btn-required {
     background: var(--ds-accent-warn-bg);
     color: var(--ds-accent-warn-ink);

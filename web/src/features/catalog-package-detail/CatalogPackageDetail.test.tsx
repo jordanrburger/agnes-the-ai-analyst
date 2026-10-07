@@ -112,11 +112,14 @@ function mount(
     ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  )
+  return {
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    ),
+    router,
+  }
 }
 
 describe('CatalogPackageDetail — loading and error states', () => {
@@ -188,6 +191,21 @@ describe('CatalogPackageDetail — header', () => {
     })
     await screen.findByRole('heading', { name: 'Revenue Core' })
     expect(seen).toBe('browse')
+  })
+
+  it('re-reads the detail with the new source when only the source changes', async () => {
+    const seen: (string | null)[] = []
+    const { router } = mount(`${PATH}?source=browse`, (req) => {
+      seen.push(new URL(req.url).searchParams.get('source'))
+      return json(pkg())
+    })
+    await screen.findByRole('heading', { name: 'Revenue Core' })
+    await router.navigate({
+      to: '/catalog/p/$slug',
+      params: { slug: 'revenue-core' },
+      search: { source: 'library' },
+    })
+    await waitFor(() => expect(seen).toEqual(['browse', 'library']))
   })
 
   it('links "Ask Agnes" to a pre-filled chat question naming the package', async () => {

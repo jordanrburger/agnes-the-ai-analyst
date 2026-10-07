@@ -35,7 +35,7 @@ function CatalogPackageDetailRoute() {
   const queryClient = useQueryClient()
   const { toasts, toast } = useToasts()
 
-  const queryKey = ['catalog-package-detail', slug]
+  const queryKey = ['catalog-package-detail', slug, source ?? null]
   const query = useQuery({
     queryKey,
     queryFn: () => client.get(slug, source),
