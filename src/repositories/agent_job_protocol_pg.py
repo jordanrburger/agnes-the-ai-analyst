@@ -1,0 +1,854 @@
+from __future__ import annotations
+
+import json
+import secrets
+import uuid
+from collections.abc import Callable, Iterable, Mapping
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection, Engine
+
+from src.repositories.agent_runs_pg import close_run_on, open_run_on
+from src.repositories.chat_messages_pg import insert_message_on
+from src.repositories.jobs_pg import decode_job_row, insert_job_row, notify_job_waiters, select_live_job_by_key
+
+DURABLE_AGENT_JOB_KIND = "agent_run"
+
+NOT_STARTED = "not_started"
+DISPATCHING = "dispatching"
+RUNNING = "running"
+TERMINAL = "terminal"
+
+TURN_FINAL = "final"
+TURN_INTERRUPTED = "interrupted"
+TURN_ERROR = "error"
+TURN_KINDS = frozenset({TURN_FINAL, TURN_INTERRUPTED, TURN_ERROR})
+SETTLED_TURN_KINDS = frozenset({TURN_FINAL, TURN_ERROR})
+
+OUTCOME_DONE = "done"
+OUTCOME_FAILED = "failed"
+OUTCOME_UNKNOWN = "unknown"
+
+DESTINATION_WEBHOOK = "webhook"
+DESTINATION_WATCH_RELAY = "watch_relay"
+
+NOT_DISPATCHED_ERROR = "agent job ended before its prompt was sent"
+UNKNOWN_OUTCOME_ERROR = "agent turn outcome unknown: the prompt may or may not have run"
+
+_RUN_STATUS_FOR_JOB_STATUS = {"done": "succeeded", "failed": "failed"}
+_CREATE_ATTEMPTS = 4
+_BINDING_LOCK_ATTEMPTS = 3
+
+
+def event_id_for(job_id: str) -> str:
+    return f"evt_{job_id}_terminal"
+
+
+def chat_lock_key(chat_id: str) -> str:
+    return f"agent-chat:{chat_id}"
+
+
+def gateway_worker_id(owner_gateway: str) -> str:
+    return f"gateway:{owner_gateway}"
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _lock_chat(conn: Connection, chat_id: str) -> None:
+    conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": chat_lock_key(chat_id)})
+
+
+def _lock_job(conn: Connection, job_id: str) -> dict[str, Any] | None:
+    row = conn.execute(sa.text("SELECT * FROM jobs WHERE id = :id FOR UPDATE"), {"id": job_id}).mappings().first()
+    return decode_job_row(dict(row)) if row else None
+
+
+def _lock_binding(conn: Connection, job_id: str) -> dict[str, Any] | None:
+    row = (
+        conn.execute(sa.text("SELECT * FROM agent_job_bindings WHERE job_id = :id FOR UPDATE"), {"id": job_id})
+        .mappings()
+        .first()
+    )
+    return dict(row) if row else None
+
+
+def _enter(conn: Connection, job_id: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    job: dict[str, Any] | None = None
+    binding: dict[str, Any] | None = None
+    for _ in range(_BINDING_LOCK_ATTEMPTS):
+        savepoint = conn.begin_nested()
+        chat_id = conn.execute(
+            sa.text("SELECT chat_id FROM agent_job_bindings WHERE job_id = :id"), {"id": job_id}
+        ).scalar()
+        if chat_id is not None:
+            _lock_chat(conn, chat_id)
+        job = _lock_job(conn, job_id)
+        binding = _lock_binding(conn, job_id)
+        if binding is None or binding["chat_id"] == chat_id:
+            savepoint.commit()
+            return job, binding
+        savepoint.rollback()
+    raise RuntimeError(f"agent job {job_id}: binding chat changed while locking")
+
+
+def _bound_turn_is_current(
+    binding: dict[str, Any] | None, chat_id: str, turn_id: str, job_id: str, generation: int
+) -> bool:
+    return (
+        binding is not None
+        and binding["job_id"] == job_id
+        and binding["state"] in (DISPATCHING, RUNNING)
+        and binding["chat_id"] == chat_id
+        and binding["turn_id"] == turn_id
+        and binding["generation"] == generation
+    )
+
+
+def _write_outcome(
+    conn: Connection,
+    *,
+    chat_id: str,
+    turn_id: str,
+    job_id: str,
+    generation: int,
+    kind: str,
+    answer: str | None = None,
+    error_kind: str | None = None,
+    error_message: str | None = None,
+    unattended_denials: int | None = None,
+    unattended_denied_tool: str | None = None,
+) -> bool:
+    if kind not in TURN_KINDS:
+        raise ValueError(f"unknown turn outcome kind {kind!r}")
+    params = {
+        "chat_id": chat_id,
+        "turn_id": turn_id,
+        "job_id": job_id,
+        "generation": generation,
+        "kind": kind,
+        "answer": answer,
+        "error_kind": error_kind,
+        "error_message": error_message,
+        "unattended_denials": unattended_denials,
+        "unattended_denied_tool": unattended_denied_tool,
+        "now": _now(),
+    }
+    existing = conn.execute(
+        sa.text("SELECT kind FROM agent_turn_outcomes WHERE chat_id = :chat_id AND turn_id = :turn_id FOR UPDATE"),
+        params,
+    ).scalar()
+    if existing is None:
+        inserted = conn.execute(
+            sa.text(
+                """INSERT INTO agent_turn_outcomes
+                   (chat_id, turn_id, job_id, generation, kind, answer, error_kind, error_message,
+                    unattended_denials, unattended_denied_tool, recorded_at)
+                   VALUES (:chat_id, :turn_id, :job_id, :generation, :kind, :answer, :error_kind,
+                           :error_message, :unattended_denials, :unattended_denied_tool, :now)
+                   ON CONFLICT (chat_id, turn_id) DO NOTHING
+                   RETURNING turn_id"""
+            ),
+            params,
+        ).first()
+        return inserted is not None
+    if existing in SETTLED_TURN_KINDS or kind == TURN_INTERRUPTED:
+        return False
+    conn.execute(
+        sa.text(
+            """UPDATE agent_turn_outcomes
+               SET job_id = :job_id, generation = :generation, kind = :kind, answer = :answer,
+                   error_kind = :error_kind, error_message = :error_message,
+                   unattended_denials = :unattended_denials, unattended_denied_tool = :unattended_denied_tool,
+                   recorded_at = :now
+               WHERE chat_id = :chat_id AND turn_id = :turn_id AND kind = 'interrupted'"""
+        ),
+        params,
+    )
+    return True
+
+
+def _close_bound_run(conn: Connection, run_id: str, run_status: str, fields: dict[str, Any]) -> None:
+    savepoint = conn.begin_nested()
+    try:
+        close_run_on(conn, run_id, run_status, **fields)
+        savepoint.commit()
+    except sa.exc.DBAPIError:
+        savepoint.rollback()
+        if fields.get("outcome") is None:
+            raise
+        close_run_on(conn, run_id, run_status, **{**fields, "outcome": None})
+
+
+def _insert_deliveries(conn: Connection, job_id: str, deliveries: Iterable[Mapping[str, Any]], now: datetime) -> None:
+    event_id = event_id_for(job_id)
+    for delivery in deliveries:
+        payload = dict(delivery.get("payload") or {})
+        payload.setdefault("ts", now.isoformat())
+        payload["event_id"] = event_id
+        conn.execute(
+            sa.text(
+                """INSERT INTO agent_job_deliveries
+                   (id, job_id, event_id, destination_type, destination_id, payload_json,
+                    status, attempts, next_attempt_at, created_at)
+                   VALUES (:id, :job_id, :event_id, :destination_type, :destination_id, :payload_json,
+                           'pending', 0, :now, :now)
+                   ON CONFLICT (event_id, destination_type, destination_id) DO NOTHING"""
+            ),
+            {
+                "id": uuid.uuid4().hex,
+                "job_id": job_id,
+                "event_id": event_id,
+                "destination_type": delivery["destination_type"],
+                "destination_id": delivery["destination_id"],
+                "payload_json": json.dumps(payload, sort_keys=True),
+                "now": now,
+            },
+        )
+
+
+def _decode_delivery(row: Any) -> dict[str, Any]:
+    d = dict(row)
+    raw = d.get("payload_json")
+    d["payload_json"] = json.loads(raw) if isinstance(raw, str) and raw else {}
+    return d
+
+
+class AgentJobProtocolPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def create(
+        self,
+        job_kind: str,
+        payload: dict,
+        *,
+        run: Mapping[str, Any] | None = None,
+        run_id: str | None = None,
+        idempotency_key: str | None = None,
+        max_attempts: int = 3,
+        priority: int = 0,
+        run_after: datetime | None = None,
+    ) -> dict[str, Any]:
+        now = _now()
+        with self._engine.begin() as conn:
+            row = None
+            deduped = False
+            for _ in range(_CREATE_ATTEMPTS):
+                row = insert_job_row(
+                    conn,
+                    kind=job_kind,
+                    payload=payload,
+                    priority=priority,
+                    run_after=run_after,
+                    max_attempts=max_attempts,
+                    idempotency_key=idempotency_key,
+                    created_at=now,
+                )
+                if row is not None or idempotency_key is None:
+                    break
+                row = select_live_job_by_key(conn, idempotency_key)
+                if row is not None:
+                    deduped = True
+                    break
+            if row is None:
+                raise RuntimeError(f"agent job create: could not insert or find idempotency_key={idempotency_key!r}")
+            job = decode_job_row(dict(row))
+            if deduped:
+                bound_run_id = self._existing_run_id(conn, job["id"])
+            else:
+                bound_run_id = run["id"] if run is not None else run_id
+                if run is not None:
+                    open_run_on(conn, **{**run, "job_id": job["id"]})
+                elif run_id is not None:
+                    conn.execute(
+                        sa.text("UPDATE agent_runs SET job_id = :job_id WHERE id = :id"),
+                        {"job_id": job["id"], "id": run_id},
+                    )
+                conn.execute(
+                    sa.text(
+                        """INSERT INTO agent_job_bindings (job_id, run_id, generation, state, created_at, updated_at)
+                           VALUES (:job_id, :run_id, 0, 'not_started', :now, :now)"""
+                    ),
+                    {"job_id": job["id"], "run_id": bound_run_id, "now": now},
+                )
+        if not deduped:
+            notify_job_waiters(self._engine)
+        job["deduped"] = deduped
+        job["run_id"] = bound_run_id
+        return job
+
+    @staticmethod
+    def _existing_run_id(conn: Connection, job_id: str) -> str | None:
+        bound = conn.execute(sa.text("SELECT run_id FROM agent_job_bindings WHERE job_id = :j"), {"j": job_id}).scalar()
+        if bound is not None:
+            return str(bound)
+        newest = conn.execute(
+            sa.text("SELECT id FROM agent_runs WHERE job_id = :j ORDER BY started_at DESC, id DESC LIMIT 1"),
+            {"j": job_id},
+        ).scalar()
+        return str(newest) if newest is not None else None
+
+    def get_binding(self, job_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(sa.text("SELECT * FROM agent_job_bindings WHERE job_id = :j"), {"j": job_id})
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def get_turn_outcome(self, chat_id: str, turn_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text("SELECT * FROM agent_turn_outcomes WHERE chat_id = :c AND turn_id = :t"),
+                    {"c": chat_id, "t": turn_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def begin_dispatch(
+        self, job_id: str, lease_token: str, chat_id: str, turn_id: str, owner_gateway: str
+    ) -> int | None:
+        with self._engine.begin() as conn:
+            _lock_chat(conn, chat_id)
+            job = _lock_job(conn, job_id)
+            if job is None or job["status"] != "running" or job["lease_token"] != lease_token:
+                return None
+            binding = _lock_binding(conn, job_id)
+            if binding is None or binding["state"] != NOT_STARTED:
+                return None
+            taken = conn.execute(
+                sa.text("SELECT 1 FROM agent_job_bindings WHERE chat_id = :c AND turn_id = :t"),
+                {"c": chat_id, "t": turn_id},
+            ).first()
+            if taken is not None:
+                return None
+            generation = conn.execute(
+                sa.text(
+                    """UPDATE agent_job_bindings
+                       SET state = 'dispatching', chat_id = :c, turn_id = :t, owner_gateway = :o,
+                           generation = generation + 1, updated_at = :now
+                       WHERE job_id = :j
+                       RETURNING generation"""
+                ),
+                {"c": chat_id, "t": turn_id, "o": owner_gateway, "now": _now(), "j": job_id},
+            ).scalar_one()
+        return int(generation)
+
+    def hand_off(
+        self, job_id: str, old_lease_token: str, generation: int, owner_gateway: str, binding_lease_s: int
+    ) -> str | None:
+        now = _now()
+        with self._engine.begin() as conn:
+            job, binding = _enter(conn, job_id)
+            if job is None or job["status"] != "running" or job["lease_token"] != old_lease_token:
+                return None
+            if (
+                binding is None
+                or binding["state"] != DISPATCHING
+                or binding["generation"] != generation
+                or binding["owner_gateway"] != owner_gateway
+            ):
+                return None
+            token = uuid.uuid4().hex
+            conn.execute(
+                sa.text("UPDATE jobs SET lease_token = :t, leased_by = :by, lease_expires_at = NULL WHERE id = :j"),
+                {"t": token, "by": gateway_worker_id(owner_gateway), "j": job_id},
+            )
+            conn.execute(
+                sa.text(
+                    """UPDATE agent_job_bindings
+                       SET state = 'running', lease_token = :t, owner_lease_expires_at = :exp, updated_at = :now
+                       WHERE job_id = :j"""
+                ),
+                {"t": token, "exp": now + timedelta(seconds=binding_lease_s), "now": now, "j": job_id},
+            )
+        return token
+
+    def renew(self, job_id: str, generation: int, owner_gateway: str, binding_lease_s: int) -> bool:
+        now = _now()
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    """UPDATE agent_job_bindings
+                       SET owner_lease_expires_at = :exp, updated_at = :now
+                       WHERE job_id = :j AND generation = :g AND owner_gateway = :o
+                         AND state IN ('dispatching', 'running')
+                       RETURNING job_id"""
+                ),
+                {
+                    "exp": now + timedelta(seconds=binding_lease_s),
+                    "now": now,
+                    "j": job_id,
+                    "g": generation,
+                    "o": owner_gateway,
+                },
+            ).first()
+        return row is not None
+
+    def rebind_chat(
+        self, chat_id: str, owner_gateway: str, binding_lease_s: int, *, interrupt_turns: bool = True
+    ) -> list[dict[str, Any]] | None:
+        now = _now()
+        with self._engine.begin() as conn:
+            _lock_chat(conn, chat_id)
+            job_ids = [
+                r[0]
+                for r in conn.execute(
+                    sa.text(
+                        "SELECT job_id FROM agent_job_bindings WHERE chat_id = :c AND state <> 'terminal' ORDER BY job_id"
+                    ),
+                    {"c": chat_id},
+                ).all()
+            ]
+            jobs = {job_id: _lock_job(conn, job_id) for job_id in job_ids}
+            bindings = [_lock_binding(conn, job_id) for job_id in job_ids]
+            open_bindings = [b for b in bindings if b is not None and b["state"] != TERMINAL]
+            if any(b["state"] == DISPATCHING for b in open_bindings):
+                return None
+            moved: list[dict[str, Any]] = []
+            for binding in open_bindings:
+                job = jobs.get(binding["job_id"])
+                if job is None or job["status"] != "running":
+                    continue
+                token = uuid.uuid4().hex
+                generation = binding["generation"] + 1
+                conn.execute(
+                    sa.text(
+                        """UPDATE agent_job_bindings
+                           SET generation = :g, owner_gateway = :o, lease_token = :t,
+                               owner_lease_expires_at = :exp, updated_at = :now
+                           WHERE job_id = :j"""
+                    ),
+                    {
+                        "g": generation,
+                        "o": owner_gateway,
+                        "t": token,
+                        "exp": now + timedelta(seconds=binding_lease_s),
+                        "now": now,
+                        "j": binding["job_id"],
+                    },
+                )
+                conn.execute(
+                    sa.text("UPDATE jobs SET lease_token = :t, leased_by = :by, lease_expires_at = NULL WHERE id = :j"),
+                    {"t": token, "by": gateway_worker_id(owner_gateway), "j": binding["job_id"]},
+                )
+                if interrupt_turns and binding["turn_id"]:
+                    _write_outcome(
+                        conn,
+                        chat_id=chat_id,
+                        turn_id=binding["turn_id"],
+                        job_id=binding["job_id"],
+                        generation=generation,
+                        kind=TURN_INTERRUPTED,
+                    )
+                moved.append(
+                    {
+                        "job_id": binding["job_id"],
+                        "turn_id": binding["turn_id"],
+                        "generation": generation,
+                        "lease_token": token,
+                    }
+                )
+        return moved
+
+    def record_outcome(
+        self,
+        chat_id: str,
+        turn_id: str,
+        job_id: str,
+        generation: int,
+        kind: str,
+        *,
+        answer: str | None = None,
+        error_kind: str | None = None,
+        error_message: str | None = None,
+        unattended_denials: int | None = None,
+        unattended_denied_tool: str | None = None,
+    ) -> bool:
+        with self._engine.begin() as conn:
+            _lock_chat(conn, chat_id)
+            binding = _lock_binding(conn, job_id)
+            if not _bound_turn_is_current(binding, chat_id, turn_id, job_id, generation):
+                return False
+            return _write_outcome(
+                conn,
+                chat_id=chat_id,
+                turn_id=turn_id,
+                job_id=job_id,
+                generation=generation,
+                kind=kind,
+                answer=answer,
+                error_kind=error_kind,
+                error_message=error_message,
+                unattended_denials=unattended_denials,
+                unattended_denied_tool=unattended_denied_tool,
+            )
+
+    def record_final_answer(
+        self,
+        chat_id: str,
+        turn_id: str,
+        job_id: str,
+        generation: int,
+        *,
+        content: str,
+        tool_calls: list[dict] | None = None,
+        parts: list[dict] | None = None,
+        tokens_in: int | None = None,
+        tokens_out: int | None = None,
+        cache_read_tokens: int | None = None,
+        cache_creation_tokens: int | None = None,
+        llm_calls: int | None = None,
+        llm_duration_ms: int | None = None,
+        llm_ttfb_ms: int | None = None,
+        model: str | None = None,
+        unattended_denials: int | None = None,
+        unattended_denied_tool: str | None = None,
+    ) -> str | None:
+        now = _now()
+        with self._engine.begin() as conn:
+            _lock_chat(conn, chat_id)
+            binding = _lock_binding(conn, job_id)
+            if not _bound_turn_is_current(binding, chat_id, turn_id, job_id, generation):
+                return None
+            existing = conn.execute(
+                sa.text("SELECT kind FROM agent_turn_outcomes WHERE chat_id = :c AND turn_id = :t FOR UPDATE"),
+                {"c": chat_id, "t": turn_id},
+            ).scalar()
+            if existing in SETTLED_TURN_KINDS:
+                return None
+            message_id = f"msg_{secrets.token_hex(6)}"
+            insert_message_on(
+                conn,
+                msg_id=message_id,
+                now=now,
+                session_id=chat_id,
+                role="assistant",
+                content=content,
+                tool_calls=tool_calls,
+                parts=parts,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                cache_read_tokens=cache_read_tokens,
+                cache_creation_tokens=cache_creation_tokens,
+                llm_calls=llm_calls,
+                llm_duration_ms=llm_duration_ms,
+                llm_ttfb_ms=llm_ttfb_ms,
+                model=model,
+                sender_email=None,
+                turn_id=turn_id,
+                client_msg_id=None,
+            )
+            _write_outcome(
+                conn,
+                chat_id=chat_id,
+                turn_id=turn_id,
+                job_id=job_id,
+                generation=generation,
+                kind=TURN_FINAL,
+                answer=content,
+                unattended_denials=unattended_denials,
+                unattended_denied_tool=unattended_denied_tool,
+            )
+        return message_id
+
+    def finalize(
+        self,
+        job_id: str,
+        generation: int | None,
+        status: str,
+        *,
+        result: dict | None = None,
+        error: str | None = None,
+        outcome: str | None = None,
+        run_status: str | None = None,
+        run_fields: Mapping[str, Any] | None = None,
+        deliveries: Iterable[Mapping[str, Any]] = (),
+    ) -> bool:
+        with self._engine.begin() as conn:
+            job, binding = _enter(conn, job_id)
+            return self._finalize_locked(
+                conn,
+                job,
+                binding,
+                generation,
+                status,
+                result=result,
+                error=error,
+                outcome=outcome,
+                run_status=run_status,
+                run_fields=run_fields,
+                deliveries=deliveries,
+            )
+
+    @staticmethod
+    def _finalize_locked(
+        conn: Connection,
+        job: dict[str, Any] | None,
+        binding: dict[str, Any] | None,
+        generation: int | None,
+        status: str,
+        *,
+        result: dict | None,
+        error: str | None,
+        outcome: str | None,
+        run_status: str | None,
+        run_fields: Mapping[str, Any] | None,
+        deliveries: Iterable[Mapping[str, Any]],
+    ) -> bool:
+        if status not in _RUN_STATUS_FOR_JOB_STATUS:
+            raise ValueError(f"agent job finalize: unknown status {status!r}")
+        if job is None or binding is None or job["status"] not in ("queued", "running"):
+            return False
+        if binding["state"] == TERMINAL:
+            return False
+        if generation is not None and binding["generation"] != generation:
+            return False
+        now = _now()
+        final_outcome = outcome or (OUTCOME_DONE if status == "done" else OUTCOME_FAILED)
+        payload = dict(job.get("payload_json") or {})
+        if result is not None:
+            payload["result"] = result
+        conn.execute(
+            sa.text(
+                """UPDATE jobs
+                   SET status = :status, finished_at = :now, lease_expires_at = NULL, lease_token = NULL,
+                       payload_json = :payload_json, error = COALESCE(:error, error)
+                   WHERE id = :j"""
+            ),
+            {
+                "status": status,
+                "now": now,
+                "payload_json": json.dumps(payload),
+                "error": error if status == "failed" else None,
+                "j": job["id"],
+            },
+        )
+        conn.execute(
+            sa.text(
+                """UPDATE agent_job_bindings
+                   SET state = 'terminal', outcome = :outcome, owner_lease_expires_at = NULL,
+                       lease_token = NULL, updated_at = :now
+                   WHERE job_id = :j"""
+            ),
+            {"outcome": final_outcome, "now": now, "j": job["id"]},
+        )
+        if binding["run_id"]:
+            fields = dict(run_fields or {})
+            if status == "failed":
+                fields.setdefault("error_code", "outcome_unknown" if final_outcome == OUTCOME_UNKNOWN else "job_failed")
+                fields.setdefault("error_message", error)
+            _close_bound_run(
+                conn,
+                binding["run_id"],
+                run_status or _RUN_STATUS_FOR_JOB_STATUS[status],
+                {"finished_at": now, **fields},
+            )
+        _insert_deliveries(conn, job["id"], deliveries, now)
+        return True
+
+    def resolve(
+        self,
+        job_id: str,
+        *,
+        generation: int | None = None,
+        require_expired: bool = False,
+        run_fields: Mapping[str, Any] | None = None,
+        deliveries_for: Callable[[str], Iterable[Mapping[str, Any]]] | None = None,
+    ) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            job, binding = _enter(conn, job_id)
+            if job is None or binding is None or binding["state"] == TERMINAL:
+                return None
+            if job["status"] not in ("queued", "running"):
+                return None
+            if generation is not None and binding["generation"] != generation:
+                return None
+            if require_expired and not self._expired(job, binding, _now()):
+                return None
+            decision = self._decide(conn, binding)
+            won = self._finalize_locked(
+                conn,
+                job,
+                binding,
+                None,
+                decision["status"],
+                result=decision.get("result"),
+                error=decision.get("error"),
+                outcome=decision["outcome"],
+                run_status=None,
+                run_fields=run_fields,
+                deliveries=deliveries_for(decision["status"]) if deliveries_for else (),
+            )
+        return {"job_id": job_id, **decision} if won else None
+
+    @staticmethod
+    def _expired(job: dict[str, Any], binding: dict[str, Any], now: datetime) -> bool:
+        if binding["state"] == RUNNING:
+            lease = binding["owner_lease_expires_at"]
+        else:
+            lease = job["lease_expires_at"] if job["status"] == "running" else None
+        return lease is not None and lease < now
+
+    @staticmethod
+    def _decide(conn: Connection, binding: dict[str, Any]) -> dict[str, Any]:
+        if binding["state"] == NOT_STARTED:
+            return {"status": "failed", "outcome": OUTCOME_FAILED, "error": NOT_DISPATCHED_ERROR}
+        row = None
+        if binding["chat_id"] and binding["turn_id"]:
+            row = (
+                conn.execute(
+                    sa.text("SELECT * FROM agent_turn_outcomes WHERE chat_id = :c AND turn_id = :t AND job_id = :j"),
+                    {"c": binding["chat_id"], "t": binding["turn_id"], "j": binding["job_id"]},
+                )
+                .mappings()
+                .first()
+            )
+        if row is not None and row["kind"] == TURN_FINAL:
+            result: dict[str, Any] = {"answer": row["answer"], "session_id": binding["chat_id"]}
+            if row["unattended_denials"] is not None:
+                result["unattended_denials"] = row["unattended_denials"]
+            if row["unattended_denied_tool"] is not None:
+                result["unattended_denied_tool"] = row["unattended_denied_tool"]
+            return {"status": "done", "outcome": OUTCOME_DONE, "result": result}
+        if row is not None and row["kind"] == TURN_ERROR:
+            kind = row["error_kind"] or "turn_failed"
+            message = row["error_message"] or kind
+            return {"status": "failed", "outcome": OUTCOME_FAILED, "error": f"{kind}: {message}"}
+        return {"status": "failed", "outcome": OUTCOME_UNKNOWN, "error": UNKNOWN_OUTCOME_ERROR}
+
+    def reconcile_terminal(self, job_id: str) -> bool:
+        with self._engine.begin() as conn:
+            job, binding = _enter(conn, job_id)
+            if job is None or binding is None or binding["state"] == TERMINAL:
+                return False
+            if job["status"] not in ("done", "failed"):
+                return False
+            now = _now()
+            outcome = OUTCOME_DONE if job["status"] == "done" else OUTCOME_FAILED
+            conn.execute(
+                sa.text(
+                    """UPDATE agent_job_bindings
+                       SET state = 'terminal', outcome = :outcome, owner_lease_expires_at = NULL,
+                           lease_token = NULL, updated_at = :now
+                       WHERE job_id = :j"""
+                ),
+                {"outcome": outcome, "now": now, "j": job_id},
+            )
+            if binding["run_id"]:
+                fields: dict[str, Any] = {"finished_at": now}
+                if outcome == OUTCOME_FAILED:
+                    fields.update(error_code="job_failed", error_message=job.get("error"))
+                _close_bound_run(conn, binding["run_id"], _RUN_STATUS_FOR_JOB_STATUS[job["status"]], fields)
+        return True
+
+    def list_expired(self, limit: int) -> list[dict[str, Any]]:
+        return self._select(
+            """SELECT b.job_id, b.generation, b.chat_id, b.turn_id, b.state
+               FROM agent_job_bindings b JOIN jobs j ON j.id = b.job_id
+               WHERE j.status = 'running' AND (
+                   (b.state = 'running' AND b.owner_lease_expires_at < :now)
+                   OR (b.state = 'dispatching' AND j.lease_expires_at < :now)
+                   OR (b.state = 'not_started' AND j.lease_expires_at < :now AND j.attempts >= j.max_attempts)
+               )
+               ORDER BY b.updated_at, b.job_id
+               LIMIT :limit""",
+            {"now": _now(), "limit": limit},
+        )
+
+    def list_stuck_with_outcome(self, older_than: timedelta, limit: int) -> list[dict[str, Any]]:
+        return self._select(
+            """SELECT b.job_id, b.generation, b.chat_id, b.turn_id, o.kind
+               FROM agent_job_bindings b
+               JOIN agent_turn_outcomes o ON o.chat_id = b.chat_id AND o.turn_id = b.turn_id AND o.job_id = b.job_id
+               WHERE b.state IN ('dispatching', 'running')
+                 AND o.kind IN ('final', 'error')
+                 AND o.recorded_at < :cutoff
+               ORDER BY o.recorded_at, b.job_id
+               LIMIT :limit""",
+            {"cutoff": _now() - older_than, "limit": limit},
+        )
+
+    def list_terminal_jobs_with_open_bindings(self, limit: int) -> list[dict[str, Any]]:
+        return self._select(
+            """SELECT b.job_id, b.generation, b.chat_id, b.turn_id, j.status AS job_status
+               FROM agent_job_bindings b JOIN jobs j ON j.id = b.job_id
+               WHERE b.state <> 'terminal' AND j.status IN ('done', 'failed')
+               ORDER BY j.finished_at, b.job_id
+               LIMIT :limit""",
+            {"limit": limit},
+        )
+
+    def _select(self, sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(sa.text(sql), params).mappings().all()]
+
+    def lease_due_deliveries(self, limit: int, lease_seconds: int) -> list[dict[str, Any]]:
+        now = _now()
+        with self._engine.begin() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """WITH due AS MATERIALIZED (
+                               SELECT id FROM agent_job_deliveries
+                               WHERE status = 'pending' AND next_attempt_at <= :now
+                                 AND (lease_expires_at IS NULL OR lease_expires_at < :now)
+                               ORDER BY next_attempt_at, id
+                               LIMIT :limit
+                               FOR UPDATE SKIP LOCKED
+                           )
+                           UPDATE agent_job_deliveries d
+                           SET claim_token = md5(random()::text || d.id || clock_timestamp()::text),
+                               lease_expires_at = :lease, attempts = d.attempts + 1
+                           FROM due
+                           WHERE d.id = due.id
+                           RETURNING d.*"""
+                    ),
+                    {"now": now, "limit": limit, "lease": now + timedelta(seconds=lease_seconds)},
+                )
+                .mappings()
+                .all()
+            )
+        return [_decode_delivery(r) for r in rows]
+
+    def mark_delivered(self, delivery_id: str, claim_token: str) -> bool:
+        return self._settle_delivery(
+            delivery_id,
+            claim_token,
+            "status = 'delivered', delivered_at = :now, last_error = NULL",
+            {"now": _now()},
+        )
+
+    def mark_retry(self, delivery_id: str, claim_token: str, next_attempt_at: datetime, error: str) -> bool:
+        return self._settle_delivery(
+            delivery_id,
+            claim_token,
+            "next_attempt_at = :next, last_error = :error",
+            {"next": next_attempt_at, "error": error[:2000]},
+        )
+
+    def mark_dead(self, delivery_id: str, claim_token: str, error: str) -> bool:
+        return self._settle_delivery(
+            delivery_id, claim_token, "status = 'dead', last_error = :error", {"error": error[:2000]}
+        )
+
+    def _settle_delivery(self, delivery_id: str, claim_token: str, set_sql: str, params: dict[str, Any]) -> bool:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    f"""UPDATE agent_job_deliveries
+                        SET {set_sql}, claim_token = NULL, lease_expires_at = NULL
+                        WHERE id = :id AND claim_token = :token AND status = 'pending'
+                        RETURNING id"""
+                ),
+                {**params, "id": delivery_id, "token": claim_token},
+            ).first()
+        return row is not None

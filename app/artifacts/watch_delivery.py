@@ -49,6 +49,9 @@ TRIGGER = "artifact_watch"
 #: What one relayed message may carry. Telegram's hard limit is 4096; Slack
 #: renders far more but a digest answer longer than this belongs in the app.
 MAX_RELAY_CHARS = 3500
+RELAY_DELIVERED = "delivered"
+RELAY_RETRY = "retry"
+RELAY_PERMANENT = "permanent"
 
 
 def _repo() -> Any:
@@ -435,11 +438,15 @@ def notify_in_app(user_id: str, payload: dict) -> None:
 
 def relay_agent_result(payload: dict) -> None:
     """``artifact-watch-relay`` — see the module docstring."""
+    relay_agent_result_outcome(payload)
+
+
+def relay_agent_result_outcome(payload: dict) -> str:
     from src.repositories import jobs_repo
 
     channel = _repo().get_channel(payload.get("channel_id") or "")
     if channel is None:
-        return
+        return RELAY_PERMANENT
     job = jobs_repo().get(payload.get("job_id") or "") or {}
     result = (job.get("payload_json") or {}).get("result") or {}
     completed = payload.get("status") == "completed"
@@ -470,7 +477,7 @@ def relay_agent_result(payload: dict) -> None:
                 "target_id": channel["id"],
             },
         )
-        return
+        return RELAY_DELIVERED
     try:
         sent = send_telegram(user_id, text) if deliver_to == "telegram" else send_slack(user_id, text)
     except Exception:
@@ -478,3 +485,5 @@ def relay_agent_result(payload: dict) -> None:
         sent = False
     if not sent:
         _fail(channel["id"], f"could not deliver your agent's answer to {deliver_to.capitalize()}")
+        return RELAY_RETRY
+    return RELAY_DELIVERED
