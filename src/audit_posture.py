@@ -1650,6 +1650,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/library/{kind}/{item_id:path}": "exempt:ui_support",
     # -- app.api.marketplace --
     "GET /api/marketplace/categories": "exempt:ui_support",
+    "GET /api/marketplace/format-guide": "exempt:static",
     "GET /api/marketplace/curated/{marketplace_id}/{plugin_name}": "exempt:static",
     "GET /api/marketplace/curated/{marketplace_id}/{plugin_name}/agent/{agent_name}": "exempt:static",
     "GET /api/marketplace/curated/{marketplace_id}/{plugin_name}/asset/{path:path}": "exempt:static",

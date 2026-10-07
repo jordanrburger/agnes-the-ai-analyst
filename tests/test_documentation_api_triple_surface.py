@@ -1795,6 +1795,12 @@ _EXEMPT: dict[str, str] = {
         "re-opens first-login email attach for that user (an auth-trust "
         "mutation), and is admin recovery tooling, not analyst tooling"
     ),
+    "/api/marketplace/format-guide": (
+        "web-page-only read backing the /marketplace/format-guide SPA "
+        "migration (issue #3132) — it serves docs/curated-marketplace-format.md, "
+        "a marketplace author's reference that ships in the repository and "
+        "the image; no analyst workflow reads it from the CLI or an agent"
+    ),
     "/api/me/connections": (
         "web-page-only read backing the /me/connections SPA migration — the "
         "per-source state is CLI-reachable via `agnes mcp my-secret status` "
