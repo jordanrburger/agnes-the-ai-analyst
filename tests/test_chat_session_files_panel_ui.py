@@ -221,3 +221,16 @@ def test_tooltip_colour_is_an_inversion_of_the_theme_pair():
     assert "background: var(--ds-text-primary)" in block
     assert "color: var(--ds-surface)" in block
     assert "#" not in block, "a raw hex would reintroduce a per-theme guess"
+
+
+def test_a_save_outlives_a_re_render_of_the_list():
+    row = _row_js()
+    assert "const _fileSaves = new Map();" in _read(CHAT_JS)
+    assert 'const saveKey = chatId + "\\n" + f.path;' in row
+    assert "saveState().libraryUrl" in row
+
+
+def test_only_a_visible_modal_keeps_escape_from_closing_the_drawer():
+    js = _read(CHAT_JS)
+    assert "m.getClientRects().length" in js
+    assert '[aria-modal="true"]:not([hidden])' not in js

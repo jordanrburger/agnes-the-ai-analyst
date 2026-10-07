@@ -15949,10 +15949,14 @@ if (_recoveredDraftAttachments.length) {
     'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<path d="M8 2v8.5"/><path d="M4.5 7.5 8 11l3.5-3.5"/><path d="M2.5 13.5h11"/></svg>';
 
+  const _fileSaves = new Map();
+
   function renderFileRow(chatId, f) {
     const li = document.createElement("li");
     li.className = "cloud-chat-files-row";
-    const state = { libraryUrl: null, saving: false, publishing: false };
+    const saveKey = chatId + "\n" + f.path;
+    const state = { publishing: false };
+    const saveState = () => _fileSaves.get(saveKey) || {};
     const publishable = PUBLISHABLE_FILE_EXTS.includes(_fileExt(f.name));
 
     const icon = document.createElement("span");
@@ -15984,26 +15988,35 @@ if (_recoveredDraftAttachments.length) {
     pill.className = "cloud-chat-files-saved";
     pill.setAttribute("role", "status");
 
-    async function save() {
-      if (state.saving) return;
-      state.saving = true;
-      pill.textContent = "Saving to Library…";
-      pill.classList.add("is-pending");
-      meta.appendChild(pill);
-      const url = await saveSessionFileToLibrary(chatId, f);
-      state.saving = false;
-      pill.classList.remove("is-pending");
-      if (!url) {
+    function showSaveState() {
+      const st = saveState();
+      if (st.libraryUrl) {
+        pill.textContent = "Saved to Library";
+        pill.classList.remove("is-pending");
+        li.classList.add("is-saved");
+        meta.appendChild(pill);
+      } else if (st.saving) {
+        pill.textContent = "Saving to Library…";
+        pill.classList.add("is-pending");
+        meta.appendChild(pill);
+      } else {
         pill.remove();
-        return;
       }
-      state.libraryUrl = url;
-      pill.textContent = "Saved to Library";
-      li.classList.add("is-saved");
+    }
+
+    async function save() {
+      if (saveState().saving || saveState().libraryUrl) return;
+      _fileSaves.set(saveKey, { saving: true, row: showSaveState });
+      showSaveState();
+      const url = await saveSessionFileToLibrary(chatId, f);
+      const latest = saveState().row || showSaveState;
+      if (url) _fileSaves.set(saveKey, { libraryUrl: url });
+      else _fileSaves.delete(saveKey);
+      latest();
     }
 
     function openLibrary() {
-      followLink(state.libraryUrl, { target: "_blank", rel: "noopener" });
+      followLink(saveState().libraryUrl, { target: "_blank", rel: "noopener" });
     }
 
     async function publish() {
@@ -16016,6 +16029,8 @@ if (_recoveredDraftAttachments.length) {
       }
     }
 
+    if (saveState().saving) saveState().row = showSaveState;
+    showSaveState();
     li.appendChild(icon);
     li.appendChild(meta);
 
@@ -16036,9 +16051,9 @@ if (_recoveredDraftAttachments.length) {
         actions: () => [
           { id: "preview", label: "Preview", run: () => { more.focus(); openPreview(chatId, f); } },
           { id: "download", label: "Download", run: () => downloadSessionFile(chatId, f) },
-          state.libraryUrl
+          saveState().libraryUrl
             ? { id: "library", label: "Open in Library", run: openLibrary }
-            : { id: "save", label: state.saving ? "Saving to Library…" : "Save to Library", run: save },
+            : { id: "save", label: saveState().saving ? "Saving to Library…" : "Save to Library", run: save },
           publishable ? { id: "publish", label: "Publish as artifact…", run: publish } : null,
         ],
       });
@@ -16203,7 +16218,7 @@ if (_recoveredDraftAttachments.length) {
   if (filesRefreshBtn) filesRefreshBtn.addEventListener("click", loadSessionFiles);
   document.addEventListener("keydown", (e) => {
     if (e.defaultPrevented || (e.target.closest && e.target.closest(".chat-rowmenu"))) return;
-    if (document.querySelector('[aria-modal="true"]:not([hidden])')) return;
+    if (Array.from(document.querySelectorAll('[aria-modal="true"]')).some((m) => m.getClientRects().length)) return;
     if (e.key === "Escape" && drawerOpen()) {
       closeFilesDrawer();
       if (filesBtn) filesBtn.focus();
