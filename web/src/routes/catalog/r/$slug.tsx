@@ -1,11 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { Button } from '@keboola/design'
-import { SparklesIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { detailBackFor } from '../../../bootstrap'
 import { DetailPage } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
+import { AskButton } from '../../../features/catalog-recipe-detail/AskButton'
 import { recipeDetailApi } from '../../../features/catalog-recipe-detail/api'
 import { asideSections, mainSections } from '../../../features/catalog-recipe-detail/sections'
 import type { RecipeDetail } from '../../../features/catalog-recipe-detail/types'
@@ -43,17 +42,7 @@ function CatalogRecipeDetailRoute() {
         title: recipe.title,
         subtitle: recipe.description || undefined,
         back,
-        actions: canChat ? (
-          <Button asChild variant="primary">
-            <a
-              className="page-header__action-button"
-              href={`/chat?q=${encodeURIComponent(`Walk me through the ${recipe.title} recipe and adapt it to my data.`)}`}
-            >
-              <SparklesIcon className="tw:size-4" aria-hidden="true" />
-              Ask {brand}
-            </a>
-          </Button>
-        ) : undefined,
+        actions: canChat ? <AskButton recipeTitle={recipe.title} brand={brand} /> : undefined,
       })}
       sections={mainSections}
       aside={(recipe) => asideSections(recipe, brand)}
