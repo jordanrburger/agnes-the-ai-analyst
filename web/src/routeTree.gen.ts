@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as ArtifactsAccessRouteImport } from './routes/artifacts-access'
 import { Route as ArtifactsFiltersRouteImport } from './routes/artifacts-filters'
 import { Route as ArtifactsPreviewRouteImport } from './routes/artifacts-preview'
+import { Route as McpConnectRouteImport } from './routes/mcp-connect'
 import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as AdminAgentsRouteImport } from './routes/admin/agents'
 import { Route as AdminChatRouteImport } from './routes/admin/chat'
@@ -75,6 +76,11 @@ const ArtifactsFiltersRoute = ArtifactsFiltersRouteImport.update({
 const ArtifactsPreviewRoute = ArtifactsPreviewRouteImport.update({
   id: '/artifacts-preview',
   path: '/artifacts-preview',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const McpConnectRoute = McpConnectRouteImport.update({
+  id: '/mcp-connect',
+  path: '/mcp-connect',
   getParentRoute: () => rootRouteImport,
 } as any)
 const NotificationsRoute = NotificationsRouteImport.update({
@@ -335,6 +341,7 @@ export interface FileRoutesByFullPath {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-filters': typeof ArtifactsFiltersRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
+  '/mcp-connect': typeof McpConnectRoute
   '/notifications': typeof NotificationsRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/chat': typeof AdminChatRoute
@@ -389,6 +396,7 @@ export interface FileRoutesByTo {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-filters': typeof ArtifactsFiltersRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
+  '/mcp-connect': typeof McpConnectRoute
   '/notifications': typeof NotificationsRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/chat': typeof AdminChatRoute
@@ -444,6 +452,7 @@ export interface FileRoutesById {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-filters': typeof ArtifactsFiltersRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
+  '/mcp-connect': typeof McpConnectRoute
   '/notifications': typeof NotificationsRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/chat': typeof AdminChatRoute
@@ -500,6 +509,7 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/artifacts-filters'
     | '/artifacts-preview'
+    | '/mcp-connect'
     | '/notifications'
     | '/admin/agents'
     | '/admin/chat'
@@ -554,6 +564,7 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/artifacts-filters'
     | '/artifacts-preview'
+    | '/mcp-connect'
     | '/notifications'
     | '/admin/agents'
     | '/admin/chat'
@@ -608,6 +619,7 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/artifacts-filters'
     | '/artifacts-preview'
+    | '/mcp-connect'
     | '/notifications'
     | '/admin/agents'
     | '/admin/chat'
@@ -663,6 +675,7 @@ export interface RootRouteChildren {
   ArtifactsAccessRoute: typeof ArtifactsAccessRoute
   ArtifactsFiltersRoute: typeof ArtifactsFiltersRoute
   ArtifactsPreviewRoute: typeof ArtifactsPreviewRoute
+  McpConnectRoute: typeof McpConnectRoute
   NotificationsRoute: typeof NotificationsRoute
   AdminAgentsRoute: typeof AdminAgentsRoute
   AdminChatRoute: typeof AdminChatRoute
@@ -735,6 +748,13 @@ declare module '@tanstack/react-router' {
       path: '/artifacts-preview'
       fullPath: '/artifacts-preview'
       preLoaderRoute: typeof ArtifactsPreviewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/mcp-connect': {
+      id: '/mcp-connect'
+      path: '/mcp-connect'
+      fullPath: '/mcp-connect'
+      preLoaderRoute: typeof McpConnectRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/notifications': {
@@ -1087,6 +1107,7 @@ const rootRouteChildren: RootRouteChildren = {
   ArtifactsAccessRoute: ArtifactsAccessRoute,
   ArtifactsFiltersRoute: ArtifactsFiltersRoute,
   ArtifactsPreviewRoute: ArtifactsPreviewRoute,
+  McpConnectRoute: McpConnectRoute,
   NotificationsRoute: NotificationsRoute,
   AdminAgentsRoute: AdminAgentsRoute,
   AdminChatRoute: AdminChatRoute,

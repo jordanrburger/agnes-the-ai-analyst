@@ -61,6 +61,7 @@ Some clients or locked-down setups can't finish a browser sign-in. For those,
 open [Connect your editor](/mcp-connect). It gives you a personal token and
 ready-to-paste config for Claude Code, Cursor and VS Code (Copilot):
 
+- Until you generate a token, the snippets show `<your-token>` where it goes.
 - The token is shown **once**, inside the config snippets. Copy the snippet
   for your editor before you leave the page.
 - It lasts one year.

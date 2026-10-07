@@ -121,35 +121,23 @@ class TestMcpConnectPage:
         assert r.status_code == 302
         assert "/login" in r.headers.get("location", "")
 
-    def test_renders_for_authed_user(self, seeded_app):
+    def _get(self, seeded_app, path="/mcp-connect"):
         token = seeded_app["analyst_token"]
-        r = seeded_app["client"].get(
-            "/mcp-connect",
-            headers={"Authorization": f"Bearer {token}"},
-            cookies={"access_token": token},
-        )
-        assert r.status_code == 200
-        body = r.text
-        # Must not extend base.html (design-system contract)
-        assert "base_page.html" not in body or "base.html" not in body
-        # Page should have the relevant content
-        assert "mcp" in body.lower() or "connect" in body.lower() or "token" in body.lower()
+        return seeded_app["client"].get(path, cookies={"access_token": token}, follow_redirects=False)
 
-    def test_has_claude_code_tab(self, seeded_app):
-        """The editor-config tabs include Claude Code: a `claude mcp add`
-        one-liner carrying the PAT as an Authorization header, plus the
-        restart-before-it-appears note."""
-        token = seeded_app["analyst_token"]
-        r = seeded_app["client"].get(
-            "/mcp-connect",
-            headers={"Authorization": f"Bearer {token}"},
-            cookies={"access_token": token},
-        )
+    def test_serves_the_spa_shell(self, seeded_app):
+        r = self._get(seeded_app)
         assert r.status_code == 200
-        body = r.text
-        assert 'id="snippet-claude-code"' in body
-        assert "claude mcp add --transport sse agnes" in body
-        assert "restart Claude Code" in body
+        assert 'id="agnes-spa"' in r.text
+        assert 'id="agnes-bootstrap"' in r.text
+
+    def test_renders_no_token(self, seeded_app):
+        r = self._get(seeded_app)
+        assert seeded_app["analyst_token"] not in r.text
+        assert "Bearer ey" not in r.text
+
+    def test_has_no_legacy_twin(self, seeded_app):
+        assert self._get(seeded_app, "/_legacy/mcp-connect").status_code == 404
 
 
 class TestWwwAuthenticate:

@@ -1953,43 +1953,6 @@ async def me_mcp_redirect(request: Request):
     return RedirectResponse("/me/ai-connector", status_code=302)
 
 
-@router.get("/mcp-connect", response_class=HTMLResponse)
-async def mcp_connect_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Headless MCP editor connect page — generates a PAT + config snippets
-    for Cursor, VS Code / GitHub Copilot, and any client accepting a URL.
-
-    Any authenticated user (not admin-only) can reach this page.
-    """
-    # Entry points: the AI Connector page (`/me/ai-connector`) links here as the
-    # token fallback to its OAuth flow, plus a Cmd/Ctrl-K palette entry. It is
-    # deliberately NOT a nav item — "connect an AI client" is one job and
-    # `/me/ai-connector` owns it. Both links are guarded by
-    # `tests/test_web_nav_agents.py`; don't drop them. (Comment, not docstring:
-    # FastAPI copies docstrings into the OpenAPI description.)
-    #
-    # Same #1024 gate as /me/ai-connector — this page IS install instructions
-    # for the surface being hidden.
-    if not get_mcp_connector_ui_enabled():
-        from fastapi.responses import RedirectResponse
-
-        return RedirectResponse("/", status_code=302)
-
-    from app.web.agent_registry import token_snippet_agents
-
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_user_admin(user["id"], conn),
-        token_snippet_agents=token_snippet_agents(),
-    )
-    return templates.TemplateResponse(request, "mcp_connect.html", ctx)
-
-
 @router.get("/me/activity", response_class=HTMLResponse)
 async def me_activity_page(
     request: Request,

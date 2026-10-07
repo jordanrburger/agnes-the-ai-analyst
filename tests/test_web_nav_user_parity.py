@@ -55,9 +55,6 @@ DYNAMIC_CHROME_LINKS = {
 # Live user-facing pages deliberately absent from the chrome. Each needs a
 # reason; an entry without one is drift, not a decision.
 KNOWN_UNLINKED = {
-    # Reached from the page whose job it is: /how-it-works owns "connect an AI
-    # client", and the token flow is its fallback, not a second nav entry.
-    "/mcp-connect": "cross-linked from /how-it-works; a nav row would duplicate it",
     "/artifacts/content-systems": "cross-linked from /artifacts' tab strip; a nav row would duplicate it",
 }
 

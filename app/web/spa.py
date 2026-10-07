@@ -51,6 +51,7 @@ from app.instance_config import (
     get_instance_name,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
+    get_mcp_connector_ui_enabled,
     get_store_moderation_enabled,
     get_studio_enabled,
 )
@@ -107,6 +108,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "artifacts_list_preview": lambda: preview_enabled("artifacts-list"),
     "artifacts_filters_preview": lambda: preview_enabled("artifacts-filters"),
     "chat_user_memory": _chat_user_memory_available,
+    "mcp_connector_ui": get_mcp_connector_ui_enabled,
 }
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,

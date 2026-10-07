@@ -1,6 +1,6 @@
 """One registry (app/web/agent_registry.py) drives every tool list on the web
-pages — the picker on /home, the connector tabs on /how-it-works#connect and
-the snippet tabs on /mcp-connect. These tests fail when a page grows its own
+pages — the picker on /home and the connector tabs on /how-it-works#connect.
+These tests fail when a page grows its own
 hardcoded tool list again (the drift the registry replaced), or when the
 registry and the `_connect/` partials disagree."""
 
@@ -50,13 +50,10 @@ def test_how_it_works_has_no_hardcoded_tool_tabs():
     assert "{% include agent.connect_guide %}" in src
 
 
-def test_mcp_connect_has_no_hardcoded_tool_tabs():
-    src = (TEMPLATES / "mcp_connect.html").read_text(encoding="utf-8")
-    literal = re.findall(r'class="mcp-tab-btn[^"]*"[^>]*data-tab="([a-z][a-z0-9-]*)"', src)
-    assert literal == [], f"snippet tabs come from the registry loop; literal ids found: {literal}"
-    for agent in token_snippet_agents():
-        assert f'id="tab-{agent.id}"' in src, agent.id
-        assert f'id="snippet-{agent.id}"' in src, agent.id
+def test_mcp_connect_snippets_cover_exactly_the_token_snippet_agents():
+    from app.api.mcp_connect import EDITOR_SNIPPETS
+
+    assert set(EDITOR_SNIPPETS) == {a.id for a in token_snippet_agents()}
 
 
 def test_how_it_works_renders_a_tab_and_panel_per_connect_agent(seeded_app):

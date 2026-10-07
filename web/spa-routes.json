@@ -205,6 +205,15 @@
       "private": true
     },
     {
+      "path": "/mcp-connect",
+      "spa": true,
+      "legacy": false,
+      "title": "Connect editor",
+      "chrome": "app",
+      "guard": "mcp_connector_ui",
+      "admin": false
+    },
+    {
       "path": "/documentation",
       "spa": false,
       "title": "Documentation",
