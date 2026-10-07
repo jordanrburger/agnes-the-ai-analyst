@@ -111,6 +111,7 @@ class TestRegisterAllKinds:
         "artifacts-usage-daily",
         "wallet-reconcile",
         "wallet-catalog-sync",
+        "agent-job-deliveries",
         "artifacts-refresh",
         "session-facets",
         "client-session-projection",

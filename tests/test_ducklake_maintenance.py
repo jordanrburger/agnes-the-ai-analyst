@@ -155,6 +155,7 @@ class TestRegistration:
             "artifacts-usage-daily",
             "wallet-reconcile",
             "wallet-catalog-sync",
+            "agent-job-deliveries",
             "artifacts-refresh",
             "artifact-webhook-deliver",
             "artifact-watch-deliver",

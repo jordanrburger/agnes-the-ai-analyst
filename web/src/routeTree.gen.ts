@@ -44,6 +44,7 @@ import { Route as AdminStudioIndexRouteImport } from './routes/admin/studio/inde
 import { Route as AdminStudioSuggestionsRouteImport } from './routes/admin/studio/suggestions'
 import { Route as AppsDetailSlugRouteImport } from './routes/apps/detail.$slug'
 import { Route as CatalogPSlugRouteImport } from './routes/catalog/p/$slug'
+import { Route as CatalogRSlugRouteImport } from './routes/catalog/r/$slug'
 import { Route as CatalogTTable_idRouteImport } from './routes/catalog/t/$table_id'
 import { Route as SemanticLayerSlugSplatRouteImport } from './routes/semantic-layer/$slug/$'
 import { Route as WalletAllowancesIndexRouteImport } from './routes/wallet/allowances/index'
@@ -234,6 +235,11 @@ const CatalogPSlugRoute = CatalogPSlugRouteImport.update({
   path: '/catalog/p/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CatalogRSlugRoute = CatalogRSlugRouteImport.update({
+  id: '/catalog/r/$slug',
+  path: '/catalog/r/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CatalogTTable_idRoute = CatalogTTable_idRouteImport.update({
   id: '/catalog/t/$table_id',
   path: '/catalog/t/$table_id',
@@ -339,6 +345,7 @@ export interface FileRoutesByFullPath {
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/apps/detail/$slug': typeof AppsDetailSlugRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
+  '/catalog/r/$slug': typeof CatalogRSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
   '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
   '/wallet/allowances/$user_id': typeof WalletAllowancesUser_idRoute
@@ -389,6 +396,7 @@ export interface FileRoutesByTo {
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/apps/detail/$slug': typeof AppsDetailSlugRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
+  '/catalog/r/$slug': typeof CatalogRSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
   '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
   '/wallet/allowances/$user_id': typeof WalletAllowancesUser_idRoute
@@ -440,6 +448,7 @@ export interface FileRoutesById {
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/apps/detail/$slug': typeof AppsDetailSlugRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
+  '/catalog/r/$slug': typeof CatalogRSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
   '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
   '/wallet/allowances/$user_id': typeof WalletAllowancesUser_idRoute
@@ -492,6 +501,7 @@ export interface FileRouteTypes {
     | '/admin/studio/suggestions'
     | '/apps/detail/$slug'
     | '/catalog/p/$slug'
+    | '/catalog/r/$slug'
     | '/catalog/t/$table_id'
     | '/semantic-layer/$slug/$'
     | '/wallet/allowances/$user_id'
@@ -542,6 +552,7 @@ export interface FileRouteTypes {
     | '/admin/studio/suggestions'
     | '/apps/detail/$slug'
     | '/catalog/p/$slug'
+    | '/catalog/r/$slug'
     | '/catalog/t/$table_id'
     | '/semantic-layer/$slug/$'
     | '/wallet/allowances/$user_id'
@@ -592,6 +603,7 @@ export interface FileRouteTypes {
     | '/admin/studio/suggestions'
     | '/apps/detail/$slug'
     | '/catalog/p/$slug'
+    | '/catalog/r/$slug'
     | '/catalog/t/$table_id'
     | '/semantic-layer/$slug/$'
     | '/wallet/allowances/$user_id'
@@ -643,6 +655,7 @@ export interface RootRouteChildren {
   AdminStudioSuggestionsRoute: typeof AdminStudioSuggestionsRoute
   AppsDetailSlugRoute: typeof AppsDetailSlugRoute
   CatalogPSlugRoute: typeof CatalogPSlugRoute
+  CatalogRSlugRoute: typeof CatalogRSlugRoute
   CatalogTTable_idRoute: typeof CatalogTTable_idRoute
   SemanticLayerSlugSplatRoute: typeof SemanticLayerSlugSplatRoute
   WalletAllowancesUser_idRoute: typeof WalletAllowancesUser_idRoute
@@ -908,6 +921,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CatalogPSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/catalog/r/$slug': {
+      id: '/catalog/r/$slug'
+      path: '/catalog/r/$slug'
+      fullPath: '/catalog/r/$slug'
+      preLoaderRoute: typeof CatalogRSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/catalog/t/$table_id': {
       id: '/catalog/t/$table_id'
       path: '/catalog/t/$table_id'
@@ -1035,6 +1055,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminStudioSuggestionsRoute: AdminStudioSuggestionsRoute,
   AppsDetailSlugRoute: AppsDetailSlugRoute,
   CatalogPSlugRoute: CatalogPSlugRoute,
+  CatalogRSlugRoute: CatalogRSlugRoute,
   CatalogTTable_idRoute: CatalogTTable_idRoute,
   SemanticLayerSlugSplatRoute: SemanticLayerSlugSplatRoute,
   WalletAllowancesUser_idRoute: WalletAllowancesUser_idRoute,

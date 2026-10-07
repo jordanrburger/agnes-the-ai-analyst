@@ -266,6 +266,15 @@
       "entity": "table"
     },
     {
+      "path": "/catalog/r/{slug}",
+      "spa": false,
+      "title": "Recipe",
+      "chrome": "app",
+      "admin": false,
+      "entity": "recipe_by_slug",
+      "detail_back": "recipe"
+    },
+    {
       "path": "/catalog/p/{slug}",
       "spa": false,
       "title": "Data package",

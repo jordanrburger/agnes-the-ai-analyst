@@ -30,7 +30,7 @@ default lifetime is 90 days.
 | Token | How it is minted | Attribution |
 |---|---|---|
 | Per person | `agnes telemetry enable` (or `POST /auth/tokens/telemetry` with the CLI login) | the owner is `verified`: the token identifies the account |
-| Shared, service account | an admin mints a token with scope `telemetry` for a service account: `POST /api/admin/service-accounts/{id}/tokens` with `{"name": "...", "scope": "telemetry", "expires_in_days": null}` from an interactive admin session (`agnes admin service-account token` has no scope option, so it mints an ordinary expiring token) | see below |
+| Shared, service account | an admin mints it on the Users page: service account → Mint token → kind Session telemetry (alternative: `POST /api/admin/service-accounts/{id}/tokens` with `{"name": "...", "scope": "telemetry", "expires_in_days": null}` from an interactive admin session; `agnes admin service-account token` has no scope option, so it mints an ordinary expiring token) | see below |
 
 A per-person token cannot be baked into an MDM profile that is identical on
 every machine, which is why fleets use a shared service-account token or let

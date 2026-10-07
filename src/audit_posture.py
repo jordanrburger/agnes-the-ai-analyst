@@ -1983,6 +1983,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /catalog/p/{slug}": "exempt:ui_support",
     "GET /_legacy/catalog/p/{slug}": "exempt:ui_support",
     "GET /catalog/r/{slug}": "exempt:ui_support",
+    "GET /_legacy/catalog/r/{slug}": "exempt:ui_support",
     "GET /catalog/semantics": "exempt:ui_support",
     "GET /catalog/t/{table_id}": "exempt:ui_support",
     "GET /_legacy/catalog/t/{table_id}": "exempt:ui_support",
@@ -2542,6 +2543,7 @@ JOB_POSTURE: dict[str, str] = {
     "artifacts-usage-daily": "job.run",
     "wallet-reconcile": "job.run",
     "wallet-catalog-sync": "job.run",
+    "agent-job-deliveries": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,
