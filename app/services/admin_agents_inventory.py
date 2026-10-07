@@ -37,6 +37,10 @@ class AdminAgentReach(BaseModel):
     kind: Literal["all", "narrowed"]
     knowledge: int
     plugins: int
+    #: Display names of what the owner attached, for an admin deciding a
+    #: share request ("what would this group be able to reach?").
+    knowledge_names: list[str] = []
+    plugin_names: list[str] = []
 
 
 class AdminAgentShare(BaseModel):
@@ -322,7 +326,7 @@ def build_inventory() -> Dict[str, Any]:
 
 
 class AgentShareEvent(BaseModel):
-    kind: Literal["requested", "approved", "declined", "withdrawn", "removed"]
+    kind: Literal["requested", "added", "approved", "declined", "withdrawn", "removed"]
     at: str | None = None
     actor: str | None = None
     group: str

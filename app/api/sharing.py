@@ -294,6 +294,9 @@ class DeclinesSeenRequest(BaseModel):
     until: datetime | None = Field(
         default=None, description="Newest decline the owner was shown; later ones stay unseen."
     )
+    group_id: str | None = Field(
+        default=None, description="Dismiss only this group's decline (`everyone` for the workspace); omitted dismisses all."
+    )
 
 
 class DeclinesSeenResponse(BaseModel):

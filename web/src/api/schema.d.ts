@@ -29468,6 +29468,16 @@ export interface components {
             kind: "all" | "narrowed";
             /** Knowledge */
             knowledge: number;
+            /**
+             * Knowledge Names
+             * @default []
+             */
+            knowledge_names: string[];
+            /**
+             * Plugin Names
+             * @default []
+             */
+            plugin_names: string[];
             /** Plugins */
             plugins: number;
         };
@@ -29880,7 +29890,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "requested" | "approved" | "declined" | "withdrawn" | "removed";
+            kind: "requested" | "added" | "approved" | "declined" | "withdrawn" | "removed";
             /** Note */
             note?: string | null;
             /**
@@ -34698,6 +34708,11 @@ export interface components {
         };
         /** DeclinesSeenRequest */
         DeclinesSeenRequest: {
+            /**
+             * Group Id
+             * @description Dismiss only this group's decline (`everyone` for the workspace); omitted dismisses all.
+             */
+            group_id?: string | null;
             /**
              * Until
              * @description Newest decline the owner was shown; later ones stay unseen.

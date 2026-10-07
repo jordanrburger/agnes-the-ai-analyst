@@ -1198,6 +1198,22 @@
             "title": "Knowledge",
             "type": "integer"
           },
+          "knowledge_names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Knowledge Names",
+            "type": "array"
+          },
+          "plugin_names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Plugin Names",
+            "type": "array"
+          },
           "plugins": {
             "title": "Plugins",
             "type": "integer"
@@ -2529,6 +2545,7 @@
           "kind": {
             "enum": [
               "requested",
+              "added",
               "approved",
               "declined",
               "withdrawn",
@@ -17996,6 +18013,18 @@
       },
       "DeclinesSeenRequest": {
         "properties": {
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dismiss only this group's decline (`everyone` for the workspace); omitted dismisses all.",
+            "title": "Group Id"
+          },
           "until": {
             "anyOf": [
               {
