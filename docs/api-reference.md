@@ -6510,6 +6510,7 @@ credential, never the agent's.
 - /api/marketplace/flea/{entity_id}/agent/{agent_name}
 - /api/marketplace/flea/{entity_id}/detail
 - /api/marketplace/flea/{entity_id}/skill/{skill_name}
+- /api/marketplace/format-guide
 - /api/marketplace/items
 - /api/marketplaces
 - /api/marketplaces/sync-all

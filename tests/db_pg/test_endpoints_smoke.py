@@ -3005,6 +3005,7 @@ class TestMarketplacesSmoke:
         "POST /api/marketplaces/{marketplace_id}/sync",
         "GET /api/marketplace/items",
         "GET /api/marketplace/categories",
+        "GET /api/marketplace/format-guide",
         "GET /api/marketplace/curated/{marketplace_id}/{plugin_name}",
         "GET /api/marketplace/flea/{entity_id}/detail",
         "POST /api/marketplace/curated/{marketplace_id}/{plugin_name}/install",
@@ -3022,6 +3023,11 @@ class TestMarketplacesSmoke:
     def test_marketplace_categories(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/marketplace/categories", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
+
+    def test_marketplace_format_guide(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/marketplace/format-guide", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200
+        assert r.json()["markdown"]
 
     def test_marketplace_curated_missing(self, seeded_app_both):
         r = seeded_app_both["client"].get(

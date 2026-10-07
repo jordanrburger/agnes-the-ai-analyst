@@ -18205,6 +18205,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/marketplace/format-guide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Format Guide
+         * @description The Curated Marketplace authoring guide as Markdown, its first heading split off as the title.
+         */
+        get: operations["format_guide_api_marketplace_format_guide_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/marketplace/items": {
         parameters: {
             query?: never;
@@ -37340,6 +37360,13 @@ export interface components {
             id: string;
             /** Read */
             read: boolean;
+        };
+        /** MarketplaceFormatGuide */
+        MarketplaceFormatGuide: {
+            /** Markdown */
+            markdown: string;
+            /** Title */
+            title: string;
         };
         /** MarketplaceItem */
         MarketplaceItem: {
@@ -78167,6 +78194,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InnerDetailResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    format_guide_api_marketplace_format_guide_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketplaceFormatGuide"];
                 };
             };
             /** @description Not authenticated */
