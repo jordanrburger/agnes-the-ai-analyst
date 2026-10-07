@@ -1443,7 +1443,6 @@ class TestUserDocumentationSmoke:
     COVERED_ROUTES = {
         "GET /api/documentation",
         "GET /api/documentation/{slug}",
-        "GET /documentation",
         "GET /documentation/{slug}",
     }
 
@@ -4597,7 +4596,6 @@ KNOWN_UNTESTED = {
     # tests/test_web_ask_landing.py.
     "GET /ask",
     "GET /catalog",
-    "GET /catalog/p/{slug}",
     # Semantic-layer browser (#853 + glossary) — covered by
     # tests/test_catalog_semantics_page.py.
     "GET /catalog/semantics",
@@ -4649,8 +4647,6 @@ KNOWN_UNTESTED = {
     "GET /marketplace/flea/{entity_id}/edit",
     "GET /marketplace/flea/{entity_id}/skill/{skill_name}",
     "GET /marketplace/format-guide",
-    "GET /marketplace/guide/curated",
-    "GET /marketplace/guide/flea",
     "GET /marketplace/info",
     "GET /me/activity",
     "GET /me/ai-connector",
@@ -6804,6 +6800,9 @@ class TestSessionAnalysisSmoke:
         "GET /api/admin/session-analysis/audit",
         "GET /api/admin/session-analysis/tools",
         "GET /admin/session-analysis",
+        "GET /api/admin/session-analysis/prompt-disclosure",
+        "GET /api/admin/session-analysis/facets/{source}/{thread_id}/extraction",
+        "POST /api/admin/session-analysis/facets/{source}/{thread_id}/reextract",
         "GET /api/admin/session-analysis/topics",
         "GET /api/admin/session-analysis/topics/{topic_id}",
         "POST /api/admin/session-analysis/topics/refit",
@@ -6904,6 +6903,39 @@ class TestSessionAnalysisSmoke:
         if env["backend"] == "duckdb":
             assert r.status_code in (409, 501), r.text
             return
+        assert r.status_code == 409, r.text
+
+    def test_prompt_disclosure_is_static_and_backend_agnostic(self, seeded_app_both):
+        """No repository read behind it (TEAG-37) — it must serve on both
+        backends rather than fail clean like everything else on this page."""
+        env = seeded_app_both
+        r = env["client"].get("/api/admin/session-analysis/prompt-disclosure", headers=self._headers(env))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["system_prompt"]
+        assert body["task_categories"]
+
+    def test_extraction_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].get(
+            "/api/admin/session-analysis/facets/chat/does-not-exist/extraction",
+            headers=self._headers(env),
+        )
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        # No facet row stored for this thread — 404, not a 500.
+        assert r.status_code == 404, r.text
+
+    def test_reextract_is_refused_while_the_feature_is_off(self, seeded_app_both):
+        """The disabled check runs before any repository read, so both
+        backends answer the same way here — unlike the rest of this page."""
+        env = seeded_app_both
+        r = env["client"].post(
+            "/api/admin/session-analysis/facets/chat/does-not-exist/reextract",
+            headers=self._headers(env),
+        )
         assert r.status_code == 409, r.text
 
     def test_topics_reports_unavailable_identically_on_both_backends(self, seeded_app_both):
@@ -7026,6 +7058,6 @@ class TestNotificationInboxSmoke:
                 _assert_issue_501(r)
             return
         assert listing.status_code == 200 and listing.json() == {"items": [], "next_cursor": None}
-        assert count.json() == {"count": 0}
+        assert count.json() == {"count": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
         assert read_all.json() == {"marked": 0}
         assert read_one.status_code == 404

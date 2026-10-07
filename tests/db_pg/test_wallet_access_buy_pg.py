@@ -194,6 +194,21 @@ def test_quote_only_creates_nothing(repo, access_repo, world, account):
     assert signer.calls == 0
 
 
+def test_quote_over_the_mandate_cap_is_refused_with_the_cap_code(repo, access_repo, world, account):
+    with repo._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE spending_mandates SET per_purchase_cap_atomic = 100"))
+    refusal = _refused(lambda: _buy(_service(repo, account), _request(quote_only=True)))
+    assert refusal is Refusal.over_purchase_cap
+
+
+def test_quote_of_a_blocked_merchant_reports_the_block_before_any_cap(repo, access_repo, world, account, monkeypatch):
+    with repo._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE spending_mandates SET per_purchase_cap_atomic = 100"))
+    monkeypatch.setattr(repo, "origin_blocked", lambda origin: True)
+    refusal = _refused(lambda: _buy(_service(repo, account), _request(quote_only=True)))
+    assert refusal is Refusal.merchant_blocked
+
+
 def test_sharing_and_network_checked_before_any_row(repo, access_repo, world, account):
     service = _service(repo, account)
     before = _counts(repo)

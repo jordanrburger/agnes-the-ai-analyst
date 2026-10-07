@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
@@ -247,6 +247,7 @@ async def run_one_shot(
     origin: Optional[str] = None,
     mandate: MandateSpec | None = None,
     mandate_id: str | None = None,
+    start_guard: Callable[[str | None], None] | None = None,
 ) -> dict[str, Any]:
     """Create a FRESH session, send ``prompt``, and wait up to
     ``timeout_s`` seconds for the turn to complete.
@@ -279,6 +280,8 @@ async def run_one_shot(
     resolve a question/approval instantly instead of waiting out the full
     approval timeout.
     """
+    if start_guard is not None:
+        start_guard(None)
     session = await manager.create_session(
         user_email=user_email,
         surface=Surface.API,
@@ -287,6 +290,8 @@ async def run_one_shot(
         origin=origin,
     )
     chat_id = session.id
+    if start_guard is not None:
+        start_guard(chat_id)
     if mandate is not None:
         await _bind_mandate(manager, chat_id, agent_id, mandate, mandate_id, timeout_s)
     sink = HeadlessSink()

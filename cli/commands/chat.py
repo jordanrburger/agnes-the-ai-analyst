@@ -141,7 +141,13 @@ chat_app = typer.Typer(
         "idle sandbox reclaimed in the background; the next message still "
         "works but loses any in-sandbox state.\n\n"
         "agnes chat --session <id> resumes an existing session instead of "
-        "opening a new one. agnes chat sessions lists your conversations."
+        "opening a new one. agnes chat sessions lists your conversations.\n\n"
+        "Piped stdin (not a terminal) is sent as ONE message, then the command "
+        "exits: printf 'line one\\nline two' | agnes chat --session <id>\n\n"
+        "--jsonl is the machine mode for scripts and other clients: JSON "
+        "commands on stdin, JSON records on stdout, one per line, e.g. "
+        'echo \'{"op": "send", "op_id": "1", "input": "hi"}\' | agnes chat --session <id> --jsonl. '
+        "Protocol reference: docs/cli-chat-jsonl.md."
     ),
 )
 
@@ -1995,12 +2001,17 @@ def _repl(
 
         raise typer.Exit(run_jsonl(slug=slug, session_id=session, expected_protocol=protocol))
 
+    piped = once is None and _stdin_is_piped()
+
     if session is not None:
         body, err = _resume_session(session)
         if err is not None:
             typer.echo(err[2], err=True)
             raise typer.Exit(1)
         assert body is not None
+        if piped:
+            _send_piped(session, owned=False)
+            return
         _run_interactive(session, f"session {session}", owned=False, history=body["messages"])
         return
 
@@ -2011,41 +2022,65 @@ def _repl(
         raise typer.Exit(1)
     assert session_id is not None
 
+    if piped:
+        _send_piped(session_id, owned=True)
+        return
+
     if once is None:
         _run_interactive(session_id, slug, owned=True)
         return
 
     try:
-        result = _send_turn(session_id, once, live_render=not as_json)
-        if as_json:
-            typer.echo(json.dumps(result.events, indent=2))
-        else:
-            typer.echo("")  # newline after streamed text (or nothing, if none arrived)
-
-        exit_code = 0
-        if result.http_error is not None:
-            _render_turn_error(result)
-            exit_code = 1
-        elif result.cancelled:
-            _render_turn_error(result)
-            exit_code = 130
-        elif result.transport_error is not None:
-            # M2: --once still exits non-zero on a transport error (unlike
-            # the interactive REPL, there's no next prompt to keep alive
-            # for) — rendered only outside --json so it can't corrupt the
-            # JSON dumped above.
-            if not as_json:
-                _render_turn_error(result)
-            exit_code = 1
-        elif result.error is not None:
-            if not as_json:
-                _render_turn_error(result)
-            exit_code = 1
-        elif not as_json and not result.answer:
-            typer.echo("(no answer)")
+        exit_code = _single_turn_exit_code(_send_turn(session_id, once, live_render=not as_json), as_json=as_json)
     finally:
         _best_effort_delete_session(session_id)
 
+    if exit_code:
+        raise typer.Exit(exit_code)
+
+
+def _stdin_is_piped() -> bool:
+    return not sys.stdin.isatty()
+
+
+def _single_turn_exit_code(result: TurnResult, *, as_json: bool) -> int:
+    if as_json:
+        typer.echo(json.dumps(result.events, indent=2))
+    else:
+        typer.echo("")
+    if result.http_error is not None:
+        _render_turn_error(result)
+        return 1
+    if result.cancelled:
+        _render_turn_error(result)
+        return 130
+    if result.transport_error is not None or result.error is not None:
+        if not as_json:
+            _render_turn_error(result)
+        return 1
+    if not as_json and not result.answer:
+        typer.echo("(no answer)")
+    return 0
+
+
+def _without_one_trailing_newline(text: str) -> str:
+    for ending in ("\r\n", "\n"):
+        if text.endswith(ending):
+            return text[: -len(ending)]
+    return text
+
+
+def _send_piped(session_id: str, *, owned: bool) -> None:
+    try:
+        text = _without_one_trailing_newline(sys.stdin.read())
+        if text.strip():
+            exit_code = _single_turn_exit_code(_send_turn(session_id, text, live_render=True), as_json=False)
+        else:
+            typer.echo("Nothing to send: stdin was empty.", err=True)
+            exit_code = 2
+    finally:
+        if owned:
+            _best_effort_delete_session(session_id)
     if exit_code:
         raise typer.Exit(exit_code)
 

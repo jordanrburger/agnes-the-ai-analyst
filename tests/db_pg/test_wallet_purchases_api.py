@@ -184,6 +184,29 @@ def test_quote_returns_terms_without_paying_or_purchase_audit(env):
     assert params["amount_usd"] == "0.25" and params["merchant"] == MERCHANT_ORIGIN
 
 
+@pytest.mark.parametrize("cap", [{"max_amount_usd": "0"}, {"max_amount_usd": ""}, {}])
+def test_quote_needs_no_positive_maximum(env, cap):
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    body = {k: v for k, v in _body(quote_only=True).items() if k != "max_amount_usd"}
+    body.update(cap)
+    r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["quoted"] is True and r.json()["amount_usd"] == "0.25"
+
+
+@pytest.mark.parametrize("cap", [{"max_amount_usd": "0"}, {}])
+def test_paid_call_without_a_positive_maximum_is_invalid(env, cap):
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    body = {k: v for k, v in _body().items() if k != "max_amount_usd"}
+    body.update(cap)
+    r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=body)
+    assert r.status_code == 422
+    assert r.json()["error"] == "invalid_request"
+    assert env["merchant"].paid == []
+
+
 def test_agent_principal_spends_its_own_mandate(env):
     session_id = _session("ag_narrow")
     _mandate("ag_narrow", session_id)

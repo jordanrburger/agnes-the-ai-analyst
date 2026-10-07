@@ -124,19 +124,37 @@ def dispatch_agent_run(
         if prior:
             first = min(prior, key=lambda j: str(j.get("created_at") or ""))
             return {"job_id": first["id"], "run_id": None}
+    payload = {
+        "mode": "fresh",
+        "owner_user_id": user["id"],
+        "owner_email": user["email"],
+        "agent_id": agent["id"],
+        "prompt": prompt,
+        "metadata": {"trigger": TRIGGER, "channel_id": channel["id"], **metadata},
+        "response_format": None,
+        "origin": "artifact_watch",
+    }
+    from app.chat import agent_jobs
+
+    if agent_jobs.durable_runs_enabled():
+        durable = agent_jobs.create_job(
+            payload,
+            run={
+                "id": f"run_{uuid.uuid4().hex[:16]}",
+                "agent_id": agent["id"],
+                "owner_user_id": agent["owner_user_id"],
+                "trigger_kind": "webhook",
+                "prompt": prompt,
+                "trigger_ref": channel["id"],
+                "triggered_by_user_id": user["id"],
+                "started_at": datetime.now(UTC),
+            },
+            idempotency_key=idempotency_key,
+        )
+        return {"job_id": durable["id"], "run_id": None if durable.get("deduped") else durable.get("run_id")}
     job = jobs.enqueue(
         AGENT_JOB_KIND,
-        {
-            "mode": "fresh",
-            # The WATCHING user's identity — never the artifact owner's.
-            "owner_user_id": user["id"],
-            "owner_email": user["email"],
-            "agent_id": agent["id"],
-            "prompt": prompt,
-            "metadata": {"trigger": TRIGGER, "channel_id": channel["id"], **metadata},
-            "response_format": None,
-            "origin": "artifact_watch",
-        },
+        payload,
         idempotency_key=idempotency_key,
         max_attempts=job_max_attempts(AGENT_JOB_KIND, {"mode": "fresh"}),
     )
@@ -399,6 +417,17 @@ def enqueue_relay(job: dict, status: str) -> None:
         )
     except Exception:
         logger.warning("artifact-watch: could not queue the relay for job %s", job.get("id"), exc_info=True)
+
+
+def relay_destination(job: dict, status: str) -> dict | None:
+    metadata = (job.get("payload_json") or {}).get("metadata") or {}
+    if metadata.get("trigger") != TRIGGER or not metadata.get("channel_id"):
+        return None
+    return {
+        "destination_type": "watch_relay",
+        "destination_id": metadata["channel_id"],
+        "payload": {"job_id": job["id"], "status": status},
+    }
 
 
 def _clip(text: str) -> str:

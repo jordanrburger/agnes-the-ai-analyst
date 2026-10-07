@@ -180,6 +180,8 @@ own reporting form instead, and it collects the same details.
 To follow up, open [My reports](/me/issues). It shows each report's status,
 any replies and the full comment thread, where you can add more details and attach up to five
 files to a comment (browse, drop them, or paste a screenshot).
+Each file can be up to 3.5 MB. For anything larger, share a link to it in
+your reply instead.
 When support replies, you also get a [notification](/notifications) that
 opens the report.
 Once support closes a report for good, it takes no more comments: report a

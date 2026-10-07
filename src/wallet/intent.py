@@ -1,3 +1,4 @@
+import unicodedata
 from typing import Any
 
 from app.auth.access import wallet_intent_check_enabled
@@ -8,6 +9,8 @@ from src.wallet.units import atomic_to_usd
 from src.wallet.x402 import PaymentRequirement
 
 INTENT_MAX_TOKENS = 300
+REJECTION_REASON_CHARS = 400
+REJECTION_TASK_CHARS = 300
 INTENT_PROMPT_VERSION = "2"
 INTENT_SCHEMA = {
     "type": "object",
@@ -112,4 +115,15 @@ def check_intent(
             "the mandate's task does not describe anything to buy; the person who funds it should edit the task",
         )
     if not consistent:
-        raise WalletRefused(Refusal.intent_rejected, reason)
+        raise WalletRefused(Refusal.intent_rejected, _rejection_detail(reason, task))
+
+
+def _plain_text(value: Any, limit: int) -> str:
+    text = "".join(ch if unicodedata.category(ch)[0] != "C" else " " for ch in str(value or ""))
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _rejection_detail(reason: str, task: str) -> str:
+    because = _plain_text(reason, REJECTION_REASON_CHARS) or "the purchase does not fit the task"
+    return f"{because} Judged against the mandate task: “{_plain_text(task, REJECTION_TASK_CHARS)}”."
