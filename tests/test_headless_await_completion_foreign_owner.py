@@ -95,3 +95,18 @@ def test_owner_vanishing_mid_poll_falls_back_to_attach(monkeypatch):
     asyncio.run(headless.await_completion(mgr, chat_id="c1", timeout_s=30, agent_id="a", owner_user_id="u"))
     assert mgr.attached == 1
     assert 0 < waited["timeout_s"] <= 30
+
+
+def test_an_interrupted_foreign_turn_is_a_failure_not_an_answer(monkeypatch):
+    _route(monkeypatch, ["gw-other"])
+    notice = SimpleNamespace(
+        role="assistant",
+        content="The turn was interrupted.",
+        tool_calls=[{"interrupted": True, "reason": "human_input_timeout"}],
+    )
+    mgr = _Manager(_Repo("t2", [{"t2": notice}]))
+    out = asyncio.run(headless.await_completion(mgr, chat_id="c1", timeout_s=5, agent_id="a", owner_user_id="u"))
+    assert mgr.attached == 0
+    assert out["answer"] is None
+    assert out["timed_out"] is False
+    assert out["error"] == {"kind": "interrupted", "message": "human_input_timeout"}

@@ -347,7 +347,7 @@ def _turn_already_ended(sink: HeadlessSink, live: Any) -> bool:
     return ready is not None and not ready.get("turn_in_flight", True)
 
 
-def _latest_turn_answer(manager, chat_id: str) -> str | None:
+def _latest_turn_result(manager, chat_id: str) -> dict[str, Any] | None:
     repo = getattr(manager, "_repo", None)
     if repo is None:
         return None
@@ -355,10 +355,23 @@ def _latest_turn_answer(manager, chat_id: str) -> str | None:
         turn_id = repo.latest_turn_id(chat_id)
         message = repo.assistant_message_for_turn(chat_id, turn_id) if turn_id else None
     except Exception:
-        logger.exception("headless: _latest_turn_answer lookup failed for %s", chat_id)
+        logger.exception("headless: _latest_turn_result lookup failed for %s", chat_id)
         return None
-    content = getattr(message, "content", None) if message is not None else None
-    return content or None
+    if message is None:
+        return None
+    interrupted = next(
+        (
+            call
+            for call in getattr(message, "tool_calls", None) or []
+            if isinstance(call, dict) and call.get("interrupted")
+        ),
+        None,
+    )
+    if interrupted is not None:
+        reason = str(interrupted.get("reason") or "interrupted")
+        return {"answer": None, "error": {"kind": "interrupted", "message": reason}}
+    content = getattr(message, "content", None)
+    return {"answer": content, "error": None} if content else None
 
 
 async def _owned_elsewhere(manager, chat_id: str) -> bool:
@@ -372,9 +385,9 @@ async def _observe_foreign_turn(manager, chat_id: str, timeout_s: float) -> tupl
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout_s
     while True:
-        answer = await asyncio.to_thread(_latest_turn_answer, manager, chat_id)
-        if answer is not None:
-            return {"chat_id": chat_id, "answer": answer, "timed_out": False, "error": None}, 0.0
+        result = await asyncio.to_thread(_latest_turn_result, manager, chat_id)
+        if result is not None:
+            return {"chat_id": chat_id, "timed_out": False, **result}, 0.0
         if not await _owned_elsewhere(manager, chat_id):
             return None, max(0.0, deadline - loop.time())
         remaining = deadline - loop.time()
