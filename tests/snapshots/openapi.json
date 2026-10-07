@@ -12263,6 +12263,11 @@
             "title": "Confirm Connection Change",
             "type": "boolean"
           },
+          "confirm_widen": {
+            "default": false,
+            "title": "Confirm Widen",
+            "type": "boolean"
+          },
           "data_source": {
             "title": "Data Source",
             "type": "string"
@@ -13413,6 +13418,11 @@
           "confirm_connection_change": {
             "default": false,
             "title": "Confirm Connection Change",
+            "type": "boolean"
+          },
+          "confirm_widen": {
+            "default": false,
+            "title": "Confirm Widen",
             "type": "boolean"
           },
           "is_default": {
@@ -32642,6 +32652,17 @@
             ],
             "title": "Bytes Scanned"
           },
+          "bytes_scanned_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Scanned Basis"
+          },
           "columns": {
             "items": {},
             "title": "Columns",
@@ -33442,6 +33463,18 @@
               }
             ],
             "title": "Description"
+          },
+          "enforcement_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "BigQuery only. How reads of this table are authorized: 'inherit' (default) follows the table's connection, 'service' reads as the connection's service identity, 'passthrough' reads as each user's own Google credential. Postgres app-state only; on the DuckDB app-state backend a value other than 'inherit' answers 501.",
+            "title": "Enforcement Mode"
           },
           "folder": {
             "anyOf": [
@@ -36289,6 +36322,12 @@
             "default": false,
             "description": "Must be true to apply changes touching auth.* or server.*, or changing one of the raw-markup instance fields listed as danger_fields on GET",
             "title": "Confirm Danger",
+            "type": "boolean"
+          },
+          "confirm_widen": {
+            "default": false,
+            "description": "Must be true to apply a data_source.bigquery.project change that makes BigQuery tables read with the service identity instead of each person's own access (see 409 enforcement_mode_would_widen)",
+            "title": "Confirm Widen",
             "type": "boolean"
           },
           "sections": {
@@ -40073,6 +40112,21 @@
             ],
             "title": "Downloaded At"
           },
+          "effective_enforcement_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "service",
+                  "passthrough"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Enforcement Mode"
+          },
           "effective_sync_schedule": {
             "anyOf": [
               {
@@ -40083,6 +40137,46 @@
               }
             ],
             "title": "Effective Sync Schedule"
+          },
+          "enforcement_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforcement Error"
+          },
+          "enforcement_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "service",
+                  "passthrough"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforcement Mode"
+          },
+          "enforcement_shared_with": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforcement Shared With"
           },
           "file_size_bytes": {
             "anyOf": [
@@ -40161,6 +40255,21 @@
               }
             ],
             "title": "Incremental Window Days"
+          },
+          "inherited_enforcement_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "service",
+                  "passthrough"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inherited Enforcement Mode"
           },
           "initial_load_chunk_days": {
             "anyOf": [
@@ -42105,6 +42214,22 @@
             "title": "Confirm Connection Change",
             "type": "boolean"
           },
+          "confirm_widen": {
+            "default": false,
+            "title": "Confirm Widen",
+            "type": "boolean"
+          },
+          "enforcement_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforcement Mode"
+          },
           "is_default": {
             "anyOf": [
               {
@@ -42946,6 +43071,12 @@
             ],
             "title": "Bucket"
           },
+          "confirm_widen": {
+            "default": false,
+            "description": "Apply the edit even when it makes BigQuery tables (this one or another sharing its source) read with the connection's service identity instead of each person's own Google access. Without it such an edit answers 409 enforcement_mode_would_widen, naming the tables.",
+            "title": "Confirm Widen",
+            "type": "boolean"
+          },
           "connection_id": {
             "anyOf": [
               {
@@ -42968,6 +43099,18 @@
               }
             ],
             "title": "Description"
+          },
+          "enforcement_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "BigQuery only. How reads of this table are authorized: 'inherit' (default) follows the table's connection, 'service' reads as the connection's service identity, 'passthrough' reads as each user's own Google credential. Postgres app-state only; on the DuckDB app-state backend a value other than 'inherit' answers 501.",
+            "title": "Enforcement Mode"
           },
           "incremental_column": {
             "anyOf": [
@@ -64579,6 +64722,16 @@
             }
           },
           {
+            "in": "query",
+            "name": "confirm_widen",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Confirm Widen",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -74477,6 +74630,16 @@
             "schema": {
               "default": false,
               "title": "Confirm Connection Change",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "confirm_widen",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Confirm Widen",
               "type": "boolean"
             }
           },

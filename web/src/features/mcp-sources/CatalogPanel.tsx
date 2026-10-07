@@ -126,7 +126,12 @@ export function CatalogPanel({
     )
     footer = flow.leaving ? null : (
       <Actions>
-        <Button type="button" variant="secondary" disabled={flow.busy} onClick={flow.discard}>
+        <Button
+          type="button"
+          variant={flow.hasSource ? 'danger' : 'secondary'}
+          disabled={flow.busy}
+          onClick={flow.discard}
+        >
           {flow.hasSource ? 'Remove and close' : 'Cancel'}
         </Button>
         <Button type="submit" form={CONNECT_FORM_ID} isLoading={flow.busy} disabled={flow.busy}>
@@ -208,7 +213,7 @@ export function CatalogPanel({
     body = <OAuthManual entry={phase.entry} detail={phase.detail} onSave={flow.saveManualClient} />
     footer = flow.leaving ? null : (
       <Actions>
-        <Button type="button" variant="secondary" disabled={flow.busy} onClick={flow.discard}>
+        <Button type="button" variant="danger" disabled={flow.busy} onClick={flow.discard}>
           Remove and close
         </Button>
         <Button
@@ -245,7 +250,7 @@ export function CatalogPanel({
         <Button type="button" variant="secondary" onClick={flow.keepEditing}>
           Keep editing
         </Button>
-        <Button type="button" onClick={flow.discard}>
+        <Button type="button" variant="danger" onClick={flow.discard}>
           Remove and close
         </Button>
       </Actions>

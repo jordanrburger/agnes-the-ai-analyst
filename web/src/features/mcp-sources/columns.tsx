@@ -40,7 +40,10 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
           {s.name || s.id}
         </a>
         {s.possible_duplicate ? (
-          <span className="duplicate-pill" title="Another source points at the same endpoint">
+          <span
+            className="mcp-dup-badge tw:ml-2"
+            title="Another source points at the same endpoint"
+          >
             Possible duplicate
           </span>
         ) : null}
@@ -50,6 +53,8 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
   {
     id: 'transport',
     header: 'Transport',
+    className: 'mcp-col-transport',
+    headClassName: 'mcp-col-transport',
     cell: (s) => (
       <span className={'transport-pill transport-' + (s.transport || 'stdio')}>
         {s.transport || 'stdio'}

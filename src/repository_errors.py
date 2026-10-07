@@ -46,6 +46,15 @@ class RequiresPostgresBackend(RuntimeError):
         )
 
 
+class BigQueryRegistryIdTaken(RuntimeError):
+    def __init__(self, table_id: str):
+        self.table_id = table_id
+        super().__init__(
+            f"table_id_taken: table_registry row {table_id!r} is a BigQuery table; a registration of another "
+            "source type may not overwrite it. Choose another id, or unregister the BigQuery table first."
+        )
+
+
 class PoliciedRowDistributionError(RuntimeError):
     """Raised when a ``table_registry`` upsert would leave a row that carries
     an access policy DISTRIBUTABLE.

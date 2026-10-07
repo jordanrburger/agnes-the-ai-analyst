@@ -11,7 +11,7 @@ import * as copy from './connectCopy'
 import { isAbandonable, type ConnectAction, type ConnectState } from './connectReducer'
 import type { CatalogEntry, DiscoveredTool, OAuthClientConfigRequest } from './types'
 
-export type Notify = (message: string, kind: 'success' | 'error') => void
+export type Notify = (message: string, kind: copy.NoticeKind) => void
 
 export interface ConnectEffects {
   client: McpSourcesApi
@@ -67,7 +67,7 @@ export async function leave(
     }
   } else {
     const notice = copy.unfinishedNotice(from)
-    if (notice) fx.notify(notice, 'success')
+    if (notice) fx.notify(notice.text, notice.kind)
   }
   await fx.onChanged()
 }
