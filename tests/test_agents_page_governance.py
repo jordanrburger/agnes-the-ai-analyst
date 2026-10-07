@@ -97,7 +97,7 @@ def test_deleting_the_open_agent_leaves_no_history_entry_naming_it(markup):
     assert "deleteAgent(a.id, { confirm: true })" in _fn(markup, "builderMenuActions"), (
         "the builder's Delete no longer goes through the shared delete"
     )
-    delete = _fn(markup, "deleteAgent")
+    delete = _fn(markup, "performDelete")
     assert "closeBuilder({ replaceUrl: true });" in delete, (
         "deleting the open agent must leave the builder through the history-aware path"
     )
@@ -272,7 +272,9 @@ def test_save_agent_refreshes_the_card_alongside_the_slug(markup):
     PRE-toggle state until a full reload."""
     body = _fn(markup, "saveAgent")
     assert "if (updated && updated.slug) a.slug = updated.slug;" in body
-    assert "if (updated && updated.card) a.card = updated.card;" in body
+    assert "a.card = updated.card;" in body
+    # ...without dropping the owner's `sharing` when the response lacks it (SA-09).
+    assert "if (!a.card.sharing && prevSharing) a.card.sharing = prevSharing;" in body
     # The card copy must happen on the same success path as the slug copy,
     # not merely somewhere in the file.
     assert body.index("a.slug = updated.slug;") < body.index("a.card = updated.card;")

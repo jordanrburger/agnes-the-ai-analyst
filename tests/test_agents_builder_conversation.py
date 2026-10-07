@@ -85,7 +85,7 @@ class TestTheConversationWritesTheConfiguration:
     def test_saving_reflects_the_servers_row(self, markup):
         """Save is the only writer, and what comes back is what the agent
         actually is — including the slug a rename re-derives server-side."""
-        block = re.search(r"function saveAgent\(\) \{(.*?)\n  \}", markup, re.DOTALL)
+        block = re.search(r"function saveAgent\((?:saveOpts)?\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert block, "saveAgent not found"
         body = block.group(1)
         # PUT, not PATCH: the save re-pointed to `/api/v1/agents/{id}` when

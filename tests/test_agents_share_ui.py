@@ -1,0 +1,154 @@
+"""Owner-side sharing UI on /agents and in the shared Share dialog (TEAG-292).
+
+Behaviour is checked by running the SHIPPED functions under node where they are
+pure (chip state, the delayed-script menu wiring); dialog copy and gating are
+pinned on the source, because `share_dialog.js` is an IIFE that needs a
+browser. Manual check for the dialog: open Share on an agent in each state
+(not shared / pending Everyone / declined) and confirm the lines below.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from tests.fixtures.agents_page.js_extract import extract_function
+
+ROOT = Path(__file__).resolve().parents[1]
+TEMPLATE = (ROOT / "app" / "web" / "templates" / "agents.html").read_text(encoding="utf-8")
+DIALOG = (ROOT / "app" / "web" / "static" / "js" / "components" / "share_dialog.js").read_text(encoding="utf-8")
+
+
+def _node(script: str) -> dict:
+    with tempfile.TemporaryDirectory(prefix="agents_share_ui_") as tmp:
+        f = Path(tmp) / "h.js"
+        f.write_text(script, encoding="utf-8")
+        out = subprocess.run(["node", str(f)], capture_output=True, text=True, check=True)
+    return json.loads(out.stdout)
+
+
+# ─── SA-10: one readable chip ────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("sharing", "label", "tone"),
+    [
+        ({"visibility": "private", "groups": [], "pending": [], "rejected": []}, "Not shared", "none"),
+        ({"visibility": "shared", "groups": ["Finance"], "pending": [], "rejected": []}, "Finance", "shared"),
+        ({"visibility": "shared", "groups": ["A", "B", "C"], "pending": [], "rejected": []}, "3 groups", "shared"),
+        ({"visibility": "workspace", "groups": ["Everyone"], "pending": [], "rejected": []}, "Everyone", "shared"),
+        ({"visibility": "private", "groups": [], "pending": ["Everyone"], "rejected": []}, "Waiting for approval", "waiting"),
+        ({"visibility": "shared", "groups": ["A"], "pending": ["B"], "rejected": ["C"]}, "Declined", "declined"),
+    ],
+)
+def test_sharing_chip_states(sharing, label, tone):
+    script = "\n".join(
+        [
+            extract_function(TEMPLATE, "sharingSummary"),
+            extract_function(TEMPLATE, "sharingChip"),
+            "function cardOf(a) { return a.card; }",
+            f"const a = {{ card: {{ sharing: {json.dumps(sharing)} }} }};",
+            "const c = sharingChip(sharingSummary(a), a.card.sharing);",
+            "process.stdout.write(JSON.stringify(c));",
+        ]
+    )
+    assert _node(script) == {"label": label, "tone": tone}
+
+
+def test_chip_has_no_count_or_dot():
+    assert "ag-share-btn__n" not in TEMPLATE
+    assert "ag-fact--share.is-waiting::after" not in TEMPLATE
+
+
+# ─── SA-01: menus wire even when chat_row_menu.js arrives after the page script ──
+
+
+def test_card_menus_wire_when_the_deferred_script_lands_after_interactive():
+    script = "\n".join(
+        [
+            extract_function(TEMPLATE, "whenRowMenuReady"),
+            extract_function(TEMPLATE, "wireBuilderMenu").replace("current()", "{ id: 'a' }"),
+            "const listeners = {};",
+            "const window = { addEventListener(t, f) { (listeners['w:' + t] = listeners['w:' + t] || []).push(f); } };",
+            "const document = { readyState: 'interactive',",
+            "  addEventListener(t, f) { (listeners['d:' + t] = listeners['d:' + t] || []).push(f); },",
+            "  querySelector() { return slot; } };",
+            "const slot = { firstChild: null, appendChild(n) { this.firstChild = n; } };",
+            "function agentName() { return 'x'; }",
+            "function builderMenuActions() { return []; }",
+            "wireBuilderMenu();",  # script not there yet
+            "const before = slot.firstChild;",
+            "window.chatRowMenu = { trigger() { return { menu: true }; } };",
+            "(listeners['w:load'] || []).forEach(f => f());",
+            "process.stdout.write(JSON.stringify({ before: before, after: !!slot.firstChild }));",
+        ]
+    )
+    # `window` is a plain const here, so chatRowMenu is read off it directly.
+    assert _node(script) == {"before": None, "after": True}
+
+
+def test_both_menu_wirers_use_the_retry():
+    assert "whenRowMenuReady(wireCardMenus)" in TEMPLATE
+    assert "whenRowMenuReady(wireBuilderMenu)" in TEMPLATE
+
+
+# ─── SA-16: delete names who loses access, via confirmModal ──────────────────
+
+
+def test_delete_uses_confirm_modal_not_window_confirm():
+    body = extract_function(TEMPLATE, "deleteAgent")
+    assert "window.confirm(" not in body
+    assert "window.confirmModal(" in body
+    assert "will lose access. Pending requests are withdrawn." in body
+    assert "This can't be undone." in body
+    assert "Deleted \\u201c" in extract_function(TEMPLATE, "performDelete")
+
+
+# ─── SA-28 ───────────────────────────────────────────────────────────────────
+
+
+def test_unresolvable_open_link_says_so():
+    assert "That agent isn't shared with you, or it was deleted." in TEMPLATE
+
+
+# ─── Dialog: agent-only behaviour, gated ─────────────────────────────────────
+
+
+def test_dialog_does_not_clear_declines_on_open():
+    assert "markDeclinesSeen" not in DIALOG
+    assert "group_id: groupId" in DIALOG
+    assert "Dismiss" in DIALOG
+
+
+def test_dialog_agent_copy():
+    for line in (
+        "An admin approves each new group. You'll get a notification when they decide.",
+        "People in these groups can chat with this agent. They can't see or change its setup.",
+        "It answers with your data access, limited to what you attached.",
+        "This agent is still a draft. People you share it with will see it as a draft.",
+        "You can share with groups you're in. Need another team? Ask an admin.",
+        "Will be withdrawn when you save",
+        "Will ask again when you save",
+        "Send request",
+        "You can only share with groups you're in.",
+        "You can't change sharing for this agent.",
+        "Sharing couldn't be saved. Try again.",
+        "Request withdrawn.",
+        "Only you can use it now.",
+    ):
+        assert line in DIALOG, line
+
+
+def test_pending_hint_wins_over_everyone_hint():
+    row = DIALOG.split("var baseHint = ", 1)[1].split(";", 1)[0]
+    assert row.index("pending[g.id]") < row.index("is_everyone")
+
+
+def test_library_toasts_unchanged():
+    assert "'Sharing updated'" in DIALOG and "'Sharing turned off'" in DIALOG
+    assert re.search(r"isAgent\s*\?\s*agentToast", DIALOG)
