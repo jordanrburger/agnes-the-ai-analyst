@@ -45,17 +45,14 @@
   .ag-build-menu .chat-rowmenu-btn { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; opacity: 1; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface); color: var(--ds-text-secondary); cursor: pointer; }
   .ag-build-menu .chat-rowmenu-btn svg { width: 16px; height: 16px; }
   .ag-build-menu .chat-rowmenu-btn:hover, .ag-build-menu .chat-rowmenu-btn[aria-expanded="true"] { background: var(--ds-surface-dim); color: var(--ds-text-primary); }
-  .ag-share-btn { position: relative; display: inline-flex; align-items: center; gap: 6px; }
+  .ag-share-btn { display: inline-flex; align-items: center; gap: 6px; }
   .ag-share-btn .ui-ico { flex: 0 0 auto; }
-  .ag-share-btn__n { min-width: 18px; padding: 0 5px; border-radius: var(--ds-radius-pill); background: var(--ds-surface-sunken); color: var(--ds-text-secondary); font-size: 11.5px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
-  .ag-share-btn.is-waiting::after, .ag-share-btn.is-declined::after { content: ""; position: absolute; top: 5px; left: 22px; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--ds-surface); }
-  .ag-share-btn.is-waiting::after { background: var(--ds-accent-warn-ink); }
-  .ag-share-btn.is-declined::after { background: var(--ds-accent-danger-ink); }
-  .ag-fact--share { position: relative; border: 0; background: none; padding: 2px 4px; margin: -2px -4px; border-radius: 6px; font: inherit; font-size: 12.5px; cursor: pointer; pointer-events: auto; }
+  .ag-share-chip { display: inline-block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; border-radius: var(--ds-radius-pill); background: var(--ds-surface-sunken); color: var(--ds-text-secondary); font-size: 11.5px; font-weight: 600; line-height: 18px; vertical-align: middle; }
+  .ag-share-chip--shared { color: var(--ds-text-primary); }
+  .ag-share-chip--waiting { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
+  .ag-share-chip--declined { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
+  .ag-fact--share { border: 0; background: none; padding: 2px 4px; margin: -2px -4px; border-radius: 6px; font: inherit; font-size: 12.5px; cursor: pointer; pointer-events: auto; }
   .ag-fact--share:hover, .ag-fact--share:focus-visible { background: var(--ds-surface-sunken); color: var(--ds-text-primary); opacity: 1; }
-  .ag-fact--share.is-waiting::after, .ag-fact--share.is-declined::after { content: ""; position: absolute; top: 0; left: 13px; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--ds-surface); }
-  .ag-fact--share.is-waiting::after { background: var(--ds-accent-warn-ink); }
-  .ag-fact--share.is-declined::after { background: var(--ds-accent-danger-ink); }
   /* Non-interactive group heading inside the skill picker's branded menu —
      mirrors the native <optgroup label> the select itself still carries
      (ds_dropdown.js's item-scan is `[role="menuitemradio"]`, so a
@@ -495,7 +492,7 @@
   /* Commit the working copy. Resolves with the server's row (or null on
      failure) — callers that need the agent to be live server-side before
      doing something else (Preview) wait on it. */
-  function saveAgent() {
+  function saveAgent(saveOpts) {
     var a = current();
     if (!a || !a.id) return Promise.resolve(null);
     /* What this request sends, taken now: an edit typed while the PUT is in
@@ -524,7 +521,13 @@
       // saves immediately — refresh `a.card` from the server's own response
       // too, or statusPill/the Ready-Drafts split (which read `a.card.status`)
       // would keep showing the PRE-toggle state until the next full reload.
-      if (updated && updated.card) a.card = updated.card;
+      // `sharing` rides only on the owner's own card; a response without it
+      // must not wipe what the card already knew (SA-09).
+      if (updated && updated.card) {
+        var prevSharing = a.card && a.card.sharing;
+        a.card = updated.card;
+        if (!a.card.sharing && prevSharing) a.card.sharing = prevSharing;
+      }
       // Saving is what turns a placeholder into an agent the owner owns:
       // from here on, leaving no longer throws it away.
       isNewAgent = false;
@@ -534,6 +537,13 @@
          read as a change. Only for the agent this save was for — the owner
          may have opened another one meanwhile. */
       if (current() === a) baseline = sentSnap;
+      if (saveOpts && saveOpts.toast && window.appToast) {
+        var sh = a.card && a.card.sharing;
+        var isShared = !!(sh && ((sh.groups && sh.groups.length) || sh.visibility === 'workspace'));
+        window.appToast({ kind: 'success', msg: isShared
+          ? "Saved. Everyone it's shared with sees the change right away."
+          : 'Saved.' });
+      }
       return updated;
     }).catch(function (e) {
       console.error('agents: save failed', e);
@@ -792,29 +802,42 @@
     if (s.rejected.length) parts.push('Declined: ' + s.rejected.join(', ') + '. Open Share to see why.');
     return parts.join(' ');
   }
+  /* One readable state word for the footer and the builder's Share button
+     (SA-10): readable without colour or hover. Declined outranks waiting,
+     which outranks the steady state, because those are the ones that need the
+     owner. The tooltip carries the detail. */
+  function sharingChip(s, sh) {
+    if (s.rejected.length) return { label: 'Declined', tone: 'declined' };
+    if (s.pending.length) return { label: 'Waiting for approval', tone: 'waiting' };
+    if (sh.visibility === 'workspace') return { label: 'Everyone', tone: 'shared' };
+    if (s.groups.length === 1) return { label: s.groups[0], tone: 'shared' };
+    if (s.groups.length > 1) return { label: s.groups.length + ' groups', tone: 'shared' };
+    return { label: 'Not shared', tone: 'none' };
+  }
+  function sharingChipHtml(s, sh) {
+    var c = sharingChip(s, sh);
+    return '<span class="ag-share-chip ag-share-chip--' + c.tone + '">' + esc(c.label) + '</span>';
+  }
   function sharingFactHtml(a) {
     if (cardOf(a).ownership.kind !== 'mine') return '';
     var s = sharingSummary(a);
     if (!s) return '';
-    var n = cardOf(a).sharing.visibility === 'workspace' ? 'All' : String(s.groups.length);
-    var state = s.pending.length ? ' is-waiting' : (s.rejected.length ? ' is-declined' : '');
     var tip = sharingTip(s) + ' Click to change.';
-    return '<button type="button" class="ag-fact ag-fact--share' + (s.shared ? '' : ' is-zero') + state + '" data-ag-share="' + esc(a.id) +
-      '" data-tip="' + esc(tip) + '" aria-label="' + esc('Sharing: ' + tip) + '">' +
-      FACT_ICONS.sharing + '<span class="ag-fact-n">' + esc(n) + '</span></button>';
+    return '<button type="button" class="ag-fact ag-fact--share" data-ag-share="' + esc(a.id) +
+      '" data-tip="' + esc(tip) + '" aria-label="' + esc('Sharing: ' + sharingChip(s, cardOf(a).sharing).label + '. ' + tip) + '">' +
+      sharingChipHtml(s, cardOf(a).sharing) + '</button>';
   }
 
   function shareAgent(a, trigger) {
     if (!a || !window.openShareDialog) return;
     var sh = cardOf(a).sharing || {};
-    var note = 'People in these groups use this agent with your access, limited to what you attached to it. ' +
-      (sh.approval_required ? 'An admin approves each new group before it can use the agent. ' : '') +
-      'Untick every group to keep it to yourself.';
     window.openShareDialog({
       resourceType: 'agent',
       resourceId: a.id,
       title: agentName(a),
-      note: note,
+      approvalRequired: !!sh.approval_required,
+      draft: cardOf(a).status !== 'ready',
+      isAdmin: IS_ADMIN,
       trigger: trigger,
       onSaved: function () { refreshSharing(); },
       onDeclinesSeen: function () { refreshSharing(); },
@@ -1054,11 +1077,26 @@
     return '<span class="ag-card-side">' + pill + menu + '</span>';
   }
 
+  /* chat_row_menu.js is `defer`red, so on a cold load the page script can run
+     (and render) before `window.chatRowMenu` exists. `interactive` is not
+     "deferred scripts have run", so retrying on DOMContentLoaded alone missed
+     it. Retry on both DOMContentLoaded and load (the latter always follows the
+     deferred scripts); callers are idempotent, so a double fire is harmless. */
+  function whenRowMenuReady(fn) {
+    if (window.chatRowMenu) { fn(); return; }
+    if (document.readyState === 'complete') return;
+    var fired = false;
+    var run = function () {
+      if (fired || !window.chatRowMenu) return;
+      fired = true;
+      fn();
+    };
+    document.addEventListener('DOMContentLoaded', run, { once: true });
+    window.addEventListener('load', run, { once: true });
+  }
+
   function wireCardMenus() {
-    if (!window.chatRowMenu) {
-      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wireCardMenus, { once: true });
-      return;
-    }
+    if (!window.chatRowMenu) { whenRowMenuReady(wireCardMenus); return; }
     Array.prototype.forEach.call(listView.querySelectorAll('[data-ag-menu]'), function (slot) {
       if (slot.firstChild) return;
       var id = slot.getAttribute('data-ag-menu');
@@ -1080,8 +1118,29 @@
      click, and an agent cannot be un-deleted. */
   function deleteAgent(id, opts) {
     var removed = agents.filter(function (x) { return x.id === id; })[0];
-    if (opts && opts.confirm &&
-        !window.confirm('Delete "' + ((removed && removed.name) || 'Untitled') + '"? This cannot be undone.')) return;
+    if (opts && opts.confirm) {
+      var nm = (removed && removed.name) || 'Untitled';
+      var sh = removed && cardOf(removed).sharing;
+      var lose = !sh ? [] : sh.visibility === 'workspace' ? ['Everyone'] : (sh.groups || []);
+      var body = '';
+      if (lose.length) {
+        body = (lose.length > 1 ? lose.slice(0, -1).join(', ') + ' and ' + lose[lose.length - 1] : lose[0]) +
+          ' will lose access. Pending requests are withdrawn. ';
+      } else if (sh && (sh.pending || []).length) {
+        body = 'Pending requests are withdrawn. ';
+      }
+      body += "This can't be undone.";
+      window.confirmModal({
+        title: 'Delete \u201c' + nm + '\u201d?',
+        message: body,
+        confirmText: 'Delete',
+        danger: true
+      }).then(function (ok) { if (ok) performDelete(id, removed); });
+      return;
+    }
+    performDelete(id, removed);
+  }
+  function performDelete(id, removed) {
     // Optimistic removal: the row disappears at once, and a failed DELETE
     // restores it rather than leaving the list lying about what exists.
     agents = agents.filter(function (x) { return x.id !== id; });
@@ -1099,6 +1158,7 @@
       method: 'DELETE', credentials: 'same-origin'
     }).then(function (r) {
       if (!r.ok && r.status !== 204) throw new Error('HTTP ' + r.status);
+      if (window.appToast) window.appToast({ kind: 'success', msg: 'Deleted \u201c' + ((removed && removed.name) || 'Untitled') + '\u201d.' });
     }).catch(function (err) {
       console.error('agents: delete failed', err);
       if (removed) { agents.push(removed); renderList(); }
@@ -3283,11 +3343,10 @@
     if (cardOf(a).ownership.kind !== 'mine') return '';
     var s = sharingSummary(a) || { shared: '', groups: [], pending: [], rejected: [] };
     var sh = cardOf(a).sharing || {};
-    var count = sh.visibility === 'workspace' ? 'All' : (s.groups.length ? String(s.groups.length) : '');
-    var state = s.pending.length ? ' is-waiting' : (s.rejected.length ? ' is-declined' : '');
     var tip = sharingTip(s);
-    return '<button type="button" class="cc-btn ag-share-btn' + state + '" data-ag-share="' + esc(a.id) + '" data-tip="' + esc(tip) + '" aria-label="' + esc('Share. ' + tip) + '">' +
-      SHARE_ICON + 'Share' + (count ? '<span class="ag-share-btn__n">' + esc(count) + '</span>' : '') + '</button>';
+    var chip = cardOf(a).sharing ? sharingChipHtml(s, sh) : '';
+    return '<button type="button" class="cc-btn ag-share-btn" data-ag-share="' + esc(a.id) + '" data-tip="' + esc(tip) + '" aria-label="' + esc('Share. ' + (cardOf(a).sharing ? sharingChip(s, sh).label + '. ' : '') + tip) + '">' +
+      SHARE_ICON + 'Share' + chip + '</button>';
   }
 
   function builderMenuActions(a) {
@@ -3303,7 +3362,8 @@
   function wireBuilderMenu() {
     var a = current();
     var slot = document.querySelector('[data-ag-build-menu]');
-    if (!a || !slot || slot.firstChild || !window.chatRowMenu) return;
+    if (!a || !slot || slot.firstChild) return;
+    if (!window.chatRowMenu) { whenRowMenuReady(wireBuilderMenu); return; }
     slot.appendChild(window.chatRowMenu.trigger({ label: agentName(a), actions: function () { return builderMenuActions(current()); } }));
   }
   function toggleStatus(a) {
@@ -4704,7 +4764,7 @@
     } else if (t.hasAttribute('data-ag-back')) {
       leaveBuilder();
     } else if (t.hasAttribute('data-ag-save') && a) {
-      saveAgent().then(function (ok) { if (ok) renderBuilder(); });
+      saveAgent({ toast: true }).then(function (ok) { if (ok) renderBuilder(); });
     } else if (t.hasAttribute('data-ag-status') && a) {
       /* The status toggle is itself a decision worth committing, so it saves
          rather than leaving "Ready" on screen over a draft row on the server.
@@ -5313,6 +5373,7 @@
      back-button return doesn't mint a second agent. An `open` id that isn't in
      the caller's registry falls through to the list rather than erroring — a
      link to a deleted or unshared agent must not dead-end the page. */
+  var listLoadFailed = false;
   function routeFromQuery() {
     var params = new URLSearchParams(window.location.search);
     var openId = params.get('open');
@@ -5368,6 +5429,9 @@
       openBuilder(openId, openOpts);
       return true;
     }
+    if (openId && !wantTemplate && !wantPicker && !wantNew && !listLoadFailed && window.appToast) {
+      window.appToast({ kind: 'info', msg: "That agent isn't shared with you, or it was deleted." });
+    }
     if (wantTemplate) { createAgent(null, wantTemplate); return true; }
     /* The picker is an OVERLAY, not a view — so the list has to render under
        it. Returning early without rendering (as `new`/`template` legitimately
@@ -5410,6 +5474,7 @@
     })
     .catch(function (e) {
       console.error('agents: load failed', e);
+      listLoadFailed = true;
       if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not load your agents.' });
     })
     .finally(function () { if (!routeFromQuery()) renderList(); });

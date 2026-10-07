@@ -121,6 +121,8 @@
     els.groups.innerHTML = '';
     els.loading.hidden = false;
     els.save.disabled = true;
+    els.save.textContent = 'Save';
+    delete els.save.dataset.busy;
     els.subject.innerHTML = 'Choose who can use <b></b>.';
     els.subject.querySelector('b').textContent = opts.title || 'this item';
 
@@ -143,6 +145,12 @@
       opts.grantedAtOpen = selected;
       var declined = {};
       (out[1].declined || []).forEach(function (d) { declined[d.group_id] = d; });
+      var isAgent = opts.resourceType === 'agent';
+      // Agent-only: an admin approves each NEW group (the caller says so via
+      // `approvalRequired`, or the sharing state does). A draft is flagged
+      // because recipients see it as one.
+      opts.approvalRequired = !!(opts.approvalRequired || out[1].approval_required);
+      opts.draft = !!(opts.draft || out[1].is_draft);
       // Artifacts only (spec §7): group_id -> "contribute"|"manage" ON
       // TOP OF the plain read grant above. `out[1].levels` is `null` for
       // every other resource type.
@@ -173,16 +181,30 @@
           label.appendChild(mark.firstChild);
         }
         label.appendChild(name);
-        if (g.is_everyone) {
-          var hint = document.createElement('span');
-          hint.className = 'share-dialog__grp-hint';
-          hint.textContent = 'everyone here';
-          label.appendChild(hint);
-        } else if (pending[g.id]) {
-          var pendingHint = document.createElement('span');
-          pendingHint.className = 'share-dialog__grp-hint';
-          pendingHint.textContent = 'waiting for approval · untick to withdraw';
-          label.appendChild(pendingHint);
+        var rowHint = document.createElement('span');
+        rowHint.className = 'share-dialog__grp-hint';
+        // A pending row says so even when it is Everyone (SA-03): the
+        // "everyone here" gloss must not hide that nothing is granted yet.
+        var baseHint = pending[g.id]
+          ? 'waiting for approval · untick to withdraw'
+          : (g.is_everyone ? 'everyone here' : '');
+        rowHint.textContent = baseHint;
+        rowHint.dataset.baseHint = baseHint;
+        if (baseHint) label.appendChild(rowHint);
+        else rowHint.hidden = true;
+        // Agents: say what ticking/unticking will do, as it happens.
+        if (isAgent) {
+          label.appendChild(rowHint);
+          cb.addEventListener('change', function () {
+            var live = baseHint;
+            if (pending[g.id] && !cb.checked) live = 'Will be withdrawn when you save';
+            else if (declined[g.id] && cb.checked) live = 'Will ask again when you save';
+            rowHint.textContent = live;
+            rowHint.hidden = !live;
+            var dl = els.groups.querySelector('.share-dialog__declined[data-group-id="' + g.id + '"]');
+            if (dl) dl.hidden = cb.checked;
+            updateSaveLabel();
+          });
         }
         // Artifacts: a level select next to the checkbox, above the
         // plain read grant it rides on (app/artifacts/access.py::
@@ -202,16 +224,23 @@
           label.appendChild(levelSelect);
         }
         els.groups.appendChild(label);
-        if (declined[g.id] && !cb.checked) els.groups.appendChild(declinedLine(declined[g.id]));
+        // A decline stays until the owner asks again or dismisses it — opening
+        // the dialog no longer clears it (SA-04).
+        if (isAgent && declined[g.id] && !cb.checked) els.groups.appendChild(declinedLine(declined[g.id], g.id, opts));
       });
-      var shown = (out[1].declined || []).map(function (d) { return d.decided_at; }).filter(Boolean).sort();
-      if (shown.length) markDeclinesSeen(opts, shown[shown.length - 1]);
+      if (isAgent && !opts.isAdmin) {
+        var scope = document.createElement('p');
+        scope.className = 'share-dialog__scope';
+        scope.textContent = "You can share with groups you're in. Need another team? Ask an admin.";
+        els.groups.appendChild(scope);
+      }
       // The item's own sentence when the caller passed one (a file's sharing
       // is not its folder's), otherwise the rule that always applies.
-      els.note.textContent = opts.note
-        || 'Unchecking every group makes this private to you again.';
+      if (isAgent) setNoteLines(agentNoteLines(opts));
+      else setNoteLines([opts.note || 'Unchecking every group makes this private to you again.']);
       els.note.hidden = false;
       els.save.disabled = false;
+      updateSaveLabel();
       // The checklist IS the dialog, so land the caller on it rather than
       // leaving focus behind on the badge they opened it from.
       var first = els.groups.querySelector('input[type=checkbox]');
@@ -222,23 +251,79 @@
     });
   }
 
-  function declinedLine(d) {
+  var MONTHS_LOCALE = function () { return document.documentElement.lang || 'en'; };
+  function fmtDate(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleDateString(MONTHS_LOCALE(), { day: 'numeric', month: 'short' });
+  }
+
+  function setNoteLines(lines) {
+    els.note.textContent = '';
+    lines.filter(Boolean).forEach(function (t) {
+      var p = document.createElement('span');
+      p.className = 'share-dialog__note-line';
+      p.textContent = t;
+      els.note.appendChild(p);
+    });
+  }
+
+  function agentNoteLines(opts) {
+    var lines = [];
+    if (opts.approvalRequired) lines.push("An admin approves each new group. You'll get a notification when they decide.");
+    lines.push("People in these groups can chat with this agent. They can't see or change its setup.");
+    lines.push('It answers with your data access, limited to what you attached.');
+    if (opts.draft) lines.push('This agent is still a draft. People you share it with will see it as a draft.');
+    return lines;
+  }
+
+  // Primary button: "Send request" when this save would queue a NEW group for
+  // approval (agents only), "Save" otherwise.
+  function savingWouldQueue() {
+    if (!current || current.resourceType !== 'agent' || !current.approvalRequired) return false;
+    var granted = current.grantedAtOpen || {};
+    var pend = current.pendingAtOpen || {};
+    return Array.prototype.some.call(els.groups.querySelectorAll('input[type=checkbox]'), function (cb) {
+      return cb.checked && !granted[cb.value] && !pend[cb.value];
+    });
+  }
+  function updateSaveLabel() {
+    if (els.save.dataset.busy) return;
+    els.save.textContent = savingWouldQueue() ? 'Send request' : 'Save';
+  }
+
+  function declinedLine(d, groupId, opts) {
     var line = document.createElement('p');
     line.className = 'share-dialog__declined';
+    line.dataset.groupId = groupId;
     var who = d.decided_by_name ? 'Declined by ' + d.decided_by_name : 'Declined by an admin';
-    var when = d.decided_at ? ' on ' + new Date(d.decided_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '';
-    line.textContent = who + when + (d.note ? ': “' + d.note + '”' : '.') + ' Tick it to ask again.';
+    var date = d.decided_at ? fmtDate(d.decided_at) : '';
+    var text = who + (date ? ' on ' + date : '') + (d.note ? ': \u201c' + d.note + '\u201d.' : '.') + ' ';
+    line.appendChild(document.createTextNode(text));
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'share-dialog__link';
+    btn.textContent = 'Dismiss';
+    btn.addEventListener('click', function () { dismissDecline(opts, groupId, line, btn); });
+    line.appendChild(btn);
     return line;
   }
 
-  function markDeclinesSeen(opts, until) {
+  function dismissDecline(opts, groupId, line, btn) {
+    btn.disabled = true;
     fetch('/api/sharing/' + encodeURIComponent(opts.resourceType) + '/' + encodeURIComponent(opts.resourceId) + '/declines/seen', {
       method: 'POST', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ until: until })
+      body: JSON.stringify({ group_id: groupId })
     }).then(function (r) {
-      if (r.ok && typeof opts.onDeclinesSeen === 'function') opts.onDeclinesSeen();
-    }).catch(function () {});
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      if (line.parentNode) line.parentNode.removeChild(line);
+      if (typeof opts.onDeclinesSeen === 'function') opts.onDeclinesSeen();
+    }).catch(function (e) {
+      console.error('share: dismiss decline failed', e);
+      btn.disabled = false;
+      showErr("Couldn't dismiss that. Try again.");
+    });
   }
 
   /* `data_app` is the one resource type whose sharing endpoint can answer a
@@ -292,9 +377,16 @@
     var grantsChanged = Object.keys(granted).some(function (g) { return ids.indexOf(g) < 0; }) ||
       ids.some(function (g) { return !granted[g] && !(current.pendingAtOpen || {})[g]; });
     els.save.disabled = true;
+    els.save.dataset.busy = '1';
     els.save.textContent = 'Saving…';
     els.err.hidden = true;
     var opts = current;
+    var isAgent = opts.resourceType === 'agent';
+    var names = {};
+    (groupsCache || []).forEach(function (g) { names[g.id] = g.name; });
+    var nameOf = function (id) { return names[id] || 'this group'; };
+    var added = ids.filter(function (g) { return !granted[g] && !(opts.pendingAtOpen || {})[g]; });
+    var removed = Object.keys(granted).filter(function (g) { return ids.indexOf(g) < 0; });
     var body = { group_ids: ids };
     // Artifacts only: `levels` for every CHECKED group whose select
     // reads above plain "read" — an unchecked group carries no level even
@@ -321,7 +413,10 @@
       return res;
     }).then(function (res) {
       if (res.cancelled) return null;
-      if (!res.ok) throw new Error(window.apiDetailText ? window.apiDetailText(res.data && res.data.detail, 'HTTP ' + res.status) : ('HTTP ' + res.status));
+      if (!res.ok) {
+        if (isAgent) { var fe = new Error(friendlySaveError(res)); fe.friendly = true; throw fe; }
+        throw new Error(window.apiDetailText ? window.apiDetailText(res.data && res.data.detail, 'HTTP ' + res.status) : ('HTTP ' + res.status));
+      }
       // Track C6: 202 means at least one group was queued for admin
       // approval rather than granted — carry the status through so the
       // toast can say so instead of claiming sharing is already updated.
@@ -333,19 +428,67 @@
       else refreshBadge(opts.trigger, state.visibility);
       close();
       if (window.appToast) {
-        var msg = result.queued
-          ? 'Share requested — waiting for admin approval'
-          : (withdrawn.length && !grantsChanged)
-            ? (withdrawn.length === 1 ? 'Share request withdrawn' : 'Share requests withdrawn')
-            : (state.visibility === 'private' ? 'Sharing turned off' : 'Sharing updated');
+        var msg = isAgent
+          ? agentToast(result, state, added, removed, withdrawn, nameOf)
+          : result.queued
+            ? 'Share requested — waiting for admin approval'
+            : (withdrawn.length && !grantsChanged)
+              ? (withdrawn.length === 1 ? 'Share request withdrawn' : 'Share requests withdrawn')
+              : (state.visibility === 'private' ? 'Sharing turned off' : 'Sharing updated');
         window.appToast({ kind: 'success', msg: msg });
       }
     }).catch(function (e) {
-      showErr('Could not save: ' + (e && e.message ? e.message : e));
+      if (isAgent && !(e && e.friendly)) console.error('share: save failed', e);
+      showErr(isAgent ? (e && e.friendly ? e.message : "Sharing couldn't be saved. Try again.")
+        : 'Could not save: ' + (e && e.message ? e.message : e));
     }).then(function () {
       els.save.disabled = false;
+      delete els.save.dataset.busy;
       els.save.textContent = 'Save';
+      updateSaveLabel();
     });
+  }
+
+  /* Agents: a save error says what to do, never a raw code (SA-13). The raw
+     code goes to the console for whoever is debugging. */
+  function friendlySaveError(res) {
+    var detail = res.data && res.data.detail;
+    var code = typeof detail === 'string' ? detail
+      : (detail && typeof detail === 'object' && detail.error) ? detail.error : '';
+    console.error('share: save failed', res.status, code || detail);
+    if (code === 'group_not_shareable') return "You can only share with groups you're in.";
+    if (res.status === 403) return "You can't change sharing for this agent.";
+    if (res.status === 409 && typeof detail === 'string' && /\s/.test(detail) && /[a-z]/i.test(detail)) return detail;
+    return "Sharing couldn't be saved. Try again.";
+  }
+
+  function joinNames(list) {
+    if (list.length <= 1) return list.join('');
+    return list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1];
+  }
+
+  /* Agents: the toast names the outcome (SA-18). */
+  function agentToast(result, state, added, removed, withdrawn, nameOf) {
+    if (result.queued) {
+      var queuedIds = (state && state.pending_group_ids && state.pending_group_ids.length)
+        ? state.pending_group_ids.filter(function (g) { return added.indexOf(g) >= 0; }) : added;
+      var qn = queuedIds.map(nameOf);
+      if (qn.length > 2) qn = [qn.length + ' groups'];
+      return qn.length ? 'Request sent for ' + joinNames(qn) + ". You'll be notified." : "Request sent. You'll be notified.";
+    }
+    if (added.length && !removed.length) {
+      return added.length === 1 ? nameOf(added[0]) + ' can use it now.'
+        : 'Shared with ' + added.length + ' more groups.';
+    }
+    if (removed.length && !added.length) {
+      if (state && state.visibility === 'private') return 'Only you can use it now.';
+      return removed.length === 1 ? nameOf(removed[0]) + ' can no longer use it.'
+        : removed.length + ' groups can no longer use it.';
+    }
+    if (withdrawn.length && !added.length && !removed.length) {
+      return withdrawn.length === 1 ? 'Request withdrawn.' : 'Requests withdrawn.';
+    }
+    return 'Sharing updated.';
   }
 
   /* Re-render the badge that opened the dialog, in place. The state word,
