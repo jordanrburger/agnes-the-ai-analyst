@@ -111,6 +111,9 @@ class EngineFilesUnavailable(Exception):
     from "the engine answered and has no files channel" (listing 404)."""
 
 
+_OVERLAID_PER_SESSION = frozenset({"semantic"})
+
+
 def _template_entries_for() -> frozenset[str]:
     """Top-level names to drop from an engine listing.
 
@@ -132,7 +135,8 @@ def _template_entries_for() -> frozenset[str]:
     itself drops) — not from the owner's per-user workspace, which can lag the
     template and carries per-user files. Everything the archive overlays per
     session (skills and memory under ``.claude/``, the rendered
-    ``CLAUDE.md``, ``uploads/``) is already in the shipped floor.
+    ``CLAUDE.md``, ``uploads/``) is already in the shipped floor, except the
+    rendered ``semantic/`` cache, which :data:`_OVERLAID_PER_SESSION` adds.
 
     This is deliberately WIDER than the host walk's set
     (``app/api/chat_session_files.py``): a host session dir inherits only the
@@ -146,10 +150,10 @@ def _template_entries_for() -> frozenset[str]:
         from app.api import kai as _kai
 
         derived = template_workspace_entries(_kai._workspace_template_root()) - _kai._WORKSPACE_EXCLUDED_TOPLEVEL
-        return derived | frozenset(WORKSPACE_LINK_ENTRIES)
+        return derived | frozenset(WORKSPACE_LINK_ENTRIES) | _OVERLAID_PER_SESSION
     except Exception:
         logger.warning("engine files: template root unreadable, skipping the shipped set only", exc_info=True)
-        return frozenset(WORKSPACE_LINK_ENTRIES)
+        return frozenset(WORKSPACE_LINK_ENTRIES) | _OVERLAID_PER_SESSION
 
 
 def _timeout() -> httpx.Timeout:
