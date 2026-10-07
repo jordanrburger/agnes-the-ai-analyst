@@ -1,0 +1,135 @@
+import pytest
+
+from src.sql_gate.parse import ParsedSql, Refusal, parse_sql
+
+BIG = 256 * 1024
+
+
+def _rel(parsed):
+    assert isinstance(parsed, ParsedSql), parsed
+    return {(r.catalog, r.schema, r.name) for r in parsed.relations}
+
+
+def _fn(parsed):
+    assert isinstance(parsed, ParsedSql), parsed
+    return {(f.name, f.kind) for f in parsed.functions}
+
+
+def test_relations_in_every_part():
+    parsed = parse_sql("SELECT * FROM a, main.b, c.s.d WHERE x IN (SELECT y FROM e)", max_bytes=BIG)
+    assert _rel(parsed) == {("", "", "a"), ("", "main", "b"), ("c", "s", "d"), ("", "", "e")}
+
+
+def test_identifiers_are_lower_cased():
+    parsed = parse_sql('SELECT * FROM "Orders" JOIN MAIN.Items USING (id)', max_bytes=BIG)
+    assert _rel(parsed) == {("", "", "orders"), ("", "main", "items")}
+
+
+def test_cte_hides_only_where_visible():
+    parsed = parse_sql("WITH a AS (SELECT * FROM b), b AS (SELECT 1) SELECT * FROM a, b", max_bytes=BIG)
+    assert _rel(parsed) == {("", "", "b")}
+
+
+def test_cte_name_used_before_definition_is_the_real_table():
+    parsed = parse_sql("WITH x AS (SELECT * FROM secret), secret AS (SELECT 1) SELECT * FROM x", max_bytes=BIG)
+    assert ("", "", "secret") in _rel(parsed)
+
+
+def test_non_recursive_self_reference_is_the_real_table():
+    parsed = parse_sql("WITH t AS (SELECT * FROM t) SELECT * FROM t", max_bytes=BIG)
+    assert _rel(parsed) == {("", "", "t")}
+
+
+def test_recursive_cte_sees_itself():
+    sql = "WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT * FROM r"
+    assert _rel(parse_sql(sql, max_bytes=BIG)) == set()
+
+
+def test_qualified_name_is_never_a_cte():
+    parsed = parse_sql("WITH t AS (SELECT 1) SELECT * FROM main.t", max_bytes=BIG)
+    assert _rel(parsed) == {("", "main", "t")}
+
+
+def test_nested_cte_scope_does_not_leak_out():
+    sql = "SELECT * FROM (WITH t AS (SELECT 1) SELECT * FROM t) q, t"
+    assert _rel(parse_sql(sql, max_bytes=BIG)) == {("", "", "t")}
+
+
+def test_functions_with_kind():
+    parsed = parse_sql(
+        "SELECT upper(a), count(*), row_number() OVER () FROM range(3) r, t WHERE a LIKE 'x%'",
+        max_bytes=BIG,
+    )
+    assert {
+        ("upper", "scalar"),
+        ("count_star", "scalar"),
+        ("row_number", "scalar"),
+        ("range", "table"),
+        ("~~", "scalar"),
+    } <= _fn(parsed)
+
+
+def test_function_qualifier_is_dropped():
+    assert ("upper", "scalar") in _fn(parse_sql("SELECT system.main.upper('a')", max_bytes=BIG))
+
+
+def test_file_string_is_a_relation():
+    assert _rel(parse_sql("SELECT * FROM 'data/x.parquet'", max_bytes=BIG)) == {("", "", "data/x.parquet")}
+
+
+def test_describe_and_summarize_report_their_table():
+    assert _rel(parse_sql("DESCRIBE t", max_bytes=BIG)) == {("", "", "t")}
+    assert _rel(parse_sql("SUMMARIZE SELECT * FROM u", max_bytes=BIG)) == {("", "", "u")}
+
+
+def test_show_tables_is_flagged():
+    parsed = parse_sql("SHOW TABLES", max_bytes=BIG)
+    assert isinstance(parsed, ParsedSql) and parsed.show_unqualified
+
+
+@pytest.mark.parametrize(
+    ("sql", "code", "status"),
+    [
+        ("SELEC 1", "sql_not_parseable", 400),
+        ("PIVOT t ON b USING sum(a)", "sql_not_inspectable", 400),
+        ("  -- note\n pivot t on b using sum(a)", "sql_not_inspectable", 400),
+        ("INSERT INTO t VALUES (1)", "sql_not_select", 400),
+        ("SELECT 1; SELECT 2", "sql_multi_statement", 400),
+    ],
+)
+def test_refusals(sql, code, status):
+    refusal = parse_sql(sql, max_bytes=BIG)
+    assert isinstance(refusal, Refusal)
+    assert (refusal.code, refusal.status) == (code, status)
+
+
+def test_pivot_hint_names_the_rewrite():
+    refusal = parse_sql("PIVOT t ON b USING sum(a)", max_bytes=BIG)
+    assert "CASE WHEN" in refusal.message and "GROUP BY" in refusal.message
+
+
+def test_length_limit_is_bytes_and_exact():
+    head = "SELECT '"
+    tail = "'"
+    at_limit = head + "x" * (BIG - len(head) - len(tail)) + tail
+    assert isinstance(parse_sql(at_limit, max_bytes=BIG), ParsedSql)
+    over = head + "x" * (BIG - len(head) - len(tail) + 1) + tail
+    refusal = parse_sql(over, max_bytes=BIG)
+    assert isinstance(refusal, Refusal) and (refusal.code, refusal.status) == ("sql_too_long_to_inspect", 413)
+
+
+def test_trailing_semicolon_is_one_statement():
+    assert isinstance(parse_sql("SELECT 1;", max_bytes=BIG), ParsedSql)
+
+
+def test_deep_nesting_does_not_recurse():
+    sql = "SELECT " + "(" * 900 + "1" + ")" * 900
+    assert isinstance(parse_sql(sql, max_bytes=BIG), ParsedSql)
+
+
+def test_walk_failure_is_a_refusal(monkeypatch):
+    import src.sql_gate.parse as parse_module
+
+    monkeypatch.setattr(parse_module, "_walk", lambda document: (_ for _ in ()).throw(RuntimeError("boom")))
+    refusal = parse_sql("SELECT 1", max_bytes=BIG)
+    assert isinstance(refusal, Refusal) and refusal.code == "sql_not_inspectable"
