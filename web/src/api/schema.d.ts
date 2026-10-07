@@ -31666,6 +31666,17 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** BigQueryTestConnectionResponse */
+        BigQueryTestConnectionResponse: {
+            /** Billing Project */
+            billing_project: string;
+            /** Data Project */
+            data_project: string;
+            /** Elapsed Ms */
+            elapsed_ms: number;
+            /** Ok */
+            ok: boolean;
+        };
         /** BindAgentPromptRequest */
         BindAgentPromptRequest: {
             /** Git Path */
@@ -34280,6 +34291,28 @@ export interface components {
         DatasourceSecretBody: {
             /** Value */
             value: string;
+        };
+        /** DatasourceSecretStatus */
+        DatasourceSecretStatus: {
+            /** Has Value */
+            has_value: boolean;
+            /** Name */
+            name: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "env" | "vault" | "unset";
+        };
+        /**
+         * DatasourceSecretsResponse
+         * @description Presence and source of every known datasource secret, and whether the vault can accept writes.
+         */
+        DatasourceSecretsResponse: {
+            /** Can Store Secrets */
+            can_store_secrets: boolean;
+            /** Secrets */
+            secrets: components["schemas"]["DatasourceSecretStatus"][];
         };
         /**
          * DbJobStatus
@@ -43905,6 +43938,11 @@ export interface components {
             /** Client Id */
             client_id: string;
         };
+        /** ValidateGwsResponse */
+        ValidateGwsResponse: {
+            /** Valid */
+            valid: boolean;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -48962,7 +49000,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["BigQueryTestConnectionResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -50218,7 +50256,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DatasourceSecretsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -67049,7 +67087,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ValidateGwsResponse"];
                 };
             };
             /** @description Not authenticated */

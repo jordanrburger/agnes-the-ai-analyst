@@ -1,0 +1,2 @@
+### Fixed
+- **Opening the Library no longer freezes the rest of the instance.** The Library page, and the Marketplace, Data packages and Memory pages that share its renderer, built their listing on the server's event loop, so every other request on the process (other users' pages, static files, health checks) waited until that render finished. On an instance with a large Library, every page felt slow whenever anyone had the Library open. The listing is now built on a worker thread, and other requests are served while it runs.

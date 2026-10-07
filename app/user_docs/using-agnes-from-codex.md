@@ -23,6 +23,10 @@ You need the `agnes` command-line tool (see
 npm i -g @openai/codex
 ```
 
+On macOS, the Codex that comes with the ChatGPT desktop app works too: the
+`agnes` tool finds it inside the app even when `codex` is not on your `PATH`,
+and it reads the same `~/.codex/config.toml`.
+
 ### Guided setup
 
 On the home page, pick **Codex** as your agent. The prompt it gives you tells

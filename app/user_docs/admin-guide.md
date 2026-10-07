@@ -17,7 +17,10 @@ Open the [admin overview](/admin). It shows what needs your attention now,
 such as failing syncs and items waiting for review. It also has a setup
 checklist that tracks the steps below and marks each one done as you go.
 The checklist's last step, **Check what they'll see**, is a good way to
-confirm the whole chain works.
+confirm the whole chain works. It is done once every earlier step is done and
+at least one person who is not an admin can reach a shared package. Gaps such
+as a table in no package or a person in no group stay as warnings on their own
+steps; they do not keep the checklist open.
 
 The data setup follows one pipeline:
 

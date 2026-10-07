@@ -130,6 +130,14 @@ test_content_collections.py::test_tabular_file_becomes_a_queryable_table[kestrel
   finding: NEW-INGEST-3
   issue: '#3243'
   note: xlsx with a sparse text column is rejected, no derived table
+test_content_collections.py::test_bulk_zip_members[standard]:
+  finding: NEW-INGEST-4
+  issue: '#3231'
+  note: tabular bundle members race on the collection extract.duckdb and are rejected
+test_content_collections.py::test_bulk_zip_members[heavy]:
+  finding: NEW-INGEST-4
+  issue: '#3231'
+  note: tabular bundle members race on the collection extract.duckdb and are rejected
 test_content_collections.py::test_tabular_planted_token_is_searchable[audit-events-2026-09.jsonl::KESTREL-6486]:
   finding: N01
   issue: '#3239'
@@ -246,7 +254,11 @@ test_content_store.py::test_archive_delete[plugin]:
   finding: NEW-STORE-2
   issue: ''
   note: name-by-username over 64 chars fails the plugin.json name check (422 validation_failed)
-test_content_collections.py::test_sample_tables_load_with_expected_row_counts:
+test_content_collections.py::test_sample_tables_load_with_expected_row_counts[standard]:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
+test_content_collections.py::test_sample_tables_load_with_expected_row_counts[heavy]:
   finding: NEW-TABLES-3
   issue: ''
   note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
