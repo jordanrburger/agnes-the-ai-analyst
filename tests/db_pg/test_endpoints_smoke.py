@@ -4695,7 +4695,6 @@ KNOWN_UNTESTED = {
     # Unified My Stack page (rail-layout IA, #896) — rendering covered by
     # tests/test_ui_layout_theme.py::TestRailOptIn.
     "GET /stack",
-    "GET /store/examples",
     "GET /store/new",
     "GET /webhooks/jira/health",
     # Auth flows — web form endpoints

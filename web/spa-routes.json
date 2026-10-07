@@ -220,6 +220,14 @@
       "entity": "doc_page"
     },
     {
+      "path": "/store/examples",
+      "spa": true,
+      "legacy": false,
+      "title": "Submission examples",
+      "chrome": "app",
+      "admin": false
+    },
+    {
       "path": "/admin/database",
       "spa": true,
       "legacy": false,
