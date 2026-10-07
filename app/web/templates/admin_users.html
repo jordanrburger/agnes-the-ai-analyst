@@ -360,6 +360,13 @@
     cursor: pointer; flex-shrink: 0;
   }
   .copy-btn.copied { background: var(--ds-accent-success-line); }
+  .sa-setup { margin: 12px 0; }
+  .sa-setup pre {
+    margin: 0 0 8px; padding: 12px; border-radius: 8px; white-space: pre-wrap; word-break: break-all;
+    background: var(--ds-surface-sunken, var(--ds-surface)); border: 1px solid var(--ds-border);
+    color: var(--ds-text-primary); font-size: 12px;
+  }
+  .sa-setup p { margin: 0 0 8px; font-size: 12px; color: var(--ds-text-secondary); }
 
   /* SMTP-not-configured warning note inside link modals */
   [data-no-smtp] {
@@ -758,6 +765,11 @@
     <div id="sa-token-form">
       <label for="sa-token-name">Token name</label>
       <input id="sa-token-name" type="text" autocomplete="off" placeholder="ci">
+      <label for="sa-token-kind">Kind</label>
+      <select id="sa-token-kind">
+        <option value="general" selected>General (expires in 90 days)</option>
+        <option value="telemetry">Session telemetry (never expires; can only send Claude Code and Codex sessions)</option>
+      </select>
       <div class="ds-drawer__err" id="sa-token-err" hidden></div>
       <div class="modal-actions">
         {{ ds.button('Cancel', variant='secondary', attrs='data-close-modal="sa-token-modal"') }}
@@ -769,6 +781,11 @@
       <div class="token-reveal">
         <code id="sa-token-text"></code>
         <button class="copy-btn" id="sa-token-copy-btn">Copy</button>
+      </div>
+      <div class="sa-setup" id="sa-token-setup" hidden>
+        <pre id="sa-token-setup-text"></pre>
+        <button class="copy-btn" id="sa-token-setup-copy-btn">Copy setup</button>
+        <p id="sa-token-setup-note"></p>
       </div>
       <div class="modal-actions">
         {{ ds.button('Done', variant='primary', attrs='data-close-modal="sa-token-modal"') }}
@@ -1760,26 +1777,63 @@ document.getElementById("sa-create-save").addEventListener("click", saCreateSave
 
 // ── Mint token (form, then the secret shown once) ──
 let saTokenTargetId = null;
+let saTokenTargetLabel = "";
 
 function openMintToken(id, label) {
   saTokenTargetId = id;
+  saTokenTargetLabel = label;
   document.getElementById("sa-token-target").textContent = `For ${label}`;
   document.getElementById("sa-token-name").value = "";
+  document.getElementById("sa-token-kind").value = "general";
+  document.getElementById("sa-token-setup").hidden = true;
   document.getElementById("sa-token-err").hidden = true;
   document.getElementById("sa-token-form").hidden = false;
   document.getElementById("sa-token-result").hidden = true;
   openModal("sa-token-modal");
 }
 
+function renderTelemetrySetup(isTelemetry, token) {
+  const box = document.getElementById("sa-token-setup");
+  box.hidden = !isTelemetry;
+  if (!isTelemetry) return;
+  const snippet = [
+    `Authorization: Bearer ${token}`,
+    `OTEL_EXPORTER_OTLP_ENDPOINT=${window.location.origin}/api/otlp`,
+  ].join("\n");
+  document.getElementById("sa-token-setup-text").textContent = snippet;
+  document.getElementById("sa-token-setup-note").textContent =
+    "Each machine also needs OTEL_RESOURCE_ATTRIBUTES=agnes.user=<that person's e-mail> so its sessions are attributed to them. " +
+    "The full steps are in the administrator guide for managed machines.";
+  const btn = document.getElementById("sa-token-setup-copy-btn");
+  btn.textContent = "Copy setup"; btn.classList.remove("copied");
+  btn.onclick = async () => {
+    try {
+      await copyToClipboard(snippet);
+      btn.textContent = "Copied!"; btn.classList.add("copied");
+      setTimeout(() => { btn.textContent = "Copy setup"; btn.classList.remove("copied"); }, 1500);
+    } catch { toast("Copy failed — select the text manually", "error"); }
+  };
+}
+
+document.getElementById("sa-token-kind").addEventListener("change", (event) => {
+  const nameInput = document.getElementById("sa-token-name");
+  if (event.target.value === "telemetry" && !nameInput.value.trim()) {
+    nameInput.value = `telemetry \u00b7 ${saTokenTargetLabel}`;
+  }
+});
+
 async function saMintToken() {
   const name = document.getElementById("sa-token-name").value.trim();
   const err = document.getElementById("sa-token-err");
+  const isTelemetry = document.getElementById("sa-token-kind").value === "telemetry";
   err.hidden = true;
   if (!name) { err.textContent = "A token name is required."; err.hidden = false; return; }
   const r = await fetch(`${SA_API}/${saTokenTargetId}/tokens`, {
     method: "POST", credentials: "include",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(isTelemetry
+      ? { name, scope: "telemetry", expires_in_days: null }
+      : { name }),
   });
   if (!r.ok) {
     err.textContent = await errorText(r);
@@ -1787,6 +1841,7 @@ async function saMintToken() {
     return;
   }
   const data = await r.json();
+  renderTelemetrySetup(isTelemetry, data.token);
   document.getElementById("sa-token-form").hidden = true;
   document.getElementById("sa-token-result").hidden = false;
   document.getElementById("sa-token-text").textContent = data.token;
