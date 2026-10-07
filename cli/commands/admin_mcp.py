@@ -32,6 +32,8 @@ source_app = typer.Typer(help="MCP source registration and inspection")
 tool_app = typer.Typer(help="MCP tool registry CRUD")
 mcp_app.add_typer(source_app, name="source")
 mcp_app.add_typer(tool_app, name="tool")
+member_access_app = typer.Typer(help="Enable a source for groups: they get every tool it offers, including tools found later")
+source_app.add_typer(member_access_app, name="member-access")
 
 
 _console = Console()
@@ -435,6 +437,76 @@ def source_grant(
             f"{body['admin_only']} of them are mutating and stay unreachable for the group — "
             "opt in per tool with `agnes admin mcp tool grant <tool_id> --group <g> --allow-mutating`."
         )
+
+
+def _print_member_access(access: dict) -> None:
+    if not access.get("enabled"):
+        typer.echo(f"Member access is off for {access.get('source_id')}")
+        return
+    writes = "on" if access.get("allow_writes") else "off"
+    typer.echo(f"Member access for {access.get('source_id')}: groups {', '.join(access.get('group_ids') or [])}; write tools {writes}")
+
+
+@member_access_app.command("show")
+def member_access_show(
+    name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
+    as_json: bool = typer.Option(False, "--json", help="Print the raw JSON response"),
+):
+    """Show which groups an MCP source is enabled for."""
+    src_id = _resolve_source_id(name_or_id)
+    resp = api_get(f"/api/admin/mcp-sources/{src_id}/member-access")
+    if resp.status_code != 200:
+        _fail(resp)
+    if as_json:
+        typer.echo(json.dumps(resp.json(), indent=2))
+        return
+    _print_member_access(resp.json())
+
+
+@member_access_app.command("set")
+def member_access_set(
+    name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
+    groups: list[str] = typer.Option(..., "--group", help="User group id; repeat for several"),
+    allow_writes: bool = typer.Option(False, "--allow-writes", help="Also grant the tools that change data"),
+    as_json: bool = typer.Option(False, "--json", help="Print the raw JSON response"),
+):
+    """Enable an MCP source for exactly these groups. They get every tool it offers now and every tool found when a member connects; write tools only with --allow-writes."""
+    src_id = _resolve_source_id(name_or_id)
+    resp = api_put(
+        f"/api/admin/mcp-sources/{src_id}/member-access",
+        json={"group_ids": groups, "allow_writes": allow_writes},
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _print_member_access(body.get("access") or {})
+    grants = body.get("grants") or {}
+    typer.echo(
+        f"Tool grants: {grants.get('added', 0)} added, {grants.get('updated', 0)} updated, "
+        f"{grants.get('removed', 0)} removed"
+    )
+    discovery = body.get("discovery") or {}
+    if discovery.get("error"):
+        typer.echo(f"Could not list the source's tools yet ({discovery['error']}); the next connect tries again.")
+    elif discovery.get("attempted"):
+        typer.echo(f"Found {discovery.get('listed', 0)} tools, {discovery.get('registered', 0)} new")
+    else:
+        typer.echo("Tools are found the first time someone connects their account.")
+
+
+@member_access_app.command("clear")
+def member_access_clear(
+    name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
+):
+    """Stop granting the source's future tools automatically. Grants already written stay."""
+    src_id = _resolve_source_id(name_or_id)
+    resp = api_delete(f"/api/admin/mcp-sources/{src_id}/member-access")
+    if resp.status_code not in (200, 204):
+        _fail(resp)
+    typer.echo(f"Member access cleared for {name_or_id}; existing grants were kept")
 
 
 @tool_app.command("grant")

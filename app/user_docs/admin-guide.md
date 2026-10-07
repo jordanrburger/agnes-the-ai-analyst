@@ -194,6 +194,12 @@ available to the API as `POST /api/admin/metrics/import` with
   your own account there, and use **Discover tools** to list and save the
   tools to expose. Each saved tool then has its own **Grants** page for
   choosing the groups that can call it.
+  To let groups use a server without choosing its tools first, give it
+  **Member Access** with `agnes admin mcp source member-access set <source>
+  --group <group id>`: people in those groups see it under My connections
+  and can sign in straight away, and the first person to connect makes its
+  tools available to everyone in the groups. Tools that change data are
+  included only with `--allow-writes`.
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from.
 

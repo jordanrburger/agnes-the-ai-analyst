@@ -4761,6 +4761,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/mcp-sources/{source_id}/member-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Mcp Source Member Access
+         * @description Who an MCP source is enabled for. Groups with Member Access get every tool the source offers, including tools found when a member connects; write tools only when `allow_writes` is on.
+         */
+        get: operations["get_mcp_source_member_access_api_admin_mcp_sources__source_id__member_access_get"];
+        /**
+         * Set Mcp Source Member Access
+         * @description Enable an MCP source for groups. Replaces the source's group grants with exactly `group_ids`, grants every enabled tool to them (write tools only with `allow_writes`), and lists the source's tools now if a credential is available. Members of those groups can connect before any tool exists; their first connect finds the tools.
+         */
+        put: operations["set_mcp_source_member_access_api_admin_mcp_sources__source_id__member_access_put"];
+        post?: never;
+        /**
+         * Clear Mcp Source Member Access
+         * @description Stop granting this source's future tools automatically. Grants already written stay; remove them per group with the source-grant endpoints.
+         */
+        delete: operations["clear_mcp_source_member_access_api_admin_mcp_sources__source_id__member_access_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/mcp-sources/{source_id}/oauth/client": {
         parameters: {
             query?: never;
@@ -37973,6 +38001,57 @@ export interface components {
              */
             message: string;
         };
+        /** MemberAccess */
+        MemberAccess: {
+            /** Allow Writes */
+            allow_writes: boolean;
+            /** Enabled */
+            enabled: boolean;
+            /** Group Ids */
+            group_ids: string[];
+            /** Source Id */
+            source_id: string;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Updated By */
+            updated_by?: string | null;
+        };
+        /** MemberAccessDiscovery */
+        MemberAccessDiscovery: {
+            /** Attempted */
+            attempted: boolean;
+            /** Error */
+            error?: string | null;
+            /** Listed */
+            listed: number;
+            /** Registered */
+            registered: number;
+        };
+        /** MemberAccessGrantChanges */
+        MemberAccessGrantChanges: {
+            /** Added */
+            added: number;
+            /** Removed */
+            removed: number;
+            /** Updated */
+            updated: number;
+        };
+        /** MemberAccessRequest */
+        MemberAccessRequest: {
+            /**
+             * Allow Writes
+             * @default false
+             */
+            allow_writes: boolean;
+            /** Group Ids */
+            group_ids: string[];
+        };
+        /** MemberAccessResult */
+        MemberAccessResult: {
+            access: components["schemas"]["MemberAccess"];
+            discovery: components["schemas"]["MemberAccessDiscovery"];
+            grants: components["schemas"]["MemberAccessGrantChanges"];
+        };
         /** MemberResponse */
         MemberResponse: {
             /**
@@ -53280,6 +53359,149 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_mcp_source_member_access_api_admin_mcp_sources__source_id__member_access_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberAccess"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_mcp_source_member_access_api_admin_mcp_sources__source_id__member_access_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberAccessRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberAccessResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_mcp_source_member_access_api_admin_mcp_sources__source_id__member_access_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
