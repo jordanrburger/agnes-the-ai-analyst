@@ -4195,7 +4195,8 @@ request is preflighted rather than simple. The file's own type travels as the
 `media_type` query parameter, where it is data rather than a transport
 instruction. Caps: 3,500,000 bytes per file and 5 files per comment, no type
 allowlist on the way in (a log or a zip is the commonest attachment after a
-screenshot), `413 upload_too_large` pointing at email for anything over.
+screenshot), `413 upload_too_large` for anything over, naming the limit and
+suggesting a link to the file in the reply instead.
 `GET /api/issues/{issue_id}/uploads/{upload_id}` (reporter or admin) streams
 one back with the same allowlist, headers and 404 posture as the inbound
 attachment route above. **A separate route segment from `/attachments/` on
