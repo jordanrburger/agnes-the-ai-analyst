@@ -1752,6 +1752,137 @@ def _has_sql_string_table_function(sql: str) -> bool:
     return False
 
 
+_REFUSED_FUNCTIONS = frozenset(
+    {
+        *_SQL_STRING_TABLE_FUNCTIONS,
+        "glob",
+        "list_files",
+        "sniff_csv",
+        "write_csv",
+        "write_parquet",
+        "which_secret",
+        "json_execute_serialized_sql",
+        "checkpoint",
+        "force_checkpoint",
+        "enable_logging",
+        "disable_logging",
+        "truncate_duckdb_logs",
+        "enable_profiling",
+        "disable_profiling",
+        "start_ui",
+        "start_ui_server",
+        "stop_ui_server",
+        "get_ui_url",
+        "ui_is_started",
+        "clear_httpfs_connection_cache",
+        "copy_dir",
+        "set_iceberg_table_properties",
+        "remove_iceberg_table_properties",
+        "python_map_function",
+    }
+)
+
+_REFUSED_FUNCTION_PREFIXES = (
+    "read_",
+    "parquet_",
+    "iceberg_",
+    "delta_",
+    "ducklake_",
+    "duckdb_",
+    "pragma_",
+    "postgres_",
+    "sqlite_",
+    "mysql_",
+    "snowflake_",
+    _BIGQUERY_EXTENSION_FUNCTION_PREFIX,
+)
+
+_REFUSED_FUNCTION_SUFFIXES = ("_scan", "_attach")
+
+_REFUSED_FUNCTION_MESSAGE = (
+    "Table functions that read files, list directories, inspect the engine or run SQL given "
+    "as a string (glob, read_csv, read_parquet, parquet_metadata, duckdb_*, query, …) are "
+    "not allowed; query registered views by name"
+)
+
+_FUNCTION_CALL_FALLBACK_RE = re.compile(r"""(?<![\w$])["`\[]?(?P<name>[a-z_][\w$]*)["`\]]?[^\w('"`;,.]*\(""")
+
+_FUNCTION_ORACLE_PROBE_SQL = "SELECT json_execute_serialized_sql('') FROM glob('__agnes_function_probe__')"
+_FUNCTION_ORACLE_PROBE_NAMES = frozenset({"glob", "json_execute_serialized_sql"})
+_FUNCTION_ORACLE_HEALTHY: bool | None = None
+
+
+def _is_refused_function(name: str) -> bool:
+    lowered = name.lower()
+    return (
+        lowered in _REFUSED_FUNCTIONS
+        or lowered.startswith(_REFUSED_FUNCTION_PREFIXES)
+        or lowered.endswith(_REFUSED_FUNCTION_SUFFIXES)
+    )
+
+
+def _sql_called_function_names_unguarded(sql: str) -> set[str] | None:
+    try:
+        cursor = _parse_connection().cursor()
+        try:
+            row = cursor.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()
+        finally:
+            cursor.close()
+        document = json.loads(row[0]) if row and row[0] else None
+    except (duckdb.Error, OSError, ValueError, TypeError):
+        return None
+    if not isinstance(document, dict) or document.get("error"):
+        return None
+    names: set[str] = set()
+    stack = [document]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            name = node.get("function_name")
+            if isinstance(name, str) and name:
+                names.add(name.lower())
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return names
+
+
+def _function_oracle_answers_as_expected() -> bool:
+    global _FUNCTION_ORACLE_HEALTHY
+    if _FUNCTION_ORACLE_HEALTHY is None:
+        probe = _sql_called_function_names_unguarded(_FUNCTION_ORACLE_PROBE_SQL)
+        if probe is None:
+            return False
+        _FUNCTION_ORACLE_HEALTHY = _FUNCTION_ORACLE_PROBE_NAMES <= probe
+        if not _FUNCTION_ORACLE_HEALTHY:
+            logger.error(
+                "DuckDB parse oracle no longer reports function names (got %r); the function "
+                "guard falls back to text scanning for the life of this process.",
+                probe,
+            )
+    return _FUNCTION_ORACLE_HEALTHY
+
+
+def _sql_called_function_names(sql: str) -> set[str] | None:
+    if len(sql) > _MAX_ORACLE_SQL_CHARS or not _function_oracle_answers_as_expected():
+        return None
+    return _sql_called_function_names_unguarded(sql)
+
+
+def _refused_function_call(sql: str) -> str | None:
+    names = _sql_called_function_names(sql)
+    if names is not None:
+        return next((name for name in sorted(names) if _is_refused_function(name)), None)
+    try:
+        scanned = _mask_sql_for_guard(sql.lower(), mask_comments=True)
+    except HTTPException:
+        scanned = sql.lower()
+    for match in _FUNCTION_CALL_FALLBACK_RE.finditer(scanned):
+        if _is_refused_function(match.group("name")):
+            return match.group("name")
+    return None
+
+
 def _strip_trailing_semicolon_outside_comments(sql: str) -> str:
     """Blank exactly one trailing `;` from *sql* — the normalized form every
     caller downstream of ``_assert_select_only`` must agree on, so a
@@ -1837,6 +1968,8 @@ def _assert_select_only(sql_lower: str) -> None:
                 "query registered views by name"
             ),
         )
+    if _refused_function_call(body) is not None:
+        raise HTTPException(status_code=400, detail=_REFUSED_FUNCTION_MESSAGE)
     # Accept any whitespace (newline, tab, space) after the keyword so
     # multi-line SQL doesn't 400 on `SELECT\n  col, ...`. Strip leading `--`
     # / `/* */` comments first so a query whose stored SQL opens with a header

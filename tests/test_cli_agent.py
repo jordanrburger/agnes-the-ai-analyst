@@ -1723,7 +1723,21 @@ class TestJobPollingBounds:
             result = runner.invoke(
                 app, ["agent", "ask", "research", "hello world", "--timeout", "90", "--background", "--idempotency-key", "k-7"]
             )
-        assert "agnes agent ask research 'hello world' --idempotency-key k-7 --timeout 90 --background" in result.output
+        assert (
+            "agnes agent ask research <the same message> --idempotency-key k-7 --timeout 90 --background"
+            in result.output
+        )
+
+    def test_retry_hint_never_echoes_the_message(self):
+        with (
+            patch("cli.commands.agent._list_accessible_agents", return_value=None),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})),
+        ):
+            result = runner.invoke(
+                app, ["agent", "ask", "research", "registry password is hunter2-secret", "--idempotency-key", "k-8"]
+            )
+        assert "hunter2-secret" not in result.output
+        assert "--idempotency-key k-8" in result.output
 
 
 def test_poll_job_keeps_its_deadline_during_maintenance():

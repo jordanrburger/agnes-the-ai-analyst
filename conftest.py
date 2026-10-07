@@ -136,6 +136,19 @@ def _shard_files(config: pytest.Config) -> frozenset[Path] | None:
     return config.stash[_SHARD_FILES]
 
 
+_IMPACTED_FILES: pytest.StashKey[frozenset[Path] | None] = pytest.StashKey()
+
+
+def _impacted_collect_files(config: pytest.Config) -> frozenset[Path] | None:
+    if config.getoption("--lane") != "impacted":
+        return None
+    if _IMPACTED_FILES not in config.stash:
+        files, _ = _impacted_files(config)
+        root = config.rootpath
+        config.stash[_IMPACTED_FILES] = None if files is None else frozenset((root / f).resolve() for f in files)
+    return config.stash[_IMPACTED_FILES]
+
+
 def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
     """Skip test files outside ``--shard-files``.
 
@@ -146,6 +159,8 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
       conftests are always collected.
     """
     keep = _shard_files(config)
+    if keep is None:
+        keep = _impacted_collect_files(config)
     if keep is None or collection_path.suffix != ".py":
         return None
     name = collection_path.name
@@ -191,8 +206,17 @@ def partition_fast_lane(
     return kept, dropped
 
 
+_IMPACTED_SELECTION: pytest.StashKey[tuple[list[str] | None, str]] = pytest.StashKey()
+
+
 def _impacted_files(config: pytest.Config) -> tuple[list[str] | None, str]:
     """``(test files, reason)`` for --lane impacted; ``None`` = too broad."""
+    if _IMPACTED_SELECTION not in config.stash:
+        config.stash[_IMPACTED_SELECTION] = _select_impacted_files(config)
+    return config.stash[_IMPACTED_SELECTION]
+
+
+def _select_impacted_files(config: pytest.Config) -> tuple[list[str] | None, str]:
     from scripts.dev.impacted_tests import select
 
     try:
