@@ -148,7 +148,11 @@ def _wait_for_lock_waiter(engine, count: int = 1) -> None:
     while time.monotonic() < deadline:
         with engine.connect() as conn:
             waiting = conn.execute(
-                sa.text("SELECT count(*) FROM pg_locks WHERE locktype IN ('transactionid', 'tuple') AND NOT granted")
+                sa.text(
+                    "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
+                    " WHERE l.locktype IN ('transactionid', 'tuple') AND NOT l.granted"
+                    " AND a.datname = current_database()"
+                )
             ).scalar_one()
         if waiting >= count:
             return
@@ -451,3 +455,34 @@ def test_fencing_a_user_stops_every_live_run_they_own_or_started(env):
     assert env.runs.get("run_other")["cancel_requested_at"] is None
     assert env.runs.get("run_done")["cancel_requested_at"] is None
     assert env.runs.get("run_started")["cancel_requested_by"] == "system:session_purge"
+
+
+def test_a_deleted_persons_wallet_authority_is_revoked_before_the_delete(env, monkeypatch):
+    from app.api.users import _disarm_wallet
+    from src import db_pg
+
+    monkeypatch.setenv("DATABASE_URL", str(env.engine.url))
+    db_pg.dispose()
+    session = _session(env, "chat_a")
+    standing = _mandate(env)
+    scoped = _mandate(env, session_id=session)
+    pending = _reserve(env, scoped, session)
+    try:
+        _disarm_wallet("u1", "admin1")
+    finally:
+        db_pg.dispose()
+    assert {env.wallet_repo.get_mandate(m["id"])["status"] for m in (standing, scoped)} == {"revoked"}
+    allowance = env.wallet_repo.get_allowance("u1")
+    assert allowance["frozen"] is True and allowance["frozen_reason"] == "the person was deleted"
+    assert _sign(env, pending) is False
+    assert _state(env, pending["id"])[0] == "released"
+    with env.engine.connect() as conn:
+        actions = sorted(
+            r[0]
+            for r in conn.execute(
+                sa.text(
+                    "SELECT action FROM audit_log WHERE action IN ('wallet.mandate.revoke', 'wallet.allowance.freeze')"
+                )
+            ).all()
+        )
+    assert actions == ["wallet.allowance.freeze", "wallet.mandate.revoke", "wallet.mandate.revoke"]

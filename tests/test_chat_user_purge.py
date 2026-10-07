@@ -240,13 +240,33 @@ class _Runs:
         return 1
 
 
-def _seeded_purge(tmp_path: Path, monkeypatch, *, fail_fence=False, fail_kill=False):
+class _Wallet:
+    def __init__(self, events: list, fail: bool = False) -> None:
+        self.events = events
+        self.fail = fail
+
+    def list_mandates(self, **filters):
+        if self.fail:
+            raise RuntimeError("database unavailable")
+        return [{"id": "m1"}]
+
+    def revoke_mandate(self, mandate_id, by, reason=None, *, audit=None):
+        self.events.append(("revoke", mandate_id, audit.action))
+        return {}, {}
+
+    def set_allowance_frozen(self, user_id, frozen, by, *, reason=None, audit=None):
+        self.events.append(("freeze", user_id, frozen, audit.action))
+        return {}, {}
+
+
+def _seeded_purge(tmp_path: Path, monkeypatch, *, fail_fence=False, fail_kill=False, fail_wallet=False):
     conn = _sysdb(tmp_path, monkeypatch)
     user_id = _seed_target_user(conn)
     repo = ChatRepository(conn)
     sids = sorted(repo.create_session(user_email=TARGET_EMAIL, surface=Surface.WEB).id for _ in range(2))
     events: list = []
     monkeypatch.setattr("src.repositories.agent_runs_repo", lambda: _Runs(events, fail_fence))
+    monkeypatch.setattr("src.repositories.wallet_repo", lambda: _Wallet(events, fail_wallet))
     app = _make_app(conn, tmp_path)
 
     async def _kill(chat_id, reason=None):
@@ -263,21 +283,33 @@ def test_hard_delete_stops_runs_and_sessions_before_deleting(tmp_path: Path, mon
     r = client.delete(f"/api/users/{user_id}?hard=true")
     assert r.status_code == 204, r.text
     assert events[0] == ("fence", sids, user_id)
-    assert sorted(e[1] for e in events[1:]) == sids
+    assert events[1] == ("revoke", "m1", "wallet.mandate.revoke")
+    assert events[2] == ("freeze", user_id, True, "wallet.allowance.freeze")
+    assert sorted(e[1] for e in events[3:]) == sids
     assert repo.list_sessions(TARGET_EMAIL) == []
 
 
-@pytest.mark.parametrize("failure", ["fence", "kill"])
-def test_hard_delete_that_cannot_stop_everything_deletes_nothing(tmp_path: Path, monkeypatch, failure):
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        ("fence", "run_fence_unavailable"),
+        ("wallet", "wallet_disarm_unavailable"),
+        ("kill", "session_teardown_failed"),
+    ],
+)
+def test_hard_delete_that_cannot_stop_everything_deletes_nothing(tmp_path: Path, monkeypatch, failure, code):
     user_id, repo, sids, events, client = _seeded_purge(
-        tmp_path, monkeypatch, fail_fence=failure == "fence", fail_kill=failure == "kill"
+        tmp_path,
+        monkeypatch,
+        fail_fence=failure == "fence",
+        fail_kill=failure == "kill",
+        fail_wallet=failure == "wallet",
     )
     r = client.delete(f"/api/users/{user_id}?hard=true")
     assert r.status_code == 503, r.text
-    expected = "run_fence_unavailable" if failure == "fence" else "session_teardown_failed"
-    assert r.json()["detail"]["code"] == expected
-    if failure == "fence":
-        assert events == []
+    assert r.json()["detail"]["code"] == code
+    if failure != "kill":
+        assert not any(e[0] == "kill" for e in events)
     assert len(repo.list_sessions(TARGET_EMAIL)) == 2
     from src.repositories import users_repo
 
