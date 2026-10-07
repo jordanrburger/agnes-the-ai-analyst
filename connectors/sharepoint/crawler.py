@@ -121,6 +121,7 @@ from connectors.sharepoint.drive_paths import (
 )
 from connectors.sharepoint.graph_client import GRAPH_BASE, SharePointGraphError
 from connectors.sharepoint.listing_reconcile import (
+    GRAPH_STABLE_ID_PREFIX,
     SCOPE_REL_ROOT_KEY,
     feeding_scope,
     resolve_ownership,
@@ -6616,6 +6617,16 @@ async def _crawl_drive(
         )
 
 
+async def _item_is_gone(transport: GraphTransport, drive_id: str, item_id: str) -> bool:
+    try:
+        await transport.get_json(f"{GRAPH_BASE}/drives/{drive_id}/items/{item_id}?$select=id")
+    except SharePointGraphError as exc:
+        return exc.status_code == 404
+    except GraphGone:
+        return False
+    return False
+
+
 async def _reconcile_unlisted_documents(
     target: DriveTarget,
     *,
@@ -6667,6 +6678,13 @@ async def _reconcile_unlisted_documents(
         logger.warning("sharepoint crawl: %s — could not resolve ownership (%s), not reconciling", label, exc)
         return
     for stable_id in stable_ids_to_remove(owned_documents=owned, seen_item_ids=listed_item_ids, ownership=ownership):
+        try:
+            gone = await _item_is_gone(transport, target.drive_id, stable_id.removeprefix(GRAPH_STABLE_ID_PREFIX))
+        except CrawlError as exc:
+            logger.warning("sharepoint crawl: %s — stopped reconciling (%s)", label, exc)
+            break
+        if not gone:
+            continue
         if await _run_blocking(None, ingestor.delete, ctx.collection_id, stable_id):
             stats.add(reconciled_deleted=1)
         with _state_lock:

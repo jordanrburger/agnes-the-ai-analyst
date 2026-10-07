@@ -11439,10 +11439,15 @@ def _seed_documents(collection_id: str, documents: Dict[str, str]) -> None:
         FakeIngestor._location_of[stable_id] = (collection_id, path, path.rsplit("/", 1)[-1])
 
 
-def _listing_handler(items: List[Dict[str, Any]], *, delta_link: bool = True):
+def _listing_handler(items: List[Dict[str, Any]], *, delta_link: bool = True, still_there: Sequence[str] = ()):
     def handler(request: httpx.Request) -> httpx.Response:
         if str(request.url).endswith("/content"):
             return _content_response()
+        if "/items/" in request.url.path and not request.url.path.endswith("/delta"):
+            item_id = request.url.path.rsplit("/", 1)[-1]
+            if item_id in still_there:
+                return httpx.Response(200, json={"id": item_id})
+            return httpx.Response(404, json={})
         body: Dict[str, Any] = {"value": items}
         if delta_link:
             body["@odata.deltaLink"] = f"{DRIVE_DELTA}?t=1"
@@ -11461,6 +11466,16 @@ class TestListingReconcile:
         assert FakeIngestor.instances[-1].deleted == ["graph:gone"]
         assert report["reconciled_deleted"] == 1
         assert "graph:kept" in FakeIngestor._collection_of
+
+    def test_an_unlisted_document_whose_item_still_exists_elsewhere_is_kept(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"moved": "Reports/moved.docx", "gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")], still_there=["moved"]))
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert FakeIngestor.instances[-1].deleted == ["graph:gone"]
+        assert report["reconciled_deleted"] == 1
+        assert "graph:moved" in FakeIngestor._collection_of
 
     def test_a_listed_item_that_processing_skipped_is_not_removed(self, crawl_env, monkeypatch):
         _seed_documents("col1", {"huge": "Reports/huge.docx"})
@@ -11566,6 +11581,8 @@ def _folder_listing_handler(items: List[Dict[str, Any]], folder_names: List[str]
             return _content_response()
         if request.url.path.endswith("/items/01HR"):
             return httpx.Response(200, json=_item_parent("01HR", next(names), ""))
+        if not request.url.path.endswith("/delta"):
+            return httpx.Response(404, json={})
         return httpx.Response(200, json={"value": items, "@odata.deltaLink": f"{url}&t=1"})
 
     return handler

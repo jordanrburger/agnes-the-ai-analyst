@@ -5,8 +5,8 @@
   resync and the restart after an expired delta link list only what exists
   now, so a file deleted in the meantime stayed in its Collection for good
   (#3536). When such a listing completes, each target removes the documents
-  it owns that the listing did not return, through the same delete path a
-  normal delete takes, and the run report counts them as
+  it owns that the listing did not return and that Graph confirms no longer
+  exists, through the same delete path a normal delete takes, and the run report counts them as
   `reconciled_deleted`. Nothing is removed when the listing did not
   complete, for a document written after it began, for anonymised or site
   Scopes, or when another drive feeds the same Collection. Each folder Scope

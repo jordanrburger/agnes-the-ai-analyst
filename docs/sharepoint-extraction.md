@@ -476,6 +476,13 @@ target owns that the listing did not return. The run report counts them as
   folder. A drive target owns the whole drive, minus the root folders of the
   other Scopes (of any connection) that feed the same Collection from the
   same drive. A shard owns its root, minus the roots of its sibling shards.
+- **Only a file Graph no longer has is removed.** Before removing a
+  candidate, the crawler asks Graph for the item once
+  (`GET /drives/{drive}/items/{id}`). Only a `404` removes the document. A
+  file that was moved out of the target (to a sibling shard's folder or to
+  another Scope's folder) still exists, so its document stays until the crawl
+  that lists its new place updates its path. Candidates are rare, so this
+  costs one call per deleted file, not per Scope.
 - **Root paths.** Each folder Scope row stores the drive-relative path of its
   root folder as `rel_root`. The crawler writes it on every crawl of its
   connection, so a renamed root is picked up at the next crawl. The
