@@ -1,9 +1,24 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useRef, type CSSProperties } from 'react'
+import { useRouter } from '@tanstack/react-router'
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject,
+} from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { useAppToast } from '../../components/Toaster'
-import type { ServerRoute } from '../../routePattern'
 import {
   FacetChips,
   FacetFilter,
@@ -14,13 +29,14 @@ import {
   type Facet,
   type FacetSelection,
 } from '../../patterns'
+import { Button } from '@keboola/design'
 import { failureText } from '../user-memory/format'
-import { notificationsApi, type NotificationItem } from './api'
+import { notificationsApi, type NotificationItem, type NotificationPage } from './api'
 import { isUnread, type CellState } from './state'
 import { activityAt, DAY_GROUPS, dayGroup } from './format'
 import { InboxList, type InboxGroup } from './InboxList'
 import { InboxPane } from './InboxPane'
-import { paneContent } from './paneContent'
+import { paneContent, type PaneRoute } from './paneContent'
 import { typesOf, withTypes, type InboxSearch, type InboxTab } from './inboxSearch'
 import { kindStyle } from './kinds'
 import { LoadMore } from './LoadMore'
@@ -29,9 +45,12 @@ import { syncRailBadge } from './railBadge'
 import { useInboxKeys } from './useInboxKeys'
 import { useNarrow } from './useNarrow'
 
+const SPLIT_QUERY = '(max-width: 1023px)'
+
 const NEEDS_YOU = ['notifications', 'needs_you'] as const
 const UPDATES = ['notifications', 'updates'] as const
 const COUNTS = ['notifications', 'counts'] as const
+const INBOX_MUTATION = ['inbox'] as const
 const REFRESH_MS = 60_000
 const TYPE_FACET: Facet<NotificationItem> = {
   key: 'type',
@@ -42,15 +61,38 @@ const TYPE_FACET: Facet<NotificationItem> = {
 const UNAVAILABLE =
   'The Inbox is not available on this instance: it needs the Postgres app-state backend.'
 
-const SPLIT_STYLE: CSSProperties = { display: 'flex', alignItems: 'flex-start', minHeight: '100%' }
-const LIST_OPEN_STYLE: CSSProperties = { flex: '0 0 26rem', maxWidth: '26rem', minWidth: 0 }
-const LIST_ALONE_STYLE: CSSProperties = { flex: '1 1 auto', maxWidth: '60rem', minWidth: 0 }
-const PANE_STYLE: CSSProperties = {
-  flex: '1 1 auto',
+const MIN_SPLIT_HEIGHT = 384
+const LIST_OPEN_STYLE: CSSProperties = {
+  flex: '0 0 26rem',
+  maxWidth: '26rem',
   minWidth: 0,
-  position: 'sticky',
-  top: 0,
-  height: '100dvh',
+  height: '100%',
+  overflowY: 'auto',
+}
+const LIST_ALONE_STYLE: CSSProperties = {
+  flex: '1 1 auto',
+  maxWidth: '60rem',
+  minWidth: 0,
+  height: '100%',
+  overflowY: 'auto',
+}
+const PANE_STYLE: CSSProperties = { flex: '1 1 auto', minWidth: 0, height: '100%' }
+
+function useViewportRest(ref: RefObject<HTMLElement | null>, active: boolean): number {
+  const [height, setHeight] = useState(0)
+  useLayoutEffect(() => {
+    if (!active) return
+    const measure = () => {
+      const el = ref.current
+      if (!el) return
+      const top = el.getBoundingClientRect().top + window.scrollY
+      setHeight(Math.max(MIN_SPLIT_HEIGHT, window.innerHeight - top))
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [ref, active])
+  return height
 }
 
 function failedText(error: Error): string {
@@ -69,7 +111,7 @@ function plural(n: number, one: string, many: string): string {
 
 export interface InboxPageProps {
   api: ApiClient
-  routes: ServerRoute[]
+  routes: PaneRoute[]
   search: InboxSearch
   onSearch: (next: InboxSearch, replace?: boolean) => void
   onLeave: (href: string) => void
@@ -79,10 +121,15 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
   const client = useMemo(() => notificationsApi(api), [api])
   const queryClient = useQueryClient()
   const toast = useAppToast()
-  const narrow = useNarrow()
+  const router = useRouter()
+  const narrow = useNarrow(SPLIT_QUERY)
+  const openedHere = useRef(false)
+  const refocus = useRef<string | null>(null)
   const now = useMemo(() => new Date(), [])
   const seen = useRef<Set<string>>(new Set())
   const rows = useRef<Map<string, HTMLAnchorElement>>(new Map())
+  const split = useRef<HTMLDivElement>(null)
+  const splitHeight = useViewportRest(split, !narrow)
   const tab: InboxTab = search.tab ?? 'needs_you'
   const openId = search.item
 
@@ -144,14 +191,58 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
     }
   }, [queryClient])
 
+  const marked = useRef<Set<string>>(new Set())
   const markRead = useMutation({
+    mutationKey: INBOX_MUTATION,
     mutationFn: (item: NotificationItem) => client.markRead(item.id),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['notifications'] })
+    onMutate: (item) => {
+      const stamp = new Date().toISOString()
+      const patch = (data: InfiniteData<NotificationPage> | undefined) =>
+        data && {
+          ...data,
+          pages: data.pages.map((page) => ({
+            ...page,
+            items: page.items.map((row) =>
+              row.id === item.id && !row.read_at ? { ...row, read_at: stamp } : row,
+            ),
+          })),
+        }
+      queryClient.setQueryData(NEEDS_YOU, patch)
+      queryClient.setQueryData(UPDATES, patch)
     },
-    onError: fail,
+    onSuccess: () => void refetchCounts(),
+    onError: (error, item) => {
+      marked.current.delete(item.id)
+      fail(error)
+    },
   })
-  const markReadNow = markRead.mutate
+  const markReadOnce = markRead.mutate
+  const markReadNow = useCallback(
+    (item: NotificationItem) => {
+      if (item.read_at || marked.current.has(item.id)) return
+      marked.current.add(item.id)
+      markReadOnce(item)
+    },
+    [markReadOnce],
+  )
+
+  useEffect(() => {
+    if (!openId) return
+    let pending: ReturnType<typeof setTimeout> | undefined
+    const unsubscribe = queryClient.getMutationCache().subscribe((event) => {
+      if (event.type !== 'updated' || event.mutation.state.status !== 'success') return
+      if (event.mutation.options.mutationKey?.[0] === INBOX_MUTATION[0]) return
+      clearTimeout(pending)
+      pending = setTimeout(
+        () => void queryClient.invalidateQueries({ queryKey: ['notifications'] }),
+        300,
+      )
+    })
+    return () => {
+      clearTimeout(pending)
+      unsubscribe()
+    }
+  }, [openId, queryClient])
   const openPage = useMutation({
     mutationFn: async ({ item, href }: { item: NotificationItem; href: string }) => {
       if (!item.read_at) await client.markRead(item.id)
@@ -161,6 +252,7 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
     onError: fail,
   })
   const markUpdates = useMutation({
+    mutationKey: INBOX_MUTATION,
     mutationFn: () => client.markAllRead('updates'),
     onSuccess: async ({ marked }) => {
       await queryClient.invalidateQueries({ queryKey: ['notifications'] })
@@ -210,25 +302,47 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
       updateRows.find((item) => item.id === openId))
     : undefined
 
+  useEffect(() => {
+    if (selected) markReadNow(selected)
+  }, [selected, markReadNow])
+
   const open = useCallback(
     (item: NotificationItem, replace = false) => {
+      if (!replace && !search.item) openedHere.current = true
       onSearch({ ...search, item: item.id }, replace)
-      if (!item.read_at) markReadNow(item)
+      markReadNow(item)
     },
     [onSearch, search, markReadNow],
   )
   const close = useCallback(() => {
-    const id = openId
+    refocus.current = openId ?? null
+    if (openedHere.current) {
+      openedHere.current = false
+      router.history.back()
+      return
+    }
     const rest = { ...search }
     delete rest.item
-    onSearch(rest, false)
-    if (id) setTimeout(() => rows.current.get(id)?.focus(), 0)
-  }, [onSearch, search, openId])
+    onSearch(rest, true)
+  }, [onSearch, search, openId, router])
 
-  useInboxKeys({ order, openId, rows: rows.current, open, close })
+  useEffect(() => {
+    if (!openId) openedHere.current = false
+  }, [openId])
+
+  useEffect(() => {
+    if (openId || !refocus.current) return
+    const row = rows.current.get(refocus.current)
+    if (!row) return
+    refocus.current = null
+    row.focus()
+    row.scrollIntoView?.({ block: 'nearest' })
+  })
+
+  const menu = useFacetMenu()
+  useInboxKeys({ order, openId, rows: rows.current, open, close, paused: menu.open })
 
   const setTab = (value: string) => onSearch(value === 'updates' ? { tab: 'updates' } : {}, false)
-  const menu = useFacetMenu()
   const selection: FacetSelection = { type: types }
   const setSelection = (next: FacetSelection) => onSearch(withTypes(search, next.type ?? []), true)
 
@@ -245,12 +359,25 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
       message={tab === 'updates' ? 'Loading updates…' : 'Loading what needs you…'}
     />
   ) : listError ? (
-    <StateView state="failed" message={failedText(listError)} />
-  ) : order.length === 0 && types.length > 0 ? (
     <StateView
-      state="nothing_found"
-      message={`Nothing of type ${types.join(' or ')} in ${tab === 'updates' ? 'Updates' : 'Needs you'}.`}
+      state="failed"
+      message={failedText(listError)}
+      action={
+        <Button variant="outline" size="small" onClick={() => void query.refetch()}>
+          Try again
+        </Button>
+      }
     />
+  ) : order.length === 0 && types.length > 0 ? (
+    <>
+      <StateView
+        state="nothing_found"
+        message={`Nothing of type ${types.join(' or ')} in ${query.hasNextPage ? 'what is loaded of ' : ''}${tab === 'updates' ? 'Updates' : 'Needs you'}.`}
+      />
+      {query.hasNextPage && (
+        <LoadMore busy={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()} />
+      )}
+    </>
   ) : order.length === 0 ? (
     <StateView
       state="empty"
@@ -297,7 +424,7 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
             {
               value: 'needs_you',
               label: 'Needs you',
-              count: counts.data?.needs_you ?? (needsYou.data ? needsRows.length : undefined),
+              count: counts.data?.needs_you || undefined,
             },
             { value: 'updates', label: 'Updates', count: updatesUnread || undefined },
           ]}
@@ -330,24 +457,29 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
         </div>
       )}
       {listBody}
+      <p className="tw:sr-only" aria-live="polite">
+        {selected ? `Opened: ${selected.title}` : ''}
+      </p>
     </div>
   )
 
   const pane = openId ? (
     <InboxPane
       item={selected}
+      loading={needsYou.isPending || updates.isPending}
       content={selected ? paneContent(selected, routes) : { kind: 'summary' }}
       fullScreen={narrow}
       now={now}
       onClose={close}
       onOpenPage={(item, href) => openPage.mutate({ item, href })}
+      onMarkRead={markReadNow}
       onLeave={onLeave}
     />
   ) : null
 
   if (narrow) return pane ?? list
   return (
-    <div style={SPLIT_STYLE}>
+    <div ref={split} style={{ display: 'flex', height: splitHeight || undefined }}>
       {list}
       {pane && (
         <div className="tw:border-l tw:border-border" style={PANE_STYLE}>

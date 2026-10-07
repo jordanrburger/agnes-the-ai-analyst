@@ -1,9 +1,12 @@
-import { servedAsSpa, type ServerRoute } from '../../routePattern'
+import { matchesTemplate, servedAsSpa, type ServerRoute } from '../../routePattern'
 import type { NotificationItem } from './api'
 
 export const INBOX_PATH = '/inbox'
 
-export type PaneContent = { kind: 'native'; href: string } | { kind: 'summary' }
+export type PaneRoute = ServerRoute & { stylesheets?: string[] }
+
+export type PaneContent =
+  { kind: 'native'; href: string; stylesheets: string[] } | { kind: 'summary' }
 
 export function localHref(url: string | null | undefined, origin: string): string | null {
   if (!url) return null
@@ -17,14 +20,26 @@ export function localHref(url: string | null | undefined, origin: string): strin
   return parsed.pathname + parsed.search + parsed.hash
 }
 
+function routeFor(routes: PaneRoute[], pathname: string): PaneRoute | undefined {
+  return (
+    routes.find((r) => r.spa && r.path === pathname) ??
+    routes.find(
+      (r) =>
+        r.spa &&
+        matchesTemplate(r.path, pathname) &&
+        !(r.literal_siblings ?? []).includes(pathname),
+    )
+  )
+}
+
 export function paneContent(
   item: Pick<NotificationItem, 'url'>,
-  routes: ServerRoute[],
+  routes: PaneRoute[],
   origin: string = window.location.origin,
 ): PaneContent {
   const href = localHref(item.url, origin)
   if (!href) return { kind: 'summary' }
   const pathname = new URL(href, origin).pathname
   if (pathname === INBOX_PATH || !servedAsSpa(routes, pathname)) return { kind: 'summary' }
-  return { kind: 'native', href }
+  return { kind: 'native', href, stylesheets: routeFor(routes, pathname)?.stylesheets ?? [] }
 }

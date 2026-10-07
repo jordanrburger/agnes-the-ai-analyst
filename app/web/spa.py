@@ -62,6 +62,7 @@ from app.web.router import (
     _get_or_mint_web_csrf,
     _issue_reporting_available,
     _set_web_csrf_cookie,
+    _static_url,
     templates,
 )
 
@@ -684,6 +685,8 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str
         entry["section_tabs"] = resolve_section_tabs(route.path)
     if route.detail_back:
         entry["detail_back"] = _detail_back(route.detail_back, "/library", "Library")
+    if route.spa and route.stylesheets:
+        entry["stylesheets"] = [_static_url(sheet) for sheet in route.stylesheets]
     return entry
 
 

@@ -35,10 +35,11 @@ A notification describes the event only. It never repeats the text of a comment,
 
 Select a row and it opens on the right, beside the list, so you can act without leaving the Inbox. Opening an item marks it as read.
 
-- When the page where you act is one of the newer {{ brand }} pages, such as Schedules, My reports, Agent Wallet, or the store, Studio suggestion and issue report queues, that page opens right there in the panel and you work in it as usual.
+- When the page where you act is one of the newer {{ brand }} pages, such as Schedules, My reports, Agent Wallet, or the store, agent sharing, Studio suggestion and issue report queues, that page opens right there in the panel and you work in it as usual.
 - Any other item shows a summary: what happened, why you got it, when, and whether it has been handled, with **Open page** to go to the page where you act.
-- **Open full page** opens the item's page on its own. The close button (or Esc) closes the panel.
-- On a phone the list fills the screen. Tapping an item opens it full screen, and **Back** returns to the list.
+- **Open full page**, above a page shown in the panel, opens that page on its own. The close button (or Esc) closes the panel.
+- After you act on a page in the panel, the list catches up within a moment. An admin queue's count is checked every few minutes.
+- On a phone or a narrow window the list fills the screen. Opening an item shows it full screen, and **Back** returns to the list.
 - **Mark updates as read**, on the Updates tab, marks every update you have so far as read. It never touches Needs you.
 - **Load more** shows older updates.
 
@@ -46,6 +47,7 @@ Select a row and it opens on the right, beside the list, so you can act without 
 
 - **↓** and **↑** move through the list. While an item is open, the panel follows.
 - **Enter** opens the highlighted item.
+- **→** moves into the open item, so you can work in it with the keyboard.
 - **Esc** closes the panel.
 
 These keys do nothing while you are typing in a field or have a dialog open.
@@ -87,4 +89,4 @@ Your own assistant can read the same list through the MCP tools `notifications_l
 ## Tips
 
 - Start with Needs you. Updates can wait.
-- If you expected a notification and do not see it, check the page where the work lives — the inbox is a convenience copy, not the record.
+- If you expected a notification and do not see it, check the page where the work lives — the Inbox is a convenience copy, not the record.

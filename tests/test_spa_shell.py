@@ -785,6 +785,19 @@ def test_route_entry_carries_section_tabs_only_when_opted_in() -> None:
     assert "section_tabs" not in by_path["/admin/data-packages/{package_id}"]
 
 
+
+def test_route_entry_carries_its_stylesheets_so_a_hosted_page_can_load_them() -> None:
+    styled = spa.SpaRoute(path="/admin/store/lint", spa=True, stylesheets=("css/admin_store_lint.css",))
+    plain = spa.SpaRoute(path="/inbox", spa=True)
+    off = spa.SpaRoute(path="/admin/old", spa=False, stylesheets=("css/admin_store_lint.css",))
+    boot = spa.build_bootstrap(PLAIN_USER, "tok", plain, [styled, plain, off])
+    by_path = {r["path"]: r for r in boot["routes"]}
+    assert len(by_path["/admin/store/lint"]["stylesheets"]) == 1
+    assert by_path["/admin/store/lint"]["stylesheets"][0].startswith("/static/css/admin_store_lint.css")
+    assert "stylesheets" not in by_path["/inbox"]
+    assert "stylesheets" not in by_path["/admin/old"]
+
+
 # ---------------------------------------------------------------- shell rendering
 
 

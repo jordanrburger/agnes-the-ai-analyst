@@ -52,9 +52,9 @@ const QUEUE_AREAS: [string, string][] = [
   ['/admin/corporate-memory', 'Corporate Memory'],
   ['/admin/studio', 'Studio'],
   ['/admin/issues', 'Issue reports'],
+  ['/admin/agents/requests', 'Agent sharing'],
   ['/admin/agents', 'Agents'],
   ['/admin/access', 'Access'],
-  ['/admin/requests', 'Requests'],
 ]
 
 export function queueArea(url: string | null | undefined): string {

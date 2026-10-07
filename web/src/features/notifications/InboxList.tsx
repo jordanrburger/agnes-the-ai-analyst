@@ -81,6 +81,7 @@ function InboxRow({
       search={{ ...search, item: item.id }}
       ref={(el) => rowRef(item.id, el)}
       data-inbox-row={item.id}
+      aria-current={open ? 'true' : undefined}
       className={open ? `${ROW} tw:bg-primary/10` : `${ROW} tw:hover:bg-muted`}
       onClick={(event) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -147,9 +148,9 @@ export function InboxList({
       {groups.map((group) => (
         <section key={group.key} aria-label={group.label ?? undefined}>
           {group.label && (
-            <h3 className="tw:border-b tw:border-border tw:px-4 tw:pt-4 tw:pb-2 tw:text-xs tw:font-medium tw:uppercase tw:tracking-wide tw:text-muted-foreground">
+            <h2 className="tw:border-b tw:border-border tw:px-4 tw:pt-4 tw:pb-2 tw:text-xs tw:font-medium tw:uppercase tw:tracking-wide tw:text-muted-foreground">
               {group.label}
-            </h3>
+            </h2>
           )}
           <ul className="tw:m-0 tw:list-none tw:p-0">
             {group.rows.map((item) => (

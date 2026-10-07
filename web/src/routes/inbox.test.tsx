@@ -117,7 +117,7 @@ function mount(
     route: PAGE,
     routes: [
       { path: PAGE, spa: true },
-      { path: '/me/issues', spa: true },
+      { path: '/me/issues', spa: true, stylesheets: ['/static/css/issues.css?v=1'] },
     ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [at] }))
@@ -252,7 +252,7 @@ describe('Inbox', () => {
     })
     const region = await screen.findByRole('region', { name: 'Lucie wants access' })
     expect(within(region).getByText('You own this artifact')).toBeInTheDocument()
-    await userEvent.click(within(region).getByRole('button', { name: 'Open page' }))
+    await userEvent.click(within(region).getByRole('link', { name: 'Open page' }))
     await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/a1#access-requests'))
     expect(posts()).toEqual([])
   })
@@ -273,7 +273,45 @@ describe('Inbox', () => {
     )
     const region = await screen.findByRole('region', { name: 'Support replied to your report' })
     expect(await within(region).findByRole('heading', { name: 'My reports' })).toBeInTheDocument()
-    expect(within(region).getByRole('button', { name: /Open full page/ })).toBeInTheDocument()
+    expect(within(region).getByRole('link', { name: /Open full page/ })).toBeInTheDocument()
+  })
+
+  it('loads the hosted page stylesheet while it is open, and marks a linked item read', async () => {
+    handlers.set('POST /api/notifications/s1/read', () => json({ id: 's1', read: true }))
+    mount(
+      [],
+      [
+        [
+          item('s1', 'Support replied to your report', {
+            kind: 'issue_support_reply',
+            url: '/me/issues',
+          }),
+        ],
+      ],
+      { at: `${PAGE}?tab=updates&item=s1` },
+    )
+    const region = await screen.findByRole('region', { name: 'Support replied to your report' })
+    await within(region).findByRole('heading', { name: 'My reports' })
+    const sheet = () => document.head.querySelector('link[href="/static/css/issues.css?v=1"]')
+    expect(sheet()).not.toBeNull()
+    await waitFor(() => expect(posts()).toEqual(['/api/notifications/s1/read']))
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(sheet()).toBeNull())
+  })
+
+  it('leaves the arrow keys to the open page after a click inside it', async () => {
+    const router = mount(
+      [
+        request('r1', 'First request', { read_at: '2026-10-07T08:00:00Z' }),
+        request('r2', 'Second request', { read_at: '2026-10-07T08:00:00Z' }),
+      ],
+      [[]],
+      { at: `${PAGE}?item=r1` },
+    )
+    const region = await screen.findByRole('region', { name: 'First request' })
+    await userEvent.click(within(region).getByText('Why you got it'))
+    await userEvent.keyboard('{ArrowDown}')
+    expect(router.state.location.search).toEqual({ item: 'r1' })
   })
 
   it('moves with the arrow keys, opens with Enter and closes with Esc', async () => {
@@ -298,6 +336,35 @@ describe('Inbox', () => {
     await waitFor(() => expect(router.state.location.search).toEqual({}))
     expect(screen.queryByRole('region', { name: 'First request' })).not.toBeInTheDocument()
     await waitFor(() => expect(row('First request')).toHaveFocus())
+  })
+
+  it('marks the open row, and → moves focus into the open item', async () => {
+    mount([request('r1', 'First request', { read_at: '2026-10-07T08:00:00Z' })], [[]], {
+      at: `${PAGE}?item=r1`,
+    })
+    const region = await screen.findByRole('region', { name: 'First request' })
+    const open = document.querySelector<HTMLAnchorElement>('[data-inbox-row="r1"]')!
+    expect(open).toHaveAttribute('aria-current')
+    open.focus()
+    await userEvent.keyboard('{ArrowRight}')
+    expect(region).toHaveFocus()
+  })
+
+  it('waits for the lists before saying a linked item is gone', async () => {
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    handlers.set(`GET ${LIST}`, async () => {
+      await gate
+      return json({ items: [], next_cursor: null })
+    })
+    mount([], [], { at: `${PAGE}?item=gone` })
+    expect(await screen.findByText('Loading the notification…')).toBeInTheDocument()
+    release()
+    expect(
+      await screen.findByText(
+        'This notification is not in your Inbox any more, or it is further down the list.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('ignores the arrow keys while typing in a field', async () => {

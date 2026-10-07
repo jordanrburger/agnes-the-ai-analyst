@@ -215,18 +215,29 @@ where each producer's link points, is the "Agnes Inbox" plan page
     server serves (`servedAsSpa` over the bootstrap's route list). The pane
     mounts a second router over the same route tree with an in-memory history
     at the link, so the page renders exactly as on its own, with the same API
-    client and query cache. A navigation inside it to another path leaves the
+    client and query cache. The bootstrap's route list carries each React
+    page's own stylesheets, which the pane loads while the page is open, and
+    the tab title is restored when it closes. A navigation inside it to another path leaves the
     Inbox for that page in the main window; one to a non-React page is a full
     navigation, as from any React page.
   - *summary* — everything else: title, body, why you got it, when, handled
     state and **Open page**.
-  Every pane has **Open full page** (the hosted page's current location for a
-  native pane, the item's link otherwise) and close.
+  A hosted page gets **Open full page** (its current location); a summary
+  carries **Open page** itself, so the two never appear together. Both are
+  links, so a modified click opens a new tab. Every pane has close (Back on a
+  phone or a window narrower than 1024px, where the item opens full screen).
+  After any successful action inside the pane the lists refetch.
 - **Keyboard.** ↑/↓ moves through the list and, while the pane is open, the
-  pane follows; Enter opens the highlighted item; Esc closes the pane. Keys
-  are ignored while typing, inside a dialog or menu, and arrows inside the
-  pane belong to the hosted page.
-- **Reading.** Opening an item marks it read. Opening the Inbox keeps the v1
+  pane follows; Enter opens the highlighted item; → moves focus into the open
+  item; Esc closes the pane. Keys are ignored while typing, inside a dialog or
+  menu, and once the person has clicked or focused into the pane the arrows
+  belong to the hosted page. The open row carries `aria-current` and a polite
+  live region announces what opened.
+- **Layout.** On desktop the Inbox fills the window below the shell: the list
+  and the pane each scroll on their own, so a hosted page scrolling an element
+  into view never moves the list.
+- **Reading.** Opening an item marks it read, once, including when the Inbox
+  opens on a linked item; the row updates at once and only the counts refetch. Opening the Inbox keeps the v1
   "looked" rule: Needs you counts as seen, the rail number turns grey, and
   New chips stay until you leave.
 

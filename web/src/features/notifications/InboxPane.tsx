@@ -1,6 +1,6 @@
 import { Badge, Button } from '@keboola/design'
-import { ArrowLeftIcon, ExternalLinkIcon, XIcon } from '@keboola/design/icons'
-import { useEffect, useState } from 'react'
+import { ArrowLeftIcon, Maximize2Icon, XIcon } from '@keboola/design/icons'
+import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
 import { FactList, StateView, type Fact } from '../../patterns'
 import type { NotificationItem } from './api'
 import { isHandled } from './state'
@@ -11,12 +11,48 @@ import { NativePage } from './NativePage'
 
 export interface InboxPaneProps {
   item: NotificationItem | undefined
+  loading: boolean
   content: PaneContent
   fullScreen: boolean
   now: Date
   onClose: () => void
   onOpenPage: (item: NotificationItem, href: string) => void
+  onMarkRead: (item: NotificationItem) => void
   onLeave: (href: string) => void
+}
+
+export const PANE_ID = 'inbox-pane'
+
+function PageLink({
+  item,
+  href,
+  primary,
+  onOpenPage,
+  onMarkRead,
+  children,
+}: {
+  item: NotificationItem
+  href: string
+  primary: boolean
+  onOpenPage: (item: NotificationItem, href: string) => void
+  onMarkRead: (item: NotificationItem) => void
+  children: ReactNode
+}) {
+  const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+      onMarkRead(item)
+      return
+    }
+    event.preventDefault()
+    onOpenPage(item, href)
+  }
+  return (
+    <Button asChild variant={primary ? 'primary' : 'outline'} size="small">
+      <a href={href} onClick={onClick}>
+        {children}
+      </a>
+    </Button>
+  )
 }
 
 const PANE_STYLE = { height: '100%', minHeight: 0 } as const
@@ -26,10 +62,12 @@ function Summary({
   item,
   now,
   onOpenPage,
+  onMarkRead,
 }: {
   item: NotificationItem
   now: Date
   onOpenPage: (item: NotificationItem, href: string) => void
+  onMarkRead: (item: NotificationItem) => void
 }) {
   const handled = isHandled(item)
   const at = activityAt(item)
@@ -65,13 +103,15 @@ function Summary({
       <FactList facts={facts} />
       {item.url ? (
         <div>
-          <Button
-            variant={item.needs_you ? 'primary' : 'outline'}
-            size="small"
-            onClick={() => item.url && onOpenPage(item, item.url)}
+          <PageLink
+            item={item}
+            href={item.url}
+            primary={Boolean(item.needs_you)}
+            onOpenPage={onOpenPage}
+            onMarkRead={onMarkRead}
           >
             Open page
-          </Button>
+          </PageLink>
         </div>
       ) : (
         <p className="tw:text-sm tw:text-muted-foreground">
@@ -84,11 +124,13 @@ function Summary({
 
 export function InboxPane({
   item,
+  loading,
   content,
   fullScreen,
   now,
   onClose,
   onOpenPage,
+  onMarkRead,
   onLeave,
 }: InboxPaneProps) {
   const nativeHref = content.kind === 'native' ? content.href : null
@@ -98,6 +140,8 @@ export function InboxPane({
   const kind = item ? kindStyle(item.kind) : null
   return (
     <section
+      id={PANE_ID}
+      tabIndex={-1}
       aria-label={item ? item.title : 'Notification'}
       data-pane="detail"
       className="tw:flex tw:flex-col"
@@ -117,11 +161,17 @@ export function InboxPane({
           </span>
         )}
         <div className="tw:ml-auto tw:flex tw:items-center tw:gap-1">
-          {item && fullHref && (
-            <Button variant="outline" size="small" onClick={() => onOpenPage(item, fullHref)}>
+          {item && fullHref && content.kind !== 'summary' && (
+            <PageLink
+              item={item}
+              href={fullHref}
+              primary={false}
+              onOpenPage={onOpenPage}
+              onMarkRead={onMarkRead}
+            >
               Open full page
-              <ExternalLinkIcon className="tw:size-4" aria-hidden />
-            </Button>
+              <Maximize2Icon className="tw:size-4" aria-hidden />
+            </PageLink>
           )}
           {!fullScreen && (
             <Button
@@ -137,17 +187,24 @@ export function InboxPane({
         </div>
       </div>
       <div style={BODY_STYLE}>
-        {!item ? (
+        {!item && loading ? (
+          <StateView state="loading" message="Loading the notification…" />
+        ) : !item ? (
           <StateView
             state="not_found"
-            message="This notification is not in your Inbox any more, or it is further down the list. Close it, or load more updates."
+            message="This notification is not in your Inbox any more, or it is further down the list."
           />
         ) : nativeHref ? (
           <div className={fullScreen ? 'tw:py-4' : 'tw:p-6'}>
-            <NativePage href={nativeHref} onLocation={setCurrent} onLeave={onLeave} />
+            <NativePage
+              href={nativeHref}
+              stylesheets={content.kind === 'native' ? content.stylesheets : []}
+              onLocation={setCurrent}
+              onLeave={onLeave}
+            />
           </div>
         ) : (
-          <Summary item={item} now={now} onOpenPage={onOpenPage} />
+          <Summary item={item} now={now} onOpenPage={onOpenPage} onMarkRead={onMarkRead} />
         )}
       </div>
     </section>
