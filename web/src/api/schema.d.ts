@@ -20107,13 +20107,14 @@ export interface paths {
         };
         /**
          * List Notifications
-         * @description Your notification inbox, newest first.
+         * @description Your notification inbox, most recent activity first.
          *
          *     Only your own items. Page with ``before=<next_cursor>``; ``next_cursor``
          *     is null on the last page. Each item says why you got it (``reason``)
          *     and, when there is one, where to act (``url``). ``resolved_at`` is set
          *     once the work behind the item was handled, by you or someone else; a
-         *     handled item no longer counts as unread and ``unread=true`` leaves it out.
+         *     handled item no longer counts as unread, ``unread=true`` leaves it out,
+         *     and it sorts by when it was handled.
          *     ``needs_you`` is true while the item asks you to do something that is not
          *     done yet; reading it does not change that, only handling the work does.
          */

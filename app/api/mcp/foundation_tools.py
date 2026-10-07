@@ -2589,13 +2589,7 @@ def register_foundation_tools(
         from app.chat import runner as chat_runner
 
         params: dict[str, Any] = {"limit": max(1, min(200, int(limit)))}
-        for name, value in (
-            ("agent", agent),
-            ("status", status),
-            ("since", since),
-            ("until", until),
-            ("cursor", cursor),
-        ):
+        for name, value in (("agent", agent), ("status", status), ("since", since), ("until", until), ("cursor", cursor)):
             if value.strip():
                 params[name] = value.strip()
         status_code, data = await _wallet_call("GET", "/api/v1/wallet/my/purchases", params=params)
@@ -7306,7 +7300,7 @@ def register_foundation_tools(
     async def notifications_list(
         unread: bool = False, limit: int = 50, before: str | None = None, section: str | None = None
     ) -> dict:
-        """List your own notification inbox, newest first.
+        """List your own notification inbox, most recent activity first.
 
         Each item says what happened (``title``, ``body``), why you got it
         (``reason``) and where to act (``url``). ``target_type``/``target_id``
@@ -7344,25 +7338,33 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, idempotent=True, title="Mark Notifications Read")
-    async def notification_mark_read(notification_id: str | None = None, all: bool = False) -> dict:
+    async def notification_mark_read(
+        notification_id: str | None = None, all: bool = False, section: str | None = None
+    ) -> dict:
         """Mark one of your notifications, or all of them, as read.
 
         Args:
             notification_id: The item's ``id`` from ``notifications_list``.
             all:             Mark every notification you have now as read;
                              items arriving meanwhile stay unread.
+            section:         With ``all``: ``"needs_you"`` or ``"updates"`` to
+                             mark only that part of the inbox.
 
-        Give exactly one of the two. Returns ``{"id", "read"}`` or
+        Give exactly one of the first two. Returns ``{"id", "read"}`` or
         ``{"marked": n}``. Mirrors ``POST /api/notifications/{id}/read``,
         ``POST /api/notifications/read-all`` and ``agnes notifications read``.
         """
         if all == bool(notification_id):
             raise ValueError("give either notification_id or all=true")
+        if section and not all:
+            raise ValueError("section goes with all=true")
         path = (
             "/api/notifications/read-all" if all else f"/api/notifications/{_path_segment(notification_id or '')}/read"
         )
         async with httpx.AsyncClient() as c:
-            r = await c.post(f"{base_url}{path}", headers=headers_fn(), timeout=30)
+            r = await c.post(
+                f"{base_url}{path}", params={"section": section} if section else None, headers=headers_fn(), timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

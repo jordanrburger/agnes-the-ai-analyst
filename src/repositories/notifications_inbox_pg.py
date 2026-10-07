@@ -10,6 +10,7 @@ from sqlalchemy.engine import Engine
 
 _COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at, resolved_at, resolution"
 
+_ACTIVITY_AT = "COALESCE(resolved_at, created_at)"
 _NEEDS_YOU = "(kind = ANY(CAST(:nyk AS text[])) AND resolved_at IS NULL)"
 _SECTIONS = {"needs_you": _NEEDS_YOU, "updates": f"NOT {_NEEDS_YOU}"}
 
@@ -141,11 +142,11 @@ class NotificationsInboxPgRepository:
         if section is not None:
             clauses.append(_section_clause(section))
         if before is not None:
-            clauses.append("(created_at, id) < (:before_at, :before_id)")
+            clauses.append(f"({_ACTIVITY_AT}, id) < (:before_at, :before_id)")
             params["before_at"], params["before_id"] = before
         sql = (
             f"SELECT {_COLUMNS} FROM notifications WHERE {' AND '.join(clauses)} "
-            "ORDER BY created_at DESC, id DESC LIMIT :limit"
+            f"ORDER BY {_ACTIVITY_AT} DESC, id DESC LIMIT :limit"
         )
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(sa.text(sql), params).mappings().all()]
@@ -223,16 +224,26 @@ class NotificationsInboxPgRepository:
         target_id: str | None = None,
         resolution: str | None = None,
         user_id: str | None = None,
+        except_event_key: str | None = None,
     ) -> int:
         where = "kind = :kind AND target_type = :tt AND resolved_at IS NULL"
         if target_id is not None:
             where += " AND target_id = :tid"
         if user_id is not None:
             where += " AND user_id = :uid"
+        if except_event_key is not None:
+            where += " AND event_key <> :xek"
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(f"UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text) WHERE {where}"),
-                {"kind": kind, "tt": target_type, "tid": target_id, "uid": user_id, "res": resolution},
+                {
+                    "kind": kind,
+                    "tt": target_type,
+                    "tid": target_id,
+                    "uid": user_id,
+                    "res": resolution,
+                    "xek": except_event_key,
+                },
             )
             return int(result.rowcount or 0)
 

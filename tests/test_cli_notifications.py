@@ -38,7 +38,7 @@ def calls(monkeypatch):
         return _resp(200, {"items": [_ITEM], "next_cursor": None})
 
     def fake_post(path, **kw):
-        seen.append(("POST", path, {}))
+        seen.append(("POST", path, kw.get("params") or {}))
         if path.endswith("/missing/read"):
             return _resp(404, {"detail": "notification_not_found"})
         if path.endswith("read-all"):
@@ -138,3 +138,15 @@ def test_list_marks_work_that_needs_you_and_can_show_only_that(calls, monkeypatc
 def test_list_refuses_both_sections_at_once(calls):
     result = runner.invoke(app, ["notifications", "list", "--needs-you", "--updates"])
     assert result.exit_code == 2
+
+
+def test_read_all_can_be_limited_to_one_section(calls):
+    result = runner.invoke(app, ["notifications", "read", "--all", "--updates"])
+    assert result.exit_code == 0, result.output
+    assert calls == [("POST", "/api/notifications/read-all", {"section": "updates"})]
+
+
+def test_a_section_without_all_is_refused(calls):
+    assert runner.invoke(app, ["notifications", "read", "n1", "--needs-you"]).exit_code == 2
+    assert runner.invoke(app, ["notifications", "read", "--all", "--needs-you", "--updates"]).exit_code == 2
+    assert calls == []

@@ -183,13 +183,17 @@ def _decider_name(decider: Any) -> str:
 def resolve_owner_notice(request_id: str, decider: Any = None) -> None:
     from app.notifications import resolve_notifications
 
-    row = _repo().get(request_id)
-    template = _OUTCOME.get(str(row.get("status"))) if row else None
-    if decider is None and row and row.get("decided_by"):
-        from src.repositories import users_repo
+    outcome = None
+    try:
+        row = _repo().get(request_id)
+        template = _OUTCOME.get(str(row.get("status"))) if row else None
+        if decider is None and row and row.get("decided_by"):
+            from src.repositories import users_repo
 
-        decider = users_repo().get_by_id(row["decided_by"])
-    outcome = template.format(who=_decider_name(decider)) if template else None
+            decider = users_repo().get_by_id(row["decided_by"])
+        outcome = template.format(who=_decider_name(decider)) if template else None
+    except Exception:
+        logger.warning("access-request: could not describe how %s ended", request_id, exc_info=True)
     resolve_notifications(f"access_request:{request_id}:created", outcome)
 
 

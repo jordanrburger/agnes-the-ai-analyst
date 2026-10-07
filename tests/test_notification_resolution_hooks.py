@@ -7,7 +7,7 @@ import pytest
 def resolved(monkeypatch):
     calls: list[tuple] = []
 
-    def fake_target(kind, target_type, target_id=None, resolution=None, *, user_id=None):
+    def fake_target(kind, target_type, target_id=None, resolution=None, *, user_id=None, except_event_key=None):
         calls.append(("target", kind, target_type, target_id, resolution, user_id))
 
     def fake_key(event_key, resolution=None):
@@ -25,16 +25,20 @@ class _Runs:
     def get_by_job_id(self, job_id):
         return self.run
 
+    def count_attention_by_schedule(self, owner_id):
+        return {}
+
 
 def test_a_later_successful_run_marks_the_schedule_handled(resolved, monkeypatch):
     from app.services import agent_attention_notify as notify
 
     monkeypatch.setattr(
-        "src.repositories.agent_runs_repo", lambda: _Runs({"trigger_kind": "schedule", "trigger_ref": "sch_1"})
+        "src.repositories.agent_runs_repo",
+        lambda: _Runs({"trigger_kind": "schedule", "trigger_ref": "sch_1", "owner_user_id": "u1"}),
     )
     notify.resolve_after_success("job_1")
     assert resolved == [
-        ("target", "agent_schedule_attention", "agent_schedule", "sch_1", "A later run succeeded", None)
+        ("target", "agent_schedule_attention", "agent_schedule", "sch_1", "A later run succeeded", "u1")
     ]
 
 
@@ -106,3 +110,55 @@ def test_a_resolve_by_target_on_the_duckdb_backend_does_nothing_quietly(monkeypa
 
     monkeypatch.setattr("src.repositories.notifications_inbox_repo", _raise)
     notifications.resolve_target_notifications("artifact_expiry", "artifact", "a1", "Deleted")
+
+
+def test_deleting_an_agent_closes_the_to_dos_of_each_of_its_schedules(monkeypatch):
+    from unittest.mock import MagicMock
+
+    import app.api.agents_admin as owner_mod
+
+    for name in dir(owner_mod):
+        if name.endswith("_repo"):
+            monkeypatch.setattr(owner_mod, name, lambda: MagicMock())
+    monkeypatch.setattr(owner_mod, "object_store", lambda: MagicMock())
+    schedules = MagicMock()
+    schedules.list_for_agent.return_value = [{"id": "sch_1"}, {"id": "sch_2"}]
+    monkeypatch.setattr(owner_mod, "agent_schedules_repo", lambda: schedules)
+    closed: list[tuple] = []
+    monkeypatch.setattr(owner_mod, "resolve_schedule_attention", lambda sid, outcome: closed.append((sid, outcome)))
+
+    owner_mod._cascade_delete_agent_resources("agent_1")
+
+    assert closed == [("sch_1", "Agent deleted"), ("sch_2", "Agent deleted")]
+    schedules.delete_for_agent.assert_called_once_with("agent_1")
+
+
+class _Attention:
+    def __init__(self, counts):
+        self.counts = counts
+
+    def count_attention_by_schedule(self, owner_id):
+        return self.counts
+
+
+def test_a_dismiss_closes_the_schedule_to_do_only_once_nothing_else_is_waiting(resolved, monkeypatch):
+    from app.services.agent_attention_notify import resolve_if_settled
+
+    monkeypatch.setattr("src.repositories.agent_runs_repo", lambda: _Attention({"sch_1": 1}))
+    resolve_if_settled("sch_1", "u1", "Dismissed")
+    assert resolved == []
+
+    monkeypatch.setattr("src.repositories.agent_runs_repo", lambda: _Attention({}))
+    resolve_if_settled("sch_1", "u1", "Dismissed")
+    assert resolved == [("target", "agent_schedule_attention", "agent_schedule", "sch_1", "Dismissed", "u1")]
+
+
+def test_a_settled_check_that_fails_never_raises(resolved, monkeypatch):
+    from app.services.agent_attention_notify import resolve_if_settled
+
+    def broken():
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr("src.repositories.agent_runs_repo", broken)
+    resolve_if_settled("sch_1", "u1", "Dismissed")
+    assert resolved == []

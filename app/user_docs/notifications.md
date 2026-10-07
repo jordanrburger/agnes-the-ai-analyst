@@ -9,7 +9,7 @@ requires: notifications
 [Notifications](/notifications) has two parts:
 
 - **Needs you** is work waiting on you: someone asked for access to an artifact you own, a scheduled agent failed or is asking you something, an artifact you own is about to expire, live data on your artifact is held for review, and, if you are an admin, the admin queues. An item stays here until the work is done, even after you have read it.
-- **Updates** is everything that asks nothing of you: mentions, shares, support replies to problems you reported, store verdicts, Agent Wallet notices and work that has already been handled. They are grouped by day.
+- **Updates** is everything that asks nothing of you: mentions, shares, support replies to problems you reported, store verdicts, Agent Wallet notices and work that has already been handled. They are grouped by day and week, and a handled item sits at the time it was handled.
 
 ## What the bell tells you
 
@@ -66,8 +66,8 @@ You still get the same messages by email, Telegram or Slack where your instance 
 
 ## From the command line or your agent
 
-- `agnes notifications list` lists your notifications, newest first. Items that still need you are marked `!`. Add `--needs-you` for only those, `--updates` for the rest, `--unread` for the unread ones, `--limit N` to show more, `--json` for the raw data. When there are older ones it prints the `--before` value that lists the next page.
-- `agnes notifications read <id>` marks one as read; `agnes notifications read --all` marks all of them.
+- `agnes notifications list` lists your notifications, most recent first. Items that still need you are marked `!`. Add `--needs-you` for only those, `--updates` for the rest, `--unread` for the unread ones, `--limit N` to show more, `--json` for the raw data. When there are older ones it prints the `--before` value that lists the next page.
+- `agnes notifications read <id>` marks one as read; `agnes notifications read --all` marks all of them, or add `--needs-you` or `--updates` to mark only that part.
 
 Your own assistant can read the same list through the MCP tools `notifications_list` (with `section="needs_you"` for work waiting on you) and `notification_mark_read`. An agent profile's own token cannot read your notifications.
 

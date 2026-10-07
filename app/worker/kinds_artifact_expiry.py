@@ -192,7 +192,13 @@ def _send_people(recipients: list[dict], headline: str, link: str) -> list[str]:
 def _publish_people(recipients: list[dict], artifact_id: str, notice_id: str, headline: str) -> None:
     from app.notifications import publish_notification, resolve_target_notifications
 
-    resolve_target_notifications("artifact_expiry", "artifact", artifact_id, "Replaced by a newer reminder")
+    resolve_target_notifications(
+        "artifact_expiry",
+        "artifact",
+        artifact_id,
+        "Replaced by a newer reminder",
+        except_event_key=f"artifact_expiry:{notice_id}",
+    )
     for user in recipients:
         try:
             publish_notification(

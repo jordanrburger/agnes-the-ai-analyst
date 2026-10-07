@@ -318,3 +318,21 @@ def test_bringing_a_handled_item_back_clears_how_it_was_handled(repo):
     _roll(repo, rearm=True, title="1 waiting")
     [row] = repo.list_for_user("u1")
     assert row["resolved_at"] is None and row["resolution"] is None
+
+
+def test_a_handled_item_sorts_by_when_it_was_handled(repo, pg_engine):
+    base = datetime(2026, 10, 1, tzinfo=UTC)
+    _add(repo, key="old")
+    _add(repo, key="new")
+    rows = {r["event_key"]: r["id"] for r in repo.list_for_user("u1")}
+    _set_created(pg_engine, rows["old"], base)
+    _set_created(pg_engine, rows["new"], base + timedelta(days=2))
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE notifications SET resolved_at = :t WHERE id = :id"),
+            {"t": base + timedelta(days=3), "id": rows["old"]},
+        )
+    assert [r["event_key"] for r in repo.list_for_user("u1")] == ["old", "new"]
+    [first] = repo.list_for_user("u1", limit=1)
+    [second] = repo.list_for_user("u1", limit=1, before=(first["resolved_at"], first["id"]))
+    assert second["event_key"] == "new"

@@ -5,8 +5,9 @@
   the admin queues grouped on top. An item stays there until the work is done,
   even after you read it, and then moves to **Updates** with how it ended
   ("Approved by …", "A later run succeeded", "Expiry date changed",
-  "Queue cleared"). Updates are grouped by day and **Mark updates as read**
-  leaves Needs you alone. Every row names its type, has a button named for its
+  "Queue cleared", "Agent deleted"). Updates are grouped by Today, Yesterday,
+  This week, Last week and Earlier, a handled item sits at the time it was
+  handled, and **Mark updates as read** leaves Needs you alone. Every row names its type, has a button named for its
   action and opens on click; on a phone the list is a column of cards.
 - **The bell counts what needs you.** Its number is the work waiting on you,
   each admin queue counted once; it is highlighted while something in it is
@@ -19,4 +20,7 @@
   /api/notifications/unread-count` adds `needs_you`, `needs_you_new` and
   `updates_unread`; `POST /api/notifications/read-all` takes `section`.
   `agnes notifications list` gains `--needs-you` and `--updates` and marks
-  waiting work with `!`; the `notifications_list` MCP tool takes `section`.
+  waiting work with `!`, and `agnes notifications read --all` takes the same
+  two flags; the `notifications_list` and `notification_mark_read` MCP tools
+  take `section`. The list is ordered by most recent activity, so a handled
+  item sorts by when it was handled.

@@ -19,6 +19,7 @@ function el(id) {
     getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
     querySelector(sel) { const m = sel.match(/\[([^=]+)="([^"]+)"\]/); return this.children.find((c) => c.attrs[m[1]] === m[2]) || null; },
     appendChild(c) { c.parent = this; this.children.push(c); },
+    insertBefore(c, ref) { if (!ref) return this.appendChild(c); c.parent = this; this.children.splice(this.children.indexOf(ref), 0, c); },
     remove() { this.parent.children = this.parent.children.filter((x) => x !== this); },
   };
   return node;
@@ -136,3 +137,20 @@ def test_the_badge_shows_nine_plus_and_disappears_at_zero():
         """
     )
     assert result == {"many": "9+", "gone": None, "label": "Notifications", "dot": False, "menu": "Menu"}
+
+
+def test_the_number_stays_before_the_dot_and_the_phone_dot_is_quiet_for_updates_only():
+    result = _run(
+        """
+        const p = page({ bell: true, count: 0 });
+        window.AgnesRailUnread.sync({ needs_you: 0, needs_you_new: 0, updates_unread: 2 }, p.doc);
+        const quiet = p.nodes["rail-collapse-toggle"].classList.contains("is-quiet");
+        window.AgnesRailUnread.sync({ needs_you: 1, needs_you_new: 1, updates_unread: 2 }, p.doc);
+        console.log(JSON.stringify({
+          quiet,
+          loud: !p.nodes["rail-collapse-toggle"].classList.contains("is-quiet"),
+          order: p.nodes["nav-notifications"].children.map((c) => c.className),
+        }));
+        """
+    )
+    assert result == {"quiet": True, "loud": True, "order": ["rail-i-attn", "rail-i-dot"]}

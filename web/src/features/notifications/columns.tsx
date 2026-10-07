@@ -1,7 +1,8 @@
 import { Badge } from '@keboola/design'
+import type { ReactNode } from 'react'
 import type { Column } from '../../patterns'
 import type { NotificationItem } from './api'
-import { relativeTime } from './format'
+import { activityAt, relativeTime } from './format'
 import { kindStyle } from './kinds'
 
 export function isHandled(item: NotificationItem): boolean {
@@ -14,9 +15,18 @@ export function isUnread(item: NotificationItem): boolean {
 
 export interface CellState {
   isNew: (item: NotificationItem) => boolean
+  hideLabel?: (item: NotificationItem) => boolean
 }
 
-function NotificationCell({ item, state }: { item: NotificationItem; state: CellState }) {
+function NotificationCell({
+  item,
+  state,
+  trailing,
+}: {
+  item: NotificationItem
+  state: CellState
+  trailing?: ReactNode
+}) {
   const { label, Icon } = kindStyle(item.kind)
   const isNew = state.isNew(item)
   const handled = isHandled(item)
@@ -28,7 +38,7 @@ function NotificationCell({ item, state }: { item: NotificationItem; state: Cell
       </span>
       <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-0.5">
         <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-xs tw:font-medium tw:uppercase tw:tracking-wide tw:text-muted-foreground">
-          {label}
+          {!state.hideLabel?.(item) && label}
           {isNew && (
             <Badge variant="pill" color="blue-inverse">
               New
@@ -36,8 +46,11 @@ function NotificationCell({ item, state }: { item: NotificationItem; state: Cell
           )}
           {handled && (
             <Badge variant="pill" color="green-inverse">
-              {item.resolution ? `Handled · ${item.resolution}` : 'Handled'}
+              {item.resolution ? `Handled: ${item.resolution}` : 'Handled'}
             </Badge>
+          )}
+          {trailing && (
+            <span className="tw:ml-auto tw:normal-case tw:tracking-normal">{trailing}</span>
           )}
         </span>
         <span
@@ -59,13 +72,12 @@ function NotificationCell({ item, state }: { item: NotificationItem; state: Cell
 }
 
 function When({ item, now }: { item: NotificationItem; now: Date }) {
+  const at = activityAt(item)
+  const absolute = new Date(at).toLocaleString()
   return (
-    <time
-      className="tw:text-xs tw:text-muted-foreground"
-      dateTime={item.created_at}
-      title={new Date(item.created_at).toLocaleString()}
-    >
-      {relativeTime(item.created_at, now)}
+    <time className="tw:text-xs tw:text-muted-foreground" dateTime={at} title={absolute}>
+      <span aria-hidden>{relativeTime(at, now)}</span>
+      <span className="tw:sr-only">{absolute}</span>
     </time>
   )
 }
@@ -88,13 +100,6 @@ export function notificationColumns(now: Date, state: CellState): Column<Notific
 
 export function notificationCard(now: Date, state: CellState) {
   return function NotificationCard(item: NotificationItem) {
-    return (
-      <div className="tw:flex tw:flex-col tw:gap-2">
-        <NotificationCell item={item} state={state} />
-        <span className="tw:pl-11">
-          <When item={item} now={now} />
-        </span>
-      </div>
-    )
+    return <NotificationCell item={item} state={state} trailing={<When item={item} now={now} />} />
   }
 }

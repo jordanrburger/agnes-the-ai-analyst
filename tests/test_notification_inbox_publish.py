@@ -243,16 +243,16 @@ def test_an_unreachable_database_never_reaches_the_producer(monkeypatch):
 
 
 def test_resolve_marks_the_event_handled_through_the_repo(monkeypatch):
-    resolved: list[str] = []
+    resolved: list[tuple] = []
 
     class _Resolving:
-        def resolve(self, event_key):
-            resolved.append(event_key)
+        def resolve(self, event_key, resolution):
+            resolved.append((event_key, resolution))
             return 1
 
     monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Resolving())
-    notif.resolve_notifications("access_request:r1:created")
-    assert resolved == ["access_request:r1:created"]
+    notif.resolve_notifications("access_request:r1:created", "Approved by Petr")
+    assert resolved == [("access_request:r1:created", "Approved by Petr")]
 
 
 def test_resolve_on_the_duckdb_backend_does_nothing_quietly(monkeypatch):

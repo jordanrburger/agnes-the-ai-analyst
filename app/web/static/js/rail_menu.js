@@ -638,7 +638,8 @@
       el = doc.createElement("span");
       el.setAttribute(attr, "notifications");
       el.setAttribute("aria-hidden", "true");
-      row.appendChild(el);
+      var dot = attr === "data-rail-badge" ? row.querySelector('[data-rail-dot="notifications"]') : null;
+      row.insertBefore(el, dot);
     }
     el.className = className;
     return el;
@@ -654,6 +655,7 @@
     var menu = doc.getElementById("rail-collapse-toggle");
     if (menu) {
       menu.classList.toggle("has-unread", news);
+      menu.classList.toggle("is-quiet", news && c.needs_you_new === 0);
       if (menu.getAttribute("aria-expanded") !== "true") {
         menu.setAttribute("aria-label", news ? "Menu — new notifications" : "Menu");
       }

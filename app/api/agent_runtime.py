@@ -86,7 +86,7 @@ from app.file_response import DisconnectAwareFileResponse
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
-from app.services.agent_attention_notify import resolve_schedule_attention
+from app.services.agent_attention_notify import resolve_if_settled, resolve_schedule_attention
 from app.worker.registry import job_max_attempts
 from src.agent_runs import (
     RUN_STATUSES,
@@ -1379,9 +1379,8 @@ async def acknowledge_agent_run(
     row = _load_own_run(principal.agent, run_id)
     repo = agent_runs_repo()
     repo.acknowledge(row["id"], principal.user["id"])
-    schedule_id = row.get("trigger_ref") if row.get("trigger_kind") == "schedule" else None
-    if schedule_id and not repo.count_attention_by_schedule(principal.user["id"]).get(schedule_id):
-        resolve_schedule_attention(schedule_id, "Dismissed")
+    if row.get("trigger_kind") == "schedule":
+        resolve_if_settled(row.get("trigger_ref"), principal.user["id"], "Dismissed")
     return _serialize_run(_load_own_run(principal.agent, run_id))
 
 

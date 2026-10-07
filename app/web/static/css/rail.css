@@ -4097,6 +4097,9 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
         background: var(--ds-accent-danger-ink);
         box-shadow: 0 0 0 2px var(--ds-surface);
     }
+    html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread.is-quiet::after {
+        background: var(--ds-primary);
+    }
     html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread[aria-expanded="true"]::after {
         display: none;
     }

@@ -209,7 +209,7 @@
 
     {% set _bell = notifications_bell or {} %}
     {% set _bell_news = can_notifications and (_bell.needs_you_new or _bell.updates_unread) %}
-    <button type="button" class="rail-collapse-toggle{% if _bell_news %} has-unread{% endif %}" id="rail-collapse-toggle"
+    <button type="button" class="rail-collapse-toggle{% if _bell_news %} has-unread{% if not _bell.needs_you_new %} is-quiet{% endif %}{% endif %}" id="rail-collapse-toggle"
             aria-expanded="false" aria-controls="rail-collapsible" aria-label="Menu{% if _bell_news %} — new notifications{% endif %}">
         <svg class="rail-collapse-toggle-open" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
         <svg class="rail-collapse-toggle-close" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>

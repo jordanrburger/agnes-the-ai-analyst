@@ -479,9 +479,13 @@ _HOLD_STATES = ("flagged", "needs_admin", "error")
 
 
 def _person_name(user_id: str) -> str:
-    from src.repositories import users_repo
+    try:
+        from src.repositories import users_repo
 
-    user = users_repo().get_by_id(user_id) or {}
+        user = users_repo().get_by_id(user_id) or {}
+    except Exception:
+        log.warning("artifacts: could not name the deciding admin %s", user_id, exc_info=True)
+        user = {}
     return str(user.get("name") or user.get("email") or "an admin")
 
 
@@ -1099,6 +1103,7 @@ def _record(artifact: dict, number: int, *, state: str, findings: list[dict], re
                 "target_type": "artifact",
                 "target_id": artifact.get("id"),
             },
+            reopen=True,
         )
     except Exception:
         log.debug("artifacts: code review notification failed", exc_info=True)

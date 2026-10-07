@@ -56,13 +56,25 @@ def notify_for_job(job_id: str) -> bool:
         return False
 
 
+def resolve_if_settled(schedule_id: str | None, owner_id: str | None, resolution: str) -> None:
+    try:
+        from src.repositories import agent_runs_repo
+
+        if not schedule_id or not owner_id:
+            return
+        if agent_runs_repo().count_attention_by_schedule(owner_id).get(schedule_id, 0) == 0:
+            resolve_schedule_attention(schedule_id, resolution, owner_id=owner_id)
+    except Exception:
+        logger.warning("could not resolve attention for schedule %s (non-fatal)", schedule_id, exc_info=True)
+
+
 def resolve_after_success(job_id: str) -> None:
     try:
         from src.repositories import agent_runs_repo
 
         run = agent_runs_repo().get_by_job_id(job_id)
-        if run and run.get("trigger_kind") == "schedule" and run.get("trigger_ref"):
-            resolve_schedule_attention(run["trigger_ref"], "A later run succeeded")
+        if run and run.get("trigger_kind") == "schedule":
+            resolve_if_settled(run.get("trigger_ref"), run.get("owner_user_id"), "A later run succeeded")
     except Exception:
         logger.warning("could not resolve attention after the run of job %s (non-fatal)", job_id, exc_info=True)
 

@@ -27,7 +27,7 @@ def notifications_list(
     updates: bool = typer.Option(False, "--updates", help="Only notifications that ask nothing of you"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
-    """List your notifications, newest first.
+    """List your notifications, most recent first.
 
     Items marked ``!`` still need you: reading them does not change that, only
     handling the work does. Server-only: the inbox is server app-state and is
@@ -72,14 +72,23 @@ def notifications_list(
 def notifications_read(
     notification_id: str = typer.Argument(None, help="The notification's id, as `agnes notifications list` prints it"),
     all_: bool = typer.Option(False, "--all", help="Mark every notification as read"),
+    needs_you: bool = typer.Option(False, "--needs-you", help="With --all: only work still waiting on you"),
+    updates: bool = typer.Option(False, "--updates", help="With --all: only notifications that ask nothing of you"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
     """Mark one notification, or all of them, as read."""
     if all_ == bool(notification_id):
         typer.echo("Give either a notification id or --all.", err=True)
         raise typer.Exit(2)
+    if (needs_you or updates) and not all_:
+        typer.echo("--needs-you and --updates go with --all.", err=True)
+        raise typer.Exit(2)
+    if needs_you and updates:
+        typer.echo("Choose one of --needs-you or --updates.", err=True)
+        raise typer.Exit(2)
     if all_:
-        resp = api_post("/api/notifications/read-all")
+        section = "needs_you" if needs_you else "updates" if updates else None
+        resp = api_post("/api/notifications/read-all", params={"section": section} if section else None)
     else:
         resp = api_post(f"/api/notifications/{encode_segment(notification_id)}/read")
     if resp.status_code == 404:

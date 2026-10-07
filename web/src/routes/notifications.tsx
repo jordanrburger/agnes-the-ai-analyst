@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef } from 'react'
 import { ApiError } from '../api/errors'
@@ -10,7 +10,7 @@ import {
   notificationColumns,
   type CellState,
 } from '../features/notifications/columns'
-import { DAY_GROUPS, dayGroup } from '../features/notifications/format'
+import { activityAt, DAY_GROUPS, dayGroup } from '../features/notifications/format'
 import { actionLabel } from '../features/notifications/kinds'
 import { LoadMore } from '../features/notifications/LoadMore'
 import { MarkUpdatesRead } from '../features/notifications/MarkUpdatesRead'
@@ -29,6 +29,7 @@ type Groups = NonNullable<IndexBodyProps<NotificationItem>['groups']>
 
 const NEEDS_YOU = ['notifications', 'needs_you'] as const
 const UPDATES = ['notifications', 'updates'] as const
+const REFRESH_MS = 60_000
 
 export const Route = createFileRoute('/notifications')({
   component: NotificationsRoute,
@@ -41,6 +42,10 @@ function failedText(error: Error): string {
   return error instanceof ApiError && error.status === 501
     ? UNAVAILABLE
     : 'Failed to load notifications: ' + failureText(error)
+}
+
+function seenKey(item: NotificationItem): string {
+  return `${item.id}:${item.created_at}`
 }
 
 function plural(n: number, one: string, many: string): string {
@@ -56,12 +61,19 @@ function NotificationsRoute() {
   const now = useMemo(() => new Date(), [])
   const seen = useRef<Set<string>>(new Set())
 
-  const needsYou = useQuery({ queryKey: NEEDS_YOU, queryFn: () => client.list('needs_you') })
+  const needsYou = useInfiniteQuery({
+    queryKey: NEEDS_YOU,
+    queryFn: ({ pageParam }) => client.list('needs_you', pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    refetchInterval: REFRESH_MS,
+  })
   const updates = useInfiniteQuery({
     queryKey: UPDATES,
     queryFn: ({ pageParam }) => client.list('updates', pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
+    refetchInterval: REFRESH_MS,
   })
 
   const refreshBadge = async () => {
@@ -73,11 +85,16 @@ function NotificationsRoute() {
   }
   const fail = (e: Error) => toast(failureText(e), 'error')
 
-  const needsItems = needsYou.data?.items
+  const needsItems = useMemo(
+    () => needsYou.data?.pages.flatMap((page) => page.items),
+    [needsYou.data],
+  )
   useEffect(() => {
-    const fresh = (needsItems ?? []).filter((item) => isUnread(item) && !seen.current.has(item.id))
+    const fresh = (needsItems ?? []).filter(
+      (item) => isUnread(item) && !seen.current.has(seenKey(item)),
+    )
     if (fresh.length === 0) return
-    fresh.forEach((item) => seen.current.add(item.id))
+    fresh.forEach((item) => seen.current.add(seenKey(item)))
     client
       .markAllRead('needs_you')
       .then(() => client.unreadCount())
@@ -114,7 +131,7 @@ function NotificationsRoute() {
   const markRead = useMutation({
     mutationFn: (item: NotificationItem) => client.markRead(item.id),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: UPDATES })
+      await queryClient.invalidateQueries({ queryKey: ['notifications'] })
       await refreshBadge()
       toast('Marked as read', 'success')
     },
@@ -133,8 +150,13 @@ function NotificationsRoute() {
     onError: fail,
   })
 
-  const cellState: CellState = { isNew: (item) => seen.current.has(item.id) || isUnread(item) }
+  const cellState: CellState = {
+    isNew: (item) => seen.current.has(seenKey(item)) || isUnread(item),
+  }
   const columns = notificationColumns(now, cellState)
+  const groupedState: CellState = { ...cellState, hideLabel: (item) => item.kind === 'admin_queue' }
+  const needsColumns = notificationColumns(now, groupedState)
+  const needsCard = notificationCard(now, groupedState)
   const card = notificationCard(now, cellState)
   const view = narrow ? ('cards' as const) : ('table' as const)
 
@@ -157,7 +179,7 @@ function NotificationsRoute() {
         {
           label: 'Mark as read',
           ariaLabel: `Mark as read: ${item.title}`,
-          disabled: markRead.isPending,
+          disabled: markRead.isPending && markRead.variables?.id === item.id,
           onClick: () => markRead.mutate(item),
         },
       ]
@@ -182,7 +204,7 @@ function NotificationsRoute() {
   const updateGroups: Groups = DAY_GROUPS.map((label) => ({
     key: label,
     label,
-    rows: updateRows.filter((item) => dayGroup(item.created_at, now) === label),
+    rows: updateRows.filter((item) => dayGroup(activityAt(item), now) === label),
   })).filter((group) => group.rows.length > 0)
 
   const body = {
@@ -205,7 +227,13 @@ function NotificationsRoute() {
         <>
           <IndexSection
             title="Needs you"
-            meta={needsYou.data ? plural(needsRows.length, 'item', 'items') : undefined}
+            meta={
+              needsYou.data
+                ? needsYou.hasNextPage
+                  ? `${needsRows.length}+ items`
+                  : plural(needsRows.length, 'item', 'items')
+                : undefined
+            }
             query={{
               data: needsItems,
               isPending: needsYou.isPending,
@@ -214,12 +242,19 @@ function NotificationsRoute() {
             }}
             body={{
               ...body,
+              ...(needsGroups ? { columns: needsColumns, card: needsCard } : {}),
               groups: needsGroups,
               messages: {
                 loading: 'Loading what needs you…',
                 empty: 'Nothing needs you right now.',
                 failed: needsYou.error ? failedText(needsYou.error) : undefined,
               },
+              footer: needsYou.hasNextPage ? (
+                <LoadMore
+                  busy={needsYou.isFetchingNextPage}
+                  onClick={() => void needsYou.fetchNextPage()}
+                />
+              ) : undefined,
             }}
           />
           <IndexSection

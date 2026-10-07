@@ -156,7 +156,7 @@ def inbox_envelope(payload: dict) -> dict[str, Any] | None:
     }
 
 
-def record_in_inbox(user: str, payload: dict) -> None:
+def record_in_inbox(user: str, payload: dict, *, reopen: bool = False) -> None:
     envelope = inbox_envelope(payload)
     if envelope is None:
         return
@@ -167,7 +167,10 @@ def record_in_inbox(user: str, payload: dict) -> None:
             repo = notifications_inbox_repo()
         except RequiresPostgresBackend:
             return
-        repo.add(user_id=user, **envelope)
+        if reopen:
+            repo.upsert_rolling(user_id=user, rearm=True, **envelope)
+        else:
+            repo.add(user_id=user, **envelope)
     except Exception:
         logger.warning("notification inbox write failed for %s (%s)", user, envelope["kind"], exc_info=True)
         from app.observability.metrics import record_notification_inbox_failure
@@ -240,6 +243,7 @@ def resolve_target_notifications(
     resolution: str | None = None,
     *,
     user_id: str | None = None,
+    except_event_key: str | None = None,
 ) -> None:
     try:
         from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
@@ -248,12 +252,12 @@ def resolve_target_notifications(
             repo = notifications_inbox_repo()
         except RequiresPostgresBackend:
             return
-        repo.resolve_target(kind, target_type, target_id, clip_text(resolution, INBOX_TITLE_MAX), user_id)
+        repo.resolve_target(kind, target_type, target_id, clip_text(resolution, INBOX_TITLE_MAX), user_id, except_event_key)
     except Exception:
         logger.warning("notification resolve failed for %s %s:%s", kind, target_type, target_id, exc_info=True)
 
 
-def publish_notification(user: str, payload: dict, *, inbox: bool = True) -> None:
+def publish_notification(user: str, payload: dict, *, inbox: bool = True, reopen: bool = False) -> None:
     """Publish a desktop/browser notification for ``user`` and keep it in their inbox.
 
     ``payload`` is an arbitrary JSON-serializable dict — the WS consumer
@@ -265,10 +269,12 @@ def publish_notification(user: str, payload: dict, *, inbox: bool = True) -> Non
     ``target_id``) and ``inbox`` is true, the item is also stored in the
     user's notification inbox. Storing is best-effort and independent of
     the live publish: neither failing stops the other, and neither raises
-    into the producer.
+    into the producer. With ``reopen`` an item already stored under the same
+    ``event_key`` is brought back as new and not yet handled, for work that
+    can come back after it was done.
     """
     if inbox:
-        record_in_inbox(user, payload)
+        record_in_inbox(user, payload, reopen=reopen)
     try:
         message = json.dumps(payload)
         coordination().publish(notify_channel(user), message)
