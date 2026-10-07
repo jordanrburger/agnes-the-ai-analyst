@@ -1548,6 +1548,30 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(status_code=422, detail="data_apps.deploy_wait_seconds must be a number from 0 to 120")
 
 
+def _validate_agents_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("agents")
+    if patch is None:
+        return
+    if not isinstance(patch, dict):
+        raise HTTPException(status_code=422, detail="agents must be an object")
+    unknown = sorted(k for k in patch if k != "run_start_deadline_seconds")
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"agents.{unknown[0]} cannot be changed here; only agents.run_start_deadline_seconds is. "
+                "The rest of agents is set in instance.yaml."
+            ),
+        )
+    value = patch.get("run_start_deadline_seconds")
+    if value is None:
+        return
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise HTTPException(
+            status_code=422, detail="agents.run_start_deadline_seconds must be a whole number of seconds, 0 or more"
+        )
+
+
 def _validate_wallet_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("wallet")
     if not isinstance(patch, dict) or "network" not in patch:
@@ -2377,6 +2401,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "data_apps",
     "query",
     "knowledge",
+    "agents",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -2404,7 +2429,13 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "only data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
     ),
+    "agents": (
+        "only agents.run_start_deadline_seconds; the agents.inbound_triggers switch stays locked "
+        "and _validate_agents_section refuses everything else"
+    ),
 }
+
+_SECTIONS_REFUSING_LOCKED_SWITCHES: tuple[str, ...] = ("agents",)
 
 #: The leaves of each partially editable section that this editor shows and
 #: exports. Everything else in the section stays on disk (a save deep-merges)
@@ -2432,6 +2463,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
     ),
     "observability": (("otlp", "endpoint"),),
     "data_apps": (("deploy_wait_seconds",),),
+    "agents": (("run_start_deadline_seconds",),),
 }
 
 
@@ -2592,6 +2624,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "access_policies": "live",  # matches its switch
     "wallet": "live",
     "data_apps": "live",
+    "agents": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",  # matches its switch — no other known key under this section
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
@@ -3205,6 +3238,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "answering (0-120; 0 = do not wait). Serving in time answers running; still "
                 "starting answers 202 deploying; a container that exits answers 502. Read fresh "
                 "on every deploy, so a save applies without a restart."
+            ),
+        },
+    },
+    "agents": {
+        "run_start_deadline_seconds": {
+            "kind": "int",
+            "default": 900,
+            "hint": (
+                "Seconds a queued agent run may wait to start. A fresh run still queued after "
+                "this long, counted from when it was accepted, is not started: its job fails "
+                "with start_deadline_passed and the run closes failed. 0 = no deadline. Read on "
+                "every run, so a save applies without a restart."
             ),
         },
     },
@@ -6677,13 +6722,17 @@ def _validate_retired_keys_in_patch(sections: dict[str, dict[str, Any]]) -> None
         )
 
 
-def _refuse_locked_switch_sections(sections: dict[str, dict[str, Any]], unknown: list[str]) -> None:
+def _refuse_locked_switch_sections(
+    sections: dict[str, dict[str, Any]], unknown: list[str], *, touched_only: bool = False
+) -> None:
     for section in unknown:
         locked = [s for s in SWITCHES if not s.editable and s.config_keys and s.config_keys[0] == section]
         if not locked:
             continue
         patch = sections[section]
         touched = [s for s in locked if isinstance(patch, dict) and _switch_touched_by_patch(s, patch)]
+        if touched_only and not touched:
+            continue
         switch = (touched or locked)[0]
         field = ".".join(switch.config_keys)
         reason = f": {switch.lock_reason}" if switch.lock_reason else ""
@@ -6777,6 +6826,11 @@ def update_server_config(
             status_code=400,
             detail=f"unknown section(s): {', '.join(unknown)}. Editable: {', '.join(_EDITABLE_SECTIONS)}",
         )
+    _refuse_locked_switch_sections(
+        request.sections,
+        sorted(set(request.sections) & set(_SECTIONS_REFUSING_LOCKED_SWITCHES)),
+        touched_only=True,
+    )
 
     # Danger-zone gate. The UI shows a confirmation dialog before posting
     # with confirm_danger=true; an API caller (CLI/script) has to pass it
@@ -6869,6 +6923,7 @@ def update_server_config(
     _validate_artifacts_section(scrubbed_sections)
     _validate_observability_section(scrubbed_sections)
     _validate_data_apps_section(scrubbed_sections)
+    _validate_agents_section(scrubbed_sections)
     _validate_wallet_section(scrubbed_sections)
     _probe_artifacts_code_review_model(scrubbed_sections, user)
 

@@ -570,3 +570,7 @@ Work the server queues and runs later, outside a web request: data syncs, schedu
 **Worker lane**:
 A named group of job kinds that a worker process runs with its own fixed number of slots, so one kind of work cannot hold up another: `heavy` (data syncs), `light` (scheduled maintenance), `agent` (background agent responses), `extraction` (document extraction). A worker runs the lanes its deployment selects.
 _Avoid_: Queue (there is one job queue; lanes divide the workers that drain it), pool, channel
+
+**Start Deadline**:
+How long a queued agent run may wait to start, counted from when it was accepted. A run still waiting past it is not started at all and is recorded as failed (`start_deadline_passed`); waiting on a run that has already started does not count. An admin sets it per instance, and it can be turned off.
+_Avoid_: TTL, queue timeout, expiry (nothing that already ran is stopped)
