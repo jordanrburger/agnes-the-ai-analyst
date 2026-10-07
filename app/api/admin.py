@@ -15047,7 +15047,7 @@ def run_session_processor(
 
             try:
                 since_day = (datetime.now(UTC) - timedelta(days=7)).date()
-                usage_repo().rebuild_rollups(since_day=since_day)
+                usage_repo().rebuild_rollups(since_day=since_day, upgrade_attribution=True)
             except Exception as rollup_exc:
                 logger.warning("usage rollup rebuild failed: %s", rollup_exc)
     except Exception as e:

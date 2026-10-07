@@ -351,6 +351,27 @@ def test_list_approved_synthetic_types_maps_type(store_repos):
     assert result == {"my-agent-by-alice": "agent"}
 
 
+def test_list_approved_identities_returns_id_synthetic_name_and_type(store_repos):
+    repos, _, _ = store_repos
+    repos["users"].create(id="user-1", email="alice@x.com", name="Alice")
+    _make_entity(
+        repos["entities"],
+        id="entity-plugin",
+        type="plugin",
+        name="my-plugin",
+        synthetic_name="my-plugin-by-alice",
+        visibility_status="approved",
+    )
+    _make_entity(
+        repos["entities"],
+        id="entity-hidden",
+        name="hidden-skill",
+        synthetic_name="hidden-skill-by-alice",
+        visibility_status="pending",
+    )
+    assert repos["entities"].list_approved_identities() == [("entity-plugin", "my-plugin-by-alice", "plugin")]
+
+
 def test_install_plugin_creates_row(store_repos):
     repos, _, _ = store_repos
     repos["users"].create(id="user-1", email="alice@x.com", name="Alice")

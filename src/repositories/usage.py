@@ -13,9 +13,12 @@ import duckdb
 
 from services.session_processors.usage_lib import (
     _MARKETPLACE_30D_TRACKER,
+    _MARKETPLACE_ATTRIBUTION_TRACKER,
+    MARKETPLACE_ATTRIBUTION_VERSION,
     WINDOW_30D_REFRESH_SECONDS,
     _aggregate_events,
 )
+from src.marketplace_item_index import BareNameIndex, load_bare_name_index
 from src.repository_errors import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
@@ -2044,6 +2047,43 @@ class UsageRepository:
         flea_plugins = {synthetic for synthetic, ent_type in flea_entities.items() if ent_type == "plugin"}
         return curated_plugins, flea_entities, flea_plugins
 
+    def _bare_name_index(self) -> BareNameIndex | None:
+        try:
+            curated = [
+                (r[0], r[1], r[2])
+                for r in self.conn.execute("SELECT marketplace_id, name, raw FROM marketplace_plugins").fetchall()
+            ]
+            flea = [
+                (r[0], r[1], r[2])
+                for r in self.conn.execute(
+                    "SELECT id, synthetic_name, type FROM store_entities WHERE visibility_status='approved'"
+                ).fetchall()
+            ]
+        except Exception:
+            logger.warning("usage rollup: marketplace registry unreadable, bare names stay unattributed", exc_info=True)
+            return None
+        return load_bare_name_index(curated, flea)
+
+    def _attribution_upgrade_due(self) -> bool:
+        row = self.conn.execute(
+            "SELECT items_extracted FROM session_processor_state WHERE processor_name = ? AND session_file = '__rollup__'",
+            [_MARKETPLACE_ATTRIBUTION_TRACKER],
+        ).fetchone()
+        return row is None or row[0] is None or row[0] < MARKETPLACE_ATTRIBUTION_VERSION
+
+    def _mark_attribution_upgraded(self) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO session_processor_state
+                (processor_name, session_file, username, processed_at, items_extracted)
+            VALUES (?, '__rollup__', 'system', ?, ?)
+            ON CONFLICT (processor_name, session_file) DO UPDATE SET
+                processed_at = EXCLUDED.processed_at,
+                items_extracted = EXCLUDED.items_extracted
+            """,
+            [_MARKETPLACE_ATTRIBUTION_TRACKER, datetime.now(UTC), MARKETPLACE_ATTRIBUTION_VERSION],
+        )
+
     def _last_30d_due(self) -> bool:
         row = self.conn.execute(
             "SELECT processed_at FROM session_processor_state WHERE processor_name = ? AND session_file = '__rollup__'",
@@ -2110,7 +2150,13 @@ class UsageRepository:
         self.conn.execute("DROP TABLE _rollup_fresh_keys")
 
     def _rebuild_window(
-        self, period_label: str, cutoff_day, curated_plugins: set, flea_entities: dict, flea_plugins: set
+        self,
+        period_label: str,
+        cutoff_day,
+        curated_plugins: set,
+        flea_entities: dict,
+        flea_plugins: set,
+        bare_index: BareNameIndex | None = None,
     ) -> None:
         events = self.conn.execute(
             """
@@ -2127,7 +2173,9 @@ class UsageRepository:
             """,
             [cutoff_day],
         ).fetchall()
-        buckets = _aggregate_events(events, curated_plugins, flea_entities, flea_plugins, group_by_day=False)
+        buckets = _aggregate_events(
+            events, curated_plugins, flea_entities, flea_plugins, group_by_day=False, bare_index=bare_index
+        )
         # DuckDB 1.5.4: a DELETE of the whole period_label followed by a bulk
         # re-INSERT of overlapping keys in the same transaction can hit an
         # internal PRIMARY KEY index assertion (duplicate-key false positive)
@@ -2167,7 +2215,9 @@ class UsageRepository:
                 [period_label],
             )
 
-    def rebuild_rollups(self, *, since_day: date | None = None, force_30d: bool = False) -> None:
+    def rebuild_rollups(
+        self, *, since_day: date | None = None, force_30d: bool = False, upgrade_attribution: bool = False
+    ) -> None:
         """Rebuild marketplace + legacy tool rollups from usage_events.
 
         ``since_day=None`` triggers a FULL rebuild: the effective cutoff
@@ -2180,6 +2230,7 @@ class UsageRepository:
         All updates run in a single transaction so a partial failure never
         leaves the rollup set inconsistent.
         """
+        bare_index = self._bare_name_index()
         try:
             # The PG sibling wraps these same reads in its engine.begin()
             # block; keep them inside the transaction here too so both
@@ -2187,6 +2238,10 @@ class UsageRepository:
             # the same isolation.
             self.conn.execute("BEGIN")
 
+            stamp_attribution = upgrade_attribution and bare_index is not None and self._attribution_upgrade_due()
+            if stamp_attribution:
+                since_day = None
+                force_30d = True
             if since_day is None:
                 row = self.conn.execute("SELECT MIN(CAST(occurred_at AS DATE)) FROM usage_events").fetchone()
                 since_day = row[0] if row and row[0] else datetime.now(UTC).date()
@@ -2267,7 +2322,7 @@ class UsageRepository:
                 [since_day],
             ).fetchall()
             daily_buckets = _aggregate_events(
-                daily_events, curated_plugins, flea_entities, flea_plugins, group_by_day=True
+                daily_events, curated_plugins, flea_entities, flea_plugins, group_by_day=True, bare_index=bare_index
             )
             # Same DELETE-then-bulk-INSERT-of-overlapping-keys hazard as
             # usage_tool_daily above — see that comment. ON CONFLICT DO
@@ -2306,13 +2361,16 @@ class UsageRepository:
 
             # ---- usage_marketplace_item_window period_label='last_7d' (full) ----
             cutoff_7d = (datetime.now(UTC) - timedelta(days=7)).date()
-            self._rebuild_window("last_7d", cutoff_7d, curated_plugins, flea_entities, flea_plugins)
+            self._rebuild_window("last_7d", cutoff_7d, curated_plugins, flea_entities, flea_plugins, bare_index)
 
             # ---- usage_marketplace_item_window period_label='last_30d' (hourly) ----
             if do_30d:
                 cutoff_30d = (datetime.now(UTC) - timedelta(days=30)).date()
-                self._rebuild_window("last_30d", cutoff_30d, curated_plugins, flea_entities, flea_plugins)
+                self._rebuild_window("last_30d", cutoff_30d, curated_plugins, flea_entities, flea_plugins, bare_index)
                 self._mark_last_30d_refreshed()
+
+            if stamp_attribution:
+                self._mark_attribution_upgraded()
 
             self.conn.execute("COMMIT")
         except Exception:

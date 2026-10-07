@@ -19,6 +19,7 @@ from services.session_processors.usage_lib import (
     compute_summary,
     iter_events,
     iter_turn_usage,
+    load_marketplace_item_lookup,
     usage_event_rows,
 )
 from src.repositories import (
@@ -57,6 +58,16 @@ class UsageProcessor:
     #: in src/db.py have always assumed.
     version: int = USAGE_PROCESSOR_VERSION
 
+    def __init__(self) -> None:
+        self._lookup: MarketplaceItemLookup | None = None
+
+    def begin_run(self) -> None:
+        try:
+            self._lookup = load_marketplace_item_lookup()
+        except Exception:
+            logger.warning("usage processor: marketplace lookup snapshot failed, loading per session", exc_info=True)
+            self._lookup = None
+
     def process_session(
         self,
         session_path: Path,
@@ -86,7 +97,7 @@ class UsageProcessor:
             session_file=session_key,
             username=username,
             user_id=user_id,
-            lookup=MarketplaceItemLookup(),
+            lookup=self._lookup or load_marketplace_item_lookup(),
         )
 
         summary = compute_summary(turns, rows)

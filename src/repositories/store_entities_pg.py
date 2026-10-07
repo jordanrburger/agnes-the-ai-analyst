@@ -826,3 +826,12 @@ class StoreEntitiesPgRepository:
                 sa.text("SELECT synthetic_name, type FROM store_entities WHERE visibility_status='approved'")
             ).all()
         return {r[0]: r[1] for r in rows}
+
+    def list_approved_identities(self) -> List[Tuple[str, str, str]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id, synthetic_name, type FROM store_entities WHERE visibility_status='approved' ORDER BY id"
+                )
+            ).all()
+        return [(r[0], r[1], r[2]) for r in rows]

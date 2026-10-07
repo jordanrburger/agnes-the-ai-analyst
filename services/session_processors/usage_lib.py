@@ -42,6 +42,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
+from src.marketplace_item_index import BareNameIndex, load_bare_name_index_from_repos, lookup_bare_name
 from src.repositories import marketplace_plugins_repo, store_entities_repo
 
 # v11: TWO changes landed together, each of which was cut as v10 on its
@@ -311,9 +312,7 @@ class MarketplaceItemLookup:
     JSONL as ``<plugin_name>:<local_name>`` (e.g. ``grpn:design``). The prefix
     is the *plugin* name (curated plugin name, or the synthetic
     ``flea`` for flea entities); the local part is the
-    skill/agent/command name relative to that plugin. Identifiers without
-    a ``:`` are either built-in tools (``Bash``, ``Read``, …) or flat slash
-    commands (``/exit``) — neither participates in marketplace telemetry.
+    skill/agent/command name relative to that plugin.
 
     ``resolve()`` returns ``(source, parent_plugin, name, type)``:
     - ``source``: ``'curated'`` | ``'flea'`` | ``'builtin'``
@@ -324,7 +323,8 @@ class MarketplaceItemLookup:
       (slash commands count as skill per product rule).
     """
 
-    def __init__(self):
+    def __init__(self, bare_index: BareNameIndex | None = None):
+        self._bare_index: BareNameIndex = bare_index or {}
         # Routed through the src.repositories factory (not a raw conn read)
         # so both lookups hit the active backend — a raw DuckDB read here
         # silently returned zero rows on Postgres instances.
@@ -351,8 +351,7 @@ class MarketplaceItemLookup:
         """Return ``(source, parent_plugin, name, type)``.
 
         Priority order — first identifier with a ``:`` prefix that matches a
-        known plugin wins. Identifiers without ``:`` (built-in tools, flat
-        slash commands) drop through to the builtin fallback.
+        known plugin wins.
         """
         # (identifier, default_type_when_matched)
         candidates = (
@@ -383,7 +382,15 @@ class MarketplaceItemLookup:
                 return ("flea", prefix, local, default_type)
             # Unknown plugin prefix — fall through to builtin (matches the
             # rebuild_rollups filter that excludes unattributed events).
+        bare = lookup_bare_name(self._bare_index, event.skill_name, event.subagent_type, event.command_name)
+        if bare is not None:
+            source, type_, parent, name = bare
+            return (source, parent, name, type_)
         return ("builtin", "", None, None)
+
+
+def load_marketplace_item_lookup() -> MarketplaceItemLookup:
+    return MarketplaceItemLookup(bare_index=load_bare_name_index_from_repos())
 
 
 def usage_event_rows(
@@ -675,6 +682,8 @@ def compute_summary(turns: list[dict], events: list[dict]) -> dict:
 # in `session_processor_state` (processor_name='marketplace_rollup_30d').
 WINDOW_30D_REFRESH_SECONDS = 3600
 _MARKETPLACE_30D_TRACKER = "marketplace_rollup_30d"
+_MARKETPLACE_ATTRIBUTION_TRACKER = "marketplace_attribution"
+MARKETPLACE_ATTRIBUTION_VERSION = 1
 
 
 def _identifier_split(skill_name, subagent_type, command_name, event_type):
@@ -706,6 +715,7 @@ def _attribute_event(
     subagent_type,
     command_name,
     event_type,
+    bare_index: BareNameIndex | None = None,
 ):
     """Resolve one event to (source, type, parent_plugin, name).
 
@@ -714,13 +724,24 @@ def _attribute_event(
 
     Lookup tables (curated_plugins, flea_entities, flea_plugins) are passed
     in so the caller can preload once and reuse across thousands of events.
-    Mirrors the four branches `MarketplaceItemLookup.resolve()` walks:
-
-      1. ``flea:<synthetic>``        — standalone flea skill/agent/plugin
-      2. ``<curated_plugin>:<inner>`` — nested skill/agent of a curated plugin
-      3. ``<flea_plugin>:<inner>``    — nested skill/agent of a flea plugin
-      4. anything else                — None (filtered out of rollups)
     """
+    prefixed = _attribute_prefixed(
+        curated_plugins, flea_entities, flea_plugins, skill_name, subagent_type, command_name, event_type
+    )
+    if prefixed is not None:
+        return prefixed
+    return lookup_bare_name(bare_index, skill_name, subagent_type, command_name)
+
+
+def _attribute_prefixed(
+    curated_plugins: set[str],
+    flea_entities: dict[str, str],
+    flea_plugins: set[str],
+    skill_name,
+    subagent_type,
+    command_name,
+    event_type,
+):
     prefix, local, default_type = _identifier_split(skill_name, subagent_type, command_name, event_type)
     if prefix is None:
         return None
@@ -742,7 +763,15 @@ def _attribute_event(
     return None
 
 
-def _aggregate_events(events_rows, curated_plugins, flea_entities, flea_plugins, *, group_by_day: bool):
+def _aggregate_events(
+    events_rows,
+    curated_plugins,
+    flea_entities,
+    flea_plugins,
+    *,
+    group_by_day: bool,
+    bare_index: BareNameIndex | None = None,
+):
     """Walk raw event rows and produce aggregated buckets.
 
     ``events_rows`` shape: (day, user_id, is_error, skill_name, subagent_type,
@@ -757,7 +786,7 @@ def _aggregate_events(events_rows, curated_plugins, flea_entities, flea_plugins,
     leaf: dict[tuple, dict] = {}
     for row in events_rows:
         day, uid, is_err, sk, sa, cm, etype = row
-        attributed = _attribute_event(curated_plugins, flea_entities, flea_plugins, sk, sa, cm, etype)
+        attributed = _attribute_event(curated_plugins, flea_entities, flea_plugins, sk, sa, cm, etype, bare_index)
         if attributed is None:
             continue
         source, type_, parent, name = attributed

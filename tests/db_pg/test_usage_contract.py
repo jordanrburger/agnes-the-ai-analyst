@@ -1167,6 +1167,65 @@ def test_rebuild_rollups_30d_throttled_until_force(usage_repo):
     assert _tracker_ts(repo, conn, backend) > t1
 
 
+def _query(repo, conn, backend, sql):
+    if backend == "duckdb":
+        return [tuple(r) for r in conn.execute(sql).fetchall()]
+    with repo._engine.connect() as c:
+        return [tuple(r) for r in c.execute(sa.text(sql)).fetchall()]
+
+
+def test_rebuild_rollups_attributes_bare_skill_names_and_heals_history_once(usage_repo, tmp_path, monkeypatch):
+    repo, conn, backend = usage_repo
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    skill_md = tmp_path / "marketplaces" / "mp" / "plugins" / "wallet" / "skills" / "agent-wallet" / "SKILL.md"
+    skill_md.parent.mkdir(parents=True)
+    skill_md.write_text("---\nname: agent-wallet\n---\nbody\n", encoding="utf-8")
+    _seed_curated_plugin(repo, conn, backend, "wallet")
+    today = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0)
+    old_day = today - timedelta(days=20)
+    _seed_full_event(
+        repo, conn, backend, event_id="bare-old", occurred_at=old_day, tool_name="Skill", skill_name="agent-wallet"
+    )
+    _seed_full_event(
+        repo,
+        conn,
+        backend,
+        event_id="bare-new",
+        occurred_at=today,
+        tool_name="Skill",
+        skill_name="agent-wallet",
+        user_id="uid-bob",
+    )
+
+    repo.rebuild_rollups(since_day=today.date(), upgrade_attribution=True)
+
+    plugin_daily = (
+        "SELECT count FROM usage_marketplace_item_daily WHERE type = 'plugin' AND name = 'wallet' ORDER BY day"
+    )
+    assert _query(repo, conn, backend, plugin_daily) == [(1,), (1,)]
+    assert _query(
+        repo,
+        conn,
+        backend,
+        "SELECT invocations, distinct_users FROM usage_marketplace_item_window "
+        "WHERE period_label = 'last_30d' AND type = 'plugin' AND name = 'wallet'",
+    ) == [(2, 2)]
+    marker = (
+        "SELECT items_extracted FROM session_processor_state "
+        "WHERE processor_name = 'marketplace_attribution' AND session_file = '__rollup__'"
+    )
+    from services.session_processors.usage_lib import MARKETPLACE_ATTRIBUTION_VERSION
+
+    assert _query(repo, conn, backend, marker) == [(MARKETPLACE_ATTRIBUTION_VERSION,)]
+
+    _seed_full_event(
+        repo, conn, backend, event_id="bare-old-2", occurred_at=old_day, tool_name="Skill", skill_name="agent-wallet"
+    )
+    repo.rebuild_rollups(since_day=today.date(), upgrade_attribution=True)
+
+    assert _query(repo, conn, backend, plugin_daily) == [(1,), (1,)]
+
+
 # ---------------------------------------------------------------------------
 # home_stats — /home status frame counter (cross-engine contract)
 # ---------------------------------------------------------------------------
