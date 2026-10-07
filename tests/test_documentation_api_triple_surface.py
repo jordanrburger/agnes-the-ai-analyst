@@ -1357,6 +1357,27 @@ _EXEMPT: dict[str, str] = {
         "a scriptable task; and it SPENDS MONEY per conversation, so an agent "
         "must not hold that lever"
     ),
+    "/api/admin/session-analysis/prompt-disclosure": (
+        "admin-console read behind /admin/session-analysis (TEAG-37): the "
+        "current extraction system prompt and the four closed vocabularies, "
+        "read straight from in-process constants. Same reasoning as /status "
+        "above -- it reports what the page is about to run, not a scriptable "
+        "task, and holds no conversation content"
+    ),
+    "/api/admin/session-analysis/facets/{source}/{thread_id}/extraction": (
+        "admin-console read behind /admin/session-analysis (TEAG-37): "
+        "reconstructs one conversation's clipped transcript for the audit "
+        "detail panel. Same reasoning as /facets above -- not a scriptable "
+        "analyst task, and an agent must not hold a lever that reads other "
+        "users' conversation transcripts one thread at a time"
+    ),
+    "/api/admin/session-analysis/facets/{source}/{thread_id}/reextract": (
+        "admin-console operator action behind /admin/session-analysis "
+        "(TEAG-37): re-runs extraction for ONE row whose prompt version has "
+        "gone stale. Same reasoning as /run above -- the impatience button "
+        "for a single row, not a scriptable task; and it SPENDS MONEY per "
+        "call, so an agent must not hold that lever"
+    ),
     "/api/admin/session-analysis/topics": (
         "admin-console read behind /admin/session-analysis: the topic mix for "
         "the active clustering run, same posture as "
@@ -1800,6 +1821,12 @@ _EXEMPT: dict[str, str] = {
         "content guardrail's thresholds only explain a rejected submission, "
         "and the upload paths that enforce them already report each floor in "
         "their error detail to the CLI and MCP callers"
+    ),
+    "/api/marketplace/format-guide": (
+        "web-page-only read backing the /marketplace/format-guide SPA "
+        "migration (issue #3132) — it serves docs/curated-marketplace-format.md, "
+        "a marketplace author's reference that ships in the repository and "
+        "the image; no analyst workflow reads it from the CLI or an agent"
     ),
     "/api/me/connections": (
         "web-page-only read backing the /me/connections SPA migration — the "

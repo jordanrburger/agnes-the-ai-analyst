@@ -9,6 +9,7 @@ export interface MdNode {
   type: string
   value?: string
   depth?: number
+  lang?: string | null
   children?: MdNode[]
   data?: { hProperties?: Record<string, unknown> }
   position?: { start: { line: number } }
@@ -86,7 +87,7 @@ function textOf(node: MdNode): string {
   return (node.children ?? []).map(textOf).join('')
 }
 
-function visit(node: MdNode, run: (node: MdNode) => void): void {
+export function visit(node: MdNode, run: (node: MdNode) => void): void {
   run(node)
   for (const child of node.children ?? []) visit(child, run)
 }

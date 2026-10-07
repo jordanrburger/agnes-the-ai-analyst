@@ -181,6 +181,7 @@ def close_agent_run_for_job(
     if run_status is None:
         return
     try:
+        from app.chat.agent_start_deadline import START_DEADLINE_ERROR_CODE, parse_start_deadline_error
         from src.agent_runs import summarize_answer
         from src.repositories import agent_runs_repo
 
@@ -197,7 +198,12 @@ def close_agent_run_for_job(
             unavailable = (
                 None if parsed is not None else parse_evaluator_unavailable_error(str(error or job.get("error")))
             )
-            if parsed is not None:
+            not_started = parse_start_deadline_error(str(error or job.get("error")))
+            if not_started is not None:
+                result = {"session_id": not_started.get("session_id"), **result}
+                error_code = START_DEADLINE_ERROR_CODE
+                error_message = str(not_started.get("message") or START_DEADLINE_ERROR_CODE)
+            elif parsed is not None:
                 result = {**parsed, **result}
                 error_code = "schema_validation_failed"
                 error_message = str(parsed.get("message") or error or job.get("error"))
@@ -319,6 +325,10 @@ def close_agent_run_for_job(
             from app.services.agent_attention_notify import notify_for_job
 
             notify_for_job(job["id"])
+        elif closed and run_status == "succeeded":
+            from app.services.agent_attention_notify import resolve_after_success
+
+            resolve_after_success(job["id"])
     except Exception:
         logger.warning("could not close agent_runs row for job %s (non-fatal)", job.get("id"), exc_info=True)
 

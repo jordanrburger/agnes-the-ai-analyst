@@ -46,7 +46,7 @@ paperclip in the conversation, drop the file on it, or paste it in. The builder
 reads Markdown, plain text, CSV, JSON, YAML, SQL and log files up to 512 KB
 (the first 20,000 characters of a longer file) and drafts the configuration
 from them. Pasting a long text works the same way: anything longer than a
-message can be (4,000 characters) is attached as notes instead.
+message can be (20,000 characters) is attached as notes instead.
 
 The builder reads the file with that one message; when the builder
 runs as a chat, the message stays in this conversation's history, which only
@@ -248,6 +248,14 @@ connection drops before you see an answer, rerun the same prompt with
 `--idempotency-key <key>` and no second run starts. The job and run ids are printed as
 soon as the server accepts the run. `agnes agent job <job-id> --wait` stops waiting after
 `--timeout` seconds, but the run itself keeps going.
+
+**Runs that wait too long are not started.** A background run, a scheduled run or a
+triggered run waits in a queue until the server has room for it. If it is still waiting
+15 minutes after it was accepted (an admin can change this in Server configuration), it
+is not started at all: no prompt is sent, and no conversation is created (if the time
+runs out while its conversation is being opened, that conversation stays empty). The run is
+recorded as failed with the code `start_deadline_passed` and the message says how long
+it waited. Run it again if you still need it.
 
 `list`, `show`, `ask` and `chat` work with your normal CLI login.
 Changing settings with `agnes agent update` needs a full-surface personal
