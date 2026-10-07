@@ -1,17 +1,6 @@
 """Worker runtime loop: claims jobs off the ``jobs`` queue and runs their
 registered handlers (spec §3.3 / plan wave-2B Task 3).
 
-Independent lanes share one asyncio loop:
-
-- **heavy** — concurrency 1 (one slot/task)
-- **light** — concurrency 2 (two slots/tasks)
-- **extraction** — concurrency **configurable**, default 1 (see
-  :func:`_extraction_concurrency`; spec §7.5 / §16 step 7 of
-  docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md —
-  document extraction gets its OWN lane rather than sharing HEAVY, because a
-  corpus re-extraction sitting in HEAVY's concurrency-1 slot would block
-  every table sync for its whole duration)
-
 Stage 1 of Agnes-owned extraction parallelism (the design note in the PR
 that added this): before this, the ONLY parallelism in a `corpus-extraction`
 run lived inside the external producer's own `--workers` flag — this lane
@@ -36,11 +25,6 @@ the dedicated ``extraction-worker`` compose service (which sets
 ``AGNES_WORKER_LANES=extraction``, isolating it onto its own
 process/container) — see that service in ``docker-compose.yml`` and the
 ``worker`` Dockerfile build target.
-
-Each lane slot repeats: ``claim_next(kinds=<lane's registered kinds>)`` ->
-if nothing eligible, sleep ``poll_interval_s`` and retry -> otherwise run
-the kind's handler via ``asyncio.to_thread`` while a heartbeat task
-extends the lease every ``lease_seconds/3`` -> ``complete()``/``fail()``.
 
 A third, independent task sweeps ``reap_exhausted()`` once per
 ``poll_interval_s`` tick — this is the stuck-job reaper: a 'running' job
