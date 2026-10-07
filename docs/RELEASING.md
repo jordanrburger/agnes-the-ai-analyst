@@ -349,8 +349,8 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   thread for every finding it counted, so no empty commit is needed. Devin
   resolves a thread only when a later commit fixes it, and never answers a
   rebuttal, so a disputed finding closes when a teammate reads the reply and
-  resolves the thread; a thread the author resolved themselves never counts
-  (#3619). A head Devin
+  resolves the thread (unresolving it first if the author already resolved
+  it); a thread the author resolved themselves never counts (#3619). A head Devin
   never analysed still needs a fresh verdict or a person. An outside collaborator's PR needs a human approval. The cut PR is
   approved by `release-cut-approve.yml` instead (its commits are
   `github-actions[bot]`'s own, which the bridge cannot self-approve), and by

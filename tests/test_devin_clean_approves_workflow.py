@@ -367,3 +367,13 @@ def test_a_resolved_thread_with_no_known_resolver_blocks(tmp_path: Path) -> None
         threads=[unknown],
     )
     assert actions == []
+
+
+def test_an_earlier_approval_falls_once_its_thread_turns_out_self_resolved(tmp_path: Path) -> None:
+    ours = {"id": 777, "user": {"login": "github-actions[bot]"}, "state": "APPROVED", "body": "", "commit_id": HEAD}
+    actions = run_bridge(
+        tmp_path,
+        reviews=[devin_review(VERDICT_ID, ONE_ISSUE, REVIEWED), ours],
+        threads=[thread(True, VERDICT_ID, resolved_by="member")],
+    )
+    assert actions == ["DISMISS", "777"]
