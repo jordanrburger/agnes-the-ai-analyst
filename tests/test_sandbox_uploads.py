@@ -449,12 +449,36 @@ def test_a_sidecar_never_replaces_a_file_the_user_already_has(uploads, monkeypat
     assert text_sidecars([entry], _room(100_000)).failed == [entry]
 
 
-def test_a_document_with_no_readable_text_fails(uploads, fresh_extractions):
+def test_a_document_with_no_readable_text_is_unreadable_not_failed(uploads, fresh_extractions):
     from app.chat.sandbox_uploads import text_sidecars
 
     entry = _entry(uploads, "scan.pdf", 5000)
 
-    assert text_sidecars([entry], _room(100_000)).failed == [entry]
+    plan = text_sidecars([entry], _room(100_000))
+
+    assert plan.unreadable == [entry]
+    assert plan.failed == []
+
+
+def test_the_unreadable_note_says_why_and_what_to_do(uploads):
+    from app.chat.sandbox_uploads import unreadable_note
+
+    note = unreadable_note(["scan.pdf"])
+
+    assert "scan.pdf" in note
+    assert "no text could be extracted" in note
+    assert "Do not claim to have read it" in note
+    assert "new conversation" not in note
+
+
+def test_the_deferred_note_promises_a_later_delivery_not_a_new_conversation(uploads):
+    from app.chat.sandbox_uploads import deferred_note
+
+    note = deferred_note(["cim.pdf"])
+
+    assert "cim.pdf" in note
+    assert "following message" in note
+    assert "new conversation" not in note
 
 
 def test_a_turn_carries_at_most_a_bounded_number_of_sidecars(uploads, monkeypatch, fresh_extractions):
@@ -488,7 +512,10 @@ def test_a_text_extraction_that_runs_too_long_yields_no_sidecar(uploads, monkeyp
     monkeypatch.setattr(text_extract, "extract_text", lambda path: time.sleep(0.5))
     entry = _entry(uploads, "cim.pdf", 5000)
 
-    assert text_sidecars([entry], _room(100_000)).failed == [entry]
+    plan = text_sidecars([entry], _room(100_000))
+
+    assert plan.unreadable == [entry]
+    assert plan.sidecars == []
 
 
 def test_a_slow_extraction_is_shared_by_later_turns_not_restarted(uploads, monkeypatch, fresh_extractions):

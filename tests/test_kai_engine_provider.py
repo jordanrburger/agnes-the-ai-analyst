@@ -4537,7 +4537,8 @@ def test_a_document_that_found_no_room_is_retried_on_a_later_shorter_turn(tmp_pa
 
         first = engine.chat_requests[0]["body"]
         assert _file_parts(first) == []
-        assert "Do not claim to have read it" not in _text_part(first)
+        assert "new conversation" not in _text_part(first)
+        assert "following message" in _text_part(first)
         (part,) = _file_parts(engine.chat_requests[1]["body"])
         assert part["filename"] == "cim.pdf.txt"
 

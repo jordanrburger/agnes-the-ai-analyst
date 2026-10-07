@@ -528,6 +528,7 @@ class SidecarPlan:
     sidecars: list[TextSidecar]
     deferred: list[UploadEntry]
     failed: list[UploadEntry]
+    unreadable: list[UploadEntry]
 
 
 def has_text_sidecar_extension(filename: str) -> bool:
@@ -580,6 +581,7 @@ def text_sidecars(
     sidecars: list[TextSidecar] = []
     deferred: list[UploadEntry] = []
     failed: list[UploadEntry] = []
+    unreadable: list[UploadEntry] = []
     remaining = budget_bytes - _NOTE_ALLOWANCE_BYTES
     channel_has_room = MAX_TURN_UPLOAD_BYTES - _NOTE_ALLOWANCE_BYTES >= _MIN_SIDECAR_BYTES
     for entry in too_big:
@@ -599,7 +601,7 @@ def text_sidecars(
             deferred.append(entry)
             continue
         if not text:
-            failed.append(entry)
+            unreadable.append(entry)
             continue
         encoded = text.encode("utf-8")
         truncated = len(encoded) > remaining
@@ -607,7 +609,7 @@ def text_sidecars(
             text = encoded[:remaining].decode("utf-8", "ignore")
         sidecars.append(TextSidecar(source=entry, name=sidecar_name(entry), text=text, truncated=truncated))
         remaining -= len(text.encode("utf-8"))
-    return SidecarPlan(sidecars=sidecars, deferred=deferred, failed=failed)
+    return SidecarPlan(sidecars=sidecars, deferred=deferred, failed=failed, unreadable=unreadable)
 
 
 def sidecar_part(sidecar: TextSidecar) -> dict[str, str]:
@@ -626,6 +628,29 @@ def sidecar_note(sidecars: list[TextSidecar]) -> str:
             line += " The text was cut at the size limit, so the end of the document is missing."
         lines.append(line)
     return "[Agnes: " + " ".join(lines) + "]"
+
+
+def _listed_names(names: list[str]) -> str:
+    shown = names[:_MAX_NAMES_IN_NOTE]
+    listed = ", ".join(shown)
+    if len(names) > len(shown):
+        listed += f" and {len(names) - len(shown)} more"
+    return listed
+
+
+def unreadable_note(names: list[str]) -> str:
+    return (
+        f"[Agnes: no text could be extracted from {_listed_names(names)} — the file is empty, "
+        "damaged, password-protected or too complex to read. Do not claim to have read it. "
+        "Ask the user to re-export it as PDF or plain text and upload that instead.]"
+    )
+
+
+def deferred_note(names: list[str]) -> str:
+    return (
+        f"[Agnes: the text of {_listed_names(names)} is still being extracted and will arrive with a "
+        "following message. Do not claim to have read it yet; tell the user it is on its way.]"
+    )
 
 
 def undeliverable_note(names: list[str]) -> str:
