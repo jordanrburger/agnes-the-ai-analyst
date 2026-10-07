@@ -304,8 +304,16 @@ def test_literal_route_stays_behind_a_content_negotiated_twin() -> None:
 
     api = APIRouter()
 
-    @api.get("/x/list", response_model=Listing)
+    @api.get(
+        "/x/list",
+        response_model=Listing,
+        responses={200: {"content": {"text/html": {"schema": {"type": "string"}}}}},
+    )
     def listing():
+        return Listing(items=[])
+
+    @api.get("/x/json", response_model=Listing)
+    def json_only():
         return Listing(items=[])
 
     @api.get("/x/page", response_class=PlainTextResponse)
@@ -314,9 +322,10 @@ def test_literal_route_stays_behind_a_content_negotiated_twin() -> None:
 
     app = FastAPI()
     app.include_router(api)
-    app.include_router(build_spa_router([SpaRoute(path="/x/list", spa=True), SpaRoute(path="/x/page", spa=True)]))
+    app.include_router(build_spa_router([SpaRoute(path=p, spa=True) for p in ("/x/list", "/x/json", "/x/page")]))
     anchor_literal_routes(app)
     assert _first_full_match(app, "/x/list").name == "listing"
+    assert _first_full_match(app, "/x/json").name.startswith("spa:")
     assert _first_full_match(app, "/x/page").name.startswith("spa:")
 
 

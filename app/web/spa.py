@@ -857,6 +857,12 @@ def _is_spa_route(route: Any) -> bool:
     return (getattr(route, "name", "") or "").startswith("spa:")
 
 
+def _serves_its_own_shell(route) -> bool:
+    responses = getattr(route, "responses", None) or {}
+    ok = responses.get(200) or responses.get("200") or {}
+    return "text/html" in (ok.get("content") or {})
+
+
 def anchor_literal_routes(app: FastAPI) -> None:
     routes = app.router.routes
     for route in [r for r in routes if _is_spa_route(r) and "{" not in (getattr(r, "path", "") or "")]:
@@ -865,7 +871,7 @@ def anchor_literal_routes(app: FastAPI) -> None:
             (i for i, r in enumerate(routes[:at]) if getattr(r, "path", None) == route.path and not _is_spa_route(r)),
             None,
         )
-        if twin is not None and getattr(routes[twin], "response_model", None) is None:
+        if twin is not None and not _serves_its_own_shell(routes[twin]):
             routes.remove(route)
             routes.insert(twin, route)
 
