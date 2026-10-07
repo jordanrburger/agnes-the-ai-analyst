@@ -2473,6 +2473,9 @@ async def create_mcp_tool(
         raise HTTPException(status_code=400, detail=str(exc))
     except duckdb.ConstraintException as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+    from app.services.mcp_member_access import grant_new_tool
+
+    grant_new_tool(payload.source_id, tool_id)
     _audit(
         conn,
         user["id"],
@@ -2550,6 +2553,13 @@ async def update_mcp_tool(
     except duckdb.ConstraintException as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     fresh = repo.get(tool_id)
+    newly_live = fresh is not None and fresh.get("enabled", True) and (
+        not existing.get("enabled", True) or fresh.get("source_id") != existing.get("source_id")
+    )
+    if newly_live:
+        from app.services.mcp_member_access import grant_new_tool
+
+        grant_new_tool(fresh["source_id"], tool_id)
     after = {k: (fresh or {}).get(k) for k in ("source_id", "exposed_name", "mode", "schedule", "enabled")}
     _audit(
         conn,

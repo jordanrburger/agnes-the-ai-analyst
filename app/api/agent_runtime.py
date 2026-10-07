@@ -56,7 +56,7 @@ from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
 
 from app.api.chat_session_files import (
@@ -88,6 +88,7 @@ from app.chat.session_file_delivery import OUTPUTS_PREFIX
 from app.chat.session_files import list_session_files as list_session_files_for_chat
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
 from app.chat.types import validate_chat_session_id
+from app.file_response import DisconnectAwareFileResponse
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
@@ -1893,7 +1894,7 @@ async def _list_session_files(
 async def _serve_session_file(request: Request, user: dict, chat_id: str, rel: str) -> Response:
     upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
     if upload is not None:
-        return FileResponse(
+        return DisconnectAwareFileResponse(
             path=str(upload),
             media_type=_download_media_type(upload.name),
             headers=_attachment_headers(upload.name),

@@ -2233,6 +2233,12 @@ def _run_wallet_reconcile(payload: dict) -> dict:
     return run_wallet_reconcile(payload)
 
 
+def _run_agent_job_deliveries(payload: dict) -> dict:
+    from app.worker.kinds_agent_job_deliveries import run_agent_job_deliveries
+
+    return run_agent_job_deliveries(payload)
+
+
 def _run_wallet_catalog_sync(payload: dict) -> dict:
     from app.worker.kinds_wallet_catalog_sync import run_wallet_catalog_sync
 
@@ -2577,6 +2583,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="wallet-reconcile",
             handler=_run_wallet_reconcile,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="agent-job-deliveries",
+            handler=_run_agent_job_deliveries,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

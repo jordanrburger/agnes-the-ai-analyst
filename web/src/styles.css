@@ -16,3 +16,14 @@
 [data-agnes-spa-portal] button:not(:disabled) {
   cursor: pointer;
 }
+
+@layer base {
+  :where(#agnes-spa, [data-agnes-spa-portal]) a {
+    color: var(--ds-primary);
+  }
+}
+
+:where(#agnes-spa, [data-agnes-spa-portal]) .tw\:prose {
+  --tw-prose-links: var(--ds-primary);
+  --tw-prose-invert-links: var(--ds-primary);
+}

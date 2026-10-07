@@ -108,8 +108,6 @@
   border-color: var(--ds-primary);
 }
 
-/* Sections mode: the rhythm between stacked `IndexSection`s, as the legacy
-   `.adp-section + .adp-section` (admin_data_packages.html). */
 .index-section + .index-section {
   margin-top: 28px;
 }
@@ -222,6 +220,84 @@
 
 .pattern-section[data-tone='danger'] h3 {
   color: var(--ds-accent-danger-ink);
+}
+
+.pattern-section__body :where(p + p, p + ul, ul + p, p + ol, ol + p) {
+  margin-top: 8px;
+}
+
+.pattern-section :is(.data-table, .ds-table) {
+  border: 0;
+  border-radius: 0;
+}
+
+.pattern-section__body > .data-table-wrap {
+  margin-inline: -24px;
+}
+
+.pattern-section__body > .data-table-wrap:first-child {
+  margin-top: -20px;
+}
+
+.pattern-section__body > .data-table-wrap:last-child {
+  margin-bottom: -20px;
+}
+
+.pattern-section__body > .data-table-wrap :is(.data-table, .ds-table) :is(th, td):first-child {
+  padding-left: 24px;
+}
+
+.pattern-section__body > .data-table-wrap :is(.data-table, .ds-table) :is(th, td):last-child {
+  padding-right: 24px;
+}
+
+:where(#agnes-spa) .state-panel > .state-panel__body {
+  padding: 0;
+  align-items: flex-start;
+  text-align: left;
+}
+
+:where(#agnes-spa) .state-panel__body > .state-panel__text {
+  max-width: none;
+}
+
+:where(#agnes-spa) :is(.pattern-section, .data-table, .ds-table) .state-panel {
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+}
+
+:where(#agnes-spa) :is(.data-table, .ds-table) .state-panel {
+  padding: 8px 4px;
+}
+
+:where(#agnes-spa) :is(.pattern-section, .data-table, .ds-table) .state-panel--warn {
+  padding: 10px 14px;
+  border-left: 3px solid var(--ds-accent-warn-line);
+  border-radius: 0 var(--ds-radius-sm, 6px) var(--ds-radius-sm, 6px) 0;
+  background: var(--ds-accent-warn-bg);
+}
+
+:where(#agnes-spa) :is(.pattern-section, .data-table, .ds-table) .state-panel--danger {
+  padding: 10px 14px;
+  border-left: 3px solid var(--ds-accent-danger-line);
+  border-radius: 0 var(--ds-radius-sm, 6px) var(--ds-radius-sm, 6px) 0;
+  background: var(--ds-accent-danger-bg);
+}
+
+:where(#agnes-spa) .state-panel--warn .state-panel__text {
+  color: var(--ds-accent-warn-ink);
+}
+
+:where(#agnes-spa) .state-panel--danger .state-panel__text {
+  color: var(--ds-accent-danger-ink);
+}
+
+:where(#agnes-spa a[href]:not([class])) {
+  color: var(--ds-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .detail-page__section-footer {
@@ -415,7 +491,39 @@
 
 .form-page__actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px;
+}
+
+.form-page__test-result {
+  margin-right: auto;
+  font-size: 13px;
+}
+
+.form-page__test-result--ok {
+  color: var(--ds-accent-success-ink);
+}
+
+.form-page__test-result--fail {
+  color: var(--ds-accent-danger-ink);
+}
+
+.form-page__readonly {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.form-page__readonly-label {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.form-page__readonly-help {
+  margin: 0;
+  color: var(--ds-text-muted);
+  font-size: 12px;
 }
 
 .form-page__danger-row {

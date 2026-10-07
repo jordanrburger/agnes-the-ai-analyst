@@ -46,11 +46,6 @@ async function walk(page: Page, path: string): Promise<Seen[]> {
     })
 
   await pkg.getByRole('button', { name: /^Filter/ }).click()
-  // A real pointer arriving at the category button fires `mouseenter` before the
-  // click: the legacy toolbar's JS (unlike the React twin) opens a category on
-  // hover as a preview, so a normal `.click()` here opens-then-immediately-closes
-  // it on the Jinja side only. `dispatchEvent` fires the click without moving the
-  // mouse there first, so both twins land in the same open state.
   await pkg.getByRole('button', { name: /^Sharing/ }).dispatchEvent('click')
   await page.getByRole('checkbox', { name: 'Shared', exact: true }).check()
   await pkg.getByRole('button', { name: 'Done' }).click()
@@ -68,12 +63,10 @@ async function walk(page: Page, path: string): Promise<Seen[]> {
   return seen
 }
 
-test('/admin/data-packages filters behave as /_legacy/admin/data-packages', async ({ page }) => {
+test('/admin/data-packages filters walk through their states', async ({ page }) => {
   await installClock(page, entry, manifest)
   const path = await runSeed(page, entry, manifest)
   const react = await walk(page, path)
-  const legacy = await walk(page, `/_legacy${path}`)
-  expect(react).toEqual(legacy)
   expect(react[0]!.badge).toBe('1')
   expect(react[0]!.chip).toBe('Edit filter — Sharing: Shared')
   expect(react[1]!.single).toBe('shared')

@@ -64,11 +64,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
-from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.legacy_cli import upgrade_required_response
+from app.middleware.gzip import ContentTypeGZipMiddleware
 from app.middleware.request_id import RequestIdMiddleware
 
 
@@ -623,35 +622,6 @@ async def _chat_docker_egress_proxy_ok(chat_config) -> bool:
     return False
 
 
-class _SelectiveGZipMiddleware:
-    """GZipMiddleware wrapper that skips a set of path prefixes.
-
-    Parquet-serving endpoints send responses that are already columnar-
-    compressed (parquet's internal codec) and — for /api/data — can reach
-    hundreds of MB. Gzipping them on the way out costs CPU and latency with
-    no meaningful size reduction. Skip those paths; every other endpoint
-    (JSON manifests, HTML previews, install.sh) still gets compressed.
-    """
-
-    def __init__(self, app: ASGIApp, minimum_size: int = 1024, skip_prefixes: tuple[str, ...] = ()) -> None:
-        # `self.app` is the Starlette middleware convention — outer middleware
-        # (e.g. fastapi-debug-toolbar's APIRouter walker) traverses the chain
-        # via `.app` to find the inner FastAPI app. Keep `_raw` as the public
-        # alias used by our own __call__ for the skip-path branch.
-        self.app = app
-        self._raw = app
-        self._gzip = GZipMiddleware(app, minimum_size=minimum_size)
-        self._skip_prefixes = skip_prefixes
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope.get("type") == "http":
-            path = scope.get("path", "")
-            if any(path.startswith(p) for p in self._skip_prefixes):
-                await self._raw(scope, receive, send)
-                return
-        await self._gzip(scope, receive, send)
-
-
 from app.auth.rate_limit import (
     SlowAPIMiddleware as _AuthRateLimitMiddleware,
     RateLimitExceeded as _AuthRateLimitExceeded,
@@ -728,6 +698,7 @@ from app.api.v2_marketplace import router as v2_marketplace_router
 from app.api.marketplaces import router as marketplaces_router
 from app.api.data_packages import router as data_packages_router
 from app.api.admin_mcp import router as admin_mcp_router
+from app.api.admin_mcp_member_access import router as admin_mcp_member_access_router
 from app.api.admin_contributed_skills import router as admin_contributed_skills_router
 from app.api.admin_datasource_secrets import router as admin_datasource_secrets_router
 from app.api.admin_sharepoint import router as admin_sharepoint_router
@@ -2874,41 +2845,7 @@ def create_app() -> FastAPI:
                 "DEBUG=1 but fastapi-debug-toolbar not installed; toolbar disabled",
             )
 
-    # Compress JSON / HTML responses on the wire. Parquet downloads are
-    # excluded — they're already columnar-compressed and re-gzipping them
-    # just burns CPU with no size win. minimum_size=1024 keeps tiny
-    # responses uncompressed too (cheaper than the header overhead).
-    app.add_middleware(
-        _SelectiveGZipMiddleware,
-        minimum_size=1024,
-        skip_prefixes=(
-            "/api/data/",
-            # Attachment binaries (PDF/PNG/ZIP …) are already compressed;
-            # same rationale as the parquet exclusion above.
-            "/api/attachments/",
-            "/api/mcp",  # SSE stream — do not gzip
-            # Chat sandbox LLM proxy: the model completion streams back as
-            # text/event-stream. GZipMiddleware buffers a StreamingResponse
-            # whole to compress it, which collapses every token delta into one
-            # end-of-turn burst (verified live: the in-sandbox CLI saw all SSE
-            # events arrive at one timestamp). Skipping gzip here is what makes
-            # the broker's stream-through (#1020) actually reach the sandbox
-            # incrementally.
-            "/api/broker/anthropic",  # SSE stream — do not gzip
-            # Embedded kai-agent host routes, for both reasons above at once:
-            # /api/kai/mcp proxies a Streamable-HTTP MCP server that may answer
-            # as text/event-stream (buffering it collapses a long tool call
-            # into one burst at the end), and /api/kai/workspace returns an
-            # already-gzipped tarball, where re-compressing only burns CPU.
-            "/api/kai",
-            "/cli/wheel/",
-            "/cli/download",
-            "/marketplace.git",  # git smart-HTTP is self-chunked; double-gzip bloats
-            # Cover images (WebP/PNG/JPEG) are already compressed; same
-            # rationale as the parquet/attachments exclusions above.
-            "/uploads/",
-        ),
-    )
+    app.add_middleware(ContentTypeGZipMiddleware, minimum_size=1024)
 
     # Per-IP rate limiting on auth endpoints (#45). Wired here so the
     # SlowAPIMiddleware sits in the standard middleware chain (above CORS,
@@ -3447,6 +3384,7 @@ def create_app() -> FastAPI:
     app.include_router(marketplaces_router)
     app.include_router(data_packages_router)
     app.include_router(admin_mcp_router)
+    app.include_router(admin_mcp_member_access_router)
     app.include_router(admin_datasource_secrets_router)
     app.include_router(admin_slack_secrets_router)
     app.include_router(admin_wallet_secrets_router)
@@ -3520,8 +3458,7 @@ def create_app() -> FastAPI:
     # order and `/api/mcp` is a path-prefix of both `/api/mcp/http/*` and
     # `/api/mcp/oauth/*`, so the more specific routes MUST be registered first
     # or the SSE mount shadows them. Order: consent bridge → streamable app →
-    # SSE app (broadest, last). All three precede web_router's catch-all and
-    # are GZip-excluded below via skip_prefixes.
+    # SSE app (broadest, last).
 
     # Streamable-HTTP MCP server with native OAuth 2.1 (remote MCP connectors).
     # Boot-safety boundary: a misconfigured public origin must NEVER crash app
@@ -3754,7 +3691,7 @@ def create_app() -> FastAPI:
         "/marketplace.git",
         "/marketplace/info",
         "/marketplace/cowork/",
-        "/admin/chat",
+        "/admin/chat/",
     )
 
     # Reader-facing copy for every status the error page can render, keyed by
@@ -3845,6 +3782,10 @@ def create_app() -> FastAPI:
             return False
         accept = request.headers.get("accept", "")
         return "text/html" in accept
+
+    def _asks_for_json(request) -> bool:
+        accept = request.headers.get("accept", "")
+        return "application/json" in accept and "text/html" not in accept
 
     async def _resolve_error_user(request) -> dict | None:
         """Best-effort user resolution for the error page header.
@@ -4145,7 +4086,9 @@ def create_app() -> FastAPI:
           and non-HTML clients → JSON ``{"detail": "..."}`` per the existing
           contract.
         """
-        path_is_api = request.url.path.startswith(_API_PATH_PREFIXES)
+        path_is_api = request.url.path.startswith(_API_PATH_PREFIXES) or (
+            request.url.path == "/admin/chat" and _asks_for_json(request)
+        )
 
         if request.scope.get("agnes_artifacts_host") and _wants_html(request):
             # The artifacts reader host serves none of the main origin's

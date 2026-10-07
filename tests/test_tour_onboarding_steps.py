@@ -516,7 +516,7 @@ def test_explore_your_library_is_completed_by_visiting_the_library():
     # listing and an API poll (Task 2), neither of which is "looking at the
     # page" (see that module's docstring).
     router = Path("app/web/router.py").read_text(encoding="utf-8")
-    handler = router.split("async def _render_library(", 1)[1].split("\nasync def ", 1)[0]
+    handler = router.split("\ndef _render_library(", 1)[1].split("\n@router.", 1)[0]
     assert "mark_journey(auth.account_id, explored_stack=True)" in handler
 
 
@@ -634,7 +634,7 @@ def test_clicking_a_step_goes_there_and_never_ticks_it():
     # sharing endpoints, tests/test_chat_api.py for first_asked); the two page
     # visits are asserted here because this file owns the checklist contract.
     router = Path("app/web/router.py").read_text(encoding="utf-8")
-    connect = router.split("async def how_it_works_page(", 1)[1].split("\nasync def ", 1)[0]
+    connect = router.split("def how_it_works_page(", 1)[1].split("\nasync def ", 1)[0]
     assert 'mark_journey(user.get("id"), use_anywhere=True)' in connect
 
 

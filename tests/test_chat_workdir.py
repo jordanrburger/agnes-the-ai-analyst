@@ -231,6 +231,17 @@ def test_prepare_session_dir_without_profile_symlinks_claude_md(workdir_mgr: Wor
     assert (sdir / "CLAUDE.md").is_symlink()
 
 
+def test_prepare_session_dir_removes_an_agent_memory_left_in_the_shared_workspace(workdir_mgr: WorkdirManager):
+    workdir_mgr.ensure_user_workdir("u@x")
+    ws = workdir_mgr.user_workspace("u@x")
+    (ws / ".claude" / "agent-memory.md").write_text("another agent's notebook")
+
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_other_agent")
+
+    assert not (ws / ".claude" / "agent-memory.md").exists()
+    assert not (sdir / ".claude" / "agent-memory.md").exists()
+
+
 def test_prepare_session_dir_replaces_dangling_symlinks(workdir_mgr: WorkdirManager):
     """Regression: re-preparing a session dir that holds a DANGLING symlink
     (e.g. created under a relative DATA_DIR, whose target resolves against the

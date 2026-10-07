@@ -1272,6 +1272,7 @@ see `src/mcp_catalog.py`). Connecting itself still goes through the existing
 - /api/admin/mcp-tools/{tool_id}/projection-map
 - /api/admin/mcp-sources/{source_id}/grants
 - /api/admin/mcp-sources/{source_id}/grants/{group_id}
+- /api/admin/mcp-sources/{source_id}/member-access
 
 `PUT …/mcp-tools/{tool_id}/projection-map` records which of a lister tool's
 columns carry an app's id, URL and name; an empty body clears it and restores
@@ -1306,6 +1307,30 @@ tools, and returns `granted` / `already_granted` / `total` separately — "grant
 0 of 37" and "granted 37 of 37" are different news. CLI: `agnes admin mcp source
 grant <src> --group <id> [--revoke]`. Not MCP-exposed: a tool an agent can call
 that widens which tools a group may call is a privilege-escalation seam.
+
+`PUT …/mcp-sources/{source_id}/member-access` enables a source for groups:
+body `{group_ids, allow_writes}`. It replaces the source's `mcp_source` grants
+with exactly those groups, grants them every enabled tool (write tools only
+when `allow_writes` is true), and keeps doing so for tools found later — the
+first time a member stores a token or completes an OAuth sign-in, Agnes lists
+the source's tools under that member's credential and registers the new ones.
+Discovery only adds: it never re-enables a disabled tool or changes an existing
+one. A tool whose name is already an Agnes tool's (`get_issue`, for example) or
+already exposed by another tool is registered as `<source name>_<tool name>`;
+one with no free name is skipped and logged. Member Access grants a tool when it arrives (found on a connect,
+registered with `POST /api/admin/mcp-tools`, or re-enabled) and a group when it
+joins (here, or with `POST /api/admin/grants` on the `mcp_source`); a per-tool
+grant an admin edits or revokes afterwards stays as edited until the next `PUT`
+of Member Access, which re-applies the rule to every tool. Removing a group on
+`/admin/access` removes its tool grants on the source too, and the last group
+cannot be removed there (409 `member_access_last_group`): with no group left the
+source would be visible to everyone. Members of those groups see the source on My connections and may connect
+before any tool exists. The response reports the access, the tool grants
+`added` / `updated` / `removed`, and whether tools were listed now. `GET`
+reads it; `DELETE` stops granting future tools and keeps grants already
+written. Postgres only (typed 501 on the DuckDB app-state backend). CLI:
+`agnes admin mcp source member-access show|set|clear <src>`. Not MCP-exposed,
+for the same reason as the source-wide grant.
 
 ### `/api/admin/memory-domains` — Knowledge domain management (admin)
 
@@ -1503,7 +1528,7 @@ exhaustive one. `q` needs two characters. See
 [`observability.md`](observability.md) → *Finding a session by what it was
 about*.
 
-`source` accepts `chat|cli|upload|telemetry` on `/list`, `/search` and `/kpis`. `/list` and `/search` rows carry `origin`, `source`, `client`,
+`source` accepts `chat|cli|upload|telemetry` on `/list`, `/search` and `/kpis`. A row's `source` may also be `telemetry+upload` (one session that arrived as telemetry and as an uploaded file); `source=telemetry` matches it, `source=upload` does not. `/list` and `/search` rows carry `origin`, `source`, `client`,
 `identity` and `subagent_tokens`. `transcript`, `download` and `search` read
 a telemetry session from the session store when no file exists. The
 `client-session-projection` job builds these rows from the received events.
@@ -6683,6 +6708,15 @@ is refused `413` with `detail.error: "sql_too_long"`, `sql_bytes` and
 to the `where` and `from_query` of `POST /api/v2/scan` and
 `/api/v2/scan/estimate`.
 
+A statement that runs on BigQuery is refused `400` with
+`detail.reason: "bq_sql_read_differently"` when BigQuery would read one of its
+strings or comments differently than Agnes's checks, which read it as DuckDB
+does: a backslash inside a quoted string, a `#` comment, a `/* */` comment
+nested in another, or a quote or comment marker inside another string or
+comment. The same applies to `agnes snapshot create --from-query` and
+`POST /api/v2/scan` with `from_query`. Write such a statement without
+backslashes in strings, with `--` comments, and without nesting.
+
 `POST /api/query/hybrid` refuses a statement that calls `bigquery_query`,
 `bigquery_scan`, `bigquery_execute`, `bigquery_jobs`, `query_table` or
 `query` (`Blocked SQL pattern`, `details.blocked_keyword` names the
@@ -7105,7 +7139,7 @@ fanned out into group members' installs and cannot be uninstalled
 ### `/api/otlp/v1` — Session telemetry ingest
 
 - /api/otlp/v1/{signal} — `POST`: OTLP/HTTP protobuf export from Claude Code and Codex (`logs`, `traces`; `metrics` accepted and discarded). A person's sign-in session token, a person's or a service account's personal access token, or a `telemetry`-scoped token (which works only here); a chat, MCP-OAuth, agent or data-app credential gets `401`. 8 MB after decompression, 8 concurrent requests per process, `503` + `Retry-After` when busy. Postgres only (`501` on DuckDB).
-- /api/admin/telemetry/ingest — `GET` (admin): `{last_received_at, sessions: {total, last_24h}, batches_last_24h, unassigned_sessions, claimed_sessions, identities: {total, unassigned}, duplicate_summaries}`. CLI `agnes admin telemetry ingest-status`; MCP `admin_telemetry_ingest_status`.
+- /api/admin/telemetry/ingest — `GET` (admin): `{last_received_at, sessions: {total, last_24h}, batches_last_24h, unassigned_sessions, claimed_sessions, identities: {total, unassigned}, duplicate_summaries}`. `duplicate_summaries` counts sessions that still have a second summary row, never a merged session. CLI `agnes admin telemetry ingest-status`; MCP `admin_telemetry_ingest_status`.
 - /api/admin/telemetry/identities — `GET` (admin) `?unassigned=<bool>&limit=<1-500>` → `{identities: [{id, kind, value, user_id, user_email, assigned_by, assigned_at, first_seen_at, last_seen_at, sessions}]}`: the client identities seen through shared tokens. CLI `agnes admin telemetry identities`; MCP `admin_telemetry_identities`.
 - /api/admin/telemetry/identities/{identity_id} — `PUT {user}` (an e-mail or user id; `404` for an unknown identity or user) assigns the identity to an account and moves its unassigned and admin-assigned sessions there (never token-, upload-, management- or client-owned ones) → the identity plus `reowned_sessions`; `DELETE` → `204` removes the assignment and returns its admin-assigned sessions to unassigned. CLI `agnes admin telemetry assign|unassign`; MCP `admin_telemetry_identity_assign`, `admin_telemetry_identity_unassign`. `422 user_not_assignable` for an inactive or non-human account. Postgres only (`501` on DuckDB).
 

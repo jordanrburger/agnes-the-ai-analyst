@@ -136,7 +136,7 @@ def _serialize(r: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _recipe_scope(user, conn: duckdb.DuckDBPyConnection) -> frozenset[str] | None:
+def _recipe_scope(user, conn: duckdb.DuckDBPyConnection | None) -> frozenset[str] | None:
     allowed = get_accessible_ids(user, ResourceType.RECIPE.value, conn)
     if allowed is None and elevation_paused(user.get("id")):
         return _allowed_ids_for_user(user["id"], ResourceType.RECIPE.value, conn)
@@ -225,6 +225,17 @@ class RecipeDetail(BaseModel):
     related_tables: list[RecipeRelatedTable] = []
 
 
+def visible_recipe_by_slug(
+    slug: str,
+    user: dict[str, Any],
+    conn: duckdb.DuckDBPyConnection | None = None,
+) -> dict[str, Any] | None:
+    recipe = recipes_repo().get_by_slug(slug)
+    if not recipe or not _recipe_visible(recipe, _recipe_scope(user, conn)):
+        return None
+    return recipe
+
+
 @public_router.get("/{slug}/detail", response_model=RecipeDetail)
 def get_recipe_detail(
     slug: str,
@@ -232,11 +243,8 @@ def get_recipe_detail(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Recipe detail for the /catalog/r/{slug} page — the recipe plus its related tables resolved to id and name."""
-    repo = recipes_repo()
-    r = repo.get_by_slug(slug)
-    if not r:
-        raise HTTPException(status_code=404, detail="recipe_not_found")
-    if not _recipe_visible(r, _recipe_scope(user, conn)):
+    r = visible_recipe_by_slug(slug, user, conn)
+    if r is None:
         raise HTTPException(status_code=404, detail="recipe_not_found")
     table_repo = table_registry_repo()
     related_tables = []

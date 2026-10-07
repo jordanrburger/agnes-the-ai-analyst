@@ -76,6 +76,7 @@
                 the row object; this record means "on the socket, not yet
                 acknowledged" and lives on the state. */
              pending: null,
+             ran: [],
              get busy() { return this.phase !== null; } };
   }
 
@@ -100,6 +101,19 @@
     if (phase.kind === 'tool') return 'Running ' + bareTool(phase.tool) + '…';
     var label = PHASE_LABELS[phase.kind];
     return typeof label === 'function' ? label(phase.tool) : label;
+  }
+  function activityTrail(ran) {
+    var counts = new Map();
+    (ran || []).forEach(function (call) { counts.set(call.tool, (counts.get(call.tool) || 0) + 1); });
+    if (!counts.size) return '';
+    var sameBare = new Map();
+    counts.forEach(function (n, tool) { var b = bareTool(tool); sameBare.set(b, (sameBare.get(b) || 0) + 1); });
+    var names = [];
+    counts.forEach(function (n, tool) {
+      var name = sameBare.get(bareTool(tool)) > 1 ? String(tool) : bareTool(tool);
+      names.push(n > 1 ? name + ' ×' + n : name);
+    });
+    return 'ran ' + names.join(', ');
   }
 
   /* Opaque per-submit id, the same role as the web chat's `client_msg_id`:
@@ -566,7 +580,11 @@
                 var k = state.phase && state.phase.kind;
                 if (k === 'starting' || k === 'tool' || k === 'tool_input') setPhase({ kind: 'thinking' }); else onUpdate();
               } else if (frame.type === 'tool_result') {
-                if (state.phase && state.phase.kind === 'tool') setPhase({ kind: 'thinking' });
+                var callId = frame.tool_use_id || frame.id || null;
+                if (!callId || !state.ran.some(function (call) { return call.id === callId; })) {
+                  state.ran.push({ id: callId, tool: frame.tool });
+                }
+                if (state.phase && state.phase.kind === 'tool') setPhase({ kind: 'thinking' }); else onUpdate();
               } else if (frame.type === 'assistant_message') {
                 var raw = frame.content || state.stream || '';
                 if (onAssistant) {
@@ -798,7 +816,7 @@
       var own = state;
       var row = { role: 'user', text: text, pending: true };
       state.msgs.push(row);
-      state.draft = ''; state.err = null; state.errKind = null; state.stream = '';
+      state.draft = ''; state.err = null; state.errKind = null; state.stream = ''; state.ran = [];
       setPhase({ kind: 'resolving', label: resolveLabel });
       return new Promise(function (resolve, reject) {
         function unsent(e) {
@@ -939,4 +957,5 @@
   window.BuilderPreview = create;
   window.BuilderPreview.errorCopy = errorCopy;
   window.BuilderPreview.phaseLabel = phaseLabel;
+  window.BuilderPreview.activityTrail = activityTrail;
 })(window);

@@ -75,6 +75,10 @@ afterwards, Preview says so. Choose **Restart preview** to start a fresh
 conversation with the configuration as it now stands. If a save fails
 before a conversation is running, Preview does not start and your message
 comes back to the box.
+While the agent works on an answer, Preview says what it is doing and lists
+the tools it has already used in this answer, for example
+"Thinking… · ran agnes_catalog, agnes_schema". The list starts again with
+your next message.
 
 Preview and the builder's own conversation run as chats whenever you have
 chat access, and then count against **your daily AI spend limit** — one limit

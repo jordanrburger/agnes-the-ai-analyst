@@ -2806,10 +2806,6 @@ class TestLibrarySmoke:
 
 
 class TestLibraryConnectionsSmoke:
-    COVERED_ROUTES = {
-        "GET /connections/{source_id}",
-    }
-
     def test_a_connection_is_listed_shown_and_has_a_page_on_both_backends(self, seeded_app_both):
         from src.repositories import mcp_sources_repo, tool_registry_repo
         from src.repositories.tool_registry import PASSTHROUGH
@@ -2850,9 +2846,6 @@ class TestLibraryConnectionsSmoke:
 
         page = client.get("/connections/src_smoke_tracker", headers=headers)
         assert page.status_code == 200, page.text
-        legacy = client.get("/_legacy/connections/src_smoke_tracker", headers=headers)
-        assert legacy.status_code == 200, legacy.text
-        assert "smoke_create_task" in legacy.text
 
         missing = client.get("/connections/no-such-source", headers=headers)
         assert missing.status_code == 404
@@ -4322,11 +4315,6 @@ KNOWN_UNTESTED = {
     # tests/test_web_nav_moderation_hub.py; it's an admin web page, not a fit
     # for the parameter-free smoke sweep.
     "GET /admin/store",
-    # Skill-linter admin moderation surface (v89, #687) — findings list,
-    # full-corpus audit, per-finding dismiss. Behaviour covered by
-    # tests/test_store_lint_api.py + tests/test_web_store_lint.py; the audit
-    # runs a corpus lint (LLM/FTS), not a fit for the parameter-free sweep.
-    "GET /admin/store/lint",
     "GET /api/admin/store/lint-findings",
     "POST /api/admin/store/lint-audit",
     "POST /api/admin/store/lint-dismiss",
@@ -4570,14 +4558,8 @@ KNOWN_UNTESTED = {
     "GET /admin/groups",
     "GET /admin/groups/{group_id}",
     "GET /admin/initial-workspace",
-    # Maintained digests admin page (K4, #799) — behaviorally covered in
-    # tests/test_admin_knowledge_digests_page.py (admin 200, analyst 403,
-    # unauthenticated redirect, nav link).
-    "GET /admin/knowledge-digests",
     "GET /admin/marketplaces",
-    "GET /admin/mcp-sources",
     "GET /admin/mcp-sources/{source_id}",
-    "GET /admin/mcp-tools/{tool_id}/grants",
     "GET /admin/news",
     "GET /admin/prompts",
     "GET /admin/scheduler-runs",
@@ -4597,15 +4579,9 @@ KNOWN_UNTESTED = {
     "GET /admin/workspace-prompt",
     # HTML web pages — covered by separate UI test suite
     "GET /activity-center",
-    # Admin audit view over all Data Packages / Memory Domains (catalog
-    # reshape) — rendering covered by tests/test_web_catalog_reshape.py.
-    "GET /admin/data-packages",
     # Plain alias to GET /me/activity (design doc 2026-09-23, named browse
     # destinations) — rendering covered by tests/test_rail_named_destinations.py.
     "GET /activity",
-    # A data package's own page (tables · sharing · at a glance) — rendering
-    # covered by tests/test_web_admin_package_detail.py.
-    "GET /admin/data-packages/{package_id}",
     # Agent builder (rail-layout WIP surface) — rendering covered by
     # tests/test_ui_layout_theme.py::TestRailOptIn.
     "GET /agents",
@@ -4673,7 +4649,6 @@ KNOWN_UNTESTED = {
     "GET /marketplace/info",
     "GET /me/activity",
     "GET /me/ai-connector",
-    "GET /me/connections",  # per-user MCP connect page tested in tests/test_me_connections_page.py
     "GET /me/cowork",
     "GET /me/issues",  # reporter page shell; rendering + PG gate in tests/test_issue_pages.py
     "GET /me/artifact-watches",  # static page shell; rendering in tests/test_artifacts_web.py
@@ -4807,6 +4782,9 @@ KNOWN_UNTESTED = {
     # Grant/revoke a whole MCP source at once — tested in test_keboola_chat_tools.py
     "POST /api/admin/mcp-sources/{source_id}/grants",
     "DELETE /api/admin/mcp-sources/{source_id}/grants/{group_id}",
+    "GET /api/admin/mcp-sources/{source_id}/member-access",
+    "PUT /api/admin/mcp-sources/{source_id}/member-access",
+    "DELETE /api/admin/mcp-sources/{source_id}/member-access",
     "GET /api/admin/mcp-sources",
     "GET /api/admin/mcp-sources/{source_id}",
     "GET /api/admin/mcp-catalog",

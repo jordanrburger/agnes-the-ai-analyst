@@ -425,6 +425,20 @@ DEFAULT_CLIENT = "claude-code"
 _CLIENT_BINARY = {"claude-code": "claude", "codex": "codex"}
 
 
+def _client_command(name: str) -> str | None:
+    if shutil.which(name):
+        return name
+    if name == "codex":
+        import shlex
+
+        from cli.clients import codex
+
+        found = codex._codex_cmd()
+        if found:
+            return shlex.quote(found[0])
+    return None
+
+
 def _is_default_clients(clients: list[str]) -> bool:
     return list(clients) == [DEFAULT_CLIENT]
 
@@ -658,14 +672,14 @@ def _install_hint(binary: str) -> str:
 
 def _step_preflight(clients: list[str] | None = None) -> dict:
     wanted = list(dict.fromkeys(["git", *(_CLIENT_BINARY[c] for c in (clients or [DEFAULT_CLIENT]))]))
-    missing = [name for name in wanted if shutil.which(name) is None]
+    missing = [name for name in wanted if _client_command(name) is None]
     if not missing:
-        return _row("preflight", "ok", " and ".join(wanted) + " are on PATH")
+        return _row("preflight", "ok", " and ".join(wanted) + " are installed")
     hints = "; ".join(_install_hint(name) for name in missing)
     return _row(
         "preflight",
         "failed",
-        f"missing on PATH: {', '.join(missing)} — install then re-run `agnes onboard`. {hints}",
+        f"not found on PATH: {', '.join(missing)} — install then re-run `agnes onboard`. {hints}",
     )
 
 
@@ -796,7 +810,7 @@ _CLIENT_LABEL = {"claude-code": "Claude Code", "codex": "Codex"}
 
 def _open_workspace_command(workspace: Path, client: str = DEFAULT_CLIENT) -> str:
     path = str(workspace.resolve())
-    binary = _CLIENT_BINARY[client]
+    binary = _client_command(_CLIENT_BINARY[client]) or _CLIENT_BINARY[client]
     if sys.platform == "win32":
         return f'cd "{path}"; {binary}'
     return f'cd "{path}" && {binary}'
@@ -999,7 +1013,7 @@ def onboard(
         "--client",
         help=(
             "Local client(s) to set up (repeatable): `claude-code` (default) and/or "
-            "`codex`. Each selected client's binary must be on PATH."
+            "`codex`. Each selected client must be installed: on PATH, or for Codex on macOS also the one inside the ChatGPT app."
         ),
     ),
     as_json: bool = typer.Option(

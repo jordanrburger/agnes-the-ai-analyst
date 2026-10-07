@@ -407,7 +407,7 @@ def test_mcp_source_exists_is_scoped_to_the_caller(monkeypatch: pytest.MonkeyPat
 
 
 def test_wallet_purchase_entity_404(monkeypatch: pytest.MonkeyPatch) -> None:
-    import src.repositories as repositories
+    from src import repositories
     from src.repositories import RequiresPostgresBackend
 
     lookup = ENTITIES["wallet_purchase"]
@@ -430,7 +430,7 @@ def test_wallet_purchase_entity_404(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_wallet_detail_entities_404(monkeypatch: pytest.MonkeyPatch) -> None:
-    import src.repositories as repositories
+    from src import repositories
     from src.repositories import RequiresPostgresBackend
 
     user = {"id": "u1", "email": "u1@example.com"}
@@ -782,7 +782,6 @@ def test_route_entry_carries_section_tabs_only_when_opted_in() -> None:
     assert [t["label"] for t in tabs] == ["Sources", "Tables", "Data packages", "Semantic sources"]
     assert [t["active"] for t in tabs] == [False, False, True, False]
     assert [bool(t.get("chain")) for t in tabs] == [True, True, True, False]
-    # The detail page leaves the strip out on purpose (admin_package_detail.html).
     assert "section_tabs" not in by_path["/admin/data-packages/{package_id}"]
 
 
@@ -1211,3 +1210,72 @@ def test_a_full_width_route_drops_the_centred_container(tmp_path: Path, monkeypa
     assert "full=True" in client.get("/wide").text
     real = (Path(spa.__file__).parent / "templates" / "spa_shell.html").read_text()
     assert "{% if spa_full_width %}container--full{% endif %}" in real
+
+
+class TestRecipeShellHidesWhatTheApiHides:
+    @pytest.fixture
+    def recipe_shell(self, seeded_app, shell_app: TestClient) -> TestClient:
+        route = SpaRoute(path="/catalog/r/{slug}", spa=True, chrome="app", admin=False, entity="recipe_by_slug")
+        app = FastAPI()
+        app.include_router(spa.build_spa_router([route]))
+        app.dependency_overrides[spa.get_current_user] = lambda: {
+            "id": "analyst1",
+            "email": "analyst@test.com",
+            "name": "Analyst",
+            "is_admin": False,
+        }
+        return TestClient(app)
+
+    def test_an_ungranted_recipe_answers_404(self, recipe_shell: TestClient) -> None:
+        from tests.test_api_recipe_detail import _create_recipe
+
+        _create_recipe("shell-ungranted", "Ungranted")
+        r = recipe_shell.get("/catalog/r/shell-ungranted")
+        assert r.status_code == 404
+        assert r.json()["detail"] == "recipe_not_found"
+
+    def test_a_draft_recipe_answers_404_even_with_a_grant(self, recipe_shell: TestClient) -> None:
+        from tests.test_api_recipe_detail import _create_recipe, _grant, _group_with
+
+        rid = _create_recipe("shell-draft", "Draft", status="draft")
+        _grant(_group_with("analyst1", "Analysts-shell-draft"), rid)
+        r = recipe_shell.get("/catalog/r/shell-draft")
+        assert r.status_code == 404
+        assert r.json()["detail"] == "recipe_not_found"
+
+    def test_a_granted_recipe_serves_the_shell(self, recipe_shell: TestClient) -> None:
+        from tests.test_api_recipe_detail import _create_recipe, _grant, _group_with
+
+        rid = _create_recipe("shell-granted", "Granted")
+        _grant(_group_with("analyst1", "Analysts-shell-granted"), rid)
+        r = recipe_shell.get("/catalog/r/shell-granted")
+        assert r.status_code == 200
+        assert r.text.startswith("APP|")
+
+
+class TestDocumentationPageShell:
+    @pytest.fixture
+    def doc_shell(self, seeded_app, shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+        from app import documentation
+
+        monkeypatch.setattr(documentation, "get_page", lambda slug: object() if slug == "quickstart" else None)
+        route = SpaRoute(path="/documentation/{slug}", spa=True, chrome="app", admin=False, entity="doc_page")
+        app = FastAPI()
+        app.include_router(spa.build_spa_router([route]))
+        app.dependency_overrides[spa.get_current_user] = lambda: {
+            "id": "analyst1",
+            "email": "analyst@test.com",
+            "name": "Analyst",
+            "is_admin": False,
+        }
+        return TestClient(app)
+
+    def test_an_unknown_slug_answers_the_jinja_404(self, doc_shell: TestClient) -> None:
+        r = doc_shell.get("/documentation/nope")
+        assert r.status_code == 404
+        assert r.json()["detail"] == "Documentation page not found"
+
+    def test_a_visible_page_serves_the_shell(self, doc_shell: TestClient) -> None:
+        r = doc_shell.get("/documentation/quickstart")
+        assert r.status_code == 200
+        assert r.text.startswith("APP|")

@@ -70,12 +70,18 @@ PR rather than letting it land ungated.
    produce is a pattern change (`.claude/rules/frontend-patterns.md`) and is
    reported to #3131, not hand-styled in the feature.
 4. **Compose the route from an archetype** in `web/src/patterns/`
-   (`IndexPage`, `DetailPage`, `FormPage`) — a route file is data hooks plus
-   one archetype, never hand-built layout (`.claude/rules/frontend-patterns.md`).
+   (`IndexPage`, `DetailPage`, `FormPage`, `ProseView`) — a route file is data
+   hooks plus one archetype, never hand-built layout
+   (`.claude/rules/frontend-patterns.md`).
    `IndexPage` and `DetailPage` come from the `patterns` barrel; `FormPage` is
-   imported from `patterns/FormPage`, so the DS form runtime it carries stays
-   in the form page's own lazy chunk instead of the shared `patterns-*.js`
-   chunk every flipped page loads (see *Bundle budget* below).
+   imported from `patterns/FormPage` and `ProseView` from `patterns/ProseView`,
+   so the DS form and Markdown runtimes they carry stay in their own lazy
+   chunks instead of the shared `patterns-*.js` chunk every flipped page loads
+   (see *Bundle budget* below). `FormPage`
+   covers text, number, multiline, toggle, select, write-only secret
+   (stored / not stored, or pinned read-only by an environment variable) and
+   read-only fields, per-section badges and intro, and a "Test connection"
+   action; `/admin/datasource-credentials` is the reference consumer.
    Page-specific parts (columns, forms, API calls) live under
    `web/src/features/<page>/`. The archetype guard
    (`web/src/patterns/archetype-guard.test.ts`) fails a route whose root is
@@ -141,6 +147,11 @@ PR rather than letting it land ungated.
   `agnes.indexView:<storageKey>` when a key is given. `cards.defaultView`
   (`'table'` unless set) is the view shown until the viewer picks one — a
   page whose legacy twin was a card grid opens on `'cards'`.
+  A card that opens a record renders `IndexCardLink` (`href`, `title`,
+  `description?`, `detail?`) and the body sets `onRowActivate` to the same
+  URL: the link spans the card and reads as card text, so a click anywhere on
+  the card opens the record. A hand-written `<a>` in a card picks up the SPA's
+  primary link color and underline instead (`/documentation`, `/admin/studio`).
   `body.rowClassName(row)` adds classes to that record's `<tr>` or card
   `<article>` (a revoked or expired record's tint), alongside the pattern's
   own. `/admin/studio/suggestions` is the example.
@@ -427,6 +438,55 @@ before this change (`patterns-*.js` at 43.35 kB, not the 31.55 kB above), so
 the 150 KB guard is exceeded independently of `FormPage` and the figures above
 are out of date.
 
+**`ProseView` stays out of the barrel (2026-10-07, #3131).** Same reason: it
+carries `react-markdown` and `remark-gfm` through the DS `Markdown`, which a
+page without a document must not download. The archetype guard accepts
+`patterns/ProseView`.
+
+**`ProseView` and untrusted Markdown.** The DS `Markdown` is `react-markdown`
+v10 with `remark-gfm`, no `rehype-raw` and the default URL transform: raw
+`<script>`, `<iframe>` and event-handler HTML render as escaped text, and
+`javascript:`, `vbscript:` and `data:` URLs (also entity-encoded) lose their
+`href`/`src`. `ProseView.test.tsx` pins that. A page that needs raw HTML in
+its document therefore cannot use the pattern; that is a pattern decision, not
+a reason to add a second sanitizer. Headings get their ids from the ATX lines
+of the source (`patterns/prose.ts`, the same slugging as the server's
+`app/documentation.py`), and callouts rely on the `> [!NOTE]` convention.
+
+## Spacing and frames
+
+A page built from the archetypes needs no spacing of its own. When one looks
+off — a box drawn inside a box, a one-line empty state 180 px tall, a link in
+the browser's default blue — the fault is in `web/src/patterns/`, and the fix
+goes there so every page gets it at once. What the patterns already guarantee:
+
+| You write | You get |
+|---|---|
+| `IndexBody` as a `SectionCard` / `DetailSection` body (`data-table` or `ds-table`) | The table bleeds to the card's edges: no border, no radius, no inset; cell padding lines up with the card header. Do not wrap it in a `div`, or the bleed does not apply. |
+| `StateView` anywhere | One layer of padding, left-aligned. Inside a card or a table row it drops its own frame and becomes a line of text; `blocked` and `failed` keep their tone as a tinted line with a coloured left edge. |
+| Several `<p>` / lists in a card body | 8 px between them. |
+| A plain `<a href>` without a class | The primary colour, underlined. |
+
+Do not patch around a pattern with `tw:` margins, paddings or gaps in a
+feature or route file: the next page copies the patch, not the fix. The
+evidence of how often that has happened is `tw:m-0` in 31 files.
+
+`web/gates/layout.spec.ts` (`pnpm --dir web gates:layout`) renders every
+`spa: true` page and fails on three defects, each measured in the browser
+rather than read from the source:
+
+- **`ua-link`** — a visible link inside `#agnes-spa` painted in the browser's
+  default link colour.
+- **`nested-frame`** — a bordered box at least 240 × 48 px holding text,
+  inside another such box (code blocks are not counted as boxes).
+- **`stacked-padding`** — the first line of text in a bordered box, in
+  reading order, sits more than 40 px from its top or left edge, the
+  signature of two padded layers.
+
+It runs as part of `pnpm gates` in CI (`frontend-gates.yml`). It has no
+allowlist: a finding is fixed in the pattern, or the pattern grows the
+variant the page needs.
+
 ## Gotchas
 
 - **Never fetch relative URLs in tests** — Node's `Request` rejects them; pass
@@ -515,9 +575,50 @@ Two things read it:
 
 **Building a React head behind `spa: false` adds a `staged` entry.**
 **Flipping a page moves it to `mirrors`**, or adds it there (step 7 of *Adding
-a page*). **Deleting the Jinja template removes it**, in the same commit — which makes the file the
+a page*). **Deleting the Jinja template removes it**, in the same commit (see *Deleting a Jinja twin* below) — which makes the file the
 migration's burn-down list. A React page that never had a Jinja head is not a
 mirror: give it `"legacy": false` in `web/spa-routes.json` instead.
+
+### Deleting a Jinja twin
+
+A twin is deleted in one PR, page by page or in a batch, once the React page has
+been the one users see for a release. The PR does all of this, because each
+item is something a guard or a stale assertion would otherwise keep alive:
+
+1. **Check the shell covers the handler.** `app/web/spa.py` already carries the
+   guard, `admin`/`access` check and `entity` lookup from the route's
+   `web/spa-routes.json` entry. Read the Jinja handler once more: a redirect,
+   a 404 or a gate it has that the entry does not declare is ported into the
+   entry (or `GUARDS` / `ACCESS` / `ENTITIES`) first, and the PR body says so.
+2. **Delete the Jinja side.** The template, the `@router.get` handlers for the
+   canonical path and for `f"{LEGACY_MIRROR_PREFIX}<path>"`, any helper only
+   those handlers called, and the page-only script or stylesheet once a
+   `git grep` finds no other reader. A stylesheet the React route links through
+   `stylesheets` stays; so does anything shared (`filter_toolbar.js`,
+   `ds_dropdown.*`, the `_fbar_card` macros).
+3. **Drop the registrations.** Remove the `GET /_legacy<path>` rows from
+   `src/audit_posture.py` (the canonical row stays while the shell route is
+   audited through it), set `"legacy": false` in `web/spa-routes.json`, and
+   delete the page's entry from `web/mirrors.json`. `tests/test_frontend_mirrors.py`
+   fails if a `legacy: false` route still serves a `/_legacy` path or still has
+   a mirror entry.
+4. **Re-aim the tests.** A test that asserted Jinja HTML or requested
+   `/_legacy<path>` is deleted when the behavior is also covered through the
+   API, and rewritten against the API when it is not. Keep three tests per page:
+   the canonical path serves the shell (`id="agnes-spa"`), a user without access
+   is refused, and a missing entity answers 404. Take the page's pair out of
+   `tests/test_legacy_mirror_chrome.py`, its seeds out of
+   `tests/test_spa_role_parity.py` only when nothing else uses them, and any
+   allowlist entry that named the template.
+5. **Clean the gates.** Keep the page in `web/gates/pages.json`: the a11y gate
+   and the parity selftest still run on it. Delete the `masks` and `reason`
+   that existed only because the two heads differed, and any spec that compared
+   the React page with `/_legacy`.
+6. **Leave history alone.** Released changelog entries, `docs/superpowers/` and
+   `.test_durations` keep their old names.
+
+Check with a `git grep` for each template name and for `_legacy<path>`: the only
+hits left are the history in item 6.
 
 ## Building a new feature while the migration is running
 
