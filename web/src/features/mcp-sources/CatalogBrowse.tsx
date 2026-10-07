@@ -13,7 +13,7 @@ import { McpIcon } from './McpIcon'
 import { sourceStatus } from './status'
 import type { CatalogEntry, MCPSource } from './types'
 
-export const CUSTOM_MCP_HREF = '/admin/mcp-sources/new'
+export const CUSTOM_MCP_HREF = '/admin/mcp-sources/new?from=admin'
 
 export interface BrowseState {
   term: string

@@ -230,8 +230,8 @@ _Avoid_: Stuck review, paused review
 ## Artifacts
 
 **Artifact**:
-A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments.
-_Avoid_: Publication, page, report (as the name of the thing)
+A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
+_Avoid_: Publication, page, report (as the name of the thing); artifact (for an uploaded or generated file)
 
 **Access request**:
 A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.

@@ -6,7 +6,7 @@ order: 40
 requires: notifications
 ---
 
-{{ brand }} keeps a short list of things that concern you: someone asked for access to an artifact you own, someone mentioned you in a comment, an artifact was shared with you, one of your scheduled agents needs you, and similar. Open [Notifications](/notifications) to see them. The **Notifications** entry in the navigation shows how many you have not read yet.
+{{ brand }} keeps a short list of things that concern you: someone asked for access to an artifact you own, someone mentioned you in a comment, an artifact was shared with you, one of your scheduled agents needs you, and similar. Open [Notifications](/notifications) to see them. The **Notifications** bell beside your account shows how many you have not read yet; on a phone or tablet, a dot on the menu button tells you there is something unread.
 
 ## What each notification tells you
 
@@ -40,5 +40,5 @@ Your own assistant can read the same list through the MCP tools `notifications_l
 
 ## Tips
 
-- Clear what you have dealt with, so the number in the navigation means something new.
+- Clear what you have dealt with, so the number on the bell means something new.
 - If you expected a notification and do not see it, check the page where the work lives — the inbox is a convenience copy, not the record.
