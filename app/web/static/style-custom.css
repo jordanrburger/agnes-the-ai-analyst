@@ -4786,7 +4786,7 @@ a.news-cta:hover { background: #0056A3; }
    every honest CTA without inventing a 5th amber-fill axis. */
 
 /* `.btn-required` — amber-disabled affordance for the "already in stack,
-   mandated by your org" state on catalog_package_detail + memory_domain_detail.
+   mandated by your org" state on memory_domain_detail.
    Always paired with the `disabled` attribute, so the base `.btn:disabled`
    rule below applies its opacity wash on top of the amber accent. Uses the
    canonical --ds-accent-warn-* vocabulary so a future warn-palette tweak

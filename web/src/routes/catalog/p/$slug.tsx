@@ -79,6 +79,7 @@ function CatalogPackageDetailRoute() {
     <DetailPage<DataPackageDetail>
       query={query}
       header={(pkg) => ({
+        eyebrow: 'Data package',
         title: pkg.name,
         subtitle: pkg.description || undefined,
         back: backFor(pkg),

@@ -2,16 +2,6 @@
   "$comment": "Pages that currently have TWO heads: a React page and the Jinja twin it was migrated from. One entry per flipped page, added by the PR that flips it and deleted by the PR that deletes the Jinja template, so the file is also the migration's burn-down list. scripts/frontend_mirror_notice.py reads it on every edit; tests/test_frontend_mirrors.py keeps it in step with web/spa-routes.json. `staged` lists the pages whose React head is already built while spa-routes.json still says spa:false: Jinja is what users see, but both heads exist, so an edit to either gets the same notice. The PR that adds such a React head adds its `staged` entry; the PR that flips the page moves the entry to `mirrors`. A React page that never had a Jinja head does not belong here: its spa-routes.json entry says \"legacy\": false instead.",
   "mirrors": [
     {
-      "route": "/catalog/p/{slug}",
-      "legacy_route": "/_legacy/catalog/p/{slug}",
-      "flipped": "2026-10-07",
-      "heads": {
-        "jinja": ["app/web/templates/catalog_package_detail.html"],
-        "react": ["web/src/routes/catalog/p/$slug.tsx", "web/src/features/catalog-package-detail/"]
-      },
-      "shared": []
-    },
-    {
       "route": "/admin/agents",
       "legacy_route": "/_legacy/admin/agents",
       "flipped": "2026-10-06",

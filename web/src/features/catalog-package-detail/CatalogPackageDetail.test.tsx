@@ -202,13 +202,13 @@ describe('CatalogPackageDetail — header', () => {
     expect(screen.queryByRole('link', { name: 'Ask Agnes' })).not.toBeInTheDocument()
   })
 
-  it('offers Download locally to an auto-member whose package is in the stack but not kept locally', async () => {
+  it('offers Keep a local copy to an auto-member whose package is in the stack but not kept locally', async () => {
     mount(
       PATH,
       ok(pkg({ effective_requirement: 'available', in_stack: true, materialized: false })),
     )
-    expect(await screen.findByRole('button', { name: 'Download locally' })).toBeInTheDocument()
-    expect(screen.getByText('Not downloaded.')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Keep a local copy' })).toBeInTheDocument()
+    expect(screen.getByText('Not downloaded')).toBeInTheDocument()
   })
 })
 
@@ -219,22 +219,22 @@ describe('CatalogPackageDetail — availability and subscribe/unsubscribe', () =
       ok(pkg({ effective_requirement: 'available', materialized: false, deliverable: false })),
     )
     await screen.findByRole('heading', { name: 'Revenue Core' })
-    expect(screen.queryByRole('button', { name: 'Download locally' })).not.toBeInTheDocument()
-    expect(screen.getByText('Coming soon.')).toBeInTheDocument()
-    expect(screen.queryByText('Not downloaded.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Keep a local copy' })).not.toBeInTheDocument()
+    expect(screen.getByText('Coming soon')).toBeInTheDocument()
+    expect(screen.queryByText('Not downloaded')).not.toBeInTheDocument()
   })
 
   it('shows no download button and an Automatic note when required', async () => {
     mount(PATH, ok(pkg({ effective_requirement: 'required', in_stack: true, materialized: true })))
     await screen.findByRole('heading', { name: 'Revenue Core' })
-    expect(screen.queryByRole('button', { name: 'Download locally' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Keep a local copy' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Remove local copy' })).not.toBeInTheDocument()
-    expect(screen.getByText('Automatic — always downloaded.')).toBeInTheDocument()
+    expect(screen.getByText('Automatic')).toBeInTheDocument()
   })
 
-  it('offers Download locally when available and not in stack, and downloads on click', async () => {
+  it('offers Keep a local copy when available and not in stack, and downloads on click', async () => {
     mount(PATH, ok(pkg({ effective_requirement: 'available', materialized: false })))
-    const button = await screen.findByRole('button', { name: 'Download locally' })
+    const button = await screen.findByRole('button', { name: 'Keep a local copy' })
     handlers.set('POST /api/stack/subscribe', () => json({}))
     handlers.set(
       'GET /api/data-packages/revenue-core/detail',
@@ -255,7 +255,7 @@ describe('CatalogPackageDetail — availability and subscribe/unsubscribe', () =
 
   it('toasts an error when the download fails', async () => {
     mount(PATH, ok(pkg({ effective_requirement: 'available', materialized: false })))
-    const button = await screen.findByRole('button', { name: 'Download locally' })
+    const button = await screen.findByRole('button', { name: 'Keep a local copy' })
     handlers.set('POST /api/stack/subscribe', () => json({ detail: 'boom' }, 500))
     fireEvent.click(button)
     expect(await screen.findByText(/Failed to download locally/)).toBeInTheDocument()
@@ -375,15 +375,15 @@ describe('CatalogPackageDetail — aside facts and owner', () => {
 })
 
 describe('CatalogPackageDetail — admin-only manage link', () => {
-  it('shows a Manage this package link for an admin', async () => {
+  it('shows a Manage in Admin link for an admin', async () => {
     mount(PATH, ok(pkg()), true)
-    const link = await screen.findByRole('link', { name: 'Manage this package' })
+    const link = await screen.findByRole('link', { name: 'Manage in Admin' })
     expect(link).toHaveAttribute('href', '/admin/data-packages/pkg1')
   })
 
   it('omits the manage link for a non-admin', async () => {
     mount(PATH, ok(pkg()), false)
     await screen.findByRole('heading', { name: 'Revenue Core' })
-    expect(screen.queryByText('Manage this package')).not.toBeInTheDocument()
+    expect(screen.queryByText('Manage in Admin')).not.toBeInTheDocument()
   })
 })

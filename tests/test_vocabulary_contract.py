@@ -138,7 +138,7 @@ def test_granted_data_does_not_borrow_the_agents_verb():
     gave — which is exactly the bug the single label used to have.
     """
     assert vocabulary.KEEP_LOCAL != vocabulary.ADD
-    for name in ("catalog_package_detail.html", "memory_domain_detail.html"):
+    for name in ("memory_domain_detail.html",):
         text = _renderable_text((TEMPLATES / name).read_text())
         assert vocabulary.ADD not in text, f"{name} offers the agents verb for a local copy"
 

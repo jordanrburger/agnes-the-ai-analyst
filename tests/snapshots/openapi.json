@@ -122187,65 +122187,6 @@
         ]
       }
     },
-    "/catalog/p/{slug}": {
-      "get": {
-        "description": "Per-package drill-down \u2014 header + table list (Task 8.3 of v49 plan).\n\nRBAC: admin god-mode or grant on this package. The page mirrors the\nsurface of ``GET /api/data-packages/{slug}`` (which carries the\ntelemetry emit + audit-log path) \u2014 the JS side also issues GET on\nthat endpoint so behavior is identical regardless of entry point.",
-        "operationId": "catalog_package_detail_catalog_p__slug__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Catalog Package Detail",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/catalog/r/{slug}": {
       "get": {
         "description": "Per-recipe drill-down \u2014 title, description, SQL template, related\ntables. Admins see every recipe (incl. drafts); non-admins see only\n``prod`` recipes their groups have a ``resource_grants`` row for.\nReturns 404 (not 403) so unprivileged callers can't probe for the\nexistence of a recipe they aren't allowed to know about.",

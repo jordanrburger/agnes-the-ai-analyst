@@ -69,7 +69,7 @@
 
 {#- ``paper`` gates the whole vocabulary, and it is a PARAMETER rather than a
     context read on purpose. This macro is imported WITHOUT ``with context`` at
-    several callsites (e.g. catalog_package_detail.html), where ``instance_theme``
+    several callsites, where ``instance_theme``
     would resolve to Undefined — falsey, so the gate would appear to work while
     gating nothing, which is exactly how the unscoped-sheet leak happened.
 
