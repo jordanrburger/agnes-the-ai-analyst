@@ -147,14 +147,15 @@ async def _async_noop():
     return None
 
 
-def _run_warmup(monkeypatch, trigger):
+def _run_warmup(monkeypatch, trigger, registered_at=None, cache_repo_error=None):
     from datetime import datetime, timedelta
 
     from app.api import cache_warmup
 
     now = datetime.now(UTC)
     fake_rows = [
-        {"id": tid, "query_mode": "remote", "source_type": "bigquery"} for tid in ("fresh_t", "stale_t", "missing_t")
+        {"id": tid, "query_mode": "remote", "source_type": "bigquery", "registered_at": registered_at}
+        for tid in ("fresh_t", "stale_t", "missing_t")
     ]
     cache = [
         {"table_id": "fresh_t", "refreshed_at": now - timedelta(minutes=5)},
@@ -164,6 +165,8 @@ def _run_warmup(monkeypatch, trigger):
 
     class FakeCacheRepo:
         def list_all(self):
+            if cache_repo_error is not None:
+                raise cache_repo_error
             return list(cache)
 
     monkeypatch.delenv("SCHEDULER_BQ_METADATA_REFRESH_INTERVAL", raising=False)
@@ -192,3 +195,18 @@ def test_manual_warmup_still_warms_every_row(monkeypatch):
 
     assert sorted(warmed) == ["fresh_t", "missing_t", "stale_t"]
     assert state.completed == 3
+
+
+def test_startup_warmup_refreshes_a_row_edited_after_its_metadata(monkeypatch):
+    from datetime import datetime
+
+    warmed, _ = _run_warmup(monkeypatch, "startup", registered_at=datetime.now(UTC))
+
+    assert sorted(warmed) == ["fresh_t", "missing_t", "stale_t"]
+
+
+def test_startup_warmup_warms_every_row_when_freshness_is_unreadable(monkeypatch):
+    warmed, state = _run_warmup(monkeypatch, "startup", cache_repo_error=RuntimeError("db down"))
+
+    assert sorted(warmed) == ["fresh_t", "missing_t", "stale_t"]
+    assert state.completed_at is not None

@@ -107,13 +107,15 @@ async def _warm_catalog_caches_bg(
         "run_id": run_id, "trigger": trigger, "total": state.total,
     }})
 
-    fresh_ids = (
-        await asyncio.to_thread(_fresh_metadata_ids)
-        if state.trigger == "startup" else set()
-    )
+    fresh_since: dict[str, datetime] = {}
+    if state.trigger == "startup":
+        try:
+            fresh_since = await asyncio.to_thread(_fresh_metadata_refreshed_at)
+        except Exception:
+            logger.warning("cache warmup: metadata freshness unreadable, warming every row", exc_info=True)
     to_warm = []
     for r in rows:
-        if r["id"] in fresh_ids:
+        if _still_fresh(r, fresh_since.get(r["id"])):
             rs = state.rows[r["id"]]
             rs.status = "fresh"
             rs.completed_at = _now_iso()
@@ -147,7 +149,7 @@ def _list_remote_rows() -> list[dict]:
     ]
 
 
-def _fresh_metadata_ids() -> set[str]:
+def _fresh_metadata_refreshed_at() -> dict[str, datetime]:
     from app.api.bq_metadata_refresh import (
         _scheduler_interval_seconds,
         compute_freshness,
@@ -156,10 +158,29 @@ def _fresh_metadata_ids() -> set[str]:
 
     interval = _scheduler_interval_seconds()
     return {
-        c["table_id"]
+        c["table_id"]: c["refreshed_at"]
         for c in bq_metadata_cache_repo().list_all()
         if compute_freshness(c, fresh_threshold=interval) == "fresh"
     }
+
+
+def _as_utc(value) -> datetime | None:
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _still_fresh(row: dict, refreshed_at) -> bool:
+    refreshed = _as_utc(refreshed_at)
+    if refreshed is None:
+        return False
+    registered = _as_utc(row.get("registered_at"))
+    return registered is None or refreshed > registered
 
 
 async def _warm_one(
