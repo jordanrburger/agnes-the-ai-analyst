@@ -294,6 +294,19 @@ class TestGrants:
         assert r.json()["grants"] == {"added": 0, "updated": 1, "removed": 0}
         assert _grants()["create_issue"] == {sales: False}
 
+    def test_changing_the_groups_keeps_a_per_tool_write_opt_in(self, pg, upstream):
+        from src.repositories import tool_registry_repo
+
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        ops = _group("Ops")
+        c, token = pg["client"], pg["admin_token"]
+        c.put(_url(), json={"group_ids": [sales]}, headers=_h(token))
+        tool_registry_repo().add_grant(f"{SOURCE_ID}__create_issue", sales, allow_mutating=True)
+        r = c.put(_url(), json={"group_ids": [sales, ops]}, headers=_h(token))
+        assert r.json()["grants"]["updated"] == 0
+        assert _grants()["create_issue"] == {sales: True, ops: False}
+
     def test_narrowing_the_groups_takes_their_tool_grants_away(self, pg, upstream):
         _seed_source(scope="shared")
         sales = _group("Sales", "analyst1")

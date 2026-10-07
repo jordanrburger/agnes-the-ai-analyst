@@ -205,9 +205,17 @@ def set_member_access(
 ) -> tuple[dict[str, Any], GrantSync]:
     _require_source(source_id)
     groups = _resolve_groups(group_ids)
+    held = get_member_access(source_id)
+    writes_unchanged = held is not None and bool(held["allow_writes"]) == bool(allow_writes)
     row = _repo().upsert(source_id, allow_writes=allow_writes, actor_id=actor_id)
     previous = _replace_source_grants(source_id, groups, actor_id)
-    sync = sync_tool_grants(source_id, group_ids=groups, allow_writes=allow_writes, dropped_group_ids=previous)
+    sync = sync_tool_grants(
+        source_id,
+        group_ids=groups,
+        allow_writes=allow_writes,
+        dropped_group_ids=previous,
+        only_missing=writes_unchanged,
+    )
     return {**row, "group_ids": groups}, sync
 
 

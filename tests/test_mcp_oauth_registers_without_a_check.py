@@ -156,6 +156,12 @@ def test_a_registered_client_is_not_registered_again():
     assert got["result"] is True and got["calls"] == []
 
 
+def test_a_changed_url_registers_the_client_again():
+    assert "readyForSignIn(id, editing.hasOAuthClient && editing.url === draft.url.trim())" in _fn(
+        MCP_JS.read_text(encoding="utf-8"), "saveEdit"
+    )
+
+
 def test_a_failed_client_registration_lands_on_the_source_page():
     expr = "readyForSignIn('notion', false).then(function (s) { leaveTo('notion', s); return s; })"
     got = _calls({}, None, expr, fail="/oauth/register")

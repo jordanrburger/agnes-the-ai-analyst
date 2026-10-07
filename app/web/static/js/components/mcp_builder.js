@@ -750,7 +750,7 @@
         if (draft.groups.length || !editing.memberAccess.enabled) return null;
         return api(sourcePath(id) + '/member-access', { method: 'DELETE' });
       })
-      .then(function () { return readyForSignIn(id, editing.hasOAuthClient); })
+      .then(function () { return readyForSignIn(id, editing.hasOAuthClient && editing.url === draft.url.trim()); })
       .then(function (signIn) { leaveTo(id, signIn); })
       .catch(function (e) {
         saveErr = (e && e.message) || 'Could not save the changes.';
@@ -1070,7 +1070,8 @@
         'The variable name is what the source stores and what you will see afterwards.</div>';
     } else if (draft.auth_method === 'oauth') {
       body += '<div class="ag-note">Each analyst connects their own account in the browser. ' +
-        'Register the OAuth client on the source page after saving.</div>';
+        'Saving registers the OAuth client and takes you to the sign-in page. A server that does not ' +
+        'register clients on its own is set up by hand on the source page.</div>';
     } else {
       body += '<div class="ag-note">Nothing is sent with the connection. Fine for a server ' +
         'that is already reachable only from inside your network.</div>';
