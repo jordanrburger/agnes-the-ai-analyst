@@ -1374,8 +1374,16 @@ async def acknowledge_agent_run(
     Does NOT change `status`: acknowledging is about the reader, not about
     rewriting what the run did, so a failed run stays failed and simply
     stops asking. Idempotent — a second call is not a second event.
+
+    Owner only: the owner's session or PAT, or this agent's own agent PAT.
+    A run asks its owner, so only its owner may say it has been seen — a
+    grantee who may RUN a shared agent, admin included, may not silence the
+    owner's notice. `403 agent_run_acknowledge_owner_only`, not a 404: the
+    grantee can already read the run.
     """
     row = _load_own_run(principal.agent, run_id)
+    if row.get("owner_user_id") != principal.user["id"]:
+        raise HTTPException(status_code=403, detail={"code": "agent_run_acknowledge_owner_only"})
     agent_runs_repo().acknowledge(row["id"], principal.user["id"])
     return _serialize_run(_load_own_run(principal.agent, run_id))
 

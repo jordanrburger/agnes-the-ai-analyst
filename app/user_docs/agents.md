@@ -163,7 +163,8 @@ turned on for any of your groups — ask an admin.
 
 An agent shared with one of your groups appears in your own list at
 [Agents](/agents), marked with its owner. You can chat with it, but only the
-owner can change or delete it.
+owner can change or delete it, or dismiss its runs that are asking for
+attention.
 
 To share one of your agents with a group, ask an admin — agent sharing is
 managed by admins, and on some instances a share request waits for an
