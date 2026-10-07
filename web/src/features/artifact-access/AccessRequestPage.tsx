@@ -14,12 +14,19 @@ export const navigation = { go: (url: string) => window.location.assign(url) }
 
 const REDIRECT_WINDOW_MS = 60_000
 
-export function claimReaderRedirect(share: string, now: number = Date.now()): boolean {
-  const key = `artifact-access-redirect:${share}`
+export function claimReaderRedirect(
+  email: string,
+  share: string,
+  now: number = Date.now(),
+): boolean {
+  const key = `artifact-access-redirect:${email.toLowerCase()}:${share}`
   try {
-    const last = Number(window.sessionStorage.getItem(key) ?? 0)
-    if (now - last < REDIRECT_WINDOW_MS) return false
-    window.sessionStorage.setItem(key, String(now))
+    const stored: unknown = JSON.parse(window.sessionStorage.getItem(key) ?? '[]')
+    const recent = (Array.isArray(stored) ? stored : []).filter(
+      (t): t is number => typeof t === 'number' && now - t < REDIRECT_WINDOW_MS,
+    )
+    if (recent.length > 0) return false
+    window.sessionStorage.setItem(key, JSON.stringify([...recent, now]))
   } catch {
     return true
   }
@@ -121,9 +128,9 @@ export function AccessRequestPage({ client, share, email }: AccessRequestPagePro
   const [looped, setLooped] = useState(false)
   useEffect(() => {
     if (!readerUrl) return
-    if (claimReaderRedirect(share)) navigation.go(readerUrl)
+    if (claimReaderRedirect(email, share)) navigation.go(readerUrl)
     else setLooped(true)
-  }, [readerUrl, share])
+  }, [readerUrl, email, share])
 
   if (share === '' || (query.error instanceof ApiError && query.error.status === 404)) {
     return <StateView state="not_found" message="This page could not be found." />

@@ -67,3 +67,27 @@ def test_admin_who_owns_the_artifact_still_has_access(hosts, admin, monkeypatch)
     artifacts_repo().artifact["owner_user_id"] = "admin1"
     response = admin.get(MINE)
     assert response.json()["state"] == "has_access"
+
+
+def test_view_as_admin_without_a_grant_is_bounced_before_access_is_decided(hosts, admin):
+    from app.auth.view_as import VIEW_AS_COOKIE, sign_ticket
+    from src.repositories import artifacts_repo
+
+    artifacts_repo().artifact["owner_user_id"] = "analyst1"
+    cross = {"Sec-Fetch-Site": "cross-site"}
+    first = admin.get(f"/artifacts/handoff?share={SHARE}&n=abc", headers=cross, follow_redirects=False)
+    assert first.status_code == 200
+    assert "http-equiv" in first.text
+
+    admin.cookies.set(
+        VIEW_AS_COOKIE,
+        sign_ticket(
+            viewer_user_id="admin1",
+            viewer_email="admin@test.com",
+            target_user_id="analyst1",
+            target_email="analyst@test.com",
+        ),
+    )
+    second = admin.get(f"/artifacts/handoff?share={SHARE}&n=abc&b=1", headers=cross, follow_redirects=False)
+    assert second.status_code == 302
+    assert "/_handoff?c=" in second.headers["location"]
