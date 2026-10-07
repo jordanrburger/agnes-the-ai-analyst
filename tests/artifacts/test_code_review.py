@@ -86,7 +86,7 @@ def env(monkeypatch, svc, jobs, groups):
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: svc.repo)
     monkeypatch.setenv("AGNES_ARTIFACTS_CODE_REVIEW_ENABLED", "1")
     notes: list[tuple[str, dict]] = []
-    monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload: notes.append((user, payload)))
+    monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload, **_: notes.append((user, payload)))
     return svc, jobs, notes
 
 
