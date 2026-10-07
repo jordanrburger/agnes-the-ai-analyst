@@ -206,7 +206,8 @@
     },
     {
       "path": "/documentation",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Documentation",
       "chrome": "app",
       "admin": false

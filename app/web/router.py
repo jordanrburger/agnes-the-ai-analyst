@@ -8050,49 +8050,6 @@ async def documentation_api(
     )
 
 
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/documentation",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/documentation", response_class=HTMLResponse)
-async def documentation_index(
-    request: Request,
-    q: str | None = None,
-    user: dict = Depends(get_current_user),
-):
-    """The user guide shipped with this instance (``app/user_docs/``).
-
-    Any authenticated user. Lists the pages whose feature is on here,
-    grouped by section; ``?q=`` searches them with the same ranking as
-    ``GET /api/documentation`` and ``agnes docs list TERM``. See
-    ``app/documentation.py`` for the page format and the per-instance rules.
-    Registered after ``/documentation/api`` so that page keeps its path.
-    """
-    from app import documentation
-
-    brand = get_instance_brand_short()
-    server_url = str(request.base_url).rstrip("/")
-
-    def _card(page, snippet: str = "") -> dict:
-        return {
-            "slug": page.slug,
-            "title": documentation.substitute(page.title, brand=brand, server_url=server_url),
-            "summary": documentation.substitute(page.summary, brand=brand, server_url=server_url),
-            "snippet": documentation.substitute(snippet, brand=brand, server_url=server_url),
-        }
-
-    query = (q or "").strip()[:200]
-    results = (
-        [_card(p, snip) for p, _score, snip in documentation.search(query, brand=brand, limit=50)] if query else []
-    )
-    sections = [
-        (name, [_card(p) for p in pages]) for name, pages in documentation.sections(documentation.visible_pages())
-    ]
-    ctx = _build_context(request, user=user, query=query, results=results, sections=sections)
-    return templates.TemplateResponse(request, "documentation.html", ctx)
-
-
 @router.get("/documentation/{slug}", response_class=HTMLResponse)
 async def documentation_page(
     slug: str,

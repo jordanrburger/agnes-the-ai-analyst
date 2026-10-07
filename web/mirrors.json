@@ -53,14 +53,6 @@
       "shared": []
     },
     {
-      "route": "/documentation",
-      "heads": {
-        "jinja": ["app/web/templates/documentation.html", "app/web/static/css/documentation.css"],
-        "react": ["web/src/routes/documentation/index.tsx", "web/src/features/documentation/"]
-      },
-      "shared": []
-    },
-    {
       "route": "/documentation/{slug}",
       "heads": {
         "jinja": [

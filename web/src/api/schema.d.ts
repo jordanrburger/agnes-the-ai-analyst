@@ -26754,32 +26754,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/documentation": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Documentation Index
-         * @description The user guide shipped with this instance (``app/user_docs/``).
-         *
-         *     Any authenticated user. Lists the pages whose feature is on here,
-         *     grouped by section; ``?q=`` searches them with the same ranking as
-         *     ``GET /api/documentation`` and ``agnes docs list TERM``. See
-         *     ``app/documentation.py`` for the page format and the per-instance rules.
-         *     Registered after ``/documentation/api`` so that page keeps its path.
-         */
-        get: operations["documentation_index_documentation_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/documentation/api": {
         parameters: {
             query?: never;
@@ -95488,39 +95462,6 @@ export interface operations {
     data_packages_listing_data_packages_get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    documentation_index_documentation_get: {
-        parameters: {
-            query?: {
-                q?: string | null;
-            };
             header?: {
                 authorization?: string | null;
             };
