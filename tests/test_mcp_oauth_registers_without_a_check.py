@@ -14,7 +14,7 @@ MCP_JS = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" /
 
 
 def _fn(src: str, name: str) -> str:
-    match = re.search(r"  function " + name + r"\(\) \{.*?\n  \}", src, re.DOTALL)
+    match = re.search(r"  function " + name + r"\([^)]*\) \{.*?\n  \}", src, re.DOTALL)
     assert match, f"{name}() is gone from mcp_builder.js"
     return match.group(0)
 
@@ -24,7 +24,9 @@ def _run(draft: dict, expr: str):
     if not node:
         pytest.skip("node not available")
     src = MCP_JS.read_text(encoding="utf-8")
-    fns = "\n".join(_fn(src, n) for n in ("signsInPerUser", "sourceScope", "canSave", "saveBlocker", "localSlots"))
+    fns = "\n".join(
+        _fn(src, n) for n in ("signsInPerUser", "sourceScope", "chooseSegment", "canSave", "saveBlocker", "localSlots")
+    )
     base = {
         "name": "notion",
         "transport": "http",
@@ -90,7 +92,14 @@ def test_an_oauth_source_without_tools_is_not_granted():
 
 
 def test_changing_the_auth_method_clears_the_checked_tools():
-    src = MCP_JS.read_text(encoding="utf-8")
-    assert "(key === 'transport' || key === 'auth_method') && draft[key] !== previous" in src, (
-        "a tool list checked under one auth method survives a switch to another"
+    checked = {"introspected": True, "tools": [{"name": "search"}]}
+    after = _run(
+        checked, "(chooseSegment('auth_method', 'oauth'), [draft.introspected, draft.tools, draft.auth_method])"
     )
+    assert after == [False, [], "oauth"]
+
+
+def test_choosing_the_same_auth_method_keeps_the_checked_tools():
+    checked = {"auth_method": "bearer", "introspected": True, "tools": [{"name": "search"}]}
+    after = _run(checked, "(chooseSegment('auth_method', 'bearer'), [draft.introspected, draft.tools])")
+    assert after == [True, [{"name": "search"}]]

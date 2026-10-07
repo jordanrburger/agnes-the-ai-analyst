@@ -203,6 +203,15 @@
     return signsInPerUser() ? 'per_user' : draft.scope;
   }
 
+  function chooseSegment(key, value) {
+    var previous = draft[key];
+    draft[key] = value;
+    if (key === 'auth_method') draft.auth_decided = true;
+    if ((key === 'transport' || key === 'auth_method') && draft[key] !== previous) {
+      draft.introspected = false; draft.tools = [];
+    }
+  }
+
   /* A stable host, so a landed turn or a keystroke can repaint the progress
      line alone — re-rendering the panel would rebuild the form under whatever
      field has focus. */
@@ -1366,16 +1375,7 @@
         return;
       }
       if (t.hasAttribute('data-mcp-seg')) {
-        var key = t.getAttribute('data-mcp-seg');
-        var previous = draft[key];
-        draft[key] = t.getAttribute('data-mcp-val');
-        // Choosing an auth method IS the decision, including choosing none —
-        // which is why it is recorded rather than inferred from a blank field.
-        if (key === 'auth_method') draft.auth_decided = true;
-        // The tool list belongs to the connection it came from.
-        if ((key === 'transport' || key === 'auth_method') && draft[key] !== previous) {
-          draft.introspected = false; draft.tools = [];
-        }
+        chooseSegment(t.getAttribute('data-mcp-seg'), t.getAttribute('data-mcp-val'));
         render();
       }
       else if (t.hasAttribute('data-mcp-check')) { checkConnection(); }
