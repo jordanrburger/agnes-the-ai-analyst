@@ -79,9 +79,11 @@ a React route renders natively, an item with a frame URL is framed, anything
 else shows the summary. "Open full page" uses the plain link, or the latest
 `agnes:embedded-location`. The Inbox remounts the frame per item (two items can
 differ only by `#fragment`), falls back to the summary when the frame did not
-load an embedded Agnes page (an expired session redirects to `/login`, which
-stays unframeable), and accepts a message only when `event.origin` is the Agnes
-origin and `event.source` is its own frame.
+load an embedded Agnes page, and tells by reading `data-embedded="pane"` on
+the frame's `<html>`, not by the URL: an expired session redirects to `/login`,
+which stays unframeable, and a caller without access gets an error page whose
+URL still carries `embedded=1`. It accepts a message only when `event.origin`
+is the Agnes origin and `event.source` is its own frame.
 
 ## Why same-origin framing adds no new attack
 
