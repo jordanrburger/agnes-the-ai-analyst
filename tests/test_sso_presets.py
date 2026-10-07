@@ -1,7 +1,3 @@
-"""Preset rules of the external SSO sign-in, as pure functions: issuer
-validation, discovery URLs, authorize parameters and the claim evaluation
-of the issuer-located presets next to the unchanged Entra one."""
-
 from __future__ import annotations
 
 import pytest
@@ -205,6 +201,7 @@ def test_metadata_error_accepts_endpoints_on_the_issuer_host():
     assert sso_presets.metadata_error(_document(token_endpoint="https://EXAMPLE.okta.com/t"), _okta_cfg()) is None
     custom = _okta_cfg(issuer="https://idp.example.com:8443/realms/agnes", provider_type="generic_oidc")
     doc = _document(
+        issuer="https://idp.example.com:8443/realms/agnes",
         authorization_endpoint="https://idp.example.com:8443/realms/agnes/protocol/openid-connect/auth",
         token_endpoint="https://idp.example.com:8443/realms/agnes/protocol/openid-connect/token",
         jwks_uri="https://idp.example.com:8443/realms/agnes/protocol/openid-connect/certs",
@@ -221,6 +218,9 @@ def test_metadata_error_accepts_endpoints_on_the_issuer_host():
         {"authorization_endpoint": ""},
         {"jwks_uri": None},
         {"token_endpoint": "https://user@example.okta.com/token"},
+        {"issuer": "https://other.example"},
+        {"issuer": "https://example.okta.com/oauth2/default"},
+        {"issuer": ""},
     ],
 )
 def test_metadata_error_refuses_endpoints_off_the_issuer_host_or_not_https(overrides):

@@ -1,7 +1,3 @@
-"""A deterministic stand-in for DNS in the SSO tests: the issuer guard
-resolves the admin-entered host, and a test must not depend on what the
-runner's resolver answers for an example domain."""
-
 from __future__ import annotations
 
 import ipaddress

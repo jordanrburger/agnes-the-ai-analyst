@@ -167,6 +167,9 @@ _ENDPOINT_KEYS = ("authorization_endpoint", "token_endpoint", "jwks_uri")
 def metadata_error(document: dict[str, Any], cfg: dict[str, Any]) -> str | None:
     if not uses_issuer(preset_of(cfg)):
         return None
+    published = normalize_issuer(str(document.get("issuer") or ""))
+    if published != normalize_issuer(cfg.get("issuer")):
+        return f"discovery document names issuer {published or '(none)'!r}, not the configured issuer"
     host = issuer_host(cfg.get("issuer"))
     for key in _ENDPOINT_KEYS:
         value = str(document.get(key) or "")

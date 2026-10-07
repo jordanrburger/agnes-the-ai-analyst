@@ -1,24 +1,21 @@
 """External identity login (``sso`` provider slot) — runtime-configured
-OIDC sign-in (design 2026-08-28; presets 2026-10-03).
+Entra ID OIDC (design 2026-08-28).
 
 One additional, customer-owned external identity login per instance,
-configured by an admin at runtime (``/api/admin/sso/*`` — preset, tenant ID
-or issuer URL, client ID, Fernet-encrypted client secret, mandatory
-email-domain allowlist, button label) and stored in the PG-only
-``sso_config`` singleton. Unlike the env-var
+configured by an admin at runtime (``/api/admin/sso/*`` — tenant ID, client
+ID, Fernet-encrypted client secret, mandatory email-domain allowlist, button
+label) and stored in the PG-only ``sso_config`` singleton. Unlike the env-var
 ``microsoft`` provider, everything here is read LIVE from the database, so
 config changes take effect on the next request with no restart.
 
 The slot name is deliberately generic (``sso``, not ``entra``): the protocol
-lives in the config row's ``provider_type`` discriminator, one per preset in
-``app.auth.sso_presets``. Exactly one external IdP per instance — the config
-table is a singleton by construction.
+lives in the config row's ``provider_type`` discriminator. Exactly one external
+IdP per instance — the config table is a singleton by construction.
 
 **Trust model** (the operator doc ``docs/auth-sso-entra.md`` repeats this):
 the external tenant's admin can assert any email for the *permitted domains*
 — on first-ever SSO login Agnes attaches by email, so the mandatory
-``allowed_email_domains`` list is the boundary BEFORE an account links, and
-the ``(provider_type, realm, subject)`` binding protects it AFTER. The allowlist is
+``allowed_email_domains`` list is the boundary BEFORE an account links. The allowlist is
 deliberately NOT inherited from instance ``auth.allowed_domain``.
 
 Gating is deliberately INLINE, not the router-level ``require_provider``
@@ -279,19 +276,6 @@ async def _metadata_problem(client: Any, cfg: dict) -> str | None:
 
 
 def evaluate_claims(user_info: dict, cfg: dict) -> tuple[str | None, str, str, str]:
-    """``(error_code, email, subject, realm)`` for one validated token's claims.
-
-    Pure function (no DB). Entra: identity resolution (imported ``microsoft``
-    rules — ``email`` claim first, non-``#EXT#`` UPN fallback), the
-    ``oid``/``tid`` extraction (never ``sub``), the defensive tenant pin
-    (belt-and-braces — when the CONFIGURED tenant is a GUID; for a
-    verified-domain config the tenant-pinned issuer validation is the
-    authority), and the fail-closed domain allowlist. GUIDs are lowercased so
-    binding keys are stable. Okta and generic OIDC: ``sub`` is the subject,
-    the token's ``iss`` (pinned to the configured issuer) is the realm, ``aud``
-    must name this client, and ``email_verified`` is refused when present and
-    false.
-    """
     if sso_presets.uses_issuer(sso_presets.preset_of(cfg)):
         return _evaluate_issuer_claims(user_info, cfg)
     email = resolve_identity(user_info)

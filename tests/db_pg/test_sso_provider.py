@@ -46,7 +46,6 @@ def sso_pg(tmp_path, monkeypatch, pg_engine):
 
 @pytest.fixture
 def sso_okta_pg(sso_pg):
-    """The same client re-pointed at an enabled ``okta`` preset."""
     from src.repositories import sso_config_repo
 
     sso_config_repo().upsert_config(
@@ -98,8 +97,8 @@ def _okta_metadata(**overrides):
 
 class _FakeOAuthClient:
     """Stands in for the authlib client: records the authorize kwargs, mints
-    a per-flow OAuth state (like the real client), serves a canned discovery
-    document, and returns a canned token from the callback exchange."""
+    a per-flow OAuth state (like the real client), and returns a canned
+    token from the callback exchange."""
 
     def __init__(self, token=None, exchange_error=None, metadata=None):
         self.token = token
@@ -475,6 +474,7 @@ def test_oauth_client_discovers_from_the_issuer_and_refreshes_on_preset_change(s
         _okta_metadata(token_endpoint="https://evil.example/token"),
         _okta_metadata(jwks_uri="http://example.okta.com/oauth2/v1/keys"),
         _okta_metadata(authorization_endpoint=""),
+        _okta_metadata(issuer="https://other.example"),
     ],
 )
 def test_login_okta_refuses_a_discovery_document_off_the_issuer_host(sso_okta_pg, monkeypatch, caplog, metadata):
