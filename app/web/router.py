@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Res
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
+from starlette.concurrency import run_in_threadpool
 
 from app.api.me_debug import (
     _decoded_claims,
@@ -2919,10 +2920,10 @@ async def library_page(
     substitutes the narrowed on-state Library destination, or 302s away,
     when that switch is on (see its own docstring)."""
 
-    return await _render_library(request, user, conn, destination=None)
+    return await run_in_threadpool(_render_library, request, user, conn, destination=None)
 
 
-async def _render_library(
+def _render_library(
     request: Request,
     user: dict,
     conn: duckdb.DuckDBPyConnection,
@@ -8037,7 +8038,7 @@ async def marketplace_listing(
     if get_named_browse_destinations_enabled():
         if tab == "my":
             return RedirectResponse(url="/marketplace?stack=in_stack", status_code=302)
-        return await _render_library(request, user, conn, destination=MARKETPLACE)
+        return await run_in_threadpool(_render_library, request, user, conn, destination=MARKETPLACE)
     target = "/library?scope=mine" if tab == "my" else "/library?scope=available"
     return RedirectResponse(url=target, status_code=302)
 
@@ -8058,7 +8059,7 @@ async def data_packages_listing(
     to preserve.
     """
     if get_named_browse_destinations_enabled():
-        return await _render_library(request, user, conn, destination=DATA_PACKAGES)
+        return await run_in_threadpool(_render_library, request, user, conn, destination=DATA_PACKAGES)
     return RedirectResponse(url="/library?section=data_package", status_code=302)
 
 
@@ -8077,7 +8078,7 @@ async def memory_listing(
     `/data-packages` route above.
     """
     if get_named_browse_destinations_enabled():
-        return await _render_library(request, user, conn, destination=MEMORY)
+        return await run_in_threadpool(_render_library, request, user, conn, destination=MEMORY)
     return RedirectResponse(url="/library?section=memory_domain", status_code=302)
 
 
