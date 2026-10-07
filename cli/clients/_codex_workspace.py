@@ -138,10 +138,28 @@ def refresh_default_split(workspace: Path, content: str) -> str:
         _mark_split(workspace, content)
         _write(agents, body)
         changed = True
+    elif _read(claude) != stub:
+        _mark_split(workspace, _rejoin(content, on_disk) or "")
     if _read(claude) != stub:
         _write(claude, stub)
         changed = True
     return "refreshed" if changed else "ok"
+
+
+def _rejoin(template: str, body: str) -> str | None:
+    lines = body.splitlines(keepends=True)
+    out: list[str] = []
+    for line in template.splitlines(keepends=True):
+        if line.startswith("@"):
+            out.append(line)
+        elif lines:
+            out.append(lines.pop(0))
+        else:
+            return None
+    if lines:
+        return None
+    joined = "".join(out)
+    return joined if split_instructions(joined)[0] == body else None
 
 
 def restore_claude_md(workspace: Path) -> list[str]:
@@ -317,33 +335,43 @@ def converge_cli_access(workspace: Path, server_url: str) -> ArtifactState:
     return ArtifactState("codex", "cli_access", "ok", f"{host} allowed in {config_path}")
 
 
-MARKER_KEY = "codex_root_marker_grant"
+MARKER_RECORD = "agnes-root-marker.json"
+
+
+def _marker_record(user_config: Path) -> Path:
+    return user_config.parent / MARKER_RECORD
 
 
 def ensure_root_marker(user_config: Path) -> None:
-    from cli.config import load_config, save_config
-
     markers = _toml.read_toml(user_config).get("project_root_markers")
     if isinstance(markers, list) and ROOT_MARKER in markers:
         return
-    _toml.ensure_top_level_list_values(user_config, "project_root_markers", [ROOT_MARKER], default=[".git"])
-    if not isinstance(load_config().get(MARKER_KEY), dict):
-        save_config({MARKER_KEY: {"created_key": markers is None}})
+    record = _marker_record(user_config)
+    record.parent.mkdir(parents=True, exist_ok=True)
+    _write(record, json.dumps({"created_key": markers is None}) + "\n")
+    try:
+        _toml.ensure_top_level_list_values(user_config, "project_root_markers", [ROOT_MARKER], default=[".git"])
+    except BaseException:
+        record.unlink(missing_ok=True)
+        raise
 
 
 def remove_root_marker(user_config: Path) -> ArtifactState:
-    from cli.config import load_config, save_config
-
-    grant = load_config().get(MARKER_KEY)
-    if not isinstance(grant, dict):
+    record = _marker_record(user_config)
+    try:
+        grant = json.loads(record.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         return ArtifactState("codex", "project-root-markers", "ok", "not added by Agnes")
+    except (OSError, ValueError):
+        grant = {}
+    created_key = isinstance(grant, dict) and grant.get("created_key") is True
     try:
         removed = _toml.remove_top_level_list_values(
-            user_config, "project_root_markers", [ROOT_MARKER], drop_if=[".git"] if grant.get("created_key") else None
+            user_config, "project_root_markers", [ROOT_MARKER], drop_if=[".git"] if created_key else None
         )
     except _toml.TomlEditError as exc:
         return ArtifactState("codex", "project-root-markers", "error", f"{exc} — left untouched")
-    save_config({MARKER_KEY: None})
+    record.unlink(missing_ok=True)
     if removed:
         return ArtifactState("codex", "project-root-markers", "removed", f"{ROOT_MARKER} in {user_config}")
     return ArtifactState("codex", "project-root-markers", "ok", "nothing set")

@@ -336,6 +336,8 @@ def remove_top_level_list_values(path: Path, key: str, values: list[str], *, dro
     existing = _parse(original, path).get(key)
     if not isinstance(existing, list) or not any(v in existing for v in values):
         return False
+    if not all(isinstance(v, str) for v in existing):
+        raise TomlEditError(f"{path}: {key} is not a list of strings")
     remaining = [v for v in existing if v not in values]
     if drop_if is not None and remaining == drop_if:
         return remove_top_level_key(path, key)

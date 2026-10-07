@@ -140,6 +140,31 @@ def test_a_root_marker_the_user_already_had_survives_removal(tmp_path):
     assert p.read_text() == original
 
 
+def test_the_marker_record_lives_beside_the_codex_config_not_in_a_cli_profile(tmp_path, monkeypatch):
+    p = tmp_path / "codex-home" / "config.toml"
+    W.ensure_root_marker(p)
+    assert (p.parent / W.MARKER_RECORD).is_file()
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "another-profile"))
+    assert W.remove_root_marker(p).state == "removed"
+    assert not (p.parent / W.MARKER_RECORD).exists()
+
+
+def test_a_failed_marker_write_leaves_no_record(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text("project_root_markers = 3\n")
+    with pytest.raises(W._toml.TomlEditError):
+        W.ensure_root_marker(p)
+    assert not (tmp_path / W.MARKER_RECORD).exists()
+
+
+def test_a_mixed_marker_list_is_reported_not_crashed_on(tmp_path):
+    p = tmp_path / "config.toml"
+    W.ensure_root_marker(p)
+    p.write_text('project_root_markers = [".git", ".agnes/workspace.json", 3]\n')
+    assert W.remove_root_marker(p).state == "error"
+    assert "3]" in p.read_text()
+
+
 def test_a_user_who_spelled_out_the_git_default_keeps_it(tmp_path):
     p = tmp_path / "config.toml"
     p.write_text('project_root_markers = [".git"]\n')
@@ -330,6 +355,17 @@ def test_restore_after_a_date_only_refresh_returns_the_files_on_disk(tmp_path):
     assert W.refresh_default_split(tmp_path, "@local.md\n# Notes 2026-10-07\n") == "ok"
     W.restore_claude_md(tmp_path)
     assert (tmp_path / "CLAUDE.md").read_text() == "@local.md\n# Notes 2026-10-06\n"
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [("# Body\n@old.md\n", "@new.md\n# Body\n"), ("# A\n@old.md\nmiddle\n", "# A\n@new.md\nmiddle\n")],
+)
+def test_restore_after_an_import_only_refresh_returns_the_refreshed_template(tmp_path, first, second):
+    W.refresh_default_split(tmp_path, first)
+    W.refresh_default_split(tmp_path, second)
+    W.restore_claude_md(tmp_path)
+    assert (tmp_path / "CLAUDE.md").read_text() == second
 
 
 def test_restore_after_a_template_refresh_returns_the_refreshed_template(tmp_path):
