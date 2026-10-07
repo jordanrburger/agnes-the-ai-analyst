@@ -761,6 +761,80 @@ def test_extraction_rejects_an_unknown_source(seeded_app):
 
 
 # ---------------------------------------------------------------------------
+# Chat-corpus content-mode resolution (TEAG-37 review finding)
+# ---------------------------------------------------------------------------
+
+
+def test_locate_chat_record_refuses_when_content_export_is_off(monkeypatch):
+    from fastapi import HTTPException
+
+    import app.api.admin_session_analysis as mod
+    from app.api.conversations_export import _export_denial_reason
+    from src.observability import content_policy
+
+    monkeypatch.setattr(content_policy, "content_export_mode", lambda workload=None: "off")
+    with pytest.raises(HTTPException) as exc_info:
+        mod._locate_chat_record("th-1")
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.detail == {
+        "error": "content_export_disabled",
+        "reason": _export_denial_reason("chat"),
+    }
+
+
+def test_locate_chat_record_passes_full_mode_through_without_an_anonymizer(monkeypatch):
+    import app.api.admin_session_analysis as mod
+    import app.worker.kinds_conversation_export as export_worker
+    from src import conversation_export
+    from src.observability import content_policy
+
+    captured = {}
+
+    def _fake_records_for_session_ids(bundle, thread_ids):
+        captured["content_mode"] = bundle.content_mode
+        captured["anonymizer"] = bundle.anonymizer
+        return []
+
+    monkeypatch.setattr(content_policy, "content_export_mode", lambda workload=None: "full")
+    monkeypatch.setattr(
+        export_worker,
+        "_repo_bundle",
+        lambda: {"sessions": None, "messages": None, "calls": None, "feedback": None, "memories": None, "users": None},
+    )
+    monkeypatch.setattr(conversation_export, "records_for_session_ids", _fake_records_for_session_ids)
+    assert mod._locate_chat_record("th-1") is None
+    assert captured["content_mode"] == "full"
+    assert captured["anonymizer"] is None
+
+
+def test_locate_chat_record_scrubs_through_the_instance_anonymizer_when_pseudonymized(monkeypatch):
+    import app.api.admin_session_analysis as mod
+    import app.worker.kinds_conversation_export as export_worker
+    from src import conversation_export
+    from src.observability import content_policy
+
+    captured = {}
+
+    def _fake_records_for_session_ids(bundle, thread_ids):
+        captured["content_mode"] = bundle.content_mode
+        captured["anonymizer"] = bundle.anonymizer
+        return []
+
+    sentinel_anonymizer = object()
+    monkeypatch.setattr(content_policy, "content_export_mode", lambda workload=None: "pseudonymized")
+    monkeypatch.setattr(content_policy, "make_export_scrubber", lambda: sentinel_anonymizer)
+    monkeypatch.setattr(
+        export_worker,
+        "_repo_bundle",
+        lambda: {"sessions": None, "messages": None, "calls": None, "feedback": None, "memories": None, "users": None},
+    )
+    monkeypatch.setattr(conversation_export, "records_for_session_ids", _fake_records_for_session_ids)
+    assert mod._locate_chat_record("th-1") is None
+    assert captured["content_mode"] == "pseudonymized"
+    assert captured["anonymizer"] is sentinel_anonymizer
+
+
+# ---------------------------------------------------------------------------
 # Re-extract (TEAG-37)
 # ---------------------------------------------------------------------------
 
