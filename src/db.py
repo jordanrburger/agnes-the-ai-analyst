@@ -3421,6 +3421,13 @@ def local_view_names(conn) -> set[str]:
     return {row[0] for row in rows}
 
 
+def discard_local_views_snapshot(conn) -> None:
+    try:
+        conn.execute(f"DROP TABLE IF EXISTS {LOCAL_VIEWS_SNAPSHOT}")
+    except duckdb.Error:
+        logger.warning("Could not drop the local view inventory snapshot from this connection", exc_info=True)
+
+
 def get_analytics_db_readonly() -> duckdb.DuckDBPyConnection:
     """Read-only connection to analytics DB. Blocks writes and external access.
 

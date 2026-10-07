@@ -3,7 +3,14 @@ from __future__ import annotations
 import duckdb
 import pytest
 
-from src.db import LOCAL_VIEWS_SNAPSHOT, _open_duckdb, get_analytics_db_readonly, local_view_names, snapshot_local_views
+from src.db import (
+    LOCAL_VIEWS_SNAPSHOT,
+    _open_duckdb,
+    discard_local_views_snapshot,
+    get_analytics_db_readonly,
+    local_view_names,
+    snapshot_local_views,
+)
 
 
 class _RefusesCatalogScans:
@@ -78,9 +85,17 @@ def test_local_view_names_falls_back_to_the_catalog_without_a_snapshot():
     assert local_view_names(conn.cursor()) == {"plain_v"}
 
 
-def test_non_admin_guard_denies_an_ungranted_view_through_the_snapshot(analytics_file, monkeypatch):
-    from fastapi import HTTPException
+def test_discard_removes_the_snapshot_and_tolerates_its_absence():
+    conn = duckdb.connect()
+    snapshot_local_views(conn)
+    discard_local_views_snapshot(conn)
+    with pytest.raises(duckdb.CatalogException):
+        conn.execute(f"SELECT * FROM {LOCAL_VIEWS_SNAPSHOT}")
+    discard_local_views_snapshot(conn)
 
+
+@pytest.fixture
+def guard(analytics_file, monkeypatch):
     from app.api import query as query_module
 
     monkeypatch.setattr(query_module, "_oracle_answers_as_expected", lambda: False)
@@ -89,13 +104,51 @@ def test_non_admin_guard_denies_an_ungranted_view_through_the_snapshot(analytics
         "table_registry_repo",
         lambda: type("Repo", (), {"list_all": staticmethod(lambda: [{"id": "granted_v", "name": "granted_v"}])})(),
     )
+    return query_module._enforce_non_admin_sql_rbac
+
+
+def test_non_admin_guard_denies_an_ungranted_view_through_the_snapshot(guard):
+    from fastapi import HTTPException
+
+    for sql, denied in (("select * from granted_v", False), ("select * from secret_v", True)):
+        conn = get_analytics_db_readonly()
+        try:
+            scanned = _RefusesCatalogScans(conn)
+            if denied:
+                with pytest.raises(HTTPException) as refused:
+                    guard(scanned, sql, ["granted_v"])
+                assert refused.value.status_code == 403
+            else:
+                guard(scanned, sql, ["granted_v"])
+            assert scanned.scans == 0
+        finally:
+            conn.close()
+
+
+@pytest.mark.parametrize("allowed", [["granted_v"], None])
+def test_guard_consumes_the_snapshot_before_the_statement_runs(guard, allowed):
     conn = get_analytics_db_readonly()
     try:
-        guarded = _RefusesCatalogScans(conn)
-        query_module._enforce_non_admin_sql_rbac(guarded, "select * from granted_v", ["granted_v"])
-        with pytest.raises(HTTPException) as denied:
-            query_module._enforce_non_admin_sql_rbac(guarded, "select * from secret_v", ["granted_v"])
-        assert denied.value.status_code == 403
-        assert guarded.scans == 0
+        guard(conn, "select * from granted_v", allowed)
+        with pytest.raises(duckdb.CatalogException):
+            conn.execute(f"SELECT * FROM {LOCAL_VIEWS_SNAPSHOT}")
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "select * from temp.main._agnes_local_views",
+        'select table_name from "_agnes_local_views"',
+        "select 1 from granted_v g join _agnes_local_views v on true",
+    ],
+)
+def test_select_only_guard_refuses_the_snapshot_by_name(sql):
+    from fastapi import HTTPException
+
+    from app.api.query import _assert_select_only
+
+    with pytest.raises(HTTPException) as refused:
+        _assert_select_only(sql)
+    assert refused.value.status_code == 400

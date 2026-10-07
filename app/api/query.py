@@ -55,7 +55,7 @@ from src.access_policy import (
 )
 from src.access_policy_udf import POLICY_UDF_NAMES
 from src.audit_helpers import client_kind_from_user
-from src.db import _open_duckdb, get_analytics_db_readonly, local_view_names
+from src.db import _open_duckdb, discard_local_views_snapshot, get_analytics_db_readonly, local_view_names
 from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.query_deadline import arm_query_deadline
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
@@ -815,6 +815,7 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed) -> None:
     computes the dry-run set used downstream).
     """
     if allowed is None:  # admin — sees all
+        discard_local_views_snapshot(analytics)
         return
     from src.rbac import table_not_in_stack_message
 
@@ -837,6 +838,7 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed) -> None:
     # display `name`, so map name->id to compare apples to apples (avoids the
     # over-deny when id != name — Devin Review iter #5 on PR #168).
     all_views = local_view_names(analytics)
+    discard_local_views_snapshot(analytics)
     allowed_ids = set(allowed)
     registry_rows = table_registry_repo().list_all()
     allowed_view_names = {
@@ -1454,6 +1456,7 @@ _BLOCKED_CATALOG_METADATA_TOKENS: tuple[str, ...] = (
     "duckdb_external_file_cache",
     "pragma_table_info",
     "pragma_storage_info",
+    "_agnes_local_views",
 )
 _CATALOG_METADATA_MESSAGE = (
     "Catalog/metadata views (information_schema, duckdb_*, sqlite_*) are "
