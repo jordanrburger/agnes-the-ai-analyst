@@ -85,16 +85,71 @@ class TestChainShape:
         assert setup["summary"]
 
     def test_verify_is_the_chain_read_back(self, seeded_app):
-        """The last step is the one an admin cannot tick by visiting a page:
-        it is done only when nothing earlier is merely 'done' while still
-        broken."""
         setup = resolve_journey()["setup"]
         steps = {s["key"]: s for s in setup["steps"]}
-        verify = steps["verify"]
         earlier_all_done = all(steps[k]["done"] for k in _STEPS[:-1])
-        gaps = [s["health"] for s in setup["steps"] if s.get("health")]
-        no_warnings = all(h["level"] != "warn" for h in gaps)
-        assert verify["done"] == (earlier_all_done and no_warnings)
+        reached = admin_dashboard._area_people()["reached_non_admin"]
+        assert steps["verify"]["done"] == (earlier_all_done and reached > 0)
+
+    @staticmethod
+    def _areas(monkeypatch, *, data=None, people=None, access=None):
+        base_data = {
+            "sources": 1,
+            "sources_unhealthy": 0,
+            "tables": 40,
+            "packages": 3,
+            "packages_with_tables": 2,
+            "unpackaged": 0,
+        }
+        base_people = {"people": 12, "groups": 4, "covered": 12, "uncovered": 0, "reached_non_admin": 10}
+        base_access = {"packages": 3, "shared": 3, "unshared": 0, "grants": 3, "groups_granted": 2}
+        monkeypatch.setattr(admin_dashboard, "_area_data", lambda: {**base_data, **(data or {})})
+        monkeypatch.setattr(admin_dashboard, "_area_people", lambda: {**base_people, **(people or {})})
+        monkeypatch.setattr(admin_dashboard, "_area_access", lambda: {**base_access, **(access or {})})
+
+    def test_coverage_gaps_do_not_keep_the_chain_open_forever(self, monkeypatch):
+        self._areas(
+            monkeypatch,
+            data={"unpackaged": 25},
+            people={"uncovered": 3, "covered": 9, "reached_non_admin": 7},
+            access={"unshared": 1, "shared": 2},
+        )
+        setup = resolve_journey()["setup"]
+        steps = {s["key"]: s for s in setup["steps"]}
+        assert steps["verify"]["done"] is True
+        assert setup["complete"] is True
+        assert steps["package"]["health"]["level"] == "warn"
+        assert steps["people"]["health"]["level"] == "warn"
+        assert steps["share"]["health"]["level"] == "warn"
+
+    def test_verify_stays_open_while_only_admins_are_reached(self, monkeypatch):
+        self._areas(monkeypatch, people={"reached_non_admin": 0})
+        steps = {s["key"]: s for s in resolve_journey()["setup"]["steps"]}
+        assert all(steps[k]["done"] for k in _STEPS[:-1])
+        assert steps["verify"]["done"] is False
+
+    def test_an_unreadable_source_still_keeps_verify_open(self, monkeypatch):
+        self._areas(monkeypatch, data={"sources_unhealthy": 1})
+        steps = {s["key"]: s for s in resolve_journey()["setup"]["steps"]}
+        assert steps["verify"]["done"] is False
+
+    def test_reached_non_admin_excludes_admins_and_counts_granted_members(self, seeded_app):
+        from src.repositories import (
+            data_packages_repo,
+            resource_grants_repo,
+            user_group_members_repo,
+            user_groups_repo,
+        )
+
+        before = admin_dashboard._area_people()
+        group = user_groups_repo().create(name="journey-analysts")
+        pkg_id = data_packages_repo().create(
+            name="journey-pkg", slug="journey-pkg", description=None, icon=None, color=None, created_by="admin1"
+        )
+        resource_grants_repo().create(group["id"], "data_package", pkg_id)
+        user_group_members_repo().add_member("analyst1", group["id"], source="admin")
+        after = admin_dashboard._area_people()
+        assert after["reached_non_admin"] == before["reached_non_admin"] + 1
 
     def test_every_journey_href_is_a_real_admin_route(self):
         """Same dead-link rule as the signal registry: these URLs are

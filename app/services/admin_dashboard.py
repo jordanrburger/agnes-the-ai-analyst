@@ -521,23 +521,23 @@ def _area_people() -> dict:
     admin_ids = {g["id"] for g in groups if g.get("is_system") and g.get("name") == "Admin"}
 
     members = user_group_members_repo()
+    admin_members: set[str] = set()
+    for gid in admin_ids:
+        admin_members.update(m["id"] for m in members.list_members_for_group(gid))
     if granted_group_ids & everyone_ids:
-        # Auto-membership: a grant to Everyone covers every account.
-        uncovered = 0
-        covered_count = len(active_users)
+        covered = {u["id"] for u in active_users}
     else:
-        covered: set[str] = set()
-        for gid in granted_group_ids | admin_ids:  # admins have god-mode
-            # `list_members_for_group` joins users — `id` is the USER id.
+        covered = set(admin_members)
+        for gid in granted_group_ids:
             covered.update(m["id"] for m in members.list_members_for_group(gid))
-        covered_count = sum(1 for u in active_users if u["id"] in covered)
-        uncovered = len(active_users) - covered_count
+    covered_count = sum(1 for u in active_users if u["id"] in covered)
 
     return {
         "people": len(active_users),
         "groups": len(groups),
         "covered": covered_count,
-        "uncovered": uncovered,
+        "uncovered": len(active_users) - covered_count,
+        "reached_non_admin": sum(1 for u in active_users if u["id"] in covered and u["id"] not in admin_members),
     }
 
 
@@ -810,12 +810,7 @@ def _build_steps(data: Optional[dict], people: Optional[dict], access: Optional[
         ),
     ]
 
-    # Step six is the chain read back to front: it is done only when nothing
-    # earlier is merely "done" while still broken. It is deliberately the one
-    # step whose completion an admin cannot tick by visiting a page — "did my
-    # change actually reach anyone?" is the question the product could not
-    # answer at all before.
-    chain_ok = all(s["done"] for s in steps) and not (unhealthy_sources or unpackaged or uncovered or unshared)
+    chain_ok = all(s["done"] for s in steps) and p.get("reached_non_admin", 0) > 0
     reach = min(p.get("covered", 0), p.get("people", 0))
     steps.append(
         _step(
