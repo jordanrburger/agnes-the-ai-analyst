@@ -7184,6 +7184,30 @@ only — mutations and token issuance stay owner-or-admin.
 
 On a row the caller does not own, `slug` carries the agent's id (the owner's slug is only unique inside the owner's namespace) and the additive `owner_slug` carries the real slug so a client can match what a person sees in the web UI; own rows and the admin-manageable system agents have no `owner_slug`.
 
+`PUT /api/v1/agents/{agent_id}` updates only supplied settings and accepts
+an interactive session or the caller's own full-surface personal access token
+(`surface='all'`). Stack-surface PATs return `403 stack_surface_credential`
+with an `agnes auth import-token` hint; agent PATs also return `403`.
+Ownership checks still apply. Other write routes, including create, delete,
+scope and token issuance, remain interactive-session-only. CLI:
+`agnes agent update <slug> [--name TEXT] [--description TEXT] [--prompt-file PATH|-]`
+`[--model MODEL|--clear-model] [--budget INT|--clear-budget] [--role TEXT]`
+`[--tone TEXT] [--greeting TEXT] [--status draft|ready]`
+`[--memory-write-mode off|propose|auto] [--plugins-mode all|selected]`
+`[--connections-mode all|selected] [--tables-mode all|selected]`
+`[--memory-mode all|selected] [--json]`. An empty description clears it;
+`--clear-model` restores the server default and `--clear-budget` removes the
+budget limit. A git-bound prompt edit returns `409 source_owned`.
+
+`status` accepts only `draft` or `ready`: an invalid supplied update value
+returns `400 invalid_status`. Create (`POST /api/v1/agents`) validates the
+normalized status the same way; omitted, null or blank create status defaults
+to `ready`. `agnes agent create` supports an optional `--slug`, plus
+`--description`, `--role`, `--tone`, `--greeting`, `--status` and `--template`
+(`template_entity_id`). Create and update both read a prompt from stdin with
+`--prompt-file -`. `agnes agent show` displays status, role, tone, greeting,
+the system prompt and any template-repo prompt binding.
+
 Every row returned by `GET`/`POST`/`PUT /api/v1/agents*` (list, detail,
 create, update) carries an additive `card` key — `app.agents_model.
 build_agent_card`'s projection of "what does this agent's status card show"
@@ -7191,8 +7215,9 @@ build_agent_card`'s projection of "what does this agent's status card show"
 surfaces}, slug, ownership: {kind: "mine"|"shared"|"default", owner_name},
 management: {edit, delete}}`. `management.edit`/`.delete` are each `{available,
 location: "native"|"browser", reason, path}` — `location: "browser"` with
-`reason: "interactive_session_required"` for a PAT caller (every mutating
-route here requires an interactive session token), `reason: "not_owner"` for
+`reason: "interactive_session_required"` for a PAT caller (the builder's
+management actions require an interactive session; the settings PUT also
+accepts a full-surface PAT through the CLI), `reason: "not_owner"` for
 a grant that conveys use only, and `reason: "default_agent_undeletable"` for
 the seeded default agent, which no caller may delete. This is the SAME
 projection the `/agents` web page's cards render from and `agnes agent list
