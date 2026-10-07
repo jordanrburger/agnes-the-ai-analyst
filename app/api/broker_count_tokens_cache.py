@@ -3,8 +3,8 @@ from __future__ import annotations
 import collections
 import hashlib
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Mapping
 
 _MAX_ENTRIES = 512
 _TTL_SECONDS = 600.0
@@ -18,7 +18,7 @@ class CachedCountTokens:
     media_type: str | None
 
 
-_entries: "collections.OrderedDict[str, tuple[float, CachedCountTokens]]" = collections.OrderedDict()
+_entries: collections.OrderedDict[str, tuple[float, CachedCountTokens]] = collections.OrderedDict()
 
 
 def cache_key(upstream_base: str, path: str, query: str, body: bytes, headers: Mapping[str, str]) -> str:
