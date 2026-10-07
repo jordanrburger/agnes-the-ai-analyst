@@ -350,7 +350,7 @@ def test_up_runs_hardened_container(client):
     # A crashed runner must never be auto-restarted by Docker — the manager
     # owns respawn (crash_count / restore-context).
     assert "restart_policy" not in kw or kw["restart_policy"] is None
-    assert kw["volumes"] == {str(tmp / "sessions" / "chat1"): {"bind": "/work", "mode": "rw"}}
+    assert kw["volumes"] == [f"{tmp / 'sessions' / 'chat1'}:/work:rw"]
 
 
 def test_up_replaces_an_existing_container_of_the_same_name(client):
@@ -422,7 +422,7 @@ def test_up_joins_an_existing_internal_network(client):
 
 @pytest.mark.parametrize(
     "source",
-    ["relative/path", "/data/../etc", "/var/run", "/var/run/docker.sock", "/", "/etc/shadow"],
+    ["relative/path", "/data/../etc", "/var/run", "/var/run/docker.sock", "/", "/etc/shadow", "/data/a:/etc:rw"],
 )
 def test_up_rejects_unsafe_mount_sources(client, tmp_path, source):
     c, _, tmp = client
@@ -433,10 +433,23 @@ def test_up_rejects_unsafe_mount_sources(client, tmp_path, source):
 
 def test_up_rejects_too_many_mounts(client):
     c, _, tmp = client
-    mounts = [{"source": f"{tmp}/a{i}", "target": f"/m{i}", "mode": "rw"} for i in range(7)]
+    mounts = [{"source": f"{tmp}/a{i}", "target": f"/m{i}", "mode": "rw"} for i in range(9)]
     r = _up(c, tmp, mounts=mounts)
     assert r.status_code == 400
     assert r.json()["detail"] == "bad_mount"
+
+
+def test_up_binds_one_source_at_two_targets(client):
+    c, fake, tmp = client
+    uploads = str(tmp / "sessions" / "chat1" / "uploads")
+    mounts = [
+        {"source": str(tmp / "sessions" / "chat1"), "target": "/work", "mode": "rw"},
+        {"source": uploads, "target": "/work/uploads", "mode": "ro"},
+        {"source": uploads, "target": "/data/users/a/workspace/uploads", "mode": "ro"},
+    ]
+    assert _up(c, tmp, mounts=mounts).status_code == 200
+    _, kw = fake.run_calls[-1]
+    assert kw["volumes"][1:] == [f"{uploads}:/work/uploads:ro", f"{uploads}:/data/users/a/workspace/uploads:ro"]
 
 
 def test_up_resolves_bind_sources_via_dind(client, monkeypatch):
@@ -453,9 +466,7 @@ def test_up_resolves_bind_sources_via_dind(client, monkeypatch):
     r = _up(c, tmp)
     assert r.status_code == 200
     _, kw = fake.run_calls[-1]
-    assert "/var/lib/docker/volumes/proj_data/_data/sessions/chat1" in kw["volumes"]
-    # The in-container target is untouched — only the source is translated.
-    assert next(iter(kw["volumes"].values()))["bind"] == "/work"
+    assert kw["volumes"] == ["/var/lib/docker/volumes/proj_data/_data/sessions/chat1:/work:rw"]
 
 
 # --- streams --------------------------------------------------------------

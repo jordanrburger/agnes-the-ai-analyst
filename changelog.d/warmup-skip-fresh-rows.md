@@ -1,0 +1,2 @@
+### Fixed
+- **A container restart no longer saturates the server for ~40 minutes on instances with hundreds of remote BigQuery tables.** The startup cache warmup now skips every table whose metadata the scheduler refreshed within one refresh interval (`SCHEDULER_BQ_METADATA_REFRESH_INTERVAL`, default 4 h); the schema of a skipped table is built on its first request instead. `POST /api/admin/cache-warmup/run` still warms every table.

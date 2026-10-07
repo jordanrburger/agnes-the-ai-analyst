@@ -186,3 +186,54 @@ def test_status_does_not_claim_signed_out_when_the_server_is_unreachable(monkeyp
     monkeypatch.setattr("cli.commands.auth._fetch_me", unreachable)
     human = runner.invoke(app, ["status"])
     assert human.exit_code == 0 and "Signed in" not in human.output
+
+
+def test_status_in_a_chat_sandbox_does_not_ask_to_sign_in(monkeypatch):
+    monkeypatch.setenv("AGNES_SESSION_ID", "sess-1")
+    monkeypatch.setattr("cli.commands.auth.get_token", lambda: None)
+    monkeypatch.setattr("cli.v2_client.api_get_json", lambda path, **kw: _ME)
+    human = runner.invoke(app, ["status"])
+    assert human.exit_code == 0 and "Signed in" not in human.output
+    body = json.loads(runner.invoke(app, ["status", "--json"]).stdout)
+    assert body["signed_in"] is True and body["account_id"] == _ME["account_id"]
+
+
+def _sandbox_raising(monkeypatch, exc):
+    def fail(path, **kw):
+        raise exc
+
+    monkeypatch.setenv("AGNES_SESSION_ID", "sess-1")
+    monkeypatch.setattr("cli.commands.auth.get_token", lambda: None)
+    monkeypatch.setattr("cli.v2_client.api_get_json", fail)
+
+
+def test_status_in_a_chat_sandbox_with_an_expired_ticket_suggests_a_new_session(monkeypatch):
+    from cli.auth_errors import CredentialExpired
+
+    _sandbox_raising(monkeypatch, CredentialExpired())
+    human = runner.invoke(app, ["status"])
+    assert "start a new session" in human.output and "agnes auth login" not in human.output
+    body = json.loads(runner.invoke(app, ["status", "--json"]).stdout)
+    assert body["signed_in"] is False and body["brokered"] is True and body["refusal"] is None
+
+
+def test_status_in_a_chat_sandbox_shows_a_structural_refusal_as_the_server_said_it(monkeypatch):
+    from cli.auth_errors import CredentialRejected
+
+    detail = "This account is deactivated."
+    _sandbox_raising(monkeypatch, CredentialRejected(detail, body={"detail": detail}))
+    human = runner.invoke(app, ["status"])
+    assert "This account is deactivated." in human.output
+    assert "start a new session" not in human.output and "agnes auth login" not in human.output
+    body = json.loads(runner.invoke(app, ["status", "--json"]).stdout)
+    assert body["signed_in"] is False and body["refusal"] == "This account is deactivated."
+
+
+def test_status_in_a_chat_sandbox_treats_a_broker_ticket_code_as_an_expired_session(monkeypatch):
+    from cli.auth_errors import classify_401
+
+    _sandbox_raising(monkeypatch, classify_401({"detail": "invalid_or_expired_ticket"}))
+    human = runner.invoke(app, ["status"])
+    assert "start a new session" in human.output
+    body = json.loads(runner.invoke(app, ["status", "--json"]).stdout)
+    assert body["signed_in"] is False and body["refusal"] is None

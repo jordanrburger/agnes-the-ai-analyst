@@ -27,8 +27,7 @@ def connection_statuses(user: dict[str, Any], *, is_admin: bool = False) -> list
     Each entry: ``id``, ``name``, ``transport``, ``hint_html``, ``auth_kind``
     (``oauth`` | ``secret``), ``has_secret`` (usable right now), ``stored``
     (a credential exists), ``has_tools``, ``source_has_tools``, ``can_act``,
-    ``updated_at``, ``expires_at``. Sources the caller is neither granted nor
-    holds a credential for are left out unless ``is_admin``.
+    ``updated_at``, ``expires_at``.
     """
     from app.api.mcp_passthrough import _visible_passthrough_tools
     from app.markdown_render import render_safe
@@ -46,6 +45,9 @@ def connection_statuses(user: dict[str, Any], *, is_admin: bool = False) -> list
     from src.repositories.tool_registry import PASSTHROUGH
 
     sourced_ids = {t["source_id"] for t in tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=True)}
+    from app.services.mcp_member_access import member_access_source_ids_for
+
+    enabled_for_caller = member_access_source_ids_for(user.get("id"))
     caller_is_admin = bool(is_admin)
     sources: list[dict] = []
     from src.wallet.access_classify import without_purchased
@@ -73,12 +75,7 @@ def connection_statuses(user: dict[str, Any], *, is_admin: bool = False) -> list
             stored = has_secret
             updated_at = per_user_secrets_repo().get_updated_at(src["id"], user["id"])
             expires_at = None
-        # Visibility: granted tools, OR the caller's own stored credential
-        # (a connection you made must never be invisible — you need Test /
-        # Disconnect), OR admin (the register → connect → introspect
-        # bootstrap happens before any tools exist; hiding the source made
-        # a fresh connect look like nothing happened — UX round on #1130).
-        if src["id"] not in granted_ids and not stored and not caller_is_admin:
+        if src["id"] not in granted_ids and src["id"] not in enabled_for_caller and not stored and not caller_is_admin:
             continue
         sources.append(
             {
@@ -99,7 +96,7 @@ def connection_statuses(user: dict[str, Any], *, is_admin: bool = False) -> list
                 # dead-end bug be reported three separate times on this PR;
                 # Disconnect/Remove stay outside it because their own-credential
                 # carve-out means they work without a grant.
-                "can_act": src["id"] in granted_ids or caller_is_admin,
+                "can_act": src["id"] in granted_ids or src["id"] in enabled_for_caller or caller_is_admin,
                 "updated_at": updated_at,
                 "expires_at": expires_at,
             }

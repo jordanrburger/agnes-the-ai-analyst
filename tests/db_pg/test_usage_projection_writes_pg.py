@@ -82,3 +82,32 @@ def test_replace_events_in_drops_the_files_stale_rows_and_leaves_others(usage, p
     with pg_engine_with_schema.connect() as conn:
         ids = sorted(r[0] for r in conn.execute(sa.text("select id from usage_events")))
     assert ids == ["fresh", "other"]
+
+
+def _upload(usage, key: str, session_id: str, *, user_id: str | None = "u1", origin: str | None = None) -> None:
+    usage.upsert_summary(
+        {"session_file": key, "session_id": session_id, "username": "a@x", "user_id": user_id, "origin": origin},
+        processor_version=13,
+    )
+
+
+def test_own_file_summaries_pick_the_sessions_own_upload_rows(usage):
+    sid = "7e57ed00-0000-4000-8000-000000000001"
+    _upload(usage, f"u1/{sid}.jsonl", sid)
+    _upload(usage, f"u2/{sid}.jsonl", sid, user_id="u2")
+    _upload(usage, "u1/subagent-1.jsonl", sid)
+    _upload(usage, "u1/resumed.jsonl", sid)
+    _upload(usage, f"telemetry/{sid}.jsonl", sid, origin="telemetry")
+    _upload(usage, f"u3/{sid}.jsonl", sid, user_id=None)
+    rows = usage.own_file_summaries("claude_code", sid)
+    assert [(r["session_file"], r["user_id"]) for r in rows] == [(f"u1/{sid}.jsonl", "u1"), (f"u2/{sid}.jsonl", "u2")]
+    assert all(r["uploaded_at"] is not None for r in rows)
+    assert usage.own_file_summaries("codex", sid) == []
+
+
+def test_a_codex_own_file_is_the_rollout_ending_in_the_session_id(usage):
+    sid = "01a102ce-f1b0-7c61-ac9f-134cd38b388c"
+    rollout = f"u1/rollout-2026-10-03T17-28-00-{sid}.jsonl"
+    _upload(usage, rollout, sid)
+    _upload(usage, f"u1/{sid}.jsonl", sid)
+    assert [r["session_file"] for r in usage.own_file_summaries("codex", sid)] == [rollout]

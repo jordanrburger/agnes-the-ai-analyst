@@ -53,6 +53,9 @@ _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key
 VERIFIED_SOURCES = frozenset({"token", "upload"})
 CLAIMED_SOURCES = frozenset({"management", "client"})
 ASSIGNED_SOURCES = frozenset({"admin"})
+_USAGE_ROW_TABLES = ("usage_turns", "usage_events", "usage_session_summary")
+_ADOPTION_CLEARED_TABLES = (*_USAGE_ROW_TABLES, "session_processor_state")
+_PROJECTION_KEY_PREFIX = "telemetry/"
 _PROJECTED_TABLES = (
     "usage_turns",
     "usage_events",
@@ -139,11 +142,21 @@ def _delete_session_events(conn: Connection, sessions: Sequence[Any]) -> None:
         )
 
 
-def _delete_projection(conn: Connection, legacy_keys: Sequence[str | None]) -> None:
+def _delete_projection(
+    conn: Connection, legacy_keys: Sequence[str | None], *, keep_annotations_of: Sequence[str] = ()
+) -> None:
     keys = [key for key in dict.fromkeys(legacy_keys) if key]
     if not keys:
         return
+    kept = set(keep_annotations_of)
     for table in _PROJECTED_TABLES:
+        if table == "session_annotations":
+            annotated = [key for key in keys if key not in kept]
+            if annotated:
+                conn.execute(
+                    sa.text(f"delete from {quote_ident(table)} where session_file = any(:keys)"), {"keys": annotated}
+                )
+            continue
         conn.execute(sa.text(f"delete from {quote_ident(table)} where session_file = any(:keys)"), {"keys": keys})
 
 
@@ -240,6 +253,7 @@ class ClientSessionsPgRepository:
         owner: Owner | None = None,
         received_at: datetime | None = None,
         replace_source: str | None = None,
+        drop_hashed_usage: bool = False,
     ) -> list[AppendResult]:
         now = _utc(received_at)
         _validate(events, source, replace_source)
@@ -248,7 +262,13 @@ class ClientSessionsPgRepository:
         self.ensure_month(now)
         with self._engine.begin() as conn:
             return self.append_in(
-                conn, events, source=source, owner=owner, received_at=now, replace_source=replace_source
+                conn,
+                events,
+                source=source,
+                owner=owner,
+                received_at=now,
+                replace_source=replace_source,
+                drop_hashed_usage=drop_hashed_usage,
             )
 
     def insert_batch_in(
@@ -291,6 +311,7 @@ class ClientSessionsPgRepository:
         owner: Owner | None = None,
         received_at: datetime,
         replace_source: str | None = None,
+        drop_hashed_usage: bool = False,
     ) -> list[AppendResult]:
         _validate(events, source, replace_source)
         now = _utc(received_at)
@@ -298,7 +319,9 @@ class ClientSessionsPgRepository:
         for event in events:
             groups.setdefault((event.client, event.client_session_id), []).append(event)
         return [
-            self._append_session(conn, client, client_session_id, group, source, owner, now, replace_source)
+            self._append_session(
+                conn, client, client_session_id, group, source, owner, now, replace_source, drop_hashed_usage
+            )
             for (client, client_session_id), group in sorted(groups.items())
         ]
 
@@ -312,6 +335,7 @@ class ClientSessionsPgRepository:
         owner: Owner | None,
         now: datetime,
         replace_source: str | None,
+        drop_hashed_usage: bool = False,
     ) -> AppendResult:
         lower, _ = _month(now.date())
         created_row = conn.execute(
@@ -350,6 +374,15 @@ class ClientSessionsPgRepository:
             removed = conn.execute(
                 sa.text("delete from client_session_events where part = :p and session_id = :sid and source = :src"),
                 {"p": part, "sid": sid, "src": replace_source},
+            ).rowcount
+        if drop_hashed_usage and any(event.kind == "usage" for event in events):
+            removed += conn.execute(
+                sa.text(
+                    "delete from client_session_events where part = :p and session_id = :sid "
+                    "and source = 'telemetry' and kind = 'usage' and starts_with(event_key, 'u:h:') "
+                    "and (agent is null or agent = '')"
+                ),
+                {"p": part, "sid": sid},
             ).rowcount
         inserted = replaced = filled = 0
         for event in events:
@@ -506,6 +539,81 @@ class ClientSessionsPgRepository:
                 sa.text("select legacy_key from client_sessions where id = :id"), {"id": session_id}
             ).scalar()
 
+    def adopt_legacy_key(self, session_id: str, legacy_key: str) -> str | None:
+        with self._engine.begin() as conn:
+            return self.adopt_legacy_key_in(conn, session_id, legacy_key)
+
+    def adopt_legacy_key_in(self, conn: Connection, session_id: str, legacy_key: str) -> str | None:
+        row = conn.execute(
+            sa.text("select legacy_key from client_sessions where id = :id for update"), {"id": session_id}
+        ).first()
+        if row is None:
+            return None
+        held = row.legacy_key
+        if held == legacy_key or (held is not None and not held.startswith(_PROJECTION_KEY_PREFIX)):
+            return held
+        taken = conn.execute(
+            sa.text("select 1 from client_sessions where legacy_key = :k and id <> :id"),
+            {"k": legacy_key, "id": session_id},
+        ).first()
+        if taken is not None:
+            return None
+        conn.execute(
+            sa.text("update client_sessions set legacy_key = :k, projected_revision = null where id = :id"),
+            {"k": legacy_key, "id": session_id},
+        )
+        if held is not None:
+            for table in _ADOPTION_CLEARED_TABLES:
+                conn.execute(sa.text(f"delete from {quote_ident(table)} where session_file = :old"), {"old": held})
+            conn.execute(
+                sa.text(
+                    "update session_annotations set session_file = :new where session_file = :old "
+                    "and not exists (select 1 from session_annotations where session_file = :new)"
+                ),
+                {"new": legacy_key, "old": held},
+            )
+        return legacy_key
+
+    def append_adopting_key(
+        self,
+        events: Sequence[SessionEvent],
+        *,
+        legacy_key: str,
+        source: str,
+        owner: Owner | None = None,
+        received_at: datetime | None = None,
+        replace_source: str | None = None,
+        drop_hashed_usage: bool = False,
+    ) -> AppendResult | None:
+        now = _utc(received_at)
+        _validate(events, source, replace_source)
+        if not events:
+            return None
+        self.ensure_month(now)
+        with self._engine.connect() as conn:
+            transaction = conn.begin()
+            try:
+                results = self.append_in(
+                    conn,
+                    events,
+                    source=source,
+                    owner=owner,
+                    received_at=now,
+                    replace_source=replace_source,
+                    drop_hashed_usage=drop_hashed_usage,
+                )
+                adopted = (
+                    self.adopt_legacy_key_in(conn, results[0].session_id, legacy_key) if len(results) == 1 else None
+                )
+                if adopted != legacy_key:
+                    transaction.rollback()
+                    return None
+                transaction.commit()
+                return results[0]
+            except BaseException:
+                transaction.rollback()
+                raise
+
     def reserve_legacy_key(self, session_id: str, preferred: str, fallback: str) -> str | None:
         for key in (preferred, fallback):
             try:
@@ -523,6 +631,48 @@ class ClientSessionsPgRepository:
             if current is not None:
                 return current
         return self._legacy_key(session_id)
+
+    def retract_files(self, legacy_keys: Sequence[str]) -> tuple[int, list[str]]:
+        keys = [key for key in dict.fromkeys(legacy_keys) if key and not key.startswith(_PROJECTION_KEY_PREFIX)]
+        if not keys:
+            return 0, []
+        survivors: list[str] = []
+        with self._engine.begin() as conn:
+            sessions = conn.execute(
+                sa.text(
+                    "select id, part, legacy_key from client_sessions "
+                    "where legacy_key = any(:keys) and has_file for update"
+                ),
+                {"keys": keys},
+            ).all()
+            for row in sessions:
+                conn.execute(
+                    sa.text(
+                        "delete from client_session_events where part = :p and session_id = :sid and source = 'file'"
+                    ),
+                    {"p": row.part, "sid": row.id},
+                )
+                remaining = conn.execute(
+                    sa.text("select count(*) from client_session_events where part = :p and session_id = :sid"),
+                    {"p": row.part, "sid": row.id},
+                ).scalar_one()
+                _delete_projection(conn, [row.legacy_key])
+                if not remaining:
+                    conn.execute(sa.text("delete from client_sessions where id = :id"), {"id": row.id})
+                    continue
+                conn.execute(
+                    sa.text(
+                        "update client_sessions set has_file = false, has_telemetry = true, legacy_key = null, "
+                        "projected_revision = null, revision = revision + 1, events = :n, "
+                        "first_event_at = (select min(occurred_at) from client_session_events "
+                        "where part = :p and session_id = :sid), "
+                        "last_event_at = (select max(occurred_at) from client_session_events "
+                        "where part = :p and session_id = :sid) where id = :sid"
+                    ),
+                    {"n": remaining, "p": row.part, "sid": row.id},
+                )
+                survivors.append(row.id)
+        return len(sessions), survivors
 
     def claim_projection_in(self, conn: Connection, session_id: str, revision: int) -> bool:
         current = conn.execute(
@@ -759,12 +909,16 @@ class ClientSessionsPgRepository:
             deleted = conn.execute(
                 sa.text(
                     "delete from client_sessions where part = :p and last_received_at < :cutoff "
-                    "returning id, legacy_key"
+                    "returning id, legacy_key, has_file"
                 ),
                 {"p": part, "cutoff": cutoff},
             ).all()
             ids = [row.id for row in deleted]
-            _delete_projection(conn, [row.legacy_key for row in deleted])
+            _delete_projection(
+                conn,
+                [row.legacy_key for row in deleted],
+                keep_annotations_of=[row.legacy_key for row in deleted if row.has_file and row.legacy_key],
+            )
             remaining = conn.execute(
                 sa.text("select exists (select 1 from client_sessions where part = :p)"), {"p": part}
             ).scalar_one()
