@@ -16,7 +16,7 @@ import {
 } from '../../patterns'
 import { failureText } from '../user-memory/format'
 import { notificationsApi, type NotificationItem } from './api'
-import { isUnread, type CellState } from './columns'
+import { isUnread, type CellState } from './state'
 import { activityAt, DAY_GROUPS, dayGroup } from './format'
 import { InboxList, type InboxGroup } from './InboxList'
 import { InboxPane } from './InboxPane'
@@ -59,6 +59,10 @@ function failedText(error: Error): string {
     : 'Failed to load the Inbox: ' + failureText(error)
 }
 
+function seenKey(item: NotificationItem): string {
+  return `${item.id}:${item.created_at}`
+}
+
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
@@ -82,9 +86,11 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
   const tab: InboxTab = search.tab ?? 'needs_you'
   const openId = search.item
 
-  const needsYou = useQuery({
+  const needsYou = useInfiniteQuery({
     queryKey: NEEDS_YOU,
-    queryFn: () => client.list('needs_you'),
+    queryFn: ({ pageParam }) => client.list('needs_you', pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
     refetchInterval: REFRESH_MS,
   })
   const updates = useInfiniteQuery({
@@ -107,11 +113,16 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
 
   const fail = (e: Error) => toast(failureText(e), 'error')
 
-  const needsItems = needsYou.data?.items
+  const needsItems = useMemo(
+    () => needsYou.data?.pages.flatMap((page) => page.items),
+    [needsYou.data],
+  )
   useEffect(() => {
-    const fresh = (needsItems ?? []).filter((item) => isUnread(item) && !seen.current.has(item.id))
+    const fresh = (needsItems ?? []).filter(
+      (item) => isUnread(item) && !seen.current.has(seenKey(item)),
+    )
     if (fresh.length === 0) return
-    fresh.forEach((item) => seen.current.add(item.id))
+    fresh.forEach((item) => seen.current.add(seenKey(item)))
     client
       .markAllRead('needs_you')
       .then(() => refetchCounts())
@@ -224,7 +235,7 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
   const query = tab === 'updates' ? updates : needsYou
   const listError = query.error
   const cellState: CellState = {
-    isNew: (item) => seen.current.has(item.id) || isUnread(item),
+    isNew: (item) => seen.current.has(seenKey(item)) || isUnread(item),
     hideLabel: (item) => tab === 'needs_you' && item.kind === 'admin_queue',
   }
 
@@ -262,11 +273,8 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
         else rows.current.delete(id)
       }}
       footer={
-        tab === 'updates' && updates.hasNextPage ? (
-          <LoadMore
-            busy={updates.isFetchingNextPage}
-            onClick={() => void updates.fetchNextPage()}
-          />
+        query.hasNextPage ? (
+          <LoadMore busy={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()} />
         ) : undefined
       }
     />
@@ -289,7 +297,7 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
             {
               value: 'needs_you',
               label: 'Needs you',
-              count: needsYou.data ? needsRows.length : undefined,
+              count: counts.data?.needs_you ?? (needsYou.data ? needsRows.length : undefined),
             },
             { value: 'updates', label: 'Updates', count: updatesUnread || undefined },
           ]}

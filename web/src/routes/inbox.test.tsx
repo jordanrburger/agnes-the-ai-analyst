@@ -331,6 +331,39 @@ describe('Inbox', () => {
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
   })
 
+  it('loads more work that needs you with the cursor', async () => {
+    handlers.set(`GET ${LIST}`, (req) => {
+      const params = new URL(req.url).searchParams
+      if (params.get('section') !== 'needs_you') return json({ items: [], next_cursor: null })
+      return params.get('before')
+        ? json({ items: [request('r2', 'Marek wants access')], next_cursor: null })
+        : json({ items: [request('r1', 'Lucie wants access')], next_cursor: 'c1' })
+    })
+    mount([], [[]])
+    expect(await screen.findByText('Lucie wants access')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    expect(await screen.findByText('Marek wants access')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
+  })
+
+  it('records a new look when a queue comes back while the page is open', async () => {
+    let created = '2026-10-07T08:00:00Z'
+    handlers.set(`GET ${LIST}`, (req) => {
+      const params = new URL(req.url).searchParams
+      if (params.get('section') !== 'needs_you') return json({ items: [], next_cursor: null })
+      return json({
+        items: [queue('q1', '3 submissions need review', { read_at: null, created_at: created })],
+        next_cursor: null,
+      })
+    })
+    mount([], [[]], { admin: true })
+    await screen.findByText('3 submissions need review')
+    await waitFor(() => expect(posts().filter((p) => p.includes('needs_you'))).toHaveLength(1))
+    created = '2026-10-07T09:00:00Z'
+    document.dispatchEvent(new Event('visibilitychange'))
+    await waitFor(() => expect(posts().filter((p) => p.includes('needs_you'))).toHaveLength(2))
+  })
+
   it('re-syncs the bell when the tab becomes visible again', async () => {
     mount([], [[item('n1', 'First')]])
     await screen.findByText('Nothing needs you right now.')
