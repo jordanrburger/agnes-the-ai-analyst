@@ -182,6 +182,14 @@ class TestTheContentTypeIsTheCsrfDefence:
 
 
 class TestTheLimits:
+    def test_the_user_guide_names_the_same_limit_the_refusal_does(self):
+        from pathlib import Path
+
+        from app.api.issues import _MAX_UPLOAD_MB
+
+        guide = Path(__file__).resolve().parents[2] / "app" / "user_docs" / "troubleshooting.md"
+        assert f"Each file can be up to {_MAX_UPLOAD_MB} MB." in guide.read_text(encoding="utf-8")
+
     def test_a_file_over_the_cap_is_refused_naming_the_limit_and_suggesting_a_link(
         self, state_backend, seeded_app_both, tmp_path, monkeypatch
     ):
