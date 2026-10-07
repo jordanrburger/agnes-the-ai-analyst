@@ -1672,7 +1672,6 @@ class TestChatsPageScript:
         menu was built would offer "Pin" on a row it had just pinned."""
         menu = MENU_JS.read_text(encoding="utf-8")
         assert "function buildActions" in menu
-        # Built inside the click handler (the optional heading rides after it).
         assert "open(btn, buildActions()" in menu
         # Archive and Restore are one wiring, chosen from the row's own state.
         assert "s.archived && opts.onRestore" in menu

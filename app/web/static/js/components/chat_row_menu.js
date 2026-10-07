@@ -22,9 +22,6 @@
  *          whose verbs are its own (/agents/schedules's schedules). Supplying
  *          `actions` replaces the conversation vocabulary wholesale; the
  *          popover, focus handling and outside-click are shared either way.
- *   Either form also takes `heading: () => ({title, subtitle?})`, drawn as a
- *   non-interactive block above the items, and an action may carry `meta`, a
- *   short trailing count.
  *   window.chatRowMenu.close()   -> close whatever is open (renderers call
  *                                   this before wiping the list)
  *
@@ -113,8 +110,6 @@
       '<path d="M4 8h16M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M4 8V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v3"/>' +
       '<path d="M12 17v-5m0 0-2 2m2-2 2 2"/>' +
       "</svg>",
-    // The chat thread header's own verbs (its phone "⋮", see chat.js
-    // setThreadTitle) — the same file and copy glyphs as its desktop buttons.
     files:
       '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
       'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -169,10 +164,6 @@
     close(false);
     const el = ensureMenu();
 
-    // Optional non-interactive heading: what the menu acts on, in full. The
-    // chat thread's phone header can only show a truncated title, so its menu
-    // is where the whole title (and the agent) can be read. textContent only:
-    // both strings are user-authored.
     if (heading && heading.title) {
       const head = document.createElement("div");
       head.className = "chat-rowmenu__head";
@@ -211,7 +202,6 @@
       label.className = "chat-rowmenu__label";
       label.textContent = action.label;
       item.appendChild(label);
-      // Optional trailing count ("Session files  3").
       if (action.meta) {
         const meta = document.createElement("span");
         meta.className = "chat-rowmenu__meta";

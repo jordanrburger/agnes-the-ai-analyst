@@ -372,14 +372,6 @@ body.chat-page-body main { margin: 0; padding: 0; }
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  /* One row at every width. The element is a <header>, so the legacy bare
-     `header` rule in style-custom.css reaches it: `flex-wrap: wrap` dropped the
-     actions onto a second line on a tablet, and below 600px its
-     `flex-direction: column; text-align: center` stacked title, agent chip and
-     both actions into a ~150px column. In a live thread the header floats over
-     the messages (see the frosted-edges block), so that column covered the
-     answer and took its taps (TEAG-367). The title's ellipsis absorbs the
-     squeeze instead. */
   flex-direction: row;
   flex-wrap: nowrap;
   text-align: start;
@@ -437,13 +429,10 @@ body.chat-page-body main { margin: 0; padding: 0; }
 }
 .cloud-chat-thread-action:disabled { opacity: 0.6; cursor: default; }
 /* Below the narrow breakpoint the label goes, the icon stays — the action is
-   still reachable and the title keeps the room. The file-count badge is not a
-   label, so it stays (same exclusion as the preview-pane rule). In the rail
-   layout the phone header is rebuilt further down ("Phone thread header"). */
+   still reachable and the title keeps the room. */
 @media (max-width: 640px) {
   .cloud-chat-thread-action > span:not(.cloud-chat-files-badge) { display: none; }
 }
-/* The phone-only "⋮" (chat.js _ensureThreadMoreMenu). */
 .cloud-chat-thread-more { display: none; }
 
 /* "Discussing: <title> (vN)" — which artifact an artifact-discuss
@@ -2454,12 +2443,6 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   outline: none;
 }
 .cloud-chat-input::placeholder { color: var(--ds-text-muted); }
-/* On a phone the composer text is 16px (the iOS no-zoom floor in
-   style-custom.css), and a long placeholder ("Ask how to get Agnes set up…")
-   would wrap onto a second line the one-line composer clips. Keep it on one
-   line (Chromium cuts it rather than drawing the ellipsis on a textarea
-   placeholder, which still beats a half-hidden second line); typed text
-   still wraps normally. */
 @media (max-width: 640px) {
   .cloud-chat-input::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
@@ -2576,13 +2559,6 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   .cloud-chat-jump.is-working::before { animation: none; }
 }
 
-/* On a phone the centred, labelled chip sat on the line of the answer just
-   above the composer — exactly the line being read when it appears (TEAG-367).
-   Below 640px it becomes a round arrow at the composer's trailing corner: a
-   third of the footprint, over at most a line's last word or two rather than
-   the middle of it. The
-   label stays in the accessibility tree (visually hidden, not display:none),
-   so the button keeps its name; the working dot moves to the corner. */
 @media (max-width: 640px) {
   .cloud-chat-jump {
     left: auto;
@@ -4073,10 +4049,7 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   /* style-custom.css styles the bare `header` tag (20px padding, 24px
      margin, a full-width border-bottom) for page-level headers — inside
      the drawer that painted a stray divider with a double gap under it.
-     The drawer's own flex gap is the only spacing this head needs. The same
-     rule's phone override (`flex-direction: column; text-align: center`
-     below 600px) stacked title, refresh and close into a centred column, so
-     that is reset too (TEAG-367). */
+     The drawer's own flex gap is the only spacing this head needs. */
   padding: 0;
   margin: 0;
   border-bottom: none;
@@ -4659,16 +4632,6 @@ html[data-ui-layout="rail"] .cloud-chat-thread-title {
      row back in the base rule above. */
   max-width: calc(100% - 130px);
 }
-/* ---- Phone thread header (TEAG-367) ---------------------------------------
-   One row of title + agent chip + two bare icons left the title at "Sample
-   state…", the agent at "Sponso…", and two glyphs nobody could identify — a
-   phone has no tooltips. Below 640px the header is two lines instead, the way
-   phone chat apps do it: the title gets the whole first line; the agent and,
-   only when the conversation has some, "N files" sit under it; and Copy
-   transcript moves into a labelled "⋮" menu that also shows the full title
-   (chat.js _ensureThreadMoreMenu, the shared chat_row_menu). The agent stays
-   visible on every conversation (see the chip's note in chat.html). Both lines
-   fit the 68px the floating layout reserves for the header. */
 @media (max-width: 640px) {
   html[data-ui-layout="rail"] .cloud-chat-thread-header {
     display: grid;
@@ -4679,6 +4642,7 @@ html[data-ui-layout="rail"] .cloud-chat-thread-title {
     align-items: center;
     padding: 8px var(--space-2) 8px var(--space-6);
   }
+  html[data-ui-layout="rail"] .cloud-chat-thread-header[hidden] { display: none; }
   html[data-ui-layout="rail"] .cloud-chat-thread-title {
     grid-column: 1 / 5;
     grid-row: 1;
@@ -4686,7 +4650,6 @@ html[data-ui-layout="rail"] .cloud-chat-thread-title {
     max-width: none;
     font-size: var(--text-md);
   }
-  /* Line two: who the conversation runs as, as plain text with its mark. */
   html[data-ui-layout="rail"] .cloud-chat-thread-header .cloud-chat-thread-agent {
     grid-column: 1;
     grid-row: 2;
@@ -4712,14 +4675,9 @@ html[data-ui-layout="rail"] .cloud-chat-thread-title {
     content: "·";
     margin-right: 2px;
   }
-  /* Files as a "· 3 files" text link (label from chat.js updateFilesBadge),
-     gone when the conversation has none. Still the real button, so a tap
-     opens Session files exactly as on desktop. */
   html[data-ui-layout="rail"] .cloud-chat-thread-header #chat-session-files {
     grid-column: 3;
     grid-row: 2;
-    /* A ~44px-tall touch target on a ~20px line: the padding grows the hit
-       area, the negative margin keeps the line where it was. */
     margin: -12px 0;
     padding: 12px 4px;
     border: 0;
@@ -4733,8 +4691,6 @@ html[data-ui-layout="rail"] .cloud-chat-thread-title {
   html[data-ui-layout="rail"] .cloud-chat-thread-header #chat-session-files::before {
     content: "· " attr(data-files-label);
   }
-  /* No agent shown (not loaded yet, or none): no leading dot, and no indent
-     from the empty columns before it. */
   html[data-ui-layout="rail"] .cloud-chat-thread-header .cloud-chat-thread-agent[hidden] ~ #chat-session-files {
     grid-column: 1;
   }
@@ -4890,24 +4846,14 @@ html[data-ui-layout="rail"] .msg-user .msg-bubble code {
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-thread-header {
   position: absolute; top: 0; left: 0; right: 0; z-index: 3;
   background: transparent;
-  /* The strip spans the full width over the scrolling messages, so its empty
-     stretches (between the title and the actions) swallowed taps and clicks
-     meant for the answer underneath. Only its contents take the pointer. */
   pointer-events: none;
 }
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-thread-header > * {
   pointer-events: auto;
 }
-/* Solid on a phone, where the header is two lines (see "Phone thread
-   header"): the frosted band behind it is only opaque for its first ~44px,
-   enough for one line but not the second, so the answer showed through behind
-   the agent and files line. The band still softens the edge below. After the
-   transparent rule above on purpose: same specificity, so order decides. */
 @media (max-width: 640px) {
   html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-thread-header {
     background: var(--ds-surface);
-    /* Opaque now, so it takes its own taps: a tap through it would hit an
-       answer link the reader cannot see. */
     pointer-events: auto;
   }
 }
@@ -7078,8 +7024,6 @@ span.cloud-chat-cite-ref.is-dead {
   padding: 0;
   margin: 0;
   border-bottom: none;
-  /* A <header>: undo the legacy bare-`header` rule's phone stacking (see
-     .cloud-chat-files-drawer-head). */
   flex-direction: row;
   flex-wrap: nowrap;
   text-align: start;

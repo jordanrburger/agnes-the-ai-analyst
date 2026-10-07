@@ -251,32 +251,27 @@ _CHAT_GEOMETRY = """() => {
 
 
 def _enable_chat(seeded_app):
-    """What the lifespan's CHAT-INIT block wires (a bare TestClient never runs
-    lifespan); the fixture's teardown restores app.state."""
     from app.chat.config import ChatConfig
-    from app.chat.persistence import ChatRepository
-    from src.db import get_system_db
-    from src.repositories import use_pg
+    from src.repositories import chat_session_repo
 
     state = seeded_app["client"].app.state
     state.chat_config = ChatConfig(enabled=True)
-    state.chat_repo = ChatRepository(None if use_pg() else get_system_db())
-    return state.chat_repo
+    state.chat_repo = chat_session_repo()
 
 
 def _open_chat_thread(open_page, seeded_app, viewport):
-    """A live thread with a three-column answer table, as the admin (who holds
-    the chat grant without a seeded resource_grants row)."""
     from app.chat.types import Surface
+    from src.repositories import chat_message_repo, chat_session_repo
 
-    repo = _enable_chat(seeded_app)
-    session = repo.create_session(
+    _enable_chat(seeded_app)
+    session = chat_session_repo().create_session(
         user_email="admin@test.com",
         surface=Surface.WEB,
         title="Sample statement of work for the sponsor diligence engagement",
     )
-    repo.append_message(session_id=session.id, role="user", content="which documents cover sponsor diligence?")
-    repo.append_message(session_id=session.id, role="assistant", content=_CHAT_TABLE_ANSWER)
+    messages = chat_message_repo()
+    messages.append_message(session_id=session.id, role="user", content="which documents cover sponsor diligence?")
+    messages.append_message(session_id=session.id, role="assistant", content=_CHAT_TABLE_ANSWER)
 
     page = open_page(f"/chat?session={session.id}", viewport, seeded_app["admin_token"])
     page.wait_for_selector(".cloud-chat-table-wrap[data-cue-bound='1']")
@@ -286,10 +281,6 @@ def _open_chat_thread(open_page, seeded_app, viewport):
 
 @pytest.mark.parametrize("viewport", [PHONE, TABLET], ids=["375", "768"])
 def test_chat_thread_header_fits_the_room_the_layout_reserves(open_page, seeded_app, viewport):
-    """TEAG-367: the legacy bare `header` rule stacked the thread header into a
-    ~150px see-through column (and wrapped its actions on a tablet) that floated
-    over the scrolling answer and took its taps. The layout reserves room for a
-    68px header (the messages' top padding); the header must fit in it."""
     page = _open_chat_thread(open_page, seeded_app, viewport)
     geometry = page.evaluate(_CHAT_GEOMETRY)
 
@@ -297,8 +288,6 @@ def test_chat_thread_header_fits_the_room_the_layout_reserves(open_page, seeded_
     assert geometry["headerHeight"] <= 72, geometry
     assert geometry["headerBottomInMessages"] <= geometry["messagesPadTop"], geometry
 
-    # The Files drawer and the artifact dock heads are <header>s too; the same
-    # legacy rule stacked them into a centred column on a phone.
     directions = page.evaluate(
         """() => ['.cloud-chat-files-drawer-head', '.cloud-chat-artifact-dock-head']
             .map(sel => getComputedStyle(document.querySelector(sel)).flexDirection)"""
@@ -315,9 +304,6 @@ _LONG_NAMES = """() => {
 
 
 def test_chat_tablet_header_keeps_one_labelled_row(open_page, seeded_app):
-    """On a tablet the labelled actions stay in the header's one row, inside its
-    box even with a long title and agent name, and the strip's empty stretch
-    passes taps through to the answer under it."""
     page = _open_chat_thread(open_page, seeded_app, TABLET)
     page.evaluate(_LONG_NAMES)
     state = page.evaluate(
@@ -340,10 +326,6 @@ def test_chat_tablet_header_keeps_one_labelled_row(open_page, seeded_app):
 
 
 def test_chat_phone_header_reads_as_title_agent_and_a_labelled_menu(open_page, seeded_app):
-    """TEAG-367 follow-up: on a phone a one-row header left "Sample state…",
-    "Sponso…" and two bare icons with no tooltip to explain them. The title now
-    has the first line, the agent (and "N files" when there are any) the second,
-    and Copy transcript sits in a labelled "⋮" menu that shows the full title."""
     page = _open_chat_thread(open_page, seeded_app, PHONE)
     page.evaluate(_LONG_NAMES)
     layout = page.evaluate(
@@ -385,13 +367,10 @@ def test_chat_phone_header_reads_as_title_agent_and_a_labelled_menu(open_page, s
         "items": ["Session files", "Copy transcript"],
     }, menu
 
-    # Session files from the menu opens the drawer and moves focus into it,
-    # not back onto the "⋮" behind it.
     page.locator(".chat-rowmenu__item[data-action=files]").click()
     assert page.evaluate("() => document.activeElement.id") == "chat-files-title"
     page.locator("#chat-files-close").click()
 
-    # With files, the second line offers them by name and count.
     page.evaluate(
         """() => {
             const b = document.getElementById('chat-files-count');
@@ -407,8 +386,6 @@ def test_chat_phone_header_reads_as_title_agent_and_a_labelled_menu(open_page, s
 
 
 def test_chat_answer_table_shows_it_scrolls_and_the_composer_does_not_zoom_on_a_phone(open_page, seeded_app):
-    """TEAG-367: a cut answer table carries the app's edge-fade cue, and the
-    composer is 16px so iOS Safari does not zoom the page on focus."""
     page = _open_chat_thread(open_page, seeded_app, PHONE)
     page.wait_for_selector(".cloud-chat-table-wrap.is-cue-right")
     geometry = page.evaluate(_CHAT_GEOMETRY)
@@ -438,12 +415,17 @@ def test_chat_desktop_keeps_its_type_size_and_draws_no_cue_on_a_table_that_fits(
     ids=["toolbar-search", "semantic-layer-search", "search-input"],
 )
 def test_text_fields_are_16px_on_a_phone_so_ios_does_not_zoom(open_page, seeded_app, path, token_key, selector):
-    """The toolbar search (13px) and the canonical .search-input (12px) are set
-    by class selectors in sheets that load after style-custom.css; the phone
-    floor has to win over both."""
     page = open_page(path, PHONE, seeded_app[token_key])
     page.wait_for_selector(selector, state="attached")
     sizes = page.evaluate(
         "(sel) => [...document.querySelectorAll(sel)].map(e => getComputedStyle(e).fontSize)", selector
     )
     assert sizes and all(size == "16px" for size in sizes), sizes
+
+
+def test_chat_phone_header_stays_hidden_without_a_thread(open_page, seeded_app):
+    _enable_chat(seeded_app)
+    page = open_page("/chat", PHONE, seeded_app["admin_token"])
+    page.wait_for_selector("#chat-input")
+    display = page.evaluate("() => getComputedStyle(document.getElementById('chat-thread-header')).display")
+    assert display == "none"

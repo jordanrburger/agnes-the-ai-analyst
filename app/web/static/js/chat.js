@@ -1447,12 +1447,6 @@ const Tip = (() => {
 
 Tip.bind();
 
-/** The thread header's phone "⋮" (TEAG-367). Below 640px the labelled Files /
- *  Copy transcript buttons don't fit beside a readable title, and a bare icon
- *  has no tooltip on touch — so the actions move into the shared row menu,
- *  labelled, under the full title and the agent (chat.css hides the trigger
- *  above 640px). Built once, on the first thread. The items re-dispatch to the
- *  header's own buttons, so each action keeps a single implementation. */
 function _ensureThreadMoreMenu(header) {
   if (!header || header.querySelector(".cloud-chat-thread-more") || !window.chatRowMenu) return;
   const filesBtn = $("chat-session-files");
@@ -1476,10 +1470,6 @@ function _ensureThreadMoreMenu(header) {
           meta: count,
           run: () => {
             filesBtn.click();
-            // Into the drawer it just opened, not back to the "⋮" behind it
-            // (the menu only restores focus when nothing else holds it). The
-            // heading rather than Close: a focused icon button shows its
-            // tooltip over the drawer's text.
             const heading = $("chat-files-title");
             if (heading && filesBtn.getAttribute("aria-expanded") === "true") {
               heading.tabIndex = -1;
@@ -5229,8 +5219,6 @@ function _syncAgentIdentity() {
     if (window.agentMark.register(meta)) badge.appendChild(window.agentMark.el(meta));
     const who = window.agentMark.label(meta, window.agentMark.brand());
     // textContent, not a template into innerHTML: the name is user-authored.
-    // In its own span so a long name ellipsizes: a bare text node in the
-    // chip's inline-flex box can only be hard-clipped.
     const name = document.createElement("span");
     name.className = "cloud-chat-thread-agent-name";
     name.textContent = who;
@@ -8230,7 +8218,7 @@ function renderMessage(m) {
 // visual indicator (↑/↓) mirror the state so screen readers and
 // sighted users agree on what's sorted.
 
-function enhanceTables(root) {
+function enhanceTables(root, { scrollCue = true } = {}) {
   if (!root) return;
   for (const table of root.querySelectorAll("table")) {
     if (table.dataset.tblEnhanced === "1") continue;
@@ -8248,14 +8236,7 @@ function enhanceTables(root) {
       table.parentNode.insertBefore(wrap, table);
       wrap.appendChild(table);
     }
-    // Join the app-wide "more this way" edge fade (table_scroll_cue.js +
-    // `.data-table-wrap` in style-custom.css). On a phone a three-column
-    // answer is cut at the right edge and the overlay scrollbar is invisible,
-    // so without the fade nothing says the table scrolls (TEAG-367). Not a
-    // tool result's table: that wrap is a 280px two-axis scroller, and the
-    // shared class's always-on scrollbar styling would give it a permanent
-    // vertical gutter on desktop.
-    if (!table.closest(".cloud-chat-tool-result")) {
+    if (scrollCue) {
       table.parentElement.classList.add("data-table-wrap");
       if (window.AgnesTableScrollCue && window.AgnesTableScrollCue.watch) {
         window.AgnesTableScrollCue.watch(table.parentElement);
@@ -11524,7 +11505,7 @@ function _renderToolResultPreview(result, toolName, isError) {
     try {
       previewBody.innerHTML = renderMarkdownSafe(preview);
       enhanceCodeBlocks(previewBody);
-      enhanceTables(previewBody);
+      enhanceTables(previewBody, { scrollCue: false });
     } catch (_) {
       previewBody.textContent = preview;
     }
@@ -11541,7 +11522,7 @@ function _renderToolResultPreview(result, toolName, isError) {
       try {
         full.innerHTML = renderMarkdownSafe(result);
         enhanceCodeBlocks(full);
-        enhanceTables(full);
+        enhanceTables(full, { scrollCue: false });
       } catch (_) {
         const pre = document.createElement("pre");
         pre.textContent = result;
@@ -11739,7 +11720,7 @@ function _coerceToTablePreview(result) {
         tableWrap.replaceChildren(
           _buildResultTable(columns, expanded ? rows.slice(0, _TOOL_RESULT_FULL_ROWS_MAX) : preview)
         );
-        enhanceTables(tableWrap);
+        enhanceTables(tableWrap, { scrollCue: false });
       },
       // Expanded there is nothing left to report unless the cap actually
       // dropped rows — in which case saying so is the point.
@@ -11781,7 +11762,7 @@ function _coerceToTablePreview(result) {
     }
   }
 
-  enhanceTables(wrap);
+  enhanceTables(wrap, { scrollCue: false });
   return wrap;
 }
 
@@ -16125,14 +16106,10 @@ if (_recoveredDraftAttachments.length) {
     if (!badge) return;
     badge.textContent = String(count);
     badge.hidden = count === 0;
-    // The phone header shows the Files button as a "3 files" text link
-    // (chat.css, max-width 640px) and hides it when there is nothing to open.
     const btn = $("chat-session-files");
     if (btn) {
       if (count > 0) btn.dataset.filesLabel = count === 1 ? "1 file" : `${count} files`;
       else delete btn.dataset.filesLabel;
-      // The count is visual only (badge on desktop, generated text on a
-      // phone), so the accessible name carries it too.
       btn.setAttribute("aria-label", count > 0 ? `Session files, ${count}` : "Session files");
     }
   }

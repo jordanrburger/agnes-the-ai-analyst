@@ -84,8 +84,6 @@
 .chat-rowmenu__item.is-danger:focus-visible {
   background: var(--ds-accent-danger-bg);
 }
-/* Optional heading (the chat thread's phone menu): what the menu acts on,
-   written out in full because the header it opens from can only truncate. */
 .chat-rowmenu__head {
   display: grid;
   gap: 2px;
@@ -109,7 +107,6 @@
   margin: 4px 4px 6px;
   background: var(--ds-border);
 }
-/* Optional trailing count on an item. */
 .chat-rowmenu__meta {
   flex: none;
   min-width: 20px;
