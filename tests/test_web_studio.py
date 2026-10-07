@@ -82,7 +82,7 @@ def test_studio_unknown_domain_404s(seeded_app):
 
 def test_suggestions_review_page_renders_for_admin(seeded_app):
     c = seeded_app["client"]
-    resp = c.get("/admin/studio/suggestions", headers=_auth(seeded_app["admin_token"]))
+    resp = c.get("/_legacy/admin/studio/suggestions", headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
     assert "/static/js/studio_suggestions.js" in resp.text
     assert 'id="sug-list"' in resp.text
@@ -91,7 +91,7 @@ def test_suggestions_review_page_renders_for_admin(seeded_app):
 
 def test_memory_mining_consent_page_renders_for_user(seeded_app):
     c = seeded_app["client"]
-    resp = c.get("/me/memory-mining", headers=_auth(seeded_app["analyst_token"]))
+    resp = c.get("/_legacy/me/memory-mining", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200
     assert 'id="mm-toggle"' in resp.text
     assert "/static/js/me_memory_mining.js" in resp.text
@@ -418,6 +418,17 @@ def test_studio_index_lists_every_domain(seeded_app):
         assert domain.title in body
 
 
+def test_studio_canonical_paths_serve_the_spa_shell_and_legacy_the_jinja_page(seeded_app):
+    c = seeded_app["client"]
+    h = _auth(seeded_app["admin_token"])
+    for path in ("/admin/studio", "/admin/studio/suggestions"):
+        spa = c.get(path, headers=h)
+        legacy = c.get(f"/_legacy{path}", headers=h)
+        assert spa.status_code == legacy.status_code == 200, path
+        assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text, path
+        assert 'id="agnes-spa"' not in legacy.text, path
+
+
 def test_studio_index_requires_login(seeded_app):
     c = seeded_app["client"]
     resp = c.get("/admin/studio", follow_redirects=False)
@@ -447,9 +458,12 @@ def test_studio_is_reachable_from_the_admin_nav(seeded_app):
 
 
 def test_studio_routes_redirect_when_disabled(seeded_app, monkeypatch):
+    from app.web import spa
+
     # get_studio_enabled is imported into the router namespace and consulted by
     # every studio handler + both chrome builders — patch it there.
     monkeypatch.setattr("app.web.router.get_studio_enabled", lambda: False)
+    monkeypatch.setitem(spa.GUARDS, "studio", lambda: False)
     c = seeded_app["client"]
     for path in ("/admin/studio", "/admin/studio/data-package", "/admin/studio/suggestions"):
         resp = c.get(path, headers=_auth(seeded_app["admin_token"]), follow_redirects=False)

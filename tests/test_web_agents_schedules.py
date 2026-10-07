@@ -83,7 +83,7 @@ def _schedule(sid: str, agent_id: str, name: str, schedule: str = "daily 06:00",
 
 
 def _get(web_client, admin_cookie) -> str:
-    resp = web_client.get("/agents/schedules", cookies=admin_cookie)
+    resp = web_client.get("/_legacy/agents/schedules", cookies=admin_cookie)
     assert resp.status_code == 200, resp.text
     return resp.text
 
@@ -94,11 +94,21 @@ class TestThePage:
         /agents itself has, so a direct URL hit cannot reach a surface the
         instance has switched off."""
         import app.web.router as wr
+        from app.web import spa
 
         monkeypatch.setattr(wr, "get_agent_profiles_enabled", lambda: False)
-        resp = web_client.get("/agents/schedules", cookies=admin_cookie, follow_redirects=False)
-        assert resp.status_code == 302
-        assert resp.headers["location"] == "/"
+        monkeypatch.setitem(spa.GUARDS, "agent_profiles", lambda: False)
+        for path in ("/agents/schedules", "/_legacy/agents/schedules"):
+            resp = web_client.get(path, cookies=admin_cookie, follow_redirects=False)
+            assert resp.status_code == 302, path
+            assert resp.headers["location"] == "/", path
+
+    def test_the_canonical_path_serves_the_spa_shell_and_legacy_the_jinja_page(self, web_client, admin_cookie):
+        spa = web_client.get("/agents/schedules", cookies=admin_cookie)
+        legacy = web_client.get("/_legacy/agents/schedules", cookies=admin_cookie)
+        assert spa.status_code == legacy.status_code == 200
+        assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
+        assert 'id="agnes-spa"' not in legacy.text
 
     def test_both_tabs_are_offered_and_this_one_is_current(self, web_client, admin_cookie):
         html = _get(web_client, admin_cookie)

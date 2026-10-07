@@ -188,7 +188,7 @@ def test_admin_can_render_admin_tokens_page(fresh_db):
 
     client = TestClient(app)
     resp = client.get(
-        "/admin/tokens",
+        "/_legacy/admin/tokens",
         headers={"Accept": "text/html"},
         cookies={"access_token": admin_sess},
     )
@@ -272,7 +272,7 @@ def test_admin_tokens_deeplink_preserves_user_query(fresh_db):
 
     client = TestClient(app)
     resp = client.get(
-        "/admin/tokens?user=alice%40example.com",
+        "/_legacy/admin/tokens?user=alice%40example.com",
         headers={"Accept": "text/html"},
         cookies={"access_token": admin_sess},
     )

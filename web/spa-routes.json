@@ -57,7 +57,7 @@
     },
     {
       "path": "/admin/studio",
-      "spa": false,
+      "spa": true,
       "title": "Studio",
       "chrome": "app",
       "guard": "studio",
@@ -65,7 +65,7 @@
     },
     {
       "path": "/admin/studio/suggestions",
-      "spa": false,
+      "spa": true,
       "title": "Studio suggestions",
       "chrome": "admin",
       "guard": "studio",
@@ -74,7 +74,7 @@
     },
     {
       "path": "/admin/issues",
-      "spa": false,
+      "spa": true,
       "title": "Issue reports",
       "chrome": "admin",
       "guard": "issue_reports",
@@ -83,7 +83,7 @@
     },
     {
       "path": "/admin/store",
-      "spa": false,
+      "spa": true,
       "title": "Store moderation",
       "chrome": "admin",
       "guard": "store_moderation",
@@ -115,7 +115,7 @@
     },
     {
       "path": "/admin/tokens",
-      "spa": false,
+      "spa": true,
       "title": "Access tokens",
       "chrome": "admin",
       "admin": true,
@@ -124,7 +124,7 @@
     },
     {
       "path": "/agents/schedules",
-      "spa": false,
+      "spa": true,
       "title": "Schedules",
       "chrome": "app",
       "guard": "agent_profiles",
@@ -132,7 +132,7 @@
     },
     {
       "path": "/artifacts/design-systems",
-      "spa": false,
+      "spa": true,
       "title": "Design systems",
       "chrome": "app",
       "guard": "artifacts",
@@ -140,7 +140,7 @@
     },
     {
       "path": "/admin/sync",
-      "spa": false,
+      "spa": true,
       "title": "Sync",
       "chrome": "admin",
       "admin": true,
@@ -148,7 +148,7 @@
     },
     {
       "path": "/admin/marketplaces",
-      "spa": false,
+      "spa": true,
       "title": "Marketplaces",
       "chrome": "admin",
       "admin": true
@@ -192,14 +192,14 @@
     },
     {
       "path": "/admin/database",
-      "spa": false,
+      "spa": true,
       "title": "Database backend",
       "chrome": "admin",
       "admin": true
     },
     {
       "path": "/me/memory-mining",
-      "spa": false,
+      "spa": true,
       "title": "Memory mining",
       "chrome": "app",
       "admin": false,
@@ -207,7 +207,7 @@
     },
     {
       "path": "/me/issues",
-      "spa": false,
+      "spa": true,
       "title": "My reports",
       "chrome": "app",
       "guard": "issue_reports",
@@ -251,7 +251,7 @@
     },
     {
       "path": "/admin/semantic-sources",
-      "spa": false,
+      "spa": true,
       "title": "Semantic sources",
       "chrome": "admin",
       "admin": true,

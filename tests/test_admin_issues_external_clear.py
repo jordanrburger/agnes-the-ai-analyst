@@ -182,7 +182,7 @@ class TestThePanelOnlyExistsForAdmins:
         monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
         client = _auth_client(seeded_app, seeded_app["admin_token"])
         try:
-            html = client.get("/admin/issues").text
+            html = client.get("/_legacy/admin/issues").text
         finally:
             client.cookies.clear()
         assert 'id="iss-external"' in html
@@ -195,7 +195,7 @@ class TestThePanelOnlyExistsForAdmins:
         monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
         client = _auth_client(seeded_app, seeded_app["analyst_token"])
         try:
-            html = client.get("/me/issues").text
+            html = client.get("/_legacy/me/issues").text
         finally:
             client.cookies.clear()
         assert 'id="iss-external"' not in html

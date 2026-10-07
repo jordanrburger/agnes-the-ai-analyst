@@ -193,6 +193,16 @@ def test_design_systems_page_renders_when_enabled(web_client, owner_headers):
     assert "Design systems" in r.text
 
 
+def test_design_systems_canonical_path_serves_the_spa_shell_and_legacy_the_jinja_page(web_client, owner_headers):
+    spa = web_client.get("/artifacts/design-systems", headers=owner_headers)
+    legacy = web_client.get("/_legacy/artifacts/design-systems", headers=owner_headers)
+    assert spa.status_code == legacy.status_code == 200
+    assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
+    assert 'id="agnes-spa"' not in legacy.text
+    assert 'id="ds-new-slug"' in legacy.text
+    assert 'id="ds-new-slug"' not in spa.text
+
+
 def test_design_systems_page_redirects_when_disabled(web_client, owner_headers, fake_config, monkeypatch):
     fake_config["enabled"] = False
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
@@ -366,13 +376,13 @@ def test_design_systems_page_is_a_card_gallery_with_the_admin_import(web_client,
     """Cards, not a five-column table of ids and dates; plus the Admin
     one-shot while any shipped starter system is missing."""
     admin = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
-    text = web_client.get("/artifacts/design-systems", headers=admin).text
+    text = web_client.get("/_legacy/artifacts/design-systems", headers=admin).text
     assert 'class="dsg-grid"' in text or "Starter design systems" in text
     assert 'id="ds-import-examples"' in text, "an Admin with no starter systems gets no way to install them"
 
 
 def test_design_systems_import_button_is_admin_only(web_client, owner_headers):
-    text = web_client.get("/artifacts/design-systems", headers=owner_headers).text
+    text = web_client.get("/_legacy/artifacts/design-systems", headers=owner_headers).text
     assert 'id="ds-import-examples"' not in text
 
 
@@ -2526,7 +2536,7 @@ def test_detail_panel_only_for_owner_and_admin(web_client, owner_headers, viewer
 
 
 def test_content_systems_tab_is_on_every_artifacts_page(web_client, owner_headers):
-    for path in ("/artifacts", "/artifacts/design-systems", "/artifacts/content-systems"):
+    for path in ("/artifacts", "/_legacy/artifacts/design-systems", "/artifacts/content-systems"):
         text = web_client.get(path, headers=owner_headers).text
         assert 'href="/artifacts/content-systems"' in text, path
         assert "Content systems (" in text, path
@@ -2617,7 +2627,7 @@ def test_content_system_detail_unknown_is_404(web_client, owner_headers):
 
 
 def test_design_system_modal_leads_with_ai_guidance_and_keeps_the_form(web_client, owner_headers):
-    text = web_client.get("/artifacts/design-systems", headers=owner_headers).text
+    text = web_client.get("/_legacy/artifacts/design-systems", headers=owner_headers).text
     for needle in (
         'id="ds-new-ai-prompt"',
         'id="ds-new-ai-copy"',

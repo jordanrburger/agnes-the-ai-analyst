@@ -36,7 +36,7 @@ class TestSemanticSourcesPageAuth:
         server-side surface — no new endpoint should be needed."""
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
-        resp = c.get("/admin/semantic-sources", headers=_auth(token))
+        resp = c.get("/_legacy/admin/semantic-sources", headers=_auth(token))
         assert "/api/admin/semantic-sources" in resp.text
 
 
@@ -48,7 +48,7 @@ class TestOwnedModelCountColumn:
     """
 
     def _body(self, seeded_app) -> str:
-        return seeded_app["client"].get("/admin/semantic-sources", headers=_auth(seeded_app["admin_token"])).text
+        return seeded_app["client"].get("/_legacy/admin/semantic-sources", headers=_auth(seeded_app["admin_token"])).text
 
     def test_the_table_has_a_models_column(self, seeded_app):
         assert "<th>Models</th>" in self._body(seeded_app)
@@ -144,7 +144,7 @@ class TestScanScopeBesideTheSyncResult:
     silent."""
 
     def _body(self, seeded_app) -> str:
-        return seeded_app["client"].get("/admin/semantic-sources", headers=_auth(seeded_app["admin_token"])).text
+        return seeded_app["client"].get("/_legacy/admin/semantic-sources", headers=_auth(seeded_app["admin_token"])).text
 
     def test_the_row_renders_the_api_field(self, seeded_app):
         assert "scan_scope" in self._body(seeded_app)

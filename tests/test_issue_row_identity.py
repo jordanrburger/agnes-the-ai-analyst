@@ -318,9 +318,9 @@ class TestAColumnThatCanNeverFillStaysOffTheTable:
         client = seeded_app["client"]
         client.cookies.set("access_token", seeded_app["analyst_token"])
         try:
-            off = client.get("/me/issues").text
+            off = client.get("/_legacy/me/issues").text
             monkeypatch.setattr("app.web.router._support_tracker_categorizes", lambda: True)
-            on = client.get("/me/issues").text
+            on = client.get("/_legacy/me/issues").text
         finally:
             client.cookies.clear()
         assert "<th>Category</th>" not in off and 'data-category="0"' in off

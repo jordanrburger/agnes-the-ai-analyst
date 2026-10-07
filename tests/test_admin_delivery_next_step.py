@@ -431,7 +431,7 @@ class TestMarketplacePluginsReachNobody:
         return (
             seeded_app["client"]
             .get(
-                "/admin/marketplaces",
+                "/_legacy/admin/marketplaces",
                 headers=_auth(seeded_app["admin_token"]),
             )
             .text
@@ -515,7 +515,7 @@ class TestMarketplacePluginsReachNobody:
 
         monkeypatch.setattr(repos, "marketplace_plugins_repo", _boom)
         assert _marketplace_plugin_delivery()["ungranted"] == 0
-        resp = seeded_app["client"].get("/admin/marketplaces", headers=_auth(seeded_app["admin_token"]))
+        resp = seeded_app["client"].get("/_legacy/admin/marketplaces", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
         assert 'id="mp-ungranted-note"' not in resp.text
 

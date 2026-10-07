@@ -1181,7 +1181,7 @@ def _auth_client(seeded_app, token: str):
 
 @pytest.mark.parametrize(
     "path,token_key",
-    [("/me/issues", "analyst_token"), ("/admin/issues", "admin_token")],
+    [("/_legacy/me/issues", "analyst_token"), ("/_legacy/admin/issues", "admin_token")],
 )
 def test_the_reply_box_carries_no_hint_line(seeded_app, monkeypatch, path: str, token_key: str):
     """The box used to carry a line naming the constructs the dialect renders.

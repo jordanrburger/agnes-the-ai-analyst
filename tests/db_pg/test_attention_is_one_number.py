@@ -61,7 +61,7 @@ def test_every_surface_says_the_same_number(pg_env):
 
     api = client.get("/api/v1/agent-runs/attention", headers=headers).json()["count"]
     owner_wide = client.get("/api/v1/agent-schedules", headers=headers).json()
-    schedules_html = client.get("/agents/schedules", cookies=cookies).text
+    schedules_html = client.get("/_legacy/agents/schedules", cookies=cookies).text
     agents_html = client.get("/agents", cookies=cookies).text
 
     assert api == expected

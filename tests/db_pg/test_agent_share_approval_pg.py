@@ -358,7 +358,7 @@ def test_moderation_hub_lists_pending_share_and_approve_clears_it(tmp_path, monk
         headers=_auth(env["owner_token"]),
     )
 
-    page = client.get("/admin/store", headers=_auth(admin_token))
+    page = client.get("/_legacy/admin/store", headers=_auth(admin_token))
     assert page.status_code == 200
     assert "Pending agent shares" in page.text
     assert "Hub Agent" in page.text
@@ -375,7 +375,7 @@ def test_moderation_hub_lists_pending_share_and_approve_clears_it(tmp_path, monk
     )
     assert approved.status_code == 200
 
-    page_after = client.get("/admin/store", headers=_auth(admin_token))
+    page_after = client.get("/_legacy/admin/store", headers=_auth(admin_token))
     assert "No agent shares waiting on approval." in page_after.text
     assert "Hub Agent" not in page_after.text
 

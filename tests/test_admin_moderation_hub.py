@@ -121,7 +121,7 @@ def test_lists_requested_entity_with_detail_deeplink(web_client, monkeypatch):
     _, admin_cookies = _create_admin(web_client)
     _seed_requested_entity("author1", "ent-req-1", "needs-review-skill")
 
-    r = web_client.get("/admin/store", cookies=admin_cookies)
+    r = web_client.get("/_legacy/admin/store", cookies=admin_cookies)
     assert r.status_code == 200
     body = r.text
     # The row deep-links to the entity detail page, where the admin's
@@ -133,7 +133,7 @@ def test_lists_requested_entity_with_detail_deeplink(web_client, monkeypatch):
 def test_empty_state_when_nothing_awaiting(web_client, monkeypatch):
     _enable_verification(monkeypatch)
     _, admin_cookies = _create_admin(web_client)
-    r = web_client.get("/admin/store", cookies=admin_cookies)
+    r = web_client.get("/_legacy/admin/store", cookies=admin_cookies)
     assert r.status_code == 200
     assert "No verification requests waiting." in r.text
 
@@ -146,7 +146,7 @@ def test_empty_queue_uses_the_shared_empty_state(web_client, monkeypatch):
     in this file)."""
     _enable_verification(monkeypatch)
     _, admin_cookies = _create_admin(web_client)
-    r = web_client.get("/admin/store", cookies=admin_cookies)
+    r = web_client.get("/_legacy/admin/store", cookies=admin_cookies)
     body = r.text
     block = body[body.index("No verification requests waiting.") - 600 :]
     assert 'data-state-kind="empty"' in block
@@ -165,7 +165,7 @@ def test_agent_share_requests_zone_disabled_on_duckdb_backend(web_client):
     backed fixture the zone must say so rather than 501ing the whole page
     or silently pretending there's nothing waiting."""
     _, admin_cookies = _create_admin(web_client)
-    r = web_client.get("/admin/store", cookies=admin_cookies)
+    r = web_client.get("/_legacy/admin/store", cookies=admin_cookies)
     assert r.status_code == 200
     assert "Pending agent shares" in r.text
     assert "requires a Postgres app-state backend" in r.text

@@ -41,7 +41,7 @@ class TestMeIssuesPage:
         monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
         client = _auth_client(seeded_app, seeded_app["analyst_token"])
         try:
-            resp = client.get("/me/issues")
+            resp = client.get("/_legacy/me/issues")
         finally:
             client.cookies.clear()
         assert resp.status_code == 200, resp.text
@@ -79,7 +79,7 @@ class TestAdminIssuesPage:
         monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
         client = _auth_client(seeded_app, seeded_app["admin_token"])
         try:
-            resp = client.get("/admin/issues")
+            resp = client.get("/_legacy/admin/issues")
         finally:
             client.cookies.clear()
         assert resp.status_code == 200, resp.text
@@ -113,6 +113,26 @@ class TestAdminIssuesPage:
         finally:
             client.cookies.clear()
         assert resp.status_code == 403, resp.text
+
+
+class TestIssuePagesServeTheSpaShell:
+    def test_canonical_paths_serve_the_shell_and_legacy_the_jinja_page(self, seeded_app, monkeypatch):
+        from app.web import spa
+
+        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+        monkeypatch.setitem(spa.GUARDS, "issue_reports", lambda: True)
+        for path, token_key in (("/me/issues", "analyst_token"), ("/admin/issues", "admin_token")):
+            client = _auth_client(seeded_app, seeded_app[token_key])
+            try:
+                spa = client.get(path)
+                legacy = client.get(f"/_legacy{path}")
+            finally:
+                client.cookies.clear()
+            assert spa.status_code == legacy.status_code == 200, path
+            assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text, path
+            assert 'id="agnes-spa"' not in legacy.text, path
+            assert 'id="iss-page"' in legacy.text, path
+            assert 'id="iss-page"' not in spa.text, path
 
 
 class TestAdminNavEntry:
@@ -350,7 +370,7 @@ class TestTheAdminQueueSaysWhenNothingIsMirrored:
         monkeypatch.setattr("app.web.router._support_mirror_gap", lambda: gap)
         client = _auth_client(seeded_app, seeded_app["admin_token"])
         try:
-            return client.get("/admin/issues").text
+            return client.get("/_legacy/admin/issues").text
         finally:
             client.cookies.clear()
 
@@ -407,7 +427,7 @@ class TestTheAdminQueueSaysWhenNothingIsMirrored:
         )
         client = _auth_client(seeded_app, seeded_app["analyst_token"])
         try:
-            html = client.get("/me/issues").text
+            html = client.get("/_legacy/me/issues").text
         finally:
             client.cookies.clear()
         assert "AGNES_SUPPORT_" not in html

@@ -302,4 +302,48 @@ describe('MarketplacesPage', () => {
     expect(screen.getByRole('dialog', { name: 'Disable plugin?' })).not.toHaveClass('is-open')
     expect(calls.some((c) => c.method === 'POST' && c.path.includes('/plugins/'))).toBe(false)
   })
+
+  it('warns about plugins granted to no group and drops the warning once granted', async () => {
+    mount({
+      'GET /api/marketplaces/acme/plugins': () => json([PLUGIN]),
+      'GET /api/admin/grants': () => json([]),
+    })
+    const note = await screen.findByText('1 plugin granted to no group')
+    expect(note.closest('#mp-ungranted-note')).not.toBeNull()
+    expect(screen.getByRole('link', { name: 'Grant it to a group →' })).toHaveAttribute(
+      'href',
+      '/admin/access?kind=marketplace_plugin',
+    )
+    expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true)
+  })
+
+  it('shows no warning when every plugin is granted', async () => {
+    mount({
+      'GET /api/marketplaces/acme/plugins': () => json([PLUGIN]),
+      'GET /api/admin/grants': () =>
+        json([
+          {
+            id: 'g1',
+            group_id: 'grp',
+            group_name: 'Everyone',
+            resource_type: 'marketplace_plugin',
+            resource_id: 'acme/my-plugin',
+            requirement: 'available',
+          },
+        ]),
+    })
+    await screen.findByText('Acme Marketplace')
+    await vi.waitFor(() => expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true))
+    expect(screen.queryByText(/granted to no group/)).toBeNull()
+  })
+
+  it('does not count admin-disabled plugins as ungranted', async () => {
+    mount({
+      'GET /api/marketplaces/acme/plugins': () => json([{ ...PLUGIN, admin_disabled: true }]),
+      'GET /api/admin/grants': () => json([]),
+    })
+    await screen.findByText('Acme Marketplace')
+    await vi.waitFor(() => expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true))
+    expect(screen.queryByText(/granted to no group/)).toBeNull()
+  })
 })
