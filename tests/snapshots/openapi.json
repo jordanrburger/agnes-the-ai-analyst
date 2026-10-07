@@ -10571,7 +10571,7 @@
             "type": "array"
           },
           "message": {
-            "maxLength": 4000,
+            "maxLength": 20000,
             "title": "Message",
             "type": "string"
           },
@@ -19505,7 +19505,7 @@
             "type": "array"
           },
           "message": {
-            "maxLength": 4000,
+            "maxLength": 20000,
             "title": "Message",
             "type": "string"
           },
@@ -27114,7 +27114,7 @@
           },
           "message": {
             "default": "",
-            "maxLength": 4000,
+            "maxLength": 20000,
             "title": "Message",
             "type": "string"
           }
@@ -31094,7 +31094,7 @@
             "type": "array"
           },
           "message": {
-            "maxLength": 4000,
+            "maxLength": 20000,
             "title": "Message",
             "type": "string"
           }
@@ -36292,7 +36292,7 @@
             "type": "array"
           },
           "message": {
-            "maxLength": 4000,
+            "maxLength": 20000,
             "title": "Message",
             "type": "string"
           }
