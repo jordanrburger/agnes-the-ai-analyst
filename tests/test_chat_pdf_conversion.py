@@ -46,6 +46,13 @@ class _FakeConversionsRepo:
     def finish(self, upload_id, status, *, error_class=None, derived_name=None):
         self.rows[upload_id].update(status=status, error_class=error_class, derived_name=derived_name)
 
+    def fail_if_pending(self, upload_id, error_class):
+        row = self.rows.get(upload_id)
+        if row is None or row["status"] != "pending":
+            return False
+        row.update(status="failed", error_class=error_class, derived_name=None)
+        return True
+
     def pending_rows(self, owner_email):
         return [r for r in self.rows.values() if r["owner_email"] == owner_email and r["status"] == "pending"]
 
@@ -411,6 +418,15 @@ class TestResolve:
 
         assert statuses == {UPLOAD_ID: "failed"}
         assert repos.conversions.rows[UPLOAD_ID]["error_class"] == "job_lost"
+
+    def test_a_row_finished_by_the_worker_meanwhile_is_not_marked_lost(self, objects_dir, repos):
+        repos.conversions.start(upload_id=UPLOAD_ID, owner_email=OWNER, chat_id="chat-1")
+        stale = dict(repos.conversions.rows[UPLOAD_ID])
+        repos.conversions.finish(UPLOAD_ID, "ready", derived_name="report.docx.pdf")
+
+        assert pdf_conversion.reconcile_row(repos.conversions, OWNER, stale) is False
+        assert repos.conversions.rows[UPLOAD_ID]["status"] == "ready"
+        assert repos.conversions.rows[UPLOAD_ID]["derived_name"] == "report.docx.pdf"
 
     def test_the_status_listing_leaves_a_pending_row_with_a_live_job(self, objects_dir, repos):
         entry = _docx(objects_dir)

@@ -85,6 +85,18 @@ def test_try_start_refuses_beyond_the_cap_however_old_the_pending_rows_are(repo)
     assert repo.try_start(upload_id="cup_d", owner_email="b@x.com", chat_id="chat-1", max_pending=2)
 
 
+def test_fail_if_pending_only_changes_a_pending_row(repo):
+    repo.start(upload_id="cup_a", owner_email="a@x.com", chat_id="chat-1")
+    repo.start(upload_id="cup_b", owner_email="a@x.com", chat_id="chat-1")
+    repo.finish("cup_b", "ready", derived_name="b.pdf")
+
+    assert repo.fail_if_pending("cup_a", "job_lost") is True
+    assert repo.fail_if_pending("cup_b", "job_lost") is False
+    assert repo.get("cup_a")["status"] == "failed"
+    assert repo.get("cup_b")["status"] == "ready"
+    assert repo.get("cup_b")["derived_name"] == "b.pdf"
+
+
 def test_delete_removes_the_row(repo):
     repo.start(upload_id="cup_a", owner_email="a@x.com", chat_id="chat-1")
 

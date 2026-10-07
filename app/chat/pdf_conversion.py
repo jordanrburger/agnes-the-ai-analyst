@@ -184,7 +184,8 @@ def reconcile_row(repo, owner_email: str, row: dict) -> bool:
     upload_id = row["upload_id"]
     if _job_is_live(upload_id):
         return False
-    repo.finish(upload_id, STATUS_FAILED, error_class="job_lost")
+    if not repo.fail_if_pending(upload_id, "job_lost"):
+        return False
     record_outcome(owner_email, upload_id, "", STATUS_FAILED, "job_lost")
     return True
 

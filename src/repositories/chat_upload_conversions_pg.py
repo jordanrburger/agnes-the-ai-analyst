@@ -87,6 +87,21 @@ class ChatUploadConversionsPgRepository:
                 {"id": upload_id, "status": status, "error_class": error_class, "derived_name": derived_name},
             )
 
+    def fail_if_pending(self, upload_id: str, error_class: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    """
+                    UPDATE chat_upload_conversions
+                       SET status = 'failed', error_class = :error_class, derived_name = NULL,
+                           updated_at = current_timestamp
+                     WHERE upload_id = :id AND status = 'pending'
+                    """
+                ),
+                {"id": upload_id, "error_class": error_class},
+            )
+        return result.rowcount > 0
+
     def pending_rows(self, owner_email: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
