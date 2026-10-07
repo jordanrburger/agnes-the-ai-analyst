@@ -1,9 +1,3 @@
-"""One registry (app/web/agent_registry.py) drives every tool list on the web
-pages — the picker on /home and the connector tabs on /how-it-works#connect.
-These tests fail when a page grows its own
-hardcoded tool list again (the drift the registry replaced), or when the
-registry and the `_connect/` partials disagree."""
-
 from __future__ import annotations
 
 import re

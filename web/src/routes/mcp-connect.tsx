@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { ProseView } from '../patterns/ProseView'
 import { StateView } from '../patterns/StateView'
 import { mcpConnectApi } from '../features/mcp-connect/api'
@@ -21,8 +21,11 @@ function McpConnectRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => mcpConnectApi(api), [api])
   const config = useQuery({ queryKey: ['mcp-connect'], queryFn: client.config })
-  const issue = useMutation({ mutationFn: client.issueToken })
-  const token = issue.data?.token
+  const [token, setToken] = useState<string>()
+  const issue = useMutation({
+    mutationFn: client.issueToken,
+    onSuccess: (issued) => setToken(issued.token),
+  })
   const brand = bootstrap.instance.brand || 'Agnes'
 
   function tokenState(entity: McpConnectConfig): TokenState {

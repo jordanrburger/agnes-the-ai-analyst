@@ -117,6 +117,20 @@ describe('/mcp-connect', () => {
     expect(container.textContent).toContain('Bearer <your-token>')
   })
 
+  it('keeps the issued token in the snippets when regenerating fails', async () => {
+    let calls = 0
+    const { container } = mount({
+      'POST /api/mcp-connect/token': () =>
+        ++calls === 1
+          ? json({ token: 'pat-issued-123', base_url: '', expires_at: '2027-10-07' })
+          : json({ detail: 'unavailable' }, 503),
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Generate connector token' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Regenerate token' }))
+    expect(await screen.findByText(/Could not generate a token/)).toBeTruthy()
+    expect(container.textContent?.match(/Bearer pat-issued-123/g)).toHaveLength(2)
+  })
+
   it('says the page is off when the instance disables it', async () => {
     mount({ 'GET /api/mcp-connect': () => json({ detail: 'mcp_connector_ui_disabled' }, 404) })
     expect(
