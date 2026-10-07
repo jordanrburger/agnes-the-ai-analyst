@@ -76,6 +76,7 @@ from src.repositories import (
 )
 from src.source_access import bq_references
 from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
+from src.sql_gate.authorization import INTERNAL_EXTRACT_TABLE_MESSAGE, INTERNAL_EXTRACT_TABLES
 from src.sql_ident import quote_ident
 from src.sql_length import SqlTooLongError, check_sql_length
 from src.sql_masking import strip_trailing_statement_separator, terminate_subquery_body
@@ -88,7 +89,7 @@ router = APIRouter(prefix="/api/query", tags=["query"])
 # extract.duckdb catalog. Never part of an analyst's query surface (analysts
 # hit the RBAC-filtered master views); a non-admin referencing them leaks
 # cross-source schemas + remote-source URLs / token_env names (audit M1).
-_INTERNAL_EXTRACT_TABLES = ("_meta", "_remote_attach", "_remote_links")
+_INTERNAL_EXTRACT_TABLES = INTERNAL_EXTRACT_TABLES
 
 # ---------------------------------------------------------------------------
 # Per-session BQ scan budget (Phase 12.3)
@@ -631,10 +632,7 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references) 
     def extract_metadata() -> None:
         for internal in _INTERNAL_EXTRACT_TABLES:
             if references(internal):
-                raise HTTPException(
-                    status_code=403,
-                    detail="query references an internal extract metadata table (_meta/_remote_attach/_remote_links)",
-                )
+                raise HTTPException(status_code=403, detail=INTERNAL_EXTRACT_TABLE_MESSAGE)
 
     _extra_deny("extract_metadata", sql_lower, extract_metadata)
 
@@ -1778,6 +1776,37 @@ def _audit_query_http_error(user, sql: str | None, exc: HTTPException, t0: float
         logger.exception("audit_log write failed for query (error path); continuing")
 
 
+def _refuse_internal_tables_with_source_paths(sql: str) -> None:
+    if not find_internal_refs(sql):
+        return
+    masked = _mask_backticks(sql)
+    if BQ_PATH.search(masked) or SF_PATH.search(masked) or KBC_PATH.search(masked) or _BACKTICK_FULL_PATH.search(sql):
+        raise HTTPException(
+            status_code=400,
+            detail="Internal tables can't be combined with `bq.*`, `sf.*` or `kbc.*` paths in a single SELECT (v1 limitation).",
+        )
+
+
+def _refuse_unregistered_bq_path_text(sql: str) -> None:
+    try:
+        scanned = _mask_comments_for_path_scan(sql)
+    except HTTPException:
+        return
+    repo = table_registry_repo()
+    for m in BQ_PATH.finditer(scanned):
+        _row, detail = _bq_path_resolution(
+            m.group(1).strip('"'),
+            m.group(2).strip('"'),
+            rows=(),
+            repo=repo,
+            is_admin=True,
+            accessible_set=None,
+            data_project="",
+        )
+        if detail is not None:
+            raise HTTPException(status_code=403, detail=detail)
+
+
 def _catalog_request_prelude(sql: str, *, max_rows: int, user, conn, timeout_s, local_gate, _t0: float):
     request = QueryRequest(sql=sql, limit=max_rows)
     sql_lower = request.sql.strip().lower()
@@ -1837,16 +1866,6 @@ def _catalog_request_prelude(sql: str, *, max_rows: int, user, conn, timeout_s, 
         if not isinstance(user, PRINCIPAL_TYPES):
             for _rid in internal_refs:
                 require_table_access(user, _rid, conn)
-        if (
-            BQ_PATH.search(_mask_backticks(request.sql))
-            or SF_PATH.search(_mask_backticks(request.sql))
-            or KBC_PATH.search(_mask_backticks(request.sql))
-            or _BACKTICK_FULL_PATH.search(request.sql)
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail="Internal tables can't be combined with `bq.*`, `sf.*` or `kbc.*` paths in a single SELECT (v1 limitation).",
-            )
         references = _relation_names_test(parsed)
         registry_rows = table_registry_repo().list_all()
         for r in registry_rows:
@@ -1902,6 +1921,9 @@ def run_catalog_query(
     try:
         bq_routing = _plan_bq_routing(sql, conn)
         try:
+            _refuse_internal_tables_with_source_paths(sql)
+            if not bq_routing.databricks:
+                _refuse_unregistered_bq_path_text(sql)
             local_gate = _run_sql_gate(
                 sql, analytics=analytics, user=user, sys_conn=conn, allowed=allowed, routing=bq_routing
             )
@@ -2001,7 +2023,7 @@ def run_catalog_query(
         # to a Databricks warehouse. Referencing both engines at once is
         # refused inside the planner — there is no join layer between them.
         _dbx_plan = _databricks_remote_plan(request.sql, sql_lower, conn, user, allowed)
-        if _dbx_plan is not None:
+        if (_dbx_plan is None) == bq_routing.databricks:
             local_gate.enforce()
         if _dbx_plan is not None and policied_table_ids:
             # The statement runs on the warehouse, so the policy has to travel
@@ -3549,10 +3571,11 @@ def _gate_principal(user, sys_conn, allowed):
 class _BqRouting:
     plan: tuple[str, bool, str | None, str | None]
     error: Exception | None = None
+    databricks: bool = False
 
     @property
     def skips_local_gate(self) -> bool:
-        return self.error is not None or (self.plan[1] and self.plan[3] is not None)
+        return self.databricks or self.error is not None or (self.plan[1] and self.plan[3] is not None)
 
     def execution_plan(self) -> tuple[str, bool, str | None, str | None]:
         if self.error is not None:
@@ -3560,11 +3583,22 @@ class _BqRouting:
         return self.plan
 
 
-def _plan_bq_routing(sql: str, conn) -> _BqRouting:
+def _routes_to_databricks(sql: str) -> bool:
+    from src.remote_engines import referenced_remote_rows, resolve_single_engine
+
     try:
-        return _BqRouting(_bq_remote_execution_plan(_strip_trailing_semicolon_outside_comments(sql), conn))
+        return resolve_single_engine(referenced_remote_rows(sql, sql.strip().lower())) == "databricks"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _plan_bq_routing(sql: str, conn) -> _BqRouting:
+    normalized = _strip_trailing_semicolon_outside_comments(sql)
+    databricks = _routes_to_databricks(normalized)
+    try:
+        return _BqRouting(_bq_remote_execution_plan(normalized, conn), databricks=databricks)
     except Exception as exc:  # noqa: BLE001
-        return _BqRouting((sql, False, None, None), exc)
+        return _BqRouting((sql, False, None, None), exc, databricks=databricks)
 
 
 def _sql_gate_verdict(sql: str, *, analytics, user, sys_conn, allowed):
@@ -5591,7 +5625,8 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
         except CrossEngineError as exc:
             raise HTTPException(status_code=400, detail=exc.detail())
         if _engine == "databricks":
-            local_gate.enforce()
+            if not bq_routing.databricks:
+                local_gate.enforce()
             _dbx_table = _materialize_databricks_select(
                 sql,
                 sql_lower,
@@ -5611,6 +5646,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
             # case this branch exists to let through — was rejected.
             if _dbx_table is not None:
                 return _dbx_table
+            local_gate.enforce()
             _engine = None
         if _engine is not None and _engine != "bigquery":
             raise HTTPException(

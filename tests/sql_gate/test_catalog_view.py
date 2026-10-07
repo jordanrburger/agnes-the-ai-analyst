@@ -227,3 +227,41 @@ def test_extra_name_that_duckdb_binds_to_a_builtin_is_not_a_default_relation():
     for name in ("pg_tables", "pg_settings"):
         assert resolve(RelationRef("", "", name, name), view).place in {"system", "unknown"}, name
     assert resolve(RelationRef("", "", "registered_t", "registered_t"), view).place == "default"
+
+
+@pytest.mark.parametrize("alias", ["bq", "sf", "kbc", "dbx"])
+def test_engine_alias_is_remote_even_when_not_attached(alias):
+    view = CatalogView(
+        default_catalog="server",
+        default_schemas=frozenset({"main"}),
+        relations=frozenset(),
+        catalogs={"server": "default"},
+        temp_names=frozenset(),
+    )
+    three = resolve(RelationRef(alias, "ds", "tbl", f"{alias}.ds.tbl"), view)
+    assert (three.place, three.catalog, three.schema, three.name) == ("remote", alias, "ds", "tbl")
+    two = resolve(RelationRef("", alias, "tbl", f"{alias}.tbl"), view)
+    assert (two.place, two.catalog) == ("remote", alias)
+
+
+@pytest.mark.parametrize("kind", ["extract", "system", "default"])
+def test_engine_alias_is_remote_whatever_the_attached_catalog_says(kind):
+    view = CatalogView(
+        default_catalog="server",
+        default_schemas=frozenset({"main"}),
+        relations=frozenset(),
+        catalogs={"server": "default", "kbc": kind},
+        temp_names=frozenset(),
+    )
+    assert resolve(RelationRef("kbc", "in.c-main", "orders", "kbc.in.c-main.orders"), view).place == "remote"
+
+
+def test_an_unattached_catalog_that_is_not_an_engine_alias_stays_unknown():
+    view = CatalogView(
+        default_catalog="server",
+        default_schemas=frozenset({"main"}),
+        relations=frozenset(),
+        catalogs={"server": "default"},
+        temp_names=frozenset(),
+    )
+    assert resolve(RelationRef("main", "sales", "orders", "main.sales.orders"), view).place == "unknown"

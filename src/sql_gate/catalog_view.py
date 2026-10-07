@@ -10,7 +10,14 @@ from src.db import CatalogSnapshotUnavailable, local_relations
 from src.duckdb_conn import _open_duckdb
 from src.sql_gate.parse import RelationRef
 
-__all__ = ["REMOTE_ENGINE_TYPES", "CatalogSnapshotUnavailable", "CatalogView", "ResolvedRelation", "resolve"]
+__all__ = [
+    "REMOTE_ENGINE_ALIASES",
+    "REMOTE_ENGINE_TYPES",
+    "CatalogSnapshotUnavailable",
+    "CatalogView",
+    "ResolvedRelation",
+    "resolve",
+]
 
 Place = Literal["default", "extract", "remote", "system", "file", "unknown"]
 _SYSTEM_SCHEMAS = frozenset({"information_schema", "pg_catalog"})
@@ -20,6 +27,7 @@ _FILE_LIKE = re.compile(
     re.IGNORECASE,
 )
 REMOTE_ENGINE_TYPES = frozenset({"bigquery", "keboola", "snowflake", "uc_catalog"})
+REMOTE_ENGINE_ALIASES = frozenset({"bq", "sf", "kbc", "dbx"})
 _SYSTEM_CATALOGS = frozenset({"system", "temp", "memory"})
 _DUCKLAKE_METADATA_PREFIX = "__ducklake_metadata_"
 _BUILTIN_NAMES: frozenset[str] | None = None
@@ -95,6 +103,8 @@ class ResolvedRelation:
 
 
 def _place_in(view: CatalogView, catalog: str, schema: str, name: str) -> Place:
+    if catalog in REMOTE_ENGINE_ALIASES:
+        return "remote"
     kind = view.catalogs.get(catalog)
     if kind is None:
         return "unknown"

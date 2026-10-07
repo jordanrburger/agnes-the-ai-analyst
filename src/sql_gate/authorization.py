@@ -10,6 +10,10 @@ from src.sql_gate.parse import ParsedSql, Refusal, parse_sql
 _EXTRACT_CATALOG_MESSAGE = (
     "query references an un-granted source catalog directly; use the granted table name (unqualified) instead"
 )
+INTERNAL_EXTRACT_TABLES = ("_meta", "_remote_attach", "_remote_links")
+INTERNAL_EXTRACT_TABLE_MESSAGE = (
+    "query references an internal extract metadata table (_meta/_remote_attach/_remote_links)"
+)
 CATALOG_UNAVAILABLE_HINT = "Agnes could not verify which data sources this query may reference; retry the query."
 _FILE_MESSAGE = "Files and paths cannot be read in a query. Register the data as a table and query it by name."
 _FUNCTION_MESSAGE = (
@@ -62,6 +66,8 @@ def _relation_refusal(relation: ResolvedRelation, principal: GatePrincipal) -> R
     from connectors.internal.access import is_internal_table
 
     place = relation.place
+    if not principal.is_admin and relation.name in INTERNAL_EXTRACT_TABLES:
+        return Refusal("sql_reference_not_allowed", 403, INTERNAL_EXTRACT_TABLE_MESSAGE, subject=relation.ref.written)
     if place == "system":
         return _metadata_refusal()
     if place == "file":

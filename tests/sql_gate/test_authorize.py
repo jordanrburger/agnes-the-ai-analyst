@@ -182,3 +182,56 @@ def test_refusal_to_http_engine_path_uses_subject_detail():
     refusal = Refusal("sf_path_access_denied", 403, "denied", subject_detail={"error": "sf_path_access_denied"})
     exc = refusal_to_http(refusal)
     assert exc.status_code == 403 and exc.detail == {"error": "sf_path_access_denied"}
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        'SELECT * FROM somesrc.main."_remote_attach"',
+        "SELECT url FROM x.main._remote_attach",
+        'SELECT * FROM jira.main."_meta"',
+        "SELECT * FROM _remote_links",
+        "SELECT * FROM sf.s._meta",
+    ],
+)
+def test_internal_extract_tables_refused_for_non_admin_anywhere(sql):
+    from src.sql_gate.authorization import INTERNAL_EXTRACT_TABLE_MESSAGE
+
+    refusal = _check(sql)
+    assert (refusal.code, refusal.status, refusal.message) == (
+        "sql_reference_not_allowed",
+        403,
+        INTERNAL_EXTRACT_TABLE_MESSAGE,
+    )
+    http = refusal_to_http(refusal)
+    assert (http.status_code, http.detail) == (403, INTERNAL_EXTRACT_TABLE_MESSAGE)
+
+
+def test_internal_extract_tables_follow_placement_for_admin():
+    assert _check("SELECT * FROM jira.main._meta", admin=True).__class__ is ParsedSql
+
+
+def test_unattached_engine_alias_goes_to_the_engine_decision():
+    view = CatalogView(
+        default_catalog="server",
+        default_schemas=frozenset({"main"}),
+        relations=frozenset(),
+        catalogs={"server": "default"},
+        temp_names=frozenset(),
+    )
+    seen = []
+
+    def source(catalog, schema, name):
+        seen.append((catalog, schema, name))
+        return Refusal("kbc_path_not_registered", 403, "nope", subject_detail={"reason": "kbc_path_not_registered"})
+
+    principal = GatePrincipal(
+        is_admin=True,
+        readable_views=frozenset(),
+        internal_readable=lambda name: False,
+        source_path_refusal=source,
+    )
+    refusal = check_sql('SELECT * FROM kbc."in.c-main".orders', view=view, principal=principal)
+    assert refusal.code == "kbc_path_not_registered"
+    assert seen == [("kbc", "in.c-main", "orders")]
+    assert refusal_to_http(refusal).detail == {"reason": "kbc_path_not_registered"}
