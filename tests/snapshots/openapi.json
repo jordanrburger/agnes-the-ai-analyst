@@ -23339,6 +23339,11 @@
             ],
             "title": "External Key"
           },
+          "external_replies_closed": {
+            "default": false,
+            "title": "External Replies Closed",
+            "type": "boolean"
+          },
           "external_updated_at": {
             "anyOf": [
               {
@@ -23670,6 +23675,11 @@
               }
             ],
             "title": "External Key"
+          },
+          "external_replies_closed": {
+            "default": false,
+            "title": "External Replies Closed",
+            "type": "boolean"
           },
           "external_updated_at": {
             "anyOf": [
@@ -94216,7 +94226,7 @@
     },
     "/api/issues/{issue_id}/comments": {
       "post": {
-        "description": "Add a public comment \u2014 the reporter follows up, or an admin replies.\n\nBoth reach the support tracker. ``author_kind`` is derived here and never\ntaken from the caller: ``reporter`` when the author filed the report,\n``admin`` otherwise. The third kind, ``support``, is written only by the\ninbound push and is never one of these.",
+        "description": "Add a public comment \u2014 the reporter follows up, or an admin replies.\n\nBoth reach the support tracker. ``author_kind`` is derived here and never\ntaken from the caller: ``reporter`` when the author filed the report,\n``admin`` otherwise. The third kind, ``support``, is written only by the\ninbound push and is never one of these.\n\n``409 replies_closed`` once the support tracker has closed the report:\nneither the reporter nor an admin can reply on it any more.",
         "operationId": "add_comment_api_issues__issue_id__comments_post",
         "parameters": [
           {
@@ -94291,7 +94301,7 @@
     },
     "/api/issues/{issue_id}/comments/{comment_id}/uploads": {
       "post": {
-        "description": "Attach one file to a comment that already exists.\n\n**A raw-body POST with an explicit content type, NOT a\n``multipart/form-data`` form post, and that is what stands in for a CSRF\ntoken.** A cross-origin HTML form can only produce a *simple* request:\nits ``Content-Type`` is one of ``application/x-www-form-urlencoded``,\n``multipart/form-data`` or ``text/plain``, and it cannot send a raw\nbinary body at all. Requiring ``application/octet-stream`` therefore puts\nthis request outside what a form can forge \u2014 the browser preflights it,\nand a cross-origin preflight this app does not answer never reaches the\nhandler. It is the same reason ``put_screenshot`` needs no token, written\ndown here because it is the whole justification and none of it is visible\nin the code.\n\nThe content type is FIXED rather than \"the file's own type\" for one\nconcrete reason: ``text/plain`` IS form-encodable, so accepting the\nbrowser's declared type would hand a plain-text log upload the exact\nshape the paragraph above rules out. The file's real type travels as the\n``media_type`` query parameter, where it is data rather than a transport\ninstruction, and the filename travels the same way.\n\n**RBAC: whoever may comment on a report may attach to that comment** \u2014\n``_owned_or_admin``, the same gate ``add_comment`` applies, and NOT\n``put_screenshot``'s owner-only rule. That rule does not generalise: a\nscreenshot of the page the reporter saw is a claim about their session\nand an admin cannot make it on their behalf, while a file chosen from a\npicker carries no such claim. The admin comment gate widened on\n2026-09-22 (``_deliver_comment`` now refuses only ``support``), so an\nadmin's words already travel under their own name; a file is not a\ndifferent question from the words it accompanies.\n\n**The comment must be one the CALLER wrote**, which is narrower than the\ngate and follows from the same sentence: a comment's ``author_kind`` is\nwhat says whose its files are, so putting a file on somebody else's\ncomment would attribute it to them. Nothing legitimate does it \u2014 a client\nuploads onto the comment it has just been handed a 201 for \u2014 and the\nanswer is 404 rather than 403, like every other ownership refusal here.",
+        "description": "Attach one file to a comment that already exists.\n\n**A raw-body POST with an explicit content type, NOT a\n``multipart/form-data`` form post, and that is what stands in for a CSRF\ntoken.** A cross-origin HTML form can only produce a *simple* request:\nits ``Content-Type`` is one of ``application/x-www-form-urlencoded``,\n``multipart/form-data`` or ``text/plain``, and it cannot send a raw\nbinary body at all. Requiring ``application/octet-stream`` therefore puts\nthis request outside what a form can forge \u2014 the browser preflights it,\nand a cross-origin preflight this app does not answer never reaches the\nhandler. It is the same reason ``put_screenshot`` needs no token, written\ndown here because it is the whole justification and none of it is visible\nin the code.\n\nThe content type is FIXED rather than \"the file's own type\" for one\nconcrete reason: ``text/plain`` IS form-encodable, so accepting the\nbrowser's declared type would hand a plain-text log upload the exact\nshape the paragraph above rules out. The file's real type travels as the\n``media_type`` query parameter, where it is data rather than a transport\ninstruction, and the filename travels the same way.\n\n**RBAC: whoever may comment on a report may attach to that comment** \u2014\n``_owned_or_admin``, the same gate ``add_comment`` applies, and NOT\n``put_screenshot``'s owner-only rule. That rule does not generalise: a\nscreenshot of the page the reporter saw is a claim about their session\nand an admin cannot make it on their behalf, while a file chosen from a\npicker carries no such claim. The admin comment gate widened on\n2026-09-22 (``_deliver_comment`` now refuses only ``support``), so an\nadmin's words already travel under their own name; a file is not a\ndifferent question from the words it accompanies.\n\n**The comment must be one the CALLER wrote**, which is narrower than the\ngate and follows from the same sentence: a comment's ``author_kind`` is\nwhat says whose its files are, so putting a file on somebody else's\ncomment would attribute it to them. Nothing legitimate does it \u2014 a client\nuploads onto the comment it has just been handed a 201 for \u2014 and the\nanswer is 404 rather than 403, like every other ownership refusal here.\n\n``409 replies_closed`` once the support tracker has closed the report,\nthe same refusal ``add_comment`` gives.",
         "operationId": "post_comment_upload_api_issues__issue_id__comments__comment_id__uploads_post",
         "parameters": [
           {

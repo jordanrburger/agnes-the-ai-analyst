@@ -111,6 +111,15 @@ class TestTheLocalNumberStaysReachable:
         assert queued.startswith("#43 \u00b7 open \u00b7 filed")
         assert "None" not in queued
 
+    def test_the_cli_header_says_when_replies_are_closed(self):
+        from cli.issue_render import header_line
+
+        row = {"number": 7, "status": "resolved", "created_at": "2026-10-07T10:00:00Z", "created_by": "u1"}
+        assert header_line({**row, "external_replies_closed": True}).startswith(
+            "#7 \u00b7 resolved \u00b7 replies closed \u00b7 filed"
+        )
+        assert "replies closed" not in header_line({**row, "external_replies_closed": False})
+
     def test_both_cli_groups_share_one_header_and_one_truncation(self):
         """`agnes issue show` and `agnes admin issue show` print the same
         report; a second copy of the rule is how they drift."""
