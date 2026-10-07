@@ -3480,6 +3480,17 @@ class TestPipedStdin:
         assert mock_sse.call_args.kwargs["json"] == {"input": "first\nsecond\n/exit"}
         assert mock_delete.call_args.args[0] == "/api/v1/sessions/sess-1"
 
+    def test_piped_stdin_keeps_indentation_and_leading_blank_lines(self, monkeypatch):
+        monkeypatch.setattr(chat_mod, "_stdin_is_piped", lambda: True)
+        text = "\n  def f():\n      return 1\n\n"
+        with (
+            patch("cli.commands.chat.api_get", return_value=_resp(200, self._RESUMED)),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)) as mock_sse,
+        ):
+            result = runner.invoke(app, ["chat", "--session", "s1"], input=text)
+        assert result.exit_code == 0, result.output
+        assert mock_sse.call_args.kwargs["json"] == {"input": "\n  def f():\n      return 1\n"}
+
     def test_empty_piped_stdin_sends_nothing(self, monkeypatch):
         monkeypatch.setattr(chat_mod, "_stdin_is_piped", lambda: True)
         with (

@@ -544,8 +544,7 @@ class WalletService:
                 )
             requirement = self._requirement(first, network, max_atomic)
             if req.quote_only and req.kind == "access":
-                _check_per_purchase_caps(requirement, mandate, None)
-                return await self._access_quote(repo, requirement, prepared.url)
+                return await self._access_quote(repo, requirement, prepared.url, mandate)
             merchant = await self._known_merchant(repo, spender, requirement, prepared.url, network, started)
             if req.quote_only:
                 _check_per_purchase_caps(requirement, mandate, merchant)
@@ -621,10 +620,13 @@ class WalletService:
                 repo, client, row, prepared, header, valid_before, _merchant_view(merchant), access
             )
 
-    async def _access_quote(self, repo: Any, requirement: PaymentRequirement, url: str) -> PurchaseQuote:
+    async def _access_quote(
+        self, repo: Any, requirement: PaymentRequirement, url: str, mandate: dict[str, Any]
+    ) -> PurchaseQuote:
         origin = canonical_origin(url)
         if await asyncio.to_thread(repo.origin_blocked, origin):
             raise WalletRefused(Refusal.merchant_blocked)
+        _check_per_purchase_caps(requirement, mandate, None)
         return PurchaseQuote(
             amount_usd=atomic_to_usd(requirement.amount),
             merchant={"id": None, "origin": origin, "pay_to": requirement.pay_to, "display_name": None, "status": None},

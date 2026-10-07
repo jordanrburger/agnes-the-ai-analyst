@@ -2063,10 +2063,17 @@ def _single_turn_exit_code(result: TurnResult, *, as_json: bool) -> int:
     return 0
 
 
+def _without_one_trailing_newline(text: str) -> str:
+    for ending in ("\r\n", "\n"):
+        if text.endswith(ending):
+            return text[: -len(ending)]
+    return text
+
+
 def _send_piped(session_id: str, *, owned: bool) -> None:
     try:
-        text = sys.stdin.read().strip()
-        if text:
+        text = _without_one_trailing_newline(sys.stdin.read())
+        if text.strip():
             exit_code = _single_turn_exit_code(_send_turn(session_id, text, live_render=True), as_json=False)
         else:
             typer.echo("Nothing to send: stdin was empty.", err=True)
