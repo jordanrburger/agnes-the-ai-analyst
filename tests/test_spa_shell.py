@@ -1252,6 +1252,11 @@ class TestRecipeShellHidesWhatTheApiHides:
         assert r.status_code == 200
         assert r.text.startswith("APP|")
 
+    def test_a_missing_recipe_answers_404(self, recipe_shell: TestClient) -> None:
+        r = recipe_shell.get("/catalog/r/no-such-recipe")
+        assert r.status_code == 404
+        assert r.json()["detail"] == "recipe_not_found"
+
 
 class TestDocumentationPageShell:
     @pytest.fixture

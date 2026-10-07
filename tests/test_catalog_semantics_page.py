@@ -1000,7 +1000,6 @@ class TestSemanticPagesAreWhiteSheets:
     DETAIL_FAMILY = (
         "catalog_package_detail.html",
         "catalog_table_detail.html",
-        "catalog_recipe_detail.html",
         "marketplace_plugin_detail.html",
         "marketplace_item_detail.html",
         "data_app_detail.html",

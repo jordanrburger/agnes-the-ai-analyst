@@ -26326,30 +26326,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/catalog/r/{slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Catalog Recipe Detail
-         * @description Per-recipe drill-down — title, description, SQL template, related
-         *     tables. Admins see every recipe (incl. drafts); non-admins see only
-         *     ``prod`` recipes their groups have a ``resource_grants`` row for.
-         *     Returns 404 (not 403) so unprivileged callers can't probe for the
-         *     existence of a recipe they aren't allowed to know about.
-         */
-        get: operations["catalog_recipe_detail_catalog_r__slug__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/catalog/semantics": {
         parameters: {
             query?: never;
@@ -94944,39 +94920,6 @@ export interface operations {
         };
     };
     catalog_package_detail_catalog_p__slug__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    catalog_recipe_detail_catalog_r__slug__get: {
         parameters: {
             query?: never;
             header?: {

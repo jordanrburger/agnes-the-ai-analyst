@@ -5808,46 +5808,6 @@ async def catalog_table_detail(
     return templates.TemplateResponse(request, "catalog_table_detail.html", ctx)
 
 
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/catalog/r/{{slug}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/catalog/r/{slug}", response_class=HTMLResponse)
-async def catalog_recipe_detail(
-    slug: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Per-recipe drill-down — title, description, SQL template, related
-    tables. Admins see every recipe (incl. drafts); non-admins see only
-    ``prod`` recipes their groups have a ``resource_grants`` row for.
-    Returns 404 (not 403) so unprivileged callers can't probe for the
-    existence of a recipe they aren't allowed to know about.
-    """
-    from app.api.recipes import visible_recipe_by_slug
-
-    recipe = visible_recipe_by_slug(slug, user, conn)
-    if recipe is None:
-        raise HTTPException(status_code=404, detail="recipe_not_found")
-
-    table_repo = table_registry_repo()
-    related_tables = []
-    for tid in recipe.get("related_table_ids") or []:
-        full = table_repo.get(tid)
-        if full:
-            related_tables.append({"id": full["id"], "name": full["name"]})
-
-    ctx = _build_context(
-        request,
-        user=user,
-        recipe=recipe,
-        related_tables=related_tables,
-    )
-    return templates.TemplateResponse(request, "catalog_recipe_detail.html", ctx)
-
-
 def _memory_domain_entry_dict(
     entry,
     drilldown_url: str,
