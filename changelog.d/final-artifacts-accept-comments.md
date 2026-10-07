@@ -1,0 +1,2 @@
+### Changed
+- Marking an artifact Final no longer closes comments. Final still freezes its content and versions, but readers who may comment (Commenters and Editors, or everyone while "who can comment" allows it) can keep commenting and replying, including form responses and Ask Agnes answers saved as comments. To stop comments, an author limits who can comment in the sharing settings; artifacts in the trash stay closed to comments.

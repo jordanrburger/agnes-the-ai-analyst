@@ -1039,11 +1039,18 @@ def test_comments_panel_for_a_reader_offers_the_write_box(web_client, viewer_hea
     assert "Only Editors publish new versions" in text
 
 
-def test_comments_write_box_absent_on_a_final_artifact(web_client, owner_headers, fake_service):
+def test_comments_write_box_present_on_a_final_artifact(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Frozen")
     fake_service.repo.update_settings(pub["id"], status="final")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-comments-list"' in text
+    assert 'id="pd-comments-send"' in text
+
+
+def test_comments_write_box_absent_on_a_trashed_artifact(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Binned")
+    fake_service.repo.update_settings(pub["id"], status="trashed")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-comments-send"' not in text
 
 

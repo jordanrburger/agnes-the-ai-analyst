@@ -1050,7 +1050,7 @@ If you were handed this link to review it:
      version that incorporated it) or dismissed.
 
 Commenting needs a signed-in reader (`Authorization: Bearer <personal
-access token>`), and is refused once the artifact is "final".
+access token>`), and is refused once commenting is closed or the artifact is in the trash.
 
 The owner's assistant is notified by a `comment` webhook, lists the open
 comments (GET /api/artifacts/<id>/comments?status=open on the main origin),
@@ -1069,7 +1069,7 @@ Before publishing a version (Editors): read /meta and /versions, send the
 `base_version` you worked from, always send `markdown_source` alongside HTML,
 always send a one-to-two sentence `summary` and a few `keywords` (they are
 what the artifacts list shows and searches), and stop if the artifact's
-status is "final".
+status is "final" (its versions are frozen).
 """
     response = PlainTextResponse(body)
     apply_chrome_headers(response)
@@ -1244,7 +1244,7 @@ def context(request: Request) -> Response:
             "who_may_comment": (
                 "Commenters and Editors always; everyone who can open the artifact while its "
                 "'anyone who can open it may comment' setting (comments_open) is on; never an "
-                "anonymous caller; refused once the artifact is final or trashed"
+                "anonymous caller; refused once the artifact is trashed"
             ),
             "visibility": (
                 "everyone who can open the artifact sees every thread while comments_visible is on; "
@@ -1324,7 +1324,7 @@ def context(request: Request) -> Response:
                     "publishing a version -- they are what the artifacts list shows and searches"
                 ),
                 "Editors: always send the `base_version` you worked from",
-                "stop once the artifact's status is 'final'",
+                "stop once the author closes commenting or says the review is over",
             ],
         },
     }
@@ -2752,22 +2752,13 @@ async def create_form_response(request: Request, ctx: ReaderContext = _READ) -> 
 
 
 def _may_comment_now(ctx: ReaderContext) -> bool:
-    """Whether this reader may write a comment right now.
-
-    The service's own rule (``list_comments``' ``may_comment``: a signed-in
-    reader, :func:`app.artifacts.access.may_comment`, and an artifact that is
-    not Final or in the trash) plus the reader host's one addition: a view-as
-    reader session is read-only, so its comments would be refused anyway.
-    The review page's first paint and the ``/comments`` answer ``review.js``
-    reads both come from here, so they cannot disagree.
-    """
     from app.artifacts.access import may_comment
 
     return (
         ctx.actor is not None
         and not ctx.read_only
         and may_comment(ctx.level, ctx.artifact)
-        and ctx.artifact.get("status") not in ("final", "trashed")
+        and ctx.artifact.get("status") != "trashed"
     )
 
 
@@ -2921,7 +2912,7 @@ async def reply(thread_id: str, request: Request, ctx: ReaderContext = _READ) ->
 async def comment_status(thread_id: str, request: Request, ctx: ReaderContext = _READ) -> Response:
     """``{"status": "addressed"|"dismissed"|"open", "addressed_in_version"?,
     "note"?}``. NOT gated by ``_require_comment_gate``: deciding on a comment
-    stays available when commenting is closed or the artifact is ``final``
+    stays available when commenting is closed or the artifact is trashed
     — the service's rule (Editors; an author withdrawing their own open
     comment) is the authority here."""
     body = await _json_body(request)

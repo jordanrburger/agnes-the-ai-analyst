@@ -3677,6 +3677,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 30,
             "hint": "Timeout for the outbound purchase request.",
         },
+        "manifest_refetch_seconds": {
+            "kind": "int",
+            "default": 60,
+            "hint": "When a price is above a Merchant's published maximum read earlier, its manifest is read again before the purchase is refused, at most once per this many seconds per Merchant. 0 turns the re-read off.",
+        },
         "low_balance_usd": {
             "kind": "string",
             "default": "10",
@@ -12223,7 +12228,7 @@ def _policy_preview_samples(
         tmp = quote_ident(f"__agnes_policy_base_{uuid.uuid4().hex}")
         created = False
         try:
-            analytics_conn.execute(f"CREATE TEMP TABLE {tmp} AS SELECT * FROM {quoted_table} LIMIT {limit}")
+            analytics_conn.execute(f"CREATE TEMP TABLE {tmp} AS SELECT * FROM {quoted_table} LIMIT {int(limit)}")
             created = True
         except Exception:
             created = False
@@ -12234,7 +12239,7 @@ def _policy_preview_samples(
                     analytics_conn.execute(
                         f"WITH {quoted_table} AS (SELECT * FROM {tmp})"
                         + "".join(f", {quote_ident(a)} AS (SELECT * FROM {tmp})" for a in alias_names)
-                        + f" SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {limit}",
+                        + f" SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {int(limit)}",
                         params,
                     )
                 )
@@ -12248,11 +12253,11 @@ def _policy_preview_samples(
     fallback_prelude = _policy_preview_alias_prelude(alias_names, quoted_table)
     policied_sample = _rows(
         analytics_conn.execute(
-            f"{fallback_prelude}SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {limit}",
+            f"{fallback_prelude}SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {int(limit)}",
             params,
         )
     )
-    base_sample = _rows(analytics_conn.execute(f"SELECT * FROM {quoted_table} LIMIT {limit}"))
+    base_sample = _rows(analytics_conn.execute(f"SELECT * FROM {quoted_table} LIMIT {int(limit)}"))
     return policied_sample, base_sample, len(base_sample) < limit
 
 

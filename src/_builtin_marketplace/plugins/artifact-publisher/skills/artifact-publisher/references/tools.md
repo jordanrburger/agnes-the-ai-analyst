@@ -64,7 +64,7 @@ change the role. `level`: `reader`/`read` (default), `commenter`/`contribute`,
 | Field | CLI flag | Values | Meaning |
 |---|---|---|---|
 | `title` | `--title` | text | Rename the artifact. |
-| `status` | `--status` | `draft` \| `final` | `final` freezes versions, comments and head changes; `draft` reopens. |
+| `status` | `--status` | `draft` \| `final` | `final` freezes versions and head changes, comments stay open; `draft` reopens. |
 | `visibility` | `--visibility` | `instance` \| `public` | Owner only. |
 | `instance_audience` | `--audience` | `shared` (default) \| `everyone` | For `instance` visibility: only shared groups and people, or every signed-in user. |
 | `comments_open` | `--comments-open` / `--comments-limited` | bool, default on | Off: only Commenters and Editors may comment. |

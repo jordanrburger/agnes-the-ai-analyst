@@ -1,7 +1,7 @@
 """Agent runs: dispatch identity and cancel request columns
 
-Revision ID: 0220_agent_run_dispatch_identity
-Revises: 0219_sso_preset
+Revision ID: 0221_agent_run_dispatch_identity
+Revises: 0220_upload_link_sent
 Create Date: 2026-10-07
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0220_agent_run_dispatch_identity"
-down_revision: str | Sequence[str] | None = "0219_sso_preset"
+revision: str = "0221_agent_run_dispatch_identity"
+down_revision: str | Sequence[str] | None = "0220_upload_link_sent"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
