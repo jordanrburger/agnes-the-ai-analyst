@@ -72,7 +72,7 @@ def test_intent_rejected_names_the_mandate_task_it_was_judged_against(monkeypatc
     fake = FakeExtractor({"task_is_actionable": True, "consistent": False, "reason": "unrelated to task"})
     with pytest.raises(WalletRefused) as exc:
         _run(fake, monkeypatch)
-    assert 'mandate task: "Research EU energy prices"' in exc.value.detail
+    assert 'mandate task: “Research EU energy prices”' in exc.value.detail
 
 
 def test_intent_rejected_reason_is_flattened_and_capped(monkeypatch):

@@ -126,4 +126,4 @@ def _plain_text(value: Any, limit: int) -> str:
 
 def _rejection_detail(reason: str, task: str) -> str:
     because = _plain_text(reason, REJECTION_REASON_CHARS) or "the purchase does not fit the task"
-    return f'{because} Judged against the mandate task: "{_plain_text(task, REJECTION_TASK_CHARS)}".'
+    return f"{because} Judged against the mandate task: “{_plain_text(task, REJECTION_TASK_CHARS)}”."
