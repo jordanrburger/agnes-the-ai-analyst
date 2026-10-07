@@ -800,7 +800,7 @@ def test_relay_to_agnes_notifies_in_app(env, monkeypatch, pg_engine):
     _agent(pg_engine)
     ch = w.create_channel(READER, name="policy", target_kind="agent", agent="policy-bot", instruction="Assess.")
     sent = []
-    monkeypatch.setattr(d, "notify_in_app", lambda uid, payload: sent.append((uid, payload)))
+    monkeypatch.setattr(d, "notify_in_app", lambda uid, payload: sent.append((uid, payload)) or True)
     job = _finished_run(pg_engine, ch["id"])
 
     d.relay_agent_result({"channel_id": ch["id"], "job_id": job["id"], "status": "completed"})
