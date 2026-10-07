@@ -198,16 +198,31 @@ def test_status_in_a_chat_sandbox_does_not_ask_to_sign_in(monkeypatch):
     assert body["signed_in"] is True and body["account_id"] == _ME["account_id"]
 
 
-def test_status_in_a_chat_sandbox_reports_a_rejected_session(monkeypatch):
-    from cli.auth_errors import CredentialRejected
-
-    def rejected(path, **kw):
-        raise CredentialRejected()
+def _sandbox_raising(monkeypatch, exc):
+    def fail(path, **kw):
+        raise exc
 
     monkeypatch.setenv("AGNES_SESSION_ID", "sess-1")
     monkeypatch.setattr("cli.commands.auth.get_token", lambda: None)
-    monkeypatch.setattr("cli.v2_client.api_get_json", rejected)
+    monkeypatch.setattr("cli.v2_client.api_get_json", fail)
+
+
+def test_status_in_a_chat_sandbox_with_an_expired_ticket_suggests_a_new_session(monkeypatch):
+    from cli.auth_errors import CredentialExpired
+
+    _sandbox_raising(monkeypatch, CredentialExpired())
     human = runner.invoke(app, ["status"])
-    assert "credential was rejected" in human.output and "agnes auth login" not in human.output
+    assert "start a new session" in human.output and "agnes auth login" not in human.output
     body = json.loads(runner.invoke(app, ["status", "--json"]).stdout)
-    assert body["signed_in"] is False and body["brokered"] is True
+    assert body["signed_in"] is False and body["brokered"] is True and body["refusal"] is None
+
+
+def test_status_in_a_chat_sandbox_shows_a_structural_refusal_as_the_server_said_it(monkeypatch):
+    from cli.auth_errors import CredentialRejected
+
+    _sandbox_raising(monkeypatch, CredentialRejected("This account is deactivated."))
+    human = runner.invoke(app, ["status"])
+    assert "This account is deactivated." in human.output
+    assert "start a new session" not in human.output and "agnes auth login" not in human.output
+    body = json.loads(runner.invoke(app, ["status", "--json"]).stdout)
+    assert body["signed_in"] is False and body["refusal"] == "This account is deactivated."

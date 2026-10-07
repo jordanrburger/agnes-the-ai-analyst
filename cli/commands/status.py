@@ -30,12 +30,14 @@ status_app = typer.Typer(help="Show workspace status (initialized? data fresh? h
 
 
 def _brokered_identity() -> dict:
-    from cli.auth_errors import AuthError
+    from cli.auth_errors import AuthError, CredentialRejected
     from cli.commands.auth import BEST_EFFORT_TIMEOUT
     from cli.v2_client import api_get_json
 
     try:
         body = api_get_json("/api/me", timeout=BEST_EFFORT_TIMEOUT)
+    except CredentialRejected as exc:
+        return {"signed_in": False, "brokered": True, "refusal": exc.message}
     except AuthError:
         return {"signed_in": False, "brokered": True}
     except Exception:  # noqa: BLE001
@@ -64,6 +66,7 @@ def _identity_for_status() -> dict:
         "instance_id": str(auth.get("instance_id") or ""),
         "signed_in": bool(auth.get("signed_in")),
         "brokered": bool(auth.get("brokered")),
+        "refusal": auth.get("refusal"),
     }
 
 
@@ -136,8 +139,10 @@ def status(
         return
 
     typer.echo(f"Workspace : {workspace}")
-    if not signed_in and identity.get("brokered"):
-        typer.echo("Signed in : no   (this chat session's credential was rejected; start a new session)")
+    if not signed_in and identity.get("refusal"):
+        typer.echo(f"Signed in : no   ({identity['refusal']})")
+    elif not signed_in and identity.get("brokered"):
+        typer.echo("Signed in : no   (this chat session's credential expired; start a new session)")
     elif not signed_in:
         typer.echo("Signed in : no   (run: agnes auth login)")
     typer.echo(f"Initialized: {'yes' if initialized else 'no'}")
