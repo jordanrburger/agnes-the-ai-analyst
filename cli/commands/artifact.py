@@ -1283,7 +1283,7 @@ _SETTINGS_CHOICES: dict[str, tuple[str, ...]] = {
 def settings(
     artifact_id: str = _ARTIFACT_REF,
     title: str | None = typer.Option(None, "--title", help="Rename the artifact"),
-    status: str | None = typer.Option(None, "--status", help="draft | final (final freezes versions and comments)"),
+    status: str | None = typer.Option(None, "--status", help="draft | final (final freezes versions; comments stay open)"),
     visibility: str | None = typer.Option(None, "--visibility", help="instance | public (owner only)"),
     audience: str | None = typer.Option(
         None, "--audience", help="everyone | shared: which signed-in users may open an instance link"

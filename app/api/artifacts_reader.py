@@ -2752,14 +2752,6 @@ async def create_form_response(request: Request, ctx: ReaderContext = _READ) -> 
 
 
 def _may_comment_now(ctx: ReaderContext) -> bool:
-    """Whether this reader may write a comment right now.
-
-    The service's own rule (``list_comments``' ``may_comment``) plus the
-    reader host's one addition: a view-as
-    reader session is read-only, so its comments would be refused anyway.
-    The review page's first paint and the ``/comments`` answer ``review.js``
-    reads both come from here, so they cannot disagree.
-    """
     from app.artifacts.access import may_comment
 
     return (

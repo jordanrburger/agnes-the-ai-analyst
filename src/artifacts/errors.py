@@ -76,8 +76,6 @@ class StoreUnavailable(_Coded):
 
 
 class Finalized(_Coded):
-    """The artifact is ``final``: versions and content are frozen."""
-
     CODE = "finalized"
     STATUS = 409
 
