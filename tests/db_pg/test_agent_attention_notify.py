@@ -67,7 +67,7 @@ def test_the_first_failure_notifies_with_a_way_there(repos):
     assert payload["message"] == "The daily budget is used up."
     assert payload["url"] == "/agents/schedules?show=attention"
     assert payload["event_key"] == "agent_run:r1:attention"
-    assert payload["target_type"] == "agent_run" and payload["target_id"] == "r1"
+    assert payload["target_type"] == "agent_schedule" and payload["target_id"] == "sch_1"
     assert "body" not in payload
 
 

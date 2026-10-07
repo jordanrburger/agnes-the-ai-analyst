@@ -36,7 +36,7 @@ function NotificationCell({ item, state }: { item: NotificationItem; state: Cell
           )}
           {handled && (
             <Badge variant="pill" color="green-inverse">
-              Handled
+              {item.resolution ? `Handled · ${item.resolution}` : 'Handled'}
             </Badge>
           )}
         </span>

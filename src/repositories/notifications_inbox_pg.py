@@ -8,7 +8,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-_COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at, resolved_at"
+_COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at, resolved_at, resolution"
 
 _NEEDS_YOU = "(kind = ANY(CAST(:nyk AS text[])) AND resolved_at IS NULL)"
 _SECTIONS = {"needs_you": _NEEDS_YOU, "updates": f"NOT {_NEEDS_YOU}"}
@@ -94,7 +94,7 @@ class NotificationsInboxPgRepository:
                     "kind = EXCLUDED.kind, title = EXCLUDED.title, body = EXCLUDED.body, url = EXCLUDED.url, "
                     "target_type = EXCLUDED.target_type, target_id = EXCLUDED.target_id, "
                     "read_at = CASE WHEN :rearm THEN NULL ELSE notifications.read_at END, "
-                    "resolved_at = NULL, "
+                    "resolved_at = NULL, resolution = NULL, "
                     "created_at = CASE WHEN :rearm THEN now() ELSE notifications.created_at END "
                     "RETURNING (xmax = 0) AS inserted"
                 ),
@@ -113,14 +113,14 @@ class NotificationsInboxPgRepository:
             ).first()
         return row is not None and (bool(row[0]) or announce)
 
-    def resolve_except(self, event_key: str, keep_user_ids: list[str]) -> int:
+    def resolve_except(self, event_key: str, keep_user_ids: list[str], resolution: str | None = None) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
-                    "UPDATE notifications SET resolved_at = now() "
+                    "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text) "
                     "WHERE event_key = :ek AND resolved_at IS NULL AND NOT (user_id = ANY(CAST(:keep AS text[])))"
                 ),
-                {"ek": event_key, "keep": list(keep_user_ids)},
+                {"ek": event_key, "keep": list(keep_user_ids), "res": resolution},
             )
             return int(result.rowcount or 0)
 
@@ -205,11 +205,34 @@ class NotificationsInboxPgRepository:
             )
             return int(result.rowcount or 0)
 
-    def resolve(self, event_key: str) -> int:
+    def resolve(self, event_key: str, resolution: str | None = None) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text("UPDATE notifications SET resolved_at = now() WHERE event_key = :ek AND resolved_at IS NULL"),
-                {"ek": event_key},
+                sa.text(
+                    "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text) "
+                    "WHERE event_key = :ek AND resolved_at IS NULL"
+                ),
+                {"ek": event_key, "res": resolution},
+            )
+            return int(result.rowcount or 0)
+
+    def resolve_target(
+        self,
+        kind: str,
+        target_type: str,
+        target_id: str | None = None,
+        resolution: str | None = None,
+        user_id: str | None = None,
+    ) -> int:
+        where = "kind = :kind AND target_type = :tt AND resolved_at IS NULL"
+        if target_id is not None:
+            where += " AND target_id = :tid"
+        if user_id is not None:
+            where += " AND user_id = :uid"
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(f"UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text) WHERE {where}"),
+                {"kind": kind, "tt": target_type, "tid": target_id, "uid": user_id, "res": resolution},
             )
             return int(result.rowcount or 0)
 

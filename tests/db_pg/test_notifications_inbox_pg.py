@@ -293,3 +293,28 @@ def test_a_quiet_update_of_a_handled_item_brings_it_back_unread(repo):
     assert _roll(repo, rearm=False) is True
     [again] = repo.list_for_user("u1")
     assert again["resolved_at"] is None and again["read_at"] is None
+
+
+def test_resolve_target_closes_every_open_item_about_one_object_and_says_how(repo):
+    _add(repo, key="e1", kind="artifact_expiry", target_type="artifact", target_id="a1")
+    _add(repo, user_id="u2", key="e1", kind="artifact_expiry", target_type="artifact", target_id="a1")
+    _add(repo, key="e2", kind="artifact_expiry", target_type="artifact", target_id="a2")
+    _add(repo, key="m1", kind="artifact_mention", target_type="artifact", target_id="a1")
+    assert repo.resolve_target("artifact_expiry", "artifact", "a1", "Expiry removed") == 2
+    rows = {(r["event_key"], r["resolution"]) for r in repo.list_for_user("u1")}
+    assert rows == {("e1", "Expiry removed"), ("e2", None), ("m1", None)}
+
+
+def test_resolve_target_can_be_limited_to_one_person(repo):
+    _add(repo, key="s1", kind="agent_schedule_attention", target_type="agent_schedule", target_id="sch_1")
+    _add(repo, user_id="u2", key="s2", kind="agent_schedule_attention", target_type="agent_schedule", target_id="sch_2")
+    assert repo.resolve_target("agent_schedule_attention", "agent_schedule", None, "Dismissed", "u1") == 1
+    assert repo.unread_count("u2") == 1
+
+
+def test_bringing_a_handled_item_back_clears_how_it_was_handled(repo):
+    _roll(repo, rearm=True)
+    repo.resolve("admin_queue:q", "Queue cleared")
+    _roll(repo, rearm=True, title="1 waiting")
+    [row] = repo.list_for_user("u1")
+    assert row["resolved_at"] is None and row["resolution"] is None

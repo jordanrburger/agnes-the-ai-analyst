@@ -86,6 +86,7 @@ from app.file_response import DisconnectAwareFileResponse
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
+from app.services.agent_attention_notify import resolve_schedule_attention
 from app.worker.registry import job_max_attempts
 from src.agent_runs import (
     RUN_STATUSES,
@@ -1376,7 +1377,11 @@ async def acknowledge_agent_run(
     stops asking. Idempotent — a second call is not a second event.
     """
     row = _load_own_run(principal.agent, run_id)
-    agent_runs_repo().acknowledge(row["id"], principal.user["id"])
+    repo = agent_runs_repo()
+    repo.acknowledge(row["id"], principal.user["id"])
+    schedule_id = row.get("trigger_ref") if row.get("trigger_kind") == "schedule" else None
+    if schedule_id and not repo.count_attention_by_schedule(principal.user["id"]).get(schedule_id):
+        resolve_schedule_attention(schedule_id, "Dismissed")
     return _serialize_run(_load_own_run(principal.agent, run_id))
 
 
@@ -1738,6 +1743,7 @@ async def acknowledge_agent_run_attention(
     repo = agent_runs_repo()
     schedule_id = body.schedule_id if body else None
     acknowledged = repo.acknowledge_attention_for_owner(user["id"], user["id"], trigger_ref=schedule_id)
+    resolve_schedule_attention(schedule_id, "Dismissed", owner_id=user["id"])
     return {"acknowledged": acknowledged, "count": repo.count_attention_for_owner(user["id"])}
 
 

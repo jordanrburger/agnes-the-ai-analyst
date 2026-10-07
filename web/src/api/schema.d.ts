@@ -38345,6 +38345,8 @@ export interface components {
             read_at?: string | null;
             /** Reason */
             reason: string;
+            /** Resolution */
+            resolution?: string | null;
             /** Resolved At */
             resolved_at?: string | null;
             /** Target Id */

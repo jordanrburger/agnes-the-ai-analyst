@@ -470,7 +470,27 @@ def admin_decide(
     )
     if before is None:
         raise ArtifactError("not_found", 404, "no such live version")
+    if state == "approved":
+        _resolve_holds(str(artifact["id"]), int(version["number"]), f"Approved by {_person_name(admin_id)}")
     return {"previous_state": before.get("code_review_state"), **status(artifact, int(version["number"]), repo=repo)}
+
+
+_HOLD_STATES = ("flagged", "needs_admin", "error")
+
+
+def _person_name(user_id: str) -> str:
+    from src.repositories import users_repo
+
+    user = users_repo().get_by_id(user_id) or {}
+    return str(user.get("name") or user.get("email") or "an admin")
+
+
+def _resolve_holds(artifact_id: str, number: int, outcome: str, *, keep: str | None = None) -> None:
+    from app.notifications import resolve_notifications
+
+    for hold in _HOLD_STATES:
+        if hold != keep:
+            resolve_notifications(f"code_review:{artifact_id}:{number}:{hold}", outcome)
 
 
 # ---------------------------------------------------------------------------
@@ -1052,6 +1072,12 @@ def _record(artifact: dict, number: int, *, state: str, findings: list[dict], re
         },
     )
     owner = artifact.get("owner_user_id")
+    _resolve_holds(
+        str(artifact.get("id")),
+        int(number),
+        "Approved by the automatic review" if state == "approved" else "Reviewed again",
+        keep=state,
+    )
     if state == "approved" or not owner:
         return
     try:

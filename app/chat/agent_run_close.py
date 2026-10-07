@@ -319,6 +319,10 @@ def close_agent_run_for_job(
             from app.services.agent_attention_notify import notify_for_job
 
             notify_for_job(job["id"])
+        elif closed and run_status == "succeeded":
+            from app.services.agent_attention_notify import resolve_after_success
+
+            resolve_after_success(job["id"])
     except Exception:
         logger.warning("could not close agent_runs row for job %s (non-fatal)", job.get("id"), exc_info=True)
 

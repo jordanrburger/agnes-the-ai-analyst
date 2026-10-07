@@ -69,15 +69,16 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
         if resolved is not None and resolved.failed:
             report[queue_key] = "unchecked"
             continue
-        count = 0 if resolved is None or _silenced(queue_key) else resolved.count
+        silenced = _silenced(queue_key)
+        count = 0 if resolved is None or silenced else resolved.count
         last = previous.get(queue_key, 0)
         event_key = queue_event_key(queue_key)
         try:
             if count <= 0:
-                inbox.resolve(event_key)
+                inbox.resolve(event_key, "Turned off" if silenced else "Queue cleared")
             else:
                 _announce(inbox, recipient_ids, resolved, rearm=count > last)
-                inbox.resolve_except(event_key, recipient_ids)
+                inbox.resolve_except(event_key, recipient_ids, "You are no longer an admin")
             if count != last or queue_key not in previous:
                 state.set_count(queue_key, count)
         except Exception:

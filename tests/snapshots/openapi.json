@@ -29556,6 +29556,17 @@
             "title": "Reason",
             "type": "string"
           },
+          "resolution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution"
+          },
           "resolved_at": {
             "anyOf": [
               {

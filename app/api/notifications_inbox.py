@@ -32,6 +32,7 @@ class NotificationItem(BaseModel):
     created_at: datetime
     read_at: datetime | None = None
     resolved_at: datetime | None = None
+    resolution: str | None = None
     needs_you: bool = False
 
 
@@ -92,6 +93,7 @@ def _item(row: dict[str, Any]) -> NotificationItem:
         created_at=row["created_at"],
         read_at=row.get("read_at"),
         resolved_at=row.get("resolved_at"),
+        resolution=row.get("resolution"),
         needs_you=needs_you(row),
     )
 

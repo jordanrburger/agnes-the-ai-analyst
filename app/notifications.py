@@ -220,7 +220,7 @@ def admin_recipients() -> list[dict[str, Any]]:
     ]
 
 
-def resolve_notifications(event_key: str) -> None:
+def resolve_notifications(event_key: str, resolution: str | None = None) -> None:
     try:
         from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
 
@@ -228,9 +228,29 @@ def resolve_notifications(event_key: str) -> None:
             repo = notifications_inbox_repo()
         except RequiresPostgresBackend:
             return
-        repo.resolve(event_key)
+        repo.resolve(event_key, clip_text(resolution, INBOX_TITLE_MAX))
     except Exception:
         logger.warning("notification resolve failed for %s", event_key, exc_info=True)
+
+
+def resolve_target_notifications(
+    kind: str,
+    target_type: str,
+    target_id: str | None = None,
+    resolution: str | None = None,
+    *,
+    user_id: str | None = None,
+) -> None:
+    try:
+        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+        try:
+            repo = notifications_inbox_repo()
+        except RequiresPostgresBackend:
+            return
+        repo.resolve_target(kind, target_type, target_id, clip_text(resolution, INBOX_TITLE_MAX), user_id)
+    except Exception:
+        logger.warning("notification resolve failed for %s %s:%s", kind, target_type, target_id, exc_info=True)
 
 
 def publish_notification(user: str, payload: dict, *, inbox: bool = True) -> None:

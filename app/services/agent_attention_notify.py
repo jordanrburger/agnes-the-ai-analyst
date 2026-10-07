@@ -32,6 +32,18 @@ _VERB = {
 }
 
 
+ATTENTION_KIND = "agent_schedule_attention"
+SCHEDULE_TARGET = "agent_schedule"
+
+
+def resolve_schedule_attention(schedule_id: str | None, resolution: str, *, owner_id: str | None = None) -> None:
+    from app.notifications import resolve_target_notifications
+
+    if schedule_id is None and owner_id is None:
+        return
+    resolve_target_notifications(ATTENTION_KIND, SCHEDULE_TARGET, schedule_id, resolution, user_id=owner_id)
+
+
 def notify_for_job(job_id: str) -> bool:
     """`notify_if_new_problem` for the run a job just closed — the lookup is
     inside the same best-effort guard, so it can never fail the close."""
@@ -42,6 +54,17 @@ def notify_for_job(job_id: str) -> bool:
     except Exception:
         logger.warning("could not notify about the run of job %s (non-fatal)", job_id, exc_info=True)
         return False
+
+
+def resolve_after_success(job_id: str) -> None:
+    try:
+        from src.repositories import agent_runs_repo
+
+        run = agent_runs_repo().get_by_job_id(job_id)
+        if run and run.get("trigger_kind") == "schedule" and run.get("trigger_ref"):
+            resolve_schedule_attention(run["trigger_ref"], "A later run succeeded")
+    except Exception:
+        logger.warning("could not resolve attention after the run of job %s (non-fatal)", job_id, exc_info=True)
 
 
 def notify_if_new_problem(run: dict[str, Any] | None) -> bool:
@@ -79,8 +102,8 @@ def notify_if_new_problem(run: dict[str, Any] | None) -> bool:
                 "run_id": run.get("id"),
                 "agent_id": run.get("agent_id"),
                 "event_key": f"agent_run:{run.get('id')}:attention",
-                "target_type": "agent_run",
-                "target_id": run.get("id"),
+                "target_type": SCHEDULE_TARGET,
+                "target_id": schedule_id,
             },
         )
         return True
