@@ -11,7 +11,8 @@ Open [New chat](/chat) and type your question. Press **Enter** to send and
 **Shift+Enter** for a new line. While {{ brand }} is working you can follow
 each step it takes; press **Stop** to end a turn early. When a step takes a
 while to start, the waiting dots carry a short word saying what {{ brand }} is
-doing, such as **Thinking…** or the kind of step it is preparing.
+doing: **Getting the agent ready…** while the agent starts up, **Thinking…**,
+or the kind of step it is preparing.
 
 A few things on the new-chat page are worth knowing:
 
@@ -36,8 +37,9 @@ A few things on the new-chat page are worth knowing:
   [Agents](/documentation/agents).
 - **Skills and commands.** Type `/` at the start of the message box to see
   the skills and commands available to you, then keep typing to filter.
-- **Jumping between conversations.** On the chat page, press **Ctrl+K**
-  (**Cmd+K** on a Mac) to search your conversations and open one.
+- **Jumping between conversations.** Press **Ctrl+K** (**Cmd+K** on a Mac)
+  on any page, or choose **Search** in the navigation, and type part of a
+  conversation's title to open it.
 
 ### Commands {{ brand }} will not run
 

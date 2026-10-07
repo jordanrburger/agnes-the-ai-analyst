@@ -1042,3 +1042,45 @@ def test_send_timestamps_follow_the_injected_clock(repo, world, account):
 
     row = _row(repo, outcome.purchase_id)
     assert (row["signed_at"], row["first_sent_at"], row["last_sent_at"]) == (fixed, fixed, fixed)
+
+
+def test_mandate_edited_after_the_intent_check_refuses_before_signing(repo, world, account):
+    class EditingIntent(Intent):
+        def __call__(self, *args, **kwargs):
+            super().__call__(*args, **kwargs)
+            repo.update_mandate(
+                world["mandate"]["id"],
+                funding_user_id="u1",
+                expected_revision=world["mandate"]["revision"],
+                values={"task": "buy something unrelated"},
+                now=datetime.now(UTC),
+                widening=True,
+            )
+
+    merchant = FakeMerchant()
+    signer = CountingSigner(account)
+    service = _service(repo, merchant, account, signer=signer, intent=EditingIntent())
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.mandate_changed
+    assert signer.calls == 0
+    assert _count(repo, "wallet_purchases") == 0
+
+
+def test_retry_after_mandate_changed_uses_the_new_task(repo, world, account):
+    seen_tasks = []
+
+    class RecordingIntent(Intent):
+        def __call__(self, task, *args, **kwargs):
+            seen_tasks.append(task)
+
+    merchant = FakeMerchant()
+    repo.update_mandate(
+        world["mandate"]["id"],
+        funding_user_id="u1",
+        expected_revision=1,
+        values={"task": "the edited task"},
+        now=datetime.now(UTC),
+        widening=True,
+    )
+    service = _service(repo, merchant, account, intent=RecordingIntent())
+    _purchase(service, _request())
+    assert seen_tasks == ["the edited task"]

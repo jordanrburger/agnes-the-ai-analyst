@@ -78,7 +78,7 @@ Job-queue + worker metrics (task 2):
 - Cardinality guards: `kind` is bounded to `app.worker.registry.JOB_KINDS`
   (anything else collapses to `"other"` — e.g. a job row inserted with a
   since-deregistered kind, or between-process registry drift); `lane` is
-  bounded to `heavy`/`light`/`extraction` (the caller's own value, already
+  bounded to `heavy`/`light`/`extraction`/`agent` (the caller's own value, already
   constrained by `JobKind.lane` validation in `app/worker/registry.py`); `outcome` is
   `done`/`failed`; the failure `reason` label is capped defensively
   (`_MAX_REASON_LEN`) and falls back to `"other"` for anything empty or
@@ -338,6 +338,23 @@ def _bounded_reason(reason: str) -> str:
     if not reason or len(reason) > _MAX_REASON_LEN:
         return "other"
     return reason
+
+
+notification_inbox_write_failures_total = Counter(
+    "agnes_notification_inbox_write_failures_total",
+    "Notifications whose inbox write failed; the live publish still ran.",
+    ["kind", "role", "replica"],
+    registry=REGISTRY,
+)
+
+
+def record_notification_inbox_failure(kind: str) -> None:
+    try:
+        notification_inbox_write_failures_total.labels(
+            kind=_bounded_reason(kind), role=role_label(), replica=_REPLICA_ID
+        ).inc()
+    except Exception:
+        logger.exception("metrics: record_notification_inbox_failure failed (non-fatal)")
 
 
 def record_job_claim(kind: str) -> None:

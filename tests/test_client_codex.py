@@ -167,6 +167,21 @@ def test_remove_global_reverts_exactly(codex_env):
     assert ["plugin", "marketplace", "remove", "agnes"] not in _args(state)
 
 
+def test_remove_global_takes_back_the_workspace_root_marker(codex_env):
+    home, _state, _clone = codex_env
+    from cli import clients
+    from cli.clients import _codex_workspace
+
+    config = home / ".codex/config.toml"
+    config.write_text('model = "mine"\n')
+    _codex_workspace.ensure_root_marker(config)
+    rep = clients.get("codex").remove_global()
+    assert not rep.errors
+    assert any(r.capability == "project-root-markers" and r.state == "removed" for r in rep.rows)
+    assert "project_root_markers" not in tomllib.loads(config.read_text())
+    assert tomllib.loads(config.read_text())["model"] == "mine"
+
+
 def test_status_reports_ok_after_converge_and_drift_after_edit(codex_env):
     home, _state, _clone = codex_env
     _converge()
@@ -485,6 +500,18 @@ def test_a_foreign_http_table_is_left_unless_forced(codex_env):
     assert next(r for r in rep.rows if r.capability == "mcp_server").state == "drifted"
     _converge(force=True)
     assert _config(home)["mcp_servers"]["agnes_server"]["url"].endswith("/api/mcp/http")
+
+
+def test_the_connector_from_the_connect_page_is_taken_over_by_the_full_setup(codex_env):
+    home, _state, _clone = codex_env
+    _converge()
+    url = _config(home)["mcp_servers"]["agnes_server"]["url"]
+    (home / ".codex/config.toml").write_text(f'[mcp_servers.agnes_server]\nurl = "{url}"\n')
+    rep = _converge()
+    assert next(r for r in rep.rows if r.capability == "mcp_server").state == "ok"
+    entry = _config(home)["mcp_servers"]["agnes_server"]
+    assert entry["url"] == url and entry["http_headers_helper"].endswith(" mcp headers")
+    assert "agnes" in _config(home)["mcp_servers"]
 
 
 def test_editing_enabled_tools_is_drift_and_converge_restores_it(codex_env):

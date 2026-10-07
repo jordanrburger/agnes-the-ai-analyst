@@ -275,7 +275,7 @@ def test_group_header_carries_label_count_and_hint(seeded_app):
     assert 'aria-expanded="true"' in head
     assert "fbar-group__caret" in head
     assert "lib-sec-icon" in head  # the per-type glyph
-    assert ">Artifacts<" in head
+    assert ">Files<" in head
     assert "data-sec-count" in head
     assert "Files you upload and the outputs your agent generates." in head
 

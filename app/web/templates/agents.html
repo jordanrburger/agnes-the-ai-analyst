@@ -250,6 +250,17 @@
   .aa-appr-area-meta { font-size: 12px; font-weight: 400; color: var(--ds-text-muted); }
   .aa-appr-more { display: flex; justify-content: flex-start; padding-top: 8px; }
   .aa-appr-group > .ag-rows { padding: 8px 12px; }
+  .ag-signin { margin-top: 8px; font-size: 12.5px; color: var(--ds-text-secondary); }
+  .ag-signin strong { color: var(--ds-text-primary); font-weight: 600; }
+  .ag-signin-acts { display: flex; gap: 6px; margin-top: 6px; }
+  .ag-signin-opts { display: grid; gap: 6px; margin-top: 8px; }
+  .ag-signin-opt { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 8px 12px; border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface); color: var(--ds-text-secondary); font: inherit; font-size: 12.5px; cursor: pointer; }
+  .ag-signin-opt:hover { border-color: var(--ds-primary); }
+  .ag-signin-opt.on { border-color: var(--ds-primary); background: var(--ds-primary-light); }
+  .ag-signin-opt-title { font-weight: 600; color: var(--ds-text-primary); font-size: 13px; }
+  .ag-signin-opt-tag { font-weight: 500; font-size: 11px; color: var(--ds-primary); margin-left: 4px; }
+  .ag-signin-token { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; font-size: 12.5px; color: var(--ds-text-secondary); }
+  .ag-cred-form { margin-top: 8px; }
   .aa-inline-form { margin-top: 8px; padding-top: 4px; border-top: 1px dashed var(--ds-border); }
   .aa-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12.5px; }
   .aa-table th { text-align: left; font-weight: 600; color: var(--ds-text-muted); padding: 4px 6px; border-bottom: 1px solid var(--ds-border); }
@@ -426,7 +437,7 @@
      `baseline` is a snapshot of the open agent taken at the last agreement
      with the server: on open, and after every successful save. Anything that
      differs from it is unsaved. */
-  var EDITABLE = ['name', 'role', 'instructions', 'tone', 'greeting', 'knowledge', 'plugins', 'connections', 'surfaces', 'status'];
+  var EDITABLE = ['name', 'role', 'instructions', 'tone', 'greeting', 'knowledge', 'plugins', 'connections', 'surfaces', 'status', 'sign_in_modes'];
   var baseline = null;      // JSON string, or null when no agent is open
   var isNewAgent = false;   // the open agent is a placeholder never yet saved
   var saving = false;
@@ -468,7 +479,8 @@
     var p = {
       name: a.name, role: a.role, instructions: a.instructions,
       tone: a.tone, greeting: a.greeting, knowledge: a.knowledge,
-      plugins: a.plugins, connections: conns(a), surfaces: a.surfaces, status: a.status
+      plugins: a.plugins, connections: conns(a), surfaces: a.surfaces, status: a.status,
+      sign_in_modes: Object.assign({}, signInModes(a))
     };
     /* A git-bound prompt is owned by the template repo. Omitting it — rather
        than relying on the textarea's `readonly` — is what keeps an UNRELATED
@@ -544,6 +556,7 @@
       knowledge: [], plugins: [], connections: [],
       surfaces: { web: true, slack: false, telegram: false, cli: false, mcp: false },
       status: 'draft',
+      sign_in_modes: {},
       updated: new Date().toISOString()
     };
   }
@@ -569,7 +582,7 @@
         var by = {}, out = [];
         (res[0] || []).forEach(function (t) {
           var g = by[t.source_id];
-          if (!g) { g = by[t.source_id] = { id: t.source_id, name: t.source_name || t.source_id, tools: [] }; out.push(g); }
+          if (!g) { g = by[t.source_id] = { id: t.source_id, name: t.source_name || t.source_id, signIn: t.sign_in || 'shared', tools: [] }; out.push(g); }
           g.tools.push({ name: t.exposed_name, mutating: !!t.mutating });
         });
         res[1].forEach(function (g) { if (!by[g.id]) { by[g.id] = g; out.push(g); } });
@@ -1588,11 +1601,172 @@
         (c.purchased ? '<div class="ag-row-desc">Prepaid access bought with the Agent Wallet. ' +
           (writes ? 'Some tools run paid actions at the Merchant and use up the access’s prepaid credit, without asking first. ' : '') +
           'It uses the access’s own credential, never yours.</div>' :
-          (writes ? '<div class="ag-row-desc">Some tools change data in the connected system — your admin has to allow writes for your groups, otherwise the agent gets the read-only ones. It uses the agent owner’s login for the system.</div>' : '')) +
+          (writes ? '<div class="ag-row-desc">Some tools change data in the connected system — your admin has to allow writes for your groups, otherwise the agent gets the read-only ones.</div>' : '')) +
+        (mode === 'attached' && !c.purchased ? signInHtml(a, c) : '') +
       '</div>' +
       '<button type="button" class="ag-tglbtn' + (mode === 'pick' && on ? ' on' : '') +
         (mode === 'attached' ? ' ag-tglbtn--rm' : '') + '" data-ag-conn="' + esc(c.id) + '">' + label + '</button>' +
     '</div>';
+  }
+
+  var agentCreds = { agentId: null, rows: null, unavailable: false };
+  var credForm = null;
+
+  function loadAgentCreds(a, force) {
+    if (!a || !a.id || isNewAgent || cardOf(a).ownership.kind === 'shared') {
+      if (agentCreds.agentId !== null) agentCreds = { agentId: null, rows: null, unavailable: false };
+      return;
+    }
+    if (agentCreds.agentId === a.id && !force) return;
+    agentCreds = { agentId: a.id, rows: agentCreds.agentId === a.id ? agentCreds.rows : null, unavailable: false };
+    fetch('/api/v1/agents/' + encodeURIComponent(a.id) + '/credentials', { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+      .then(function (d) {
+        if (agentCreds.agentId !== a.id) return;
+        agentCreds.rows = ((d && d.data) || []).filter(function (r) { return r.kind === 'mcp_source'; });
+        renderBuilder();
+      })
+      .catch(function () {
+        if (agentCreds.agentId !== a.id) return;
+        agentCreds.rows = [];
+        agentCreds.unavailable = true;
+        renderBuilder();
+      });
+  }
+
+  function agentCredFor(a, sourceId) {
+    if (!a || agentCreds.agentId !== a.id) return null;
+    return (agentCreds.rows || []).find(function (r) { return r.ref === sourceId; }) || null;
+  }
+
+  function signInHtml(a, c) {
+    var mine = cardOf(a).ownership.kind !== 'shared';
+    var kind = c.signIn || 'shared';
+    var cred = mine ? agentCredFor(a, c.id) : null;
+    var name = esc(c.name);
+    var canHoldToken = mine && kind !== 'personal_oauth' && !isNewAgent && !agentCreds.unavailable && agentCreds.rows !== null;
+    var giveToken = canHoldToken
+      ? '<button type="button" class="cc-btn aa-sm" data-ag-cred-open="' + esc(c.id) + '">Give the agent its own token</button>'
+      : '';
+    var line, body = '';
+    if (cred) {
+      line = 'Signs in with <strong>the agent’s own token</strong> — everyone who uses this agent goes through it.';
+      body = '<div class="ag-signin-acts">' +
+        '<button type="button" class="cc-btn aa-sm" data-ag-cred-open="' + esc(c.id) + '">Replace token</button>' +
+        '<button type="button" class="ag-del" data-ag-cred-del="' + esc(c.id) + '">Remove token</button></div>';
+    } else if (kind === 'shared') {
+      line = 'Signs in with <strong>one shared login</strong> your admin set up — it works the same for everyone.';
+      body = giveToken ? '<div class="ag-signin-acts">' + giveToken + '</div>' : '';
+    } else if (!mine) {
+      line = {
+        each_person: 'Signs in with <strong>your own account</strong>. If it does not work, connect your account in ' +
+          '<a href="/me/connections?source=' + encodeURIComponent(c.id) + '">My connections</a>.',
+        owner: 'Signs in with <strong>its owner’s account</strong> — here you act as them.',
+        owner_only: 'Kept to its owner — these tools are not available to you in this agent.'
+      }[signInMode(a, c.id)];
+    } else {
+      var mode = signInMode(a, c.id);
+      line = 'When someone you share this agent with uses ' + name + ', whose account does it use?';
+      body = '<div class="ag-signin-opts" role="group" aria-label="Whose account ' + name + ' uses">' +
+          signInOptions(c).map(function (o) {
+            var on = mode === o.mode;
+            return '<button type="button" class="ag-signin-opt' + (on ? ' on' : '') + '" aria-pressed="' + (on ? 'true' : 'false') +
+              '" data-ag-signin-mode="' + o.mode + '" data-ag-signin-source="' + esc(c.id) + '">' +
+              '<span class="ag-signin-opt-title">' + o.title + (o.tag ? ' <span class="ag-signin-opt-tag">' + o.tag + '</span>' : '') + '</span>' +
+              '<span class="ag-signin-opt-desc">' + o.desc + '</span></button>';
+          }).join('') +
+        '</div>' +
+        (giveToken
+          ? '<div class="ag-signin-token"><span>Or give the agent an account of its own — then everyone uses that, ' +
+              'whatever you pick above.</span>' + giveToken + '</div>'
+          : '');
+    }
+    return '<div class="ag-signin" data-ag-signin="' + kind + (cred ? '-agent' : '') + '">' + line + '</div>' + body +
+      (credForm && credForm.source === c.id ? credFormHtml(c, !!cred) : '');
+  }
+
+  function signInOptions(c) {
+    var name = esc(c.name);
+    return [
+      { mode: 'each_person', title: 'Their own account', tag: 'Recommended',
+        desc: 'Each person signs in to ' + name + ' themselves. Nobody acts as you, and they reach only what they could reach anyway.' },
+      { mode: 'owner', title: 'My account',
+        desc: 'They act as you in ' + name + ': they see what you see, and whatever they change is changed in your name. ' +
+          'Pick it only when they need your data.' },
+      { mode: 'owner_only', title: 'Nobody else',
+        desc: 'Only you get ' + name + '’s tools in this agent. Others can still use the agent, just without them — ' +
+          'unless you give the agent a token of its own.' }
+    ];
+  }
+
+  function credFormHtml(c, replacing) {
+    return '<div class="aa-inline-form ag-cred-form">' +
+      '<label class="ag-field"><span>' + (replacing ? 'New token' : 'Token') + ' for ' + esc(c.name) +
+        ' <em>— write-only: stored encrypted, never shown again</em></span>' +
+        '<input type="password" data-ag-cred-value autocomplete="new-password" placeholder="The bot token or key for this system"></label>' +
+      (credForm.err ? '<div class="ag-sch-err">' + esc(credForm.err) + '</div>' : '') +
+      '<div class="ag-sch-foot">' +
+        '<button type="button" class="cc-btn aa-sm" data-ag-cred-cancel>Cancel</button>' +
+        '<button type="button" class="cc-btn cc-btn--primary aa-sm" data-ag-cred-save' + (credForm.busy ? ' disabled' : '') + '>' +
+          (credForm.busy ? 'Saving…' : 'Save token') + '</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function credUrl(a, sourceId) {
+    return '/api/v1/agents/' + encodeURIComponent(a.id) + '/credentials/mcp_source/' + encodeURIComponent(sourceId);
+  }
+
+  function credErrorText(r, fallback) {
+    return r.json().catch(function () { return null; }).then(function (b) {
+      var d = (b && b.detail) || {};
+      return (typeof d === 'object' && d.message) || (typeof d === 'string' && d) || fallback;
+    });
+  }
+
+  function saveAgentCred(a) {
+    if (!credForm || credForm.busy) return;
+    var input = document.querySelector('[data-ag-cred-value]');
+    var value = input ? input.value : '';
+    if (!value) { credForm.err = 'Paste the token first.'; renderBuilder(); return; }
+    credForm.busy = true; credForm.err = ''; renderBuilder();
+    var form = credForm;
+    fetch(credUrl(a, form.source), {
+      method: 'PUT', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value: value })
+    }).then(function (r) {
+      if (r.ok) {
+        credForm = null;
+        toast('Token saved — the agent now signs in with its own token there.', 'success');
+        loadAgentCreds(a, true);
+        return;
+      }
+      return credErrorText(r, 'Could not save the token — try again.').then(function (msg) {
+        form.busy = false; form.err = msg; renderBuilder();
+      });
+    }).catch(function () { form.busy = false; form.err = 'Could not save the token — try again.'; renderBuilder(); });
+  }
+
+  function removeAgentCred(a, sourceId) {
+    var ask = typeof window.confirmModal === 'function'
+      ? window.confirmModal({
+          title: 'Remove the agent’s own token?',
+          message: 'The stored token is deleted. From the next call this connection signs in the way it did before.',
+          confirmText: 'Remove token', cancelText: 'Cancel', danger: true
+        })
+      : Promise.resolve(false);
+    ask.then(function (ok) {
+      if (ok) deleteAgentCred(a, sourceId);
+    });
+  }
+
+  function deleteAgentCred(a, sourceId) {
+    fetch(credUrl(a, sourceId), { method: 'DELETE', credentials: 'same-origin' }).then(function (r) {
+      if (!r.ok && r.status !== 404) { toast('Could not remove the token — try again.'); return; }
+      toast('Token removed.', 'success');
+      loadAgentCreds(a, true);
+    }).catch(function () { toast('Could not remove the token — try again.'); });
   }
 
   function connectionMatches(q, c) {
@@ -1626,6 +1800,7 @@
   }
 
   function capabilitiesBody(a) {
+    loadAgentCreds(a);
     if (pluginsErr) return '<div class="ag-note ag-note--err">Could not load the marketplace right now — try reloading the page.</div>';
     /* Enabled ids are the agent's own state and render immediately; only the
        NAMES come from the marketplace. While that is still in flight an
@@ -1656,6 +1831,32 @@
       '</div>' +
       '<button type="button" class="ag-addrow" data-ag-add="capabilities">+ Add a plugin, skill or connection</button>';
   }
+
+  function signInModes(a) { return a.sign_in_modes || (a.sign_in_modes = {}); }
+  function signInMode(a, sourceId) { return signInModes(a)[sourceId] || 'each_person'; }
+
+  function setSignInMode(a, sourceId, mode) {
+    var apply = function () {
+      var modes = signInModes(a);
+      if (mode === 'each_person') delete modes[sourceId]; else modes[sourceId] = mode;
+      touch();
+      renderBuilder();
+    };
+    if (signInMode(a, sourceId) === mode) return;
+    if (mode !== 'owner') { apply(); return; }
+    var c = (connSources || []).find(function (x) { return x.id === sourceId; });
+    var ask = typeof window.confirmModal === 'function'
+      ? window.confirmModal({
+          title: 'Let them use your ' + ((c && c.name) || 'account') + ' account?',
+          message: 'People you share this agent with will act as you there instead of signing in themselves. ' +
+            'They see what you see, and whatever they change is changed in your name.',
+          confirmText: 'Use my account', cancelText: 'Cancel', danger: true
+        })
+      : Promise.resolve(false);
+    ask.then(function (ok) { if (ok) apply(); });
+  }
+
+
 
   /* ── The picker ──
      The full pool of everything the caller can reach, one click behind the
@@ -4391,7 +4592,7 @@
     // backdrop, not on the card inside it (which is a descendant, so a plain
     // closest() would swallow every click in the modal as a dismissal).
     if (picker && e.target.hasAttribute && e.target.hasAttribute('data-ag-pick-backdrop')) { closePicker(); return; }
-    var t = e.target.closest('[data-ag-new],[data-ag-restart],[data-ag-open],[data-ag-share],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-conn],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-sch-edit],[data-ag-sch-save],[data-ag-sch-cancel],[data-ag-sch-run],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve],[data-ag-attach],[data-ag-attach-rm],[data-ag-offer]');
+    var t = e.target.closest('[data-ag-new],[data-ag-restart],[data-ag-open],[data-ag-share],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-conn],[data-ag-surf],[data-ag-signin-mode],[data-ag-cred-open],[data-ag-cred-save],[data-ag-cred-del],[data-ag-cred-cancel],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-sch-edit],[data-ag-sch-save],[data-ag-sch-cancel],[data-ag-sch-run],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve],[data-ag-attach],[data-ag-attach-rm],[data-ag-offer]');
     var tipOnCard = !t && e.target.closest('.ag-card [data-tip]');
     if (tipOnCard) t = tipOnCard.closest('.ag-card').querySelector('[data-ag-open]');
     if (!t) return;
@@ -4550,6 +4751,21 @@
       var sid = t.getAttribute('data-ag-surf');
       var def = SURFACE_DEFS.find(function (d) { return d.id === sid; });
       if (def && !def.base) { a.surfaces[sid] = !a.surfaces[sid]; touch(); renderBuilder(); }
+    } else if (t.hasAttribute('data-ag-cred-open') && a) {
+      var csid = t.getAttribute('data-ag-cred-open');
+      credForm = credForm && credForm.source === csid ? null : { source: csid, busy: false, err: '' };
+      renderBuilder();
+      var cin = document.querySelector('[data-ag-cred-value]');
+      if (cin) cin.focus();
+    } else if (t.hasAttribute('data-ag-cred-cancel')) {
+      credForm = null;
+      renderBuilder();
+    } else if (t.hasAttribute('data-ag-cred-save') && a) {
+      saveAgentCred(a);
+    } else if (t.hasAttribute('data-ag-cred-del') && a) {
+      removeAgentCred(a, t.getAttribute('data-ag-cred-del'));
+    } else if (t.hasAttribute('data-ag-signin-mode') && a) {
+      setSignInMode(a, t.getAttribute('data-ag-signin-source'), t.getAttribute('data-ag-signin-mode'));
     } else if (t.hasAttribute('data-ag-sch-toggle') && a) {
       toggleSchedule(a, t.getAttribute('data-ag-sch-toggle'), t);
     } else if (t.hasAttribute('data-ag-sch-del') && a) {

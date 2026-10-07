@@ -20,6 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.jwt import create_access_token
+from app.worker.registry import DEFAULT_JOB_MAX_ATTEMPTS
 
 
 def _auth(token: str) -> dict:
@@ -235,7 +236,10 @@ def test_shared_agent_slug_from_list_resolves_for_grantee(env, monkeypatch):
     listed = env["client"].get("/api/v1/agents", headers=_auth(env["other_token"])).json()["data"]
     shared_row = next(a for a in listed if a["id"] == env["agent_id"])
     assert shared_row["mine"] is False
-    assert shared_row["slug"] == env["agent_id"]  # never the owner's private "support-bot"
+    assert shared_row["slug"] == env["agent_id"]
+    assert shared_row["owner_slug"] == "support-bot"
+    own_row = next(a for a in env["client"].get("/api/v1/agents", headers=_auth(env["owner_token"])).json()["data"] if a["id"] == env["agent_id"])
+    assert "owner_slug" not in own_row
 
     r = env["client"].post(
         f"/api/v1/agents/{shared_row['slug']}/responses",
@@ -320,6 +324,7 @@ def test_sync_timeout_degrades_to_background_job(env, monkeypatch):
     job = jobs_repo().get(job_id)
     assert job["kind"] == "agent_response"
     assert job["payload_json"]["mode"] == "continue"
+    assert job["max_attempts"] == DEFAULT_JOB_MAX_ATTEMPTS
     assert job["payload_json"]["chat_id"] == "chat-timeout"
     assert job["payload_json"]["owner_user_id"] == "owner1"
 
@@ -400,6 +405,7 @@ def test_background_true_enqueues_job_without_calling_run_one_shot(env, monkeypa
     assert job["kind"] == "agent_response"
     assert job["payload_json"]["mode"] == "fresh"
     assert job["payload_json"]["prompt"] == "do this later"
+    assert job["max_attempts"] == 1
     assert job["status"] == "queued"
 
 
@@ -578,6 +584,26 @@ def test_idempotency_replay_returns_identical_body_without_recalling(env, monkey
     assert r2.status_code == 200
     assert len(calls) == 1  # run_one_shot NOT called again
     assert r2.json() == r1.json()
+
+
+def test_background_idempotency_replay_returns_the_original_job(env, monkeypatch):
+    _patch_run_one_shot(monkeypatch)
+    headers = {**_auth(env["owner_token"]), "Idempotency-Key": "bg-replay-key"}
+    body = {"input": "do this later", "background": True, "timeout_s": 60}
+
+    first = env["client"].post("/api/v1/agents/support-bot/responses", json=body, headers=headers)
+    replay = env["client"].post("/api/v1/agents/support-bot/responses", json=body, headers=headers)
+
+    assert first.status_code == 202
+    assert replay.status_code == 202
+    assert replay.json() == first.json()
+
+    from src.repositories import jobs_repo
+
+    queued = [
+        j for j in jobs_repo().list(kind="agent_response") if j["payload_json"].get("prompt") == "do this later"
+    ]
+    assert len(queued) == 1
 
 
 def test_idempotency_key_reuse_with_different_body_returns_409(env, monkeypatch):
@@ -801,3 +827,21 @@ def test_agnes_agent_ask_names_a_failed_turns_engine_kind(capsys):
     with _pytest.raises(typer.Exit):
         _render_job_result(job, as_json=False)
     assert "Job failed: run_budget_exhausted: budget spent" in capsys.readouterr().err
+
+
+def test_mcp_error_helper_keeps_a_structured_refusal_message():
+    import httpx
+    import pytest
+
+    from app.api.mcp.foundation_tools import _raise_for_status_with_detail
+
+    request = httpx.Request("GET", "http://x/api/v1/agents")
+    response = httpx.Response(
+        403,
+        json={"detail": {"code": "sandbox_credential_not_allowed", "message": "Ask the person to do it in the web UI."}},
+        request=request,
+    )
+    with pytest.raises(httpx.HTTPStatusError) as exc:
+        _raise_for_status_with_detail(response)
+    assert "sandbox_credential_not_allowed" in str(exc.value)
+    assert "web UI" in str(exc.value)

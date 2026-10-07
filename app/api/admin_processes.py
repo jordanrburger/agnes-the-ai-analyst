@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin/processes", tags=["admin"])
 
 Target = Literal["scheduler", "worker", "api", "gateway"]
-Lane = Literal["heavy", "light", "extraction"]
+Lane = Literal["heavy", "light", "extraction", "agent"]
 
 
 def _pg_gate() -> None:

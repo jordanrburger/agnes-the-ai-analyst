@@ -43,7 +43,7 @@ def test_existing_fields_survive_and_card_is_added(client, seeded_app, seeded_ag
     row = next(r for r in rows if r["id"] == seeded_agent["id"])
     for legacy in ("id", "slug", "name", "model", "token_budget_monthly", "is_default", "mine"):
         assert legacy in row, "the snapshot change is additive (spec §5.7)"
-    assert set(row["card"]) == {"status", "role", "counts", "slug", "ownership", "management"}
+    assert set(row["card"]) == {"status", "role", "counts", "slug", "ownership", "management", "sharing"}
 
 
 def test_card_status_and_role_match_the_row(client, seeded_app, seeded_agent):

@@ -506,6 +506,9 @@ def reader_session_ended(reader_session_id: str) -> bool:
         return True
 
 
+_AGENT_DRIVEN_CREDENTIAL_KINDS = frozenset({"a chat-session credential", "an MCP connector token"})
+
+
 def origin_credential(request: Request) -> dict | None:
     """The main-origin credential ``request`` authenticated with, as the
     binding a handoff or embed code (and the reader session it produces)
@@ -519,10 +522,12 @@ def origin_credential(request: Request) -> dict | None:
     token, a Storage API header) — such a caller is not handed a reader
     session.
     """
-    from app.auth.dependencies import is_local_dev_mode
+    from app.auth.dependencies import is_local_dev_mode, non_interactive_credential_kind
 
     if is_local_dev_mode():
         return {"k": "dev"}
+    if non_interactive_credential_kind(request) in _AGENT_DRIVEN_CREDENTIAL_KINDS:
+        return None
     header = request.headers.get("authorization") or ""
     token = header.removeprefix("Bearer ").strip() if header.startswith("Bearer ") else ""
     if not token:
@@ -1179,7 +1184,12 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
     from src.artifacts.audience import require_audience
 
     require_audience(artifact, status_code=403)
-    return DataContext(artifact=artifact, user=dict(user), level=str(level), claims=claims)
+    reader = dict(user)
+    if claims.get("vas"):
+        from src.source_access.principal import with_read_actor
+
+        reader = with_read_actor(reader, actor_user_id=None, via="reader_host_view_as")
+    return DataContext(artifact=artifact, user=reader, level=str(level), claims=claims)
 
 
 def renew_data_token(request: Request, share_id: str) -> tuple[str, int]:

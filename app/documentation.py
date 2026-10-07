@@ -100,6 +100,16 @@ def _gate_mcp_connector_ui() -> bool:
     return bool(get_mcp_connector_ui_enabled())
 
 
+def _gate_bigquery_passthrough() -> bool:
+    from src.source_access import modes
+    from src.source_access.refusals import EnforcementUnresolvable
+
+    try:
+        return bool(modes.any_bigquery_passthrough())
+    except EnforcementUnresolvable:
+        return False
+
+
 def _gate_wallet() -> bool:
     from app.switches import switch_value
 
@@ -124,6 +134,18 @@ def _gate_artifacts_list_preview() -> bool:
     return preview_enabled("artifacts-list")
 
 
+def _gate_artifacts_filters_preview() -> bool:
+    from app.api.ui_previews import preview_enabled
+
+    return preview_enabled("artifacts-filters")
+
+
+def _gate_notifications() -> bool:
+    from src.repositories import use_pg
+
+    return use_pg()
+
+
 def _gate_news() -> bool:
     from app.instance_config import get_news_enabled
 
@@ -136,11 +158,14 @@ def _gate_news() -> bool:
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "artifacts": _gate_artifacts,
     "artifacts_list_preview": _gate_artifacts_list_preview,
+    "artifacts_filters_preview": _gate_artifacts_filters_preview,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
     "issue_reports": _gate_issue_reports,
     "mcp_connector_ui": _gate_mcp_connector_ui,
     "news": _gate_news,
+    "bigquery_passthrough": _gate_bigquery_passthrough,
+    "notifications": _gate_notifications,
     "wallet": _gate_wallet,
     "chat_user_memory": _gate_chat_user_memory,
     "chat_data_overview": _gate_chat_data_overview,
@@ -254,11 +279,13 @@ GATED_PATHS: dict[str, str] = {
     "/agents": "agent_profiles",
     "/artifacts": "artifacts",
     "/artifacts-preview": "artifacts_list_preview",
+    "/artifacts-filters": "artifacts_filters_preview",
     "/artifacts/design-systems": "artifacts",
     "/me/artifact-watches": "artifacts",
     "/me/issues": "issue_reports",
     "/mcp-connect": "mcp_connector_ui",
     "/news": "news",
+    "/notifications": "notifications",
 }
 
 _LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)\)")

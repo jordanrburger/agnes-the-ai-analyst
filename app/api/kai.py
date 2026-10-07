@@ -86,7 +86,8 @@ from pydantic import BaseModel
 from app.api.broker import _require_scope, require_broker_ticket
 from app.auth.access import can_access, require_chat_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
-from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID
+from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID
+from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
 from app.chat import sandbox_uploads
 from app.chat.artifact_chat import is_artifact_bound
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
@@ -97,6 +98,7 @@ from app.resource_types import ResourceType
 from src.agent_credentials import agent_has_git_credential
 from src.audit_helpers import log_safe
 from src.repositories import audit_repo, chat_session_repo, ticket_repo
+from src.source_access.session_origin import origin_for_request
 
 if TYPE_CHECKING:
     from app.chat.marketplace_payload import PluginRoots
@@ -240,7 +242,7 @@ class KaiSessionResponse(BaseModel):
     expires_at: int
 
 
-def _create_session_and_credential(user_email: str) -> tuple[str, str, int]:
+def _create_session_and_credential(user_email: str, origin: str | None = None) -> tuple[str, str, int]:
     """The synchronous DB half of session minting: the ``chat_sessions`` row
     plus the signed token bound to it (via :func:`mint_engine_session_token`,
     so the route and the embedded provider share one claims definition).
@@ -330,6 +332,7 @@ def _create_session_and_credential(user_email: str) -> tuple[str, str, int]:
         user_email=user_email,
         surface=Surface.WEB,
         session_id=str(uuid.uuid4()),
+        origin=origin,
     )
     # The credential is minted against the session (inside the token helper),
     # so resolving it later yields the identity + session without the engine
@@ -456,7 +459,9 @@ def sandbox_profile_fingerprint(session_id: str) -> str:
     # two calls). Found by Devin Review on this PR.
     dependencies=[Depends(reject_keboola_header_credential)],
 )
-async def create_kai_session(response: Response, user: dict = Depends(require_chat_access)) -> KaiSessionResponse:
+async def create_kai_session(
+    response: Response, request: Request, user: dict = Depends(require_chat_access)
+) -> KaiSessionResponse:
     """Create a chat session and mint the engine session token for it.
 
     Authenticated as an ordinary user **who holds the chat grant**: the caller
@@ -480,7 +485,8 @@ async def create_kai_session(response: Response, user: dict = Depends(require_ch
     ("Failed to stop profiling … same thread" → 500 in local dev). Every other
     route in this family is async for the same reason.
     """
-    session_id, token, expires_at = await asyncio.to_thread(_create_session_and_credential, user["email"])
+    origin = await asyncio.to_thread(origin_for_request, request, user)
+    session_id, token, expires_at = await asyncio.to_thread(_create_session_and_credential, user["email"], origin)
     response.headers.update(_NO_STORE)
     return KaiSessionResponse(chat_id=session_id, token=token, expires_at=expires_at)
 
@@ -797,7 +803,7 @@ def _prune_mcp_token_cache(now: int) -> None:
         _mcp_token_cache.pop(stale, None)
 
 
-def _mint_mcp_access_token(session_id: str) -> str:
+def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> str:
     """An access token the mounted MCP app's verifier accepts, for the
     identity behind ``session_id``.
 
@@ -823,11 +829,7 @@ def _mint_mcp_access_token(session_id: str) -> str:
     already exercises with the identical token. The same narrowed path is
     taken for an all-'all' agent whose session user is NOT its owner (a
     Slack channel binding: the mentioner), mirroring ``_mint_identity_jwt``'s
-    owner-mismatch branch. One shape this transport cannot express remains:
-    dynamic passthrough tools whose source is ``scope='per_user'`` resolve
-    the caller off the JWT's ``sub``, which an agent-session token
-    deliberately does not carry — those fail closed for agent sessions, as
-    they do for every restricted principal on the streamable surface.
+    owner-mismatch branch.
 
     **A co-session is still refused, not resolved to the owner.** Its live
     participant grant-intersection has an equivalent token
@@ -898,6 +900,8 @@ def _mint_mcp_access_token(session_id: str) -> str:
 
         agent_scoped = not agent_is_passthrough(agent) or str(user["id"]) != str(agent.get("owner_user_id"))
     kind = "agent" if agent_scoped else "owner"
+    if native_sandbox:
+        kind = f"native-{kind}"
 
     with _mcp_token_cache_lock:
         cached = _mcp_token_cache.get(session_id)
@@ -914,18 +918,21 @@ def _mint_mcp_access_token(session_id: str) -> str:
         # Label, not identity — the JWT's own synthetic sub is what resolves.
         subject = f"agent-session:{session_id}"
     else:
+        extra_claims = {"scope": "mcp-oauth", "chat_session_id": session_id}
+        if native_sandbox:
+            extra_claims = {"scope": "chat", "chat_session_id": session_id, ADMIN_GATE_CLOSED_CLAIM: True}
         token = create_access_token(
             user_id=user["id"],
             email=user["email"],
             expires_delta=timedelta(seconds=_MCP_ACCESS_TOKEN_TTL_SECONDS),
             token_id=_uuid.uuid4().hex,
             typ="session",
-            extra_claims={"scope": "mcp-oauth", "chat_session_id": session_id},
+            extra_claims=extra_claims,
         )
         subject = user["id"]
     oauth_clients_repo().save_access_token(
         token=token,
-        client_id=_MCP_CLIENT_ID,
+        client_id=NATIVE_SANDBOX_BROKER_CLIENT_ID if native_sandbox else _MCP_CLIENT_ID,
         scopes=list(_MCP_SCOPES),
         expires_at=expires_at,
         subject=subject,
@@ -988,7 +995,10 @@ async def kai_mcp(
     # `_require_mcp_surface`, declared ahead of the ticket dependency.
     _require_scope(row, "kai_mcp")
     token = await asyncio.to_thread(_mint_mcp_access_token, row["session_id"])
+    return await _forward_mcp_request(request, token)
 
+
+async def _forward_mcp_request(request: Request, token: str) -> Response:
     body = await request.body()
     headers = {k: v for k, v in request.headers.items() if k.lower() not in _MCP_DROP_REQUEST_HEADERS}
     headers["Authorization"] = f"Bearer {token}"

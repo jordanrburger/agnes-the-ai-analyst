@@ -594,6 +594,7 @@ class TestToolRegistration:
             # `agnes library list|show|add|remove`).
             "chat_suggestions",
             "whoami",
+            "source_credentials_status",
             "library_list",
             "library_show",
             "library_add",
@@ -660,6 +661,8 @@ class TestToolRegistration:
             "agent_runs",
             "agent_run_get",
             "agent_attention",
+            "notifications_list",
+            "notification_mark_read",
             "agent_schedules",
             # External outcomes (autonomous-coding-agents design §G) — the
             # retrospective loop's write. Triple-surface with POST
@@ -682,6 +685,7 @@ class TestToolRegistration:
             "wallet_access_overview",
             "wallet_paid_fetch",
             "wallet_status",
+            "wallet_my_purchases",
             "wallet_discover",
             "wallet_buy_access",
             "wallet_access_list",
@@ -2077,7 +2081,7 @@ class TestSearchCompaction:
             tv.get.return_value = "tok"
             MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=_mock_resp(big))
             result = _run(mod.mcp.call_tool("knowledge_search", {"query": "kůň"}))
-        content = result[0] if isinstance(result, tuple) else result
+        content = result.content
         texts = [block.text for block in content if getattr(block, "type", "") == "text"]
         assert texts, "knowledge_search produced no text content block"
         assert sum(len(t) for t in texts) <= DEFAULT_SEARCH_MAX_CHARS

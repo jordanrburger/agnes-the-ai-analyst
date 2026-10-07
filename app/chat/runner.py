@@ -278,11 +278,134 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
 )
 
 
+_FOUNDATION_MCP_SERVER_NAME = "agnes-foundation"
+
+_READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
+    {
+        "activity",
+        "agent_attention",
+        "agent_builder_propose",
+        "agent_job_file_download",
+        "agent_job_files",
+        "agent_job_get",
+        "agent_list",
+        "agent_run_get",
+        "agent_runs",
+        "agent_schedules",
+        "agent_usage",
+        "agnes_data_app_close",
+        "agnes_data_app_credentials",
+        "agnes_data_app_refresh",
+        "artifact_access_requests",
+        "artifact_comment_get",
+        "artifact_comments",
+        "artifact_data",
+        "artifact_decisions",
+        "artifact_diff",
+        "artifact_facets",
+        "artifact_get",
+        "artifact_links",
+        "artifact_list",
+        "artifact_query",
+        "artifact_read",
+        "artifact_reads",
+        "artifact_share_get",
+        "artifact_tag_list",
+        "artifact_versions",
+        "artifact_watch_channel_list",
+        "artifact_watch_list",
+        "artifact_webhook_list",
+        "catalog",
+        "chat_skills",
+        "chat_suggestions",
+        "collection_file_read",
+        "collection_get",
+        "collections_list",
+        "collections_search",
+        "content_system_check",
+        "content_system_get",
+        "content_system_list",
+        "data_app_get",
+        "data_app_logs",
+        "data_app_share_get",
+        "data_app_tables_list",
+        "data_apps_list",
+        "describe",
+        "design_system_get",
+        "design_system_list",
+        "documentation_api",
+        "documentation_get",
+        "documentation_search",
+        "effective_access",
+        "get_issue",
+        "get_semantic_context",
+        "get_semantic_schema",
+        "glossary_get",
+        "glossary_search",
+        "graph_claims",
+        "graph_edges",
+        "graph_facets",
+        "graph_neighbors",
+        "graph_search",
+        "graph_type_map",
+        "issue_queue_list",
+        "knowledge_search",
+        "library_list",
+        "library_show",
+        "list_contributed_skills",
+        "list_my_issues",
+        "marketplace_detail",
+        "marketplace_search",
+        "metric_get",
+        "metrics_list",
+        "notifications_list",
+        "query",
+        "schema",
+        "semantic_feedback_list",
+        "semantic_layer_health",
+        "semantic_model_coverage",
+        "semantic_model_get",
+        "semantic_model_search",
+        "semantic_mutes_list",
+        "semantic_source_list",
+        "server_info",
+        "skills",
+        "source_credentials_status",
+        "stack_artefacts_candidates",
+        "stack_browse",
+        "store_read_markdown",
+        "store_status",
+        "tool_docs",
+        "validate_semantic_query",
+        "wallet_access_list",
+        "wallet_access_overview",
+        "wallet_access_usage",
+        "wallet_agents",
+        "wallet_discover",
+        "wallet_exposure",
+        "wallet_funding_users",
+        "wallet_ledger",
+        "wallet_mandate",
+        "wallet_mandates",
+        "wallet_notice",
+        "wallet_overview",
+        "wallet_purchase",
+        "wallet_purchases",
+        "wallet_reconciliation",
+        "wallet_spend_trend",
+        "wallet_my_purchases",
+        "wallet_status",
+        "wallet_top_spend",
+        "whoami",
+    }
+)
+
+
 _AUTO_APPROVAL_SHADOWED_BY: tuple[str, ...] = ()
 
 
 def _reserved_mcp_server_names() -> frozenset[str]:
-    return frozenset({_AGNES_MCP_SERVER_NAME, "agnes-delegation", _WALLET_MCP_SERVER_NAME})
+    return frozenset({_AGNES_MCP_SERVER_NAME, _FOUNDATION_MCP_SERVER_NAME, "agnes-delegation", _WALLET_MCP_SERVER_NAME})
 
 
 def _mcp_config_files(workdir: Path) -> list[Path]:
@@ -353,6 +476,8 @@ def _mcp_tool_is_read_only(tool_name: str) -> bool:
     if len(parts) != 3 or parts[0] != "mcp":
         return False
     server, tool = parts[1], parts[2]
+    if server == _FOUNDATION_MCP_SERVER_NAME:
+        return tool in _READ_ONLY_FOUNDATION_MCP_TOOLS
     return server == _AGNES_MCP_SERVER_NAME and tool in _READ_ONLY_AGNES_MCP_TOOLS
 
 
@@ -2030,7 +2155,7 @@ def _agnes_mcp_servers() -> dict:
     }
     if session_id := os.environ.get("AGNES_SESSION_ID", "").strip():
         env["AGNES_SESSION_ID"] = session_id
-    return {
+    servers: dict = {
         # The name here is the `<server>` half of every `mcp__<server>__<tool>`
         # the approval gate sees, so it must stay the constant the read-only
         # allowlist is keyed on.
@@ -2041,6 +2166,10 @@ def _agnes_mcp_servers() -> dict:
             "env": env,
         }
     }
+    foundation_url = server.replace("/agnes-api", "/agnes-foundation")
+    if foundation_url != server and os.environ.get("AGNES_FOUNDATION_MCP", "").strip() != "0":
+        servers[_FOUNDATION_MCP_SERVER_NAME] = {"type": "http", "url": foundation_url}
+    return servers
 
 
 def _mcp_server_startup_warnings(init_data: object) -> list[str]:
@@ -2203,7 +2332,7 @@ _PAID_FETCH_DESCRIPTION = (
     "there is no approval prompt, the mandate is the approval. "
     + PAID_FETCH_GUIDANCE
     + " Set max_amount_usd to the most you will pay for this one request, and state the purpose and the "
-    "expected deliverable truthfully: they are checked against the mandate's task. `delivered` false with "
+    "expected deliverable truthfully, never by echoing the task's wording: they are checked against the mandate's task, so call wallet_status first to read it. `delivered` false with "
     "`paid` true means the merchant took the authorization but sent no content yet."
 )
 _WALLET_STATUS_DESCRIPTION = (
@@ -2231,7 +2360,10 @@ _PAID_FETCH_SCHEMA = {
         "url": {"type": "string", "description": "HTTPS URL to fetch"},
         "method": {"type": "string", "description": "HTTP method, default GET"},
         "max_amount_usd": {"type": "string", "description": 'Most you will pay for this request, e.g. "0.25"'},
-        "purpose": {"type": "string", "description": "Why this purchase serves the mandate's task"},
+        "purpose": {
+            "type": "string",
+            "description": "An honest explanation, in your own words, of how this purchase contributes to the mandate's task; call wallet_status first to read the task",
+        },
         "expected_deliverable": {"type": "string", "description": "What the response should contain"},
         "body": {"type": "string", "description": "Request body as UTF-8 text"},
         "headers": {"type": "object", "additionalProperties": {"type": "string"}},
@@ -2349,7 +2481,10 @@ _BUY_ACCESS_SCHEMA = {
     "properties": {
         "adapter": {"type": "string", "description": 'The Access Adapter, e.g. "apify"'},
         "amount_usd": {"type": "string", "description": 'Whole USD of prepaid credit to buy, e.g. "1"'},
-        "purpose": {"type": "string", "description": "Why this purchase serves the mandate's task"},
+        "purpose": {
+            "type": "string",
+            "description": "An honest explanation, in your own words, of how this purchase contributes to the mandate's task; call wallet_status first to read the task",
+        },
         "sharing": {
             "type": "array",
             "items": {"type": "string"},
@@ -2915,6 +3050,8 @@ async def _dispatch_frame(frame: dict, queue: asyncio.Queue[dict]) -> None:
             # session without an agent git credential sends the pre-feature
             # frame, and the call stays the pre-feature call.
             extra = {"git": frame["git"]} if frame.get("git") else {}
+            if frame.get("foundation_mcp"):
+                extra["foundation_mcp"] = frame["foundation_mcp"]
             _relay.set_tickets(frame.get("main", ""), frame.get("mcp", ""), frame.get("data_apps", ""), **extra)
         else:
             # Fake-agent mode starts no relay at boot; keep the latest push
@@ -3011,6 +3148,8 @@ async def _fake_ensure_relay() -> str:
         _fake_pending_tickets = None
         if pending is not None and _relay is not None:
             extra = {"git": pending["git"]} if pending.get("git") else {}
+            if pending.get("foundation_mcp"):
+                extra["foundation_mcp"] = pending["foundation_mcp"]
             _relay.set_tickets(pending.get("main", ""), pending.get("mcp", ""), pending.get("data_apps", ""), **extra)
     return f"{os.environ['AGNES_SERVER_BASE']}/agnes-mcp"
 

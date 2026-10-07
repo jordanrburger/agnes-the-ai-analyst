@@ -91,9 +91,27 @@ def restore_leaf(admin: RemoteClient, path: ConfigPath, present: bool, value: An
     return post_sections(admin, nested(path, value if present else None), confirm_danger=True)
 
 
+def restore_mismatch(
+    admin: RemoteClient, path: ConfigPath, present: bool, value: Any, merged_before: Any
+) -> str | None:
+    now_present, now_value = overlay_leaf(admin, path)
+    if now_value != value:
+        return f"{dotted(path)}: value differs: overlay holds {now_value!r} after restore, expected {value!r}"
+    if not present or now_present:
+        return None
+    merged_after = merged_leaf(admin, path)
+    if merged_after == merged_before:
+        return None
+    return (
+        f"{dotted(path)}: was a null leaf, now absent, "
+        f"and merged value changed from {merged_before!r} to {merged_after!r}"
+    )
+
+
 @contextmanager
 def preserved(admin: RemoteClient, *paths: ConfigPath) -> Iterator[dict[ConfigPath, tuple[bool, Any]]]:
     snapshot = {path: skip_unless_restorable(admin, path) for path in paths}
+    merged_before = {path: merged_leaf(admin, path) for path in paths}
     try:
         yield snapshot
     finally:
@@ -103,9 +121,9 @@ def preserved(admin: RemoteClient, *paths: ConfigPath) -> Iterator[dict[ConfigPa
             if response.status_code != 200:
                 failures.append(f"{dotted(path)}: {brief(response)}")
                 continue
-            now_present, now_value = overlay_leaf(admin, path)
-            if now_value != value or (present and not now_present):
-                failures.append(f"{dotted(path)}: overlay holds {now_value!r} after restore, expected {value!r}")
+            mismatch = restore_mismatch(admin, path, present, value, merged_before[path])
+            if mismatch:
+                failures.append(mismatch)
         if failures:
             pytest.fail("server config NOT restored: " + "; ".join(failures), pytrace=False)
 

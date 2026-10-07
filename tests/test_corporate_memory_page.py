@@ -57,9 +57,7 @@ class TestPendingBannerForAdmins:
         resp = c.get("/corporate-memory", headers=_auth(token))
         assert resp.status_code == 200
         body = resp.text
-        # The literal banner copy mentions "awaiting review"; absent when no
-        # pending items.
-        assert "awaiting review" not in body.lower()
+        assert "Open review queue" not in body
 
 
 class TestNonAdminAccess:

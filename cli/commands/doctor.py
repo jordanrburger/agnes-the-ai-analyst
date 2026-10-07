@@ -245,6 +245,34 @@ def _collect_workspace_clients() -> list[dict]:
     return rows
 
 
+def _collect_telemetry() -> dict:
+    try:
+        from cli.config import load_config, resolve_server_url
+        from cli.lib import telemetry_setup, telemetry_token
+
+        cfg = load_config()
+        granted = cfg.get("telemetry_grant")
+        grants = granted if isinstance(granted, dict) else {}
+        record = telemetry_token.load()
+        server = (resolve_server_url() or "").rstrip("/")
+        rows = []
+        for row in (
+            telemetry_setup.state_claude(grants.get("claude-code")),
+            telemetry_setup.state_codex(grants.get("codex"), record["token"] if record else None),
+        ):
+            rows.append({"client": row["stage"], "state": row["status"], "detail": row["detail"]})
+        return {
+            "enabled": bool(cfg.get("telemetry_enabled")),
+            "endpoint": f"{server}/api/otlp" if server else "no server configured",
+            "token_stored": record is not None,
+            "token_name": record.get("name") if record else None,
+            "token_minted_at": record.get("minted_at") if record else None,
+            "clients": rows,
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"unavailable": f"{type(exc).__name__}: {exc}"}
+
+
 def _build_bundle() -> dict:
     from cli.main import _cli_version
 
@@ -259,6 +287,7 @@ def _build_bundle() -> dict:
             "workspace": _collect_workspace(),
             "local_data": _collect_local_delivery(),
             "clients": _collect_clients(),
+            "telemetry": _collect_telemetry(),
             "recent_errors": _collect_error_log_tail(),
         },
         "server": _fetch_server_section(),
@@ -321,6 +350,20 @@ def _render_markdown(bundle: dict) -> str:
     for row in c.get("clients") or []:
         hint = f" — {row['hint']}" if row.get("hint") else ""
         lines.append(f"- {row['client']}/{row['capability']}: {row['state']} {row.get('detail', '')}{hint}".rstrip())
+
+    tel = c.get("telemetry") or {}
+    if "unavailable" in tel:
+        lines.append(f"- telemetry: unavailable ({tel['unavailable']})")
+    elif tel:
+        token = "stored" if tel.get("token_stored") else "not stored"
+        if tel.get("token_name"):
+            token += f" ({tel['token_name']}, minted {tel.get('token_minted_at') or 'unknown'})"
+        lines.append(
+            f"- telemetry: {'enabled' if tel.get('enabled') else 'disabled'}, endpoint {tel.get('endpoint')}, token {token}"
+        )
+        for row in tel.get("clients") or []:
+            detail = f" — {row['detail']}" if row.get("detail") else ""
+            lines.append(f"  - telemetry/{row['client']}: {row['state']}{detail}")
 
     if c["recent_errors"]:
         lines += [
@@ -448,6 +491,19 @@ def _render_markdown(bundle: dict) -> str:
             lines.append("- secrets: " + ", ".join(f"{name} from {src}" for name, src in sorted(sources.items())))
     lines.append("")
 
+    sandboxes = server.get("kai_sandboxes")
+    if sandboxes:
+        lines += ["### Local chat sandboxes", ""]
+        if "running" in sandboxes:
+            limit = sandboxes.get("max_total") or "none"
+            lines.append(
+                f"- [{_status_mark(sandboxes.get('status'))}] {sandboxes.get('running')} running, "
+                f"{sandboxes.get('paused')} paused, {sandboxes.get('stopped', 0)} stopped (limit {limit})"
+            )
+        else:
+            lines.append(f"- [{_status_mark(sandboxes.get('status'))}] {sandboxes.get('detail', 'not reported')}")
+        lines.append("")
+
     secrets = server.get("secrets", {})
     lines += ["### Secrets (presence only — values are never collected)", ""]
     if isinstance(secrets, dict) and secrets and "status" not in secrets:
@@ -479,7 +535,10 @@ def doctor(
     See also: `agnes diagnose` (live checks), `agnes admin doctor` (deploy gate).
     """
     bundle = _build_bundle()
-    literals = tuple(t for t in (get_token(),) if t)
+    from cli.lib import telemetry_token
+
+    stored_telemetry = telemetry_token.load()
+    literals = tuple(t for t in (get_token(), stored_telemetry["token"] if stored_telemetry else None) if t)
 
     if as_json:
         typer.echo(_scrub(json.dumps(bundle, indent=2, default=str), literals))

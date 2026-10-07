@@ -50,6 +50,9 @@ env:
   RC_VERSION_TIMEOUT_S: "20"
   RC_GITHUB_TIMEOUT_S: "30"
   RC_SLACK_TIMEOUT_S: "30"
+  RC_SLACK_GREEN: "#2EB67D"
+  RC_SLACK_AMBER: "#ECB22E"
+  RC_SLACK_RED: "#E01E5A"
   RC_SUMMARY_MAX_ITEMS: "10"
   RC_SUMMARY_MAX_MESSAGE_CHARS: "160"
   RC_ARTIFACT_RETENTION_DAYS: "30"
@@ -328,7 +331,9 @@ jobs:
           fi
           python scripts/rc/semaphore.py --night "${NIGHT}" --candidate-tag "${CANDIDATE_TAG}" \
             --candidate-digest "${CANDIDATE_DIGEST}" --candidate-commit "${CANDIDATE_COMMIT}" \
-            --run-url "${RUN_URL}" --tests-result "${TESTS_RESULT}" --tests-dir tests-artifact \
+            --run-url "${RUN_URL}" --commit-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${CANDIDATE_COMMIT}" \
+            --slack-green "${RC_SLACK_GREEN}" --slack-amber "${RC_SLACK_AMBER}" --slack-red "${RC_SLACK_RED}" \
+            --tests-result "${TESTS_RESULT}" --tests-dir tests-artifact \
             "${args[@]}" --max-items "${RC_SUMMARY_MAX_ITEMS}" --max-message-chars "${RC_SUMMARY_MAX_MESSAGE_CHARS}" \
             --summary-out semaphore/summary.md --slack-out semaphore/slack.json \
             --result-out semaphore/result.json --last-green-out semaphore/last-green.json

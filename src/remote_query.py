@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import duckdb
 
+from src.source_access.refusals import SourceAccessRefusal
+
 
 if TYPE_CHECKING:
     from connectors.bigquery.access import BqAccess
@@ -217,11 +219,11 @@ def _mask_comments_duckdb(body: str, *, mask_literals: bool) -> str:
     comment: whatever follows the opener must never be silently treated as
     commented out.
     """
-    from app.api.query import _scan_and_mask_sql, _UnterminatedSqlLiteralError
+    from app.api.query import _AmbiguousSqlQuotingError, _scan_and_mask_sql, _UnterminatedSqlLiteralError
 
     try:
         return _scan_and_mask_sql(body, mask_comments=True, strict=True, mask_literals=mask_literals)
-    except _UnterminatedSqlLiteralError as exc:
+    except (_UnterminatedSqlLiteralError, _AmbiguousSqlQuotingError) as exc:
         raise RemoteQueryError(
             f"Malformed SQL: {exc}",
             error_type="query_error",
@@ -260,6 +262,11 @@ def _mask_comments_bigquery(body: str) -> str:
         ) from None
 
 
+_SQL_STRING_FUNCTION_CALL = re.compile(
+    r"""["`\[]?\b(?P<name>bigquery_query|bigquery_scan|bigquery_execute|bigquery_jobs|query_table|query)\b["`\]]?\s*\("""
+)
+
+
 def _validate_sql(sql: str) -> None:
     """Raise RemoteQueryError if *sql* contains blocked patterns.
 
@@ -288,6 +295,13 @@ def _validate_sql(sql: str) -> None:
                 error_type="query_error",
                 details={"blocked_keyword": keyword},
             )
+    blocked_call = _SQL_STRING_FUNCTION_CALL.search(_mask_comments_duckdb(body, mask_literals=True))
+    if blocked_call:
+        raise RemoteQueryError(
+            f"Blocked SQL pattern: {blocked_call.group('name')!r}",
+            error_type="query_error",
+            details={"blocked_keyword": blocked_call.group("name")},
+        )
     if _STATEMENT_SEPARATOR_TOKEN in body and _STATEMENT_SEPARATOR_TOKEN in _mask_comments_duckdb(
         body, mask_literals=True
     ):
@@ -442,7 +456,9 @@ class RemoteQueryEngine:
     # Phase 1
     # ------------------------------------------------------------------
 
-    def register_bq(self, alias: str, bq_sql: str, *, job_labels: dict[str, str] | None = None) -> Dict[str, Any]:
+    def register_bq(
+        self, alias: str, bq_sql: str, *, job_labels: dict[str, str] | None = None, principal: Any = None
+    ) -> Dict[str, Any]:
         """Register a BigQuery query result as a DuckDB view.
 
         Steps:
@@ -488,6 +504,10 @@ class RemoteQueryEngine:
         bq_sql = _strip_bq_trailing_terminator(bq_sql)
 
         client = self._get_bq_client()
+
+        from src.source_access.bq_references import assert_service_statement
+
+        assert_service_statement(principal, self._bq, bq_sql, labels=job_labels, refuse_information_schema=True)
 
         # Tag the BQ jobs for per-user/workload cost attribution.
         from google.cloud import bigquery
@@ -592,7 +612,7 @@ class RemoteQueryEngine:
         try:
             result = self._conn.execute(sql).fetchmany(self.max_result_rows + 1)
             columns = [desc[0] for desc in self._conn.description] if self._conn.description else []
-        except RemoteQueryError:
+        except (RemoteQueryError, SourceAccessRefusal):
             raise
         except Exception as exc:
             raise RemoteQueryError(

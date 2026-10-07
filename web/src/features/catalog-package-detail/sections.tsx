@@ -67,7 +67,7 @@ const TABLE_COLUMNS: Column<DataPackageDetailTable>[] = [
   {
     id: 'mode',
     header: 'Query mode',
-    cell: (t) => <Badge color="gray">{t.query_mode || 'local'}</Badge>,
+    cell: (t) => <Badge color="gray-inverse">{t.query_mode || 'local'}</Badge>,
   },
   { id: 'description', header: 'Description', cell: (t) => t.description || '' },
   { id: 'synced', header: 'Last sync', cell: syncedText },

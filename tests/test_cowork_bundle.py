@@ -183,7 +183,7 @@ class TestPatCannotMintCoworkBundle:
         c = seeded_app["client"]
         resp = c.post("/api/user/cowork-bundle", headers=_auth(pat))
         assert resp.status_code == 403, resp.text
-        assert "interactive session" in resp.json()["detail"]
+        assert resp.json()["detail"]["code"] == "interactive_session_required"
 
     def test_session_token_can_still_generate_bundle(self, seeded_app):
         """Sibling to the refusal above — the ordinary browser-session flow

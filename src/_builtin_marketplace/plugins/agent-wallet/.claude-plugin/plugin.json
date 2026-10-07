@@ -1,0 +1,5 @@
+{
+  "name": "agent-wallet",
+  "description": "Buy paid HTTP services for a person with the Agnes Agent Wallet — agents pay x402 merchants in USDC from the instance wallet within a Spending Mandate the person set. Use when the user asks an agent to buy, pay for or quote a paid API or dataset, to set up or edit a spending budget, to know what they have bought or spent, to use or share purchased access, to explain the finance Wallet page, or when a purchase was refused.",
+  "version": "1.1.0"
+}

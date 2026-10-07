@@ -371,7 +371,7 @@ def test_mcp_proxy_never_hands_the_sandbox_undecoded_bytes(seeded_app, kai_env):
     # Comments are stripped before the negative assertion: this function's own
     # comment NAMES `aiter_raw` to explain why it is wrong, and a test that
     # cannot tell prose from code would fail on the very explanation.
-    source = inspect.getsource(kai_mod.kai_mcp)
+    source = inspect.getsource(kai_mod._forward_mcp_request)
     code = "\n".join(line.split("#", 1)[0] for line in source.splitlines())
     assert '"Accept-Encoding"] = "identity"' in code, "must ask the upstream not to compress"
     assert "aiter_bytes()" in code, "must forward the DECODED body"
@@ -1678,7 +1678,7 @@ def test_mcp_proxy_does_not_use_an_in_process_asgi_dispatch(seeded_app, kai_env)
 
     from app.api import kai as kai_mod
 
-    source = inspect.getsource(kai_mod.kai_mcp)
+    source = inspect.getsource(kai_mod._forward_mcp_request)
     assert "ASGITransport" not in source
     assert "_mcp_internal_base()" in source
 
@@ -1926,7 +1926,7 @@ def test_a_cancelled_tool_call_does_not_leak_the_upstream_client():
 
     import app.api.kai as kai_mod
 
-    src = inspect.getsource(kai_mod.kai_mcp)
+    src = inspect.getsource(kai_mod._forward_mcp_request)
     assert "except BaseException:" in src, "cancellation escapes an `except Exception` arm and leaks the client"
 
     # ...and drive the real route, so this is not just an assertion about text.

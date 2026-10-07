@@ -1,7 +1,7 @@
 # Surviving a VM recreate — should a paused kai sandbox keep its files?
 
 **Date:** 2026-09-12
-**Status:** design for a decision; **not approved, nothing implemented**
+**Status:** design for a decision. §8's `_inspect` fix (keep an `exited` paused sandbox, start it on connect) is implemented, together with stopping a paused sandbox after `chat.kai_stop_paused_after_s` (issue #3232). The snapshot machinery of §4-§7 is not.
 **Verified against:** `0.101.0` (HEAD `8fd482b4b`), `kai-sandbox:1.0.0`,
 `infra/modules/customer-instance` as of this date
 **Related:** `docs/cloud-chat.md` → *Sandbox backend: E2B or local Docker*,

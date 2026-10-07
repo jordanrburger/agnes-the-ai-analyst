@@ -22,6 +22,7 @@ RUN_ID = 37391375469
 RUN_URL = f"https://github.com/{REPO}/actions/runs/{RUN_ID}"
 JOB = "Freeze tonight's candidate"
 JOB_ID = 99887766
+ALERT = "#E01E5A"
 REFUSED = (
     "could not start rc-cut.yml in keboola/agnes-fleet: unable to determine default branch for "
     "keboola/agnes-fleet: GraphQL: Resource not accessible by personal access token "
@@ -113,14 +114,22 @@ def test_a_missing_job_is_reported():
 
 
 def test_the_message_names_night_step_error_and_run():
-    payload = alert.render("2026-10-06", JOB, alert.Failure("Start the fleet candidate cut", REFUSED), RUN_URL)
-    assert payload["text"] == "RC freeze 2026-10-06: the freeze failed at 'Start the fleet candidate cut'"
+    payload = alert.render(
+        "2026-10-06", JOB, alert.Failure("Start the fleet candidate cut", REFUSED), RUN_URL, alert_colour=ALERT
+    )
+    assert payload["text"] == "⚠️ RC freeze 2026-10-06: the freeze failed at 'Start the fleet candidate cut'"
     assert "no candidate" not in payload["text"]
-    blob = json.dumps(payload)
-    assert "night: 2026-10-06" in blob
-    assert "step: Start the fleet candidate cut" in blob
-    assert "Resource not accessible by personal access token" in blob
-    assert f"<{RUN_URL}|freeze run>" in blob
+    assert "blocks" not in payload
+    [attachment] = payload["attachments"]
+    assert attachment["color"] == ALERT
+    assert attachment["fallback"] == payload["text"]
+    fields, error, run = attachment["blocks"]
+    assert [item["text"] for item in fields["fields"]] == [
+        "*Night*\n2026-10-06",
+        "*Step*\nStart the fleet candidate cut",
+    ]
+    assert "Resource not accessible by personal access token" in error["text"]["text"]
+    assert run["text"]["text"] == f"<{RUN_URL}|freeze run>"
 
 
 def _main(tmp_path, monkeypatch, answers):
@@ -132,7 +141,7 @@ def _main(tmp_path, monkeypatch, answers):
         [
             "--repo", REPO, "--run-id", str(RUN_ID), "--run-url", RUN_URL, "--job", JOB, "--night", "2026-10-06",
             "--api-url", "https://api.github.com", "--token-env", "GH_TOKEN", "--timeout-s", "5", "--error-chars", "500",
-            "--slack-out", str(out),
+            "--alert-colour", ALERT, "--slack-out", str(out),
         ]
     )  # fmt: skip
     return code, out
@@ -141,7 +150,9 @@ def _main(tmp_path, monkeypatch, answers):
 def test_cli_writes_the_payload(tmp_path, monkeypatch, capsys):
     code, out = _main(tmp_path, monkeypatch, _answers())
     assert code == alert.EXIT_OK
-    assert "Resource not accessible" in json.dumps(json.loads(out.read_text()))
+    payload = json.loads(out.read_text())
+    assert "Resource not accessible" in json.dumps(payload)
+    assert payload["attachments"][0]["color"] == ALERT
     assert "tok" not in capsys.readouterr().out
 
 
@@ -150,7 +161,7 @@ def test_cli_still_alerts_when_the_run_cannot_be_read(tmp_path, monkeypatch, cap
     code, out = _main(tmp_path, monkeypatch, {f"/repos/{REPO}/actions/runs/{RUN_ID}/jobs": refused})
     assert code == alert.EXIT_OK
     payload = json.loads(out.read_text())
-    assert payload["text"].startswith("RC freeze 2026-10-06: the freeze failed in 'Freeze tonight's candidate'")
+    assert payload["text"].startswith("⚠️ RC freeze 2026-10-06: the freeze failed in 'Freeze tonight's candidate'")
     assert "could not be read (GitHub answered 403" in json.dumps(payload)
     assert "::warning::" in capsys.readouterr().out
 

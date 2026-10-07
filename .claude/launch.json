@@ -119,6 +119,16 @@
         ".env"
       ],
       "port": 8001
+    },
+    {
+      "name": "patterns-storybook",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--dir",
+        "web",
+        "storybook"
+      ],
+      "port": 6006
     }
   ]
 }

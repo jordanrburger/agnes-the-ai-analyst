@@ -70,7 +70,7 @@ from src.db import get_analytics_db, get_system_db
 # and several test harnesses ``importlib.reload`` this module, which would mint
 # a new class and silently unbind the app-wide 501 handler. See
 # ``src/repository_errors.py``.
-from src.repository_errors import PoliciedRowDistributionError, RequiresPostgresBackend
+from src.repository_errors import BigQueryRegistryIdTaken, PoliciedRowDistributionError, RequiresPostgresBackend
 
 if TYPE_CHECKING:
     from src.repositories.wallet_finance_pg import WalletFinancePgRepository
@@ -80,6 +80,7 @@ __all__ = [
     "get_analytics_db",
     "use_pg",
     "RequiresPostgresBackend",
+    "BigQueryRegistryIdTaken",
     "PoliciedRowDistributionError",
     # Core user / RBAC cluster
     "users_repo",
@@ -108,6 +109,7 @@ __all__ = [
     "notifications_telegram_repo",
     "notifications_pending_code_repo",
     "notifications_script_repo",
+    "notifications_inbox_repo",
     # Telemetry
     "session_processor_state_repo",
     "observability_views_repo",
@@ -236,7 +238,11 @@ __all__ = [
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
     "google_group_sync_state_repo",
+    "source_user_credentials_repo",
+    "source_oauth_flows_repo",
     "group_sync_state_repo",
+    "source_enforcement_snapshot_repo",
+    "materialized_result_bases_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_tables_repo",
@@ -268,6 +274,7 @@ __all__ = [
     "agent_execution_profiles_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
+    "agent_connection_sign_ins_repo",
     "wallet_repo",
     "wallet_finance_repo",
     "wallet_access_repo",
@@ -908,8 +915,20 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "google_group_sync_state": {
         PG: ("src.repositories.google_group_sync_state_pg", "GoogleGroupSyncStatePgRepository"),
     },
+    "source_user_credentials": {
+        PG: ("src.repositories.source_user_credentials_pg", "SourceUserCredentialsPgRepository"),
+    },
+    "source_oauth_flows": {
+        PG: ("src.repositories.source_oauth_flows_pg", "SourceOAuthFlowsPgRepository"),
+    },
     "group_sync_state": {
         PG: ("src.repositories.group_sync_state_pg", "GroupSyncStatePgRepository"),
+    },
+    "source_enforcement_snapshot": {
+        PG: ("src.repositories.source_enforcement_snapshot_pg", "SourceEnforcementSnapshotPgRepository"),
+    },
+    "materialized_result_bases": {
+        PG: ("src.repositories.materialized_result_bases_pg", "MaterializedResultBasesPgRepository"),
     },
     # App-owned tables for hosted data apps (write-back declarations,
     # migration 0120_data_app_tables) — POSTGRES-ONLY, A3 ratchet: brand-new
@@ -929,6 +948,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_access_requests": {
         PG: ("src.repositories.artifact_access_requests_pg", "ArtifactAccessRequestsPgRepository"),
+    },
+    "notifications_inbox": {
+        PG: ("src.repositories.notifications_inbox_pg", "NotificationsInboxPgRepository"),
     },
     "design_systems": {
         PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
@@ -997,6 +1019,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # POSTGRES-ONLY under the A3 ratchet. The MCP forward path tolerates the
     # DuckDB-side RequiresPostgresBackend (no agent credential exists there);
     # the management routes answer the typed 501.
+    "agent_connection_sign_ins": {
+        PG: ("src.repositories.agent_connection_sign_ins_pg", "AgentConnectionSignInsPgRepository"),
+    },
     "agent_credentials": {
         PG: ("src.repositories.agent_credentials_pg", "AgentCredentialsPgRepository"),
     },
@@ -1626,8 +1651,24 @@ def google_group_sync_state_repo() -> Any:
     return _build("google_group_sync_state")
 
 
+def source_user_credentials_repo() -> Any:
+    return _build("source_user_credentials")
+
+
+def source_oauth_flows_repo() -> Any:
+    return _build("source_oauth_flows")
+
+
 def group_sync_state_repo() -> Any:
     return _build("group_sync_state")
+
+
+def source_enforcement_snapshot_repo() -> Any:
+    return _build("source_enforcement_snapshot")
+
+
+def materialized_result_bases_repo() -> Any:
+    return _build("materialized_result_bases")
 
 
 # App-owned tables for hosted data apps (write-back declarations) —
@@ -1650,6 +1691,11 @@ def artifacts_repo() -> Any:
 def artifact_access_requests_repo() -> Any:
     """Artifact access requests (PG-only)."""
     return _build("artifact_access_requests")
+
+
+def notifications_inbox_repo() -> Any:
+    """Per-user notification inbox (PG-only)."""
+    return _build("notifications_inbox")
 
 
 def artifact_comments_repo() -> Any:
@@ -1739,6 +1785,10 @@ def agent_execution_profiles_repo() -> Any:
 
 # Credentials an agent holds in its own right (0148_agent_credentials) —
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
+def agent_connection_sign_ins_repo() -> Any:
+    return _build("agent_connection_sign_ins")
+
+
 def agent_credentials_repo() -> Any:
     return _build("agent_credentials")
 

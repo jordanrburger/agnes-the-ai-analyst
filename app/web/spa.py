@@ -45,6 +45,7 @@ from app.auth.access import require_admin, wallet_page_visible, wallet_settings_
 from app.auth.dependencies import get_current_user, is_local_dev_mode
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
+    get_agent_profiles_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_name,
@@ -83,18 +84,34 @@ SPA_PUBLIC_BASE: Final = "/static/spa/"
 DEV_SERVER_ENV: Final = "AGNES_SPA_DEV_SERVER"
 
 
+def _user_memory_page_visible(user: dict[str, Any]) -> bool:
+    from app.chat.user_memory import user_memory_page_visible
+
+    return user_memory_page_visible(user)
+
+
+def _chat_user_memory_available() -> bool:
+    from app.chat.user_memory import chat_user_memory_available
+
+    return chat_user_memory_available()
+
+
 # name in spa-routes.json -> feature gate; a gated-off route redirects to "/"
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
     "issue_reports": _issue_reporting_available,
+    "agent_profiles": get_agent_profiles_enabled,
     "artifacts": _artifacts_enabled,
     "store_moderation": get_store_moderation_enabled,
     "artifacts_list_preview": lambda: preview_enabled("artifacts-list"),
+    "artifacts_filters_preview": lambda: preview_enabled("artifacts-filters"),
+    "chat_user_memory": _chat_user_memory_available,
 }
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,
     "wallet_settings": wallet_settings_visible,
+    "user_memory": _user_memory_page_visible,
 }
 CHROMES: Final = frozenset({"admin", "app"})
 
@@ -129,6 +146,8 @@ class SpaRoute:
     section_tabs: bool = False
     detail_back: str | None = None
     legacy: bool = True
+    sheet: bool = False
+    full_width: bool = False
     private: bool = False
 
 
@@ -146,6 +165,8 @@ _ROUTE_KEYS: Final = frozenset(
         "section_tabs",
         "detail_back",
         "legacy",
+        "sheet",
+        "full_width",
         "private",
     }
 )
@@ -201,6 +222,12 @@ def _table_exists(table_id: str, user: dict[str, Any]) -> bool:
     return table_registry_repo().get(table_id) is not None
 
 
+def _recipe_slug_exists(slug: str, user: dict[str, Any]) -> bool:
+    from app.api.recipes import visible_recipe_by_slug
+
+    return visible_recipe_by_slug(slug, user) is not None
+
+
 def _data_package_slug_exists(slug: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_packages_repo
 
@@ -211,6 +238,13 @@ def _store_submission_exists(submission_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import store_submissions_repo
 
     return store_submissions_repo().get(submission_id) is not None
+
+
+def _data_app_exists(slug: str, user: dict[str, Any]) -> bool:
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(slug)
+    return row is not None and row.get("state") != "linked_hidden"
 
 
 def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
@@ -286,6 +320,8 @@ ENTITIES: dict[str, EntityLookup] = {
         not_found="semantic_model_not_found",
         splat_exists=_semantic_object_exists,
     ),
+    "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found"),
+    "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
 }
 
 
@@ -356,6 +392,8 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             section_tabs=_typed(raw, "section_tabs", bool, False, where),
             detail_back=detail_back,
             legacy=_typed(raw, "legacy", bool, True, where),
+            sheet=_typed(raw, "sheet", bool, False, where),
+            full_width=_typed(raw, "full_width", bool, False, where),
             private=_typed(raw, "private", bool, False, where),
         )
         if not route.path.startswith("/"):
@@ -720,6 +758,8 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
     ctx.update(
         spa_title=route.title or route.path,
         spa_stylesheets=list(route.stylesheets),
+        spa_sheet=route.sheet,
+        spa_full_width=route.full_width,
         spa_bootstrap_json=bootstrap_json(
             build_bootstrap(user, token, route, routes, siblings, can_chat=bool(ctx.get("can_chat")))
         ),
@@ -759,7 +799,7 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             )
             if not found:
                 raise HTTPException(status_code=404, detail=lookup.not_found)
-        return render_shell(request, user, route, routes)
+        return await run_in_threadpool(lambda: render_shell(request, user, route, routes))
 
     # `\W` also catches `{`/`}`, which a bare `.replace("/", "_").replace("-", "_")`
     # left in place for a parameterized path — a name FastAPI accepts on a route

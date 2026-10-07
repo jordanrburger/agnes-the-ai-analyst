@@ -12,7 +12,8 @@ import {
   type SubmissionsFilters,
 } from '../../../../features/store-submissions/types'
 
-const SUBTITLE = 'Plugins, skills and agent templates awaiting review. Requests to share an agent with a group are on Agents.'
+const SUBTITLE =
+  'Plugins, skills and agent templates awaiting review. Requests to share an agent with a group are on Agents.'
 
 type SubmissionsSearch = Partial<SubmissionsFilters>
 

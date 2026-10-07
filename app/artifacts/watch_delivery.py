@@ -33,7 +33,9 @@ import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 
+from app.worker.registry import job_max_attempts
 from src.artifacts import watches as w
 
 logger = logging.getLogger(__name__)
@@ -130,8 +132,10 @@ def dispatch_agent_run(
             "prompt": prompt,
             "metadata": {"trigger": TRIGGER, "channel_id": channel["id"], **metadata},
             "response_format": None,
+            "origin": "artifact_watch",
         },
         idempotency_key=idempotency_key,
+        max_attempts=job_max_attempts(AGENT_JOB_KIND, {"mode": "fresh"}),
     )
     if job.get("deduped"):
         return {"job_id": job["id"], "run_id": None}  # its run row was opened with it
@@ -448,6 +452,8 @@ def relay_agent_result(payload: dict) -> None:
     deliver_to = channel.get("deliver_to") or "agnes"
     user_id = channel["user_id"]
     if deliver_to == "agnes":
+        session_id = result.get("session_id")
+        name = " ".join(str(channel["name"] or "").split()) or "Your watch"
         notify_in_app(
             user_id,
             {
@@ -455,8 +461,13 @@ def relay_agent_result(payload: dict) -> None:
                 "channel_id": channel["id"],
                 "channel_name": channel["name"],
                 "status": payload.get("status"),
-                "session_id": result.get("session_id"),
+                "session_id": session_id,
                 "summary": _clip(answer)[:500],
+                "title": f"Watch “{name}”: " + ("your agent answered" if completed else "your agent could not finish"),
+                "url": f"/chat?session={quote(str(session_id), safe='')}" if session_id else None,
+                "event_key": f"watch:{channel['id']}:{payload.get('job_id') or ''}",
+                "target_type": "artifact_watch_channel",
+                "target_id": channel["id"],
             },
         )
         return

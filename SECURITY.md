@@ -10,6 +10,9 @@ this repository, and every limitation is one we know about. If you find a gap
 that is not listed, we want to hear about it (see
 [Reporting a vulnerability](#reporting-a-vulnerability)).
 
+Where untrusted input enters the code, where it lands and which flows to
+review first: [`docs/security/attack-surface.md`](docs/security/attack-surface.md).
+
 ## Reporting a vulnerability
 
 Report privately through **GitHub's private vulnerability reporting** on this

@@ -71,20 +71,40 @@ def _usage(row: Mapping[str, Any]) -> dict[str, int]:
     }
 
 
+def _named_agents(rows: Sequence[Mapping[str, Any]]) -> Sequence[Mapping[str, Any]]:
+    names: dict[str, str] = {}
+    for row in rows:
+        agent_id = (row.get("attrs") or {}).get("agent_id")
+        if agent_id and row.get("agent") and row["agent"] != agent_id:
+            names[agent_id] = row["agent"]
+    if not names:
+        return rows
+    return [{**row, "agent": names[row["agent"]]} if row.get("agent") in names else row for row in rows]
+
+
 def legacy_turns(
-    rows: Sequence[Mapping[str, Any]], *, client_session_id: str, include_agents: bool = True
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    client_session_id: str,
+    include_agents: bool = True,
+    client: str = "claude_code",
 ) -> list[dict]:
+    rows = _named_agents(rows)
     lines: list[dict] = []
     by_ref: dict[str, dict] = {}
-    current: dict | None = None
+    current: dict[str | None, dict] = {}
 
     def base(kind: str, row: Mapping[str, Any]) -> dict:
-        return {
+        line = {
             "type": kind,
             "uuid": row["event_key"],
             "timestamp": _iso(row["occurred_at"]),
             "sessionId": client_session_id,
+            "client": client,
         }
+        if row.get("agent"):
+            line["agent"] = row["agent"]
+        return line
 
     def assistant(row: Mapping[str, Any], message_id: str) -> dict:
         line = base("assistant", row)
@@ -110,17 +130,16 @@ def legacy_turns(
             line["message"]["usage"] = _usage(row)
             if row.get("ref"):
                 by_ref[row["ref"]] = line
-            if not agent:
-                current = line
+            current[agent] = line
         elif kind in ("response", "thinking"):
-            target = by_ref.get(row.get("ref") or "") or current or assistant(row, row["event_key"])
+            target = by_ref.get(row.get("ref") or "") or current.get(agent) or assistant(row, row["event_key"])
             if kind == "response":
                 block = {"type": "text", "text": row.get("content") or ""}
             else:
                 block = {"type": "thinking", "thinking": row.get("content") or ""}
             target["message"]["content"].append(block)
         elif kind == "tool_call":
-            target = current or assistant(row, row["event_key"])
+            target = current.get(agent) or assistant(row, row["event_key"])
             target["message"]["content"].append(
                 {"type": "tool_use", "id": row.get("ref"), "name": row.get("tool_name"), "input": _tool_input(row)}
             )

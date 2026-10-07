@@ -7,6 +7,8 @@
   var gen = 0;
   var hostCollapsed = function () { return true; };
 
+  var TASK_EXAMPLE = 'Buy hourly weather data for Prague from weather.example to feed the flood-risk dashboard';
+
   var MESSAGES = {
     standing_mandate_exists: 'This agent already has a standing budget. Revoke it first to set a new one.',
     allowance_missing: 'You have no spending allowance yet. Ask your wallet admin to set one.',
@@ -17,6 +19,12 @@
     invalid_amount: 'Enter a valid USD amount; the per-purchase cap cannot exceed the budget.',
     invalid_period: 'Choose one-off or monthly.',
     task_required: 'Describe what the budget is for.',
+    task_is_placeholder: 'That is interface text, not a task. Say what is bought and from whom or why, for example: ' + TASK_EXAMPLE,
+    task_too_long: 'The task is too long. Keep it under 2000 characters.',
+    mandate_revision_conflict: 'This budget changed since you opened it. It has been reloaded; check the values and save again.',
+    purchase_in_flight: 'A purchase is being paid right now. Try again in a moment.',
+    amount_below_usage: 'The budget cannot be set below what has already been spent or is on its way to being paid.',
+    no_changes: 'Nothing differs from the current budget.',
     expires_in_the_past: 'Pick an expiry date in the future.',
     agent_not_runnable: 'You cannot run this agent, so you cannot fund it.',
     chat_access_denied: 'You do not have chat access, so you cannot fund an agent.',
@@ -83,6 +91,15 @@
     return { amount: '', period: 'none', expires: isoDay(30), cap: '', task: '' };
   }
 
+  function editForm(m) {
+    return {
+      amount: String(m.amount_usd || ''),
+      cap: m.per_purchase_cap_usd ? String(m.per_purchase_cap_usd) : '',
+      expires: String(m.expires_at || '').slice(0, 10),
+      task: String(m.task || '')
+    };
+  }
+
   function blankToken() {
     return { name: 'desktop', days: '90', busy: false, err: '', issued: null, copied: false };
   }
@@ -100,7 +117,7 @@
     if (o && typeof o.isCollapsed === 'function') hostCollapsed = o.isCollapsed;
     S = null;
     if (!enabled() || !a || !a.id) return Promise.resolve();
-    S = { agent: a, mandate: undefined, err: '', msg: '', busy: false, form: blankForm(), tok: blankToken() };
+    S = { agent: a, mandate: undefined, edit: null, err: '', msg: '', busy: false, form: blankForm(), tok: blankToken() };
     var g = gen;
     return loadMandate(g);
   }
@@ -149,7 +166,25 @@
       'month, until it expires or you revoke it.</div>';
   }
 
+  function editHtml(m) {
+    var f = S.edit;
+    return '<label class="ag-field"><span>Budget <em>— USD</em></span>' +
+        '<input type="text" inputmode="decimal" data-sp-edit-field="amount" value="' + esc(f.amount) + '" autocomplete="off"></label>' +
+      '<label class="ag-field"><span>Expires</span>' +
+        '<input type="date" data-sp-edit-field="expires" value="' + esc(f.expires) + '"></label>' +
+      '<label class="ag-field"><span>Per-purchase cap <em>— optional, USD</em></span>' +
+        '<input type="text" inputmode="decimal" data-sp-edit-field="cap" value="' + esc(f.cap) + '" placeholder="No cap" autocomplete="off"></label>' +
+      '<label class="ag-field"><span>What it is for</span>' +
+        '<input type="text" data-sp-edit-field="task" value="' + esc(f.task) + '" maxlength="2000" autocomplete="off"></label>' +
+      '<span class="ag-hint">Name what is bought and from whom or why. Purchases already being paid are not affected; a purchase the agent started before you save is refused and the agent retries it.</span>' +
+      '<div class="ag-sch-foot">' +
+        '<button type="button" class="cc-btn cc-btn--primary" data-sp-edit-save' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? 'Saving…' : 'Save changes') + '</button>' +
+        '<button type="button" class="cc-btn" data-sp-edit-cancel' + (S.busy ? ' disabled' : '') + '>Cancel</button>' +
+      '</div>';
+  }
+
   function mandateHtml(m) {
+    if (S.edit) return editHtml(m);
     var expires = String(m.expires_at || '').slice(0, 10);
     return '<div class="ag-row">' +
       '<div class="ag-row-body">' +
@@ -158,9 +193,10 @@
         '<div class="ag-row-desc">Expires ' + esc(expires) +
           (m.per_purchase_cap_usd ? ' · at most ' + money(m.per_purchase_cap_usd) + ' per purchase' : '') + '</div>' +
       '</div>' +
+      '<button type="button" class="cc-btn" data-sp-edit-open' + (S.busy ? ' disabled' : '') + '>Edit</button>' +
       '<button type="button" class="cc-btn ag-del-btn" data-sp-revoke="' + esc(m.id) + '"' + (S.busy ? ' disabled' : '') + '>Revoke</button>' +
     '</div>' +
-    '<span class="ag-hint">To change it, revoke it and set a new one.</span>';
+    '<span class="ag-hint">Edit the budget, cap, expiry or task, or revoke it to stop all spending.</span>';
   }
 
   function formHtml() {
@@ -175,7 +211,8 @@
       '<label class="ag-field"><span>Per-purchase cap <em>— optional, USD</em></span>' +
         '<input type="text" inputmode="decimal" data-sp-field="cap" value="' + esc(f.cap) + '" placeholder="No cap" autocomplete="off"></label>' +
       '<label class="ag-field"><span>What it is for</span>' +
-        '<input type="text" data-sp-field="task" value="' + esc(f.task) + '" maxlength="2000" placeholder="e.g. Buy market-data lookups for the weekly report" autocomplete="off"></label>' +
+        '<input type="text" data-sp-field="task" value="' + esc(f.task) + '" maxlength="2000" placeholder="e.g. ' + esc(TASK_EXAMPLE) + '" autocomplete="off"></label>' +
+      '<span class="ag-hint">Name what is bought and from whom or why. The agent can only spend on what this describes.</span>' +
       '<div class="ag-sch-foot">' +
         '<button type="button" class="cc-btn cc-btn--primary" data-sp-save' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? 'Saving…' : 'Set budget') + '</button>' +
       '</div>';
@@ -295,6 +332,39 @@
     });
   }
 
+  function saveEdit() {
+    var f = S.edit;
+    var m = S.mandate;
+    var amount = parseUsd(f.amount);
+    var cap = f.cap.trim() ? parseUsd(f.cap) : null;
+    if (!amount || Number(amount) <= 0) { S.err = MESSAGES.invalid_amount; refresh(); return; }
+    if (f.cap.trim() && !cap) { S.err = MESSAGES.invalid_amount; refresh(); return; }
+    if (!f.task.trim()) { S.err = MESSAGES.task_required; refresh(); return; }
+    if (!f.expires) { S.err = MESSAGES.expires_in_the_past; refresh(); return; }
+    var body = { expected_revision: m.revision };
+    if (f.task.trim() !== m.task) body.task = f.task.trim();
+    if (amount !== String(m.amount_usd)) body.amount_usd = amount;
+    if (cap !== (m.per_purchase_cap_usd ? String(m.per_purchase_cap_usd) : null)) body.per_purchase_cap_usd = cap;
+    if (f.expires !== String(m.expires_at || '').slice(0, 10)) body.expires_at = f.expires + 'T23:59:59Z';
+    if (Object.keys(body).length === 1) { S.err = MESSAGES.no_changes; refresh(); return; }
+    var g = gen;
+    S.busy = true; S.err = ''; refresh();
+    api('/api/v1/wallet/mandates/' + encodeURIComponent(m.id), { method: 'PATCH', body: body }).then(function (updated) {
+      if (g !== gen || !S) return;
+      S.busy = false; S.mandate = updated; S.edit = null; refresh();
+    }).catch(function (e) {
+      if (g !== gen || !S) return;
+      S.busy = false; S.err = errMsg(e);
+      if (e instanceof ApiError && e.code === 'mandate_revision_conflict') {
+        var message = S.err;
+        S.edit = null;
+        loadMandate(g).then(function () { if (g === gen && S) { S.err = message; refresh(); } });
+        return;
+      }
+      refresh();
+    });
+  }
+
   function revoke(id) {
     var g = gen;
     S.busy = true; S.err = ''; refresh();
@@ -343,9 +413,12 @@
 
   document.addEventListener('click', function (ev) {
     if (!S || !ev.target.closest) return;
-    var t = ev.target.closest('[data-sp-save],[data-sp-revoke],[data-sp-tok-create],[data-sp-tok-copy],[data-sp-tok-done]');
+    var t = ev.target.closest('[data-sp-save],[data-sp-edit-open],[data-sp-edit-save],[data-sp-edit-cancel],[data-sp-revoke],[data-sp-tok-create],[data-sp-tok-copy],[data-sp-tok-done]');
     if (!t || t.disabled) return;
     if (t.hasAttribute('data-sp-save')) save();
+    else if (t.hasAttribute('data-sp-edit-open')) { S.edit = editForm(S.mandate); S.err = ''; refresh(); }
+    else if (t.hasAttribute('data-sp-edit-save')) saveEdit();
+    else if (t.hasAttribute('data-sp-edit-cancel')) { S.edit = null; S.err = ''; refresh(); }
     else if (t.hasAttribute('data-sp-tok-create')) createToken();
     else if (t.hasAttribute('data-sp-tok-copy')) copyToken();
     else if (t.hasAttribute('data-sp-tok-done')) { S.tok = blankToken(); refresh(); }
@@ -356,6 +429,8 @@
     if (!S || !ev.target.getAttribute) return;
     var field = ev.target.getAttribute('data-sp-field');
     if (field && Object.prototype.hasOwnProperty.call(S.form, field)) S.form[field] = ev.target.value;
+    var editField = ev.target.getAttribute('data-sp-edit-field');
+    if (editField && S.edit && Object.prototype.hasOwnProperty.call(S.edit, editField)) S.edit[editField] = ev.target.value;
     var tok = ev.target.getAttribute('data-sp-tok');
     if (tok === 'name' || tok === 'days') S.tok[tok] = ev.target.value;
   }

@@ -80,6 +80,8 @@ def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
         ({"path": "/x", "spa": True, "detail_back": 1}, "detail_back must be str or null"),
         ({"path": "/x", "spa": True, "stylesheet": "a.css"}, r"unknown field\(s\) \['stylesheet'\]"),
         ({"path": "/x", "spa": True, "legacy": "no"}, "legacy must be bool"),
+        ({"path": "/x", "spa": True, "sheet": "yes"}, "sheet must be bool"),
+        ({"path": "/x", "spa": True, "full_width": "yes"}, "full_width must be bool"),
         ({"path": "/x", "spa": True, "access": 7}, "access must be str or null"),
         ({"path": "/x", "spa": True, "access": "nope"}, "unknown access"),
     ],
@@ -151,6 +153,36 @@ def test_artifacts_preview_guard_follows_the_preview_switch(
     monkeypatch.setattr(spa, "preview_enabled", fake)
     r = client.get("/artifacts-preview", follow_redirects=False)
     assert seen == ["artifacts-list"]
+    if enabled:
+        assert r.status_code == 200 and r.text.startswith("APP|")
+    else:
+        assert r.status_code == 302 and r.headers["location"] == "/"
+
+
+def _filters_route() -> SpaRoute:
+    return next(r for r in load_spa_routes() if r.path == "/artifacts-filters")
+
+
+def test_artifacts_filters_route_is_a_guarded_app_page_without_a_twin() -> None:
+    route = _filters_route()
+    assert (route.spa, route.chrome, route.admin, route.legacy) == (True, "app", False, False)
+    assert route.guard == "artifacts_filters_preview"
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_artifacts_filters_guard_follows_its_own_preview_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    seen: list[str] = []
+
+    def fake(key: str) -> bool:
+        seen.append(key)
+        return enabled
+
+    client = _shell_client(tmp_path, monkeypatch, [_filters_route()])
+    monkeypatch.setattr(spa, "preview_enabled", fake)
+    r = client.get("/artifacts-filters", follow_redirects=False)
+    assert seen == ["artifacts-filters"]
     if enabled:
         assert r.status_code == 200 and r.text.startswith("APP|")
     else:
@@ -1017,6 +1049,57 @@ class TestFlippedAppsIndexOnAFreshApp:
         assert '<div id="agnes-spa"></div>' not in r.text
 
 
+@pytest.fixture
+def _app_detail_flipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.main
+
+    flipped = [
+        SpaRoute(path=r.path, spa=True, title=r.title, chrome=r.chrome, admin=r.admin, entity=r.entity)
+        if r.path == "/apps/detail/{slug}"
+        else r
+        for r in load_spa_routes()
+    ]
+    monkeypatch.setattr(app.main, "spa_router", build_spa_router(flipped))
+
+
+class TestFlippedAppDetailOnAFreshApp:
+    @pytest.fixture
+    def client(self, _app_detail_flipped, seeded_app_fresh, monkeypatch: pytest.MonkeyPatch):
+        from src.repositories import data_apps_repo
+
+        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
+        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+        data_apps_repo().create(slug="flip-app", name="flip-app", owner_user_id="analyst1", description="")
+        token = seeded_app_fresh["analyst_token"]
+
+        def get(path: str):
+            return seeded_app_fresh["client"].get(
+                path, headers={"Authorization": f"Bearer {token}"}, follow_redirects=False
+            )
+
+        return get
+
+    def test_registered_route_stays_unflipped(self) -> None:
+        route = next(r for r in load_spa_routes() if r.path == "/apps/detail/{slug}")
+        assert route.spa is False
+        assert route.entity == "data_app"
+
+    def test_known_app_serves_the_shell(self, client) -> None:
+        r = client("/apps/detail/flip-app")
+        assert r.status_code == 200
+        assert '<div id="agnes-spa"></div>' in r.text
+
+    def test_unknown_app_is_a_typed_404(self, client) -> None:
+        r = client("/apps/detail/no-such-app")
+        assert r.status_code == 404
+        assert r.json()["detail"] == "data_app_not_found"
+
+    def test_the_mirror_still_serves_the_jinja_detail(self, client) -> None:
+        r = client("/_legacy/apps/detail/flip-app")
+        assert r.status_code == 200
+        assert '<div id="agnes-spa"></div>' not in r.text
+
+
 def test_dev_server_is_ignored_outside_local_dev_mode(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """The variable names the origin the page loads its scripts from. A deployed
     instance has no Vite server to point at, so the value is not read there at
@@ -1104,3 +1187,68 @@ def test_route_entry_carries_the_resolved_detail_back(
     by_path = {e["path"]: e for e in spa.build_bootstrap(PLAIN_USER, "tok", plain, [detail, plain])["routes"]}
     assert by_path["/catalog/p/{slug}"]["detail_back"] == expected
     assert "detail_back" not in by_path["/me"]
+
+
+def test_a_sheet_route_paints_the_page_white_like_the_index_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    routes = [
+        spa.SpaRoute(path="/sheet", spa=True, title="Sheet", chrome="app", admin=False, sheet=True),
+        spa.SpaRoute(path="/plain", spa=True, title="Plain", chrome="app", admin=False),
+    ]
+    client = _shell_client(tmp_path, monkeypatch, routes)
+    (tmp_path / "templates" / "spa_shell.html").write_text("APP|{{ spa_title }}|sheet={{ spa_sheet }}")
+    assert "sheet=True" in client.get("/sheet").text
+    assert "sheet=False" in client.get("/plain").text
+    real = (Path(spa.__file__).parent / "templates" / "spa_shell.html").read_text()
+    assert '{% if spa_sheet %}class="page-sheet"{% endif %}' in real
+
+
+def test_a_full_width_route_drops_the_centred_container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    routes = [spa.SpaRoute(path="/wide", spa=True, title="Wide", chrome="app", admin=False, full_width=True)]
+    client = _shell_client(tmp_path, monkeypatch, routes)
+    (tmp_path / "templates" / "spa_shell.html").write_text("APP|{{ spa_title }}|full={{ spa_full_width }}")
+    assert "full=True" in client.get("/wide").text
+    real = (Path(spa.__file__).parent / "templates" / "spa_shell.html").read_text()
+    assert "{% if spa_full_width %}container--full{% endif %}" in real
+
+
+class TestRecipeShellHidesWhatTheApiHides:
+    @pytest.fixture
+    def recipe_shell(self, seeded_app, shell_app: TestClient) -> TestClient:
+        route = SpaRoute(path="/catalog/r/{slug}", spa=True, chrome="app", admin=False, entity="recipe_by_slug")
+        app = FastAPI()
+        app.include_router(spa.build_spa_router([route]))
+        app.dependency_overrides[spa.get_current_user] = lambda: {
+            "id": "analyst1",
+            "email": "analyst@test.com",
+            "name": "Analyst",
+            "is_admin": False,
+        }
+        return TestClient(app)
+
+    def test_an_ungranted_recipe_answers_404(self, recipe_shell: TestClient) -> None:
+        from tests.test_api_recipe_detail import _create_recipe
+
+        _create_recipe("shell-ungranted", "Ungranted")
+        r = recipe_shell.get("/catalog/r/shell-ungranted")
+        assert r.status_code == 404
+        assert r.json()["detail"] == "recipe_not_found"
+
+    def test_a_draft_recipe_answers_404_even_with_a_grant(self, recipe_shell: TestClient) -> None:
+        from tests.test_api_recipe_detail import _create_recipe, _grant, _group_with
+
+        rid = _create_recipe("shell-draft", "Draft", status="draft")
+        _grant(_group_with("analyst1", "Analysts-shell-draft"), rid)
+        r = recipe_shell.get("/catalog/r/shell-draft")
+        assert r.status_code == 404
+        assert r.json()["detail"] == "recipe_not_found"
+
+    def test_a_granted_recipe_serves_the_shell(self, recipe_shell: TestClient) -> None:
+        from tests.test_api_recipe_detail import _create_recipe, _grant, _group_with
+
+        rid = _create_recipe("shell-granted", "Granted")
+        _grant(_group_with("analyst1", "Analysts-shell-granted"), rid)
+        r = recipe_shell.get("/catalog/r/shell-granted")
+        assert r.status_code == 200
+        assert r.text.startswith("APP|")

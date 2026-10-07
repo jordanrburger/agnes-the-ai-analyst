@@ -662,7 +662,7 @@ def test_deleting_a_group_records_its_agent_removals(tmp_path, monkeypatch, pg_e
     assert [(e["kind"], e["via"], e["group"]) for e in events] == [("removed", "group_deleted", "a deleted group")]
 
 
-def test_admin_agents_page_lists_pending_share_and_approves_in_place(tmp_path, monkeypatch, pg_engine):
+def test_admin_agents_inventory_lists_pending_share_and_approves_in_place(tmp_path, monkeypatch, pg_engine):
     client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
     env = _make_owner_and_group()
     agent_id = _create_agent(client, env["owner_token"], name="Inventory Agent")
@@ -675,12 +675,6 @@ def test_admin_agents_page_lists_pending_share_and_approves_in_place(tmp_path, m
     assert inventory["pending_total"] == 1
     row = next(r for r in inventory["rows"] if r["id"] == agent_id)
     assert [(p["group"], p["requested_by_email"]) for p in row["pending_shares"]] == [("c6-group", "owner@test.com")]
-
-    page = client.get("/admin/agents?pending=1", headers=_auth(admin_token))
-    assert page.status_code == 200
-    assert "1 request to share an agent is waiting for you" in page.text
-    assert "Wants to share with c6-group" in page.text
-    assert f'data-request-id="{row["pending_shares"][0]["request_id"]}"' in page.text
 
     from app.web.admin_signals import _resolve_agent_share_requests
 
@@ -699,7 +693,7 @@ def test_admin_agents_page_lists_pending_share_and_approves_in_place(tmp_path, m
     assert row_after["pending_shares"] == []
     assert [s["group"] for s in row_after["shares"]] == ["c6-group"]
     assert after["pending_total"] == 0
-    assert 'id="adm-ag-pending"' not in client.get("/admin/agents", headers=_auth(admin_token)).text
+    assert _resolve_agent_share_requests() is None
 
 
 def test_moderation_hub_lists_pending_share_and_approve_clears_it(tmp_path, monkeypatch, pg_engine):

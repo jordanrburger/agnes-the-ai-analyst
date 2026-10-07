@@ -126,7 +126,10 @@ def test_agent_surface_credential_cannot_mint_a_pat_directly(shared_app, seeded_
     )
 
     assert r.status_code == 403, r.text
-    assert r.json()["detail"] == f"This endpoint requires an interactive session, not {kind}"
+    detail = r.json()["detail"]
+    assert detail["code"] == "interactive_session_required"
+    assert detail["message"].startswith(f"This endpoint requires an interactive session, not {kind}.")
+    assert "web UI" in detail["message"]
     assert _user_pats() == []
 
 

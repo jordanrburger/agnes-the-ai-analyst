@@ -449,3 +449,32 @@ def test_sessions_facets(seeded_app_both):
     assert {"alice@test.com", "bob@test.com"} <= user_values
     model_values = {m["value"] for m in body["models"]}
     assert {"claude-sonnet", "claude-haiku"} <= model_values
+
+
+def test_telemetry_matches_nothing_and_upload_equals_cli_without_telemetry_rows(seeded_app_both):
+    from src.repositories import usage_repo
+
+    repo = usage_repo()
+    _seed_summary(repo, "alice@test.com/s1.jsonl", "alice@test.com")
+    repo.upsert_summary(
+        {
+            "session_file": "u-1/chat-c1.jsonl",
+            "session_id": "c1",
+            "username": "alice@test.com",
+            "started_at": datetime.now(timezone.utc),
+        },
+        processor_version=1,
+    )
+    client, headers = seeded_app_both["client"], _h(seeded_app_both["admin_token"])
+
+    def total(source):
+        r = client.get("/api/admin/sessions/list", headers=headers, params={"source": source})
+        assert r.status_code == 200, r.text
+        return r.json()["total"]
+
+    assert total("telemetry") == 0
+    assert total("upload") == total("cli") == 1
+    rows = client.get("/api/admin/sessions/list", headers=headers).json()["rows"]
+    assert {
+        (r["source"], r["identity"], r["subagent_tokens"]) for r in rows if r["session_file"].endswith("s1.jsonl")
+    } == {("upload", "verified", None)}
