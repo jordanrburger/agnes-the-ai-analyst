@@ -126,7 +126,6 @@ from connectors.sharepoint.listing_reconcile import (
     feeding_scope,
     resolve_ownership,
     stable_ids_to_remove,
-    still_fed,
 )
 from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
 from connectors.sharepoint.shard_plan import (
@@ -6614,28 +6613,47 @@ async def _crawl_drive(
             stats=stats,
             listed_item_ids=listed_item_ids,
             listing_started_at=listing_started_at,
+            deadline=deadline,
+            stop_watcher=stop_watcher,
             save_state_fn=_save,
         )
 
 
+_MAX_PARENT_HOPS = 64
+
+
 async def _item_left_the_collection(
-    transport: GraphTransport, drive_id: str, item_id: str, collection_roots: Sequence[str]
+    transport: GraphTransport,
+    drive_id: str,
+    item_id: str,
+    *,
+    feeding_folder_ids: frozenset,
+    whole_drive_fed: bool,
 ) -> bool:
     try:
-        body = await transport.get_json(
-            f"{GRAPH_BASE}{item_rel_path_endpoint(drive_id, item_id)}?$select={ITEM_REL_PATH_SELECT}"
-        )
+        body = await transport.get_json(f"{GRAPH_BASE}/drives/{drive_id}/items/{item_id}?$select=id,parentReference")
     except SharePointGraphError as exc:
         return exc.status_code == 404
     except GraphGone:
         return False
-    if str((body.get("parentReference") or {}).get("driveId") or drive_id) != drive_id:
-        return True
-    try:
-        path = item_rel_path_from_body(body)
-    except ItemPathUnavailable:
-        return False
-    return not still_fed(path, collection_roots)
+    for _hop in range(_MAX_PARENT_HOPS):
+        parent = body.get("parentReference") or {}
+        if str(parent.get("driveId") or drive_id) != drive_id:
+            return True
+        if whole_drive_fed:
+            return False
+        parent_id = parent.get("id")
+        if not parent_id or body.get("root") is not None:
+            return True
+        if str(parent_id) in feeding_folder_ids:
+            return False
+        try:
+            body = await transport.get_json(
+                f"{GRAPH_BASE}/drives/{drive_id}/items/{parent_id}?$select=id,parentReference,root"
+            )
+        except (SharePointGraphError, GraphGone):
+            return False
+    return False
 
 
 async def _reconcile_unlisted_documents(
@@ -6649,6 +6667,8 @@ async def _reconcile_unlisted_documents(
     stats: CrawlStats,
     listed_item_ids: Set[str],
     listing_started_at: datetime,
+    deadline: Optional[_Deadline],
+    stop_watcher: Optional["_StopWatcher"],
     save_state_fn: Callable[[], None],
 ) -> None:
     from src.collection_sources import scope_index
@@ -6659,13 +6679,14 @@ async def _reconcile_unlisted_documents(
     label = target.drive_name or target.drive_id
     try:
         connections = [c for c in source_connections_repo().list() if c.get("source_type") == "sharepoint"]
-        others = []
-        own_feeds = []
-        for connection, scope in scope_index(connections).get(ctx.collection_id, []):
-            is_own = (
+        feeds = scope_index(connections).get(ctx.collection_id, [])
+        others = [
+            feeding_scope(scope)
+            for connection, scope in feeds
+            if not (
                 str(connection.get("id")) == connection_id and str(scope.get("source_scope_id")) == ctx.source_scope_id
             )
-            (own_feeds if is_own else others).append(feeding_scope(scope))
+        ]
         root_path = target.root_path
         if target.root_item_id is not None:
             root_path = await _item_rel_path(transport, target.drive_id, target.root_item_id)
@@ -6679,32 +6700,52 @@ async def _reconcile_unlisted_documents(
             own_excluded_prefixes=ctx.exclusions.folder_prefixes,
             other_feeds=others,
         )
-        own_root = own_feeds[0].root_path if len(own_feeds) == 1 else None
-        if ownership is None or own_root is None:
+        if ownership is None:
             logger.warning("sharepoint crawl: %s — ownership of its documents is ambiguous, not reconciling", label)
             return
-        collection_roots = [own_root, *(feed.root_path or "" for feed in others)]
         owned = await _run_blocking(
             None, ingestor.graph_anchored_paths, ctx.collection_id, ownership.root_path, listing_started_at
         )
     except (SharePointGraphError, CrawlError, GraphGone, ItemPathUnavailable) as exc:
         logger.warning("sharepoint crawl: %s — could not resolve ownership (%s), not reconciling", label, exc)
         return
-    for stable_id in stable_ids_to_remove(owned_documents=owned, seen_item_ids=listed_item_ids, ownership=ownership):
-        try:
-            gone = await _item_left_the_collection(
-                transport, target.drive_id, stable_id.removeprefix(GRAPH_STABLE_ID_PREFIX), collection_roots
-            )
-        except CrawlError as exc:
-            logger.warning("sharepoint crawl: %s — stopped reconciling (%s)", label, exc)
-            break
-        if not gone:
-            continue
-        if await _run_blocking(None, ingestor.delete, ctx.collection_id, stable_id):
-            stats.add(reconciled_deleted=1)
+    whole_drive_fed = any(
+        scope_kind(str(scope.get("source_scope_id") or "")) == "drive"
+        and scope.get("source_scope_id") == target.drive_id
+        for _connection, scope in feeds
+    )
+    feeding_folder_ids = frozenset(
+        str(scope.get("source_scope_id"))
+        for _connection, scope in feeds
+        if scope_kind(str(scope.get("source_scope_id") or "")) == "folder" and scope.get("drive_id") == target.drive_id
+    )
+    try:
+        for stable_id in stable_ids_to_remove(
+            owned_documents=owned, seen_item_ids=listed_item_ids, ownership=ownership
+        ):
+            if deadline is not None:
+                deadline.check()
+            if stop_watcher is not None:
+                stop_watcher.check_page_boundary()
+            if not await _item_left_the_collection(
+                transport,
+                target.drive_id,
+                stable_id.removeprefix(GRAPH_STABLE_ID_PREFIX),
+                feeding_folder_ids=feeding_folder_ids,
+                whole_drive_fed=whole_drive_fed,
+            ):
+                continue
+            if await _run_blocking(None, ingestor.delete, ctx.collection_id, stable_id):
+                stats.add(reconciled_deleted=1)
+            with _state_lock:
+                state["ctags"].pop(stable_id, None)
+            await asyncio.sleep(0)
+    except BaseException:
+        logger.warning("sharepoint crawl: %s — reconcile did not finish, the next crawl lists it again", label)
         with _state_lock:
-            state["ctags"].pop(stable_id, None)
-        await asyncio.sleep(0)
+            state["delta_links"].pop(target.state_key, None)
+        save_state_fn()
+        raise
     save_state_fn()
 
 

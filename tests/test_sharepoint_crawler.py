@@ -11441,6 +11441,18 @@ def _seed_documents(collection_id: str, documents: Dict[str, str]) -> None:
         FakeIngestor._location_of[stable_id] = (collection_id, path, path.rsplit("/", 1)[-1])
 
 
+_FOLDER_TREE = {"ROOT": None, "01FIN": "ROOT", "01PRIV": "ROOT"}
+
+
+def _tree_node(item_id: str, still_there: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    parents = {**_FOLDER_TREE, **still_there}
+    if item_id not in parents:
+        return None
+    if parents[item_id] is None:
+        return {"id": item_id, "root": {}, "parentReference": {"driveId": "b!drive1"}}
+    return {"id": item_id, "parentReference": {"driveId": "b!drive1", "id": parents[item_id]}}
+
+
 def _listing_handler(
     items: List[Dict[str, Any]], *, delta_link: bool = True, still_there: Optional[Dict[str, str]] = None
 ):
@@ -11449,8 +11461,9 @@ def _listing_handler(
             return _content_response()
         if "/items/" in request.url.path and not request.url.path.endswith("/delta"):
             item_id = request.url.path.rsplit("/", 1)[-1]
-            if item_id in (still_there or {}):
-                return httpx.Response(200, json=_item_parent(item_id, "moved.docx", still_there[item_id]))
+            node = _tree_node(item_id, still_there or {})
+            if node is not None:
+                return httpx.Response(200, json=node)
             return httpx.Response(404, json={})
         body: Dict[str, Any] = {"value": items}
         if delta_link:
@@ -11471,17 +11484,19 @@ class TestListingReconcile:
         assert report["reconciled_deleted"] == 1
         assert "graph:kept" in FakeIngestor._collection_of
 
-    def test_an_unlisted_document_moved_into_another_scope_of_the_collection_is_kept(self, crawl_env, monkeypatch):
+    def test_a_document_moved_into_another_scope_is_kept_even_when_that_scope_has_a_stale_root(
+        self, crawl_env, monkeypatch
+    ):
         _seed_documents("col1", {"moved": "HR/moved.docx", "gone": "HR/old.docx"})
         _install_graph(
             monkeypatch,
             _folder_listing_handler(
                 [_file_item("kept", parent_path="/drives/b!drive1/root:/HR")],
                 ["HR"] * 5,
-                still_there={"moved": "/Finance"},
+                still_there={"moved": "01FIN"},
             ),
         )
-        finance = _drive_scope(source_scope_id="01FIN", drive_id="b!drive1", rel_root="Finance")
+        finance = _drive_scope(source_scope_id="01FIN", drive_id="b!drive1", rel_root="Finance-renamed-since")
 
         report = _run(_connection([_hr_scope(rel_root="HR"), finance]), monkeypatch, scopes=["01HR"])
 
@@ -11496,7 +11511,7 @@ class TestListingReconcile:
             _folder_listing_handler(
                 [_file_item("kept", parent_path="/drives/b!drive1/root:/HR")],
                 ["HR"] * 5,
-                still_there={"moved": "/Private"},
+                still_there={"moved": "01PRIV"},
             ),
         )
 
@@ -11504,6 +11519,31 @@ class TestListingReconcile:
 
         assert FakeIngestor.instances[-1].deleted == ["graph:moved"]
         assert report["reconciled_deleted"] == 1
+
+    def test_an_empty_completed_listing_still_removes_what_graph_no_longer_has(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([]))
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert report["reconciled_deleted"] == 1
+
+    def test_a_reconcile_that_does_not_finish_drops_the_delta_link_for_a_full_listing_next_time(
+        self, crawl_env, monkeypatch
+    ):
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")]))
+
+        async def _throttled(*args, **kwargs):
+            raise crawler.GraphThrottled("429 budget exhausted")
+
+        monkeypatch.setattr(crawler, "_item_left_the_collection", _throttled)
+
+        with pytest.raises(crawler.GraphThrottled):
+            _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert "b!drive1" not in _state(crawl_env)["delta_links"]
+        assert "graph:gone" in FakeIngestor._collection_of
 
     def test_a_listed_item_that_processing_skipped_is_not_removed(self, crawl_env, monkeypatch):
         _seed_documents("col1", {"huge": "Reports/huge.docx"})
@@ -11613,8 +11653,9 @@ def _folder_listing_handler(
             return httpx.Response(200, json=_item_parent("01HR", next(names), ""))
         if not request.url.path.endswith("/delta"):
             item_id = request.url.path.rsplit("/", 1)[-1]
-            if item_id in (still_there or {}):
-                return httpx.Response(200, json=_item_parent(item_id, "moved.docx", still_there[item_id]))
+            node = _tree_node(item_id, still_there or {})
+            if node is not None:
+                return httpx.Response(200, json=node)
             return httpx.Response(404, json={})
         return httpx.Response(200, json={"value": items, "@odata.deltaLink": f"{url}&t=1"})
 

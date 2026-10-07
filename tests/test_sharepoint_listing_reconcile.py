@@ -81,9 +81,9 @@ def test_documents_without_a_graph_stable_id_are_kept():
     assert stable_ids_to_remove(owned_documents=owned, seen_item_ids={"zzz"}, ownership=Ownership("", ())) == []
 
 
-def test_an_empty_listing_removes_nothing():
+def test_an_empty_listing_makes_every_owned_document_a_candidate():
     owned = [("graph:a", "x/a.docx")]
-    assert stable_ids_to_remove(owned_documents=owned, seen_item_ids=set(), ownership=Ownership("", ())) == []
+    assert stable_ids_to_remove(owned_documents=owned, seen_item_ids=set(), ownership=Ownership("", ())) == ["graph:a"]
 
 
 def test_a_drive_scope_feeds_its_whole_drive():

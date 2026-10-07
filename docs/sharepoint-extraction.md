@@ -479,11 +479,13 @@ target owns that the listing did not return. The run report counts them as
 - **Graph confirms each removal.** Before removing a candidate, the
   crawler reads the item once (`GET /drives/{drive}/items/{id}`). The
   document is removed when the item is gone (`404`), sits on another drive,
-  or now lies outside the root of every Scope that feeds the Collection. A
-  file moved to another folder the same Collection is fed from (a sibling
-  shard's folder, another Scope's folder) is kept, and the crawl that lists
-  its new place updates its path. This costs one call per candidate, not
-  per Scope, and candidates are rare.
+  or no longer lies under the root folder of any Scope that feeds the
+  Collection. That last check walks the item's parent folders by id, so a
+  renamed Scope root never misleads it. A file moved to another folder the
+  same Collection is fed from (a sibling shard's folder, another Scope's
+  folder) is kept, and the crawl that lists its new place updates its path.
+  This costs one call per candidate plus one per parent level when the file
+  still exists, and candidates are rare.
 - **Root paths.** Each folder Scope row stores the drive-relative path of its
   root folder as `rel_root`. The crawler writes it on every crawl of its
   connection, so a renamed root is picked up at the next crawl. The
@@ -497,6 +499,10 @@ target owns that the listing did not return. The run report counts them as
   Each skip logs a warning that names the target.
 - **A resync interrupted after its first page** resumes from the saved
   `nextLink` and does not reconcile; the next full listing does.
+- **A reconcile that does not finish** (stopped, timed out, a Graph or
+  database error) drops the target's new delta link before the error goes up,
+  so the next crawl lists the target in full again and reconciles it then.
+  The deadline and the Stop request are checked before every candidate.
 - **After the upgrade that brought this**, documents whose deletes were lost
   earlier disappear at the next resync of each connection, once every
   connection that feeds the same Collection has crawled at least once (that

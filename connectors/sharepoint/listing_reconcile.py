@@ -58,18 +58,12 @@ def resolve_ownership(
     return Ownership(root_path=root_path, excluded_prefixes=tuple(excluded))
 
 
-def still_fed(path: str, collection_roots: Iterable[str]) -> bool:
-    return any(not root or under_prefix(path, (root,)) for root in collection_roots)
-
-
 def stable_ids_to_remove(
     *,
     owned_documents: Iterable[tuple[str, str]],
     seen_item_ids: Collection[str],
     ownership: Ownership,
 ) -> list[str]:
-    if not seen_item_ids:
-        return []
     seen_stable_ids = {f"{GRAPH_STABLE_ID_PREFIX}{item_id}" for item_id in seen_item_ids}
     return [
         stable_id
