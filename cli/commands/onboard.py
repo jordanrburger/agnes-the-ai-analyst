@@ -17,7 +17,7 @@ Steps, in order:
                     can work without a credential and a workspace.
   2. catalog      — smoke-test the data surface. An empty list is a healthy
                     outcome (no grants yet), not an error.
-  3. preflight    — `git` + `claude` on PATH, with per-OS install hints.
+  3. preflight    — `git` + the selected clients installed, with per-OS install hints.
   4. marketplace  — `agnes refresh-marketplace --bootstrap`.
   5. diagnose     — overall health.
   6. summary      — a recap of every step, the connectors this instance
@@ -679,7 +679,7 @@ def _step_preflight(clients: list[str] | None = None) -> dict:
     return _row(
         "preflight",
         "failed",
-        f"missing on PATH: {', '.join(missing)} — install then re-run `agnes onboard`. {hints}",
+        f"not found on PATH: {', '.join(missing)} — install then re-run `agnes onboard`. {hints}",
     )
 
 
@@ -1013,7 +1013,7 @@ def onboard(
         "--client",
         help=(
             "Local client(s) to set up (repeatable): `claude-code` (default) and/or "
-            "`codex`. Each selected client's binary must be on PATH."
+            "`codex`. Each selected client must be installed: on PATH, or for Codex on macOS also the one inside the ChatGPT app."
         ),
     ),
     as_json: bool = typer.Option(
