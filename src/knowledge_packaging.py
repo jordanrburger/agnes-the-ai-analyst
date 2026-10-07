@@ -292,6 +292,40 @@ def build_artifact(corpus_id: str, *, batch_size: int = _DEFAULT_CHUNK_BATCH_SIZ
     }
 
 
+def _withdraw_oversized(
+    corpus_id: str,
+    state: Dict[str, Any],
+    *,
+    chunks: Optional[int],
+    size_bytes: Optional[int] = None,
+    chunk_cap: Optional[int] = None,
+    fingerprint: Optional[str] = None,
+) -> None:
+    (artifacts_dir() / f"{corpus_id}.duckdb").unlink(missing_ok=True)
+    entry: Dict[str, Any] = {
+        "skipped_reason": "too_large",
+        "chunks": chunks,
+        "checked_at": datetime.now(UTC).isoformat(),
+    }
+    if chunk_cap is not None:
+        entry["max_chunks"] = chunk_cap
+    if size_bytes is not None:
+        entry["size_bytes"] = size_bytes
+        entry["max_artifact_bytes"] = _MAX_ARTIFACT_BYTES
+    if fingerprint is not None:
+        entry["fingerprint"] = fingerprint
+    state[corpus_id] = entry
+    _save_state(state)
+    logger.warning(
+        "knowledge packaging: %s withdrawn as too large (chunks=%s, bytes=%s; max_chunks=%s, max_bytes=%d)",
+        corpus_id,
+        chunks,
+        size_bytes,
+        chunk_cap if chunk_cap is not None else max_chunks(),
+        _MAX_ARTIFACT_BYTES,
+    )
+
+
 def run_packaging_pass(
     *,
     deadline: Optional[float] = None,
@@ -353,45 +387,30 @@ def run_packaging_pass(
         try:
             chunk_count = _count_chunks(cid)
             if chunk_count > cap:
-                (artifacts_dir() / f"{cid}.duckdb").unlink(missing_ok=True)
-                state[cid] = {
-                    "skipped_reason": "too_large",
-                    "chunks": chunk_count,
-                    "max_chunks": cap,
-                    "checked_at": datetime.now(UTC).isoformat(),
-                }
+                _withdraw_oversized(cid, state, chunks=chunk_count, chunk_cap=cap)
                 summary["skipped_too_large"].append(cid)
-                _save_state(state)
-                logger.warning(
-                    "knowledge packaging: %s has %d chunks, above knowledge.packaging.max_chunks=%d; artifact withdrawn",
-                    cid,
-                    chunk_count,
-                    cap,
-                )
                 continue
             fp = corpus_fingerprint(cid, batch_size=batch_size)
             prior = state.get(cid) or {}
-            if prior.get("fingerprint") == fp and (artifacts_dir() / f"{cid}.duckdb").exists():
-                summary["skipped"].append(cid)
-                continue
+            artifact = artifacts_dir() / f"{cid}.duckdb"
+            if prior.get("fingerprint") == fp:
+                if prior.get("skipped_reason") == "too_large":
+                    summary["skipped_too_large"].append(cid)
+                    continue
+                if artifact.exists():
+                    size_bytes = artifact.stat().st_size
+                    if size_bytes > _MAX_ARTIFACT_BYTES:
+                        _withdraw_oversized(
+                            cid, state, chunks=prior.get("chunks"), size_bytes=size_bytes, fingerprint=fp
+                        )
+                        summary["skipped_too_large"].append(cid)
+                        continue
+                    summary["skipped"].append(cid)
+                    continue
             info = build_artifact(cid, batch_size=batch_size)
             if info["size_bytes"] > _MAX_ARTIFACT_BYTES:
-                (artifacts_dir() / f"{cid}.duckdb").unlink(missing_ok=True)
-                state[cid] = {
-                    "skipped_reason": "too_large",
-                    "chunks": info["chunks"],
-                    "size_bytes": info["size_bytes"],
-                    "max_artifact_bytes": _MAX_ARTIFACT_BYTES,
-                    "checked_at": datetime.now(UTC).isoformat(),
-                }
+                _withdraw_oversized(cid, state, chunks=info["chunks"], size_bytes=info["size_bytes"], fingerprint=fp)
                 summary["skipped_too_large"].append(cid)
-                _save_state(state)
-                logger.warning(
-                    "knowledge packaging: %s built %d bytes, above the %d-byte artifact cap; artifact withdrawn",
-                    cid,
-                    info["size_bytes"],
-                    _MAX_ARTIFACT_BYTES,
-                )
                 continue
             state[cid] = dict(info, fingerprint=fp)
             summary["built"].append(cid)

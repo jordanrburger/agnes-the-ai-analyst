@@ -261,6 +261,49 @@ def test_an_artifact_over_the_byte_cap_is_withdrawn_after_the_build():
     assert "md5" not in entry
 
 
+def test_an_artifact_withdrawn_for_size_is_not_rebuilt_while_the_corpus_is_unchanged():
+    import src.knowledge_packaging as kp
+
+    builds: list[str] = []
+    real_build = kp.build_artifact
+
+    def counting_build(cid, **kwargs):
+        builds.append(cid)
+        return real_build(cid, **kwargs)
+
+    with (
+        patch("src.knowledge_packaging._list_chunk_batch", _list_chunk_batch_fake(CHUNKS)),
+        patch("src.knowledge_packaging._list_files", lambda cid: list(FILES)),
+        patch("src.knowledge_packaging._list_corpora", lambda: list(CORPORA)),
+        patch("src.knowledge_packaging._count_chunks", lambda cid: len(CHUNKS)),
+        patch("src.knowledge_packaging._MAX_ARTIFACT_BYTES", 10),
+        patch("src.knowledge_packaging.build_artifact", counting_build),
+    ):
+        first = kp.run_packaging_pass()
+        second = kp.run_packaging_pass()
+
+    assert first["skipped_too_large"] == ["col_a"]
+    assert second["skipped_too_large"] == ["col_a"]
+    assert builds == ["col_a"]
+    assert kp.load_state()["col_a"]["fingerprint"]
+
+
+def test_a_pre_existing_oversized_artifact_is_withdrawn_on_the_next_pass():
+    from src.knowledge_packaging import artifacts_dir, load_state, run_packaging_pass
+
+    p1, p2, p3 = _patched()
+    with p1, p2, p3, patch("src.knowledge_packaging._count_chunks", lambda cid: len(CHUNKS)):
+        assert run_packaging_pass()["built"] == ["col_a"]
+        assert (artifacts_dir() / "col_a.duckdb").exists()
+        with patch("src.knowledge_packaging._MAX_ARTIFACT_BYTES", 10):
+            summary = run_packaging_pass()
+
+    assert summary["skipped_too_large"] == ["col_a"]
+    assert summary["built"] == []
+    assert not (artifacts_dir() / "col_a.duckdb").exists()
+    assert load_state()["col_a"]["skipped_reason"] == "too_large"
+
+
 def test_max_chunks_reads_the_instance_setting_on_every_call(monkeypatch):
     from src.knowledge_packaging import _DEFAULT_MAX_CHUNKS, max_chunks
 

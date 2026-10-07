@@ -125,7 +125,6 @@ def test_a_head_request_sends_no_body(tmp_path):
 
 
 _FROZEN_BARE_FILE_RESPONSE_SITES = {
-    "app/api/agent_runtime.py": 1,
     "app/api/artifacts_reader.py": 3,
     "app/api/cli_artifacts.py": 2,
     "app/api/issues.py": 2,
