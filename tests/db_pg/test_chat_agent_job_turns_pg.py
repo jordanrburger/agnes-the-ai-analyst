@@ -593,3 +593,13 @@ def test_the_inbound_consumer_drops_a_forwarded_message_into_a_job_session(env):
         return texts
 
     assert asyncio.run(run()) == ["do the job"]
+
+
+def test_the_inbound_consumer_delivers_when_the_binding_lookup_fails(env, monkeypatch):
+    from app.chat import agent_job_turns
+
+    async def broken(chat_id):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(agent_job_turns, "open_binding_for_chat", broken)
+    assert asyncio.run(env.mgr._forwarded_turn_refused("chat-unbound", "turn-1")) is False

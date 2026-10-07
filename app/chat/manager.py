@@ -2059,9 +2059,7 @@ class ChatManager:
             live, turn_id, TURN_ERROR, error_kind=error_kind, error_message=live.turn_error_message or error_kind
         )
 
-    def _persist_bound_answer(
-        self, live: LiveSession, frame: dict, turn_id: str | None
-    ) -> agent_job_turns.BoundWrite:
+    def _persist_bound_answer(self, live: LiveSession, frame: dict, turn_id: str | None) -> agent_job_turns.BoundWrite:
         if self._agent_job_turns.get(live.chat_id, turn_id) is None:
             return agent_job_turns.BoundWrite.UNBOUND
         content = frame.get("content", "")
@@ -2175,8 +2173,10 @@ class ChatManager:
             logger.info("inbound consumer: dropping a forwarded message for %s (agent job %s)", chat_id, busy.job_id)
             return True
         except Exception:
-            logger.warning("inbound consumer: agent job binding lookup for %s failed; dropping", chat_id, exc_info=True)
-            return True
+            logger.warning(
+                "inbound consumer: agent job binding lookup for %s failed; delivering", chat_id, exc_info=True
+            )
+            return False
         return False
 
     async def _rebind_jobs_for_takeover(self, chat_id: str) -> None:
