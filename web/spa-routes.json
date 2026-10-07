@@ -214,6 +214,22 @@
       "admin": false
     },
     {
+      "path": "/marketplace/guide/curated",
+      "spa": true,
+      "legacy": false,
+      "title": "Submit a skill or plugin to Curated Marketplace",
+      "chrome": "app",
+      "admin": false
+    },
+    {
+      "path": "/marketplace/guide/flea",
+      "spa": true,
+      "legacy": false,
+      "title": "Upload to Flea Market",
+      "chrome": "app",
+      "admin": false
+    },
+    {
       "path": "/documentation/{slug}",
       "spa": false,
       "title": "Documentation",
