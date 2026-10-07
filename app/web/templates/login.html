@@ -190,7 +190,7 @@
                     'sso_wrong_tenant': "This account belongs to a different organization than the one configured for SSO sign-in here.",
                     'sso_wrong_issuer': "This sign-in came from a different identity provider than the one configured for SSO sign-in here.",
                     'sso_wrong_audience': "Your identity provider issued this sign-in for a different application. Contact your administrator.",
-                    'sso_email_unverified': "Your identity provider reports this account's email as unverified. Verify it there, then try again.",
+                    'sso_email_unverified': "Your identity provider reports this account’s email as unverified. Verify it there, then try again.",
                     'sso_identity_conflict': "This email address is already associated with a different external identity. Contact your " ~ (instance_brand or "Agnes") ~ " administrator to resolve the conflict.",
                 } %}
                 {% if _err and _err_messages.get(_err) %}
