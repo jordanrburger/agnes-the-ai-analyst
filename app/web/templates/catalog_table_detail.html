@@ -265,7 +265,7 @@
           if (typeof d === 'string' && d) msg = d;
           else if (d && typeof d === 'object') {
             msg = (typeof d.hint === 'string' && d.hint) || (typeof d.message === 'string' && d.message) || (typeof d.reason === 'string' && d.reason) || msg;
-            if (typeof d.connect_url === 'string' && /^https?:\/\//i.test(d.connect_url)) link = d.connect_url;
+            if (typeof d.connect_url === 'string' && /^(https?:\/\/|\/(?!\/))/i.test(d.connect_url)) link = d.connect_url;
             if (Array.isArray(d.columns)) protectedCols = d.columns.filter(function (c) { return typeof c === 'string' && c; });
           }
         } catch (_) {}
