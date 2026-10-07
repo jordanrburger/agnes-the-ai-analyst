@@ -11450,6 +11450,8 @@ def _tree_node(item_id: str, still_there: Dict[str, str]) -> Optional[Dict[str, 
         return None
     if parents[item_id] is None:
         return {"id": item_id, "root": {}, "parentReference": {"driveId": "b!drive1"}}
+    if parents[item_id] == "":
+        return {"id": item_id, "parentReference": {"driveId": "b!drive1"}}
     return {"id": item_id, "parentReference": {"driveId": "b!drive1", "id": parents[item_id]}}
 
 
@@ -11503,6 +11505,52 @@ class TestListingReconcile:
         assert FakeIngestor.instances[-1].deleted == ["graph:gone"]
         assert report["reconciled_deleted"] == 1
         assert "graph:moved" in FakeIngestor._collection_of
+
+    def test_an_unlisted_document_whose_parent_graph_does_not_name_is_kept(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"orphan": "HR/orphan.docx"})
+        _install_graph(
+            monkeypatch,
+            _folder_listing_handler(
+                [_file_item("kept", parent_path="/drives/b!drive1/root:/HR")], ["HR"] * 5, still_there={"orphan": ""}
+            ),
+        )
+
+        report = _run(_connection([_hr_scope(rel_root="HR")]), monkeypatch)
+
+        assert report["reconciled_deleted"] == 0
+        assert "graph:orphan" in FakeIngestor._collection_of
+
+    def test_a_scope_removed_while_it_was_crawled_is_not_reconciled(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "HR/old.docx"})
+        connection = _connection([_hr_scope(rel_root="HR")])
+        repo = FakeSourceConnectionsRepo(connection)
+        monkeypatch.setattr(repo, "list", lambda: [_connection([])])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: repo)
+        _install_graph(
+            monkeypatch,
+            _folder_listing_handler([_file_item("kept", parent_path="/drives/b!drive1/root:/HR")], ["HR"] * 5),
+        )
+
+        report = crawler.run_builtin_crawl({"connection_id": "conn1"})
+
+        assert report["reconciled_deleted"] == 0
+        assert "graph:gone" in FakeIngestor._collection_of
+
+    def test_ancestor_folders_are_looked_up_once_per_reconcile(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"m1": "HR/m1.docx", "m2": "HR/m2.docx"})
+        seen = _install_graph(
+            monkeypatch,
+            _folder_listing_handler(
+                [_file_item("kept", parent_path="/drives/b!drive1/root:/HR")],
+                ["HR"] * 5,
+                still_there={"m1": "01PRIV", "m2": "01PRIV"},
+            ),
+        )
+
+        report = _run(_connection([_hr_scope(rel_root="HR")]), monkeypatch)
+
+        assert report["reconciled_deleted"] == 2
+        assert sum("/items/01PRIV" in url for url in seen) == 1
 
     def test_an_unlisted_document_moved_out_of_every_scope_of_the_collection_is_removed(self, crawl_env, monkeypatch):
         _seed_documents("col1", {"moved": "HR/moved.docx"})

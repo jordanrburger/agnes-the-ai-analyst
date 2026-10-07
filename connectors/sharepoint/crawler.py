@@ -6629,31 +6629,46 @@ async def _item_left_the_collection(
     *,
     feeding_folder_ids: frozenset,
     whole_drive_fed: bool,
+    fed_by_folder: Dict[str, bool],
 ) -> bool:
     try:
-        body = await transport.get_json(f"{GRAPH_BASE}/drives/{drive_id}/items/{item_id}?$select=id,parentReference")
+        body = await transport.get_json(
+            f"{GRAPH_BASE}/drives/{drive_id}/items/{item_id}?$select=id,parentReference,root"
+        )
     except SharePointGraphError as exc:
         return exc.status_code == 404
     except GraphGone:
         return False
+    if str((body.get("parentReference") or {}).get("driveId") or drive_id) != drive_id:
+        return True
+    if whole_drive_fed:
+        return False
+    visited: List[str] = []
     for _hop in range(_MAX_PARENT_HOPS):
-        parent = body.get("parentReference") or {}
-        if str(parent.get("driveId") or drive_id) != drive_id:
-            return True
-        if whole_drive_fed:
+        if body.get("root") is not None:
+            fed = False
+            break
+        parent_id = str((body.get("parentReference") or {}).get("id") or "")
+        if not parent_id:
             return False
-        parent_id = parent.get("id")
-        if not parent_id or body.get("root") is not None:
-            return True
-        if str(parent_id) in feeding_folder_ids:
-            return False
+        if parent_id in feeding_folder_ids:
+            fed = True
+            break
+        if parent_id in fed_by_folder:
+            fed = fed_by_folder[parent_id]
+            break
+        visited.append(parent_id)
         try:
             body = await transport.get_json(
                 f"{GRAPH_BASE}/drives/{drive_id}/items/{parent_id}?$select=id,parentReference,root"
             )
         except (SharePointGraphError, GraphGone):
             return False
-    return False
+    else:
+        return False
+    for folder_id in visited:
+        fed_by_folder[folder_id] = fed
+    return not fed
 
 
 async def _reconcile_unlisted_documents(
@@ -6680,6 +6695,12 @@ async def _reconcile_unlisted_documents(
     try:
         connections = [c for c in source_connections_repo().list() if c.get("source_type") == "sharepoint"]
         feeds = scope_index(connections).get(ctx.collection_id, [])
+        if not any(
+            str(connection.get("id")) == connection_id and str(scope.get("source_scope_id")) == ctx.source_scope_id
+            for connection, scope in feeds
+        ):
+            logger.warning("sharepoint crawl: %s — its Scope no longer feeds the Collection, not reconciling", label)
+            return
         others = [
             feeding_scope(scope)
             for connection, scope in feeds
@@ -6719,6 +6740,7 @@ async def _reconcile_unlisted_documents(
         for _connection, scope in feeds
         if scope_kind(str(scope.get("source_scope_id") or "")) == "folder" and scope.get("drive_id") == target.drive_id
     )
+    fed_by_folder: Dict[str, bool] = {}
     try:
         for stable_id in stable_ids_to_remove(
             owned_documents=owned, seen_item_ids=listed_item_ids, ownership=ownership
@@ -6733,6 +6755,7 @@ async def _reconcile_unlisted_documents(
                 stable_id.removeprefix(GRAPH_STABLE_ID_PREFIX),
                 feeding_folder_ids=feeding_folder_ids,
                 whole_drive_fed=whole_drive_fed,
+                fed_by_folder=fed_by_folder,
             ):
                 continue
             if await _run_blocking(None, ingestor.delete, ctx.collection_id, stable_id):

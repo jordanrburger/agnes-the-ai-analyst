@@ -481,7 +481,8 @@ target owns that the listing did not return. The run report counts them as
   document is removed when the item is gone (`404`), sits on another drive,
   or no longer lies under the root folder of any Scope that feeds the
   Collection. That last check walks the item's parent folders by id, so a
-  renamed Scope root never misleads it. A file moved to another folder the
+  renamed Scope root never misleads it; an item whose parent Graph does not
+  name is kept, and each folder is looked up at most once per target. A file moved to another folder the
   same Collection is fed from (a sibling shard's folder, another Scope's
   folder) is kept, and the crawl that lists its new place updates its path.
   This costs one call per candidate plus one per parent level when the file
@@ -491,7 +492,9 @@ target owns that the listing did not return. The run report counts them as
   connection, so a renamed root is picked up at the next crawl. The
   reconcile reads the other Scopes' roots from there, with no Graph call.
 - **Nothing is removed** when the listing was stopped, timed out, failed or
-  was refused access; for a document written after the listing began; when
+  was refused access; when the target's own Scope no longer feeds the
+  Collection by the end of the listing; for a document written after the
+  listing began; when
   a folder target's folder moved during the listing; for an anonymised or a
   site Scope; when the same Collection is also fed from another drive, by a
   whole-drive Scope on the same drive, or by a folder Scope with no stored
