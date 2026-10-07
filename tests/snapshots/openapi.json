@@ -13112,6 +13112,60 @@
         "title": "ContentSystemUpdateBody",
         "type": "object"
       },
+      "ContributedSkillResponse": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "detail_url": {
+            "title": "Detail Url",
+            "type": "string"
+          },
+          "granted_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted Group"
+          },
+          "marketplace_slug": {
+            "title": "Marketplace Slug",
+            "type": "string"
+          },
+          "plugin_count": {
+            "title": "Plugin Count",
+            "type": "integer"
+          },
+          "plugin_name": {
+            "title": "Plugin Name",
+            "type": "string"
+          },
+          "skill_name": {
+            "title": "Skill Name",
+            "type": "string"
+          },
+          "skill_url": {
+            "title": "Skill Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill_name",
+          "plugin_name",
+          "description",
+          "marketplace_slug",
+          "detail_url",
+          "skill_url",
+          "plugin_count"
+        ],
+        "title": "ContributedSkillResponse",
+        "type": "object"
+      },
       "CoverageTagCreate": {
         "properties": {
           "resource_id": {
@@ -53458,9 +53512,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Post Contributed Skill Api Admin Contributed Skills Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ContributedSkillResponse"
                 }
               }
             },

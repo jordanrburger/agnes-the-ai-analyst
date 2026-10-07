@@ -236,7 +236,6 @@ PATCH /api/memory/admin/{item_id}
 POST /api/admin/analytics/migrate
 POST /api/admin/cache-warmup/run
 POST /api/admin/configure
-POST /api/admin/contributed-skills
 POST /api/admin/data-packages
 POST /api/admin/data-packages/builder/turn
 POST /api/admin/data-packages/{pkg_id}/restore
