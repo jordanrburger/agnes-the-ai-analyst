@@ -35,13 +35,11 @@ import re
 from app.web.spa import load_spa_routes
 from app.web.admin_nav import (
     ADMIN_NAV_HOME,
-    ADMIN_NAV_REQUESTS,
     ADMIN_NAV_OFFNAV,
     ADMIN_NAV_SECTIONS,
     resolve_active_href,
     resolve_active_section_key,
     resolve_home_active,
-    resolve_requests_active,
     resolve_section_tabs,
 )
 
@@ -174,7 +172,7 @@ def _section_entries(section: dict) -> list[dict]:
 def _all_nav_prefixes() -> list[str]:
     # The hub row first — it is a nav entry like any other now, just one that
     # lives above the sections rather than inside one.
-    prefixes = [ADMIN_NAV_HOME["href"], *ADMIN_NAV_REQUESTS["match"]]
+    prefixes = [ADMIN_NAV_HOME["href"]]
     for section in ADMIN_NAV_SECTIONS:
         # A tabless destination (Access) carries its own `match` and has no
         # children, so the section's own prefixes count too.
@@ -1468,42 +1466,33 @@ def test_the_phone_menu_is_a_drawer_over_the_page():
     assert '"Close menu"' in nav
     assert 'e.key !== "Tab"' in nav and "first.focus();" in nav and "last.focus();" in nav, "Tab escaped behind the drawer"
     assert 'matchMedia("(max-width: 1024px)")' in nav
-def test_the_requests_row_badge_is_the_sum_of_the_request_signals():
-    from app.services.admin_dashboard import ResolvedSignal
-    from app.web.admin_signals import ZONE_NEEDS_YOU, Signal
-    from app.web.router import _admin_nav_attention
 
-    def resolved(key, severity, href, count):
-        signal = Signal(count=count, href=href, blurb="")
-        return ResolvedSignal(key=key, title=key, zone=ZONE_NEEDS_YOU, severity=severity, signal=signal)
 
-    counts = _admin_nav_attention(
-        {
-            "needs_you": [
-                resolved("agent_share_requests", "action", "/admin/requests", 2),
-                resolved("store_submissions", "action", "/admin/store/submissions", 3),
-                resolved("memory_items", "action", "/admin/corporate-memory", 4),
-                # Hygiene, not a request: never part of the Requests badge.
-                resolved("ungranted_plugins", "warn", "/admin/access", 7),
-            ]
-        }
+def test_agents_item_carries_its_own_tab_strip():
+    """Agents is one sidebar row (an item of a group) with a two-tab strip on
+    its pages: the inventory and the share requests waiting for a decision."""
+
+    def strip(path):
+        return [(t["label"], t["href"], t["active"]) for t in resolve_section_tabs(path)]
+
+    assert strip("/admin/agents") == [
+        ("All agents", "/admin/agents", True),
+        ("Requests", "/admin/agents/requests", False),
+    ]
+    assert strip("/admin/agents/requests") == [
+        ("All agents", "/admin/agents", False),
+        ("Requests", "/admin/agents/requests", True),
+    ]
+    # The sidebar still lights the one Agents row on both pages.
+    assert resolve_active_href("/admin/agents/requests") == "/admin/agents"
+    # Other group items stay strip-less.
+    assert resolve_section_tabs("/admin/issues") == []
+
+
+def test_there_is_no_standalone_requests_page_or_menu_row():
+    hrefs = [e["href"] for s in ADMIN_NAV_SECTIONS for e in _section_entries(s)]
+    assert "/admin/requests" not in hrefs
+    agents = next(
+        e for s in ADMIN_NAV_SECTIONS for e in s.get("items", ()) if e["href"] == "/admin/agents"
     )
-    assert counts["/admin/requests"] == 9
-    # The queues that own a page keep their own badge too.
-    assert counts["/admin/store/submissions"] == 3
-    assert counts["/admin/corporate-memory"] == 4
-
-
-def test_the_requests_row_sits_right_after_overview_with_its_gloss(seeded_app):
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    resp = c.get("/admin/users", headers={"Authorization": f"Bearer {token}"})
-    assert resp.status_code == 200, resp.text
-    nav = _rail_admin_menu(resp.text)
-    assert nav.index('href="/admin"') < nav.index('href="/admin/requests"') < nav.index("rail-admin-nav__label")
-    assert f'title="{ADMIN_NAV_REQUESTS["gloss"]}"' in nav
-    assert ADMIN_NAV_REQUESTS["gloss"] == "Everything waiting for an admin decision"
-    assert resolve_requests_active("/admin/requests") is True
-    assert resolve_requests_active("/admin/agents") is False
-
-
+    assert agents["gloss"] == "Every agent people built, and requests to share one"

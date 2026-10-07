@@ -48,19 +48,20 @@
       "entity": "mcp_tool"
     },
     {
-      "path": "/admin/requests",
-      "spa": true,
-      "title": "Requests",
-      "chrome": "admin",
-      "admin": true,
-      "legacy": false
-    },
-    {
       "path": "/admin/agents",
       "spa": true,
       "title": "Agents",
       "chrome": "admin",
       "admin": true,
+      "section_tabs": true
+    },
+    {
+      "path": "/admin/agents/requests",
+      "spa": true,
+      "title": "Agent share requests",
+      "chrome": "admin",
+      "admin": true,
+      "legacy": false,
       "section_tabs": true
     },
     {

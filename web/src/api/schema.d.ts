@@ -6539,28 +6539,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/requests/summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Requests Summary
-         * @description One entry per request type that has something waiting, in overview
-         *     order. Types with nothing waiting (or switched off on this instance) are
-         *     omitted; ``total`` is the sum of the counts.
-         */
-        get: operations["requests_summary_api_admin_requests_summary_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/admin/resource-types": {
         parameters: {
             query?: never;
@@ -40713,26 +40691,6 @@ export interface components {
              */
             mentions?: string[] | null;
         };
-        /** RequestTypeSummary */
-        RequestTypeSummary: {
-            /** Count */
-            count: number;
-            /** Href */
-            href: string;
-            /** Key */
-            key: string;
-            /** Label */
-            label: string;
-            /** Oldest At */
-            oldest_at?: string | null;
-        };
-        /** RequestsSummary */
-        RequestsSummary: {
-            /** Total */
-            total: number;
-            /** Types */
-            types: components["schemas"]["RequestTypeSummary"][];
-        };
         /** RescopeSurfaceResponse */
         RescopeSurfaceResponse: {
             /** Email */
@@ -57922,51 +57880,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    requests_summary_api_admin_requests_summary_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RequestsSummary"];
                 };
             };
             /** @description Not authenticated */

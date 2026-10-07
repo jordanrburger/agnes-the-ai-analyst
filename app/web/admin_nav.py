@@ -139,18 +139,6 @@ from urllib.parse import parse_qs
 # primary rail, one tier up — see admin-nav.css's header).
 ADMIN_NAV_HOME: dict = {"label": "Overview", "href": "/admin"}
 
-# The decision queue, right under Overview and outside every section for the
-# same reason: it is a place of its own, not a member of a job. Overview says
-# what is going on; Requests is what is still waiting for a yes or no. Its
-# badge is the sum of the request-like signals (`admin_signals.
-# REQUEST_SIGNAL_LABELS`), added in `router._admin_nav_attention`.
-ADMIN_NAV_REQUESTS: dict = {
-    "label": "Requests",
-    "href": "/admin/requests",
-    "gloss": "Everything waiting for an admin decision",
-    "match": ["/admin/requests"],
-}
-
 # `divider_before` — the LABEL of the half this section opens. The partial
 # renders a small labelled rule above the row; the text lives here rather than
 # in the template so both the split AND its wording are part of the pinned IA,
@@ -375,8 +363,21 @@ ADMIN_NAV_SECTIONS: list[dict] = [
             {
                 "label": "Agents",
                 "href": "/admin/agents",
-                "gloss": "Every agent people built — owner, reach, who can use it",
+                "gloss": "Every agent people built, and requests to share one",
                 "match": ["/admin/agents"],
+                # An ITEM with a tab strip of its own — the one exception to
+                # "tabs belong to destinations". Agents is a row of this group,
+                # but share requests are a second page of the same job, not a
+                # second row. `resolve_section_tabs` renders these whenever the
+                # path is on this item; the sidebar still shows one row.
+                "tabs": [
+                    {"label": "All agents", "href": "/admin/agents", "match": ["/admin/agents"]},
+                    {
+                        "label": "Requests",
+                        "href": "/admin/agents/requests",
+                        "match": ["/admin/agents/requests"],
+                    },
+                ],
             },
             {
                 "label": "Submissions",
@@ -731,7 +732,8 @@ def resolve_section_tabs(path: str, query: str = "") -> list[dict]:
     bare path.
 
     Returns ``[]`` for three legitimate reasons: the path is in a legacy
-    disclosure GROUP (its rows are the sidebar's, not a strip's), the section
+    disclosure GROUP on an item without tabs (its rows are the sidebar's, not
+    a strip's; an item with its own ``tabs`` renders them), the section
     is a tabless destination, or the path is off-nav entirely
     (``ADMIN_NAV_OFFNAV``). `_admin_tabs.html` renders nothing in each case, so
     a page never sprouts a one-tab strip.
@@ -749,6 +751,21 @@ def resolve_section_tabs(path: str, query: str = "") -> list[dict]:
         if section["key"] != key:
             continue
         tabs = section.get("tabs") or []
+        if not tabs:
+            # A GROUP's item may carry a strip of its own (Agents → Requests).
+            # Its tabs resolve like a destination's, against their own prefixes.
+            item = next((i for i in section.get("items") or [] if i["href"] == active_href), None)
+            tabs = (item or {}).get("tabs") or []
+            if tabs:
+                active_href = max(
+                    (
+                        (len(prefix), tab["href"])
+                        for tab in tabs
+                        for prefix in tab["match"]
+                        if _prefix_hit(path, prefix)
+                    ),
+                    default=(0, None),
+                )[1]
         # Pass 1 — does a lens tab win? At most one can: the first whose path
         # is the current path AND whose query pair is present in the request.
         lens_href: str | None = None
@@ -821,11 +838,6 @@ def attention_counts(signals: Iterable[tuple[str, int]]) -> dict[str, int]:
         if key:
             counts["section:" + key] = counts.get("section:" + key, 0) + count
     return counts
-
-
-def resolve_requests_active(path: str) -> bool:
-    """Whether the Requests row (``ADMIN_NAV_REQUESTS``) is the active one."""
-    return any(_prefix_hit(path, prefix) for prefix in ADMIN_NAV_REQUESTS["match"])
 
 
 def resolve_home_active(path: str) -> bool:

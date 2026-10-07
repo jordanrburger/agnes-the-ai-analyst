@@ -102,18 +102,19 @@ def _admin_nav_paths() -> set[str]:
     from app.web.admin_nav import (
         ADMIN_NAV_DOCS,
         ADMIN_NAV_HOME,
-        ADMIN_NAV_REQUESTS,
         ADMIN_NAV_OFFNAV,
         ADMIN_NAV_SECTIONS,
         _section_entries,
     )
 
-    hrefs = {ADMIN_NAV_HOME["href"], ADMIN_NAV_REQUESTS["href"]}
+    hrefs = {ADMIN_NAV_HOME["href"]}
     for section in ADMIN_NAV_SECTIONS:
         if section.get("href"):
             hrefs.add(section["href"])
         for entry in _section_entries(section):
             hrefs.add(entry["href"])
+            # An item may carry a tab strip of its own (Agents → Requests).
+            hrefs |= {tab["href"] for tab in entry.get("tabs", ())}
     hrefs |= {e["href"] for e in ADMIN_NAV_OFFNAV}
     hrefs |= {e["href"] for e in ADMIN_NAV_DOCS}
     return {h.split("?", 1)[0].rstrip("/") or "/" for h in hrefs}

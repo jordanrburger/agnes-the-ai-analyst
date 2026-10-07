@@ -3,9 +3,9 @@ import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApiClient } from '../../api/client'
-import type { Bootstrap } from '../../bootstrap'
-import { createAppRouter } from '../../router'
+import { createApiClient } from '../../../api/client'
+import type { Bootstrap } from '../../../bootstrap'
+import { createAppRouter } from '../../../router'
 
 const PAGE = '/admin/agents'
 
@@ -349,7 +349,7 @@ describe('AdminAgentsPage', () => {
       const row = within(rowOf('Pipeline notes'))
       expect(row.getByRole('link', { name: 'Share pending' })).toHaveAttribute(
         'href',
-        '/admin/requests#request-r1',
+        '/admin/agents/requests#request-r1',
       )
       expect(row.queryByTestId('pending-request')).toBeNull()
       expect(row.queryByRole('button', { name: /^Approve/ })).toBeNull()

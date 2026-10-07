@@ -817,17 +817,14 @@ templates.env.globals["view_as_state"] = _view_as_state
 from app.web.admin_nav import (
     ADMIN_NAV_DOCS,
     ADMIN_NAV_HOME,
-    ADMIN_NAV_REQUESTS,
     ADMIN_NAV_SECTIONS,
     attention_counts,
     resolve_active_href,
     resolve_active_section_key,
     resolve_home_active,
-    resolve_requests_active,
     resolve_section_tabs,
     visible_sections,
 )
-from app.web.admin_signals import REQUEST_SIGNAL_LABELS
 from app.web.browse_destinations import DATA_PACKAGES, MARKETPLACE, MEMORY, Destination, section_owner
 
 vocabulary.install(templates.env)
@@ -837,8 +834,6 @@ templates.env.globals["admin_nav_home"] = ADMIN_NAV_HOME
 templates.env.globals["admin_nav_active_href"] = resolve_active_href
 templates.env.globals["admin_nav_active_section_key"] = resolve_active_section_key
 templates.env.globals["admin_nav_home_active"] = resolve_home_active
-templates.env.globals["admin_nav_requests"] = ADMIN_NAV_REQUESTS
-templates.env.globals["admin_nav_requests_active"] = resolve_requests_active
 
 
 @jinja2.pass_context
@@ -857,16 +852,11 @@ def _admin_nav_attention(ctx) -> dict[str, int]:
         resolved = ctx.get("needs_you")
         if resolved is None:
             resolved = resolve_waiting_decisions()
-        waiting = [
-            item for item in resolved if item.signal is not None and not item.failed and item.severity == "action"
-        ]
-        counts = attention_counts((urlsplit(item.signal.href).path, item.count) for item in waiting)
-        # The Requests row carries the SUM of the request-like signals, which
-        # each still badge the page that owns their queue as well.
-        requests_total = sum(item.count for item in waiting if item.key in REQUEST_SIGNAL_LABELS)
-        if requests_total:
-            counts[ADMIN_NAV_REQUESTS["href"]] = requests_total
-        return counts
+        return attention_counts(
+            (urlsplit(item.signal.href).path, item.count)
+            for item in resolved
+            if item.signal is not None and not item.failed and item.severity == "action"
+        )
     except Exception:
         logger.warning("rail: admin attention counts unavailable", exc_info=True)
         return {}

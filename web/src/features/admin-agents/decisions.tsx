@@ -17,6 +17,8 @@ interface Deps {
   queryClient: QueryClient
   queryKey: readonly unknown[]
   toast: (text: string, kind?: ToastKind) => void
+  /** After a request was approved or declined (not on a failed save). */
+  onDecided?: (requestId: string, decision: ShareDecision) => void
 }
 
 interface Vars {
@@ -39,7 +41,7 @@ export function approveEveryoneCopy(row: AdminAgentRow) {
     the mutation and its toasts. Returns the handlers for the request blocks and
     the dialogs to render (inside the side panel when one is open, so they
     stack above it). */
-export function useShareDecisions({ client, queryClient, queryKey, toast }: Deps) {
+export function useShareDecisions({ client, queryClient, queryKey, toast, onDecided }: Deps) {
   const reasonId = useId()
   const [step, setStep] = useState<Step | null>(null)
   const [reason, setReason] = useState('')
@@ -67,6 +69,7 @@ export function useShareDecisions({ client, queryClient, queryKey, toast }: Deps
         )
       }
       close()
+      onDecided?.(request.request_id, decision)
       return queryClient.invalidateQueries({ queryKey })
     },
     onError: (error: Error) => {

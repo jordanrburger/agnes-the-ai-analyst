@@ -3,11 +3,11 @@ import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApiClient } from '../../api/client'
-import type { Bootstrap } from '../../bootstrap'
-import { createAppRouter } from '../../router'
+import { createApiClient } from '../../../api/client'
+import type { Bootstrap } from '../../../bootstrap'
+import { createAppRouter } from '../../../router'
 
-const PAGE = '/admin/requests'
+const PAGE = '/admin/agents/requests'
 
 type Handler = (req: Request) => Response | Promise<Response>
 const handlers = new Map<string, Handler>()
@@ -117,37 +117,15 @@ const INVENTORY = {
   leaver_tokens: 0,
   owners: 2,
 }
-const SUMMARY = {
-  total: 5,
-  types: [
-    {
-      key: 'store_submissions',
-      label: 'Submissions to review',
-      count: 2,
-      oldest_at: '2026-10-03T08:00:00Z',
-      href: '/admin/store/submissions?status=blocked_inline',
-    },
-    {
-      key: 'agent_share_requests',
-      label: 'Agent shares to approve',
-      count: 3,
-      oldest_at: '2026-10-03T09:00:00Z',
-      href: '/admin/requests',
-    },
-    {
-      key: 'memory_items',
-      label: 'Corporate memory to approve',
-      count: 1,
-      oldest_at: null,
-      href: '/admin/corporate-memory',
-    },
-  ],
-}
 const NOTHING = { ...INVENTORY, rows: [], total: 0, owners: 0, pending_total: 0 }
+
+const TABS = [
+  { label: 'All agents', href: '/admin/agents', active: false },
+  { label: 'Requests', href: '/admin/agents/requests', active: true },
+]
 
 function mount(overrides: Record<string, Handler> = {}, entry: string = PAGE) {
   handlers.set('GET /api/admin/agents', () => json(INVENTORY))
-  handlers.set('GET /api/admin/requests/summary', () => json(SUMMARY))
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -158,7 +136,7 @@ function mount(overrides: Record<string, Handler> = {}, entry: string = PAGE) {
     csrf_token: 'csrf-test',
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: PAGE,
-    routes: [{ path: PAGE, spa: true }],
+    routes: [{ path: PAGE, spa: true, section_tabs: TABS }],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [entry] }))
   render(
@@ -170,23 +148,35 @@ function mount(overrides: Record<string, Handler> = {}, entry: string = PAGE) {
 }
 
 const cards = () => screen.getAllByTestId('request-card')
+const loaded = () => screen.findAllByTestId('request-group')
 
-describe('AdminRequestsPage', () => {
-  it('names the page and says that decided items leave it', async () => {
+describe('Agents → Requests tab', () => {
+  it('sits under Content → Agents and says that decided items leave it', async () => {
     mount()
-    await screen.findByText('Agent shares (3)')
-    expect(screen.getByRole('heading', { level: 1, name: 'Requests' })).toBeInTheDocument()
-    expect(screen.getByText('Admin')).toBeInTheDocument()
+    await loaded()
+    expect(screen.getByRole('heading', { level: 1, name: 'Agents' })).toBeInTheDocument()
+    expect(screen.getByText('Content')).toBeInTheDocument()
     expect(
       screen.getByText(
-        'Everything waiting for an admin decision. Items leave this list once someone decides.',
+        'Requests to share an agent with a group. Each one leaves this list once an admin decides.',
       ),
     ).toBeInTheDocument()
   })
 
+  it('shows the All agents and Requests tabs with Requests selected', async () => {
+    mount()
+    await loaded()
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs.map((t) => t.textContent)).toEqual(['All agents', 'Requests'])
+    expect(tabs[0]).toHaveAttribute('href', '/admin/agents')
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'false')
+    expect(tabs[1]).toHaveAttribute('href', '/admin/agents/requests')
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('groups requests by agent, oldest first, with group size, reach, draft state and asker', async () => {
     mount()
-    await screen.findByText('Agent shares (3)')
+    await loaded()
     const groups = screen.getAllByTestId('request-group') as [HTMLElement, HTMLElement]
     expect(groups).toHaveLength(2)
     // Revenue helper's request (3 Oct) is older than any of Pipeline notes' (5 and 7 Oct).
@@ -239,46 +229,14 @@ describe('AdminRequestsPage', () => {
           ],
         }),
     })
-    await screen.findByText('Agent shares (1)')
+    await loaded()
     const group = within(screen.getAllByTestId('request-group')[0] as HTMLElement)
     expect(group.queryByText(/Would reach/)).toBeNull()
     expect(group.getByText('Nothing attached yet')).toBeInTheDocument()
   })
 
-  it('lists the other request types with count, oldest date and a Review link', async () => {
-    mount()
-    await screen.findByText('Other requests')
-    const submissions = screen.getByText('Submissions to review').closest('li') as HTMLElement
-    expect(within(submissions).getByText('2 · oldest 3 Oct')).toBeInTheDocument()
-    expect(within(submissions).getByRole('link', { name: /Review/ })).toHaveAttribute(
-      'href',
-      '/admin/store/submissions?status=blocked_inline',
-    )
-    const memory = screen.getByText('Corporate memory to approve').closest('li') as HTMLElement
-    expect(within(memory).getByText('1')).toBeInTheDocument()
-    // Agent shares are shown as cards above, not as a second row.
-    expect(screen.queryByText('Agent shares to approve')).toBeNull()
-  })
-
-  it('shows only the share queue when nothing else waits', async () => {
-    mount({
-      'GET /api/admin/requests/summary': () => json({ total: 3, types: [SUMMARY.types[1]] }),
-    })
-    await screen.findByText('Agent shares (3)')
-    expect(screen.queryByText('Other requests')).toBeNull()
-  })
-
-  it('shows only other requests when no share waits', async () => {
-    mount({ 'GET /api/admin/agents': () => json(NOTHING) })
-    await screen.findByText('Other requests')
-    expect(screen.queryByText(/Agent shares/)).toBeNull()
-  })
-
   it('says nothing is waiting when no queue has anything', async () => {
-    mount({
-      'GET /api/admin/agents': () => json(NOTHING),
-      'GET /api/admin/requests/summary': () => json({ total: 0, types: [] }),
-    })
+    mount({ 'GET /api/admin/agents': () => json(NOTHING) })
     expect(await screen.findByText('Nothing is waiting for you.')).toBeInTheDocument()
   })
 
@@ -302,8 +260,8 @@ describe('AdminRequestsPage', () => {
   it('highlights and scrolls to the card named by #request-<id>', async () => {
     const scroll = vi.fn()
     Element.prototype.scrollIntoView = scroll
-    mount({}, '/admin/requests#request-r2')
-    await screen.findByText('Agent shares (3)')
+    mount({}, '/admin/agents/requests#request-r2')
+    await loaded()
     await waitFor(() => expect(scroll).toHaveBeenCalled())
     const marked = cards().filter((c) => c.dataset.highlighted === 'true')
     expect(marked).toHaveLength(1)
@@ -312,22 +270,12 @@ describe('AdminRequestsPage', () => {
     ).toBeInTheDocument()
   })
 
-  it('narrows to agent shares on ?type=agent_share', async () => {
-    mount({}, '/admin/requests?type=agent_share')
-    await screen.findByText('Agent shares (3)')
-    expect(screen.queryByText('Other requests')).toBeNull()
-    expect(screen.getByRole('link', { name: 'Show all requests' })).toHaveAttribute(
-      'href',
-      '/admin/requests',
-    )
-  })
-
   it('opens the agent’s side panel from the agent name', async () => {
     mount({
       'GET /api/admin/agents/a3/sharing-history': () =>
         json({ agent_id: 'a3', approvals_enabled: true, events: [] }),
     })
-    await screen.findByText('Agent shares (3)')
+    await loaded()
     await userEvent.click(screen.getAllByRole('button', { name: 'Open “Pipeline notes”' })[0]!)
     const panel = await screen.findByRole('dialog', { name: 'Pipeline notes' })
     expect(within(panel).getByText('Owned by Dana Novak · Draft')).toBeInTheDocument()
@@ -347,7 +295,7 @@ describe('AdminRequestsPage', () => {
           return json({ id: 'r1' })
         },
       })
-      await screen.findByText('Agent shares (3)')
+      await loaded()
       await userEvent.click(
         screen.getByRole('button', { name: 'Approve sharing “Pipeline notes” with Finance' }),
       )
@@ -366,7 +314,7 @@ describe('AdminRequestsPage', () => {
           return json({ id: 'r2' })
         },
       })
-      await screen.findByText('Agent shares (3)')
+      await loaded()
       await userEvent.click(
         screen.getByRole('button', { name: 'Approve sharing “Pipeline notes” with everyone' }),
       )
@@ -387,7 +335,7 @@ describe('AdminRequestsPage', () => {
           return json({ id: 'r1' })
         },
       })
-      await screen.findByText('Agent shares (3)')
+      await loaded()
       await userEvent.click(
         screen.getByRole('button', { name: 'Decline sharing “Pipeline notes” with Finance' }),
       )
@@ -409,7 +357,7 @@ describe('AdminRequestsPage', () => {
         },
         'PATCH /api/admin/share-requests/r1': () => json({ detail: 'gone' }, 404),
       })
-      await screen.findByText('Agent shares (3)')
+      await loaded()
       await userEvent.click(
         screen.getByRole('button', { name: 'Approve sharing “Pipeline notes” with Finance' }),
       )
@@ -421,7 +369,7 @@ describe('AdminRequestsPage', () => {
       mount({
         'PATCH /api/admin/share-requests/r1': () => json({ detail: 'database is down' }, 500),
       })
-      await screen.findByText('Agent shares (3)')
+      await loaded()
       const approve = screen.getByRole('button', {
         name: 'Approve sharing “Pipeline notes” with Finance',
       })
@@ -450,11 +398,11 @@ describe('AdminRequestsPage', () => {
           return json({ id: 'r1' })
         },
       })
-      await screen.findByText('Agent shares (3)')
+      await loaded()
       await userEvent.click(
         screen.getByRole('button', { name: 'Approve sharing “Pipeline notes” with Finance' }),
       )
-      await screen.findByText('Agent shares (1)')
+      await loaded()
     })
   })
 })

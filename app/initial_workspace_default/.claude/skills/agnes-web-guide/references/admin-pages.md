@@ -7,11 +7,6 @@ ask their admin and name the page.
 
 - `/admin` — Overview: the admin dashboard — what needs attention (failing
   syncs, pending submissions, signals), not a menu.
-- `/admin/requests` — Requests: everything waiting for an admin decision.
-  Agent share requests are decided here (Approve, or Decline with an
-  optional reason); the other waiting kinds (submissions, corporate memory,
-  verification, Studio suggestions) each link to their own page. Items leave
-  the list once decided.
 
 ## Manage
 
@@ -76,9 +71,11 @@ who receives it:
 - `/admin/agents` — every agent people have built, whoever owns it: owner,
   how much of the owner's access it reaches, which groups can use it and
   whether agent tokens are still live for it. Flags agents whose owner has
-  left; an admin can revoke an agent's tokens or delete it from here. An
-  agent with a waiting share request shows a "Share pending" chip that leads
-  to `/admin/requests`.
+  left; an admin can revoke an agent's tokens or delete it from here.
+  The Requests tab (`/admin/agents/requests`) lists agent share requests
+  waiting for a decision (Approve, or Decline with an optional reason); items
+  leave it once decided. An agent with a waiting request shows a "Share
+  pending" chip that leads there.
 - `/admin/store/lint` — advisory quality findings on published skills (body
   size, weak trigger phrasing, likely duplicates). Never blocks publication.
   No sidebar row — reached from the Submissions queue's toolbar.

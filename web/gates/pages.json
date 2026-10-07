@@ -179,7 +179,7 @@
       "masks": []
     },
     {
-      "path": "/admin/requests",
+      "path": "/admin/agents/requests",
       "maxDiffRatio": 0.001,
       "masks": []
     },

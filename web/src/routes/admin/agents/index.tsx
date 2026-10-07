@@ -1,8 +1,8 @@
 import { createFileRoute, useLocation } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
-import { sectionTabsFor } from '../../bootstrap'
-import { useAppToast } from '../../components/Toaster'
+import { sectionTabsFor } from '../../../bootstrap'
+import { useAppToast } from '../../../components/Toaster'
 import {
   ConfirmAction,
   IndexPage,
@@ -11,10 +11,10 @@ import {
   SectionTabs,
   StateView,
   type FacetSelection,
-} from '../../patterns'
-import { adminAgentsApi } from '../../features/admin-agents/api'
-import { AgentPanel } from '../../features/admin-agents/AgentPanel'
-import { useShareDecisions } from '../../features/admin-agents/decisions'
+} from '../../../patterns'
+import { adminAgentsApi } from '../../../features/admin-agents/api'
+import { AgentPanel } from '../../../features/admin-agents/AgentPanel'
+import { useShareDecisions } from '../../../features/admin-agents/decisions'
 import {
   agentColumns,
   AGENT_FACETS,
@@ -28,8 +28,8 @@ import {
   PENDING_UNREADABLE_TEXT,
   WAITING_FACET_KEY,
   WAITING_FACET_VALUE,
-} from '../../features/admin-agents/columns'
-import type { AdminAgentRow } from '../../features/admin-agents/types'
+} from '../../../features/admin-agents/columns'
+import type { AdminAgentRow } from '../../../features/admin-agents/types'
 
 const SUBTITLE =
   "Every agent people have built on this instance, whoever owns it. An agent runs on its owner's access, never on its own — so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves."
@@ -60,7 +60,7 @@ function withFlag(
   return Object.fromEntries(Object.entries(current).filter(([k]) => k !== key))
 }
 
-export const Route = createFileRoute('/admin/agents')({
+export const Route = createFileRoute('/admin/agents/')({
   validateSearch,
   component: AdminAgentsRoute,
 })

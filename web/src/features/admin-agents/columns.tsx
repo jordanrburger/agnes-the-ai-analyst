@@ -223,7 +223,7 @@ function ReachCell({ row }: { row: AdminAgentRow }) {
 }
 
 /** A compact marker that requests wait for this agent — they are decided on
-    the Requests page, not here. Links to the first one. */
+    the Requests tab, not here. Links to the first one. */
 function SharePendingChip({ row }: { row: AdminAgentRow }) {
   const [first] = row.pending_shares
   if (!first) return null
@@ -231,8 +231,8 @@ function SharePendingChip({ row }: { row: AdminAgentRow }) {
   return (
     <div className="tw:mt-1">
       <a
-        href={`/admin/requests#request-${first.request_id}`}
-        title={`${n} ${n === 1 ? 'request' : 'requests'} to share this agent ${n === 1 ? 'is' : 'are'} waiting on the Requests page`}
+        href={`/admin/agents/requests#request-${first.request_id}`}
+        title={`${n} ${n === 1 ? 'request' : 'requests'} to share this agent ${n === 1 ? 'is' : 'are'} waiting on the Requests tab`}
       >
         <Badge variant="pill" color="orange-inverse">
           Share pending

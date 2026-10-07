@@ -103,9 +103,6 @@ class Signal:
     count: int
     href: str
     blurb: str
-    # When the longest-waiting item arrived — only for the queues whose
-    # repository can say so cheaply; the Requests page prints it when present.
-    oldest_at: Optional[datetime] = None
 
 
 @dataclass(frozen=True)
@@ -158,20 +155,12 @@ def _resolve_store_verification() -> Optional[Signal]:
 def _resolve_store_submissions() -> Optional[Signal]:
     from src.repositories import store_submissions_repo
 
-    repo = store_submissions_repo()
-    _, total = repo.list_for_admin(
+    _, total = store_submissions_repo().list_for_admin(
         status=list(_SUBMISSION_REVIEW_STATUSES),
         limit=1,
     )
     if not total:
         return None
-    oldest_rows, _ = repo.list_for_admin(
-        status=list(_SUBMISSION_REVIEW_STATUSES),
-        sort_by="created_at",
-        sort_order="asc",
-        limit=1,
-    )
-    oldest = oldest_rows[0].get("created_at") if oldest_rows else None
     # Rule 2 — same tuple drives the count and the destination's filter.
     href = "/admin/store/submissions?status=" + ",".join(_SUBMISSION_REVIEW_STATUSES)
     return Signal(
@@ -186,7 +175,6 @@ def _resolve_agent_share_requests() -> Optional[Signal]:
     DuckDB-backed instance the feature simply doesn't exist here (not
     "broken"), so this returns `None` BEFORE calling the repo rather than
     letting `RequiresPostgresBackend` degrade the row to "could not be
-        oldest_at=oldest if isinstance(oldest, datetime) else None,
     checked" forever — same posture as `_resolve_studio_suggestions`'s
     feature-flag early-return."""
     from src.repositories import share_requests_repo, use_pg
@@ -201,7 +189,7 @@ def _resolve_agent_share_requests() -> Optional[Signal]:
     # The card title already says "Agent shares to approve"; the blurb adds the
     # one fact the title can't — how long the oldest request has been waiting.
     blurb = f"Oldest waiting since {oldest.day} {oldest.strftime('%b')}." if oldest is not None else ""
-    return Signal(count=total, href="/admin/requests", blurb=blurb, oldest_at=oldest)
+    return Signal(count=total, href="/admin/agents/requests", blurb=blurb)
 
 
 def _resolve_memory_items() -> Optional[Signal]:
@@ -604,16 +592,3 @@ ADMIN_SIGNALS: list[SignalSpec] = [
 def signals_for_zone(zone: str) -> list[SignalSpec]:
     """Specs in *zone*, in declaration order (which is display order)."""
     return [s for s in ADMIN_SIGNALS if s.zone == zone]
-# The signals that are REQUESTS — something a person asked for and an admin
-# must decide — as opposed to health or hygiene findings. `/admin/requests`
-# is built from exactly these, so its counts and links can never drift from
-# the overview cards. Label = the row's name on the Requests page.
-REQUEST_SIGNAL_LABELS: dict[str, str] = {
-    "agent_share_requests": "Agent shares to approve",
-    "store_submissions": "Submissions to review",
-    "memory_items": "Corporate memory to approve",
-    "store_verification": "Verification requests",
-    "studio_suggestions": "Studio suggestions",
-}
-
-

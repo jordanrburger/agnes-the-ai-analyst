@@ -693,7 +693,7 @@ def test_admin_agents_inventory_lists_pending_share_and_approves_in_place(tmp_pa
 
     signal = _resolve_agent_share_requests()
     assert signal is not None and signal.count == 1
-    assert signal.href == "/admin/requests"
+    assert signal.href == "/admin/agents/requests"
 
     approved = client.patch(
         f"/api/admin/share-requests/{row['pending_shares'][0]['request_id']}",
@@ -975,7 +975,7 @@ def _share_and_get_request(client, env, admin_token, agent_id):
 
 
 def test_queued_request_sends_no_per_request_admin_notification(tmp_path, monkeypatch, pg_engine):
-    # Admins find waiting requests on /admin/requests (and the overview card);
+    # Admins find waiting requests on /admin/agents/requests (and the overview card);
     # a notification per request would duplicate that queue.
     client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
     env = _make_owner_and_group()
