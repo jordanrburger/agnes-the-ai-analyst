@@ -146,7 +146,7 @@ def _user_facing_page_routes() -> set[str]:
         # Matching only the literal `templates.TemplateResponse(` let those
         # three ship invisible to this sweep: real pages with no door would
         # have passed as "just redirects".
-        if "templates.TemplateResponse(" not in body and "_render_library(" not in body:
+        if "templates.TemplateResponse(" not in body and not re.search(r"\b_render_library\s*[(,]", body):
             continue  # a bare redirect is not a page
         path = m.group(1).rstrip("/") or "/"
         if path.startswith("/_debug/") and "_is_debug()" in body:

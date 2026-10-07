@@ -4806,6 +4806,9 @@ KNOWN_UNTESTED = {
     # Grant/revoke a whole MCP source at once — tested in test_keboola_chat_tools.py
     "POST /api/admin/mcp-sources/{source_id}/grants",
     "DELETE /api/admin/mcp-sources/{source_id}/grants/{group_id}",
+    "GET /api/admin/mcp-sources/{source_id}/member-access",
+    "PUT /api/admin/mcp-sources/{source_id}/member-access",
+    "DELETE /api/admin/mcp-sources/{source_id}/member-access",
     "GET /api/admin/mcp-sources",
     "GET /api/admin/mcp-sources/{source_id}",
     "GET /api/admin/mcp-catalog",

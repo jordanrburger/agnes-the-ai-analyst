@@ -956,8 +956,29 @@ all deliberate:
 - **Files the agent writes persist on the host** — they stay in
   `${DATA_DIR}/users/<email>/workspace`, including agent-created
   `node_modules` / `.venv` directories.
-- **Concurrent sessions of the same user share that workspace**
-  (`chat.concurrency_per_user`, default 3). Agent-profile sessions do NOT get
+- **A user's chats share that workspace — there is no per-chat isolation on
+  this provider, by design.** Every plain session of the same user, concurrent
+  (`chat.concurrency_per_user`, default 3) or later, mounts the same
+  workspace read-write, so a file one chat's agent writes there (a script, a
+  snapshot, a `.venv`) is readable and overwritable by every other chat of
+  that user. That is what makes the workspace durable and cheap to deliver;
+  the boundary this provider draws is between users, not between one user's
+  chats. Run `chat.provider: kai-agent` where conversations must not see each
+  other's working files: the engine builds each session's workspace from the
+  instance template plus only that chat's own uploads, and hands it no user
+  files. Two things stay per-chat even here:
+  - **Uploads.** The session's own `uploads/` holds only the files that chat
+    may see, as hard links into the user's upload pool, and is mounted
+    read-only both at `/work/uploads` and over the workspace's own
+    `uploads/`. Read-only matters at `/work` as well: a hard link shares the
+    pool file's inode, so a write through a writable `/work/uploads` would
+    change the file every other chat sees under that name.
+  - **Agent memory.** `.claude/agent-memory.md` is written into a private copy
+    of the session's `.claude`, never through the link into the shared
+    workspace, so one agent's notebook never reaches another chat (an
+    earlier write-through copy is removed when a session is prepared).
+
+  Agent-profile sessions do NOT get
   the shared workspace mount at all: their `.claude`/`CLAUDE.md` are private
   copies, and mounting the workspace root would hand the profiled agent the
   shared originals anyway — so only the targets of the session's data

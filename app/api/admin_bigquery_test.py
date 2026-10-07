@@ -18,6 +18,7 @@ import logging
 import time
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from connectors.bigquery.access import get_bq_access, BqAccessError
@@ -29,8 +30,15 @@ router = APIRouter(prefix="/api/admin/bigquery", tags=["admin"])
 _QUERY_TIMEOUT_SECONDS = 10.0
 
 
-@router.post("/test-connection")
-async def test_connection(_user: dict = Depends(require_admin)):
+class BigQueryTestConnectionResponse(BaseModel):
+    ok: bool
+    billing_project: str
+    data_project: str
+    elapsed_ms: int
+
+
+@router.post("/test-connection", response_model=BigQueryTestConnectionResponse)
+async def test_connection(_user: dict = Depends(require_admin)) -> BigQueryTestConnectionResponse:
     """Run `SELECT 1 AS ok` against BigQuery via the configured BqAccess.
 
     Returns 200 with `{ok, billing_project, data_project, elapsed_ms}` on
@@ -116,9 +124,9 @@ async def test_connection(_user: dict = Depends(require_admin)):
         })
 
     elapsed_ms = int((time.monotonic() - started) * 1000)
-    return {
-        "ok": True,
-        "billing_project": bq.projects.billing,
-        "data_project": bq.projects.data,
-        "elapsed_ms": elapsed_ms,
-    }
+    return BigQueryTestConnectionResponse(
+        ok=True,
+        billing_project=bq.projects.billing,
+        data_project=bq.projects.data,
+        elapsed_ms=elapsed_ms,
+    )

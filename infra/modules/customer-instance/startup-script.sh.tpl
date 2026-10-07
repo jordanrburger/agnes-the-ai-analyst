@@ -2047,6 +2047,11 @@ services:
       retries: 12
 KAIYAML
 
+if agnes_gcp_logging_active "$APP_DIR"; then
+    agnes_kai_overlay_adopt_gcp_logging "$APP_DIR" \
+        || echo "WARN: kai-agent engine logs stay on the local json-file driver this boot — could not add the Cloud Logging driver to docker-compose.kai-agent.yml" >&2
+fi
+
 COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.kai-agent.yml"
 
 # Closes the KAI_AGENT_MATERIALIZE guard: everything above (engine env,

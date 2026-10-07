@@ -218,7 +218,7 @@ def apply_codex(
     from cli.clients import get
 
     if get("codex").detect() is None:
-        return _row("codex", "not_installed", "codex not detected on PATH")
+        return _row("codex", "not_installed", "codex not found on PATH or in the ChatGPT app")
     path = _codex_path()
     tables = codex_tables(server_url, token)
     try:
@@ -305,7 +305,7 @@ def state_codex(grant: dict | None, token: str | None = None) -> Row:
     from cli.clients import get
 
     if get("codex").detect() is None:
-        return _row("codex", "not_installed", "codex not detected on PATH")
+        return _row("codex", "not_installed", "codex not found on PATH or in the ChatGPT app")
     if not grant:
         return _row("codex", "absent")
     try:

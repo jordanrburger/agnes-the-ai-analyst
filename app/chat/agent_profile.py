@@ -1142,8 +1142,7 @@ def materialize_memories(agent_row: dict, session_dir: Path) -> int:
 
     Renders via the shared memory renderer (newest-first, capped to
     ``_MEMORY_BUDGET_CHARS`` via ``select_in_budget``) and writes the result
-    to ``session_dir / ".claude" / "agent-memory.md"``. No active memories
-    (or nothing fits the budget) -> no file is written, returns ``0``.
+    to ``session_dir / ".claude" / "agent-memory.md"``.
 
     This is the read side of agent memory; the write side is the remember
     tool (V1c Task 4).
@@ -1154,13 +1153,24 @@ def materialize_memories(agent_row: dict, session_dir: Path) -> int:
     never block the chat spawn the user is waiting on.
     """
     try:
+        import shutil
+
+        from app.chat.workdir import AGENT_MEMORY_FILENAME
+
         rendered, count = _rendered_memories_with_count(agent_row)
+        claude_dir = session_dir / ".claude"
         if rendered is None:
+            if claude_dir.is_dir() and not claude_dir.is_symlink():
+                (claude_dir / AGENT_MEMORY_FILENAME).unlink(missing_ok=True)
             return 0
 
-        claude_dir = session_dir / ".claude"
+        if claude_dir.is_symlink():
+            claude_dir.unlink()
+            shared = session_dir.parent.parent / "workspace" / ".claude"
+            if session_dir.parent.name == "sessions" and shared.is_dir() and not shared.is_symlink():
+                shutil.copytree(shared, claude_dir, ignore=shutil.ignore_patterns(AGENT_MEMORY_FILENAME))
         claude_dir.mkdir(parents=True, exist_ok=True)
-        (claude_dir / "agent-memory.md").write_text(rendered, encoding="utf-8")
+        (claude_dir / AGENT_MEMORY_FILENAME).write_text(rendered, encoding="utf-8")
         return count
     except Exception:
         logger.exception(
