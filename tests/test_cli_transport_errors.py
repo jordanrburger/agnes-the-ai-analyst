@@ -75,8 +75,9 @@ def test_unconfigured_profile_names_missing_server(iso, monkeypatch, capsys):
     assert seen == ["http://localhost:8000/api/chat/sessions"]
     assert code == 1
     assert "No agnes server is configured for this profile" in err
-    assert "agnes init --server-url <URL> --token <PAT>" in err
+    assert "agnes init --server-url <URL> --token-file <path>" in err
     assert "agnes auth login --server <URL>" in err
+    assert "--token <PAT>" not in err
     assert "VPN" not in err
     assert "internal CLI error" not in err
     assert "last-error.log" in err
@@ -180,7 +181,8 @@ def test_api_helpers_name_the_missing_server(iso, monkeypatch):
     with pytest.raises(AgnesTransportError) as info:
         api_get("/api/documentation/agent-wallet")
     assert info.value.user_message == "No agnes server is configured for this profile."
-    assert "agnes init --server-url <URL> --token <PAT>" in info.value.hint
+    assert "agnes init --server-url <URL> --token-file <path>" in info.value.hint
+    assert "--token <PAT>" not in info.value.hint
 
 
 def test_api_helpers_keep_the_connection_message_for_a_configured_server(iso, monkeypatch):
@@ -196,3 +198,21 @@ def test_api_helpers_keep_the_connection_message_for_a_configured_server(iso, mo
         api_get("/api/documentation/agent-wallet")
     assert info.value.user_message == "Can't reach the agnes server for GET /api/documentation/agent-wallet."
     assert "VPN" in info.value.hint
+
+
+def test_non_agnes_host_failure_is_not_reported_as_an_agnes_outage(iso, monkeypatch, capsys):
+    import cli.commands.chat as chat_mod
+
+    monkeypatch.setenv("AGNES_SERVER", "https://agnes.example.com")
+
+    def refuse(path, **kwargs):
+        url = "https://storage.example.net/v2/storage/tables"
+        raise httpx.ConnectError("refused", request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(chat_mod, "api_get_json", refuse)
+    code, err = _run(monkeypatch, capsys, "chat", "sessions")
+    assert code == 1
+    assert "Can't reach storage.example.net for GET /v2/storage/tables." in err
+    assert "agnes server" not in err
+    assert "agnes status" not in err
+    assert "last-error.log" in err

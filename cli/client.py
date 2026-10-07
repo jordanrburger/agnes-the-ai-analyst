@@ -253,14 +253,34 @@ def _used_implicit_server(exc: Exception) -> bool:
             return False
     except Exception:
         return False
-    default = httpx.URL(DEFAULT_SERVER_URL)
-    return (request.url.scheme, request.url.host, request.url.port) == (default.scheme, default.host, default.port)
+    return _same_origin(request.url, httpx.URL(DEFAULT_SERVER_URL))
+
+
+def _same_origin(url: httpx.URL, other: httpx.URL) -> bool:
+    return (url.scheme, url.host, url.port) == (other.scheme, other.host, other.port)
+
+
+def _targets_agnes_server(request: httpx.Request) -> bool:
+    try:
+        configured = httpx.URL(get_server_url())
+    except Exception:
+        return False
+    return _same_origin(request.url, configured)
 
 
 def translate_unhandled_transport_error(exc: httpx.TransportError) -> AgnesTransportError:
     request = _failed_request(exc)
     if request is None:
         return _translate_transport_error(exc, context="request", default_timeout_s=None)
+    if not _targets_agnes_server(request):
+        context = f"{request.method} {request.url.path}"
+        log = _log_traceback(exc, context=context)
+        host = request.url.host or "the remote host"
+        if isinstance(exc, httpx.ConnectError):
+            message = f"Can't reach {host} for {context}."
+        else:
+            message = f"Network error ({type(exc).__name__}) talking to {host} for {context}."
+        return AgnesTransportError(message, hint=f"Full traceback: {log}", logfile_path=log)
     read = (request.extensions.get("timeout") or {}).get("read")
     return _translate_transport_error(
         exc,
@@ -292,7 +312,9 @@ def _translate_transport_error(
         if wait_s is None:
             return AgnesTransportError(
                 f"Server didn't respond within the read timeout for {context}.",
-                hint=f"Server is slow or unreachable. Check `agnes status`; re-run if transient.\nFull traceback: {log}",
+                hint=(
+                    f"Server is slow or unreachable. Check `agnes status`; re-run if transient.\nFull traceback: {log}"
+                ),
                 logfile_path=log,
             )
         # The "long-running BQ" advisory only makes sense when the call
@@ -318,8 +340,8 @@ def _translate_transport_error(
         return AgnesTransportError(
             "No agnes server is configured for this profile.",
             hint=(
-                "Run `agnes init --server-url <URL> --token <PAT>` or "
-                f"`agnes auth login --server <URL>`.\nFull traceback: {log}"
+                "Run `agnes auth login --server <URL>` or "
+                f"`agnes init --server-url <URL> --token-file <path>`.\nFull traceback: {log}"
             ),
             logfile_path=log,
         )
