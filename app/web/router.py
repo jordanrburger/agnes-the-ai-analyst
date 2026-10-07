@@ -8734,40 +8734,6 @@ async def admin_server_config_page(
     return templates.TemplateResponse(request, "admin_server_config.html", ctx)
 
 
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/datasource-credentials",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/datasource-credentials", response_class=HTMLResponse)
-async def admin_datasource_credentials_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Instance-level secrets (Google Workspace, BigQuery) via the server
-    vault. Keboola project connect/browse/rotate lives on
-    /admin/data-sources — this page carries a callout linking there.
-
-    Passes ``vault_key_configured`` so the template can render a blocking
-    banner when ``AGNES_VAULT_KEY`` is absent. Secret values are never read
-    here — the JS loads presence/source status from
-    ``GET /api/admin/datasource-secrets`` and writes via PUT/DELETE.
-    """
-    # `can_store_secrets()`, NOT `vault_key_configured()`: the write path
-    # guards on the former (app/api/admin_source_connections.py), and the
-    # latter is the narrower "is a real key set" question that answers False
-    # in LOCAL_DEV_MODE where the write in fact succeeds. Using the narrow one
-    # here rendered a blocking "Vault key not configured" banner and a
-    # disabled "+ Add source" on an instance whose API would have accepted the
-    # credential — the UI refusing what the server allows. `secrets_vault`'s
-    # own docstring flags the distinction.
-    from app.secrets_vault import can_store_secrets as vault_key_configured
-
-    ctx = _build_context(request, user=user)
-    ctx["vault_key_configured"] = vault_key_configured()
-    return templates.TemplateResponse(request, "admin_datasource_credentials.html", ctx)
-
-
 @router.get("/admin/data-sources", response_class=HTMLResponse)
 def admin_data_sources_page(
     request: Request,

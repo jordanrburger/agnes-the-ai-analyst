@@ -662,33 +662,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/datasource-credentials": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Datasource Credentials Page
-         * @description Instance-level secrets (Google Workspace, BigQuery) via the server
-         *     vault. Keboola project connect/browse/rotate lives on
-         *     /admin/data-sources — this page carries a callout linking there.
-         *
-         *     Passes ``vault_key_configured`` so the template can render a blocking
-         *     banner when ``AGNES_VAULT_KEY`` is absent. Secret values are never read
-         *     here — the JS loads presence/source status from
-         *     ``GET /api/admin/datasource-secrets`` and writes via PUT/DELETE.
-         */
-        get: operations["admin_datasource_credentials_page_admin_datasource_credentials_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/extraction": {
         parameters: {
             query?: never;
@@ -45011,37 +44984,6 @@ export interface operations {
         };
     };
     admin_data_sources_page_admin_data_sources_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_datasource_credentials_page_admin_datasource_credentials_get: {
         parameters: {
             query?: never;
             header?: {
