@@ -83,47 +83,65 @@ Plugins extend Claude's capabilities. Install only what you need. Browse the ope
 
 ### How to install
 
-Inside any Claude Code session, run the slash command from the block under each table — e.g. `/plugin install superpowers@every-marketplace`. Copy it, switch to Claude Code, paste, hit Enter. If the marketplace isn't registered yet, Claude will tell you and you can add it with `/plugin marketplace add <url>` first. Or paste the catch-all prompt at the end of this section and let Claude do the registration + install in one go.
+Inside any Claude Code session, run the slash command from the block under each plugin — e.g. `/plugin install superpowers@every-marketplace`. Copy it, switch to Claude Code, paste, hit Enter. If the marketplace isn't registered yet, Claude will tell you and you can add it with `/plugin marketplace add <url>` first. Or paste the catch-all prompt at the end of this section and let Claude do the registration + install in one go.
 
 ### Essential — install these first
 
-| Plugin | What it does |
-| --- | --- |
-| **superpowers** | The workflow engine — brainstorming, planning, code review, parallel agents, skill creation. Most important plugin. |
-| **context7** | Fetches current library/framework docs. Bypasses Claude's knowledge cutoff. |
-| **github** | Read/write GitHub repos, PRs, issues. If you use GitHub for anything. |
+**superpowers**: The workflow engine — brainstorming, planning, code review, parallel agents, skill creation. Most important plugin.
 
 ```
 /plugin install superpowers@every-marketplace
+```
+
+**context7**: Fetches current library/framework docs. Bypasses Claude's knowledge cutoff.
+
+```
 /plugin install context7@anthropic
+```
+
+**github**: Read/write GitHub repos, PRs, issues. If you use GitHub for anything.
+
+```
 /plugin install github@anthropic
 ```
 
 ### Recommended — install when useful
 
-| Plugin | What it does |
-| --- | --- |
-| **playwright** | Browser automation — screenshots, form fill, web scraping, end-to-end tests. |
-| **atlassian** | Read/write Jira issues + Confluence pages. |
-| **code-simplifier** | Reviews + cleans up code for clarity and consistency. |
+**playwright**: Browser automation — screenshots, form fill, web scraping, end-to-end tests.
 
 ```
 /plugin install playwright@anthropic
+```
+
+**atlassian**: Read/write Jira issues + Confluence pages.
+
+```
 /plugin install atlassian@anthropic
+```
+
+**code-simplifier**: Reviews + cleans up code for clarity and consistency.
+
+```
 /plugin install code-simplifier@every-marketplace
 ```
 
 ### Optional — niche use cases
 
-| Plugin | What it does |
-| --- | --- |
-| **figma** | Read Figma designs, generate code from them. |
-| **playground** | Create interactive HTML tools and explorers. |
-| **ralph-loop** | Iterative refinement loop — runs after implementation to catch what the first pass missed. |
+**figma**: Read Figma designs, generate code from them.
 
 ```
 /plugin install figma@anthropic
+```
+
+**playground**: Create interactive HTML tools and explorers.
+
+```
 /plugin install playground@every-marketplace
+```
+
+**ralph-loop**: Iterative refinement loop — runs after implementation to catch what the first pass missed.
+
+```
 /plugin install ralph-loop@every-marketplace
 ```
 

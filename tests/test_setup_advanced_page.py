@@ -66,6 +66,14 @@ def test_the_guide_lists_the_plugin_tiers(guide):
     assert "](/marketplace?tab=flea)" in markdown
 
 
+def test_each_plugin_install_command_has_its_own_copyable_block(guide):
+    blocks = re.findall(r"```\n(.*?)```", guide["markdown"], flags=re.DOTALL)
+    install_blocks = [b for b in blocks if b.startswith("/plugin install")]
+    assert len(install_blocks) == 9
+    for block in install_blocks:
+        assert block.count("/plugin install") == 1
+
+
 def test_the_guide_includes_multi_model_review(guide):
     markdown = guide["markdown"]
     assert "@openai/codex" in markdown
