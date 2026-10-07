@@ -31,13 +31,10 @@ def _share_agent_with_other(env) -> None:
 
 
 def _admin_token() -> str:
-    from src.db import SYSTEM_ADMIN_GROUP, get_system_db
-    from src.repositories import user_group_members_repo, user_groups_repo
-    from src.repositories.users import UserRepository
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
 
-    conn = get_system_db()
-    UserRepository(conn).create(id="admin1", email="admin@test.com", name="Admin")
-    conn.close()
+    users_repo().create(id="admin1", email="admin@test.com", name="Admin")
     admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
     user_group_members_repo().add_member("admin1", admin_group["id"], source="system_seed")
     return create_access_token("admin1", "admin@test.com")

@@ -21,7 +21,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-_SHARED_FILE_LINK_PATH = re.compile(r"^(/api/v1/files/shared/)[^/?#]+")
+_SHARED_FILE_LINK_PATH = re.compile(r"(/api/v1/files/shared/)[^/?#\s]+")
 
 
 def redact_secret_path(path: str) -> str:

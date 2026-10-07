@@ -2203,7 +2203,8 @@ def test_redact_secret_path_hides_only_the_shared_link_token():
     assert redact_secret_path("/api/v1/files/shared/abc.def.ghi") == "/api/v1/files/shared/{token}"
     assert redact_secret_path("/api/v1/files/shared/abc.def.ghi?x=1") == "/api/v1/files/shared/{token}?x=1"
     assert redact_secret_path("/api/v1/sessions/s1/files") == "/api/v1/sessions/s1/files"
-    assert redact_secret_path("/x/api/v1/files/shared/abc") == "/x/api/v1/files/shared/abc"
+    assert redact_secret_path("/agnes/api/v1/files/shared/abc.def") == "/agnes/api/v1/files/shared/{token}"
+    assert redact_secret_path("/x/api/v1/files/shared/abc?x=1") == "/x/api/v1/files/shared/{token}?x=1"
 
 
 def test_access_log_filter_redacts_the_shared_link_token():
