@@ -13896,8 +13896,14 @@ const ChatAttachments = (() => {
 
   let _conversionTimer = null;
 
+  const MAX_CONVERSION_POLLS = 90;
+
   function _watchesConversion(item) {
-    return typeof ChatConversionBadge !== "undefined" && ChatConversionBadge.needsPolling(item);
+    return (
+      typeof ChatConversionBadge !== "undefined" &&
+      ChatConversionBadge.needsPolling(item) &&
+      (item.conversionPolls || 0) < MAX_CONVERSION_POLLS
+    );
   }
 
   function _scheduleConversionPoll() {
@@ -13909,6 +13915,7 @@ const ChatAttachments = (() => {
     _conversionTimer = null;
     const watched = _items.filter(_watchesConversion);
     if (!watched.length) return;
+    for (const item of watched) item.conversionPolls = (item.conversionPolls || 0) + 1;
     let listed = null;
     try {
       listed = await api("/api/chat/uploads");
@@ -13921,7 +13928,7 @@ const ChatAttachments = (() => {
       for (const item of watched) {
         if (!byId.has(item.uploadId)) continue;
         const next = byId.get(item.uploadId);
-        if (next !== item.conversion) {
+        if (next && next !== item.conversion) {
           item.conversion = next;
           changed = true;
         }
