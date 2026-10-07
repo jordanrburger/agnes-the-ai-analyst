@@ -49,6 +49,8 @@ import { Route as AppsDetailSlugRouteImport } from './routes/apps/detail.$slug'
 import { Route as CatalogPSlugRouteImport } from './routes/catalog/p/$slug'
 import { Route as CatalogRSlugRouteImport } from './routes/catalog/r/$slug'
 import { Route as CatalogTTable_idRouteImport } from './routes/catalog/t/$table_id'
+import { Route as MarketplaceGuideCuratedRouteImport } from './routes/marketplace/guide/curated'
+import { Route as MarketplaceGuideFleaRouteImport } from './routes/marketplace/guide/flea'
 import { Route as SemanticLayerSlugSplatRouteImport } from './routes/semantic-layer/$slug/$'
 import { Route as WalletAllowancesIndexRouteImport } from './routes/wallet/allowances/index'
 import { Route as WalletAllowancesUser_idRouteImport } from './routes/wallet/allowances/$user_id'
@@ -264,6 +266,16 @@ const CatalogTTable_idRoute = CatalogTTable_idRouteImport.update({
   path: '/catalog/t/$table_id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MarketplaceGuideCuratedRoute = MarketplaceGuideCuratedRouteImport.update({
+  id: '/marketplace/guide/curated',
+  path: '/marketplace/guide/curated',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MarketplaceGuideFleaRoute = MarketplaceGuideFleaRouteImport.update({
+  id: '/marketplace/guide/flea',
+  path: '/marketplace/guide/flea',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SemanticLayerSlugSplatRoute = SemanticLayerSlugSplatRouteImport.update({
   id: '/semantic-layer/$slug/$',
   path: '/semantic-layer/$slug/$',
@@ -369,6 +381,8 @@ export interface FileRoutesByFullPath {
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/r/$slug': typeof CatalogRSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/marketplace/guide/curated': typeof MarketplaceGuideCuratedRoute
+  '/marketplace/guide/flea': typeof MarketplaceGuideFleaRoute
   '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
   '/wallet/allowances/$user_id': typeof WalletAllowancesUser_idRoute
   '/wallet/mandates/$mandate_id': typeof WalletMandatesMandate_idRoute
@@ -423,6 +437,8 @@ export interface FileRoutesByTo {
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/r/$slug': typeof CatalogRSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/marketplace/guide/curated': typeof MarketplaceGuideCuratedRoute
+  '/marketplace/guide/flea': typeof MarketplaceGuideFleaRoute
   '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
   '/wallet/allowances/$user_id': typeof WalletAllowancesUser_idRoute
   '/wallet/mandates/$mandate_id': typeof WalletMandatesMandate_idRoute
@@ -478,6 +494,8 @@ export interface FileRoutesById {
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/r/$slug': typeof CatalogRSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/marketplace/guide/curated': typeof MarketplaceGuideCuratedRoute
+  '/marketplace/guide/flea': typeof MarketplaceGuideFleaRoute
   '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
   '/wallet/allowances/$user_id': typeof WalletAllowancesUser_idRoute
   '/wallet/mandates/$mandate_id': typeof WalletMandatesMandate_idRoute
@@ -534,6 +552,8 @@ export interface FileRouteTypes {
     | '/catalog/p/$slug'
     | '/catalog/r/$slug'
     | '/catalog/t/$table_id'
+    | '/marketplace/guide/curated'
+    | '/marketplace/guide/flea'
     | '/semantic-layer/$slug/$'
     | '/wallet/allowances/$user_id'
     | '/wallet/mandates/$mandate_id'
@@ -588,6 +608,8 @@ export interface FileRouteTypes {
     | '/catalog/p/$slug'
     | '/catalog/r/$slug'
     | '/catalog/t/$table_id'
+    | '/marketplace/guide/curated'
+    | '/marketplace/guide/flea'
     | '/semantic-layer/$slug/$'
     | '/wallet/allowances/$user_id'
     | '/wallet/mandates/$mandate_id'
@@ -642,6 +664,8 @@ export interface FileRouteTypes {
     | '/catalog/p/$slug'
     | '/catalog/r/$slug'
     | '/catalog/t/$table_id'
+    | '/marketplace/guide/curated'
+    | '/marketplace/guide/flea'
     | '/semantic-layer/$slug/$'
     | '/wallet/allowances/$user_id'
     | '/wallet/mandates/$mandate_id'
@@ -697,6 +721,8 @@ export interface RootRouteChildren {
   CatalogPSlugRoute: typeof CatalogPSlugRoute
   CatalogRSlugRoute: typeof CatalogRSlugRoute
   CatalogTTable_idRoute: typeof CatalogTTable_idRoute
+  MarketplaceGuideCuratedRoute: typeof MarketplaceGuideCuratedRoute
+  MarketplaceGuideFleaRoute: typeof MarketplaceGuideFleaRoute
   SemanticLayerSlugSplatRoute: typeof SemanticLayerSlugSplatRoute
   WalletAllowancesUser_idRoute: typeof WalletAllowancesUser_idRoute
   WalletMandatesMandate_idRoute: typeof WalletMandatesMandate_idRoute
@@ -996,6 +1022,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CatalogTTable_idRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/marketplace/guide/curated': {
+      id: '/marketplace/guide/curated'
+      path: '/marketplace/guide/curated'
+      fullPath: '/marketplace/guide/curated'
+      preLoaderRoute: typeof MarketplaceGuideCuratedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/marketplace/guide/flea': {
+      id: '/marketplace/guide/flea'
+      path: '/marketplace/guide/flea'
+      fullPath: '/marketplace/guide/flea'
+      preLoaderRoute: typeof MarketplaceGuideFleaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/semantic-layer/$slug/$': {
       id: '/semantic-layer/$slug/$'
       path: '/semantic-layer/$slug/$'
@@ -1121,6 +1161,8 @@ const rootRouteChildren: RootRouteChildren = {
   CatalogPSlugRoute: CatalogPSlugRoute,
   CatalogRSlugRoute: CatalogRSlugRoute,
   CatalogTTable_idRoute: CatalogTTable_idRoute,
+  MarketplaceGuideCuratedRoute: MarketplaceGuideCuratedRoute,
+  MarketplaceGuideFleaRoute: MarketplaceGuideFleaRoute,
   SemanticLayerSlugSplatRoute: SemanticLayerSlugSplatRoute,
   WalletAllowancesUser_idRoute: WalletAllowancesUser_idRoute,
   WalletMandatesMandate_idRoute: WalletMandatesMandate_idRoute,

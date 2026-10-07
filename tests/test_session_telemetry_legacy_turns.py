@@ -208,3 +208,14 @@ def test_an_unresolved_agent_id_takes_the_name_another_row_carries():
     turns = legacy_turns(rows_from_events(events, source="telemetry"), client_session_id="s")
     assert {t.get("agent") for t in turns} == {"general-purpose"}
     assert len(_tool_uses(turns)) == 2 and len(turns) == 1
+
+
+def test_a_codex_tool_call_with_plain_text_arguments_keeps_them():
+    code = 'const r = await tools.exec_command({cmd:"cat door.txt"});\ntext(r.output);\n'
+    events = [
+        make_event("codex", "s", "u:q", "usage", _at(1), ref="q", model="m", input_tokens=1),
+        make_event("codex", "s", "t:1", "tool_call", _at(2), ref="1", tool_name="exec", content=code),
+    ]
+    turns = legacy_turns(rows_from_events(events, source="telemetry"), client_session_id="s", client="codex")
+    [block] = [b for t in turns if t["type"] == "assistant" for b in t["message"]["content"]]
+    assert block["input"] == {"arguments": code}

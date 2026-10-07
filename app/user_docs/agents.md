@@ -46,7 +46,7 @@ paperclip in the conversation, drop the file on it, or paste it in. The builder
 reads Markdown, plain text, CSV, JSON, YAML, SQL and log files up to 512 KB
 (the first 20,000 characters of a longer file) and drafts the configuration
 from them. Pasting a long text works the same way: anything longer than a
-message can be (4,000 characters) is attached as notes instead.
+message can be (20,000 characters) is attached as notes instead.
 
 The builder reads the file with that one message; when the builder
 runs as a chat, the message stays in this conversation's history, which only
@@ -226,6 +226,8 @@ agnes agent update <slug> --prompt-file prompt.txt --status ready
 agnes agent update <slug> --clear-model --clear-budget
 agnes chat <slug>                         # interactive terminal chat with the agent
 agnes chat <slug> --once "Summarise last week's churn"   # one prompt, then exit
+printf 'Line one\nLine two' | agnes chat --session <id>   # piped input is sent as one message
+agnes chat --session <id> --jsonl         # machine mode for scripts: JSON lines on stdin and stdout
 agnes agent ask <slug> "Top 5 accounts by MRR?"          # one-shot answer
 agnes agent memory list <slug>            # review the agent's notebook
 agnes agent memory approve <slug> <memory-id>
@@ -284,6 +286,12 @@ only as that agent. Tokens can be issued only for an agent whose scope is
 fully selected — never for the default agent or one that mirrors your whole
 stack — and the token is shown once. The full reference is at
 [API documentation](/documentation/api).
+
+The call waits up to `timeout_s` seconds for the answer. If the agent is still
+working by then, the response is `202` with a `job_id` (and usually a `run_id`)
+instead of the answer. The run keeps going: do not resend the prompt, fetch the
+answer later with `GET {{ server_url }}/api/v1/jobs/<job_id>` and the same token.
+Send `"background": true` to get the `202` at once.
 
 **Fetching a run's generated files.** A one-shot run (`agent_ask` /
 `POST /responses`) that writes a file — a report, a spreadsheet, a generated
