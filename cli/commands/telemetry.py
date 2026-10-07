@@ -144,21 +144,27 @@ def _plain_http_off_host(server: str) -> bool:
     return parts.scheme == "http" and not _is_this_machine((parts.hostname or "").lower())
 
 
-def _probe_token(server: str, token: str) -> int | None:
+def _probe_token(server: str, token: str, *, as_json: bool) -> int | None:
     import httpx
 
-    from cli.client import _USER_AGENT, _check_moved_server
+    from cli.client import _USER_AGENT
+    from cli.server_moved import is_redirect, moved_server_message
 
     try:
         with httpx.Client(
             base_url=server,
             headers={"User-Agent": _USER_AGENT, "Authorization": f"Bearer {token}"},
             timeout=5.0,
-            event_hooks={"response": [_check_moved_server]},
         ) as client:
             resp = client.post("/api/otlp/v1/logs", content=b"", headers={"Content-Type": "application/x-protobuf"})
     except httpx.HTTPError:
         return None
+    if is_redirect(resp.status_code):
+        _fail(
+            moved_server_message(resp.status_code, resp.headers.get("location", ""), server),
+            as_json=as_json,
+            stage="server",
+        )
     return resp.status_code
 
 
@@ -232,7 +238,7 @@ def enable(
             }
         )
     if stored_here:
-        probe = _probe_token(server, record["token"])
+        probe = _probe_token(server, record["token"], as_json=as_json)
         if probe == 401:
             previous_token = record["token"]
             rows.append(

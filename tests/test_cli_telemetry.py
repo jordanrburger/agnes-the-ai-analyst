@@ -2,6 +2,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+import typer
 import yaml
 
 from cli.main import app
@@ -54,7 +55,7 @@ def env(tmp_path, monkeypatch):
     api.probe = 200
     api.probes = []
 
-    def probe(server, token):
+    def probe(server, token, *, as_json=False):
         api.probes.append((server, token))
         return api.probe
 
@@ -496,30 +497,30 @@ def test_enable_sends_a_token_only_over_https_or_to_this_machine(env, server, re
         assert "not HTTPS" not in result.stdout
 
 
-def test_the_probe_uses_the_cli_client_hooks_and_the_telemetry_token(monkeypatch):
+def test_the_probe_sends_the_telemetry_token_and_stops_on_a_moved_server(monkeypatch):
     import httpx
 
     from cli.commands import telemetry
 
     seen = {}
+    status = {"code": 401, "headers": {}}
 
     def handler(request):
         seen["auth"] = request.headers.get("authorization")
         seen["url"] = str(request.url)
         seen["agent"] = request.headers.get("user-agent")
-        return httpx.Response(401)
+        return httpx.Response(status["code"], headers=status["headers"])
 
     real = httpx.Client
 
     def client(*args, **kwargs):
-        seen["hooks"] = kwargs.get("event_hooks")
         return real(*args, transport=httpx.MockTransport(handler), **kwargs)
 
     monkeypatch.setattr(httpx, "Client", client)
-    assert telemetry._probe_token("https://a.example.com", "tel-tok") == 401
+    assert telemetry._probe_token("https://a.example.com", "tel-tok", as_json=True) == 401
     assert seen["auth"] == "Bearer tel-tok"
     assert seen["url"] == "https://a.example.com/api/otlp/v1/logs"
     assert seen["agent"].startswith("agnes/")
-    from cli.client import _check_moved_server
-
-    assert seen["hooks"] == {"response": [_check_moved_server]}
+    status.update(code=308, headers={"location": "https://b.example.com/api/otlp/v1/logs"})
+    with pytest.raises(typer.Exit):
+        telemetry._probe_token("https://a.example.com", "tel-tok", as_json=True)
