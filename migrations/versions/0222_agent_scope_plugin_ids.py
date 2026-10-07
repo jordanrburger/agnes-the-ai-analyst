@@ -38,7 +38,30 @@ _CURATED_ALIAS = """
 """
 
 
+def _third_party_admin(row: str) -> str:
+    return f"""
+        {row}.granted_by IS NOT NULL
+        AND {row}.granted_by <> a.owner_user_id
+        AND EXISTS (
+            SELECT 1 FROM user_group_members m JOIN user_groups g ON g.id = m.group_id
+            WHERE g.name = 'Admin' AND m.user_id = {row}.granted_by
+        )
+    """
+
+
 def _canonicalize(alias: str, canonical: str) -> None:
+    op.execute(
+        sa.text(
+            f"""
+            UPDATE agent_scope c SET granted_by = s.granted_by
+            FROM agent_scope s JOIN agents a ON a.id = s.agent_id
+            WHERE {alias}
+              AND c.agent_id = s.agent_id AND c.item_type = 'plugin' AND c.item_id = {canonical}
+              AND {_third_party_admin("s")}
+              AND NOT ({_third_party_admin("c")})
+            """
+        )
+    )
     op.execute(
         sa.text(
             f"""
