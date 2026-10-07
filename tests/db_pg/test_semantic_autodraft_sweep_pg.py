@@ -405,7 +405,7 @@ class _FakeManager:
         self._sinks: dict[str, object] = {}
         self._next_id = 0
 
-    async def create_session(self, *, user_email, surface, agent_id=None, profile=None):
+    async def create_session(self, *, user_email, surface, agent_id=None, profile=None, origin=None):
         self.create_session_calls.append(
             {"user_email": user_email, "surface": surface, "agent_id": agent_id, "profile": profile}
         )

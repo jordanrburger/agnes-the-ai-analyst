@@ -55,6 +55,8 @@ const STDIO_SOURCE = {
   vault_secret_updated_at: null,
   url_policy_verdict: null,
   tool_count: 3,
+  enabled_tool_count: 3,
+  has_credential: false,
   possible_duplicate: false,
   catalog_slug: null,
   catalog_icon_name: null,
@@ -70,7 +72,9 @@ const HTTP_SOURCE = {
   url: 'https://mcp.example.com',
   enabled: false,
   has_vault_secret: true,
+  has_credential: true,
   tool_count: 0,
+  enabled_tool_count: 0,
 }
 const SOURCES = [STDIO_SOURCE, HTTP_SOURCE]
 
@@ -116,18 +120,36 @@ describe('MCPSourcesPage', () => {
 
   it.each([
     ['an enabled source with tools', {}, 'Connected'],
-    ['an enabled source with no tools and no auth', { tool_count: 0 }, 'Needs setup'],
     [
-      'a bearer source with no stored token',
-      { tool_count: 0, auth_method: 'bearer', has_vault_secret: false },
+      'an enabled source with no tools and no auth',
+      { tool_count: 0, enabled_tool_count: 0 },
+      'Needs setup',
+    ],
+    [
+      'a source whose tools are all disabled',
+      { tool_count: 3, enabled_tool_count: 0 },
+      'Needs setup',
+    ],
+    [
+      'a bearer source with no credential',
+      { tool_count: 0, enabled_tool_count: 0, auth_method: 'bearer', has_credential: false },
       'Needs auth',
     ],
     [
-      'a bearer source with a stored token but no tools yet',
-      { tool_count: 0, auth_method: 'bearer', has_vault_secret: true },
+      'a bearer source with a credential but no tools yet',
+      { tool_count: 0, enabled_tool_count: 0, auth_method: 'bearer', has_credential: true },
       'Needs setup',
     ],
-    ['an OAuth source nobody has connected', { tool_count: 0, auth_method: 'oauth' }, 'Needs auth'],
+    [
+      'a bearer source whose token comes from the environment',
+      { auth_method: 'bearer', has_vault_secret: false, has_credential: true },
+      'Connected',
+    ],
+    [
+      'an OAuth source nobody has connected',
+      { tool_count: 0, enabled_tool_count: 0, auth_method: 'oauth' },
+      'Needs auth',
+    ],
     [
       'a source the URL policy would refuse',
       { url_policy_verdict: { verdict: 'would_refuse', reasons: ['private address'] } },
@@ -215,7 +237,7 @@ describe('MCPSourcesPage', () => {
     await screen.findByText('No MCP sources registered')
     expect(screen.getByRole('link', { name: 'add one by its URL' })).toHaveAttribute(
       'href',
-      '/admin/mcp-sources/new',
+      '/admin/mcp-sources/new?from=admin',
     )
   })
 

@@ -156,7 +156,7 @@
       "path": "/admin/mcp-sources",
       "maxDiffRatio": 0.001,
       "masks": [".index-toolbar__end", ".mcp-toolbar .btn", ".state-panel button", "#mcp-empty .btn"],
-      "reason": "The React page's connect button opens the server catalog in a side panel; the Jinja twin has no panel and its button links to the guided builder. Same label and same place, a button against a link, so the two connect controls (toolbar and empty state) are masked. The gate registers no MCP sources, so rows are not compared at all: the twin keeps its old Enabled/Disabled rows, while the React rows show the logo, the derived status and the duplicate flag."
+      "reason": "The React page's connect button opens the server catalog in a side panel; the Jinja twin has no panel and its button links to the guided builder. Same label and same place, a button against a link, so the two connect controls (toolbar and empty state) are masked. The instance-wide seed registers one MCP source, so a row is compared: both twins derive its status through the same rules (McpStatus.sourceStatus in the Jinja twin) and lay the name out in a flex cell; the React logo is aria-hidden."
     },
     {
       "path": "/admin/mcp-sources/new",
@@ -292,6 +292,12 @@
       "path": "/artifacts-access",
       "maxDiffRatio": 0.001,
       "masks": []
+    },
+    {
+      "path": "/artifacts-filters",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Behind the artifacts_list_preview switch, which also needs artifacts enabled and the Postgres app-state backend; the DuckDB-backed gate server cannot satisfy either (see /artifacts above), so the route redirects away. Unblocked together with /artifacts-preview by a gate server on Postgres with a reader host and an object-store bucket."
     },
     {
       "path": "/artifacts-preview",
@@ -523,6 +529,12 @@
       "path": "/news",
       "maxDiffRatio": 0.001,
       "masks": []
+    },
+    {
+      "path": "/notifications",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Postgres-only data: the notification inbox is a Postgres-only table (A3 PG-first ratchet), so on this DuckDB-backed gate server the page renders only the typed requires-Postgres error from its API. Covered by web/src/routes/notifications.test.tsx."
     },
     {
       "path": "/privacy",

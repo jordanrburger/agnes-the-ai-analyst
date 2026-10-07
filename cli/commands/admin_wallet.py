@@ -391,6 +391,7 @@ def overview(as_json: bool = typer.Option(False, "--json", help="Machine-readabl
         typer.echo(f"chain balance: {_known(None, chain['error'])}")
     typer.echo(
         f"reconciliation: {_reconciliation_text(recon['status'], recon['checked_at'], recon['cursor_block'], recon['halted_reason'])}"
+        + _scan_progress_text(recon.get("checked_through"), recon.get("failure"), recon.get("failed_at"))
     )
     typer.echo(
         f"settled today: ${body['settled_today_usd']}  this month: ${body['settled_month_usd']} (reservation date, UTC)"
@@ -425,6 +426,13 @@ def _reconciliation_text(status: str, checked_at: str | None, block: int | None,
     reconciled = f"block {block}" if block is not None else "no reconciled block"
     text = f"{status}, {checked}, {reconciled}"
     return f"{text}; halted: {_plain(halted)}" if halted else text
+
+
+def _scan_progress_text(checked_through: str | None, failure: str | None, failed_at: str | None) -> str:
+    text = f"; payments checked through {checked_through}" if checked_through else ""
+    if failure:
+        text += f"; last scan failed since {failed_at}: {_plain(failure)}"
+    return text
 
 
 def _purchase_line(row: dict) -> str:
@@ -605,6 +613,9 @@ def reconciliation(
             current["scan_checked_at"],
             current["reconciled_through_block"],
             current["halted_reason"],
+        )
+        + _scan_progress_text(
+            current.get("checked_through"), current.get("scan_failure"), current.get("scan_failed_at")
         )
     )
     _source()

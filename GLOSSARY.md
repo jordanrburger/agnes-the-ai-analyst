@@ -230,8 +230,8 @@ _Avoid_: Stuck review, paused review
 ## Artifacts
 
 **Artifact**:
-A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments.
-_Avoid_: Publication, page, report (as the name of the thing)
+A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
+_Avoid_: Publication, page, report (as the name of the thing); artifact (for an uploaded or generated file)
 
 **Access request**:
 A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
@@ -317,6 +317,30 @@ _Avoid_: Personalization, profile, chat history, long-term memory
 A conversation the person started with memory off: it loads none of their Memory Notes and the agent proposes none. The choice is made before the first message and cannot change afterwards.
 _Avoid_: Incognito chat, private chat (it is saved like any other), temporary chat
 
+## Source Access
+
+Whose identity a data source sees when Agnes reads it for someone.
+
+**Enforcement Mode**:
+Which identity a connected data source sees when Agnes reads a table on a person's behalf: the connection's Service Identity for everyone, or each person through Passthrough. It is set on each source connection, and a table inherits its connection's mode unless the table overrides it. One query reads tables of one Enforcement Mode only.
+_Avoid_: Access mode, auth mode, security mode, instance-wide mode
+
+**Service Identity**:
+The one credential a source connection is configured with, used for every person's reads when the Enforcement Mode is not Passthrough. Agnes's own grants and policies then decide who sees what.
+_Avoid_: Service account (an Agnes service account is a different thing), system user
+
+**Passthrough**:
+The Enforcement Mode in which every read runs under the asking person's own Delegated Credential, so the data source's own permissions decide what that person sees and Agnes can only narrow them. No shared or materialized copy is kept, and a read Agnes cannot run as the person is refused, never run as the Service Identity.
+_Avoid_: Impersonation, user mode, pass-through
+
+**Delegated Credential**:
+A person's own credential for a data source, granted through the source's consent screen and held by Agnes to read on that person's behalf under Passthrough. A person connects, reconnects and disconnects it themselves.
+_Avoid_: User token, personal token (that is a personal access token), source login
+
+**Session Origin**:
+The kind of credential that started a chat conversation, or later drove it: a person, a person's own token, a schedule, an agent API key, a channel-wide Slack thread, or someone other than its starter. It only ever moves toward refused, and decides whether Passthrough reads may run in the conversation.
+_Avoid_: Session source, channel
+
 ## Agent Wallet
 
 **Agent Wallet**:
@@ -383,6 +407,14 @@ _Avoid_: Success, result, delivery status
 Proving the Agent Wallet's ledger against the chain for a period: opening balance plus deposits, minus settled and unexplained outflows, plus or minus adjustments, gives the closing balance, dated by the chain and compared with the balance the chain reports.
 _Avoid_: Balance check, audit
 
+**Checked Through**:
+The chain time of the last block Wallet Reconciliation has read. Wallet Reconciliation is current only while both this and the last run are recent; a run that read some blocks but is still behind the chain is not current.
+_Avoid_: Last scanned, synced until
+
+**Scan Failure**:
+Why the latest Wallet Reconciliation run could not finish, as a stable code (the provider refused the query range, the provider is too limited to keep up, the provider is unavailable, no provider is configured, or an internal error), never the provider's own message. It stays set until a run finishes and keeps the time of the first failure in a row.
+_Avoid_: RPC error, sync error
+
 **Unreconciled Difference**:
 The chain balance minus the ledger balance, given only while Wallet Reconciliation is current; pending purchases and deposits not read yet make it non-zero without any money being lost.
 _Avoid_: Unexplained difference, discrepancy
@@ -431,6 +463,26 @@ _Avoid_: verified owner, assumed owner
 A token that only the session telemetry endpoint accepts. The only token that may never expire.
 _Avoid_: OTEL key, ingest key
 
+**Session Source**:
+Where a session in the overviews came from: a web chat, an uploaded transcript, or telemetry received over OpenTelemetry.
+_Avoid_: surface, channel
+
+**Unassigned Session**:
+A telemetry session sent with a shared token whose client identity has no account yet. Admins see it; it counts toward no user until the identity is assigned.
+_Avoid_: anonymous session, orphan session
+
+## Notifications
+
+What Agnes tells a person about events that concern them.
+
+**Notification**:
+A short note telling one person that something concerning them happened, why they got it, and where to act. It describes the event and never quotes the content behind it; reading it resolves nothing.
+_Avoid_: Alert, message, inbox item
+
+**Notification inbox**:
+A person's own list of Notifications, newest first, with what they have not read yet. Only that person sees it, an agent acting for them cannot, and it keeps Notifications for a limited time; the page where the work lives stays the record.
+_Avoid_: Activity feed, notification center, notification backlog
+
 ## Access
 
 Who may reach what in Agnes, and where the groups that decide it come from.
@@ -450,6 +502,10 @@ External Model Context Protocol servers whose tools Agnes offers to its people.
 **MCP Source**:
 One registered link from this instance to one external MCP server, with the credentials it signs in with and the tools it offers. An admin registers it; people reach its tools through grants, and see the same thing as a connection in the Library and under My connections. Two MCP Sources that point at the same endpoint are flagged as possible duplicates and never merged automatically.
 _Avoid_: MCP integration, connector, data source
+
+**Per-user MCP Source**:
+An MCP Source whose tools run with each person's own credential instead of one shared credential; each person connects it under My connections. Once it has enabled tools, the admin list shows its status as *Per user*, because whether it is connected depends on the person, not on the source.
+_Avoid_: personal source, user-scoped connection
 
 **Member Access**:
 An admin's standing rule on one MCP Source: these groups get every tool it offers, including tools found later when one of them connects their account. Write tools are included only when the admin allows them. Members of those groups can connect to the source before any of its tools are known.
@@ -498,3 +554,11 @@ The `agnes` command-line tool an analyst runs on their own computer.
 **CLI profile**:
 A named pairing of an Agnes instance and a sign-in that the `agnes` command-line tool keeps side by side with others; `default` is the one a single-instance user already has. A workspace stays bound to the profile it was set up with.
 _Avoid_: Context, connection, account, configuration, instance (as the name of the profile — an instance is the server)
+
+## Background Jobs
+
+Work the server queues and runs later, outside a web request: data syncs, scheduled maintenance, background agent responses, document extraction.
+
+**Worker lane**:
+A named group of job kinds that a worker process runs with its own fixed number of slots, so one kind of work cannot hold up another: `heavy` (data syncs), `light` (scheduled maintenance), `agent` (background agent responses), `extraction` (document extraction). A worker runs the lanes its deployment selects.
+_Avoid_: Queue (there is one job queue; lanes divide the workers that drain it), pool, channel

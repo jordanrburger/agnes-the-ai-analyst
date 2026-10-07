@@ -102,6 +102,7 @@ function fakeClient(patch: Partial<McpSourcesApi> = {}): Client {
     setSecret: vi.fn(async () => undefined),
     introspect: vi.fn(async () => [READ_TOOL, WRITE_TOOL]),
     registerTool: vi.fn(async () => undefined),
+    adoptExistingTool: vi.fn(async () => undefined),
     groups: vi.fn(async () => GROUPS),
     grant: vi.fn(async () => ({ granted: 1, alreadyGranted: 0, total: 1, adminOnly: 1 })),
     registerOAuthClient: vi.fn(async () => undefined),
@@ -189,7 +190,7 @@ describe('browsing the catalog', () => {
     await screen.findByText('Linear')
     expect(screen.getByRole('link', { name: 'Add a custom MCP server' })).toHaveAttribute(
       'href',
-      '/admin/mcp-sources/new',
+      '/admin/mcp-sources/new?from=admin',
     )
   })
 
@@ -282,6 +283,12 @@ describe('connecting a server that needs no credentials', () => {
     await click('Grant access')
     await screen.findByText(/1 tool registered and shared with 1 group/)
     expect(client.grant).toHaveBeenCalledWith('new-id', 'g-eng')
+    expect(setupProgress()).toEqual([
+      ['Connect', 'complete', false],
+      ['Choose tools', 'complete', false],
+      ['Who can use it', 'complete', false],
+      ['Done', 'active', true],
+    ])
     expect(
       screen.getByText(
         "1 write tool stays admin-only until you allow it one by one from the source's page.",
@@ -297,6 +304,26 @@ describe('connecting a server that needs no credentials', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(client.remove).not.toHaveBeenCalled()
     expect(onChanged).toHaveBeenCalled()
+  })
+
+  it('shows which setup step the admin is on, and none while browsing', async () => {
+    mount(fakeClient())
+    await screen.findByText('Fetch')
+    expect(screen.queryByRole('list', { name: 'Setup progress' })).toBeNull()
+
+    await openForm('Fetch')
+    const current = () =>
+      within(screen.getByRole('list', { name: 'Setup progress' }))
+        .getAllByRole('listitem')
+        .find(
+          (item) =>
+            item.querySelector('[aria-current="step"]') || item.matches('[aria-current="step"]'),
+        )
+    expect(current()).toHaveTextContent('Connect')
+
+    await click('Connect')
+    await screen.findByText('Fetch: choose tools')
+    expect(current()).toHaveTextContent('Choose tools')
   })
 
   it('turns every tool on or off together, never writes by accident', async () => {
@@ -362,6 +389,12 @@ describe('connecting a server that needs no credentials', () => {
     expect(client.grant).not.toHaveBeenCalled()
     await click('Skip for now')
     expect(await screen.findByText(/no group can use Fetch yet/)).toBeInTheDocument()
+    expect(setupProgress()).toEqual([
+      ['Connect', 'complete', false],
+      ['Choose tools', 'complete', false],
+      ['Who can use it', 'upcoming', false],
+      ['Done', 'active', true],
+    ])
   })
 
   it('points at the Access page when no groups exist yet', async () => {
@@ -403,6 +436,12 @@ describe('connecting a server that needs no credentials', () => {
     await openForm('Fetch')
     await click('Connect')
     expect(await screen.findByText(/It didn't report any tools/)).toBeInTheDocument()
+    expect(setupProgress()).toEqual([
+      ['Connect', 'complete', false],
+      ['Choose tools', 'upcoming', false],
+      ['Who can use it', 'upcoming', false],
+      ['Done', 'active', true],
+    ])
   })
 
   it('reports a registration failure with how many tools made it, and resumes', async () => {
@@ -432,13 +471,15 @@ describe('connecting a server that needs no credentials', () => {
     expect(registerTool).toHaveBeenCalledTimes(5)
   })
 
-  it('treats a tool that is already registered as fine, and reports a reserved name', async () => {
+  it('adopts a tool that is already registered, and reports a reserved name', async () => {
     const registerTool = vi
       .fn()
       .mockRejectedValueOnce(new ApiError('tool_id_exists', 409, [], 'tool_id_exists'))
       .mockRejectedValueOnce(new ApiError('tool_name_reserved', 409, [], 'tool_name_reserved'))
       .mockResolvedValue(undefined)
+    const adoptExistingTool = vi.fn(async () => undefined)
     const client = fakeClient({
+      adoptExistingTool,
       introspect: vi.fn(async () => [
         READ_TOOL,
         { ...READ_TOOL, name: 'query' },
@@ -453,10 +494,32 @@ describe('connecting a server that needs no credentials', () => {
     await click('Continue')
     await screen.findByText('Fetch: who can use it?')
     expect(screen.getByText(/2 tools registered/)).toBeInTheDocument()
+    expect(adoptExistingTool).toHaveBeenCalledWith('new-id', READ_TOOL)
     await userEvent.click(await screen.findByRole('checkbox', { name: 'Everyone' }))
     await click('Grant access')
     expect(
       await screen.findByText(/query was not registered because Acme reserves/),
+    ).toBeInTheDocument()
+  })
+
+  it('stops when an already registered tool belongs to another source', async () => {
+    const registerTool = vi
+      .fn()
+      .mockRejectedValue(new ApiError('tool_id_exists', 409, [], 'tool_id_exists'))
+    const adoptExistingTool = vi.fn(async () => {
+      throw new Error('list_issues is already registered on another source')
+    })
+    mount(
+      fakeClient({ introspect: vi.fn(async () => [READ_TOOL]), registerTool, adoptExistingTool }),
+    )
+    await openForm('Fetch')
+    await click('Connect')
+    await screen.findByText('Fetch: choose tools')
+    await click('Continue')
+    expect(
+      await screen.findByText(
+        /Registered 0 of 1 tools, then it failed: list_issues is already registered on another source/,
+      ),
     ).toBeInTheDocument()
   })
 
@@ -812,7 +875,7 @@ describe('closing the panel', () => {
     expect(onChanged).toHaveBeenCalled()
     expect(notify).toHaveBeenCalledWith(
       'Fetch was added with no tools turned on. Open it from the list to choose tools.',
-      'success',
+      'warning',
     )
   })
 
@@ -823,7 +886,7 @@ describe('closing the panel', () => {
     await screen.findByText('Fetch: choose tools')
     await click('Finish later')
     await waitFor(() => expect(onClose).toHaveBeenCalled())
-    expect(notify).toHaveBeenCalledWith(expect.stringContaining('no tools turned on'), 'success')
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining('no tools turned on'), 'warning')
   })
 
   it('says nobody can use it yet when it is closed at the group step', async () => {
@@ -837,7 +900,7 @@ describe('closing the panel', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(notify).toHaveBeenCalledWith(
       expect.stringContaining('no group can use it yet'),
-      'success',
+      'warning',
     )
   })
 
@@ -903,7 +966,7 @@ describe('closing the panel', () => {
     await waitFor(() =>
       expect(notify).toHaveBeenCalledWith(
         expect.stringContaining("Linear was added but can't connect yet"),
-        'success',
+        'warning',
       ),
     )
     expect(client.remove).not.toHaveBeenCalled()
@@ -912,3 +975,19 @@ describe('closing the panel', () => {
     expect(await screen.findByRole('button', { name: 'Connect Linear' })).toBeInTheDocument()
   })
 })
+
+function setupProgress() {
+  return within(screen.getByRole('list', { name: 'Setup progress' }))
+    .getAllByRole('listitem')
+    .map((item) => {
+      const step = item.matches('[data-status]') ? item : item.querySelector('[data-status]')
+      return [
+        ['Connect', 'Choose tools', 'Who can use it', 'Done'].find((label) =>
+          item.textContent?.includes(label),
+        ),
+        step?.getAttribute('data-status'),
+        item.matches('[aria-current="step"]') ||
+          item.querySelector('[aria-current="step"]') !== null,
+      ]
+    })
+}

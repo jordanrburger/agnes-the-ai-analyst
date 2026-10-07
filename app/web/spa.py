@@ -105,6 +105,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "artifacts": _artifacts_enabled,
     "store_moderation": get_store_moderation_enabled,
     "artifacts_list_preview": lambda: preview_enabled("artifacts-list"),
+    "artifacts_filters_preview": lambda: preview_enabled("artifacts-filters"),
     "chat_user_memory": _chat_user_memory_available,
 }
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
@@ -145,6 +146,8 @@ class SpaRoute:
     section_tabs: bool = False
     detail_back: str | None = None
     legacy: bool = True
+    sheet: bool = False
+    full_width: bool = False
     private: bool = False
 
 
@@ -162,6 +165,8 @@ _ROUTE_KEYS: Final = frozenset(
         "section_tabs",
         "detail_back",
         "legacy",
+        "sheet",
+        "full_width",
         "private",
     }
 )
@@ -380,6 +385,8 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             section_tabs=_typed(raw, "section_tabs", bool, False, where),
             detail_back=detail_back,
             legacy=_typed(raw, "legacy", bool, True, where),
+            sheet=_typed(raw, "sheet", bool, False, where),
+            full_width=_typed(raw, "full_width", bool, False, where),
             private=_typed(raw, "private", bool, False, where),
         )
         if not route.path.startswith("/"):
@@ -744,6 +751,8 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
     ctx.update(
         spa_title=route.title or route.path,
         spa_stylesheets=list(route.stylesheets),
+        spa_sheet=route.sheet,
+        spa_full_width=route.full_width,
         spa_bootstrap_json=bootstrap_json(
             build_bootstrap(user, token, route, routes, siblings, can_chat=bool(ctx.get("can_chat")))
         ),
@@ -783,7 +792,7 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             )
             if not found:
                 raise HTTPException(status_code=404, detail=lookup.not_found)
-        return render_shell(request, user, route, routes)
+        return await run_in_threadpool(lambda: render_shell(request, user, route, routes))
 
     # `\W` also catches `{`/`}`, which a bare `.replace("/", "_").replace("-", "_")`
     # left in place for a parameterized path — a name FastAPI accepts on a route

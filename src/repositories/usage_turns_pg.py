@@ -52,6 +52,7 @@ _INSERT_COLUMNS: Sequence[str] = (
     "cache_creation_tokens",
     "occurred_at",
     "processor_version",
+    "agent",
 )
 
 #: Defaults for the columns a caller may legitimately not know. They mirror
@@ -69,11 +70,9 @@ _INSERT_DEFAULTS: dict[str, Any] = {
     "cache_creation_tokens": 0,
     "occurred_at": None,
     "processor_version": 0,
+    "agent": None,
 }
 
-#: Rows per INSERT statement. Postgres caps a statement at 65535 bound
-#: parameters; at 14 columns a 500-row chunk uses 7000, comfortably clear of
-#: it while still collapsing a long backfill into a handful of round trips.
 _CHUNK_ROWS = 500
 
 _TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
@@ -170,6 +169,34 @@ class UsageTurnsPgRepository:
             inserted = self._insert(conn, kept)
         return {"inserted": inserted, "removed": len(removed), "elsewhere": sorted(elsewhere)}
 
+    def replace_for_session_file_in(
+        self,
+        conn: sa.Connection,
+        session_file: str,
+        rows: Iterable[dict[str, Any]],
+        *,
+        surface: str,
+        user_id: str | None = None,
+    ) -> dict[str, Any]:
+        materialized = [dict(r) for r in rows]
+        for row in materialized:
+            if row.get("session_file") != session_file or not row.get("turn_uuid"):
+                raise ValueError(f"every row must carry a 'turn_uuid' and session_file={session_file!r}")
+            if row.get("surface", _INSERT_DEFAULTS["surface"]) != surface:
+                raise ValueError(f"every row must be on surface {surface!r}")
+        elsewhere: set[str] = set()
+        if user_id is not None:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"usage_turns:{user_id}"})
+            elsewhere = self._recorded_elsewhere(
+                conn, session_file, [row["turn_uuid"] for row in materialized], user_id=user_id, surface=surface
+            )
+        removed = conn.execute(
+            sa.text("DELETE FROM usage_turns WHERE session_file = :session_file RETURNING 1"),
+            {"session_file": session_file},
+        ).fetchall()
+        inserted = self._insert(conn, [row for row in materialized if row["turn_uuid"] not in elsewhere])
+        return {"inserted": inserted, "removed": len(removed), "elsewhere": sorted(elsewhere)}
+
     def turns_recorded_elsewhere(
         self, session_file: str, turn_uuids: Iterable[str], *, user_id: str, surface: str
     ) -> set[str]:
@@ -241,6 +268,28 @@ class UsageTurnsPgRepository:
         return result.rowcount or 0
 
     # ------------------------------------------------------------------- read
+
+    def session_facts(self, session_files: Sequence[str]) -> dict[str, dict[str, Any]]:
+        wanted = [f for f in dict.fromkeys(session_files) if f]
+        if not wanted:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT session_file, BOOL_OR(surface = 'codex') AS codex, "
+                        "COALESCE(SUM(input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens) "
+                        "FILTER (WHERE agent IS NOT NULL), 0) AS subagent_tokens "
+                        "FROM usage_turns WHERE session_file = ANY(:files) GROUP BY session_file"
+                    ),
+                    {"files": wanted},
+                )
+                .mappings()
+                .all()
+            )
+        return {
+            r["session_file"]: {"codex": bool(r["codex"]), "subagent_tokens": int(r["subagent_tokens"])} for r in rows
+        }
 
     def list_for_session_file(self, session_file: str) -> list[dict[str, Any]]:
         """Every recorded turn of one session, oldest first.

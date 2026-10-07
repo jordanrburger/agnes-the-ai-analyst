@@ -251,7 +251,7 @@ async def oauth_connect_callback(
         # a bare 401 JSON body (Devin Review on #1130). The connect flow
         # itself is lost (the state outlives the round-trip but the flow
         # nonce may expire) — /me/connections shows the Connect button again.
-        return RedirectResponse(url="/login?next=/me/connections", status_code=303)
+        return RedirectResponse(url=f"/login?next={quote(_login_return_path(state), safe='/')}", status_code=303)
     deny_principal(user)
 
     early_origin, early_source_id = "connections", None
@@ -393,6 +393,17 @@ async def oauth_connect_callback(
     if origin == "admin":
         return RedirectResponse(url=f"/admin/mcp-sources/{quote(source_id)}?connected=1", status_code=303)
     return RedirectResponse(url=f"/me/connections?connected={quote(source_id)}", status_code=303)
+
+
+def _login_return_path(state: str | None) -> str:
+    if state:
+        try:
+            peek = verify_connect_state(state)
+        except ConnectStateInvalid:
+            return "/me/connections"
+        if peek["origin"] == "admin" and peek["source_id"]:
+            return f"/admin/mcp-sources/{quote(peek['source_id'], safe='')}"
+    return "/me/connections"
 
 
 def _return_origin(origin: str, user: dict) -> str:

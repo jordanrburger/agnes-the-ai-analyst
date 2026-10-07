@@ -60,12 +60,8 @@ RAIL_HTML = Path("app/web/templates/_app_rail.html").read_text(encoding="utf-8")
 FILTER_TOOLBAR_CSS = Path("app/web/static/css/filter_toolbar.css").read_text(encoding="utf-8")
 ADMIN_NAV_JS = Path("app/web/static/js/admin/admin_nav.js").read_text(encoding="utf-8")
 RAIL_TOGGLE_JS = Path("app/web/static/js/rail_toggle.js").read_text(encoding="utf-8")
-# The compound that fires the collapsed rail's peek, named once so the guards
-# below assert on the BEHAVIOUR rather than on a literal that has now been
-# rewritten three times (`.rail-no-peek` for the collapse that just happened,
-# then a hover-only gate for the pages carrying the admin secondary nav, then
-# `.rail-strip-only` when that gate proved reachable by clicking the search box).
-PEEK_TRIGGER = ":where(:not(.rail-strip-only)):is(:hover, :focus-within)"
+RAIL_MENU_JS = Path("app/web/static/js/rail_menu.js").read_text(encoding="utf-8")
+ADMIN_NAV_HTML = Path("app/web/templates/_admin_nav.html").read_text(encoding="utf-8")
 
 # Routes deliberately outside the sidebar's scope — see admin_nav.py's module
 # docstring for why each is excluded.
@@ -189,6 +185,21 @@ def _all_nav_prefixes() -> list[str]:
     # be added to that list by hand, which is the point.
     prefixes.extend(entry["href"] for entry in ADMIN_NAV_OFFNAV)
     return prefixes
+
+
+def _rail_admin_menu(text: str) -> str:
+    return text.split('class="rail-nav rail-admin-nav"', 1)[1].split('class="rail-overflow"', 1)[0]
+
+
+def _active_labels(menu: str) -> list[str]:
+    found = []
+    for cls, body in re.findall(r'<a class="([^"]*)"[^>]*>(.*?)</a>', menu, re.S):
+        if "on" not in cls.split():
+            continue
+        label = re.search(r'class="(?:rail-i-label|rail-admin-group__label)">([^<]+)<', body)
+        if label:
+            found.append(label.group(1).strip())
+    return found
 
 
 class TestAdminNavInventoryCoverage:
@@ -335,14 +346,11 @@ class TestAdminNavHalfLabels:
         token = seeded_app["admin_token"]
         resp = c.get("/admin/users", headers={"Authorization": f"Bearer {token}"})
         assert resp.status_code == 200, resp.text
-        nav = resp.text.split('<aside class="admin-nav"', 1)[1].split("</aside>", 1)[0]
-        labels = re.findall(r'<div class="admin-nav__divider"[^>]*><span>([^<]+)</span>', nav)
+        nav = _rail_admin_menu(resp.text)
+        labels = re.findall(r'<div class="rail-admin-nav__label"[^>]*><span>([^<]+)</span>', nav)
         assert labels == ["Manage", "Maintain"], labels
-        # Overview heads the column and belongs to neither half, so it renders
-        # ABOVE the first label; People renders below it.
-        assert nav.index("admin-nav__link--home") < nav.index("admin-nav__divider")
-        assert nav.index("admin-nav__divider") < nav.index("/admin/users")
-
+        assert nav.index('href="/admin"') < nav.index("rail-admin-nav__label")
+        assert nav.index("rail-admin-nav__label") < nav.index('href="/admin/users"')
 
 class TestAdminNavActiveState:
     def test_active_href_resolves_own_section_item(self) -> None:
@@ -421,43 +429,13 @@ class TestAdminNavActiveState:
         def _auth(t: str) -> dict:
             return {"Authorization": f"Bearer {t}"}
 
-        # A tabbed section lights ONE sidebar row — the destination — and stays
-        # lit across its tabs. The tab strip on the page marks which lens you
-        # are in; the column marks which place.
-        for path in ("/admin/users", "/admin/groups", "/admin/tables"):
+        for path, expected in (("/admin/users", "People"), ("/admin/groups", "Access"), ("/admin/tables", "Data")):
             resp = c.get(path, headers=_auth(token))
             assert resp.status_code == 200, resp.text
-            nav = resp.text.split('<aside class="admin-nav"', 1)[1].split("</aside>", 1)[0]
-            actives = re.findall(
-                r'class="admin-nav__link[^"]*is-active"[^>]*>\s*(?:<svg.*?</svg>)?\s*'
-                r"(?:<span>)?([^<]+)",
-                nav,
-                re.S,
-            )
-            actives = [a.strip() for a in actives if a.strip()]
-            expected = {
-                "/admin/users": "People",
-                # Groups is Access's first tab, so it lights Access — the
-                # section it is a lens of, not the one it used to sit under.
-                "/admin/groups": "Access",
-                "/admin/tables": "Data",
-            }[path]
-            assert actives == [expected], (path, actives)
+            assert _active_labels(_rail_admin_menu(resp.text)) == [expected], path
 
-        # A legacy disclosure GROUP still lights its own item row.
-        #
-        # Matched on the class TOKEN, not the whole attribute: a row carrying a
-        # one-line gloss renders `admin-nav__link admin-nav__link--glossed
-        # is-active`, so an exact-string compare would read "not active" for
-        # every glossed row and fail on the styling rather than the behavior.
         resp = c.get("/admin/mcp-sources", headers=_auth(token))
-        nav = resp.text.split('<aside class="admin-nav"', 1)[1].split("</aside>", 1)[0]
-        active_rows = [
-            cls for cls in re.findall(r'<a class="(admin-nav__link[^"]*)"', nav) if "is-active" in cls.split()
-        ]
-        assert len(active_rows) == 1, active_rows
-        assert ">MCP sources<" in nav
-
+        assert _active_labels(_rail_admin_menu(resp.text)) == ["MCP sources"]
 
 class TestAdminNavActiveSection:
     """`resolve_active_section_key` picks the ONE section that should render
@@ -491,22 +469,16 @@ class TestAdminNavActiveSection:
         # carries aria-expanded="false" and its body IS hidden.
         groups = re.findall(
             r'data-admin-nav-group="([\w-]+)">\s*'
-            r'<button type="button" class="admin-nav__group-hd" data-admin-nav-toggle\s*'
+            r'<button type="button" class="rail-i rail-admin-group__hd" data-admin-nav-toggle\s*'
             r'aria-expanded="(true|false)"',
             text,
         )
-        # Only the legacy disclosure GROUPS render a header — the destinations
-        # (People, Data, Access) are flat rows with nothing to expand — plus the
-        # API-docs disclosure at the foot, which is a group in the DOM without
-        # being a section (it holds no /admin routes, so it is outside the
-        # inventory the coverage guard walks; see ADMIN_NAV_DOCS).
         group_sections = [s for s in ADMIN_NAV_SECTIONS if s.get("items")]
-        assert len(groups) == len(group_sections) + 1, groups
-        assert "docs" in dict(groups), groups
+        assert len(groups) == len(group_sections), groups
+        assert "docs" not in dict(groups), groups
+        assert 'id="railDocsTrigger"' in text
         by_key = dict(groups)
-        # /admin/users is a DESTINATION's page, so no group is expanded at all —
-        # and the docs disclosure is never expanded server-side on any page.
-        for key in [s["key"] for s in group_sections] + ["docs"]:
+        for key in [s["key"] for s in group_sections]:
             assert by_key[key] == "false", key
 
         # A page inside a group does expand that one, and only it.
@@ -522,24 +494,24 @@ class TestAdminNavActiveSection:
         groups2 = dict(
             re.findall(
                 r'data-admin-nav-group="([\w-]+)">\s*'
-                r'<button type="button" class="admin-nav__group-hd" data-admin-nav-toggle\s*'
+                r'<button type="button" class="rail-i rail-admin-group__hd" data-admin-nav-toggle\s*'
                 r'aria-expanded="(true|false)"',
                 resp2.text,
             )
         )
         assert groups2[probe_key] == "true"
-        for key in [s["key"] for s in group_sections] + ["docs"]:
+        for key in [s["key"] for s in group_sections]:
             if key != probe_key:
                 assert groups2[key] == "false", key
 
         # The active section's body has no `hidden`; the rest do.
         bodies = re.findall(
-            r'<div class="admin-nav__group-body" id="admin-nav-body-([\w-]+)"( hidden)?>',
+            r'<div class="rail-admin-group__body" data-admin-nav-body id="admin-nav-body-([\w-]+)"( hidden)?>',
             text,
         )
         by_body_key = dict(bodies)
         # Same story for the bodies: no group is open on a destination's page.
-        for key in [s["key"] for s in group_sections] + ["docs"]:
+        for key in [s["key"] for s in group_sections]:
             assert by_body_key[key] == " hidden", key
 
 
@@ -576,6 +548,46 @@ class TestAdminNavDoesNotCollapse:
         assert 'setItem("agnes.adminNav.collapsed"' not in ADMIN_NAV_JS
         assert "is-collapsed" not in ADMIN_NAV_JS
 
+    def test_admin_mode_in_the_rail_does_not_collapse_either(self, seeded_app, monkeypatch) -> None:
+        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
+        c = seeded_app["client"]
+        headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+        admin_text = c.get("/admin/users", headers=headers).text
+        assert '<nav class="rail rail-admin-mode"' in admin_text
+        assert 'id="rail-toggle"' not in admin_text, "admin mode offers a collapse it does not have"
+        assert 'id="rail-toggle"' in c.get("/library", headers=headers).text
+        boot = RAIL_HTML.split("var nav = document.currentScript.parentNode;", 1)[1].split("var KEY", 1)[0]
+        assert "nav.classList.contains('rail-admin-mode')" in boot, "a stored collapse would squeeze admin mode to icons"
+        bail = RAIL_TOGGLE_JS.split('const KEY = "agnes.rail.collapsed";', 1)[0]
+        assert 'rail.classList.contains("rail-admin-mode")) return;' in bail, "the shortcut would collapse admin mode"
+        for gone in ("is-flyout", "rail-icon-mode", "placeFlyout", "stripMode"):
+            assert gone not in ADMIN_NAV_JS, gone
+        assert ".rail-icon-mode .rail-admin" not in RAIL_CSS
+        assert "is-flyout" not in RAIL_CSS
+
+    def test_search_keeps_its_place_when_the_sidebar_switches_modes(self) -> None:
+        exit_rule = RAIL_CSS.split('html[data-ui-layout="rail"] .rail-i.rail-exit {', 1)[1].split("}", 1)[0]
+        assert "margin" not in exit_rule, "Exit admin must take the same room as New chat, or Search moves"
+
+    def test_the_brand_in_admin_mode_leads_to_the_admin_overview(self, seeded_app, monkeypatch) -> None:
+        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
+        c = seeded_app["client"]
+        headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+        admin_text = c.get("/admin/users", headers=headers).text
+        assert '<a class="rail-logo" href="/admin" aria-label="Admin overview">' in admin_text
+        lib_text = c.get("/library", headers=headers).text
+        assert 'class="rail-logo" href="/admin"' not in lib_text
+        assert 'aria-label="Home"' in lib_text.split('class="rail-logo"', 1)[1][:200]
+
+    def test_exit_admin_keeps_its_label_on_a_phone(self) -> None:
+        selector = ".rail.rail-admin-mode:not(.is-nav-open) #rail-back .rail-i-label {"
+        at = RAIL_CSS.index(selector)
+        assert RAIL_CSS.rindex("@media", 0, at) == RAIL_CSS.rindex("@media (max-width: 600px) {", 0, at)
+        label = RAIL_CSS[at:].split("}", 1)[0]
+        assert "clip-path: none;" in label, "a lone arrow on a phone reads as the browser's back button"
+        sub = RAIL_CSS.index(".rail:not(.is-nav-open) .rail-logo-sub {")
+        assert RAIL_CSS.rindex("@media", 0, sub) == RAIL_CSS.rindex("@media (max-width: 600px) {", 0, sub), "the bar keeps one height in both modes"
+
     def test_css_carries_no_collapsed_state(self) -> None:
         css = Path("app/web/static/css/admin-nav.css").read_text(encoding="utf-8")
         assert ".admin-nav.is-collapsed" not in css
@@ -602,25 +614,22 @@ class TestAdminNavHomeRow:
         token = seeded_app["admin_token"]
         resp = c.get("/admin/users", headers={"Authorization": f"Bearer {token}"})
         assert resp.status_code == 200, resp.text
-        nav = resp.text.split('<aside class="admin-nav"', 1)[1].split("</aside>", 1)[0]
-        assert "admin-nav__link--home" in nav
-        # First link in the column, ahead of every section body.
-        assert nav.index("admin-nav__link--home") < nav.index("admin-nav__group-body")
-        # And it is not a member of the seven sections.
+        nav = _rail_admin_menu(resp.text)
+        assert nav.index('href="/admin"') < nav.index("rail-admin-group__body")
         assert all(
             ADMIN_NAV_HOME["href"] != entry["href"]
             for section in ADMIN_NAV_SECTIONS
             for entry in _section_entries(section)
         )
-        # ...nor is it a destination row.
         assert all(ADMIN_NAV_HOME["href"] != s.get("href") for s in ADMIN_NAV_SECTIONS)
 
-    def test_title_is_a_label_not_a_link(self, seeded_app) -> None:
+    def test_admin_mode_names_itself_in_the_wordmark(self, seeded_app) -> None:
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
-        resp = c.get("/admin/users", headers={"Authorization": f"Bearer {token}"})
-        assert '<span class="admin-nav__title">' in resp.text
-        assert '<a class="admin-nav__title"' not in resp.text
+        admin_text = c.get("/admin/users", headers={"Authorization": f"Bearer {token}"}).text
+        assert '<span class="rail-logo-name">Admin</span>' in admin_text
+        lib_text = c.get("/library", headers={"Authorization": f"Bearer {token}"}).text
+        assert '<span class="rail-logo-name">Admin</span>' not in lib_text
 
     def test_home_is_active_on_the_hub_only(self) -> None:
         assert resolve_home_active("/admin") is True
@@ -635,9 +644,7 @@ class TestAdminNavHomeRow:
         token = seeded_app["admin_token"]
         resp = c.get("/admin", headers={"Authorization": f"Bearer {token}"})
         assert resp.status_code == 200, resp.text
-        actives = re.findall(r'class="admin-nav__link[^"]*is-active"[^>]*>([^<]+)<', resp.text)
-        assert actives == [ADMIN_NAV_HOME["label"]], actives
-
+        assert _active_labels(_rail_admin_menu(resp.text)) == [ADMIN_NAV_HOME["label"]]
 
 class TestAdminNavHeadPerChrome:
     """The head is the ONE part of this column that differs by chrome.
@@ -658,17 +665,15 @@ class TestAdminNavHeadPerChrome:
     def _get(self, seeded_app, path="/admin/users"):
         return seeded_app["client"].get(path, headers={"Authorization": f"Bearer {seeded_app['admin_token']}"})
 
-    def test_rail_head_names_the_instance_and_drops_the_back_row(self, seeded_app, monkeypatch) -> None:
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
+    def test_admin_mode_has_a_way_back_to_the_app(self, seeded_app) -> None:
         resp = self._get(seeded_app)
         assert resp.status_code == 200, resp.text
-        nav = resp.text.split('<aside class="admin-nav"', 1)[1].split("</aside>", 1)[0]
-        assert "admin-nav__head--mode" in nav
-        assert '<span class="admin-nav__title">Admin</span>' in nav
-        assert 'class="admin-nav__instance"' in nav
-        # The way out is the rail's own destinations, not a row in here.
-        assert "admin-nav__link--back" not in nav
-        assert "Back to the app" not in nav
+        nav = resp.text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
+        back = nav.split('id="rail-back"', 1)[1].split("</a>", 1)[0]
+        assert "data-rail-back" in back
+        assert "Exit admin" in back
+        assert 'class="rail-admin"' not in nav, "admin mode replaces the Admin row with the way back"
+        assert '<aside class="admin-nav"' not in resp.text
 
     # `test_topnav_head_is_unchanged` was here — the other half of a
     # per-chrome pair. Wave 0 (2026-08) retired the topnav chrome, so the head
@@ -683,21 +688,11 @@ class TestAdminNavHeadPerChrome:
     # rail twin above is the one that stayed.
 
     def test_no_mode_switch_in_either_chrome(self, seeded_app, monkeypatch) -> None:
-        """The head briefly carried an `Admin ⇄ {brand}` two-segment switch, on
-        the theory that the pressed segment answers "which of the two products am
-        I in". The column already answers that three times over — the heading says
-        Admin, the chip says which deployment, and the rail's Admin row is lit —
-        and the way back to the app is four things away in the strip beside it
-        (wordmark, New chat, Chats, Library). It cost the head a third stacked
-        block above the first destination, so it is gone; a one-line sub stating
-        the consequence took its place.
-
-        Pinned because a control whose halves are all already stated elsewhere is
-        exactly the kind of thing that gets re-added as "helpful"."""
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        rail_nav = self._get(seeded_app).text.split('<aside class="admin-nav"', 1)[1].split("</aside>", 1)[0]
-        assert "admin-nav__mode" not in rail_nav
-        assert 'class="admin-nav__sub"' in rail_nav
+        assert "admin-nav__mode" not in self._get(seeded_app).text
+        monkeypatch.setenv("AGNES_NAV_STYLE", "topbar")
+        column = self._get(seeded_app).text.split('<aside class="admin-nav"', 1)[1].split("</aside>", 1)[0]
+        assert "admin-nav__mode" not in column
+        assert 'class="admin-nav__sub"' in column
         css = Path("app/web/static/css/admin-nav.css").read_text(encoding="utf-8")
         assert ".admin-nav__mode-seg" not in css, "dead mode-switch rules left behind"
 
@@ -728,14 +723,18 @@ class TestAdminNavGating:
         if resp.status_code == 200:
             assert "admin-nav__title" not in resp.text
 
-    def test_sidebar_present_for_admin_on_admin_page(self, seeded_app) -> None:
+    def test_sidebar_present_for_admin_on_admin_page(self, seeded_app, monkeypatch) -> None:
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
         resp = c.get("/admin/users", headers={"Authorization": f"Bearer {token}"})
         assert resp.status_code == 200
-        assert 'class="admin-nav"' in resp.text
-        assert 'class="admin-nav__title"' in resp.text
-
+        assert 'class="rail-nav rail-admin-nav"' in resp.text
+        assert '<aside class="admin-nav"' not in resp.text
+        monkeypatch.setenv("AGNES_NAV_STYLE", "topbar")
+        topbar = c.get("/admin/users", headers={"Authorization": f"Bearer {token}"}).text
+        assert 'class="admin-nav"' in topbar
+        assert 'class="admin-nav__title"' in topbar
+        assert "rail-admin-nav" not in topbar
 
 class TestRailCollapsePreference:
     """The rail's collapsed/expanded width is a PERSISTED USER PREFERENCE
@@ -776,18 +775,17 @@ class TestRailCollapsePreference:
         conn.close()
         seeded_app["client"].app.state.chat_config = ChatConfig(enabled=True)
 
-    def test_default_is_collapsed_on_admin_expanded_elsewhere(self, seeded_app, monkeypatch) -> None:
-        """With no stored preference, the server-rendered class is only a
-        STARTING value — collapsed on /admin, expanded everywhere else."""
+    def test_admin_pages_open_in_admin_mode_expanded(self, seeded_app, monkeypatch) -> None:
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
         c = seeded_app["client"]
         admin_text = c.get("/admin/users", headers=self._auth(seeded_app["admin_token"])).text
-        assert 'class="rail rail-icon-mode rail-strip-only"' in admin_text
-        assert 'class="admin-nav"' in admin_text
+        assert '<nav class="rail rail-admin-mode"' in admin_text
+        assert "rail-icon-mode" not in admin_text.split("<nav class=", 1)[1][:200]
+        assert '<aside class="admin-nav"' not in admin_text
 
         lib_text = c.get("/library", headers=self._auth(seeded_app["admin_token"])).text
-        assert 'class="rail-icon-mode"' not in lib_text
-        assert 'class="rail"' in lib_text
+        assert '<nav class="rail"' in lib_text
+        assert "rail-admin-mode" not in lib_text.split("<nav class=", 1)[1].split(">", 1)[0]
 
     def test_every_builder_keeps_the_app_rail_not_the_admin_default(self, seeded_app, monkeypatch) -> None:
         """The JS builders live under /admin/* for routing reasons but are
@@ -811,16 +809,18 @@ class TestRailCollapsePreference:
             assert resp.status_code == 200, f"{path} → {resp.status_code}"
             text = resp.text
             nav = text[text.index("<nav class=") :]
-            head = nav[:400]
-            assert "rail-icon-mode" not in head, f"{path} renders the collapsed admin default"
-            # The remembered width is per context, so the wrong context is a
-            # second, quieter version of the same bug: the builder would read
-            # and write the `.admin` preference instead of the `.app` one the
-            # Library uses.
+            head = nav[: nav.index(">") + 1]
+            assert "rail-icon-mode" not in head, f"{path} renders a collapsed rail"
+            assert "rail-admin-mode" not in head, f"{path} renders the admin menu instead of the app rail"
             assert 'data-rail-context="app"' in head, f"{path} is on the admin-scoped remembered width"
             # The admin sidebar is the other half of "treated as an admin
             # page" — a builder must not render it either.
             assert 'class="admin-nav"' not in text, f"{path} renders the admin sidebar"
+            opened = c.get(path + "?from=admin", headers=self._auth(seeded_app["admin_token"])).text
+            opened_head = opened[opened.index("<nav class=") :]
+            opened_head = opened_head[: opened_head.index(">") + 1]
+            assert "rail-admin-mode" in opened_head, f"{path}?from=admin drops the caller out of admin mode"
+            assert 'data-rail-context="admin"' in opened_head
 
     def test_preference_bootstrap_script_renders_on_every_rail_page(self, seeded_app, monkeypatch) -> None:
         """The before-first-paint bootstrap (reads localStorage, applies a
@@ -843,15 +843,13 @@ class TestRailCollapsePreference:
     def test_one_consolidated_toggle_with_correct_aria(self, seeded_app, monkeypatch) -> None:
         """ONE `#rail-toggle` in the logo row, not two separate controls —
         the old admin-only `#rail-icon-toggle` tap affordance is gone
-        entirely, replaced by this single control everywhere."""
+        entirely, replaced by this single control."""
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
         c = seeded_app["client"]
         admin_text = c.get("/admin/users", headers=self._auth(seeded_app["admin_token"])).text
         assert 'id="rail-icon-toggle"' not in admin_text
         assert "js/rail_icon_mode.js" not in admin_text
-        assert admin_text.count('id="rail-toggle"') == 1
-        assert 'aria-expanded="false"' in admin_text.split('id="rail-toggle"', 1)[1][:200]
-        assert "Expand navigation" in admin_text.split('id="rail-toggle"', 1)[1][:200]
+        assert 'id="rail-toggle"' not in admin_text
 
         lib_text = c.get("/library", headers=self._auth(seeded_app["admin_token"])).text
         assert 'id="rail-icon-toggle"' not in lib_text
@@ -868,54 +866,38 @@ class TestRailCollapsePreference:
             assert "js/rail_toggle.js" in text
 
     def test_rail_admin_entry_is_a_plain_active_link_not_a_flyout(self, seeded_app, monkeypatch) -> None:
-        """The admin sidebar already carries the seven-area IA — the rail's
-        own Admin flyout would just be the same tree twice, so on an admin
-        page it collapses to a plain link back to the hub."""
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
         c = seeded_app["client"]
-        resp = c.get("/admin/users", headers=self._auth(seeded_app["admin_token"]))
-        text = resp.text
-        nav = text.split('<nav class="rail rail-icon-mode', 1)[1].split("</nav>", 1)[0]
+        text = c.get("/library", headers=self._auth(seeded_app["admin_token"])).text
+        nav = text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
         assert "rail-admin-summary" not in nav
         assert "rail-admin-flyout" not in nav
-        assert 'rail-i on" href="/admin"' in nav
+        assert 'href="/admin" id="rail-admin-link"' in nav
+        assert re.search(r'<a class="rail-i ?" href="/admin"', nav)
 
     def test_rail_keeps_destinations_and_profile_when_collapsed(self, seeded_app, monkeypatch) -> None:
-        """The collapsed rail still SHOWS the brand mark, the destination rows
-        (including New chat, once chat is granted) and the profile avatar."""
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        self._enable_chat(seeded_app)
-        c = seeded_app["client"]
-        resp = c.get("/admin/users", headers=self._auth(seeded_app["admin_token"]))
-        text = resp.text
-        for anchor in ('class="rail-orb"', 'id="new-chat"', 'href="/library"', 'id="userMenuTrigger"'):
-            assert anchor in text, f"collapsed rail is missing {anchor}"
-
-    def test_admin_pages_carry_the_same_conversation_region_as_app_pages(self, seeded_app, monkeypatch) -> None:
-        """An admin page is the standard rail, collapsed (#1898 item 6).
-
-        The region used to be withheld here, which read as two different
-        sidebars — the conversation list on Library and Agents, a lone icon row
-        on Admin — and left a peeked rail on an admin page showing a void where
-        the lists belong. Both forms are in the markup on both pages now and the
-        rail's WIDTH picks one: the glyph row in the 56px strip, the lists once it
-        is peeked or pinned open. Contract owner:
-        tests/test_ui_layout_theme.py::TestRailChatsDestination.
-
-        Chat is explicitly enabled+granted (`_enable_chat`) so this is a real
-        assertion and not a vacuous pass from `can_chat` being False anyway."""
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
         self._enable_chat(seeded_app)
         c = seeded_app["client"]
         admin_text = c.get("/admin/users", headers=self._auth(seeded_app["admin_token"])).text
+        for anchor in ('class="rail-orb"', 'id="rail-back"', 'id="rail-search-trigger"', 'id="userMenuTrigger"'):
+            assert anchor in admin_text, f"admin mode is missing {anchor}"
         lib_text = c.get("/library", headers=self._auth(seeded_app["admin_token"])).text
-        for text in (admin_text, lib_text):
-            assert 'id="rail-history"' in text
-            assert 'id="nav-chats"' in text, "an admin must still be able to reach their conversations"
-            # The rows are the standard rail's rows, so the standard rail's
-            # per-row menu (Pin/Rename/Delete) ships with them.
-            assert "js/components/chat_row_menu.js" in text
-            assert "js/rail_history.js" in text
+        for anchor in ('class="rail-orb"', 'id="new-chat"', 'id="rail-search-trigger"', 'href="/library"', 'id="userMenuTrigger"'):
+            assert anchor in lib_text, f"app rail is missing {anchor}"
+
+    def test_admin_mode_swaps_the_conversations_for_the_admin_menu(self, seeded_app, monkeypatch) -> None:
+        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
+        self._enable_chat(seeded_app)
+        c = seeded_app["client"]
+        admin_text = c.get("/admin/users", headers=self._auth(seeded_app["admin_token"])).text
+        assert 'id="rail-history"' not in admin_text
+        assert 'id="nav-chats"' not in admin_text
+        assert 'class="rail-nav rail-admin-nav"' in admin_text
+        lib_text = c.get("/library", headers=self._auth(seeded_app["admin_token"])).text
+        assert 'id="rail-history"' in lib_text
+        assert 'id="nav-chats"' in lib_text
+        assert "rail-admin-nav" not in lib_text
 
     def test_the_analyst_onboarding_row_is_not_on_admin_pages(self, seeded_app, monkeypatch) -> None:
         """It measures the ANALYST's journey, and it is the only element in the
@@ -986,7 +968,7 @@ class TestRailCollapsePreference:
         # tag rather than its whole text: the row now carries a conditional
         # `aria-label` for the remaining setup steps, and what this line is
         # about is that it is a LINK and not a disclosure.
-        assert '<a class="rail-i " href="/admin"' in nav or '<a class="rail-i" href="/admin"' in nav
+        assert 'href="/admin" id="rail-admin-link"' in nav
 
     # `test_topnav_default_is_unaffected_on_admin_and_non_admin_pages` was
     # here. It asserted the rail renders on NO page under the default layout —
@@ -997,9 +979,8 @@ class TestRailCollapsePreference:
 
 class TestRailCollapseCss:
     """CSS contract for the collapsed rail — everything the markup-level
-    tests above can't see (hover/focus peek expansion, the overlay-not-reflow
-    body clearance, the ≤1024px reflow staying untouched, reduced motion,
-    the hover-delay on open, and the hover-capable/touch split on the
+    tests above can't see (the body clearance, the ≤1024px reflow staying
+    untouched, reduced motion, and the hover-capable/touch split on the
     logo-row toggle)."""
 
     def _desktop_block(self) -> str:
@@ -1046,59 +1027,86 @@ class TestRailCollapseCss:
         # — it is switched off there rather than left to render inertly.
         assert 'html[data-ui-layout="rail"] .rail-toggle {\n        display: none;' in narrow
 
-    def test_collapsed_width_and_peek_triggers(self) -> None:
+    def test_collapsed_width_and_no_hover_expansion(self) -> None:
         block = self._desktop_block()
         assert 'html[data-ui-layout="rail"] .rail.rail-icon-mode {' in block
         assert "width: 56px;" in block
-        # Hover and keyboard :focus-within both peek it open — no separate
-        # "pinned open" class any more (clicking the toggle persists the
-        # preference instead, which removes .rail-icon-mode outright).
-        assert PEEK_TRIGGER + " {" in block
-        assert "rail-pinned-open" not in RAIL_CSS
-        assert "width: 240px;" in block
+        css = re.sub(r"/\*.*?\*/", "", RAIL_CSS, flags=re.S)
+        widening = re.findall(r"\.rail-icon-mode[^{,]*:(?:hover|focus-within)[^{,]*\{[^}]*\bwidth:\s*240px", css)
+        assert not widening, widening
+        for gone in ("rail-no-peek", "rail-flyout-open", "rail-pinned-open"):
+            assert gone not in RAIL_CSS, gone
+            assert gone not in RAIL_TOGGLE_JS, gone
+        assert "releasePeek" not in RAIL_TOGGLE_JS
+        assert "Pin navigation open" not in RAIL_TOGGLE_JS
 
-    def test_hover_open_delay_close_is_instant(self) -> None:
-        """~120ms delay on the way OPEN (an accidental pointer pass-through
-        shouldn't peek it); the collapsed rule carries no delay, so closing
-        on mouse-leave is instant."""
-        block = self._desktop_block()
-        collapsed = block.split('html[data-ui-layout="rail"] .rail.rail-icon-mode {', 1)[1].split("}", 1)[0]
-        assert "ease) 0s" in collapsed
-        # Matched by shape rather than by the literal selector: the peek rules
-        # also carry a `:not(.rail-no-peek)` gate (see the peek-suppression test
-        # below), and pinning the exact string made this fail for a change that
-        # left its actual invariant — delayed open, instant close — intact.
-        peek = re.search(
-            r'html\[data-ui-layout="rail"\] \.rail\.rail-icon-mode\S*:is\(:hover\S*, :focus-within\) \{([^}]*)\}',
-            block,
-        )
-        assert peek, "no rule peeks the collapsed rail open"
-        assert "width: 240px" in peek.group(1)
-        assert "ease) .12s" in peek.group(1)
-
-    def test_the_peek_outranks_the_bottom_docked_bars(self) -> None:
-        """A peeked rail floats 184px over the page without the page's
-        clearance changing — so it lands under `.fbar-dock` / `.ch-bulk`
-        (fixed, z-index 55, correctly above the rail's own 40 in the settled
-        states where the two never share a pixel). The toolbar card and its
-        frosted veil painted over the rail's rows. Raised for the peek only,
-        and it must outlast the collapse: dropping the z-index on mouse-leave
-        while the width is still animating replays the overlap for 160ms."""
-        block = self._desktop_block()
-        peek = re.search(
-            r'html\[data-ui-layout="rail"\] \.rail\.rail-icon-mode\S*:is\(:hover\S*, :focus-within\) \{([^}]*)\}',
-            block,
-        )
-        assert peek
-        z = re.search(r"z-index:\s*(\d+)", peek.group(1))
-        assert z, "the peek must raise the rail's stacking order"
+    def test_hovering_a_row_names_it_in_a_label_beside_the_strip(self) -> None:
+        css = re.sub(r"/\*.*?\*/", "", self._desktop_block(), flags=re.S)
+        chip = re.search(r"\.rail-i:hover \.rail-i-label,\s*[^{]*\.rail-i:focus-visible \.rail-i-label \{([^}]*)\}", css)
+        assert chip, "no label chip for a hovered or focused row in the collapsed strip"
+        body = chip.group(1)
+        assert "position: fixed;" in body, "the rail scrolls, and a scroll clip would cut an absolute chip off"
+        assert "left: 62px;" in body
+        assert "top: var(--rail-chip-y" in body
+        assert "pointer-events: none;" in body
+        assert "z-index: var(--rail-z-chip);" in body
+        selector = css[: chip.start(1)].rsplit("}", 1)[-1]
+        assert ":not(.rail-menu-open)" in selector, "a chip must not paint over an open rail menu"
+        assert ":not(:has(.rail-getstarted.is-open))" in selector, "a chip must not paint over an open setup card"
+        focus = selector.split(",", 1)[1]
+        assert ":not(:hover) .rail-i:focus-visible" in focus, "a focused row and a hovered row would show two chips"
+        assert '"--rail-chip-y"' in RAIL_MENU_JS
+        z = int(RAIL_CSS.split("--rail-z-chip:", 1)[1].split(";", 1)[0])
         dock = re.search(r"z-index:\s*(\d+)", FILTER_TOOLBAR_CSS.split(".fbar-dock {", 1)[1])
-        assert dock, "the dock lost its z-index — this guard has nothing to compare against"
-        assert int(z.group(1)) > int(dock.group(1)), f"peek z-index {z.group(1)} must beat the dock's {dock.group(1)}"
-        collapsed = block.split('html[data-ui-layout="rail"] .rail.rail-icon-mode {', 1)[1].split("}", 1)[0]
-        assert "z-index 0s linear var(--ds-motion-fast" in collapsed, (
-            "the collapsed state must delay the z-index step-down until the width has finished"
-        )
+        assert dock
+        assert z > int(dock.group(1)), "the chip must float above the bottom-docked toolbar"
+
+    def test_conversations_reach_the_strip_through_the_chat_flyout(self) -> None:
+        icon_mode_section = RAIL_CSS.split("── Collapsed rail")[1].split("Small + tablet screens")[0]
+        assert ".rail-icon-mode .rail-history" in icon_mode_section
+        assert ".rail-icon-mode .rail-history.is-open .rail-history-panel" in icon_mode_section
+
+    def test_one_collapse_preference_serves_both_modes(self) -> None:
+        assert 'const KEY = "agnes.rail.collapsed";' in RAIL_TOGGLE_JS
+        assert "data-rail-context" not in RAIL_TOGGLE_JS.split("const KEY", 1)[1].split(";", 1)[0]
+        boot = RAIL_HTML.split("var KEY = 'agnes.rail.collapsed';", 1)[1].split("})();", 1)[0]
+        assert "localStorage.getItem(KEY + '.app')" in boot, "an existing app-mode choice carries over"
+
+    def test_the_shortcut_also_works_while_typing(self) -> None:
+        handler = RAIL_TOGGLE_JS.split('document.addEventListener("keydown"', 1)[1]
+        assert "TEXTAREA" not in handler and "isContentEditable" not in handler
+
+    def test_the_closed_phone_bar_holds_new_chat_and_search_only(self) -> None:
+        narrow = re.sub(r"/\*.*?\*/", "", RAIL_CSS[RAIL_CSS.index("@media (max-width: 1024px)") :], flags=re.S)
+        hidden = narrow.split(".rail:not(.is-nav-open) .rail-collapsible > :not(.rail-nav-top),", 1)[1].split("{", 1)[0]
+        assert ".rail:not(.is-nav-open) .rail-foot" in hidden, "Help, setup and the account belong in the open menu"
+        assert ".rail-nav-top > :not(#new-chat, #rail-search-trigger, #rail-back)" in hidden
+        assert ".rail:not(.is-nav-open) .rail-collapsible {\n        display: contents;" in narrow
+        label = narrow.split(".rail:not(.is-nav-open) .rail-nav-top .rail-i-label {", 1)[1].split("}", 1)[0]
+        assert "clip-path: inset(50%);" in label, "the bar's icons keep their accessible names"
+        shortcut = RAIL_MENU_JS.split('if (e.key !== "?"', 1)[1]
+        assert 'getElementById("rail-collapse-toggle")' in shortcut, "? must open the menu before opening Help in it"
+        tablet = RAIL_CSS.split("@media (min-width: 601px) and (max-width: 1024px) {", 1)[1].split("\n}\n", 1)[0]
+        assert ".rail-nav-top .rail-i-label" in tablet and "clip-path: none;" in tablet
+        assert not re.search(r"(?<!\.is-nav-open )\.rail-admin[^-]", narrow), "on phones Admin lives in the open menu, not in the bar"
+        assert ".rail.is-nav-open .rail-admin {\n        position: sticky;\n        bottom: 0;" in narrow, "and stays in view under a long chat list"
+
+    def test_an_opened_section_scrolls_its_pages_into_view(self) -> None:
+        handler = ADMIN_NAV_JS.split("const willOpen = !!(body && body.hidden);", 1)[1].split("writeSectionState(", 1)[0]
+        assert "if (willOpen) revealBody(group);" in handler, "a section at the foot opened below the fold"
+        assert "if (other !== group) setGroupOpen(other, false);" in handler, "one admin section open at a time"
+        reveal = ADMIN_NAV_JS.split("function revealBody(group) {", 1)[1].split("\n  }\n", 1)[0]
+        assert "scrollBy" in reveal and "prefers-reduced-motion" in reveal
+
+    def test_api_docs_is_a_menu_whose_links_open_in_a_new_tab(self) -> None:
+        rail = ADMIN_NAV_HTML.split("{% if admin_nav_placement == 'rail' %}", 1)[1].split('<aside class="admin-nav"', 1)[0]
+        docs = rail.split('<div class="rail-admin-docs" id="railDocsMenu">', 1)[1]
+        assert 'aria-haspopup="menu"' in docs and 'role="menu"' in docs
+        assert 'target="_blank" rel="noopener"' in docs, "the docs pages would take the admin out of admin mode"
+        assert "(opens in a new tab)" in docs
+        scroll = rail.split("data-admin-nav-scroll>", 1)[1].split('<div class="rail-admin-docs"', 1)[0]
+        assert "admin_nav_docs" not in scroll, "inside the scroll area the menu would be clipped"
+        assert 'getElementById("railDocsMenu")' in RAIL_MENU_JS
 
     def test_both_widths_animate_and_the_page_moves_with_them(self) -> None:
         """The toggle animates in BOTH directions, and the page's clearance
@@ -1119,253 +1127,6 @@ class TestRailCollapseCss:
         # Same duration token on both, so the two edges can't drift apart.
         assert "--ds-motion-fast" in base and "--ds-motion-fast" in clearance
 
-    def test_peek_is_suppressed_for_the_collapse_that_just_happened(self) -> None:
-        """`#rail-toggle` lives inside the rail and Cmd+\\ can fire while the
-        pointer rests on it, so `:hover` / `:focus-within` kept the peek open
-        through a collapse: `body` reflowed to the 56px clearance while the rail
-        stayed 240px wide on top of it, and nothing looked collapsed until the
-        caller wandered off. Every peek rule is gated on `:not(.rail-no-peek)`,
-        which rail_toggle.js parks on the rail for exactly that window."""
-        peeks = re.findall(r"\.rail\.rail-icon-mode(:not\(\.rail-no-peek\))?\S*:is\(:hover, :focus-within\)", RAIL_CSS)
-        assert peeks, "no peek rules found"
-        assert all(peeks), "a peek rule is missing its :not(.rail-no-peek) gate — a collapse can stall open on it"
-        # The class is inert on its own: it must never carry declarations of
-        # its own, or it becomes a third rail state instead of a suppression.
-        assert not re.search(r"\.rail-no-peek\s*\{", RAIL_CSS)
-        # …and it has to be released, or the rail is left permanently un-peekable.
-        assert "rail-no-peek" in RAIL_TOGGLE_JS
-        assert "function releasePeek" in RAIL_TOGGLE_JS
-        assert "pointermove" in RAIL_TOGGLE_JS, "release must not rely on mouseleave alone (the rail shrinks away)"
-
-    def test_the_peek_is_off_entirely_where_the_admin_column_is(self) -> None:
-        """A peek is a 240px overlay; the admin secondary nav is a 200px column
-        starting at the rail's own right edge. On an admin page the two are the
-        same pixels, so opening the peek erased the navigation in use (#1956
-        item 6). Every peek rule is gated on `.rail-strip-only`.
-
-        BOTH triggers, and the second one is why this test is not called
-        `..._hover_peek_...` any more. The first cut gated only `:hover` and
-        kept `:focus-within`, reasoning that focus is deliberate where a pointer
-        pass is not — but the search box is focused BY CLICKING IT, so one click
-        on the magnifier still replaced the admin column and the reported bug
-        came back by a second route. Any trigger that can widen this rail in
-        place is a way back to it."""
-        # Comments stripped first: this section's own header spells the gate out
-        # in prose, and matching prose is not matching CSS.
-        css = re.sub(r"/\*.*?\*/", "", RAIL_CSS, flags=re.S)
-        peeks = re.findall(r"\.rail\.rail-icon-mode(\S*):is\(:hover, :focus-within\)", css)
-        assert peeks, "no peek rules found"
-        for gate in peeks:
-            assert gate == ":not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only))", gate
-        # No surviving hover-only form: a rule that gates one trigger and not the
-        # other is exactly the bug this replaced.
-        assert ":hover:where(:not(.rail-strip-only))" not in css
-        assert ":hover:not(.rail-strip-only)" not in css
-
-    def test_the_gate_costs_the_peek_no_specificity(self) -> None:
-        """`:where()`, never a bare `:not()`, and it is load-bearing rather than
-        stylistic. `:is()` takes the specificity of its most specific argument,
-        and a plain `:not(.rail-strip-only)` on the compound would add a class to
-        every peek rule — silently outranking the `:focus-within`-only rule that
-        follows them (the one dropping the reveal delay for keyboard callers,
-        which wins today on source order alone)."""
-        # Comments stripped first — the header quotes the very selector this
-        # guard forbids, as the explanation of why.
-        css = re.sub(r"/\*.*?\*/", "", RAIL_CSS, flags=re.S)
-        assert ":not(.rail-strip-only):is(" not in css
-        assert ":where(:not(.rail-strip-only)):is(" in css
-        # The rule the specificity tie protects, still present and still last.
-        # It carries the flyout gate too: `:focus-within` is the KEYBOARD peek,
-        # so a caller tabbing into an open flyout would otherwise open the
-        # column underneath the panel they had just tabbed into — the same bug
-        # the hover gate exists for, through the other trigger. `:where()` adds
-        # no specificity, so the tie this test is about is unaffected.
-        delay_free = (
-            'html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek)'
-            ":where(:not(.rail-flyout-open)):focus-within .rail-i-label"
-        )
-        assert delay_free in css
-        assert css.index(delay_free) > css.index(PEEK_TRIGGER + " .rail-i-label")
-
-    def test_search_flies_out_instead_of_opening_the_column(self) -> None:
-        """The path that proved the hover-only gate wrong. A 40px box is not
-        typable, so search needs width — it just must not take it from the
-        column beside it. The field flies out to the right of the strip; the
-        results list follows the field rather than the strip it came from."""
-        block = self._desktop_block()
-        flyout = block.split(
-            'html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only'
-            " .rail-search:focus-within .rail-search-input {",
-            1,
-        )[1].split("}", 1)[0]
-        assert "left: calc(100% + 6px)" in flyout, "the field must leave the strip, not widen it"
-        assert "opacity: 1" in flyout
-        # At rest it is the invisible click target — focus is unreachable
-        # otherwise, since the real box is not rendered in the strip.
-        rest = block.split(
-            'html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-search-input {', 1
-        )[1].split("}", 1)[0]
-        assert "opacity: 0" in rest and "inset: 0" in rest
-        assert "height: 100%" in rest, "the base row-height outranks inset:0 and the target overhangs its box"
-        panel = block.split(
-            'html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-search-panel {', 1
-        )[1].split("}", 1)[0]
-        assert "left: calc(100% + 6px)" in panel
-
-    def test_a_hovered_row_still_names_itself_with_a_chip(self) -> None:
-        """Turning the peek off cannot leave a 56px strip of unlabelled glyphs.
-        Hovering one row unfurls THAT row's label beside its icon — 34px of chip
-        over the neighbouring column instead of 240px of overlay erasing it."""
-        block = self._desktop_block()
-        chip_sel = (
-            'html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only'
-            " .rail-i:hover .rail-i-label,"
-        )
-        assert chip_sel in block
-        chip = block.split(chip_sel, 1)[1].split("{", 1)[1].split("}", 1)[0]
-        assert "position: absolute" in chip, "the chip must leave the 56px column, not stretch it"
-        assert "visibility: visible" in chip and "opacity: 1" in chip
-        # Inert: a tooltip that takes the pointer would eat the click it annotates.
-        assert "pointer-events: none" in chip
-        # It reuses the row's OWN label element rather than a `data-label` copy —
-        # two sources for one string is how a renamed row ends up named twice.
-        assert "content:" not in chip
-
-    def test_the_chip_also_names_a_row_for_the_keyboard(self) -> None:
-        """With the focus peek gone too, nothing else names a row for a keyboard
-        caller — so the chip answers both triggers. `:focus-visible` and not
-        `:focus`, or a row clicked with the mouse would leave a chip pinned
-        behind the pointer after it moved away."""
-        block = self._desktop_block()
-        assert (
-            'html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only'
-            " .rail-i:focus-visible .rail-i-label" in block
-        )
-        assert (
-            'html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i:focus '
-            not in block
-        ), "plain :focus pins a chip behind a mouse click"
-
-    def test_the_strips_labels_stay_in_the_accessibility_tree(self) -> None:
-        """A row a screen reader can only call "link" is not navigation.
-
-        The shared collapse rule parks every label at `visibility: hidden`,
-        which removes it from the accessibility tree as well as the screen.
-        That was survivable while the peek existed — reaching the rail restored
-        every label at once. With no peek, the strip would be permanently
-        unnamed, so on this rail the labels are screen-reader-only instead:
-        clipped to 1px, taking no space, still in the tree.
-
-        No `aria-label` anywhere: the row already contains its name, and a copy
-        in an attribute is a second source for one string. The guard checks that
-        too, because adding one is the tempting wrong fix."""
-        block = self._desktop_block()
-        sr = block.split(
-            'html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i-label,', 1
-        )[1].split("{", 1)[1].split("}", 1)[0]
-        assert "visibility: visible" in sr, "a hidden label is not in the accessibility tree"
-        assert "display: none" not in sr, "nor is a display:none one"
-        assert "clip-path: inset(50%)" in sr and "width: 1px" in sr
-        assert 'aria-label="Library"' not in RAIL_HTML
-        assert 'aria-label="New chat"' not in RAIL_HTML
-
-    def test_the_chips_host_row_unclips_itself(self) -> None:
-        """The collapsed-only Chats stand-in clips itself (`overflow: hidden`, up
-        with the fold rules) so its glyph cannot spill mid-fold — and that clip
-        would take the chip's left half with it."""
-        block = self._desktop_block()
-        host = block.split(
-            'html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i:hover,', 1
-        )[1].split("{", 1)[1].split("}", 1)[0]
-        assert "overflow: visible" in host
-        assert "position: relative" in host, "the chip is absolutely positioned against this row"
-
-    def test_the_class_is_rendered_for_paint_and_reconciled_against_the_dom(self) -> None:
-        """A path is only a GUESS at what a template renders — an /admin route
-        whose feature flag is off answers with the plain error page, which has no
-        second column. So the server renders the class for first paint (a hover
-        cannot wait on JS to learn whether it may peek) and rail_toggle.js
-        reconciles it against the DOM in BOTH directions once the document is
-        parsed, or a stale guess outlives the page it was made for."""
-        assert "rail-strip-only" in RAIL_HTML
-        assert 'querySelector(".admin-nav")' in RAIL_TOGGLE_JS
-        toggle_call = re.search(
-            r'rail\.classList\.toggle\("rail-strip-only",\s*(.+?)\);',
-            RAIL_TOGGLE_JS,
-        )
-        assert toggle_call, "the class must be TOGGLED, not merely added — removal is half the job"
-        assert ".admin-nav" in toggle_call.group(1)
-
-    def test_the_column_opens_before_anything_inside_it_appears(self) -> None:
-        """The sequence the whole peek depends on: width first, content second,
-        and the reverse on the way out.
-
-        The width carries a 120ms opening delay (anti pass-through); every reveal
-        trails it on one shared token, so the column is already moving before a
-        label, the conversation list or the collapse toggle starts to appear —
-        and none of them can out-run it. The close token is shorter and undelayed,
-        so content releases while the column is still wide."""
-        assert "--rail-peek-text-delay:" in RAIL_CSS
-        assert "--rail-peek-text-out:" in RAIL_CSS
-        reveal = float(RAIL_CSS.split("--rail-peek-text-delay:", 1)[1].split(";", 1)[0].strip().rstrip("s"))
-        out = float(RAIL_CSS.split("--rail-peek-text-out:", 1)[1].split(";", 1)[0].strip().rstrip("s"))
-        assert reveal > 0.12, "the reveal must trail the width's 120ms opening delay, not race it"
-        assert out <= reveal, "closing must not linger longer than opening — content leads on the way out"
-
-        # Every rule that reveals something uses the token, none a hardcoded
-        # delay: the labels, the conversation region AND the collapse toggle,
-        # which is content too and used to appear at t=0 on its own trigger.
-        block = self._desktop_block()
-        reveals = [
-            rule
-            for rule in re.findall(r"\.rail-icon-mode[^{]*(?::hover|:focus-within)[^{]*\{[^}]*\}", block)
-            # `.rail-strip-only` is the rail that CANNOT hover-peek (the pages
-            # carrying the admin secondary nav, #1956 item 6). Its label chip is a
-            # tooltip, not a reveal: there is no column opening for it to trail, and
-            # a tooltip that waits out the width's 120ms anti-pass-through delay is a
-            # tooltip nobody sees. Excluded by the selector rather than by name, so a
-            # SECOND chip rule cannot slip past this guard by being called something
-            # else — and so a genuine peek rule can never land in the exemption.
-            # The COMPOUND `.rail-icon-mode.rail-strip-only` is what identifies
-            # it, not the bare class: every peek rule mentions `.rail-strip-only`
-            # too, inside the `:hover:where(:not(…))` that gates it.
-            if "opacity: 1;" in rule and ".rail-icon-mode.rail-strip-only" not in rule.split("{", 1)[0]
-        ]
-        assert len(reveals) >= 3, reveals
-        for rule in reveals:
-            # The orb's restore is the one opacity flip with nothing to reveal —
-            # it is already on screen; the peek only undoes the touch swap.
-            if ".rail-logo-row .rail-logo" in rule:
-                continue
-            assert "var(--rail-peek-text-delay)" in rule, rule
-
-    def test_no_admin_only_peek_delay_comes_back(self) -> None:
-        """This guard replaces `test_the_admin_peek_makes_its_contents_wait_with_it`
-        (#1989), which pinned a 400ms anti-pass-through delay on
-        `[data-rail-context="admin"]` plus a matching `--rail-peek-text-delay`
-        so the contents waited with the width.
-
-        That delay is gone because it became unreachable, not because it was
-        wrong: on those pages the peek no longer fires at all (see
-        `test_the_peek_is_off_entirely_where_the_admin_column_is`), and a delay
-        on an animation that never starts is dead weight that reads as live
-        tuning.
-
-        It is worth a guard rather than a silent deletion because the delay is
-        the tempting fix and it cannot close the case. It buys intent from the
-        POINTER; the peek's other trigger is `:focus-within`, and #1989's own
-        rule deliberately kept that at the ordinary 120ms beat ("there is no
-        such thing as tabbing into the rail by accident"). But the search box is
-        focused by CLICKING it — so the click path still dropped a 240px overlay
-        on the admin column, 120ms after the click. Delaying one trigger covers
-        one trigger."""
-        # Comments only — the note left where the block was quotes the selector.
-        css = re.sub(r"/\*.*?\*/", "", RAIL_CSS, flags=re.S)
-        assert 'data-rail-context="admin"' not in css, (
-            "an admin-only peek rule is back; the peek does not fire there at all, "
-            "so this can only be tuning something that never runs"
-        )
-
     def test_body_clearance_is_the_icon_width_and_constant(self) -> None:
         """The 56px reservation must NOT change on hover/focus — the peeked
         rail is an overlay, so the page's own layout never moves."""
@@ -1375,20 +1136,6 @@ class TestRailCollapseCss:
         # No hover/focus-conditioned body rule anywhere in the file.
         assert re.search(r"body:has\(\.rail\.rail-icon-mode[^)]*\)\s*:is\(", RAIL_CSS) is None
         assert "hover, .rail-icon-mode" not in RAIL_CSS  # no accidental body-level hover selector
-
-    def test_css_gates_the_conversation_region_on_both_states(self) -> None:
-        """The conversation region is the one entry in the collapse hide-list
-        that is not merely a label: its rows are text end to end and have no
-        icon form. So it is hidden while COLLAPSED and restored when
-        PEEKED/EXPANDED, and both halves must exist — a hide with no matching
-        restore would leave the peeked rail without the conversations that
-        are the whole reason to peek it."""
-        icon_mode_section = RAIL_CSS.split("── Collapsed rail")[1].split("Small + tablet screens")[0]
-        assert ".rail-icon-mode .rail-history" in icon_mode_section
-        expanded = PEEK_TRIGGER + " .rail-history"
-        assert expanded in icon_mode_section
-        # The restore must come AFTER the hide, or the cascade drops it.
-        assert icon_mode_section.index(".rail-icon-mode .rail-history") < icon_mode_section.index(expanded)
 
     def test_onboarding_row_never_needs_a_height_override_in_icon_mode(self) -> None:
         """The onboarding row's icon IS the progress ring, a fixed size in
@@ -1432,43 +1179,6 @@ class TestRailCollapseCss:
         # guards (0s duration, delayed), or it flips at the wrong end and the
         # fade it is protecting never renders.
         assert re.search(r"visibility 0s[^;]*var\(--rail-peek-text-out\)", hide)
-
-    def test_nothing_discrete_flips_on_peek(self) -> None:
-        """The other half of the same bug. Every property the peek changes has
-        to be interpolatable, or it lands in full on the first frame — ahead of
-        the width, which is the one thing that should lead.
-
-        Two were: `justify-content` (centre -> flex-start), which snapped every
-        icon in the column sideways, and the toggle's `position` (absolute ->
-        static), which teleported it from the middle of the 56px strip to the
-        right end of a column that had not widened yet. Icons now travel by
-        padding and the toggle rides a `right` anchor."""
-        # Comments stripped first, same as the sibling guard above: these rules
-        # explain themselves by naming the properties they must NOT set (the
-        # peek's z-index note quotes the toolbar's `position: fixed`), and
-        # matching prose is not matching CSS.
-        block = re.sub(r"/\*.*?\*/", "", self._desktop_block(), flags=re.S)
-        peek_rules = re.findall(r":is\(:hover\S*, :focus-within\)([^{]*)\{([^}]*)\}", block)
-        assert peek_rules
-        # The two SEARCH rules are the documented exception, and this guard only
-        # began to see them when they joined the shared peek trigger — they used
-        # to hand-roll `:hover, :focus-within`, which no regex here matched, so
-        # the flip was invisible rather than absent. Both are deliberate and the
-        # reason is written at the rules: an invisible 42px input still claims its
-        # width, which squeezed the magnifier to `left: -2px` and clipped it
-        # against the strip's edge, so the input leaves the flow (`display`) and
-        # the icon changes positioning scheme with it. Exempted by SELECTOR, one
-        # entry each with its reason, so a new discrete flip cannot arrive under
-        # cover of these.
-        exempt = {
-            ".rail-search-input": "leaves the flow entirely; an invisible input still claims 42px",
-            ".rail-search-icon": "changes positioning scheme with the input it sits in",
-        }
-        for selector, body in peek_rules:
-            if any(target in selector for target in exempt):
-                continue
-            for prop in ("justify-content:", "position:", "display:", "inset:"):
-                assert prop not in body, f"discrete property {prop} flips on peek: {body!r}"
 
     def test_onboarding_row_uses_the_setup_rows_glyph_and_count(self) -> None:
         """One anatomy for both onboarding rows: the checklist glyph the
@@ -1656,3 +1366,103 @@ class TestDataLensFlowStrip:
 # behind. `app/web/admin_nav.py` is read directly by the only surface that
 # renders it, and `TestAdminPageCoverage::test_every_admin_page_route_has_a_nav_entry`
 # above still holds every live admin page to an entry in it.
+
+
+ADMIN_HUB_HTML = Path("app/web/templates/admin_hub.html").read_text(encoding="utf-8")
+CHAT_CSS = Path("app/web/static/css/chat.css").read_text(encoding="utf-8")
+RAIL_MENU_SRC = Path("app/web/static/js/rail_menu.js").read_text(encoding="utf-8")
+
+
+def test_an_open_chat_fills_the_screen_on_phones_and_tablets():
+    narrow = CHAT_CSS.split("@media (max-width: 1024px) {\n  html[data-ui-layout=\"rail\"] body.chat-page-body {", 1)[1]
+    container = narrow.split('html[data-ui-layout="rail"] body.chat-page-body .container {', 1)[1].split("}", 1)[0]
+    assert "width: 100%;" in container, "the auto-margin container shrank to its content and an open chat rendered 0px wide"
+
+
+def test_picking_a_chat_closes_the_menu_it_was_picked_from():
+    flyout = RAIL_MENU_SRC.split("chatsPanel.addEventListener(\"click\"", 1)[1].split("}, true);", 1)[0]
+    assert ".cloud-chat-list-link" in flyout and "flyout.close(false)" in flyout
+    nav = RAIL_MENU_SRC.split("function wirePhoneMenu(rail) {", 1)[1].split("\n  }\n", 1)[0]
+    assert ".cloud-chat-list-link" in nav, "on /chat a picked chat opens in place, so the phone menu stayed over it"
+    assert '"Escape"' in nav and "rail.contains(e.target)) return;" in nav, "the phone menu closes on Escape and an outside tap"
+    assert 'e.target.closest("dialog")) return;' in nav, "a tap inside Search must not close the menu Search was opened from"
+
+
+def test_the_chats_heading_stays_in_view_while_the_list_scrolls():
+    head = RAIL_CSS.split('html[data-ui-layout="rail"] .rail-chatsec-hd {', 1)[1].split("}", 1)[0]
+    assert "position: sticky;" in head and "top: 0;" in head and "background: var(--ds-surface);" in head
+    assert ".rail-history-body.is-fade-top:not(:has(.rail-chatsec-hd))" in RAIL_CSS, "the top fade would wash out the pinned heading"
+
+
+def test_a_name_label_waits_until_it_knows_where_its_row_is():
+    css = re.sub(r"/\*.*?\*/", "", RAIL_CSS, flags=re.S)
+    chip = css.split(".rail-i:focus-visible .rail-i-label {", 1)[1].split("}", 1)[0]
+    assert "visibility: var(--rail-chip-visibility, hidden);" in chip, "after a navigation the label painted mid-screen"
+    assert '"--rail-chip-visibility", "visible"' in RAIL_MENU_SRC
+
+
+def test_the_admin_overview_does_not_point_at_a_column():
+    assert "column on the left" not in ADMIN_HUB_HTML, "on a phone or tablet there is no column on the left"
+
+
+def test_attention_counts_land_on_the_row_that_opens_the_queue():
+    from app.web.admin_nav import attention_counts
+
+    counts = attention_counts([("/admin/store/submissions", 2), ("/admin/corporate-memory", 3), ("/nowhere", 9)])
+    assert counts["/admin/store/submissions"] == 2
+    assert counts["/admin/corporate-memory"] == 3
+    assert counts["section:library"] == 5
+    assert "/nowhere" not in counts
+
+
+def test_only_decisions_waiting_on_an_admin_are_counted():
+    from app.services.admin_dashboard import ResolvedSignal
+    from app.web.admin_signals import ZONE_NEEDS_YOU, Signal
+    from app.web.router import _admin_nav_attention
+
+    def resolved(key, severity, href, count, failed=False):
+        signal = None if failed else Signal(count=count, href=href, blurb="")
+        return ResolvedSignal(key=key, title=key, zone=ZONE_NEEDS_YOU, severity=severity, signal=signal, failed=failed)
+
+    counts = _admin_nav_attention(
+        {
+            "needs_you": [
+                resolved("memory", "action", "/admin/corporate-memory", 3),
+                resolved("lint", "warn", "/admin/store/lint", 4),
+                resolved("broken", "action", "/admin/store/submissions", 0, failed=True),
+            ]
+        }
+    )
+    assert counts == {"/admin/corporate-memory": 3, "section:library": 3}
+
+
+def test_pinned_and_recent_chats_are_split_by_a_rule():
+    assert "#pinned-chat-list:has(li[data-id]) + #chat-list:has(li[data-id])::before" in RAIL_CSS
+
+
+def test_rail_chat_rows_only_mark_chats_with_a_named_agent():
+    css = Path("app/web/static/css/agent_mark.css").read_text(encoding="utf-8")
+    rule = css.split(".rail-history .cloud-chat-list-link > :is(.agent-mark--default, .agent-mark--none) {", 1)[1]
+    assert "display: none;" in rule.split("}", 1)[0]
+
+
+def test_the_phone_menu_is_a_drawer_over_the_page():
+    after = RAIL_CSS.split("@keyframes rail-drawer-in", 1)[1]
+    scoped = after.split("@media (max-width: 1024px) {", 1)[1].split(
+        "@media (max-width: 1024px) and (prefers-reduced-motion", 1
+    )[0]
+    narrow = re.sub(r"/\*.*?\*/", "", scoped, flags=re.DOTALL)
+    assert 'html[data-ui-layout="rail"] .rail.is-nav-open {' not in after.split("@media (max-width: 1024px) {", 1)[0]
+    body = narrow.split('html[data-ui-layout="rail"] .rail.is-nav-open .rail-collapsible {', 1)[1].split("}", 1)[0]
+    assert "overflow-y: auto;" in body, "only the middle scrolls; the header and the account stay on screen"
+    drawer = narrow.split('html[data-ui-layout="rail"] .rail.is-nav-open {', 1)[1].split("}", 1)[0]
+    assert "position: fixed;" in drawer and "flex-direction: column;" in drawer
+    lock = narrow.split('html[data-ui-layout="rail"] body:has(.rail.is-nav-open) {', 1)[1].split("}", 1)[0]
+    assert "overflow: hidden;" in lock and "padding-top: var(--rail-bar-h" in lock, (
+        "the page jumped up under the drawer"
+    )
+    assert "body:has(.rail.is-nav-open)::before" in narrow, "no scrim to tap"
+    nav = RAIL_MENU_JS.split("function wirePhoneMenu(rail) {", 1)[1].split("\n  }\n", 1)[0]
+    assert '"Close menu"' in nav
+    assert 'e.key !== "Tab"' in nav and "first.focus();" in nav and "last.focus();" in nav, "Tab escaped behind the drawer"
+    assert 'matchMedia("(max-width: 1024px)")' in nav

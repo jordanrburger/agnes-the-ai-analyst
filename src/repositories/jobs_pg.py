@@ -81,6 +81,7 @@ class JobsPgRepository:
     HEAVY_LANE = "heavy"
     LIGHT_LANE = "light"
     EXTRACTION_LANE = "extraction"
+    AGENT_LANE = "agent"
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine

@@ -151,7 +151,97 @@ _SESSION_COLS = [
     "output_tokens",
     "cache_read_tokens",
     "cache_creation_tokens",
+    "origin",
 ]
+
+
+_SUMMARY_UPSERT_SQL = """
+    INSERT INTO usage_session_summary
+        (session_file, session_id, username, started_at, ended_at,
+         active_seconds, wall_seconds, user_messages, assistant_messages,
+         tool_calls, tool_errors, skill_invocations, subagent_dispatches,
+         mcp_calls, slash_commands, distinct_tools, distinct_skills,
+         primary_model, input_tokens, output_tokens, cache_read_tokens,
+         cache_creation_tokens, processor_version, user_id,
+         uploaded_at, origin)
+    VALUES (:sf, :sid, :u, :sa, :ea,
+            :acts, :walls, :um, :am,
+            :tc, :te, :si, :sd,
+            :mc, :sc, :dt, :ds,
+            :pm, :it, :ot, :crt,
+            :cct, :pv, :uid,
+            COALESCE(:upat, CURRENT_TIMESTAMP), :origin)
+    ON CONFLICT (session_file) DO UPDATE SET
+      session_id           = EXCLUDED.session_id,
+      username             = EXCLUDED.username,
+      started_at           = EXCLUDED.started_at,
+      ended_at             = EXCLUDED.ended_at,
+      active_seconds       = EXCLUDED.active_seconds,
+      wall_seconds         = EXCLUDED.wall_seconds,
+      user_messages        = EXCLUDED.user_messages,
+      assistant_messages   = EXCLUDED.assistant_messages,
+      tool_calls           = EXCLUDED.tool_calls,
+      tool_errors          = EXCLUDED.tool_errors,
+      skill_invocations    = EXCLUDED.skill_invocations,
+      subagent_dispatches  = EXCLUDED.subagent_dispatches,
+      mcp_calls            = EXCLUDED.mcp_calls,
+      slash_commands       = EXCLUDED.slash_commands,
+      distinct_tools       = EXCLUDED.distinct_tools,
+      distinct_skills      = EXCLUDED.distinct_skills,
+      primary_model        = EXCLUDED.primary_model,
+      input_tokens         = EXCLUDED.input_tokens,
+      output_tokens        = EXCLUDED.output_tokens,
+      cache_read_tokens    = EXCLUDED.cache_read_tokens,
+      cache_creation_tokens= EXCLUDED.cache_creation_tokens,
+      processor_version    = EXCLUDED.processor_version,
+      user_id              = EXCLUDED.user_id,
+      uploaded_at = COALESCE(usage_session_summary.uploaded_at, EXCLUDED.uploaded_at),
+      origin = COALESCE(EXCLUDED.origin, usage_session_summary.origin)
+"""
+
+
+def _summary_params(summary: dict, processor_version: int) -> dict:
+    return {
+        "sf": summary["session_file"],
+        "sid": summary.get("session_id", ""),
+        "u": summary.get("username"),
+        "sa": summary.get("started_at"),
+        "ea": summary.get("ended_at"),
+        "acts": summary.get("active_seconds", 0),
+        "walls": summary.get("wall_seconds", 0),
+        "um": summary.get("user_messages", 0),
+        "am": summary.get("assistant_messages", 0),
+        "tc": summary.get("tool_calls", 0),
+        "te": summary.get("tool_errors", 0),
+        "si": summary.get("skill_invocations", 0),
+        "sd": summary.get("subagent_dispatches", 0),
+        "mc": summary.get("mcp_calls", 0),
+        "sc": summary.get("slash_commands", 0),
+        "dt": summary.get("distinct_tools", 0),
+        "ds": summary.get("distinct_skills", 0),
+        "pm": summary.get("primary_model"),
+        "it": summary.get("input_tokens", 0),
+        "ot": summary.get("output_tokens", 0),
+        "crt": summary.get("cache_read_tokens", 0),
+        "cct": summary.get("cache_creation_tokens", 0),
+        "pv": processor_version,
+        "uid": summary.get("user_id"),
+        "upat": summary.get("uploaded_at"),
+        "origin": summary.get("origin"),
+    }
+
+
+def _insert_events(conn: sa.Connection, rows: list[dict], processor_version: int) -> None:
+    if not rows:
+        return
+    placeholders = ",".join(f":{c}" for c in _EVENT_COLS)
+    sql = f"INSERT INTO usage_events ({','.join(_EVENT_COLS)}) VALUES ({placeholders}) ON CONFLICT (id) DO NOTHING"
+    for r in rows:
+        params = {c: r.get(c) for c in _EVENT_COLS}
+        if params.get("is_error") is None:
+            params["is_error"] = False
+        params["processor_version"] = processor_version
+        conn.execute(sa.text(sql), params)
 
 
 class UsagePgRepository:
@@ -858,6 +948,10 @@ class UsagePgRepository:
             where.append(f"({_CHAT_FILE_PREDICATE})")
         elif source == "cli":
             where.append(f"NOT ({_CHAT_FILE_PREDICATE})")
+        elif source == "upload":
+            where.append(f"NOT ({_CHAT_FILE_PREDICATE}) AND origin IS NULL")
+        elif source == "telemetry":
+            where.append("origin IS NOT NULL")
         return " AND ".join(where), params
 
     def sessions_count(self, filters: dict) -> int:
@@ -1231,16 +1325,26 @@ class UsagePgRepository:
             ).fetchall()
             sources = conn.execute(
                 sa.text(
-                    f"SELECT CASE WHEN {_CHAT_FILE_PREDICATE} THEN 'chat' ELSE 'cli' END AS src, "
+                    f"SELECT CASE WHEN {_CHAT_FILE_PREDICATE} THEN 'chat' WHEN origin IS NOT NULL "
+                    "THEN 'telemetry' ELSE 'upload' END AS src, "
                     "COUNT(*) AS n FROM usage_session_summary "
                     f"WHERE {anchor_col} >= :since GROUP BY 1 ORDER BY n DESC"
                 ),
                 {"since": since},
             ).fetchall()
+        by_source = {r[0]: r[1] for r in sources}
+        merged = {"chat": by_source.get("chat", 0), "cli": by_source.get("upload", 0) + by_source.get("telemetry", 0)}
+        if by_source.get("telemetry"):
+            merged["upload"] = by_source.get("upload", 0)
+            merged["telemetry"] = by_source["telemetry"]
         return {
             "users": [{"value": r[0], "count": r[1]} for r in users],
             "models": [{"value": r[0], "count": r[1]} for r in models],
-            "sources": [{"value": r[0], "count": r[1]} for r in sources],
+            "sources": [
+                {"value": value, "count": count}
+                for value, count in sorted(merged.items(), key=lambda kv: -kv[1])
+                if count
+            ],
         }
 
     def get_session_summary(self, session_file: str) -> dict | None:
@@ -1536,7 +1640,8 @@ class UsagePgRepository:
     # Mirrored in the sibling backend; the copies are pinned equal by a test.
     REAL_SESSION_PREDICATE = """NOT (COALESCE(primary_model, '') = '<synthetic>'
                                   AND COALESCE(tool_calls, 0) = 0
-                                  AND COALESCE(active_seconds, 0) = 0)"""
+                                  AND COALESCE(active_seconds, 0) = 0)
+                                  AND username IS NOT NULL"""
 
     def adoption_kpis(self, since: datetime) -> dict:
         with self._engine.connect() as conn:
@@ -1877,18 +1982,15 @@ class UsagePgRepository:
     def upsert_events(self, rows: list[dict], *, processor_version: int) -> int:
         if not rows:
             return 0
-        placeholders = ",".join(f":{c}" for c in _EVENT_COLS)
-        sql = f"INSERT INTO usage_events ({','.join(_EVENT_COLS)}) VALUES ({placeholders}) ON CONFLICT (id) DO NOTHING"
         with self._engine.begin() as conn:
-            for r in rows:
-                params = {c: r.get(c) for c in _EVENT_COLS}
-                # Backfill the DEFAULT-FALSE columns DuckDB would coerce from
-                # NULL silently. PG is strict on NOT NULL even when a default
-                # exists — see GH-XXX for the equivalent INSERT semantics gap.
-                if params.get("is_error") is None:
-                    params["is_error"] = False
-                params["processor_version"] = processor_version
-                conn.execute(sa.text(sql), params)
+            _insert_events(conn, rows, processor_version)
+        return len(rows)
+
+    def replace_events_in(
+        self, conn: sa.Connection, session_file: str, rows: list[dict], *, processor_version: int
+    ) -> int:
+        conn.execute(sa.text("DELETE FROM usage_events WHERE session_file = :sf"), {"sf": session_file})
+        _insert_events(conn, rows, processor_version)
         return len(rows)
 
     def emit_server_event(
@@ -1991,80 +2093,10 @@ class UsagePgRepository:
         backends.
         """
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    """
-                    INSERT INTO usage_session_summary
-                        (session_file, session_id, username, started_at, ended_at,
-                         active_seconds, wall_seconds, user_messages, assistant_messages,
-                         tool_calls, tool_errors, skill_invocations, subagent_dispatches,
-                         mcp_calls, slash_commands, distinct_tools, distinct_skills,
-                         primary_model, input_tokens, output_tokens, cache_read_tokens,
-                         cache_creation_tokens, processor_version, user_id,
-                         uploaded_at)
-                    VALUES (:sf, :sid, :u, :sa, :ea,
-                            :acts, :walls, :um, :am,
-                            :tc, :te, :si, :sd,
-                            :mc, :sc, :dt, :ds,
-                            :pm, :it, :ot, :crt,
-                            :cct, :pv, :uid,
-                            COALESCE(:upat, CURRENT_TIMESTAMP))
-                    ON CONFLICT (session_file) DO UPDATE SET
-                      session_id           = EXCLUDED.session_id,
-                      username             = EXCLUDED.username,
-                      started_at           = EXCLUDED.started_at,
-                      ended_at             = EXCLUDED.ended_at,
-                      active_seconds       = EXCLUDED.active_seconds,
-                      wall_seconds         = EXCLUDED.wall_seconds,
-                      user_messages        = EXCLUDED.user_messages,
-                      assistant_messages   = EXCLUDED.assistant_messages,
-                      tool_calls           = EXCLUDED.tool_calls,
-                      tool_errors          = EXCLUDED.tool_errors,
-                      skill_invocations    = EXCLUDED.skill_invocations,
-                      subagent_dispatches  = EXCLUDED.subagent_dispatches,
-                      mcp_calls            = EXCLUDED.mcp_calls,
-                      slash_commands       = EXCLUDED.slash_commands,
-                      distinct_tools       = EXCLUDED.distinct_tools,
-                      distinct_skills      = EXCLUDED.distinct_skills,
-                      primary_model        = EXCLUDED.primary_model,
-                      input_tokens         = EXCLUDED.input_tokens,
-                      output_tokens        = EXCLUDED.output_tokens,
-                      cache_read_tokens    = EXCLUDED.cache_read_tokens,
-                      cache_creation_tokens= EXCLUDED.cache_creation_tokens,
-                      processor_version    = EXCLUDED.processor_version,
-                      user_id              = EXCLUDED.user_id,
-                      -- first arrival wins (anchor semantics, spec Phase C)
-                      uploaded_at = COALESCE(usage_session_summary.uploaded_at, EXCLUDED.uploaded_at)
-                    """
-                ),
-                {
-                    "sf": summary["session_file"],
-                    "sid": summary.get("session_id", ""),
-                    "u": summary["username"],
-                    "sa": summary.get("started_at"),
-                    "ea": summary.get("ended_at"),
-                    "acts": summary.get("active_seconds", 0),
-                    "walls": summary.get("wall_seconds", 0),
-                    "um": summary.get("user_messages", 0),
-                    "am": summary.get("assistant_messages", 0),
-                    "tc": summary.get("tool_calls", 0),
-                    "te": summary.get("tool_errors", 0),
-                    "si": summary.get("skill_invocations", 0),
-                    "sd": summary.get("subagent_dispatches", 0),
-                    "mc": summary.get("mcp_calls", 0),
-                    "sc": summary.get("slash_commands", 0),
-                    "dt": summary.get("distinct_tools", 0),
-                    "ds": summary.get("distinct_skills", 0),
-                    "pm": summary.get("primary_model"),
-                    "it": summary.get("input_tokens", 0),
-                    "ot": summary.get("output_tokens", 0),
-                    "crt": summary.get("cache_read_tokens", 0),
-                    "cct": summary.get("cache_creation_tokens", 0),
-                    "pv": processor_version,
-                    "uid": summary.get("user_id"),
-                    "upat": summary.get("uploaded_at"),
-                },
-            )
+            self.upsert_summary_in(conn, summary, processor_version=processor_version)
+
+    def upsert_summary_in(self, conn: sa.Connection, summary: dict, *, processor_version: int) -> None:
+        conn.execute(sa.text(_SUMMARY_UPSERT_SQL), _summary_params(summary, processor_version))
 
     def purge_for_session(self, session_file: str) -> int:
         with self._engine.begin() as conn:

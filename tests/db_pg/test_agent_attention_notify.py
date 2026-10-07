@@ -66,6 +66,9 @@ def test_the_first_failure_notifies_with_a_way_there(repos):
     assert payload["title"] == "Hourly freshness failed"
     assert payload["message"] == "The daily budget is used up."
     assert payload["url"] == "/agents/schedules?show=attention"
+    assert payload["event_key"] == "agent_run:r1:attention"
+    assert payload["target_type"] == "agent_run" and payload["target_id"] == "r1"
+    assert "body" not in payload
 
 
 def test_a_repeat_of_the_same_problem_does_not(repos):

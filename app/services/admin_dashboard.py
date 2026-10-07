@@ -125,6 +125,17 @@ def resolve_needs_you() -> list[ResolvedSignal]:
     return resolve_zone(ZONE_NEEDS_YOU)
 
 
+def resolve_waiting_decisions() -> list[ResolvedSignal]:
+    out = []
+    for spec in signals_for_zone(ZONE_NEEDS_YOU):
+        if spec.severity != "action":
+            continue
+        resolved = _resolve_one(spec)
+        if resolved is not None:
+            out.append(resolved)
+    return out
+
+
 # --- Zone 2 cache -----------------------------------------------------------
 
 _cache_lock = threading.Lock()

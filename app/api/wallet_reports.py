@@ -30,7 +30,7 @@ from app.instance_config import get_value
 from app.resource_types import ResourceType
 from src.repositories import users_repo, wallet_finance_repo, wallet_repo
 from src.repositories.wallet_finance_pg import MAX_PAGE, MAX_TOP, InvalidFinanceQuery
-from src.wallet.attention import reconciliation_status
+from src.wallet.attention import ScanFailure, reconciliation_status
 from src.wallet.cursor import InvalidCursor, decode_cursor, encode_cursor, filters_hash
 from src.wallet.limits import month_bounds
 from src.wallet.units import atomic_to_usd, usd_to_atomic
@@ -114,6 +114,9 @@ class ReconciliationCurrent(BaseModel):
     scan_checked_at: datetime | None
     reconciliation_status: Literal["current", "delayed", "halted"]
     halted_reason: str | None
+    checked_through: datetime | None
+    scan_failure: ScanFailure | None
+    scan_failed_at: datetime | None
 
 
 class WalletReconciliation(BaseModel):
@@ -243,7 +246,11 @@ def wallet_reconciliation(
     observation time, and how far reconciliation has got (`reconciled_through_block` with `scan_checked_at`).
     `unreconciled_difference_usd` (chain minus ledger) is given only while reconciliation is current; otherwise it is
     null and `unreconciled_difference_unknown_reason` says why. While purchases are pending or a deposit has not been
-    read yet, a non-zero difference is expected and is not money gone missing.
+    read yet, a non-zero difference is expected and is not money gone missing. `checked_through` is the time of the
+    last block read; `reconciliation_status` is `delayed` when the last check or that block is older than the stale
+    threshold. `scan_failure` is a short code for why the last scan failed (`provider_refused_range`,
+    `provider_capacity_insufficient`, `provider_unavailable`, `not_configured`, `other`) and `scan_failed_at` the
+    first failure of the streak; both are null after a scan succeeds.
     """
     now = datetime.now(UTC)
     start, end = _period(since, until, now)
@@ -257,7 +264,9 @@ def wallet_reconciliation(
     if snapshot is None:
         raise HTTPException(status_code=404, detail={"code": "wallet_not_provisioned"})
     chain_atomic, observed_at, chain_error = _chain_reading(wallet)
-    status = reconciliation_status(snapshot.halted_reason, snapshot.scan_checked_at, _stale_after(), now)
+    status = reconciliation_status(
+        snapshot.halted_reason, snapshot.scan_checked_at, _stale_after(), now, snapshot.cursor_time
+    )
     difference, difference_reason = _unreconciled_difference(chain_atomic, snapshot.ledger_balance, status)
     reconciled_through = snapshot.cursor_time
     bridge = cash.bridge
@@ -308,6 +317,9 @@ def wallet_reconciliation(
             "scan_checked_at": snapshot.scan_checked_at,
             "reconciliation_status": status,
             "halted_reason": snapshot.halted_reason,
+            "checked_through": snapshot.cursor_time,
+            "scan_failure": snapshot.scan_failure,
+            "scan_failed_at": snapshot.scan_failed_at,
         },
         "asset": ASSET,
         "network": wallet["network"],

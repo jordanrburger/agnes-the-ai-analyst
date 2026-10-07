@@ -1,0 +1,2 @@
+### Added
+- **A service account's session-telemetry token can be minted from the Users page.** The Mint token dialog has a Kind choice: General (expires in 90 days, as before) or Session telemetry (never expires, accepted only by the telemetry endpoint). A telemetry token is shown once with a copyable setup snippet. The `token.create` audit record now carries the token's `scope`, and a telemetry-scope request that sets `ttl_seconds` is refused with 400.

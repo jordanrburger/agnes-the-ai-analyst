@@ -257,3 +257,42 @@ def test_get_data_hides_sql_below_manage(monkeypatch):
     monkeypatch.setattr("src.artifacts.audience.require_audience", lambda pub: None)
     out = api.get_data(ctx=({"id": "u"}, {"id": "a", "data_mode": "viewer"}, "read"), svc=None)
     assert out["queries"] == [{"name": "one"}]
+
+
+def test_viewer_query_route_hands_the_request_to_the_refresh(state_backend, seeded_app_both, fake_store, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from app.auth.jwt import create_access_token
+    from src.source_access.session_origin import request_chat_session_id
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    queries = [{"name": "one", "sql": "SELECT 1 AS x", "description": "A constant"}]
+    pub = c.post("/api/artifacts", json={"markdown": "# Dash", "queries": queries}, headers=tok).json()
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: True)
+    r = c.put(f"/api/artifacts/{pub['id']}/data-settings", json={"data_mode": "viewer"}, headers=tok)
+    assert r.status_code == 200, r.text
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *a, **k: None)
+
+    seen: list = []
+
+    class _Live:
+        def snapshot(self, artifact, name, *, viewer=None):
+            return None
+
+        def manifest(self, artifact):
+            return None
+
+        def require_person_session(self, artifact, viewer, http_request):
+            return None
+
+        def refresh_viewer(self, artifact, *, viewer, http_request=None):
+            seen.append(request_chat_session_id(http_request, viewer))
+            return {"results": {"one": {"columns": ["x"], "rows": [[1]], "row_count": 1}}}
+
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: _Live())
+    sandbox = create_access_token(
+        "analyst1", "analyst@test.com", extra_claims={"scope": "chat", "chat_session_id": "sess_in_sandbox"}
+    )
+    for headers in (_auth(sandbox), tok):
+        r = c.get(f"/api/artifacts/{pub['id']}/data/one", headers=headers)
+        assert r.status_code == 200, r.text
+    assert seen == ["sess_in_sandbox", None]

@@ -273,14 +273,14 @@
 
 /* Search stops growing: a fixed, modest field. */
 .fbar--ranked .fbar__search { flex: 0 1 300px; }
-.fbar--ranked .fbar__search input {
+.fbar--ranked .fbar__search > input {
   height: 32px; font-size: 13px; padding: 0 10px 0 30px;
   background: color-mix(in srgb, var(--ds-text-primary) 4%, transparent);
   border-color: transparent;
 }
-.fbar--ranked .fbar__search input:hover { background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent); }
-.fbar--ranked .fbar__search input:focus { background: var(--ds-surface); border-color: var(--ds-primary); }
-.fbar--ranked .fbar__search svg { left: 9px; width: 15px; height: 15px; }
+.fbar--ranked .fbar__search > input:hover { background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent); }
+.fbar--ranked .fbar__search > input:focus { background: var(--ds-surface); border-color: var(--ds-primary); }
+.fbar--ranked .fbar__search > svg { left: 9px; width: 15px; height: 15px; }
 
 /* The utility cluster — quiet until used. */
 .fbar--ranked .fbar-filter__btn,
@@ -1117,6 +1117,13 @@ button.fbar-card__access--fixed:hover svg { color: var(--ds-text-secondary); }
     background: var(--ds-surface);
     border-bottom: 1px solid var(--ds-border-light);
 }
+.fbar-cat__match {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin: 0 0 5px; padding: 2px 4px 7px;
+    border-bottom: 1px solid var(--ds-border-light);
+}
+.fbar-cat__match-label { font-size: 12px; color: var(--ds-text-muted); }
+.fbar-cat__match-hint { margin: 0 0 5px; padding: 0 4px; font-size: 12px; color: var(--ds-text-muted); }
 .fbar-cat__searchinput {
     display: block; width: 100%; box-sizing: border-box;
     padding: 6px 9px;
@@ -1229,3 +1236,7 @@ button.fbar-card__access--fixed:hover svg { color: var(--ds-text-secondary); }
 .fbar-cardsec.is-collapsed .fbar-group__empty { display: none; }
 /* The grid host's "nothing matches" line is a <p>, not a table row. */
 .fbar-cardsec .fbar-group__empty { font-size: 13px; color: var(--ds-text-muted); padding: 8px 4px; }
+.fbar-viewbar .fbar-chips { margin: 0; }
+.fbar-viewbar { position: relative; }
+.fbar-viewbar .fbar-filter { position: static; }
+.fbar-viewbar .fbar-menu { right: auto; left: 12px; }

@@ -686,6 +686,10 @@ class UsageRepository:
             where.append(f"({UsageRepository._CHAT_FILE_PREDICATE})")
         elif source == "cli":
             where.append(f"NOT ({UsageRepository._CHAT_FILE_PREDICATE})")
+        elif source == "upload":
+            where.append(f"NOT ({UsageRepository._CHAT_FILE_PREDICATE})")
+        elif source == "telemetry":
+            where.append("1 = 0")
         return " AND ".join(where), params
 
     # Any surface reporting "tool calls" to a user means ALL agent-initiated
@@ -1419,7 +1423,8 @@ class UsageRepository:
     # Mirrored in the sibling backend; the copies are pinned equal by a test.
     REAL_SESSION_PREDICATE = """NOT (COALESCE(primary_model, '') = '<synthetic>'
                                   AND COALESCE(tool_calls, 0) = 0
-                                  AND COALESCE(active_seconds, 0) = 0)"""
+                                  AND COALESCE(active_seconds, 0) = 0)
+                                  AND username IS NOT NULL"""
 
     def adoption_kpis(self, since: datetime) -> dict:
         s = self.conn.execute(

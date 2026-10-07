@@ -139,6 +139,7 @@ class JobsRepository:
     HEAVY_LANE = "heavy"
     LIGHT_LANE = "light"
     EXTRACTION_LANE = "extraction"
+    AGENT_LANE = "agent"
 
     def __init__(self, conn: duckdb.DuckDBPyConnection) -> None:
         self.conn = conn

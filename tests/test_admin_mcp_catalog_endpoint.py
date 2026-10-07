@@ -1,8 +1,6 @@
-
 from __future__ import annotations
 
-from src.db import get_system_db
-from src.repositories.mcp_sources import MCPSourceRepository
+from src.repositories import mcp_sources_repo
 
 
 def _hdr(seeded_app):
@@ -10,9 +8,7 @@ def _hdr(seeded_app):
 
 
 def _register(source_id: str, name: str, url: str) -> None:
-    conn = get_system_db()
-    MCPSourceRepository(conn).upsert(id=source_id, name=name, transport="http", url=url)
-    conn.close()
+    mcp_sources_repo().upsert(id=source_id, name=name, transport="http", url=url)
 
 
 def test_catalog_entries_start_unconnected(seeded_app):
@@ -47,6 +43,21 @@ def test_registering_a_catalog_endpoint_marks_it_connected(seeded_app):
     assert github["connected"] is True
     assert github["connected_source_id"] == "cat_gh"
     assert github["connected_enabled"] is True
+
+
+def test_a_stdio_source_url_does_not_mark_a_catalog_entry_connected(seeded_app):
+    mcp_sources_repo().upsert(
+        id="cat_stdio",
+        name="local gh",
+        transport="stdio",
+        command="gh-mcp",
+        url="https://api.githubcopilot.com/mcp/",
+    )
+
+    r = seeded_app["client"].get("/api/admin/mcp-catalog", headers=_hdr(seeded_app))
+    github = next(e for e in r.json()["entries"] if e["slug"] == "github")
+    assert github["connected"] is False
+    assert github["connected_source_id"] is None
 
 
 def test_url_variant_still_matches_the_catalog_entry(seeded_app):
@@ -151,3 +162,20 @@ def test_detail_flags_a_same_endpoint_sibling_as_possible_duplicate(seeded_app):
 
     r = client.get("/api/admin/mcp-sources/detail_dup_b", headers=_hdr(seeded_app))
     assert r.json()["possible_duplicate"] is True
+
+
+def test_enabled_only_list_still_flags_a_duplicate_of_a_disabled_source(seeded_app):
+    _register("dup_live", "Github", "https://api.githubcopilot.com/mcp/")
+    mcp_sources_repo().upsert(
+        id="dup_off",
+        name="old github",
+        transport="http",
+        url="https://api.githubcopilot.com/mcp",
+        enabled=False,
+    )
+
+    r = seeded_app["client"].get("/api/admin/mcp-sources?enabled_only=true", headers=_hdr(seeded_app))
+    assert r.status_code == 200, r.text
+    by_id = {row["id"]: row for row in r.json()}
+    assert "dup_off" not in by_id
+    assert by_id["dup_live"]["possible_duplicate"] is True

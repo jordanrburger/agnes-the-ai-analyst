@@ -11,6 +11,7 @@
 # stdout clean without hiding warnings from any other package.
 import warnings as _warnings
 from src.repositories import (
+    BigQueryRegistryIdTaken,
     PoliciedRowDistributionError,
     RequiresPostgresBackend,
     memory_domains_repo,
@@ -756,6 +757,7 @@ from app.api.mcp_passthrough import router as mcp_passthrough_router
 from app.api.mcp_per_table import router as mcp_per_table_router
 from app.api.mcp_user_secrets import router as mcp_user_secrets_router
 from app.api.mcp_oauth_connect import router as mcp_oauth_connect_router
+from app.api.source_credentials import router as source_credentials_router
 from app.api.memory_domains import router as memory_domains_router
 from app.api.knowledge_digests import router as knowledge_digests_router
 from app.api.recipes import (
@@ -857,6 +859,7 @@ from app.api.chat_copresence import router as chat_copresence_router
 from app.api.slack import router as slack_router
 from app.api.admin_chat import router as admin_chat_router
 from app.api.notifications_ws import router as notifications_ws_router
+from app.api.notifications_inbox import router as notifications_inbox_router
 from app.api.broker import router as broker_router
 from app.api.kai import router as kai_router
 from app.instance_config import get_slack_transport
@@ -2704,8 +2707,10 @@ def create_app() -> FastAPI:
         debug=False,
     )
 
+    from app.middleware.enforcement_snapshot import EnforcementSnapshotMiddleware
     from app.middleware.head_as_get import HeadAsGetMiddleware
 
+    app.add_middleware(EnforcementSnapshotMiddleware)
     app.add_middleware(HeadAsGetMiddleware)
 
     @app.middleware("http")
@@ -3232,10 +3237,11 @@ def create_app() -> FastAPI:
     # minutes later, interleaved with traffic — or never, on an instance nobody
     # opened. Both resolvers must be called: each owns its own warning.
     try:
-        from app.instance_config import get_experience, get_ui_layout
+        from app.instance_config import get_experience, get_ui_layout, warn_retired_bigquery_enforcement_mode
 
         get_ui_layout()
         get_experience()
+        warn_retired_bigquery_enforcement_mode()
     except Exception as e:  # a warning must never be able to stop a boot
         logger.debug(f"Could not warm retired-knob resolvers: {e}")
 
@@ -3469,6 +3475,7 @@ def create_app() -> FastAPI:
     app.include_router(mcp_passthrough_router)
     app.include_router(mcp_user_secrets_router)
     app.include_router(mcp_oauth_connect_router)
+    app.include_router(source_credentials_router)
     app.include_router(mcp_per_table_router)
     app.include_router(memory_domains_router)
     app.include_router(knowledge_digests_router)
@@ -3636,6 +3643,7 @@ def create_app() -> FastAPI:
     app.include_router(slack_router)
     app.include_router(admin_chat_router)
     app.include_router(notifications_ws_router)
+    app.include_router(notifications_inbox_router)
     app.include_router(broker_router)
     app.include_router(kai_router)
 
@@ -3992,6 +4000,25 @@ def create_app() -> FastAPI:
             },
         )
 
+    from src.source_access.refusals import SourceAccessRefusal
+
+    @app.exception_handler(SourceAccessRefusal)
+    async def _source_access_refusal_handler(request, exc: SourceAccessRefusal):
+        from src import audit_helpers
+
+        user = getattr(request.state, "user", None)
+        uid = user.get("id") if isinstance(user, dict) else None
+        params = {"reason": exc.reason, "connection": exc.connection, "path": request.url.path}
+        if exc.reason == "protected_in_source":
+            params.update({k: exc.extra[k] for k in ("object", "columns") if exc.extra.get(k)})
+        audit_helpers.log_safe(
+            user_id=uid or exc.user_id,
+            action="source_access.refused",
+            params=params,
+        )
+        headers = {"Retry-After": "5"} if exc.status_code == 503 else None
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.to_detail()}, headers=headers)
+
     from src.wallet.access_classify import PurchasedSourceRequiresExecutor, SourceClassificationUnavailable
 
     @app.exception_handler(SourceClassificationUnavailable)
@@ -4026,6 +4053,20 @@ def create_app() -> FastAPI:
             status_code=503,
             content={"detail": str(exc), "error": "chat_shutting_down"},
             headers={"Retry-After": "5"},
+        )
+
+    @app.exception_handler(BigQueryRegistryIdTaken)
+    async def _bigquery_registry_id_taken_handler(request, exc: BigQueryRegistryIdTaken):
+        return JSONResponse(
+            status_code=409,
+            content={
+                "detail": {
+                    "reason": "table_id_taken",
+                    "table_id": exc.table_id,
+                    "hint": "A BigQuery table is registered under this id. Choose another id, or unregister the "
+                    "BigQuery table first.",
+                }
+            },
         )
 
     @app.exception_handler(PoliciedRowDistributionError)

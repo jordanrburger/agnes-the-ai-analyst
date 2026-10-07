@@ -1,7 +1,14 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
-import { ExclusiveFacetFilter, FacetChips, FacetFilter, useFacetMenu } from './FacetFilter'
+import {
+  ExclusiveFacetFilter,
+  FacetChips,
+  FacetFilter,
+  FacetToggle,
+  FilterTabs,
+  useFacetMenu,
+} from './FacetFilter'
 import { applyFacets, countText, type ExclusiveFacet, type FacetSelection } from './facets'
 import {
   DATASETS,
@@ -91,6 +98,44 @@ function ControlledExclusive({
   )
 }
 
+function ControlledToggle({ onChange }: { onChange: (pressed: boolean) => void }) {
+  const [pressed, setPressed] = useState(false)
+  return (
+    <div className="fbar">
+      <FacetToggle
+        label="Live data"
+        count={4}
+        pressed={pressed}
+        onChange={(next) => {
+          setPressed(next)
+          onChange(next)
+        }}
+      />
+    </div>
+  )
+}
+
+const TABS = [
+  { value: 'all', label: 'All', count: DATASETS.length },
+  { value: 'local', label: 'Local' },
+  { value: 'remote', label: 'Remote' },
+]
+
+function ControlledTabs({ onChange }: { onChange: (value: string) => void }) {
+  const [value, setValue] = useState('all')
+  return (
+    <FilterTabs
+      label="Dataset mode"
+      tabs={TABS}
+      value={value}
+      onChange={(next) => {
+        setValue(next)
+        onChange(next)
+      }}
+    />
+  )
+}
+
 const meta = {
   title: 'Patterns/FacetFilter',
   component: FacetFilter<Dataset>,
@@ -170,4 +215,62 @@ export const ExclusiveCards: Story = {
       onChange={(next) => args.onChange({ [STATUS_FACET.key]: [next] })}
     />
   ),
+}
+
+export const Toggle: Story = {
+  render: (args) => (
+    <ControlledToggle onChange={(pressed) => args.onChange(pressed ? { live: ['1'] } : {})} />
+  ),
+  play: async ({ canvasElement }) => {
+    const toggle = within(canvasElement).getByRole('button', { name: /Live data/ })
+    await userEvent.click(toggle)
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  },
+}
+
+export const Tabs: Story = {
+  render: (args) => <ControlledTabs onChange={(next) => args.onChange({ mode: [next] })} />,
+  play: async ({ canvasElement }) => {
+    const remote = within(canvasElement).getByRole('radio', { name: /Remote/ })
+    await userEvent.click(remote)
+    await expect(remote).toHaveAttribute('aria-checked', 'true')
+  },
+}
+
+function ViewConditions({ onChange }: { onChange: (next: FacetSelection) => void }) {
+  const menu = useFacetMenu()
+  const [selection, setSelection] = useState<FacetSelection>({ domain: ['Sales'] })
+  const update = (next: FacetSelection) => {
+    setSelection(next)
+    onChange(next)
+  }
+  return (
+    <div className="fbar-viewbar" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <FacetChips
+        facets={DATASET_FACETS}
+        selection={selection}
+        onChange={update}
+        onEdit={menu.openAt}
+        clearAll={false}
+      />
+      <FacetFilter<Dataset>
+        label="Filter datasets"
+        facets={DATASET_FACETS}
+        rows={DATASETS}
+        selection={selection}
+        onChange={update}
+        menu={menu}
+        trigger="add"
+      />
+    </div>
+  )
+}
+
+export const AddTrigger: Story = {
+  render: (args) => <ViewConditions onChange={args.onChange} />,
+  play: async ({ canvasElement }) => {
+    const add = within(canvasElement).getByRole('button', { name: 'Add filter' })
+    await userEvent.click(add)
+    await expect(within(document.body).getByRole('menu')).toBeVisible()
+  },
 }

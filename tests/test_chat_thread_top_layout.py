@@ -38,28 +38,36 @@ def test_chat_js_publishes_the_stacked_row_height():
 
 
 def test_the_narrow_rail_makes_the_body_the_flex_column_so_the_composer_stays_in_view():
-    match = re.search(r"@media \(max-width: 1024px\) \{\s*html\[data-ui-layout=\"rail\"\] body\.chat-page-body \{(.*?)\}\s*"
-                      r"html\[data-ui-layout=\"rail\"\] body\.chat-page-body \.container \{(.*?)\}", CSS, re.S)
+    match = re.search(
+        r"@media \(max-width: 1024px\) \{\s*html\[data-ui-layout=\"rail\"\] body\.chat-page-body \{([^}]*)\}\s*"
+        r"html\[data-ui-layout=\"rail\"\] body\.chat-page-body \.container \{([^}]*)\}",
+        CSS,
+    )
     assert match, "the chat page's narrow-window rule is missing"
     body, container = match.groups()
     assert "display: flex" in body and "flex-direction: column" in body and "height: 100dvh" in body
     assert "flex: 1 1 auto" in container and "min-height: 0" in container and "height: auto" in container
+    assert "width: 100%" in container
 
 
 def test_the_narrow_rail_pins_a_live_thread_shell_to_the_container_height():
-    rule = _rule('html[data-ui-layout="rail"] body.chat-page-body .cloud-chat-shell.has-thread:not(.has-preview-pane) {')
+    rule = _rule(
+        'html[data-ui-layout="rail"] body.chat-page-body .cloud-chat-shell.has-thread:not(.has-preview-pane) {'
+    )
     assert "height: 100%" in rule
     assert "min-height: 0" in rule
     assert "grid-template-rows: minmax(0, 1fr)" in rule
 
 
 def test_the_narrow_live_thread_rule_leaves_the_preview_pane_two_row_layout_alone():
-    assert 'body.chat-page-body .cloud-chat-shell.has-thread {' not in CSS
-    preview = _rule('html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane {\n    grid-template-columns: minmax(0, 1fr);')
+    assert "body.chat-page-body .cloud-chat-shell.has-thread {" not in CSS
+    preview = _rule(
+        'html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane {\n    grid-template-columns: minmax(0, 1fr);'
+    )
     assert "grid-template-rows: minmax(0, 1fr) 45dvh" in preview
 
 
 def test_the_legacy_companion_row_is_measured_with_the_subject_rows():
     html = Path("app/web/templates/chat.html").read_text(encoding="utf-8")
     assert re.search(r'<p id="chat-legacy-companion" class="cloud-chat-subject"', html)
-    assert ".cloud-chat-main > .cloud-chat-subject" in JS[JS.index("_THREAD_TOP_ROW_SELECTOR ="):][:200]
+    assert ".cloud-chat-main > .cloud-chat-subject" in JS[JS.index("_THREAD_TOP_ROW_SELECTOR =") :][:200]

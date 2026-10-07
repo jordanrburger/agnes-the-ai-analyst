@@ -68,6 +68,9 @@ doesn't appear in `build_jobs()` either.
 | `next-action-mining` | `POST /api/jobs` (`kind=next-action-mining`) | queued | Daily, Postgres-only (the row is not registered on the DuckDB app-state backend); an LLM pass over recent conversations, so it belongs on the worker. |
 | `data-app-tables-compact` | `POST /api/data-apps/compact-tables` | stays-HTTP | Data-apps write-back path, Task G — merges each declared app-owned table's parquet parts older than `tables_compact_after_hours` into one new `compact-*` part (`src/data_apps/tables_store.py::compact_parts`), skipping an oversized table (`tables_compact_max_bytes`) or one whose lock a concurrent append already holds, rather than blocking. Not yet migrated to the job queue — same `require_admin`/scheduler-bearer shape as `data-app-idle-reaper`. Fixed `daily 06:15`, not an interval env var. |
 
+`client-session-projection` (session telemetry) is a queued LIGHT kind with no scheduler row; it is queued by `POST /api/otlp/v1/{signal}` after a request changes a session, by the identity assign/unassign routes, and by the usage reprocess. At most one queued job exists per session and a new one is never deduped against a running one, so telemetry arriving during a run gets a fresh job 30 s later.
+
+
 ## Explicitly deferred (not in scope for this wave)
 
 - **Collections/corpus ingest + admin register-table conversion** — deferred

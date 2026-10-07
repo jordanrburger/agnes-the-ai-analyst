@@ -130,6 +130,25 @@ class TestSupportSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestSourceCredentialsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/source-credentials",
+        "DELETE /api/source-credentials/{connection}",
+    }
+
+    def test_status_and_idempotent_disconnect(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        r = c.get("/api/source-credentials", headers=h)
+        d = c.delete("/api/source-credentials/bigquery", headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
+            assert d.status_code == 501
+            return
+        assert r.status_code == 200, r.text
+        assert [row["connection"] for row in r.json()] == ["bigquery"]
+        assert d.status_code == 204
+
+
 class TestOtlpHeadersSmoke:
     """The OTLP trace collector's auth headers, a ``system_secrets`` vault row
     (a frozen pre-A3 pair), so the round trip works on both backends.
@@ -661,6 +680,7 @@ class TestMeSmoke:
     COVERED_ROUTES = {
         "GET /api/me",
         "GET /api/me/home-stats",
+        "GET /api/me/connections",
         "GET /api/me/effective-access",
         "POST /api/me/onboarded",
         "POST /api/me/elevation",
@@ -680,6 +700,11 @@ class TestMeSmoke:
     def test_me_home_stats(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/me/home-stats", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
+
+    def test_me_connections(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/me/connections", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        assert r.json()["is_admin"] is True
 
     def test_me_effective_access(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/me/effective-access", headers=_admin_headers(seeded_app_both))
@@ -2900,6 +2925,7 @@ class TestTokensSmoke:
     COVERED_ROUTES = {
         "GET /auth/tokens",
         "POST /auth/tokens",
+        "POST /auth/tokens/telemetry",
         "GET /auth/tokens/{token_id}",
         "DELETE /auth/tokens/{token_id}",
         "GET /auth/admin/tokens",
@@ -2920,6 +2946,16 @@ class TestTokensSmoke:
         assert rg.status_code == 200
         rd = seeded_app_both["client"].delete(f"/auth/tokens/{token_id}", headers=h)
         assert rd.status_code == 204
+
+    def test_telemetry_token_mint(self, seeded_app_both):
+        h = _admin_headers(seeded_app_both)
+        r = seeded_app_both["client"].post("/auth/tokens/telemetry", json={"device": "smoke"}, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 201
+        assert r.json()["expires_at"] is None
 
     def test_admin_tokens_list(self, seeded_app_both):
         r = seeded_app_both["client"].get("/auth/admin/tokens", headers=_admin_headers(seeded_app_both))
@@ -4793,6 +4829,8 @@ KNOWN_UNTESTED = {
     "GET /api/mcp/sources/{source_id}/oauth/authorize",
     "GET /api/mcp/oauth-client/callback",
     "DELETE /api/mcp/sources/{source_id}/oauth/connection",
+    "GET /api/source-credentials/{connection}/connect",
+    "GET /api/source-credentials/callback",
     "POST /api/admin/mcp-tools",
     "POST /api/admin/mcp-tools/{tool_id}/grants",
     "PUT /api/admin/mcp-sources/{source_id}",
@@ -6986,3 +7024,29 @@ class TestUiPreviewsSmoke:
             assert r.status_code == 404 and r.json()["detail"]["error"] == "preview_disabled", r.text
         assert summary.status_code == 200, summary.text
         assert summary.json()["visitors"] == 0
+
+
+class TestNotificationInboxSmoke:
+    COVERED_ROUTES = {
+        "GET /api/notifications",
+        "GET /api/notifications/unread-count",
+        "POST /api/notifications/read-all",
+        "POST /api/notifications/{notification_id}/read",
+    }
+
+    def test_routes_answer_per_backend(self, seeded_app_both):
+        s = seeded_app_both
+        c = s["client"]
+        h = _analyst_headers(s)
+        listing = c.get("/api/notifications", headers=h)
+        count = c.get("/api/notifications/unread-count", headers=h)
+        read_all = c.post("/api/notifications/read-all", headers=h)
+        read_one = c.post("/api/notifications/nope/read", headers=h)
+        if s["backend"] != "pg":
+            for r in (listing, count, read_all, read_one):
+                _assert_issue_501(r)
+            return
+        assert listing.status_code == 200 and listing.json() == {"items": [], "next_cursor": None}
+        assert count.json() == {"count": 0}
+        assert read_all.json() == {"marked": 0}
+        assert read_one.status_code == 404

@@ -12,7 +12,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 import duckdb
 import jinja2
@@ -296,6 +296,21 @@ def _expiry_date_input(value: object) -> str:
 templates.env.filters["expiry_date_input"] = _expiry_date_input
 
 
+def _utc_minute(value: "datetime | str | None") -> str:
+    if not value:
+        return ""
+    try:
+        dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    except ValueError:
+        return str(value)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+templates.env.filters["utc_minute"] = _utc_minute
+
+
 def _store_display_name(name: str | None) -> str:
     """Strip the archive-rename suffix from a store entity's display
     name so admin queue / my-stack / detail templates show the
@@ -454,6 +469,26 @@ def _agent_attention_count(user: dict | None) -> int:
         # a nightly failure finds you, so "the badge is broken" must not be the
         # one failure nobody is told about.
         logger.warning("rail: agent attention count failed", exc_info=True)
+        return 0
+
+
+def _notifications_nav_enabled(user: dict | None) -> bool:
+    if not user:
+        return False
+    from src.repositories import use_pg
+
+    return use_pg()
+
+
+def _notifications_unread_count(user: dict | None) -> int:
+    if not _notifications_nav_enabled(user):
+        return 0
+    try:
+        from src.repositories import notifications_inbox_repo
+
+        return int(notifications_inbox_repo().unread_count(user["id"]))
+    except Exception:
+        logger.warning("rail: notification unread count failed", exc_info=True)
         return 0
 
 
@@ -783,10 +818,12 @@ from app.web.admin_nav import (
     ADMIN_NAV_DOCS,
     ADMIN_NAV_HOME,
     ADMIN_NAV_SECTIONS,
+    attention_counts,
     resolve_active_href,
     resolve_active_section_key,
     resolve_home_active,
     resolve_section_tabs,
+    visible_sections,
 )
 from app.web.browse_destinations import DATA_PACKAGES, MARKETPLACE, MEMORY, Destination, section_owner
 
@@ -797,6 +834,35 @@ templates.env.globals["admin_nav_home"] = ADMIN_NAV_HOME
 templates.env.globals["admin_nav_active_href"] = resolve_active_href
 templates.env.globals["admin_nav_active_section_key"] = resolve_active_section_key
 templates.env.globals["admin_nav_home_active"] = resolve_home_active
+
+
+@jinja2.pass_context
+def _admin_nav_visible_sections(ctx) -> list[dict]:
+    return visible_sections(lambda flag: bool(ctx.get(flag)))
+
+
+templates.env.globals["admin_nav_visible_sections"] = _admin_nav_visible_sections
+
+
+@jinja2.pass_context
+def _admin_nav_attention(ctx) -> dict[str, int]:
+    try:
+        from app.services.admin_dashboard import resolve_waiting_decisions
+
+        resolved = ctx.get("needs_you")
+        if resolved is None:
+            resolved = resolve_waiting_decisions()
+        return attention_counts(
+            (urlsplit(item.signal.href).path, item.count)
+            for item in resolved
+            if item.signal is not None and not item.failed and item.severity == "action"
+        )
+    except Exception:
+        logger.warning("rail: admin attention counts unavailable", exc_info=True)
+        return {}
+
+
+templates.env.globals["admin_nav_attention"] = _admin_nav_attention
 # Tier two — the per-section tab strip (`_admin_tabs.html`). A global for the
 # same reason the rest are: the partial is included from a page's own content
 # block, so it must resolve regardless of which context builder that page uses.
@@ -1951,6 +2017,11 @@ async def mcp_connect_page(
     return templates.TemplateResponse(request, "mcp_connect.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/me/connections",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/me/connections", response_class=HTMLResponse)
 async def me_connections_page(
     request: Request,
@@ -1965,34 +2036,24 @@ async def me_connections_page(
     vault-backed per-user secrets table — same card, a Connect/Disconnect
     button in place of the paste-field (template branches on
     ``s.auth_kind``)."""
-    from app.services.per_user_connections import connection_statuses
-    from src.repositories import mcp_sources_repo, mcp_user_oauth_tokens_repo
+    from app.services.per_user_connections import connect_banner, connection_statuses
 
     caller_is_admin = is_user_admin(user["id"], conn)
-    # The same assembly /agents/schedules reads to warn about a lapsed
-    # connection before a run hits it — see app/services/per_user_connections.
     sources = connection_statuses(user, is_admin=caller_is_admin)
-    from app.api.mcp_oauth_connect import CONNECT_ERROR_FALLBACK, CONNECT_ERROR_MESSAGES
+    from app.api.source_credentials import apply_source_banner, connection_cards
 
+    source_cards = connection_cards(user)
+    connected_param = request.query_params.get("connected") or ""
     error_code = request.query_params.get("connect_error") or ""
-    connected = request.query_params.get("connected") or ""
-    connected_name = ""
-    if connected:
-        if mcp_user_oauth_tokens_repo().get(connected, user["id"]) is None:
-            connected = ""
-        else:
-            src_row = mcp_sources_repo().get(connected)
-            # Show the human name, not a UUID (UX round on #1130).
-            connected_name = (src_row or {}).get("name") or connected
-    # `retry` names the source a failed connect can be retried against —
-    # rendered as a one-click "Try again" link. Validated against the cards
-    # the caller can actually authorize against, NOT merely the listed ones:
-    # since this page started showing a card for a stored-but-ungranted
-    # source, "listed" stopped implying "connectable", and retrying a
-    # not_granted failure would just fail again.
-    retry = request.query_params.get("retry") or ""
-    if not error_code or retry not in {s["id"] for s in sources if s["can_act"]}:
-        retry = ""
+    banner = connect_banner(
+        user,
+        sources,
+        is_admin=caller_is_admin,
+        connected=connected_param,
+        connect_error=error_code,
+        retry=request.query_params.get("retry") or "",
+    )
+    apply_source_banner(banner, source_cards, connected=connected_param, connect_error=error_code)
     ctx = _build_context(
         request,
         user=user,
@@ -2000,19 +2061,8 @@ async def me_connections_page(
         is_admin=caller_is_admin,
         connect_sources=sources,
         highlight_source=request.query_params.get("source") or "",
-        connected_source=connected,
-        connected_name=connected_name,
-        connect_error=CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else "",
-        # `retry` (the authorize URL) is useless for this one code — the
-        # authorize call would just 303 right back with the same error, since
-        # nothing about retrying changes whether a client is registered. An
-        # admin gets a link to the fix instead; a non-admin already has the
-        # fixed "contact your admin" message and no action of their own to
-        # take, so no link renders for them.
-        connect_error_admin_fix_source=(
-            retry if error_code == "client_registration_missing" and caller_is_admin else ""
-        ),
-        retry_source=retry if error_code != "client_registration_missing" else "",
+        source_cards=source_cards,
+        **banner,
     )
     return templates.TemplateResponse(request, "me_connections.html", ctx)
 
@@ -6606,6 +6656,8 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # (agent profiles off, `agent_runs` unavailable, or the read failing) —
         # a badge that cannot be trusted to be right is worse than none.
         "agent_attention_count": _agent_attention_count(user),
+        "can_notifications": _notifications_nav_enabled(user),
+        "notifications_unread_count": _notifications_unread_count(user),
         # MCP connector surface visibility (#1024), same reason as
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.
@@ -15689,6 +15741,25 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         carried.update({"label": tag, "topic": keyword, "owner": owner})
         qs = urlencode({k: v for k, v in carried.items() if v})
         preview_url = f"/artifacts-preview?{qs}" if qs else preview_url
+    filters_preview_url = "/artifacts-filters"
+    if preview_banner:
+        carried_owner = None
+        if owner:
+            carried_owner = "You" if owner == str(user["id"]) else owner_label
+            if carried_owner == "Owner filter":
+                carried_owner = None
+        filters_carried = {
+            "view": view if view in ("mine", "shared", "instance") else None,
+            "status": status,
+            "q": q,
+            "tag": tag,
+            "topic": keyword,
+            "owner": carried_owner,
+            "watching": "1" if watching else None,
+            "live": "1" if live else None,
+        }
+        filters_qs = urlencode({k: v for k, v in filters_carried.items() if v})
+        filters_preview_url = f"/artifacts-filters?{filters_qs}" if filters_qs else filters_preview_url
 
     from src.content_systems.resolve import list_available
 
@@ -15702,6 +15773,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             **_chrome_ctx(request, user),
             "preview_banner": preview_banner,
             "preview_url": preview_url,
+            "filters_preview_url": filters_preview_url,
             "artifacts": artifacts,
             "groups": groups,
             "grouped": grouped,
@@ -16019,6 +16091,17 @@ def _reader_menu_items_context(pub: dict, brand: str) -> list[dict]:
     return items
 
 
+def _artifact_list_return(value: str | None) -> str:
+    if (
+        value
+        and (value == "/artifacts-filters" or value.startswith("/artifacts-filters?"))
+        and "\\" not in value
+        and "//" not in value
+    ):
+        return value
+    return "/artifacts"
+
+
 @router.get("/artifacts/{artifact_id}", response_class=HTMLResponse)
 async def artifact_detail_page(artifact_id: str, request: Request, user: dict = Depends(get_current_user)):
     """`/artifacts/{id}` — link block, versions, people & access,
@@ -16258,6 +16341,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         "artifact_detail.html",
         {
             **_chrome_ctx(request, user),
+            "list_href": _artifact_list_return(request.query_params.get("return")),
             "pub": decorated,
             "decisions_card": decisions_card,
             "artifact_chat_switch": chat_switch,

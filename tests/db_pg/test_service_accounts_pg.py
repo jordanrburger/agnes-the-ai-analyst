@@ -526,3 +526,72 @@ def test_duckdb_backend_answers_typed_501_for_admin_service_account_routes(tmp_p
     )
     assert r.status_code == 501, r.text
     assert r.json().get("error") == "requires_postgres_backend"
+
+
+def _create_service_account(client, admin_headers, slug):
+    r = client.post("/api/admin/service-accounts", json={"name": slug, "slug": slug}, headers=admin_headers)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_telemetry_scope_mint_never_expires_authenticates_and_is_audited(tmp_path, monkeypatch, pg_engine):
+    import json
+
+    from src.repositories import audit_repo
+
+    client, admin_headers = _pg_admin_client(tmp_path, monkeypatch, pg_engine)
+    sa = _create_service_account(client, admin_headers, "telemetry-bot")
+
+    r = client.post(
+        f"/api/admin/service-accounts/{sa['id']}/tokens",
+        json={"name": "telemetry", "scope": "telemetry", "expires_in_days": None},
+        headers=admin_headers,
+    )
+    assert r.status_code == 201, r.text
+    minted = r.json()
+    assert minted["expires_at"] is None
+
+    ingest = client.post(
+        "/api/otlp/v1/logs",
+        content=b"",
+        headers={"Authorization": f"Bearer {minted['token']}", "Content-Type": "application/x-protobuf"},
+    )
+    assert ingest.status_code == 200, ingest.text
+
+    rows, _ = audit_repo().query(action="token.create", limit=20)
+    row = next(r for r in rows if r["resource"] == f"token:{minted['id']}")
+    params = row["params"]
+    params = json.loads(params) if isinstance(params, str) else params
+    assert params["scope"] == "telemetry"
+    assert params["for_user_id"] == sa["id"]
+
+
+def test_general_mint_still_expires_and_is_audited_as_general(tmp_path, monkeypatch, pg_engine):
+    import json
+
+    from src.repositories import audit_repo
+
+    client, admin_headers = _pg_admin_client(tmp_path, monkeypatch, pg_engine)
+    sa = _create_service_account(client, admin_headers, "general-bot")
+
+    r = client.post(f"/api/admin/service-accounts/{sa['id']}/tokens", json={"name": "ci"}, headers=admin_headers)
+    assert r.status_code == 201, r.text
+    assert r.json()["expires_at"] is not None
+
+    rows, _ = audit_repo().query(action="token.create", limit=20)
+    row = next(r2 for r2 in rows if r2["resource"] == f"token:{r.json()['id']}")
+    params = row["params"]
+    params = json.loads(params) if isinstance(params, str) else params
+    assert params["scope"] == "general"
+
+
+def test_telemetry_scope_mint_refuses_ttl_seconds(tmp_path, monkeypatch, pg_engine):
+    client, admin_headers = _pg_admin_client(tmp_path, monkeypatch, pg_engine)
+    sa = _create_service_account(client, admin_headers, "ttl-bot")
+
+    r = client.post(
+        f"/api/admin/service-accounts/{sa['id']}/tokens",
+        json={"name": "telemetry", "scope": "telemetry", "expires_in_days": None, "ttl_seconds": 3600},
+        headers=admin_headers,
+    )
+    assert r.status_code == 400, r.text

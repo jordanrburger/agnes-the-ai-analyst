@@ -2,6 +2,7 @@ import asyncio
 import gzip
 
 import pytest
+import sqlalchemy as sa
 
 from app.api.tokens import CreateTokenRequest, mint_pat
 from app.auth.pat_resolver import TELEMETRY_SCOPE
@@ -238,3 +239,28 @@ def test_trailing_data_after_the_gzip_member_is_undecodable(otlp_client, telemet
     signal, body = _logs_body()
     r = _post(otlp_client, signal, gzip.compress(body) + b"trailing", telemetry_token, **{"Content-Encoding": "gzip"})
     assert r.status_code == 400 and r.json()["detail"]["code"] == "otlp_batch_undecodable"
+
+
+def _projection_jobs():
+    from src.repositories import client_sessions_repo
+
+    with client_sessions_repo().engine.connect() as conn:
+        return conn.execute(sa.text("select count(*) from jobs where kind = 'client-session-projection'")).scalar()
+
+
+def test_a_batch_that_changes_a_session_queues_one_projection(otlp_client, telemetry_token):
+    for signal, body in batches("codex_basic"):
+        assert _post(otlp_client, signal, body, telemetry_token).status_code == 200
+    assert _projection_jobs() == 1
+
+
+def test_a_failing_queue_never_fails_the_request(monkeypatch, otlp_client, telemetry_token):
+    from app.worker import kinds_client_session_projection as projection
+
+    def boom():
+        raise RuntimeError("queue down")
+
+    monkeypatch.setattr(projection, "jobs_repo", boom)
+    for signal, body in batches("codex_basic"):
+        assert _post(otlp_client, signal, body, telemetry_token).status_code == 200
+    assert _projection_jobs() == 0

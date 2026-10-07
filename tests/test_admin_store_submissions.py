@@ -1170,6 +1170,11 @@ class TestSubmitterNotifications:
         assert payload["submission_id"] == sid
         assert payload["name"] == "notify-me"
         assert payload["note"] == "false positive — internal-only constants"
+        assert payload["title"] == "An admin approved “notify-me”"
+        assert payload["event_key"] == f"store_submission:{sid}:overridden"
+        assert payload["target_type"] == "store_submission" and payload["target_id"] == sid
+        assert payload["url"].startswith("/marketplace/flea/")
+        assert "false positive" not in payload["title"]
 
     def test_delete_notifies_submitter(self, web_client, monkeypatch):
         from src.repositories.store_entities import StoreEntitiesRepository
@@ -1222,6 +1227,9 @@ class TestSubmitterNotifications:
         assert user == user_id
         assert payload["decision"] == "deleted"
         assert payload["name"] == "deleted-thing"
+        assert payload["title"] == "An admin removed “deleted-thing”"
+        assert payload["url"] is None
+        assert payload["event_key"] == f"store_submission:{sid}:deleted"
 
     def test_override_notification_failure_does_not_break_endpoint(self, web_client, monkeypatch):
         """A broken notification channel must never fail the admin action —
