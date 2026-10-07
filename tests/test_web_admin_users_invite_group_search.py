@@ -1,9 +1,3 @@
-"""The invite drawer's group step filters its list by a search box.
-
-Runs the template's own `cdwFold` / `cdwGroupMatches` under node, so the test
-proves which groups a query keeps, not that the functions exist in the source.
-"""
-
 from __future__ import annotations
 
 import json
