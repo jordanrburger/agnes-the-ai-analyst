@@ -78,6 +78,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`initial-workspace-override.md`](initial-workspace-override.md) — per-instance analyst-workspace skeleton override
 - [`curated-marketplace-format.md`](curated-marketplace-format.md) — authoring `marketplace-metadata.json` for curated marketplaces
 - [`observability.md`](observability.md) — structured logs, metrics, and what each carries
+- [`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md) — pointing Claude Code and Codex on managed machines at the server's OTLP endpoint: token kinds, `managed-settings.json` and Codex machine-wide config, attribution and identity assignment
 - [`session-analysis.md`](session-analysis.md) — on-instance conversation facet extraction: corpora, config, incremental caching, reconciliation rules, cost
 - [`gcp-logging.md`](gcp-logging.md) — shipping container logs to Google Cloud Logging (fluentd driver + Ops Agent)
 - [`datadog-logging.md`](datadog-logging.md) — shipping container logs to Datadog instead (json-file driver + host agent)

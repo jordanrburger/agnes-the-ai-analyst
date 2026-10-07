@@ -820,6 +820,7 @@ POSTURE: dict[str, str] = {
     "DELETE /auth/admin/tokens/{token_id}": "token.admin_revoke",
     "DELETE /auth/tokens/{token_id}": "token.revoke",
     "POST /auth/tokens": "token.create",
+    "POST /auth/tokens/telemetry": "token.create",
     # -- app.api.upload --------------------------------------------------------
     "DELETE /api/upload/sessions/{filename}": "session.retract",
     "POST /api/upload/artifacts": "artifact.upload",
@@ -2234,6 +2235,7 @@ READ_POSTURE: dict[str, str] = {
     # reasoning as every other page-backing list/lookup read above).
     "GET /artifacts": "exempt:ui_support",
     "GET /artifacts-preview": "exempt:ui_support",
+    "GET /artifacts-filters": "exempt:ui_support",
     "GET /artifacts-access": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
     "GET /_legacy/artifacts/design-systems": "exempt:ui_support",

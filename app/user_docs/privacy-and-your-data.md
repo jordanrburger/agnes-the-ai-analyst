@@ -35,7 +35,7 @@ Your admin decides who gets access to what. To ask for more data, see
 |---|---|---|
 | Web chat conversations | Every chat you have in {{ brand }} | [Chats](/chats) |
 | Claude Code and Codex session transcripts | Uploaded by `agnes push` from your workspace | [Activity center](/me/activity), Sessions view |
-| Claude Code and Codex sessions received over OpenTelemetry (when an administrator turned it on) | Sent by the client while you work | [Activity center](/me/activity), Sessions view; admins in Sessions |
+| Claude Code and Codex sessions as they happen | Sent live by the client once you run `agnes telemetry enable` or an administrator sets it up on your machine | [Activity center](/me/activity), Sessions view; admins in Sessions |
 | Your personal notes file (`CLAUDE.local.md`) | Uploaded by `agnes push` | Your own workspace |
 | Usage: sessions, tokens, cost, tools used | Your chats and uploaded sessions | [Activity center](/me/activity) |
 | The data you read and your workspace syncs | Queries and `agnes pull` | [Activity center](/me/activity) |
@@ -72,6 +72,14 @@ transcript seems to contain, and a fork you never continued shows none.
 
 Some secrets that look like tokens are removed before upload. Don't rely on
 that. Never paste passwords or keys into a conversation.
+
+### Live session telemetry
+
+If you run `agnes telemetry enable`, Claude Code and Codex also send each
+session to the server as it happens: prompts, answers, tool calls with their
+content, and token counts, readable by you and the instance's administrators.
+`agnes telemetry disable` stops it. See
+[Sending your Claude Code and Codex sessions](/documentation/session-telemetry).
 
 ### Going off the record in Claude Code
 

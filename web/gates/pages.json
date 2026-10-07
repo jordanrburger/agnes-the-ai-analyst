@@ -294,6 +294,12 @@
       "masks": []
     },
     {
+      "path": "/artifacts-filters",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Behind the artifacts_list_preview switch, which also needs artifacts enabled and the Postgres app-state backend; the DuckDB-backed gate server cannot satisfy either (see /artifacts above), so the route redirects away. Unblocked together with /artifacts-preview by a gate server on Postgres with a reader host and an object-store bucket."
+    },
+    {
       "path": "/artifacts-preview",
       "maxDiffRatio": 0.001,
       "masks": [],

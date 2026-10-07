@@ -56,4 +56,19 @@ describe('rail badges', () => {
     expect(badge('nav-notifications')).toBeNull()
     expect(badge('nav-agents')?.textContent).toBe('3')
   })
+
+  it('the phone menu button shows a dot only while something is unread', () => {
+    rail()
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      '<button id="rail-collapse-toggle" class="has-unread"></button>',
+    )
+    const toggle = document.getElementById('rail-collapse-toggle')
+    syncRailBadge(0)
+    expect(toggle?.classList.contains('has-unread')).toBe(false)
+    expect(toggle?.getAttribute('aria-label')).toBe('Menu')
+    syncRailBadge(2)
+    expect(toggle?.classList.contains('has-unread')).toBe(true)
+    expect(toggle?.getAttribute('aria-label')).toBe('Menu — unread notifications')
+  })
 })
