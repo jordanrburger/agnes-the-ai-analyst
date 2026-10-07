@@ -511,7 +511,7 @@ _SECTION_LABELS = {
     # collections nested inside it as folders — and hosted data apps as a
     # trailing block (_SECTION_OF): everything the caller or their agent
     # made, hence the umbrella name.
-    "files": "Artifacts",
+    "files": "Files",
     "skill": "Skills",
     "plugin": "Plugins",
     "agent": "Agent templates",

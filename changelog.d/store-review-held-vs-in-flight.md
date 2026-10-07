@@ -1,3 +1,0 @@
-### Fixed
-- **Retrying a Store review while one is already running no longer publishes a bundle a review blocked.** `POST /api/admin/store/submissions/{id}/retry` (and `…/rescan`) now answers `409` `review_in_flight` when a review is running for the submission, and a review writes its verdict only while the submission is still awaiting one, so a stale review can no longer overwrite a newer verdict.
-- **A Store submission held because no LLM provider was ready can be recovered from the admin detail page.** The page and `GET /api/admin/store/submissions/{id}/detail` now say whether a `pending_llm` submission is `held` or `in_flight` (`review_state`), and Retry review and Override are offered for a held one even after a provider has been configured.

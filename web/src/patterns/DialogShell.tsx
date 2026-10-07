@@ -1,4 +1,11 @@
-import { useEffect, useId, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useRef, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+
+const DialogHostContext = createContext<HTMLElement | null>(null)
+
+export function DialogHost({ host, children }: { host: HTMLElement | null; children: ReactNode }) {
+  return <DialogHostContext.Provider value={host}>{children}</DialogHostContext.Provider>
+}
 
 export interface DialogShellProps {
   open: boolean
@@ -11,13 +18,23 @@ export interface DialogShellProps {
 
 export function DialogShell({ open, title, body, children, actions, onDismiss }: DialogShellProps) {
   const titleId = useId()
+  const card = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!open) return
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    card.current?.querySelector<HTMLElement>('.modal-actions button')?.focus()
+    return () => {
+      if (opener?.isConnected) opener.focus()
+    }
+  }, [open])
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onDismiss()
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [open, onDismiss])
-  return (
+  const host = useContext(DialogHostContext)
+  const node = (
     <div
       className={'modal-backdrop' + (open ? ' is-open' : '')}
       role="dialog"
@@ -25,7 +42,7 @@ export function DialogShell({ open, title, body, children, actions, onDismiss }:
       aria-labelledby={titleId}
       onClick={(e) => e.target === e.currentTarget && onDismiss()}
     >
-      <div className="modal-card">
+      <div className="modal-card" ref={card}>
         <h3 id={titleId}>{title}</h3>
         {body && <p className="sub">{body}</p>}
         {children && <div className="tw:flex tw:flex-col tw:gap-3">{children}</div>}
@@ -33,4 +50,5 @@ export function DialogShell({ open, title, body, children, actions, onDismiss }:
       </div>
     </div>
   )
+  return host ? createPortal(node, host) : node
 }

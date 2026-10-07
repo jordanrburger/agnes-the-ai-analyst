@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -534,6 +534,11 @@ class TableRegistryPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text("SELECT * FROM table_registry ORDER BY name")).mappings().all()
         return [self._decode_row(dict(r)) for r in rows]
+
+    def list_name_index(self) -> List[Tuple[str, Optional[str]]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text("SELECT id, name FROM table_registry ORDER BY name")).all()
+        return [(r[0], r[1]) for r in rows]
 
     def count_non_internal(self) -> int:
         """Count registered business tables, excluding internal source rows.

@@ -274,6 +274,22 @@
     }
     dot.dataset.state = indicator;
     dot.setAttribute("aria-label", INDICATOR_LABEL[indicator] || "");
+    dot.title = INDICATOR_LABEL[indicator] || "";
+    syncChatsBadge();
+  }
+
+  function syncChatsBadge() {
+    const n = attentionCount(statusByChat);
+    for (const id of ["nav-chats", "rail-chats-toggle"]) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      if (n > 0) el.dataset.attention = String(n);
+      else delete el.dataset.attention;
+    }
+    const toggle = document.getElementById("rail-chats-toggle");
+    if (!toggle) return;
+    if (n > 0) toggle.setAttribute("aria-label", "Chats, " + n + (n === 1 ? " needs" : " need") + " you");
+    else toggle.removeAttribute("aria-label");
   }
 
   function redecorate(chatId) {
@@ -281,6 +297,7 @@
   }
 
   function syncTitle() {
+    syncChatsBadge();
     const n = attentionCount(statusByChat);
     document.title = n > 0 ? "(" + n + ") " + originalTitle : originalTitle;
   }
