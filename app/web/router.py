@@ -9378,6 +9378,11 @@ async def admin_server_config_page(
     return templates.TemplateResponse(request, "admin_server_config.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/datasource-credentials",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/datasource-credentials", response_class=HTMLResponse)
 async def admin_datasource_credentials_page(
     request: Request,

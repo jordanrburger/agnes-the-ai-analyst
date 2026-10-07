@@ -19,17 +19,46 @@ export type FormField =
   | (FieldBase & { kind: 'number'; required?: boolean; min?: number; max?: number })
   | (FieldBase & { kind: 'multiline'; required?: boolean; placeholder?: string })
   | (FieldBase & { kind: 'toggle' })
+  | (FieldBase & { kind: 'select'; required?: boolean; options: SelectOption[] })
+  | (FieldBase & {
+      kind: 'secret'
+      state: SecretState
+      input?: 'password' | 'text' | 'multiline'
+      placeholder?: string
+      pinned?: ReactNode
+    })
+  | (FieldBase & { kind: 'readonly'; value: ReactNode })
+
+export interface SelectOption {
+  value: string
+  label: string
+}
+
+export type SecretState = 'set' | 'unset' | 'pinned'
 
 export type FormValue = string | number | boolean | null
 export type FormValues = Record<string, FormValue>
+
+export interface TestResult {
+  ok: boolean
+  message: string
+}
+
+export interface SectionTest {
+  label: string
+  run: (values: FormValues) => Promise<TestResult>
+}
 
 export interface FormSection {
   id: string
   title: string
   description?: ReactNode
+  badges?: ReactNode
+  intro?: ReactNode
   fields: FormField[]
   values: FormValues
   submitLabel?: string
+  test?: SectionTest
   onSubmit: (values: FormValues) => Promise<unknown>
 }
 
@@ -60,7 +89,71 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+function ReadonlyRow({
+  label,
+  value,
+  help,
+}: {
+  label: string
+  value: ReactNode
+  help?: ReactNode
+}) {
+  return (
+    <div className="form-page__readonly" role="group" aria-label={label}>
+      <span className="form-page__readonly-label">{label}</span>
+      <div className="form-page__readonly-value">{value}</div>
+      {help && <p className="form-page__readonly-help">{help}</p>}
+    </div>
+  )
+}
+
+type SecretField = Extract<FormField, { kind: 'secret' }>
+
+function secretPlaceholder(spec: SecretField): string | undefined {
+  if (spec.state === 'set') return 'Stored — enter a new value to replace it'
+  return spec.placeholder
+}
+
+function isEditable(spec: FormField): boolean {
+  if (spec.kind === 'readonly') return false
+  return !(spec.kind === 'secret' && spec.state === 'pinned')
+}
+
+function editableNames(fields: FormField[]): Set<string> {
+  return new Set(fields.filter(isEditable).map((f) => f.name))
+}
+
+function secretNames(fields: FormField[]): Set<string> {
+  return new Set(fields.filter((f) => f.kind === 'secret').map((f) => f.name))
+}
+
+function initialValues(section: FormSection): FormValues {
+  const secrets = secretNames(section.fields)
+  const values: FormValues = {}
+  for (const name of editableNames(section.fields)) {
+    values[name] = secrets.has(name) ? '' : (section.values[name] ?? null)
+  }
+  return values
+}
+
+function submittedValues(fields: FormField[], value: FormValues): FormValues {
+  const secrets = secretNames(fields)
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      ([name, v]) => !secrets.has(name) || (typeof v === 'string' && v.trim() !== ''),
+    ),
+  )
+}
+
 function FieldControl({ spec, form }: { spec: FormField; form: SectionForm }) {
+  if (spec.kind === 'readonly') {
+    return <ReadonlyRow label={spec.label} value={spec.value} help={spec.help} />
+  }
+  if (spec.kind === 'secret' && spec.state === 'pinned') {
+    return (
+      <ReadonlyRow label={spec.label} value={spec.pinned ?? 'Set on the server'} help={spec.help} />
+    )
+  }
   return (
     <form.AppField name={spec.name}>
       {(field) => {
@@ -95,6 +188,47 @@ function FieldControl({ spec, form }: { spec: FormField; form: SectionForm }) {
             )
           case 'toggle':
             return <field.SwitchField description={spec.help}>{spec.label}</field.SwitchField>
+          case 'select':
+            return (
+              <field.SelectField
+                label={spec.label}
+                help={spec.help}
+                required={spec.required}
+                items={spec.options}
+              />
+            )
+          case 'secret':
+            if (spec.input === 'multiline') {
+              return (
+                <field.TextareaField
+                  label={spec.label}
+                  help={spec.help}
+                  placeholder={secretPlaceholder(spec)}
+                  spellCheck={false}
+                />
+              )
+            }
+            if (spec.input === 'text') {
+              return (
+                <field.TextField
+                  label={spec.label}
+                  help={spec.help}
+                  placeholder={secretPlaceholder(spec)}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              )
+            }
+            return (
+              <field.PasswordField
+                label={spec.label}
+                help={spec.help}
+                placeholder={secretPlaceholder(spec)}
+                autoComplete="new-password"
+                allowPasswordToggle
+                passwordToggleLabel={spec.label}
+              />
+            )
         }
       }}
     </form.AppField>
@@ -103,18 +237,22 @@ function FieldControl({ spec, form }: { spec: FormField; form: SectionForm }) {
 
 function useSectionForm(section: FormSection) {
   return useAppForm({
-    defaultValues: section.values,
+    defaultValues: initialValues(section),
     canSubmitWhenInvalid: true,
     onSubmit: async ({ value, formApi }) => {
       try {
-        await section.onSubmit(value)
+        await section.onSubmit(submittedValues(section.fields, value))
+        const secrets = secretNames(section.fields)
         const current = formApi.state.values
-        formApi.reset(value)
+        const baseline = Object.fromEntries(
+          Object.entries(value).map(([name, v]) => [name, secrets.has(name) ? '' : v]),
+        )
+        formApi.reset(baseline)
         for (const [name, newer] of Object.entries(current)) {
-          if (newer !== value[name]) formApi.setFieldValue(name, newer)
+          if (!secrets.has(name) && newer !== value[name]) formApi.setFieldValue(name, newer)
         }
       } catch (error) {
-        const names = new Set(section.fields.map((f) => f.name))
+        const names = editableNames(section.fields)
         const mapped =
           error instanceof ApiError ? error.fieldErrors.filter((e) => names.has(e.field)) : []
         const reported = error instanceof ApiError ? error.fieldErrors.length : 0
@@ -143,6 +281,37 @@ function DirtyReporter({
   return null
 }
 
+function TestAction({ test, form }: { test: SectionTest; form: SectionForm }) {
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<TestResult | null>(null)
+  const run = async () => {
+    setBusy(true)
+    setResult(null)
+    try {
+      setResult(await test.run(form.state.values))
+    } catch (error) {
+      setResult({ ok: false, message: message(error) })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      {result && (
+        <span
+          role="status"
+          className={`form-page__test-result form-page__test-result--${result.ok ? 'ok' : 'fail'}`}
+        >
+          {result.message}
+        </span>
+      )}
+      <Button type="button" variant="outline" disabled={busy} onClick={() => void run()}>
+        {test.label}
+      </Button>
+    </>
+  )
+}
+
 function Section({
   section,
   onDirtyChange,
@@ -153,7 +322,13 @@ function Section({
   const form = useSectionForm(section)
   const formId = `${section.id}-form`
   return (
-    <SectionCard id={section.id} title={section.title} meta={section.description}>
+    <SectionCard
+      id={section.id}
+      title={section.title}
+      badges={section.badges}
+      meta={section.description}
+    >
+      {section.intro}
       <form.Subscribe selector={(state) => !state.isDefaultValue}>
         {(dirty) => <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />}
       </form.Subscribe>
@@ -164,6 +339,7 @@ function Section({
           ))}
           <form.SubmitErrorAlert />
           <div className="form-page__actions">
+            {section.test && <TestAction test={section.test} form={form} />}
             <form.SubmitButton form={formId}>{section.submitLabel ?? 'Save'}</form.SubmitButton>
           </div>
         </form.FormBody>

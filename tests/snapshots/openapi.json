@@ -9603,6 +9603,34 @@
         "title": "BatchActionRequest",
         "type": "object"
       },
+      "BigQueryTestConnectionResponse": {
+        "properties": {
+          "billing_project": {
+            "title": "Billing Project",
+            "type": "string"
+          },
+          "data_project": {
+            "title": "Data Project",
+            "type": "string"
+          },
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "integer"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "billing_project",
+          "data_project",
+          "elapsed_ms"
+        ],
+        "title": "BigQueryTestConnectionResponse",
+        "type": "object"
+      },
       "BindAgentPromptRequest": {
         "properties": {
           "git_path": {
@@ -16800,6 +16828,56 @@
           "value"
         ],
         "title": "DatasourceSecretBody",
+        "type": "object"
+      },
+      "DatasourceSecretStatus": {
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "env",
+              "vault",
+              "unset"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source",
+          "has_value"
+        ],
+        "title": "DatasourceSecretStatus",
+        "type": "object"
+      },
+      "DatasourceSecretsResponse": {
+        "description": "Presence and source of every known datasource secret, and whether the vault can accept writes.",
+        "properties": {
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/DatasourceSecretStatus"
+            },
+            "title": "Secrets",
+            "type": "array"
+          },
+          "vault_key_configured": {
+            "title": "Vault Key Configured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "secrets",
+          "vault_key_configured"
+        ],
+        "title": "DatasourceSecretsResponse",
         "type": "object"
       },
       "DbJobStatus": {
@@ -44095,6 +44173,19 @@
         "title": "ValidateGwsBody",
         "type": "object"
       },
+      "ValidateGwsResponse": {
+        "properties": {
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "valid"
+        ],
+        "title": "ValidateGwsResponse",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -53397,7 +53488,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/BigQueryTestConnectionResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -55198,7 +55291,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/DatasourceSecretsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -79736,7 +79831,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ValidateGwsResponse"
+                }
               }
             },
             "description": "Successful Response"

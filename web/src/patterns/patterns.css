@@ -415,7 +415,39 @@
 
 .form-page__actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px;
+}
+
+.form-page__test-result {
+  margin-right: auto;
+  font-size: 13px;
+}
+
+.form-page__test-result--ok {
+  color: var(--ds-accent-success-ink);
+}
+
+.form-page__test-result--fail {
+  color: var(--ds-accent-danger-ink);
+}
+
+.form-page__readonly {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.form-page__readonly-label {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.form-page__readonly-help {
+  margin: 0;
+  color: var(--ds-text-muted);
+  font-size: 12px;
 }
 
 .form-page__danger-row {
