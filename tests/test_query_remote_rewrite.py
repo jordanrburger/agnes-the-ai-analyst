@@ -1057,6 +1057,99 @@ def test_rewriter_uses_billing_project_for_bigquery_query_first_arg(
     assert "bigquery_query('data-prj'" not in rewritten
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "SELECT 1",
+        "SELECT '$bqq_inner$'",
+        "SELECT 1 --$bqq_inner",
+        "SELECT '$bqq_inner$' || '$bqq_inner_1$'",
+        r"SELECT 'O''Brien\\name'",
+    ],
+)
+def test_dollar_quote_round_trips_through_duckdb(body):
+    import duckdb
+
+    from app.api.query import _dollar_quote
+
+    result = duckdb.connect().execute("SELECT " + _dollar_quote(body)).fetchone()[0]
+
+    assert result == body
+
+
+def test_bq_remote_plan_uses_collision_free_dollar_tag(
+    seeded_registry, monkeypatch,
+):
+    from app.api.query import _bq_remote_execution_plan
+
+    _register_bq_remote(
+        seeded_registry,
+        table_id="bq.fin.ue",
+        name="ue",
+        bucket="fin",
+        source_table="ue",
+    )
+    _set_bq_project(monkeypatch, "test-prj")
+
+    rewritten, did_rewrite, _, inner_sql = _bq_remote_execution_plan(
+        "SELECT * FROM ue WHERE note = '$bqq_inner$'", seeded_registry,
+    )
+
+    assert did_rewrite is True
+    assert "$bqq_inner_1$" in rewritten
+    assert "note = '$bqq_inner$'" in rewritten
+    assert "note = ''$bqq_inner$''" not in rewritten
+    assert inner_sql == "SELECT * FROM `test-prj.fin.ue` WHERE note = '$bqq_inner$'"
+
+
+def test_bq_remote_plan_avoids_tag_straddling_trailing_comment(
+    seeded_registry, monkeypatch,
+):
+    from app.api.query import _bq_remote_execution_plan
+
+    _register_bq_remote(
+        seeded_registry,
+        table_id="bq.fin.ue",
+        name="ue",
+        bucket="fin",
+        source_table="ue",
+    )
+    _set_bq_project(monkeypatch, "test-prj")
+    inner_sql_input = "SELECT * FROM ue --$bqq_inner"
+
+    rewritten, did_rewrite, _, inner_sql = _bq_remote_execution_plan(
+        inner_sql_input, seeded_registry,
+    )
+
+    assert did_rewrite is True
+    assert "$bqq_inner_1$" in rewritten
+    assert inner_sql == "SELECT * FROM `test-prj.fin.ue` --$bqq_inner"
+
+
+def test_bq_remote_plan_escapes_billing_project_literal(
+    seeded_registry, monkeypatch,
+):
+    from app.api.query import _bq_remote_execution_plan
+
+    _register_bq_remote(
+        seeded_registry,
+        table_id="bq.fin.ue",
+        name="ue",
+        bucket="fin",
+        source_table="ue",
+    )
+    _set_bq_project(monkeypatch, project="data-prj", billing="billing'prj")
+
+    rewritten, did_rewrite, billing_project, _ = _bq_remote_execution_plan(
+        "SELECT count(*) FROM ue", seeded_registry,
+    )
+
+    assert did_rewrite is True
+    assert billing_project == "billing'prj"
+    assert "bigquery_query('billing''prj'" in rewritten
+    assert "bigquery_query('billing'prj'" not in rewritten
+
+
 def test_rewriter_skips_when_bq_row_bucket_contains_dot(
     seeded_registry, monkeypatch,
 ):

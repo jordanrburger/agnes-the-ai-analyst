@@ -58,6 +58,7 @@ from src.audit_helpers import client_kind_from_user
 from src.db import _open_duckdb, discard_local_views_snapshot, get_analytics_db_readonly, local_view_names
 from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.googlesql_lexer import googlesql_hidden_spans
+from src.orchestrator_security import escape_sql_string_literal
 from src.query_deadline import arm_query_deadline
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 from src.rbac import get_accessible_tables, require_table_access
@@ -4594,6 +4595,15 @@ def _rewrite_user_sql_for_bigquery_query(
     return rewritten, did_rewrite
 
 
+def _dollar_quote(body: str) -> str:
+    index = 0
+    while True:
+        tag = "$bqq_inner$" if index == 0 else f"$bqq_inner_{index}$"
+        if (body + tag).find(tag) == len(body):
+            return tag + body + tag
+        index += 1
+
+
 def _bq_remote_execution_plan(
     user_sql: str,
     conn: duckdb.DuckDBPyConnection,
@@ -4806,23 +4816,9 @@ def _bq_remote_execution_plan(
     # source no matter which project bills the query.
     inner_sql = _rewrite_bq_table_refs_to_native(user_sql, name_lookups, data_project)
 
-    # Embed the inner SQL using DuckDB's dollar-quoted string literal form
-    # (`$tag$ ... $tag$`). Naive `replace("'", "''")` doubling misses
-    # backslash-escape sequences DuckDB's lexer recognises (`\\`, `\n`,
-    # `\t`, …) — a predicate like `WHERE name = 'O\'Brien'` is unsafe
-    # under doubling. Dollar-quoting takes the inner SQL verbatim with no
-    # escape sequences whatsoever, so the user's exact bytes reach BQ.
-    # Tag is a fixed conventional value; the absurdly unlikely collision
-    # (user SQL containing the literal `$bqq_inner$`) falls back to the
-    # legacy doubling path so the rewrite still proceeds — over-doubled
-    # quotes are at worst a parse error caught by the handler's fallback
-    # at the call site, not a silent bad result.
-    DOLLAR_TAG = "$bqq_inner$"
-    if DOLLAR_TAG in inner_sql:
-        escaped_inner = inner_sql.replace("'", "''")
-        rewritten = f"SELECT * FROM bigquery_query('{billing_project}', '{escaped_inner}')"
-    else:
-        rewritten = f"SELECT * FROM bigquery_query('{billing_project}', {DOLLAR_TAG}{inner_sql}{DOLLAR_TAG})"
+    quoted_inner = _dollar_quote(inner_sql)
+    escaped_billing_project = escape_sql_string_literal(billing_project)
+    rewritten = f"SELECT * FROM bigquery_query('{escaped_billing_project}', {quoted_inner})"
     return rewritten, True, billing_project, inner_sql
 
 
