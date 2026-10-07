@@ -2580,7 +2580,7 @@ def _own_client_msg_id(m: Any, user: dict) -> str | None:
 
 def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
     from app.api.chat_session_files import _OUTPUTS_PREFIX, _harvested_rows
-    from app.chat.artifact_harvest import sanitize_filename
+    from app.chat.artifact_harvest import is_helper_script_name, sanitize_filename
 
     by_turn: dict[str, list[dict]] = {}
     for row in _harvested_rows(chat_id):
@@ -2595,6 +2595,10 @@ def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
                 "size_bytes": int(row.get("size_bytes") or 0),
             }
         )
+    for turn_id, items in by_turn.items():
+        deliverables = [item for item in items if not is_helper_script_name(item["name"])]
+        if deliverables:
+            by_turn[turn_id] = deliverables
     return by_turn
 
 
@@ -2799,7 +2803,7 @@ async def list_messages(
     if not paged:
         # The historical bare array keeps the repository's own default
         # slice — it is the web reload's payload, deliberately bounded.
-        files_by_turn = await asyncio.to_thread(_files_by_turn, chat_id)
+        files_by_turn = await asyncio.to_thread(_files_by_turn, chat_id) if s.user_email == user["email"] else {}
         seed_tool_calls: list[Any] = []
         seed_tool_results: list[Any] = []
         if after_id:

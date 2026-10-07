@@ -173,6 +173,7 @@ def test_unknown_slug_returns_404(env, monkeypatch):
     )
     assert r.status_code == 404
     assert r.json()["detail"]["code"] == "agent_not_found"
+    assert "agent_list" in r.json()["detail"]["hint"]
 
 
 def test_agent_pat_for_different_agent_returns_403(env, monkeypatch):
@@ -238,7 +239,11 @@ def test_shared_agent_slug_from_list_resolves_for_grantee(env, monkeypatch):
     assert shared_row["mine"] is False
     assert shared_row["slug"] == env["agent_id"]
     assert shared_row["owner_slug"] == "support-bot"
-    own_row = next(a for a in env["client"].get("/api/v1/agents", headers=_auth(env["owner_token"])).json()["data"] if a["id"] == env["agent_id"])
+    own_row = next(
+        a
+        for a in env["client"].get("/api/v1/agents", headers=_auth(env["owner_token"])).json()["data"]
+        if a["id"] == env["agent_id"]
+    )
     assert "owner_slug" not in own_row
 
     r = env["client"].post(
@@ -600,9 +605,7 @@ def test_background_idempotency_replay_returns_the_original_job(env, monkeypatch
 
     from src.repositories import jobs_repo
 
-    queued = [
-        j for j in jobs_repo().list(kind="agent_response") if j["payload_json"].get("prompt") == "do this later"
-    ]
+    queued = [j for j in jobs_repo().list(kind="agent_response") if j["payload_json"].get("prompt") == "do this later"]
     assert len(queued) == 1
 
 
@@ -838,7 +841,9 @@ def test_mcp_error_helper_keeps_a_structured_refusal_message():
     request = httpx.Request("GET", "http://x/api/v1/agents")
     response = httpx.Response(
         403,
-        json={"detail": {"code": "sandbox_credential_not_allowed", "message": "Ask the person to do it in the web UI."}},
+        json={
+            "detail": {"code": "sandbox_credential_not_allowed", "message": "Ask the person to do it in the web UI."}
+        },
         request=request,
     )
     with pytest.raises(httpx.HTTPStatusError) as exc:

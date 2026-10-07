@@ -1899,6 +1899,7 @@ async def patch_data_app(
             if not use_pg():
                 raise RequiresPostgresBackend("data_app.data_package_ids")
 
+        confirmed_risks: dict[str, Any] = {}
         if payload.data_identity is not None or payload.data_package_ids is not None:
             # Re-check the exact risks `_guard_data_app_broad_share`
             # (`app/api/sharing.py`) guards at share-time: setting EITHER field
@@ -1908,7 +1909,7 @@ async def patch_data_app(
             # field was set — states the sharing endpoint never sees again
             # (issue #2554 — the sharing-time-only check has this exact gap).
             from app.services.library_sharing import current_share_group_ids
-            from src.data_apps.packages import missing_package_grants
+            from src.data_apps.packages import missing_package_grants, packages_with_row_policy
 
             previous_package_ids = declared_package_ids_of(row)
             effective_identity = payload.data_identity if payload.data_identity is not None else previous_identity
@@ -1928,22 +1929,35 @@ async def patch_data_app(
                 else []
             )
             mutation_widens_owner_risk = identity_newly_becomes_owner or bool(newly_added_package_ids)
-            if (
-                mutation_widens_owner_risk
-                and not payload.confirm_broad_share
-                and broad_share_risk(effective_package_ids, effective_identity, share_group_ids)
+            linked_app = row.get("repo_mode") == "linked"
+            if mutation_widens_owner_risk and broad_share_risk(
+                effective_package_ids, effective_identity, share_group_ids
             ):
-                raise HTTPException(
-                    status_code=409,
-                    detail=broad_share_confirmation_detail(
-                        effective_package_ids,
-                        "This app is already shared broadly, and this update would leave it in "
-                        "'owner' data identity with data packages declared: every viewer will see "
-                        f"the OWNER's own row-level slice of {', '.join(effective_package_ids)}, not "
-                        "their own.",
-                        " Resend with confirm_broad_share=true to proceed anyway.",
-                    ),
-                )
+                if not payload.confirm_broad_share:
+                    if linked_app:
+                        lead = (
+                            "This app is already shared broadly, and this update declares data "
+                            f"package(s) {', '.join(effective_package_ids)}."
+                        )
+                    else:
+                        lead = (
+                            "This app is already shared broadly, and this update would leave it in "
+                            "'owner' data identity with data packages declared: every viewer will see "
+                            f"the OWNER's own row-level slice of {', '.join(effective_package_ids)}, not "
+                            "their own."
+                        )
+                    raise HTTPException(
+                        status_code=409,
+                        detail=broad_share_confirmation_detail(
+                            effective_package_ids,
+                            lead,
+                            " Resend with confirm_broad_share=true to proceed anyway.",
+                            linked=linked_app,
+                        ),
+                    )
+                confirmed_risks["rls_package_ids"] = packages_with_row_policy(effective_package_ids)
+                confirmed_risks["data_package_ids"] = effective_package_ids
+                confirmed_risks["group_ids"] = share_group_ids
             # The missing-grant check is identity-independent (an app queries
             # real package tables in either mode) and only cares about PACKAGES
             # newly declared by this mutation, not the full resulting list — a
@@ -1953,6 +1967,10 @@ async def patch_data_app(
             # #2599, round 5).
             if newly_added_package_ids:
                 missing = missing_package_grants(newly_added_package_ids, share_group_ids)
+                if payload.confirm_broad_share and missing:
+                    confirmed_risks["missing_package_grants"] = sorted(missing)
+                    confirmed_risks["data_package_ids"] = effective_package_ids
+                    confirmed_risks["group_ids"] = share_group_ids
                 if not payload.confirm_broad_share and missing:
                     raise HTTPException(
                         status_code=409,
@@ -1972,6 +1990,20 @@ async def patch_data_app(
                             ),
                         },
                     )
+
+        if confirmed_risks:
+            _audit(
+                conn,
+                user["id"],
+                "data_app.broad_share_confirmed",
+                f"data_app:{slug}",
+                {
+                    "data_package_ids": confirmed_risks["data_package_ids"],
+                    "group_ids": confirmed_risks["group_ids"],
+                    "rls_package_ids": confirmed_risks.get("rls_package_ids", []),
+                    "missing_package_grants": confirmed_risks.get("missing_package_grants", []),
+                },
+            )
 
         # --- Phase 2: every check passed — now write. ---
         # Identity FIRST: a redeploy failure leaves the row in `error`, which a

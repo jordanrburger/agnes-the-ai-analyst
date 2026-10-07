@@ -260,7 +260,16 @@ def require_agent_runtime_principal(
 
     agent = agents_repo().get_runnable_by_slug(user["id"], slug)
     if agent is None or agent.get("deleted_at") is not None:
-        raise HTTPException(status_code=404, detail={"code": "agent_not_found"})
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "agent_not_found",
+                "hint": (
+                    "Use the slug exactly as agent_list returns it: for an agent shared with you "
+                    "that is the agent's id, not its owner's slug."
+                ),
+            },
+        )
 
     pat_agent_id = agent_id_from_request(request)
     if pat_agent_id is not None and pat_agent_id != agent["id"]:

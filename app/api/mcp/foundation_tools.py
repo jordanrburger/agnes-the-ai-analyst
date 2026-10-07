@@ -6980,10 +6980,13 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def agent_list() -> dict:
-        """List your own agent profiles.
+        """List the agent profiles you own and the ones shared with you.
 
         Every user has an implicit default agent (all-mode, unbounded scope)
-        plus any named agents they've created. Requires an interactive
+        plus any named agents they've created. An agent shared with you
+        carries ``owner_name`` and ``owner_slug``, and its ``slug`` is the
+        agent's id: pass that ``slug`` to ``agent_ask``, since the owner's
+        slug only resolves inside the owner's own namespace. Requires an interactive
         session credential — the underlying endpoint
         (``require_session_token``) rejects a PAT of any flavor (plain PAT
         or agent PAT), so this tool only succeeds over the streamable-HTTP
@@ -8010,7 +8013,10 @@ def register_foundation_tools(
                                   would then see the owner's own row-level
                                   slice, not their own. Refused with
                                   ``409 broad_share_needs_confirmation``
-                                  otherwise (issue #2554).
+                                  otherwise (issue #2554). The 409 body's
+                                  ``rls_package_ids`` lists the declared
+                                  packages that carry access policies; name
+                                  them when you ask the user.
 
         Returns the updated app dict plus
         ``{"redeploy": {"triggered": bool, "ok"?: bool, "detail"?: str}}``.
@@ -8056,7 +8062,10 @@ def register_foundation_tools(
                                   broadly-shared, ``owner``-identity app with
                                   packages declared — refused with
                                   ``409 broad_share_needs_confirmation``
-                                  otherwise (issue #2554).
+                                  otherwise (issue #2554). The 409 body's
+                                  ``rls_package_ids`` lists the declared
+                                  packages that carry access policies; name
+                                  them when you ask the user.
 
         Returns the updated app dict (``data_package_ids`` echoes what was
         just set). Mirrors ``PATCH /api/data-apps/{slug}`` and
