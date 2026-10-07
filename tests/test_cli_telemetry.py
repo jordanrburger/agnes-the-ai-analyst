@@ -462,3 +462,55 @@ def test_enable_keeps_the_stored_token_when_the_check_fails(env, probe):
 
     assert telemetry_token.load()["token"] == "SECRET-TOKEN"
     assert "SECRET-TOKEN" not in r.stdout
+
+
+@pytest.mark.parametrize(
+    ("server", "refused"),
+    [
+        ("http://agnes.example.com", True),
+        ("http://10.0.0.5:8000", True),
+        ("http://127.0.0.1:8000", False),
+        ("http://localhost:8000", False),
+        ("http://agnes.localhost", False),
+        ("https://agnes.example.com", False),
+    ],
+)
+def test_enable_sends_a_token_only_over_https_or_to_this_machine(env, server, refused):
+    (env.home / "agnes" / "config.yaml").write_text(f"server: {server}\n")
+    result = run("enable", "--json")
+    if refused:
+        assert result.exit_code == 1
+        assert "not HTTPS" in result.stdout
+        assert env.posts == []
+        assert not (env.home / "claude" / "settings.json").exists()
+    else:
+        assert "not HTTPS" not in result.stdout
+
+
+def test_the_probe_uses_the_cli_client_hooks_and_the_telemetry_token(monkeypatch):
+    import httpx
+
+    from cli.commands import telemetry
+
+    seen = {}
+
+    def handler(request):
+        seen["auth"] = request.headers.get("authorization")
+        seen["url"] = str(request.url)
+        seen["agent"] = request.headers.get("user-agent")
+        return httpx.Response(401)
+
+    real = httpx.Client
+
+    def client(*args, **kwargs):
+        seen["hooks"] = kwargs.get("event_hooks")
+        return real(*args, transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", client)
+    assert telemetry._probe_token("https://a.example.com", "tel-tok") == 401
+    assert seen["auth"] == "Bearer tel-tok"
+    assert seen["url"] == "https://a.example.com/api/otlp/v1/logs"
+    assert seen["agent"].startswith("agnes/")
+    from cli.client import _check_moved_server
+
+    assert seen["hooks"] == {"response": [_check_moved_server]}

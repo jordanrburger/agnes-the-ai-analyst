@@ -126,16 +126,30 @@ def _mint(server: str, *, as_json: bool) -> dict:
     }
 
 
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def _plain_http_off_host(server: str) -> bool:
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(server)
+    host = (parts.hostname or "").lower()
+    return parts.scheme == "http" and host not in _LOOPBACK_HOSTS and not host.endswith(".localhost")
+
+
 def _probe_token(server: str, token: str) -> int | None:
     import httpx
 
+    from cli.client import _USER_AGENT, _check_moved_server
+
     try:
-        resp = httpx.post(
-            f"{server}/api/otlp/v1/logs",
-            content=b"",
-            headers={"Content-Type": "application/x-protobuf", "Authorization": f"Bearer {token}"},
+        with httpx.Client(
+            base_url=server,
+            headers={"User-Agent": _USER_AGENT, "Authorization": f"Bearer {token}"},
             timeout=5.0,
-        )
+            event_hooks={"response": [_check_moved_server]},
+        ) as client:
+            resp = client.post("/api/otlp/v1/logs", content=b"", headers={"Content-Type": "application/x-protobuf"})
     except httpx.HTTPError:
         return None
     return resp.status_code
@@ -180,6 +194,13 @@ def enable(
             stage="auth",
         )
     server = server.rstrip("/")
+    if _plain_http_off_host(server):
+        _fail(
+            f"{server} is not HTTPS. A telemetry token never expires, so it is only sent over HTTPS "
+            "(or to this machine). Point agnes at the server's https:// address and run enable again.",
+            as_json=as_json,
+            stage="server",
+        )
 
     record = telemetry_token.load()
     stored_here = record is not None and str(record.get("server") or "").rstrip("/") == server

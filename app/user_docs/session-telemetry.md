@@ -32,6 +32,10 @@ one. `agnes update` keeps the settings in place afterwards. If one client
 cannot be set up, the other still is, and `agnes telemetry status` shows which
 are on.
 
+The token never expires, so `agnes telemetry enable` sends it only to an
+`https://` server address (or to this machine). If `agnes` points at a plain
+`http://` address, it refuses and changes nothing.
+
 Codex has a single configuration file shared by every `agnes` profile, so
 Codex is set up only while the default profile is active; other profiles skip
 it.
