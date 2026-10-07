@@ -299,10 +299,18 @@ def test_a_deadline_passing_during_session_setup_still_sends_no_prompt(env, monk
         return {"code": "start_deadline_passed", "message": "too late", "session_id": session_id}
 
     monkeypatch.setattr(agent_start_deadline, "start_deadline_refusal", refusal_on_second_check)
+    from app.chat import headless
+
+    bound: list[str] = []
+
+    async def record_bind(manager, chat_id, *args, **kwargs):
+        bound.append(chat_id)
+
+    monkeypatch.setattr(headless, "_bind_mandate", record_bind)
 
     async def run():
         await _bind_loop(env)
-        claimed = _create_and_claim(env)
+        claimed = _create_and_claim(env, mandate={"amount_usd": "1.00", "task": "buy a report"})
         result = await asyncio.to_thread(
             kinds_agent_run.start_agent_run,
             claimed["payload_json"],
@@ -318,6 +326,7 @@ def test_a_deadline_passing_during_session_setup_still_sends_no_prompt(env, monk
     assert sent == []
     assert live == []
     assert len(calls) == 2 and calls[1] is not None
+    assert bound == []
     job = env.jobs.get(job_id)
     assert job["status"] == "failed"
     assert "start_deadline_passed" in job["error"]

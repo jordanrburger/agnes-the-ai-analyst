@@ -130,6 +130,13 @@ def _dispatch(manager: Any, loop: asyncio.AbstractEventLoop, payload: dict, clai
             ),
         )
         chat_id = session.id
+        refusal = start_deadline_refusal(payload.get(JOB_CREATED_AT_PAYLOAD_KEY), session_id=chat_id)
+        if refusal is not None:
+            _kill_quietly(manager, loop, chat_id)
+            agent_jobs.finalize_job(
+                job, None, "failed", error=start_deadline_error(refusal), lease_token=claim.lease_token
+            )
+            return False
         if payload.get("mandate") is not None:
             _on_loop(
                 loop,
@@ -155,13 +162,6 @@ def _dispatch(manager: Any, loop: asyncio.AbstractEventLoop, payload: dict, clai
     except TimeoutError:
         _reap_created(manager, loop, created)
         raise
-
-    refusal = start_deadline_refusal(payload.get(JOB_CREATED_AT_PAYLOAD_KEY), session_id=chat_id)
-    if refusal is not None:
-        _detach_quietly(manager, loop, chat_id, sink)
-        _kill_quietly(manager, loop, chat_id)
-        agent_jobs.finalize_job(job, None, "failed", error=start_deadline_error(refusal), lease_token=claim.lease_token)
-        return False
 
     turn_id = str(uuid.uuid4())
     owner = routing.this_gateway_id()
