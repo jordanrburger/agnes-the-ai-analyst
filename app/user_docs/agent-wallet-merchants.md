@@ -256,8 +256,11 @@ content as a separate download the answer links to.
 After signing, the wallet sends the paid request and stops at your first
 answer that is not a `402`, a `5xx` or a network error. On those three it sends
 the **same** request with the **same** authorization again, up to three sends
-in total and only while the authorization is valid. Treat a repeated
-authorization (the same nonce) as the same order, never as a second one.
+per attempt and only while the authorization is valid. When the buying agent
+retries with the same idempotency key, the wallet starts another attempt with
+that same authorization, so you can receive it more than three times before it
+expires. Treat a repeated authorization (the same nonce) as the same order,
+never as a second one.
 
 - **Any `2xx` is delivery.** `200`, `201` and `202 Accepted` all count as the
   delivered result, and its body is what the agent receives. The wallet does
