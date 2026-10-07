@@ -1099,7 +1099,7 @@ fabricated one is dropped rather than corrected.
 
   `POST /api/admin/processes/restart` `{target, lane?}` asks every process
   serving `target` (`scheduler`, `worker`, `api`, `gateway`; `lane` =
-  `heavy`/`light`/`extraction`, only with `worker`) to restart itself. It only
+  `heavy`/`light`/`extraction`/`agent`, only with `worker`) to restart itself. It only
   records the request and answers `202 {request, affects_serving_process}`;
   each addressed app process sees it within ~10 s, acks it in the row and
   shuts down the way `docker stop` does (graceful SIGTERM, worker drain, a

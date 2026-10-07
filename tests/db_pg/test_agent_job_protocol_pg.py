@@ -309,6 +309,16 @@ def test_record_final_answer_persists_the_message_and_the_outcome_together(env):
     assert _count(env, "chat_messages", "session_id = 'chat_1'") == 1
 
 
+def test_record_final_answer_after_a_message_less_final_outcome_still_writes_the_message(env):
+    job_id, generation, _ = _running(env)
+    assert env.repo.record_outcome("chat_1", "turn_1", job_id, generation, "final", answer="A") is True
+    assert env.repo.record_final_answer("chat_1", "turn_1", job_id, generation, content="A") is not None
+    assert _count(env, "chat_messages", "session_id = 'chat_1' AND role = 'assistant'") == 1
+    assert env.repo.record_final_answer("chat_1", "turn_1", job_id, generation, content="A") is None
+    assert _count(env, "chat_messages", "session_id = 'chat_1' AND role = 'assistant'") == 1
+    assert _outcome(env, "chat_1", "turn_1")["answer"] == "A"
+
+
 def test_record_final_answer_with_a_stale_generation_writes_nothing(env):
     job_id, generation, _ = _running(env)
     assert env.repo.record_final_answer("chat_1", "turn_1", job_id, generation + 1, content="x") is None

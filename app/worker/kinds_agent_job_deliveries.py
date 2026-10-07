@@ -60,7 +60,7 @@ def run_agent_job_deliveries(
         repo = agent_job_protocol_repo()
     table = ADAPTERS if adapters is None else adapters
     counts = {DELIVERED: 0, RETRY: 0, "dead": 0}
-    for delivery in repo.lease_due_deliveries(BATCH_SIZE, DELIVERY_LEASE_S):
+    for delivery in repo.lease_due_deliveries(BATCH_SIZE, DELIVERY_LEASE_S, MAX_ATTEMPTS):
         adapter = table.get(delivery["destination_type"])
         if adapter is None:
             outcome, error = PERMANENT, f"no adapter for {delivery['destination_type']}"

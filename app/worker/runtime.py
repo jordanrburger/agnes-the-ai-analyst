@@ -1,17 +1,6 @@
 """Worker runtime loop: claims jobs off the ``jobs`` queue and runs their
 registered handlers (spec §3.3 / plan wave-2B Task 3).
 
-Up to three independent lanes share one asyncio loop:
-
-- **heavy** — concurrency 1 (one slot/task)
-- **light** — concurrency 2 (two slots/tasks)
-- **extraction** — concurrency **configurable**, default 1 (see
-  :func:`_extraction_concurrency`; spec §7.5 / §16 step 7 of
-  docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md —
-  document extraction gets its OWN lane rather than sharing HEAVY, because a
-  corpus re-extraction sitting in HEAVY's concurrency-1 slot would block
-  every table sync for its whole duration)
-
 Stage 1 of Agnes-owned extraction parallelism (the design note in the PR
 that added this): before this, the ONLY parallelism in a `corpus-extraction`
 run lived inside the external producer's own `--workers` flag — this lane
@@ -29,22 +18,13 @@ see the design note in the PR body that introduced `extraction.concurrency`.
 
 **Which lanes THIS process spawns slots for** is controlled by the
 ``AGNES_WORKER_LANES`` env var (comma-separated lane names — see
-:func:`selected_lanes`). Unset (the default) spawns HEAVY + LIGHT only —
-exactly what every process spawned before the extraction lane existed —
-so no existing single-process/all-in-one deployment is affected by its
-addition: it neither polls for ``corpus-extraction`` nor pays for a third
-idle lane slot unless asked to. A deployment that wants extraction running
+:func:`selected_lanes`). A deployment that wants extraction running
 (after enabling ``extraction.enabled`` in ``instance.yaml``) either adds
 ``extraction`` to this process's own ``AGNES_WORKER_LANES`` list, or runs
 the dedicated ``extraction-worker`` compose service (which sets
 ``AGNES_WORKER_LANES=extraction``, isolating it onto its own
 process/container) — see that service in ``docker-compose.yml`` and the
 ``worker`` Dockerfile build target.
-
-Each lane slot repeats: ``claim_next(kinds=<lane's registered kinds>)`` ->
-if nothing eligible, sleep ``poll_interval_s`` and retry -> otherwise run
-the kind's handler via ``asyncio.to_thread`` while a heartbeat task
-extends the lease every ``lease_seconds/3`` -> ``complete()``/``fail()``.
 
 A third, independent task sweeps ``reap_exhausted()`` once per
 ``poll_interval_s`` tick — this is the stuck-job reaper: a 'running' job
@@ -136,19 +116,22 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import dataclasses
+import functools
 import logging
 import math
 import os
 import socket
 import time
+from concurrent.futures import Executor, ThreadPoolExecutor
 
 from app.api.health_probes import to_thread_drain_on_cancel
 from app.job_correlation import bind_request_id, unbind_request_id
 from app.observability import metrics as obs_metrics
 from app.worker import wakeup
 from app.worker.kinds import dispatch_job
-from app.worker.registry import EXTRACTION_LANE, HEAVY_LANE, JOB_KINDS, LIGHT_LANE, JobKind
+from app.worker.registry import AGENT_LANE, EXTRACTION_LANE, HEAVY_LANE, JOB_KINDS, LIGHT_LANE, JobKind
 from src.db_transient import is_transient_db_error
 from src.wallet.access_network import install_log_containment
 
@@ -179,6 +162,7 @@ logger = logging.getLogger(__name__)
 
 _HEAVY_CONCURRENCY = 1
 _LIGHT_CONCURRENCY = 2
+_AGENT_CONCURRENCY = 4
 #: Extraction lane concurrency (spec §7.5 / §16 step 7) fallback — this
 #: constant is used only as the STATIC placeholder in `_LANE_CONCURRENCY`
 #: below (kept for the `selected_lanes()` valid-token check); the actual
@@ -213,27 +197,15 @@ _MAX_EXTRACTION_CONCURRENCY = 24
 
 #: Every lane this build knows about, in spawn order — the valid-token set
 #: ``selected_lanes()`` checks an ``AGNES_WORKER_LANES`` token against.
-_ALL_LANES: tuple[str, ...] = (HEAVY_LANE, LIGHT_LANE, EXTRACTION_LANE)
+_ALL_LANES: tuple[str, ...] = (HEAVY_LANE, LIGHT_LANE, EXTRACTION_LANE, AGENT_LANE)
 
-#: What ``selected_lanes()`` returns when ``AGNES_WORKER_LANES`` is unset —
-#: deliberately HEAVY+LIGHT only, NOT ``_ALL_LANES``. This is the exact set
-#: ``worker_loop`` always spawned before the extraction lane existed, so an
-#: instance that never sets the env var (every deployment today, and the
-#: default single-container/all-in-one topology) is byte-for-byte
-#: unaffected: it neither polls for ``corpus-extraction`` nor pays for a
-#: third idle lane slot. Extraction is opt-in the same way the feature
-#: itself is (``extraction.enabled: false`` by default,
-#: config/instance.yaml.example) — a deployment that wants it running
-#: enables the config block AND either runs the dedicated
-#: ``extraction-worker`` compose service (which sets
-#: ``AGNES_WORKER_LANES=extraction``) or adds ``extraction`` to this
-#: process's own ``AGNES_WORKER_LANES`` list.
-_DEFAULT_LANES: tuple[str, ...] = (HEAVY_LANE, LIGHT_LANE)
+_DEFAULT_LANES: tuple[str, ...] = (HEAVY_LANE, LIGHT_LANE, AGENT_LANE)
 
 _LANE_CONCURRENCY: dict[str, int] = {
     HEAVY_LANE: _HEAVY_CONCURRENCY,
     LIGHT_LANE: _LIGHT_CONCURRENCY,
     EXTRACTION_LANE: _EXTRACTION_CONCURRENCY,
+    AGENT_LANE: _AGENT_CONCURRENCY,
 }
 
 #: Floor on the heartbeat cadence so a misconfigured/very short
@@ -267,16 +239,6 @@ def selected_lanes() -> tuple[str, ...]:
     every valid lane, rather than silently spawning no slot for it (whose
     registered kinds would then sit ``'queued'`` forever with no signal
     beyond an eventually-noticed backlog).
-
-    Unlike ``active_roles()``, unset does NOT mean "every known lane" —
-    it means :data:`_DEFAULT_LANES` (heavy + light), the exact set
-    ``worker_loop`` always spawned before the extraction lane existed. The
-    extraction lane is opt-in the same way the feature it serves is
-    (``extraction.enabled: false`` by default): a deployment that never
-    sets this env var is byte-for-byte unaffected by its addition, and one
-    that wants extraction running adds it explicitly — either to this
-    process's own list, or by running the dedicated ``extraction-worker``
-    compose service (which sets ``AGNES_WORKER_LANES=extraction``).
 
     Order is preserved and de-duplicated (``"light,heavy,light"`` spawns
     each lane's slots exactly once); an empty or all-whitespace value is
@@ -658,7 +620,13 @@ async def _heartbeat_loop(job_id: str, worker_id: str, lease_token: str, lease_s
             return
 
 
-async def _run_one(job: dict, kind: JobKind, worker_id: str, in_flight: dict[str, _InFlightJob]) -> None:
+async def _run_one(
+    job: dict,
+    kind: JobKind,
+    worker_id: str,
+    in_flight: dict[str, _InFlightJob],
+    executor: Executor | None = None,
+) -> None:
     """Run one claimed job's handler with a concurrent heartbeat, then
     complete()/fail() it.
 
@@ -707,7 +675,9 @@ async def _run_one(job: dict, kind: JobKind, worker_id: str, in_flight: dict[str
         # writes its `job.run` audit row — every kind funnels through it
         # instead of this module calling `kind.handler(...)` directly, so
         # audit coverage lives in exactly one place regardless of kind.
-        handler_future = asyncio.ensure_future(asyncio.to_thread(dispatch_job, job))
+        handler_future = asyncio.get_running_loop().run_in_executor(
+            executor, functools.partial(contextvars.copy_context().run, dispatch_job, job)
+        )
         handed_off = False
         obs_metrics.begin_job_running(job["kind"], kind.lane)
         started_at = time.monotonic()
@@ -830,6 +800,7 @@ async def _lane_slot(
     worker_id: str,
     poll_interval_s: float,
     in_flight: dict[str, _InFlightJob],
+    executor: Executor | None = None,
 ) -> None:
     """One concurrency slot for ``lane``: claim -> run -> repeat, sleeping
     ``poll_interval_s`` whenever there's nothing to do (no registered
@@ -904,7 +875,7 @@ async def _lane_slot(
             if lane == HEAVY_LANE:
                 await asyncio.to_thread(_sweep_stale_scratch)
 
-            await _run_one(job, kind, worker_id, in_flight)
+            await _run_one(job, kind, worker_id, in_flight, executor)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -1108,8 +1079,7 @@ async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
     """Run the worker runtime until cancelled.
 
     Starts the reaper task, then — for every lane :func:`selected_lanes`
-    returns (default: heavy + light only, extraction is opt-in; see the
-    module docstring and ``AGNES_WORKER_LANES``) — that lane's own
+    returns — that lane's own
     concurrency worth of slots, and waits on all of them. HEAVY and LIGHT's
     slot counts are the static :data:`_LANE_CONCURRENCY` values; EXTRACTION's
     is resolved fresh HERE, once, via :func:`_extraction_concurrency` —
@@ -1133,6 +1103,9 @@ async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
     # are untouched (Stage 1 scope — see module docstring).
     lane_concurrency = {**_LANE_CONCURRENCY, EXTRACTION_LANE: _extraction_concurrency()}
     in_flight: dict[str, _InFlightJob] = {}
+    worker_executor = ThreadPoolExecutor(
+        max_workers=sum(lane_concurrency[lane] for lane in lanes), thread_name_prefix="agnes-worker"
+    )
     tasks = [asyncio.create_task(_reap_loop(poll_interval_s), name="worker-reaper")]
     # Best-effort PG LISTEN loop that wakes idle lane slots on a fresh
     # enqueue (see app.worker.wakeup). A clean no-op on DuckDB / if it can't
@@ -1140,7 +1113,9 @@ async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
     tasks.append(asyncio.create_task(wakeup.notify_listener(), name="worker-notify-listener"))
     for lane in lanes:
         tasks += [
-            asyncio.create_task(_lane_slot(lane, worker_id, poll_interval_s, in_flight), name=f"worker-{lane}-{i}")
+            asyncio.create_task(
+                _lane_slot(lane, worker_id, poll_interval_s, in_flight, worker_executor), name=f"worker-{lane}-{i}"
+            )
             for i in range(lane_concurrency[lane])
         ]
     try:
@@ -1204,4 +1179,7 @@ async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
         # into `in_flight` (see _run_one) instead of being abandoned —
         # drain it here, bounded, before this function returns and
         # app/main.py proceeds to close the DB singletons.
-        await _drain_in_flight(in_flight, worker_id, budget_s=shutdown_deadline - time.monotonic())
+        try:
+            await _drain_in_flight(in_flight, worker_id, budget_s=shutdown_deadline - time.monotonic())
+        finally:
+            worker_executor.shutdown(wait=False)

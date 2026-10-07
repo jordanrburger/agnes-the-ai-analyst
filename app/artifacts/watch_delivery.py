@@ -430,10 +430,22 @@ def send_slack(user_id: str, text: str, *, unfurl: bool = True) -> bool:
     return True
 
 
-def notify_in_app(user_id: str, payload: dict) -> None:
-    from app.notifications import publish_notification
+def notify_in_app(user_id: str, payload: dict) -> bool:
+    from app.notifications import inbox_envelope, publish_notification
+    from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
 
-    publish_notification(user_id, payload)
+    stored = True
+    envelope = inbox_envelope(payload)
+    if envelope is not None:
+        try:
+            notifications_inbox_repo().add(user_id=user_id, **envelope)
+        except RequiresPostgresBackend:
+            pass
+        except Exception:
+            logger.warning("artifact-watch: inbox write failed for %s", user_id, exc_info=True)
+            stored = False
+    publish_notification(user_id, payload, inbox=False)
+    return stored
 
 
 def relay_agent_result(payload: dict) -> None:
@@ -461,7 +473,7 @@ def relay_agent_result_outcome(payload: dict) -> str:
     if deliver_to == "agnes":
         session_id = result.get("session_id")
         name = " ".join(str(channel["name"] or "").split()) or "Your watch"
-        notify_in_app(
+        stored = notify_in_app(
             user_id,
             {
                 "kind": "artifact_watch",
@@ -477,7 +489,7 @@ def relay_agent_result_outcome(payload: dict) -> str:
                 "target_id": channel["id"],
             },
         )
-        return RELAY_DELIVERED
+        return RELAY_DELIVERED if stored else RELAY_RETRY
     try:
         sent = send_telegram(user_id, text) if deliver_to == "telegram" else send_slack(user_id, text)
     except Exception:
