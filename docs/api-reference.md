@@ -6779,6 +6779,7 @@ function it uses. Refusals:
 | 400 | `sql_function_not_allowed` | `function` is not on the allowlist. |
 | 400 | `sql_file_reference` | `path` is read by DuckDB as a file, including database files such as `.duckdb`, `.db`, `.ddb` and `.sqlite`. |
 | 400 | `sql_reference_not_found` | Admins only: `table` does not exist. |
+| 400 | `sql_catalog_metadata` | Catalog listings (`information_schema`, `duckdb_*`, every `SHOW TABLES`/`SHOW SCHEMAS`/`SHOW DATABASES` form, also inside a subquery), for every caller; `detail` is a plain string. Use `agnes catalog` or the `catalog` MCP tool instead. |
 | 503 | `catalog_gate_unavailable` | `detail` is `{reason, hint}`; the catalog inventory could not be read, retry later. |
 
 A table outside your stack, or one that does not exist, answers a non-admin

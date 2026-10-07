@@ -125,9 +125,33 @@ def test_describe_and_summarize_report_their_table():
     assert _rel(parse_sql("SUMMARIZE SELECT * FROM u", max_bytes=BIG)) == {("", "", "u")}
 
 
-def test_show_tables_is_flagged():
-    parsed = parse_sql("SHOW TABLES", max_bytes=BIG)
-    assert isinstance(parsed, ParsedSql) and parsed.show_unqualified
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SHOW TABLES",
+        "SHOW TABLES FROM jira",
+        "SHOW TABLES FROM server.main",
+        "SHOW ALL TABLES",
+        "SHOW SCHEMAS",
+        "SHOW DATABASES",
+        "DESCRIBE TABLES",
+        "SELECT * FROM (SHOW TABLES FROM jira)",
+        "SELECT * FROM t WHERE a IN (SELECT name FROM (SHOW TABLES FROM server))",
+    ],
+)
+def test_show_listings_are_flagged(sql):
+    parsed = parse_sql(sql, max_bytes=BIG)
+    assert isinstance(parsed, ParsedSql) and parsed.catalog_listing
+
+
+@pytest.mark.parametrize(
+    "sql",
+    ["SELECT * FROM (DESCRIBE t)", "SELECT * FROM (SUMMARIZE t)", "SELECT * FROM (DESCRIBE SELECT * FROM t)", "SHOW t"],
+)
+def test_describe_and_summarize_of_a_relation_are_not_listings(sql):
+    parsed = parse_sql(sql, max_bytes=BIG)
+    assert isinstance(parsed, ParsedSql) and not parsed.catalog_listing
+    assert _rel(parsed) == {("", "", "t")}
 
 
 @pytest.mark.parametrize(

@@ -6,6 +6,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from app.api.query import _CATALOG_METADATA_MESSAGE
 from src.sql_gate import Refusal
 from src.sql_gate.parse import parse_sql
 from tests.test_query_scanner_matches_duckdb_lexer import (
@@ -26,6 +27,10 @@ HIDDEN = [
     "SELECT getenv('HOME')",
     "SELECT * FROM information_schema.tables",
     "SHOW TABLES",
+    "SHOW TABLES FROM jira",
+    "SELECT * FROM (SHOW TABLES FROM jira)",
+    "SELECT * FROM (SHOW ALL TABLES)",
+    "SELECT * FROM (SHOW SCHEMAS)",
     "PIVOT orders ON a USING sum(a)",
     "SELECT * FROM secret_view",
     'SELECT * FROM "SECRET_VIEW"',
@@ -118,6 +123,30 @@ def test_recursive_cte_anchor_cannot_read_an_ungranted_view(analyst_client, monk
     response = analyst_client.post("/api/query", json={"sql": RECURSIVE_ANCHOR})
     assert response.status_code == 403, response.text
     assert "classified" not in response.text
+
+
+@pytest.mark.parametrize("token_key", ["analyst_token", "admin_token"])
+def test_show_tables_listings_are_catalog_metadata_for_every_caller(gated_app, token_key):
+    from pathlib import Path
+
+    client = _Client(gated_app["client"], gated_app[token_key])
+    default_catalog = Path(gated_app["env"]["analytics_db"]).stem
+    for sql in [
+        f"SHOW TABLES FROM {default_catalog}",
+        f"SELECT * FROM (SHOW TABLES FROM {default_catalog})",
+        "SELECT * FROM (SHOW TABLES FROM main)",
+        "SELECT * FROM (SHOW TABLES FROM jira)",
+    ]:
+        response = client.post("/api/query", json={"sql": sql})
+        assert response.status_code == 400, (sql, response.text)
+        assert "secret_view" not in response.text
+        assert response.json()["detail"] == _CATALOG_METADATA_MESSAGE, (sql, response.text)
+
+
+@pytest.mark.parametrize("sql", ["SELECT * FROM (DESCRIBE granted_view)", "SELECT * FROM (SUMMARIZE granted_view)"])
+def test_describe_and_summarize_of_a_granted_view_run(analyst_client, sql):
+    response = analyst_client.post("/api/query", json={"sql": sql})
+    assert response.status_code == 200, response.text
 
 
 def test_over_inspection_limit_is_413(analyst_client, monkeypatch):

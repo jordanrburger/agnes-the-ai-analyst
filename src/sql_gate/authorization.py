@@ -88,7 +88,7 @@ def _relation_refusal(relation: ResolvedRelation, principal: GatePrincipal) -> R
 
 
 def authorize(parsed: ParsedSql, resolved: Sequence[ResolvedRelation], principal: GatePrincipal) -> Refusal | None:
-    if parsed.show_unqualified:
+    if parsed.catalog_listing:
         return _metadata_refusal()
     for relation in resolved:
         refusal = _relation_refusal(relation, principal)

@@ -12,4 +12,5 @@
 ### Fixed
 
 - An access-policy body may no longer reference a table with a catalog or schema other than `main` (`policy_qualified_table_reference`); a schema-qualified CTE name is no longer mistaken for the CTE.
+- `SHOW TABLES FROM <catalog or schema>`, also inside a subquery, no longer lists table names outside the caller's stack; every `SHOW` listing is refused like `SHOW TABLES` (`400`). `DESCRIBE` and `SUMMARIZE` of a table the caller may read still work.
 - `POST /api/query/hybrid` now refuses literal file paths, functions off the allowlist and unparseable SQL, all as `400`.

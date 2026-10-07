@@ -104,10 +104,20 @@ def test_internal_table_uses_internal_check():
 
 
 @pytest.mark.parametrize("admin", [False, True])
-@pytest.mark.parametrize("sql", ["SELECT * FROM information_schema.tables", "SELECT * FROM duckdb_tables", "SHOW TABLES", "SELECT * FROM _agnes_local_views", "SELECT * FROM system.main.duckdb_settings"])
+@pytest.mark.parametrize("sql", ["SELECT * FROM information_schema.tables", "SELECT * FROM duckdb_tables", "SHOW TABLES", "SELECT * FROM _agnes_local_views", "SELECT * FROM system.main.duckdb_settings", "SHOW TABLES FROM jira", "SHOW TABLES FROM server", "SELECT * FROM (SHOW TABLES FROM jira)", "SELECT * FROM (SHOW ALL TABLES)"])
 def test_metadata_refused_for_everyone(sql, admin):
     refusal = _check(sql, admin=admin)
     assert (refusal.code, refusal.status) == ("sql_catalog_metadata", 400)
+
+
+@pytest.mark.parametrize("sql", ["SELECT * FROM (DESCRIBE orders)", "SELECT * FROM (SUMMARIZE orders)"])
+def test_describe_and_summarize_of_a_granted_view_pass(sql):
+    assert isinstance(_check(sql), ParsedSql)
+
+
+@pytest.mark.parametrize("sql", ["SELECT * FROM (DESCRIBE secret)", "SELECT * FROM (SUMMARIZE secret)"])
+def test_describe_and_summarize_of_an_ungranted_view_are_refused(sql):
+    assert _check(sql).code == "sql_reference_not_allowed"
 
 
 @pytest.mark.parametrize("admin", [False, True])

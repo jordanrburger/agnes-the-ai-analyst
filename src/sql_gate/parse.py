@@ -51,7 +51,7 @@ class FunctionRef:
 class ParsedSql:
     relations: tuple[RelationRef, ...]
     functions: tuple[FunctionRef, ...]
-    show_unqualified: bool
+    catalog_listing: bool
 
 
 logger = logging.getLogger(__name__)
@@ -134,7 +134,7 @@ def _written(catalog: str, schema: str, name: str) -> str:
 def _walk(document: dict[str, Any]) -> ParsedSql:
     relations: list[RelationRef] = []
     functions: list[FunctionRef] = []
-    show_unqualified = False
+    catalog_listing = False
     stack: list[tuple[Any, frozenset[str], bool]] = [(document.get("statements"), frozenset(), False)]
     while stack:
         node, visible, in_table_function = stack.pop()
@@ -156,8 +156,8 @@ def _walk(document: dict[str, Any]) -> ParsedSql:
             catalog, schema, name = (part.lower() for part in raw)
             if not (not catalog and not schema and name in visible):
                 relations.append(RelationRef(catalog, schema, name, _written(*raw)))
-        elif node_type == "SHOW_REF" and node.get("show_type") == "SHOW_UNQUALIFIED":
-            show_unqualified = True
+        elif node_type == "SHOW_REF" and node.get("query") is None:
+            catalog_listing = True
         name = node.get("function_name")
         if isinstance(name, str) and name:
             functions.append(FunctionRef(name.lower(), "table" if in_table_function else "scalar"))
@@ -167,7 +167,7 @@ def _walk(document: dict[str, Any]) -> ParsedSql:
                 continue
             scope = visible | {recursive_name} if recursive_name and key == "right" else visible
             stack.append((value, scope, node_type == "TABLE_FUNCTION" and key == "function"))
-    return ParsedSql(tuple(relations), tuple(functions), show_unqualified)
+    return ParsedSql(tuple(relations), tuple(functions), catalog_listing)
 
 
 def parse_sql(sql: str, *, max_bytes: int) -> ParsedSql | Refusal:
