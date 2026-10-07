@@ -568,18 +568,18 @@ class AgentRunsPgRepository:
             res = conn.execute(sa.text("DELETE FROM agent_runs WHERE agent_id = :a"), {"a": agent_id})
         return int(res.rowcount or 0)
 
-    def fence_sessions(self, session_ids: list[str]) -> int:
+    def fence_sessions(self, session_ids: list[str], *, user_id: str | None = None) -> int:
         wanted = [s for s in dict.fromkeys(session_ids) if s]
-        if not wanted:
+        if not wanted and not user_id:
             return 0
         with self._engine.begin() as conn:
             res = conn.execute(
                 sa.text(
                     "UPDATE agent_runs SET cancel_requested_at = :now, cancel_requested_by = :purge "
-                    f"WHERE session_id = ANY(:ids) AND status NOT IN ({_TERMINAL_SQL}) "
-                    "AND cancel_requested_at IS NULL"
+                    "WHERE (session_id = ANY(:ids) OR owner_user_id = :u OR triggered_by_user_id = :u) "
+                    f"AND status NOT IN ({_TERMINAL_SQL}) AND cancel_requested_at IS NULL"
                 ),
-                {"ids": wanted, "now": datetime.now(UTC), "purge": SESSION_PURGE_CANCELLER},
+                {"ids": wanted, "u": user_id, "now": datetime.now(UTC), "purge": SESSION_PURGE_CANCELLER},
             )
         return int(res.rowcount or 0)
 

@@ -544,6 +544,30 @@ def _reject_if_sso(target_id: str, conn: duckdb.DuckDBPyConnection | None = None
         raise HTTPException(status_code=409, detail=_SSO_LOCKED_DETAIL)
 
 
+async def _stop_before_purge(request, conn: duckdb.DuckDBPyConnection, user_id: str, user_email: str) -> None:
+    import asyncio
+
+    from app.api.chat import fence_runs_before_teardown, tear_down_for_purge
+    from app.chat.persistence import ChatRepository
+
+    chat_ids = [
+        s.id for s in ChatRepository(conn).list_sessions(user_email, include_archived=True, include_profiled=True)
+    ]
+    await asyncio.to_thread(fence_runs_before_teardown, chat_ids, user_id=user_id)
+    for chat_id in chat_ids:
+        torn_down, why = await tear_down_for_purge(request, chat_id)
+        if not torn_down:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "session_teardown_failed",
+                    "message": "a conversation of this user could not be stopped, so nothing was deleted; retry",
+                    "session_id": chat_id,
+                    "reason": why,
+                },
+            )
+
+
 @router.delete("/{user_id}", status_code=204)
 async def delete_user(
     user_id: str,
@@ -562,6 +586,8 @@ async def delete_user(
     if is_user_admin(target["id"], conn) and repo.count_admins(active_only=True) <= 1:
         raise HTTPException(status_code=409, detail="Cannot delete the last active admin")
     target_email = target["email"]
+    if hard:
+        await _stop_before_purge(request, conn, target["id"], target_email)
     repo.delete(user_id)
     _audit(conn, user["id"], "user.delete", user_id, {"email": target_email})
 

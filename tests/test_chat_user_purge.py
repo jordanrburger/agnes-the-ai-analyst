@@ -6,12 +6,13 @@ seed into that same system DB rather than an isolated ``:memory:`` connection
 — otherwise the route 404s on a user the test thinks it created. We point
 ``DATA_DIR`` at a tmp dir and use ``get_system_db()`` throughout.
 """
+
 from __future__ import annotations
 
 import json
 import uuid
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import duckdb
 import pytest
@@ -75,6 +76,7 @@ def _make_app(conn: duckdb.DuckDBPyConnection, tmp_path: Path) -> FastAPI:
     # _purge_user_chat_data can find it
     fake_mgr = MagicMock()
     fake_mgr._workdir_mgr = workdir_mgr
+    fake_mgr.kill = AsyncMock()
     app.state.chat_manager = fake_mgr
 
     # Override auth so we don't need real session infrastructure
@@ -133,6 +135,7 @@ def test_hard_delete_removes_workdir(tmp_path: Path, monkeypatch):
     (bundled / "CLAUDE.md").write_text("d")
     from app.chat.workdir import WorkdirManager
     from app.chat.persistence import ChatRepository as CR
+
     repo = CR(conn)
     wm = WorkdirManager(
         data_dir=tmp_path / "data",
@@ -170,9 +173,7 @@ def test_soft_delete_does_not_purge_chat(tmp_path: Path, monkeypatch):
     assert r.status_code == 204
 
     # Chat sessions must still exist (soft delete does not purge)
-    rows = conn.execute(
-        "SELECT COUNT(*) FROM chat_sessions WHERE user_email = ?", [TARGET_EMAIL]
-    ).fetchone()[0]
+    rows = conn.execute("SELECT COUNT(*) FROM chat_sessions WHERE user_email = ?", [TARGET_EMAIL]).fetchone()[0]
     assert rows == 1
 
 
@@ -225,3 +226,59 @@ def test_hard_delete_removes_uploaded_and_exported_transcripts(tmp_path: Path, m
     params = row[0] if isinstance(row[0], dict) else json.loads(row[0])
     assert params["transcript_files"] == 4
     assert params["failed"] == []
+
+
+class _Runs:
+    def __init__(self, events: list, fail: bool = False) -> None:
+        self.events = events
+        self.fail = fail
+
+    def fence_sessions(self, session_ids, *, user_id=None):
+        if self.fail:
+            raise RuntimeError("database unavailable")
+        self.events.append(("fence", sorted(session_ids), user_id))
+        return 1
+
+
+def _seeded_purge(tmp_path: Path, monkeypatch, *, fail_fence=False, fail_kill=False):
+    conn = _sysdb(tmp_path, monkeypatch)
+    user_id = _seed_target_user(conn)
+    repo = ChatRepository(conn)
+    sids = sorted(repo.create_session(user_email=TARGET_EMAIL, surface=Surface.WEB).id for _ in range(2))
+    events: list = []
+    monkeypatch.setattr("src.repositories.agent_runs_repo", lambda: _Runs(events, fail_fence))
+    app = _make_app(conn, tmp_path)
+
+    async def _kill(chat_id, reason=None):
+        events.append(("kill", chat_id))
+        if fail_kill:
+            raise RuntimeError("docker daemon unreachable")
+
+    app.state.chat_manager.kill = _kill
+    return user_id, repo, sids, events, TestClient(app)
+
+
+def test_hard_delete_stops_runs_and_sessions_before_deleting(tmp_path: Path, monkeypatch):
+    user_id, repo, sids, events, client = _seeded_purge(tmp_path, monkeypatch)
+    r = client.delete(f"/api/users/{user_id}?hard=true")
+    assert r.status_code == 204, r.text
+    assert events[0] == ("fence", sids, user_id)
+    assert sorted(e[1] for e in events[1:]) == sids
+    assert repo.list_sessions(TARGET_EMAIL) == []
+
+
+@pytest.mark.parametrize("failure", ["fence", "kill"])
+def test_hard_delete_that_cannot_stop_everything_deletes_nothing(tmp_path: Path, monkeypatch, failure):
+    user_id, repo, sids, events, client = _seeded_purge(
+        tmp_path, monkeypatch, fail_fence=failure == "fence", fail_kill=failure == "kill"
+    )
+    r = client.delete(f"/api/users/{user_id}?hard=true")
+    assert r.status_code == 503, r.text
+    expected = "run_fence_unavailable" if failure == "fence" else "session_teardown_failed"
+    assert r.json()["detail"]["code"] == expected
+    if failure == "fence":
+        assert events == []
+    assert len(repo.list_sessions(TARGET_EMAIL)) == 2
+    from src.repositories import users_repo
+
+    assert users_repo().get_by_id(user_id) is not None

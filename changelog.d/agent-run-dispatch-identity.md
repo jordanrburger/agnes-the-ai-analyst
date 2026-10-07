@@ -10,7 +10,9 @@
   `run_cancelled`, and the run closes `cancelled` with `error_code:
   session_purged`. A permanent delete records the stop before it tears the
   sandbox down, and answers `503 run_fence_unavailable` (deleting nothing) if
-  it cannot.
+  it cannot. A GDPR hard delete of a user (`DELETE /api/users/{id}?hard=true`)
+  first stops every running agent run the user owns or started and tears down
+  their conversations; if that fails it answers `503` and deletes nothing.
 
 ### Changed
 - **On Postgres every agent run is recorded before it starts.** API calls,

@@ -417,3 +417,37 @@ def test_without_the_pre_teardown_fence_a_finalized_run_loses_its_fence(env):
     env.runs.scrub_sessions([session])
     assert env.runs.get("run_a")["session_id"] is None
     assert _sign(env, purchase) is True
+
+
+def test_fencing_a_user_stops_every_live_run_they_own_or_started(env):
+    owned = _session(env, "chat_owned")
+    started = _session(env, "chat_started")
+    other = _session(env, "chat_other")
+    _run(env, "run_owned", owned)
+    env.runs.open_run(
+        id="run_started",
+        agent_id="a2",
+        owner_user_id="u9",
+        trigger_kind="api",
+        prompt="p",
+        status="running",
+        session_id=started,
+        triggered_by_user_id="u1",
+    )
+    env.runs.open_run(
+        id="run_other",
+        agent_id="a2",
+        owner_user_id="u9",
+        trigger_kind="api",
+        prompt="p",
+        status="running",
+        session_id=other,
+    )
+    _run(env, "run_done", _session(env, "chat_done"), status="succeeded")
+    pending = _reserve(env, _mandate(env), owned)
+    assert env.runs.fence_sessions([], user_id="u1") == 2
+    assert _sign(env, pending) is False
+    assert _state(env, pending["id"]) == ("released", Refusal.run_cancelled.value)
+    assert env.runs.get("run_other")["cancel_requested_at"] is None
+    assert env.runs.get("run_done")["cancel_requested_at"] is None
+    assert env.runs.get("run_started")["cancel_requested_by"] == "system:session_purge"
