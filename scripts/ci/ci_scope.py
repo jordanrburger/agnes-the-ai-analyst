@@ -217,17 +217,22 @@ def _subtree(test_files: list[str], directory: str) -> set[str]:
 
 def support_consumers(repo_dir: Path, path: str, test_files: list[str]) -> set[str]:
     directories = {_parent(path)} if path.rsplit("/", 1)[-1] in PACKAGE_FILES else set()
+    named = set(select_for_paths(repo_dir, [path])[0])
     pending, seen = [path], set()
     while pending:
         current = pending.pop()
         if current in seen:
             continue
         seen.add(current)
-        for conftest in _grep_files(repo_dir, _module_tokens(current), ":(glob)**/conftest.py") - {current}:
-            directories.add(_parent(conftest))
-            pending.append(conftest)
-    named = {hit for hit in _grep_files(repo_dir, _module_tokens(path), "tests", "connectors") if is_test_path(hit)}
-    named.update(select_for_paths(repo_dir, [path])[0])
+        hits = _grep_files(repo_dir, _module_tokens(current), ":(glob)**/conftest.py", "tests", "connectors")
+        for hit in hits - {current}:
+            if is_test_path(hit):
+                named.add(hit)
+            elif hit.rsplit("/", 1)[-1] == "conftest.py":
+                directories.add(_parent(hit))
+                pending.append(hit)
+            elif hit.endswith(".py") and in_test_tree(hit):
+                pending.append(hit)
     if not named and not directories:
         nearest = _parent(path)
         while nearest and not _subtree(test_files, nearest):

@@ -448,6 +448,8 @@ def support_base(repo: Path) -> str:
         "tests/artifacts/test_art.py": "def test_art(pg_engine):\n    assert pg_engine\n",
         "tests/x/test_x.py": "",
         "tests/test_imports_db_pg.py": "from tests.db_pg import helpers\n",
+        "tests/shared/reexport.py": "from tests.x.helpers import helper\n",
+        "tests/test_via_reexport.py": "from tests.shared.reexport import helper\n",
         "tests/x/helpers.py": "def helper():\n    return 1\n",
         "tests/test_uses_helper.py": "from tests.x.helpers import helper\n",
         "tests/x/y/conftest.py": "",
@@ -517,7 +519,7 @@ def test_package_init_selects_its_subtree(repo: Path, support_base: str) -> None
 def test_test_helper_selects_the_tests_importing_it(repo: Path, support_base: str) -> None:
     scope, tests, _ = _support_change(repo, support_base, "tests/x/helpers.py")
     assert scope == IMPACTED
-    assert "tests/test_uses_helper.py" in tests
+    assert {"tests/test_uses_helper.py", "tests/test_via_reexport.py"} <= set(tests)
     assert "tests/x/y/test_y.py" not in tests
 
 
