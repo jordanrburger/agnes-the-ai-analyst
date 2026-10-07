@@ -10764,13 +10764,19 @@ export interface paths {
         /**
          * Get Sso Config
          * @description Config status for the admin panel. Never returns the secret.
+         *
+         *     ``idp_registration`` lists, per preset, what the identity provider's
+         *     admin must register for this instance: redirect URI, app type, scopes and
+         *     the claims the sign-in reads.
          */
         get: operations["get_sso_config_api_admin_sso_config_get"];
         /**
          * Put Sso Config
-         * @description Upsert the singleton config. Validates the tenant via the imported
-         *     single-tenant validator; ``enabled=true`` additionally requires a stored,
-         *     decryptable secret (and the always-required non-empty domain list).
+         * @description Upsert the singleton config. ``entra`` validates ``tenant_id`` via the
+         *     imported single-tenant validator; ``okta`` and ``generic`` validate
+         *     ``issuer`` as an absolute https URL with no query or fragment.
+         *     ``enabled=true`` additionally requires a stored, decryptable secret (and
+         *     the always-required non-empty domain list).
          */
         put: operations["put_sso_config_api_admin_sso_config_put"];
         post?: never;
@@ -10838,10 +10844,13 @@ export interface paths {
         put?: never;
         /**
          * Test Sso Config
-         * @description Server-side reachability probe: tenant validation, secret presence +
-         *     decryptability, then the tenant's OIDC discovery document. No SSRF
-         *     surface: fixed host, tenant validated and quoted into a single path
-         *     segment (the ``microsoft.py`` discovery-URL pattern).
+         * @description Server-side reachability probe: locator validation, secret presence +
+         *     decryptability, then the provider's OIDC discovery document. For an
+         *     issuer-located preset the document's ``issuer`` must equal the configured
+         *     one, which is what the ID token's ``iss`` is later checked against. The
+         *     Entra URL is a fixed host with the tenant quoted into a single path
+         *     segment (the ``microsoft.py`` discovery-URL pattern); an issuer URL has
+         *     been validated as absolute https with no query or fragment.
          */
         post: operations["test_sso_config_api_admin_sso_test_config_post"];
         delete?: never;
@@ -41752,21 +41761,36 @@ export interface components {
             /** Name */
             name?: string | null;
         };
-        /** SsoConfigBody */
+        /**
+         * SsoConfigBody
+         * @description ``preset`` picks the identity provider: ``entra`` (locate it by
+         *     ``tenant_id``), ``okta`` or ``generic`` (locate it by ``issuer``, an
+         *     absolute https URL). Only the locator the preset uses is read.
+         */
         SsoConfigBody: {
             /** Allowed Email Domains */
             allowed_email_domains: string[];
             /** Client Id */
             client_id: string;
-            /** Display Name */
+            /**
+             * Display Name
+             * @description Provider name, shown on the login page as “Sign in with <name>” — the name only, e.g. Okta
+             */
             display_name: string;
             /**
              * Enabled
              * @default false
              */
             enabled: boolean;
+            /** Issuer */
+            issuer?: string | null;
+            /**
+             * Preset
+             * @default entra
+             */
+            preset: string;
             /** Tenant Id */
-            tenant_id: string;
+            tenant_id?: string | null;
         };
         /** SsoSecretBody */
         SsoSecretBody: {

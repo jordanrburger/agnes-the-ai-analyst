@@ -3785,15 +3785,25 @@ section of `/api/admin/server-config`; a patch carrying `api_token` or
 - /api/admin/jira-secrets
 - /api/admin/jira-secrets/{name}
 
-### `/api/admin/sso` — External SSO login (runtime-configured Entra ID OIDC)
+### `/api/admin/sso` — External SSO login (runtime-configured OIDC: Entra ID, Okta, generic)
 
 Singleton runtime config for the optional external-identity login (`sso`
-provider slot): tenant/client IDs, a write-only Fernet-encrypted client
-secret, the mandatory email-domain allowlist, button label and enable flag,
-plus the captured external-identity bindings. `PUT`/`DELETE` on the config
-and secret are guarded by the last-login-door rule (422 `last_login_door`
-when the operation would leave no usable sign-in method). Postgres app-state
-backend required (typed 501 on DuckDB). See `docs/auth-sso-entra.md`.
+provider slot): the `preset` (`entra`, located by `tenant_id`; `okta` or
+`generic`, located by `issuer`, an absolute https URL with no query or
+fragment whose host resolves to a public address — 422 otherwise), client ID, a write-only Fernet-encrypted client
+secret, the mandatory email-domain allowlist, the provider name (`display_name`,
+shown as "Sign in with <name>") and enable flag,
+plus the captured external-identity bindings. `GET /config` also returns
+`idp_registration` — per preset, what the identity provider's admin must
+register for this instance (redirect URI, app type, scopes, claims).
+`POST /test-config` fetches the discovery document through the guarded HTTP
+client and, for an issuer-located preset, refuses an issuer that resolves to
+a private address, a document whose published `issuer` differs from the
+configured one, and a document whose `authorization_endpoint`,
+`token_endpoint` or `jwks_uri` is not `https://` on the issuer host. `PUT`/`DELETE` on the config and secret are guarded by the
+last-login-door rule (422 `last_login_door` when the operation would leave
+no usable sign-in method). Postgres app-state backend required (typed 501 on
+DuckDB). See `docs/auth-sso-entra.md` and `docs/auth-sso-okta.md`.
 
 - /api/admin/sso/config
 - /api/admin/sso/client-secret
