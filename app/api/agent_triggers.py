@@ -53,6 +53,7 @@ from app.auth.client_ip import trusted_client_ip
 from app.auth.dependencies import require_session_or_user_pat, require_session_token
 from app.auth.human_witnessed import deny_non_human
 from app.auth.public_url import public_base_url
+from app.worker.registry import job_max_attempts
 from src import agent_triggers as core
 from src.audit_helpers import log_safe
 from src.repositories import agent_runs_repo, agent_triggers_repo, agents_repo, jobs_repo, users_repo
@@ -861,6 +862,7 @@ async def fire_trigger(trigger_id: str, request: Request):
                 "origin": "webhook",
             },
             idempotency_key=_job_key(trigger_id, delivery.delivery_id),
+            max_attempts=job_max_attempts(_JOB_KIND, {"mode": "fresh"}),
             require_sql=guard_sql,
             require_params=guard_params,
             lock_key=guard_lock_key,

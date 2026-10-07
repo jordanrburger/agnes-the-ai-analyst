@@ -86,6 +86,7 @@ from app.chat.structured_output import EvaluatorUnavailable, schema_directive, v
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
+from app.worker.registry import job_max_attempts
 from src.agent_runs import (
     RUN_STATUSES,
     TRIGGER_KINDS,
@@ -800,7 +801,7 @@ async def _create_agent_response_impl(
             if body.mandate is not None:
                 fresh_payload["mandate"] = body.mandate.model_dump()
                 fresh_payload["mandate_id"] = uuid.uuid4().hex
-            job = jobs_repo().enqueue(JOB_KIND, fresh_payload)
+            job = jobs_repo().enqueue(JOB_KIND, fresh_payload, max_attempts=job_max_attempts(JOB_KIND, fresh_payload))
             status_code = 202
             result_body: dict = {"job_id": job["id"]}
             # `run_id` rides along whenever the row could be opened (Postgres
@@ -853,17 +854,17 @@ async def _create_agent_response_impl(
                 # keeps running server-side — this only bounds the WAIT.
                 # Degrade to a background job that resumes waiting on the SAME
                 # chat_id (no re-send of the prompt).
+                continue_payload = {
+                    "mode": "continue",
+                    "owner_user_id": user["id"],
+                    "owner_email": user["email"],
+                    "agent_id": agent["id"],
+                    "chat_id": run_result["chat_id"],
+                    "metadata": metadata,
+                    "response_format": response_format,
+                }
                 job = jobs_repo().enqueue(
-                    JOB_KIND,
-                    {
-                        "mode": "continue",
-                        "owner_user_id": user["id"],
-                        "owner_email": user["email"],
-                        "agent_id": agent["id"],
-                        "chat_id": run_result["chat_id"],
-                        "metadata": metadata,
-                        "response_format": response_format,
-                    },
+                    JOB_KIND, continue_payload, max_attempts=job_max_attempts(JOB_KIND, continue_payload)
                 )
                 status_code = 202
                 result_body = {"job_id": job["id"]}
