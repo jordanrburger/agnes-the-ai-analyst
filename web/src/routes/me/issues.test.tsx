@@ -555,42 +555,69 @@ describe('MyIssuesPage attachments', () => {
     expect(within(panel).queryByRole('button', { name: 'Delete shot.png' })).toBeNull()
   })
 
-  it('replaces a removed inbound attachment inside the comment that links it', async () => {
+  describe('removed inbound attachments in a comment body', () => {
     const removed = [{ id: 'att9', filename: 'old.zip' }]
-    const panel = await openPanel({
-      'GET /api/issues/i1': () =>
-        json({
-          ...DETAIL,
-          comments: [
-            {
+
+    async function openWith(comments: Array<Record<string, unknown>>) {
+      return openPanel({
+        'GET /api/issues/i1': () =>
+          json({
+            ...DETAIL,
+            comments: comments.map((c, i) => ({
               ...COMMENT,
-              id: 'c1',
-              body: 'See [old.zip](/api/issues/i1/attachments/att9) and ![pic](/api/issues/i1/attachments/att9)',
+              id: 'c' + (i + 1),
               removed_attachments: removed,
-            },
-            {
-              ...COMMENT,
-              id: 'c3',
-              body: 'No files here',
-              removed_attachments: removed,
-            },
-            {
-              ...COMMENT,
-              id: 'c4',
-              body: 'Still there: [keep.txt](/api/issues/i1/attachments/att1)',
-              removed_attachments: removed,
-            },
-          ],
-        }),
+              ...c,
+            })),
+          }),
+      })
+    }
+
+    it('replaces the link and the image of a removed file only in the comment that has them', async () => {
+      const panel = await openWith([
+        {
+          body: 'See [old.zip](/api/issues/i1/attachments/att9) and ![pic](/api/issues/i1/attachments/att9)',
+        },
+        { body: 'No files here' },
+        { body: 'Still there: [keep.txt](/api/issues/i1/attachments/att1)' },
+      ])
+      expect(within(panel).queryByRole('link', { name: 'old.zip' })).toBeNull()
+      expect(within(panel).queryByRole('img', { name: 'pic' })).toBeNull()
+      expect(within(panel).getAllByText('old.zip — Removed by support')).toHaveLength(2)
+      expect(within(panel).getByRole('link', { name: 'keep.txt' })).toHaveAttribute(
+        'href',
+        '/api/issues/i1/attachments/att1',
+      )
+      expect(within(panel).getByText('No files here')).toBeInTheDocument()
     })
-    expect(within(panel).queryByRole('link', { name: 'old.zip' })).toBeNull()
-    expect(within(panel).queryByRole('img', { name: 'pic' })).toBeNull()
-    expect(within(panel).getAllByText('old.zip — Removed by support')).toHaveLength(2)
-    expect(within(panel).getByRole('link', { name: 'keep.txt' })).toHaveAttribute(
-      'href',
-      '/api/issues/i1/attachments/att1',
-    )
-    expect(within(panel).getByText('No files here')).toBeInTheDocument()
+
+    it("leaves another report's attachment with the same tracker id alone", async () => {
+      const panel = await openWith([{ body: '[theirs.zip](/api/issues/other/attachments/att9)' }])
+      expect(within(panel).getByRole('link', { name: 'theirs.zip' })).toHaveAttribute(
+        'href',
+        '/api/issues/other/attachments/att9',
+      )
+      expect(within(panel).queryByText(/Removed by support/)).toBeNull()
+    })
+
+    it('replaces an image whose caption contains brackets', async () => {
+      const panel = await openWith([{ body: '![before [edit]](/api/issues/i1/attachments/att9)' }])
+      expect(within(panel).queryByRole('img')).toBeNull()
+      expect(within(panel).getByText('old.zip — Removed by support')).toBeInTheDocument()
+    })
+
+    it('leaves the path inside inline code and a code block untouched', async () => {
+      const panel = await openWith([
+        {
+          body: 'Run `/api/issues/i1/attachments/att9` or\n\n```\n[old.zip](/api/issues/i1/attachments/att9)\n```',
+        },
+      ])
+      expect(within(panel).getByText('/api/issues/i1/attachments/att9')).toBeInTheDocument()
+      expect(
+        within(panel).getByText('[old.zip](/api/issues/i1/attachments/att9)'),
+      ).toBeInTheDocument()
+      expect(within(panel).queryByText(/Removed by support/)).toBeNull()
+    })
   })
 
   it('deletes an unsent upload after confirmation and refetches', async () => {

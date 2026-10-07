@@ -1,36 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { markRemovedAttachments, REMOVED_NOTE } from './removedAttachments'
+import { removedAttachmentId, removedFilenames } from './removedAttachments'
 
-const REMOVED = [{ id: 'a1', filename: 'old *draft*.zip' }]
+describe('removedAttachmentId', () => {
+  const names = removedFilenames([{ id: 'a1', filename: 'old.zip' }, { id: 'bad id' }, {}])
 
-describe('markRemovedAttachments', () => {
-  it('leaves a body alone when nothing was removed', () => {
-    expect(markRemovedAttachments('[x](/api/issues/i1/attachments/a1)', [])).toBe(
-      '[x](/api/issues/i1/attachments/a1)',
-    )
+  it('keeps only well-formed ids', () => {
+    expect([...names.keys()]).toEqual(['a1'])
   })
 
-  it('swaps a link and an image for the placeholder with the escaped file name', () => {
-    const out = markRemovedAttachments(
-      'a [x](/api/issues/i1/attachments/a1) b ![y](/api/issues/i1/attachments/a1 "t") c',
-      REMOVED,
-    )
-    const note = '*old \\*draft\\*.zip — ' + REMOVED_NOTE + '*'
-    expect(out).toBe('a ' + note + ' b ' + note + ' c')
+  it('matches the exact path of this report and a removed id', () => {
+    expect(removedAttachmentId('/api/issues/i1/attachments/a1', 'i1', names)).toBe('a1')
+    expect(removedAttachmentId(' /api/issues/i1/attachments/a1 ', 'i1', names)).toBe('a1')
   })
 
-  it('swaps a bare minted URL and keeps others', () => {
+  it('refuses another report, another id, a longer path and an absolute URL', () => {
+    expect(removedAttachmentId('/api/issues/i2/attachments/a1', 'i1', names)).toBeNull()
+    expect(removedAttachmentId('/api/issues/i1/attachments/a2', 'i1', names)).toBeNull()
+    expect(removedAttachmentId('/api/issues/i1/attachments/a1/x', 'i1', names)).toBeNull()
     expect(
-      markRemovedAttachments(
-        'x /api/issues/i1/attachments/a1 y /api/issues/i1/attachments/a2',
-        REMOVED,
-      ),
-    ).toBe('x *old \\*draft\\*.zip — ' + REMOVED_NOTE + '* y /api/issues/i1/attachments/a2')
-  })
-
-  it('falls back to a generic name', () => {
-    expect(markRemovedAttachments('[x](/api/issues/i1/attachments/a1)', [{ id: 'a1' }])).toBe(
-      '*attachment — ' + REMOVED_NOTE + '*',
-    )
+      removedAttachmentId('https://example.com/api/issues/i1/attachments/a1', 'i1', names),
+    ).toBeNull()
+    expect(removedAttachmentId(undefined, 'i1', names)).toBeNull()
   })
 })

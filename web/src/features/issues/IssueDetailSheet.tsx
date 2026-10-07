@@ -14,7 +14,7 @@ import { ConfirmAction, FactList, StateView, type Fact } from '../../patterns'
 import { fmtTime, issueRef, statusBadge, type IssueViewer } from './columns'
 import type { IssueComment, IssueCommentUpload, IssueDetail } from './types'
 import type { CommentComposer, PendingFile } from './useCommentComposer'
-import { markRemovedAttachments, REMOVED_NOTE } from './removedAttachments'
+import { REMOVED_NOTE, useRemovedAttachmentComponents } from './removedAttachments'
 import {
   CHIP,
   CHIP_ERROR,
@@ -172,9 +172,10 @@ function CommentItem({
   onAskDelete: (upload: IssueCommentUpload) => void
 }) {
   const uploads = comment.uploads ?? []
-  const body = comment.body
-    ? markRemovedAttachments(comment.body, comment.removed_attachments ?? [])
-    : ''
+  const components = useRemovedAttachmentComponents(
+    comment.issue_id,
+    comment.removed_attachments ?? [],
+  )
 
   return (
     <li className="tw:flex tw:flex-col tw:gap-1">
@@ -183,7 +184,7 @@ function CommentItem({
         <Badge variant="tag">{AUTHOR_KIND_LABELS[comment.author_kind] ?? 'Other'}</Badge>
         <span className="tw:text-neutral-500">{fmtTime(comment.created_at)}</span>
       </div>
-      {body ? <Markdown>{body}</Markdown> : null}
+      {comment.body ? <Markdown components={components}>{comment.body}</Markdown> : null}
       {uploads.length > 0 && (
         <div className="iss-uploads tw:flex tw:flex-wrap tw:items-start tw:gap-3">
           {uploads.map((upload) => (
