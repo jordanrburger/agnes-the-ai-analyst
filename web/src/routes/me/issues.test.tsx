@@ -354,12 +354,16 @@ describe('MyIssuesPage', () => {
 const CLOSED = 'This report is closed. If you still need help, report a new problem.'
 const REFUSED = { detail: { error: 'replies_closed', message: CLOSED } }
 
+function mountClosed(closed: boolean) {
+  mount(
+    { 'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: closed }) },
+    PILOT + '?report=i1',
+  )
+}
+
 describe('MyIssuesPage closed report', () => {
   it('replaces the reply box with a link that closes the panel and opens Report a problem', async () => {
-    mount(
-      { 'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: true }) },
-      PILOT + '?report=i1',
-    )
+    mountClosed(true)
     const panel = await screen.findByRole('dialog')
     await within(panel).findByText('Clicking Export shows a spinner forever.')
     expect(within(panel).queryByLabelText('Add a comment')).toBeNull()
@@ -374,10 +378,7 @@ describe('MyIssuesPage closed report', () => {
 
   it('keeps the sentence without a dead link when the dialog is absent', async () => {
     delete window.AgnesIssueReport
-    mount(
-      { 'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: true }) },
-      PILOT + '?report=i1',
-    )
+    mountClosed(true)
     const panel = await screen.findByRole('dialog')
     const notice = await within(panel).findByText(/This report is closed\./)
     expect(notice).toHaveTextContent(CLOSED)
@@ -385,10 +386,7 @@ describe('MyIssuesPage closed report', () => {
   })
 
   it('keeps the reply box on a report whose replies are open', async () => {
-    mount(
-      { 'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: false }) },
-      PILOT + '?report=i1',
-    )
+    mountClosed(false)
     const panel = await screen.findByRole('dialog')
     expect(await within(panel).findByLabelText('Add a comment')).toBeInTheDocument()
     expect(within(panel).queryByText(/This report is closed\./)).toBeNull()

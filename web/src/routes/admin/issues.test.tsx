@@ -85,6 +85,13 @@ const DETAIL = {
   comments: [COMMENT],
 }
 
+const REFUSED = {
+  detail: {
+    error: 'replies_closed',
+    message: 'This report is closed. If you still need help, report a new problem.',
+  },
+}
+
 const DETAIL_HANDLERS: Record<string, Handler> = {
   'GET /api/issues/i1': () => json(DETAIL),
 }
@@ -212,15 +219,7 @@ describe('AdminIssuesPage', () => {
         'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: closed }),
         'POST /api/issues/i1/comments': () => {
           closed = true
-          return json(
-            {
-              detail: {
-                error: 'replies_closed',
-                message: 'This report is closed. If you still need help, report a new problem.',
-              },
-            },
-            409,
-          )
+          return json(REFUSED, 409)
         },
       },
       PILOT + '?report=i1',

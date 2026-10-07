@@ -1430,6 +1430,9 @@ async def add_comment(
             author_email=author_email,
             author_kind=kind,
             body=text,
+            # Persisted for the same reason `screenshot_expected` is on the
+            # report: the send queue is the other reader, and without it a worker
+            # tick cannot tell a comment awaiting its uploads from any other.
             attachments_expected=body.attachment_count,
         )
     except IssueRepliesClosed:

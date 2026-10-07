@@ -3,8 +3,9 @@ from __future__ import annotations
 import pytest
 
 from app.api.issues import _REPLIES_CLOSED_MESSAGE
-from tests.db_pg._issue_helpers import SUPPORT_PUSH_SECRET, add_comment, auth, file_report, push_changes, repo
+from tests.db_pg._issue_helpers import add_comment, auth, file_report, repo
 
+SUPPORT_PUSH_SECRET = "push-secret-for-tests-" + "x" * 16
 T0 = "2026-09-10T12:00:00+00:00"
 T1 = "2026-09-10T12:05:00+00:00"
 
@@ -17,6 +18,22 @@ def env(state_backend, seeded_app_both, monkeypatch):
     client = seeded_app_both["client"]
     row = file_report(client, seeded_app_both["analyst_token"])
     return seeded_app_both, client, row
+
+
+def push_changes(client, changes: list[dict]):
+    return client.post(
+        "/api/support/changes",
+        json={"contract_version": 1, "changes": changes},
+        headers=auth(SUPPORT_PUSH_SECRET),
+    )
+
+
+def _unlink(app, client, issue_id: str):
+    return client.post(
+        f"/api/admin/issues/{issue_id}/unlink-external",
+        json={"reason": "the ticket was filed against the wrong report"},
+        headers=auth(app["admin_token"]),
+    )
 
 
 def _change(issue_id: str, *, updated_at: str = T0, **over) -> dict:
@@ -107,15 +124,21 @@ class TestUnlink:
     def test_unlinking_resets_the_flag_and_reopens_replies(self, env):
         app, c, row = env
         _close(c, row["id"])
-        r = c.post(
-            f"/api/admin/issues/{row['id']}/unlink-external",
-            json={"reason": "the ticket was filed against the wrong report"},
-            headers=auth(app["admin_token"]),
-        )
+        r = _unlink(app, c, row["id"])
         assert r.status_code == 200, r.text
         assert r.json()["external_replies_closed"] is False
         assert r.json()["external_key"] is None
         add_comment(c, row["id"], app["analyst_token"], "still broken")
+
+    def test_a_flag_on_a_report_with_no_key_can_still_be_cleared(self, env):
+        app, c, row = env
+        _close(c, row["id"])
+        repo().clear_external_link(row["id"])
+        assert repo().get(row["id"])["external_key"] is None
+        assert _push(c, row["id"], issue_key=None, updated_at=T1, replies_closed=True)["applied"] == 1
+        r = _unlink(app, c, row["id"])
+        assert r.status_code == 200, r.text
+        assert _flag(row["id"]) is False
 
 
 class TestRefusals:
@@ -195,19 +218,3 @@ class TestTheRepositoryIsTheGuard:
                 max_uploads=5,
             )
         assert repo().list_comment_uploads(comment["id"]) == []
-
-
-class TestUnlinkWithoutAKey:
-    def test_a_flag_on_a_report_with_no_key_can_still_be_cleared(self, env):
-        app, c, row = env
-        _close(c, row["id"])
-        repo().clear_external_link(row["id"])
-        assert repo().get(row["id"])["external_key"] is None
-        assert _push(c, row["id"], issue_key=None, updated_at=T1, replies_closed=True)["applied"] == 1
-        r = c.post(
-            f"/api/admin/issues/{row['id']}/unlink-external",
-            json={"reason": "closed by a push that named no ticket"},
-            headers=auth(app["admin_token"]),
-        )
-        assert r.status_code == 200, r.text
-        assert _flag(row["id"]) is False

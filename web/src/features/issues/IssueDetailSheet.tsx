@@ -264,11 +264,10 @@ function PendingChips({
   attachments: CommentComposer['attachments']
   closed?: boolean
 }) {
-  const entries = closed ? attachments.entries.filter((e) => e.commentId) : attachments.entries
-  if (entries.length === 0) return null
+  if (attachments.entries.length === 0) return null
   return (
     <ul className="iss-chips tw:flex tw:flex-col tw:gap-2" id="iss-attach-chips">
-      {entries.map((entry) => (
+      {attachments.entries.map((entry) => (
         <PendingChip
           key={entry.key}
           entry={entry}
@@ -281,30 +280,29 @@ function PendingChips({
 }
 
 function RepliesClosed({ admin, onReportNew }: { admin: boolean; onReportNew?: () => void }) {
-  if (admin) {
-    return (
-      <p className="tw:text-sm tw:text-neutral-500">
-        This report is closed in the support tracker, so replies are turned off.
-      </p>
-    )
-  }
   return (
     <p className="tw:text-sm tw:text-neutral-500">
-      This report is closed. If you still need help,{' '}
-      {onReportNew ? (
-        <Link
-          href="#"
-          onClick={(event) => {
-            event.preventDefault()
-            onReportNew()
-          }}
-        >
-          report a new problem
-        </Link>
+      {admin ? (
+        'This report is closed in the support tracker, so replies are turned off.'
       ) : (
-        'report a new problem'
+        <>
+          This report is closed. If you still need help,{' '}
+          {onReportNew ? (
+            <Link
+              href="#"
+              onClick={(event) => {
+                event.preventDefault()
+                onReportNew()
+              }}
+            >
+              report a new problem
+            </Link>
+          ) : (
+            'report a new problem'
+          )}
+          .
+        </>
       )}
-      .
     </p>
   )
 }

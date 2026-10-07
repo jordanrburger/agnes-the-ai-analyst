@@ -8,7 +8,6 @@ import {
   isInlineImage,
   MAX_UPLOADS,
   refusalMessage,
-  refusedAsClosed,
   uploadCommentFile,
   validatePick,
 } from './uploads'
@@ -49,6 +48,7 @@ interface ComposerOptions {
   postComment: (issueId: string, body: string, attachmentCount: number) => Promise<IssueComment>
   onChanged: () => unknown
   toast: (message: string, kind?: ToastKind) => void
+  repliesClosed?: boolean
 }
 
 function makePreviewUrl(file: File): string | null {
@@ -74,6 +74,7 @@ export function useCommentComposer({
   postComment,
   onChanged,
   toast,
+  repliesClosed = false,
 }: ComposerOptions): CommentComposer {
   const [draft, setDraft] = useState('')
   const [posting, setPosting] = useState(false)
@@ -123,6 +124,19 @@ export function useCommentComposer({
     [],
   )
 
+  useEffect(() => {
+    if (!repliesClosed) return
+    setDraft('')
+    const drafts = entriesRef.current.filter((e) => !e.commentId && !e.posting)
+    if (drafts.length === 0) return
+    drafts.forEach(releasePreview)
+    commit(entriesRef.current.filter((e) => e.commentId || e.posting))
+  }, [repliesClosed, commit])
+
+  const refresh = useCallback(() => {
+    void Promise.resolve(onChanged()).catch(() => undefined)
+  }, [onChanged])
+
   const draftsOf = (id: string | undefined) =>
     entriesRef.current.filter((e) => !e.commentId && !e.posting && e.issueId === id)
 
@@ -144,11 +158,14 @@ export function useCommentComposer({
           if (!entriesRef.current.some((e) => e.key === key)) continue
           if (result.status === 201) {
             drop(key)
-            void Promise.resolve(onChanged()).catch(() => undefined)
+            refresh()
+          } else if (result.status === 409) {
+            const error = detailMessage(result.body, 'upload failed')
+            keys.slice(keys.indexOf(key)).forEach((k) => patch(k, { state: 'error', error }))
+            refresh()
+            return
           } else {
             patch(key, { state: 'error', error: detailMessage(result.body, 'upload failed') })
-            if (refusedAsClosed((result.body as { detail?: unknown } | null)?.detail))
-              void Promise.resolve(onChanged()).catch(() => undefined)
           }
         } catch {
           if (!entriesRef.current.some((e) => e.key === key)) continue
@@ -158,7 +175,7 @@ export function useCommentComposer({
         }
       }
     },
-    [drop, onChanged, patch],
+    [drop, refresh, patch],
   )
 
   const onPick = useCallback(
@@ -223,11 +240,14 @@ export function useCommentComposer({
       } catch (error) {
         commit(entriesRef.current.map((e) => (keys.includes(e.key) ? { ...e, posting: false } : e)))
         setPosting(false)
-        const detail = error instanceof ApiError ? error.detail : undefined
         const message =
-          error instanceof Error ? detailMessage({ detail }, error.message) : String(error)
+          error instanceof ApiError
+            ? detailMessage({ detail: error.detail }, error.message)
+            : error instanceof Error
+              ? error.message
+              : String(error)
         toast('Comment failed: ' + message, 'error')
-        if (refusedAsClosed(detail)) void Promise.resolve(onChanged()).catch(() => undefined)
+        if (error instanceof ApiError && error.status === 409) refresh()
         return
       }
       setPosting(false)
@@ -237,10 +257,10 @@ export function useCommentComposer({
         ),
       )
       if (issueRef.current === id) setDraft('')
-      void Promise.resolve(onChanged()).catch(() => undefined)
+      refresh()
       await uploadBatch(keys)
     })()
-  }, [issueId, posting, draft, commit, postComment, toast, onChanged, uploadBatch])
+  }, [issueId, posting, draft, commit, postComment, toast, refresh, uploadBatch])
 
   const onDeleteUpload = useCallback(
     async (upload: IssueCommentUpload) => {

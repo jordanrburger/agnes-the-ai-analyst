@@ -139,6 +139,7 @@ function AdminIssuesRoute() {
     postComment: client.comment,
     onChanged: refresh,
     toast,
+    repliesClosed: Boolean(detail.data?.external_replies_closed),
   })
 
   useEffect(() => {
