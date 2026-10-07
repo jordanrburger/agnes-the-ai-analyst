@@ -3068,52 +3068,17 @@ def _bq_guardrail_inputs(
     for m in BQ_PATH.finditer(_mask_comments_for_path_scan(sql)):
         bucket_raw = m.group(1).strip('"')
         source_table_raw = m.group(2).strip('"')
-        row = repo.find_by_bq_path(bucket_raw, source_table_raw)
-        if row is None:
-            return (
-                [],
-                [],
-                {
-                    "reason": "bq_path_not_registered",
-                    "path": f"bq.{quote_ident(bucket_raw)}.{quote_ident(source_table_raw)}",
-                    "hint": (
-                        "Direct bq.* references must point to a registered table. "
-                        "Register via `agnes admin register-table` or use the "
-                        "registered name from `agnes catalog`."
-                    ),
-                },
-            )
-        # Row exists. Per-id grant check (non-admin only).
-        # `accessible_set` is keyed by registry id (resource_grants
-        # resource_id), so use `row["id"]` here, not display name.
-        # Devin Review iter #3.
-        if not is_admin:
-            granted_ids = accessible_set or set()
-            row = _bq_granted_row_reaching(
-                bq_rows, granted_ids, data_project, bucket_raw, source_table_raw, data_project
-            )
-            if row is None:
-                return (
-                    [],
-                    [],
-                    {
-                        "reason": "bq_path_access_denied",
-                        "path": f"bq.{quote_ident(bucket_raw)}.{quote_ident(source_table_raw)}",
-                    },
-                )
-            policied = _bq_policied_target(
-                bq_rows, granted_ids, data_project, bucket_raw, source_table_raw, data_project
-            )
-            if policied is not None:
-                return (
-                    [],
-                    [],
-                    _bq_path_policied(
-                        f"bq.{quote_ident(bucket_raw)}.{quote_ident(source_table_raw)}",
-                        policied,
-                        "the direct bq.* path",
-                    ),
-                )
+        row, detail = _bq_path_resolution(
+            bucket_raw,
+            source_table_raw,
+            rows=bq_rows,
+            repo=repo,
+            is_admin=is_admin,
+            accessible_set=accessible_set,
+            data_project=data_project,
+        )
+        if detail is not None:
+            return [], [], detail
         # Add to dry-run set if not already covered by bare-name pass.
         if referenced is not None:
             referenced.append(row)
@@ -3215,6 +3180,69 @@ def _bq_guardrail_inputs(
                 dry_run.append((bucket, source_table, 0))
 
     return dry_run, name_lookups, None
+
+
+def _bq_path_resolution(
+    bucket_raw: str,
+    source_table_raw: str,
+    *,
+    rows,
+    repo,
+    is_admin: bool,
+    accessible_set,
+    data_project: str,
+) -> tuple[dict | None, dict | None]:
+    row = repo.find_by_bq_path(bucket_raw, source_table_raw)
+    if row is None:
+        return None, {
+            "reason": "bq_path_not_registered",
+            "path": f"bq.{quote_ident(bucket_raw)}.{quote_ident(source_table_raw)}",
+            "hint": (
+                "Direct bq.* references must point to a registered table. "
+                "Register via `agnes admin register-table` or use the "
+                "registered name from `agnes catalog`."
+            ),
+        }
+    if is_admin:
+        return row, None
+    granted_ids = accessible_set or set()
+    row = _bq_granted_row_reaching(rows, granted_ids, data_project, bucket_raw, source_table_raw, data_project)
+    if row is None:
+        return None, {
+            "reason": "bq_path_access_denied",
+            "path": f"bq.{quote_ident(bucket_raw)}.{quote_ident(source_table_raw)}",
+        }
+    policied = _bq_policied_target(rows, granted_ids, data_project, bucket_raw, source_table_raw, data_project)
+    if policied is not None:
+        return None, _bq_path_policied(
+            f"bq.{quote_ident(bucket_raw)}.{quote_ident(source_table_raw)}",
+            policied,
+            "the direct bq.* path",
+        )
+    return row, None
+
+
+def _bq_path_refusal(
+    dataset: str,
+    table: str,
+    *,
+    rows,
+    repo,
+    is_admin: bool,
+    accessible_set,
+    data_project: str | None = None,
+) -> dict | None:
+    if data_project is None:
+        data_project = _bq_guardrail_projects()[0]
+    return _bq_path_resolution(
+        dataset,
+        table,
+        rows=rows,
+        repo=repo,
+        is_admin=is_admin,
+        accessible_set=accessible_set,
+        data_project=data_project,
+    )[1]
 
 
 _BQ_REGISTERED_SENTINEL = re.compile(r"__agnes_registered_(\d+)")
@@ -3533,42 +3561,57 @@ def _sf_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> d
     # a comment between segments is whitespace to DuckDB but invisible to the
     # shared `qualified_path_re`, so a raw-text scan let `sf/*x*/."S"."T"`
     # through to the ATTACHed catalog ungated.
-    for m in SF_PATH.finditer(_mask_comments_for_path_scan(sql)):
-        schema_raw = m.group(1).strip('"')
-        table_raw = m.group(2).strip('"')
-        row = _sf_row_for_path(repo.list_by_source("snowflake"), schema_raw, table_raw)
-        if row is None:
-            return {
-                "reason": "sf_path_not_registered",
-                "path": f"sf.{quote_ident(schema_raw)}.{quote_ident(table_raw)}",
-                "hint": (
-                    "Direct Snowflake paths must point to a registered table. "
-                    "Register via `agnes admin register-table` or use the registered name from `agnes catalog`."
-                ),
-            }
-        if not is_admin:
-            policied = _policied_row_over_physical_source(
-                repo,
-                source_type="snowflake",
-                bucket=schema_raw,
-                source_table=table_raw,
-            )
-            if accessible_set is None or row["id"] not in accessible_set or _ungranted(policied, accessible_set):
-                return {
-                    "reason": "sf_path_access_denied",
-                    "path": f"sf.{quote_ident(schema_raw)}.{quote_ident(table_raw)}",
-                }
-            if policied is not None:
-                return {
-                    "reason": "sf_path_policied",
-                    "path": f"sf.{quote_ident(schema_raw)}.{quote_ident(table_raw)}",
-                    "registered_as": policied["name"],
-                    "hint": (
-                        "This Snowflake table carries an access policy, which is "
-                        f"enforced under its registered name. Query {policied['name']!r} "
-                        "instead of the direct sf.* path."
-                    ),
-                }
+    matches = list(SF_PATH.finditer(_mask_comments_for_path_scan(sql)))
+    rows = repo.list_by_source("snowflake") if matches else []
+    for m in matches:
+        detail = _sf_path_refusal(
+            m.group(1).strip('"'),
+            m.group(2).strip('"'),
+            rows=rows,
+            repo=repo,
+            is_admin=is_admin,
+            accessible_set=accessible_set,
+        )
+        if detail is not None:
+            return detail
+    return None
+
+
+def _sf_path_refusal(schema_raw: str, table_raw: str, *, rows, repo, is_admin: bool, accessible_set) -> dict | None:
+    row = _sf_row_for_path(rows, schema_raw, table_raw)
+    if row is None:
+        return {
+            "reason": "sf_path_not_registered",
+            "path": f"sf.{quote_ident(schema_raw)}.{quote_ident(table_raw)}",
+            "hint": (
+                "Direct Snowflake paths must point to a registered table. "
+                "Register via `agnes admin register-table` or use the registered name from `agnes catalog`."
+            ),
+        }
+    if is_admin:
+        return None
+    policied = _policied_row_over_physical_source(
+        repo,
+        source_type="snowflake",
+        bucket=schema_raw,
+        source_table=table_raw,
+    )
+    if accessible_set is None or row["id"] not in accessible_set or _ungranted(policied, accessible_set):
+        return {
+            "reason": "sf_path_access_denied",
+            "path": f"sf.{quote_ident(schema_raw)}.{quote_ident(table_raw)}",
+        }
+    if policied is not None:
+        return {
+            "reason": "sf_path_policied",
+            "path": f"sf.{quote_ident(schema_raw)}.{quote_ident(table_raw)}",
+            "registered_as": policied["name"],
+            "hint": (
+                "This Snowflake table carries an access policy, which is "
+                f"enforced under its registered name. Query {policied['name']!r} "
+                "instead of the direct sf.* path."
+            ),
+        }
     return None
 
 
@@ -3607,45 +3650,139 @@ def _kbc_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> 
     accessible_set = set(allowed) if allowed is not None else None
     rows = repo.list_by_source("keboola")
 
-    _matches = _kbc_row_matches_path
-
     for m in KBC_PATH.finditer(scan_sql):
-        bucket_raw = m.group(1).strip('"')
-        table_raw = m.group(2).strip('"')
-        bucket_l, table_l = bucket_raw.lower(), table_raw.lower()
-        path = f"kbc.{quote_ident(bucket_raw)}.{quote_ident(table_raw)}"
-        row = next((r for r in rows if _matches(r, bucket_l, table_l)), None)
-        if row is None:
-            return {
-                "reason": "kbc_path_not_registered",
-                "path": path,
-                "hint": (
-                    "Direct Keboola paths must point to a registered table. "
-                    "Register via `agnes admin register-table` or use the registered name from `agnes catalog`."
-                ),
-            }
-        if not is_admin:
-            policied = next(
-                (r for r in rows if r.get("access_policy_sql") and _matches(r, bucket_l, table_l)),
-                None,
-            )
-            if accessible_set is None or row["id"] not in accessible_set or _ungranted(policied, accessible_set):
-                return {
-                    "reason": "kbc_path_access_denied",
-                    "path": path,
-                }
-            if policied is not None:
-                return {
-                    "reason": "kbc_path_policied",
-                    "path": path,
-                    "registered_as": policied["name"],
-                    "hint": (
-                        "This Keboola table carries an access policy, which is "
-                        f"enforced under its registered name. Query {policied['name']!r} "
-                        "instead of the direct kbc.* path."
-                    ),
-                }
+        detail = _kbc_path_refusal(
+            m.group(1).strip('"'),
+            m.group(2).strip('"'),
+            rows=rows,
+            repo=repo,
+            is_admin=is_admin,
+            accessible_set=accessible_set,
+        )
+        if detail is not None:
+            return detail
     return None
+
+
+def _kbc_path_refusal(bucket_raw: str, table_raw: str, *, rows, repo, is_admin: bool, accessible_set) -> dict | None:
+    bucket_l, table_l = bucket_raw.lower(), table_raw.lower()
+    path = f"kbc.{quote_ident(bucket_raw)}.{quote_ident(table_raw)}"
+    row = next((r for r in rows if _kbc_row_matches_path(r, bucket_l, table_l)), None)
+    if row is None:
+        return {
+            "reason": "kbc_path_not_registered",
+            "path": path,
+            "hint": (
+                "Direct Keboola paths must point to a registered table. "
+                "Register via `agnes admin register-table` or use the registered name from `agnes catalog`."
+            ),
+        }
+    if is_admin:
+        return None
+    policied = next(
+        (r for r in rows if r.get("access_policy_sql") and _kbc_row_matches_path(r, bucket_l, table_l)),
+        None,
+    )
+    if accessible_set is None or row["id"] not in accessible_set or _ungranted(policied, accessible_set):
+        return {
+            "reason": "kbc_path_access_denied",
+            "path": path,
+        }
+    if policied is not None:
+        return {
+            "reason": "kbc_path_policied",
+            "path": path,
+            "registered_as": policied["name"],
+            "hint": (
+                "This Keboola table carries an access policy, which is "
+                f"enforced under its registered name. Query {policied['name']!r} "
+                "instead of the direct kbc.* path."
+            ),
+        }
+    return None
+
+
+def _dbx_path_refusal(
+    schema: str,
+    table: str,
+    *,
+    rows,
+    repo,
+    is_admin: bool,
+    accessible_set,
+    default_catalog: str | None = None,
+) -> dict | None:
+    from connectors.databricks.remote import (
+        PATH_PREFIX,
+        _policied_targets,
+        _resolve_reference,
+        _resolved_targets,
+        reference_refusal,
+    )
+
+    if default_catalog is None:
+        from connectors.databricks.semantic_layer import resolve_databricks_settings
+
+        default_catalog = str((resolve_databricks_settings() or {}).get("catalog") or "")
+    remote_rows = [r for r in rows if (r.get("query_mode") or "") == "remote"]
+    name, db = table.lower(), schema.lower()
+    row, qualified, target_key = _resolve_reference(
+        name,
+        db,
+        PATH_PREFIX,
+        {str(r["name"]).lower(): r for r in remote_rows if r.get("name")},
+        _resolved_targets(remote_rows, default_catalog),
+        default_catalog,
+    )
+    return reference_refusal(
+        f"{PATH_PREFIX}.{schema}.{table}",
+        row,
+        qualified,
+        target_key,
+        accessible=accessible_set,
+        is_admin=is_admin,
+        policied_by_target=_policied_targets(rows, default_catalog),
+    )
+
+
+def _source_path_refusal_for(user, sys_conn, allowed):
+    from src.repositories import table_registry_repo
+    from src.sql_gate import Refusal
+    from src.sql_gate.authorization import _EXTRACT_CATALOG_MESSAGE
+
+    is_admin = _caller_is_unrestricted_admin(user, sys_conn)
+    accessible_set = set(allowed) if allowed is not None else None
+    engines = {
+        "sf": ("snowflake", _sf_path_refusal),
+        "kbc": ("keboola", _kbc_path_refusal),
+        "bq": ("bigquery", _bq_path_refusal),
+        "dbx": ("databricks", _dbx_path_refusal),
+    }
+
+    def check(catalog: str, schema: str, name: str):
+        engine = engines.get(catalog)
+        if engine is None:
+            if is_admin:
+                return None
+            return Refusal(
+                "sql_reference_not_allowed", 403, _EXTRACT_CATALOG_MESSAGE, subject=f"{catalog}.{schema}.{name}"
+            )
+        source_type, refusal_fn = engine
+        repo = table_registry_repo()
+        detail = refusal_fn(
+            schema,
+            name,
+            rows=list(repo.list_by_source(source_type)),
+            repo=repo,
+            is_admin=is_admin,
+            accessible_set=accessible_set,
+        )
+        if detail is None:
+            return None
+        message = detail.get("message") or detail.get("hint") or detail["reason"]
+        return Refusal(detail["reason"], 403, str(message), subject_detail=detail)
+
+    return check
 
 
 def _databricks_attach_views_available(sql_lower: str, rows: list[dict] | None = None) -> bool:
