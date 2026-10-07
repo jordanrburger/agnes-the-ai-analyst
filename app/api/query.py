@@ -528,20 +528,6 @@ def _warn_probe_failure(message: str, **kwargs) -> None:
     logger.warning(message, **kwargs)
 
 
-# Above this many characters the SQL goes to the text scan instead of the
-# parser. Measured expansion for a wide statement: 16k chars -> 1.3 MB of
-# serialized JSON -> 6 MB of Python objects, growing linearly (64k chars ->
-# 24 MB). The handler runs on the shared anyio
-# threadpool, so the ceiling is per-request memory times whatever is in
-# flight. 16k leaves ~10x headroom over the largest statement seen here
-# (1.6 KB) while bounding one request to single-digit MB.
-#
-# Characters, not bytes — non-ASCII SQL can be up to 4x this in UTF-8, still
-# bounded. And falling back is conservative in PRECISION, not in cost: over a
-# statement this size the text scan burns more CPU than the parse it replaces
-# (~87 ms against 200 view names). Bounding `sql` at the request model and
-# rejecting outright would beat both, but that is a user-visible API change,
-# so it is filed rather than smuggled in here.
 _MAX_ORACLE_SQL_CHARS = 16 * 1024
 
 
@@ -1566,20 +1552,6 @@ _FILE_TABLE_EXTS = frozenset({"parquet", "parq", "csv", "tsv", "json", "ndjson",
 # ``TRIM(' ' FROM 'abc')`` — sqlglot models those correctly, so the primary
 # path never sees the false positive; an unparseable query is almost certainly
 # invalid anyway, so a conservative reject there is acceptable.
-#
-# ReDoS note (security playbook section 5): the pattern used to be
-# ``\b(?:from|join)\s*\(*\s*'`` in full, run on caller-supplied text. The keyword-plus-
-# boundary part has no unbounded quantifier and is kept as a regex below
-# (``_FROM_JOIN_RE``); the rest was quadratic, because the two ``\s*`` groups
-# with a ``\(*`` between them that matches nothing whenever there are no
-# parens admit O(k) ways to split a k-length whitespace run between them, and
-# the engine tries all of them before giving up on one keyword occurrence.
-# ``_has_from_string_literal`` below finds the same leftmost-existence answer
-# without backtracking: for each keyword occurrence, one forward pass skips
-# whitespace, then ``(``, then whitespace again, then checks for a quote —
-# work that is never repeated, because the scan for one occurrence always
-# stops at the next non-whitespace, non-``(`` character, which is exactly
-# where a later occurrence (if any) begins.
 _FROM_JOIN_RE = re.compile(r"\b(?:from|join)")
 
 
