@@ -7449,6 +7449,103 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/facets/{source}/{thread_id}/extraction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Extraction
+         * @description The per-conversation "what actually produced this" reconstruction
+         *     (design TEAG-37).
+         *
+         *     The raw LLM response is never stored — only the parsed/coerced fields in
+         *     ``session_facets`` — so this is a RECONSTRUCTION, in one of three
+         *     states, never a replay of what the model actually saw:
+         *
+         *     * ``faithful`` — the transcript can still be located AND the stored row's
+         *       ``prompt_version`` matches the prompt running today: the clipped
+         *       transcript this driver would build today is shown alongside the
+         *       stored facets.
+         *     * ``stale`` — the transcript is still there but the prompt has moved on;
+         *       showing today's prompt against yesterday's facets would misrepresent
+         *       what produced them, so only the stored facets come back.
+         *     * ``gone`` — the transcript cannot be located at all (file rotated away,
+         *       chat window unreachable); only the stored facets come back.
+         *
+         *     Same three states and the same field names for both corpora — nothing
+         *     here distinguishes "analyst file missing" from "chat window
+         *     unreachable" by wording.
+         */
+        get: operations["extraction_api_admin_session_analysis_facets__source___thread_id__extraction_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/facets/{source}/{thread_id}/reextract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reextract
+         * @description Re-run extraction for one conversation now, synchronously.
+         *
+         *     The counterpart to a ``stale`` reconstruction: one LLM call, blocking
+         *     this request, then the ``session_facets`` row is overwritten with the
+         *     fresh generation (new ``prompt_version``, refreshed facets) via the same
+         *     ``upsert`` every driver already writes through.
+         */
+        post: operations["reextract_api_admin_session_analysis_facets__source___thread_id__reextract_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/prompt-disclosure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Prompt Disclosure
+         * @description What actually produced these numbers: the live system prompt and the
+         *     four closed vocabularies the model chooses from (design TEAG-37).
+         *
+         *     Purely static — it renders the current in-process constants
+         *     (``src/session_analysis/prompt.py`` + ``record.py``), never reconstructs
+         *     a stored row. There is nothing to store: an instance runs exactly one
+         *     prompt generation at a time, and this route always answers with it.
+         *
+         *     Resolves ``knowledge_signals`` the same way both scheduled drivers do
+         *     (``get_memory_config() is not None``, see ``_estimate_token_shape``
+         *     above) — corporate memory being on selects the signals generation
+         *     (``SIGNALS_PROMPT_VERSION``, the extended prompt), so a disclosure that
+         *     always answered with the base generation would show the wrong live
+         *     prompt on every instance with memory enabled.
+         */
+        get: operations["prompt_disclosure_api_admin_session_analysis_prompt_disclosure_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/run": {
         parameters: {
             query?: never;
@@ -59460,6 +59557,153 @@ export interface operations {
                 limit?: number;
                 offset?: number;
             };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    extraction_api_admin_session_analysis_facets__source___thread_id__extraction_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source: string;
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reextract_api_admin_session_analysis_facets__source___thread_id__reextract_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source: string;
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prompt_disclosure_api_admin_session_analysis_prompt_disclosure_get: {
+        parameters: {
+            query?: never;
             header?: {
                 authorization?: string | null;
             };

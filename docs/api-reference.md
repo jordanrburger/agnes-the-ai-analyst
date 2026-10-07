@@ -1593,6 +1593,23 @@ as the scheduled pass and honours the same batch caps, so it cannot
 double-spend against a tick already in flight. It costs one LLM call per
 conversation processed.
 
+`prompt-disclosure` (TEAG-37) returns the current extraction system prompt
+and the four closed vocabularies (task categories, outcome types, failure
+types, sentiments), read straight from in-process constants and
+version-stamped with `prompt_version` — what the Audit view's "Prompt &
+vocabularies" panel renders.
+
+`facets/{source}/{thread_id}/extraction` (TEAG-37) reconstructs what
+produced one row's facets: the clipped transcript exactly as extraction
+would clip it today, alongside the stored facet values. It answers with one
+of three states — `faithful` (transcript locatable and `prompt_version`
+still current), `stale` (transcript locatable but the prompt has moved on
+since this row was extracted — no prompt is rendered, since this row never
+saw today's version), or `gone` (transcript no longer locatable, facets only).
+`facets/{source}/{thread_id}/reextract` re-runs extraction for that one row
+and upserts its `session_facets` row — the per-row counterpart to `run`
+above, for a single `stale` row rather than a batch. It costs one LLM call.
+
 The `topics` routes (design 2026-09-16) read/drive the clustering tier built
 on top of `session_facets`. `GET topics` reports the active run, its topic
 mix, drift, and the pending-embedding backlog with `available: false` and
@@ -1611,6 +1628,9 @@ rather than racing a second one.
 - /api/admin/session-analysis/tools
 - /api/admin/session-analysis/backfill/estimate
 - /api/admin/session-analysis/run
+- /api/admin/session-analysis/prompt-disclosure
+- /api/admin/session-analysis/facets/{source}/{thread_id}/extraction
+- /api/admin/session-analysis/facets/{source}/{thread_id}/reextract
 - /api/admin/session-analysis/topics
 - /api/admin/session-analysis/topics/{topic_id}
 - /api/admin/session-analysis/topics/refit
