@@ -635,7 +635,7 @@ class TestACommentWaitsForItsUploads:
                 # here, since what this class pins is the deferral before it.
                 return []
 
-            def mark_comment_external(self, comment_id, *, external_comment_id, issue_key=None, linked_upload_ids=()):
+            def mark_comment_external(self, comment_id, *, external_comment_id, issue_key=None):
                 self.marked = (comment_id, external_comment_id)
                 return True
 

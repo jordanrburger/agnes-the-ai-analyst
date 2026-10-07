@@ -9,8 +9,8 @@ from urllib.parse import urlsplit
 
 LINK_LIFETIME = timedelta(days=30)
 LINK_PATH_PREFIX = "/api/issue-file-links"
-SIGNATURE_RE = re.compile(r"\A[0-9a-f]{64}\Z")
-EXPIRES_RE = re.compile(r"\A[0-9]{1,12}\Z")
+_SIGNATURE_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+_EXPIRES_RE = re.compile(r"\A[0-9]{1,12}\Z")
 
 _KEY_DOMAIN = b"agnes-issues:upload-download-link:v1"
 
@@ -45,12 +45,12 @@ def _key() -> bytes:
 
 
 def sign(issue_id: str, upload_id: str, expires: int) -> str:
-    message = b"\x00".join([issue_id.encode(), upload_id.encode(), str(int(expires)).encode()])
+    message = b"\x00".join([issue_id.encode(), upload_id.encode(), str(expires).encode()])
     return hmac.new(_key(), message, hashlib.sha256).hexdigest()
 
 
 def verify(issue_id: str, upload_id: str, expires: str, signature: str, *, now: datetime | None = None) -> bool:
-    if not EXPIRES_RE.match(expires) or not SIGNATURE_RE.match(signature):
+    if not _EXPIRES_RE.match(expires) or not _SIGNATURE_RE.match(signature):
         return False
     if not hmac.compare_digest(sign(issue_id, upload_id, int(expires)), signature):
         return False

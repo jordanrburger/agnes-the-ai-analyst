@@ -517,7 +517,9 @@ class IssueCommentUpload(Base):
             "idx_issue_comment_uploads_pending",
             "next_attempt_at",
             "created_at",
-            postgresql_where=text("external_attachment_id IS NULL AND external_error IS NULL"),
+            postgresql_where=text(
+                f"external_attachment_id IS NULL AND external_error IS NULL AND size_bytes <= {WIRE_UPLOAD_MAX_BYTES}"
+            ),
         ),
         Index("idx_issue_comment_uploads_lookup", "issue_id", "id"),
         Index("idx_issue_comment_uploads_comment", "comment_id"),

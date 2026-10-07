@@ -1,5 +1,5 @@
 export const MAX_UPLOADS = 5
-export const MAX_UPLOAD_BYTES = 50_000_000
+export const MAX_UPLOAD_BYTES = 3_500_000
 export const UPLOAD_CONTENT_TYPE = 'application/octet-stream'
 
 function inMegabytes(bytes: number): string {
@@ -50,7 +50,7 @@ export function refusalMessage(body: unknown, fallback: string): string {
 export function validatePick(
   file: File,
   draftCount: number,
-  maxBytes: number = MAX_UPLOAD_BYTES,
+  maxBytes: number,
 ): { ok: true } | { ok: false; reason: string } {
   if (draftCount >= MAX_UPLOADS) {
     return { ok: false, reason: 'only ' + MAX_UPLOADS + ' files fit on one comment' }

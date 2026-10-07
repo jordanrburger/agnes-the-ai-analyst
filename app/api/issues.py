@@ -47,7 +47,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
 from app.file_response import DisconnectAwareFileResponse
-from app.services.issue_file_links import size_in_mb
+from app.services.issue_file_links import LINK_PATH_PREFIX, links_available, size_in_mb
 from app.utils import get_data_dir
 from src import url_safety
 from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, ISSUE_STATUSES, WIRE_UPLOAD_MAX_BYTES
@@ -82,18 +82,11 @@ _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _INLINE_MEDIA_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp"})
 
 
-#: The number is the SUPPORT TRANSPORT's, not this instance's and not the
-#: browser's: the outbound push carries a file base64-encoded inside a JSON
-#: envelope behind a 5 MiB request cap, and base64 inflates by four thirds.
-_MAX_UPLOAD_BYTES = WIRE_UPLOAD_MAX_BYTES
-
 _MAX_LINKED_UPLOAD_BYTES = 50_000_000
 
 
 def _upload_cap() -> int:
-    from app.services.issue_file_links import links_available
-
-    return _MAX_LINKED_UPLOAD_BYTES if links_available() else _MAX_UPLOAD_BYTES
+    return _MAX_LINKED_UPLOAD_BYTES if links_available() else WIRE_UPLOAD_MAX_BYTES
 
 
 #: How many files may hang off one comment. A person clicking, not a tracker
@@ -593,41 +586,34 @@ def _serve_stored_file(
     # chosen by whoever uploaded the file.
     resolved = _declared_media_type(media_type)
     inline = resolved in _INLINE_MEDIA_TYPES and not download_only
+    headers = {
+        "Content-Disposition": _content_disposition(filename, inline=inline),
+        # The load-bearing one: the media type is a string somebody
+        # outside this instance chose about a file they uploaded, so a
+        # browser must not be free to decide it knows better.
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "SAMEORIGIN",
+        # **`no-cache`, not `no-store`, and the difference is one fetch per
+        # image per drawer open.** These bytes are immutable: each file is
+        # written once under an id nothing rewrites. `no-store` would
+        # re-download every screenshot in a thread every time it is
+        # opened. `no-cache` still revalidates on each view — the response
+        # stays private and the check still runs — and `FileResponse`
+        # answers a matching `If-None-Match` with a 304. `get_screenshot`
+        # keeps `no-store` correctly: it serves a fixed filename that a
+        # re-upload really does replace.
+        "Cache-Control": "private, no-cache",
+        "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'",
+    }
     if download_only:
-        return DisconnectAwareFileResponse(
-            path,
-            media_type="application/octet-stream",
-            headers={
-                "Content-Disposition": _content_disposition(filename, inline=False),
-                "X-Content-Type-Options": "nosniff",
-                "X-Frame-Options": "DENY",
-                "Cache-Control": "private, no-store",
-                "Content-Security-Policy": "default-src 'none'; sandbox",
-                "Referrer-Policy": "no-referrer",
-            },
-        )
-    return FileResponse(
-        path,
-        media_type=resolved if inline else "application/octet-stream",
-        headers={
-            "Content-Disposition": _content_disposition(filename, inline=inline),
-            # The load-bearing one: the media type is a string somebody
-            # outside this instance chose about a file they uploaded, so a
-            # browser must not be free to decide it knows better.
-            "X-Content-Type-Options": "nosniff",
-            "X-Frame-Options": "SAMEORIGIN",
-            # **`no-cache`, not `no-store`, and the difference is one fetch per
-            # image per drawer open.** These bytes are immutable: each file is
-            # written once under an id nothing rewrites. `no-store` would
-            # re-download every screenshot in a thread every time it is
-            # opened. `no-cache` still revalidates on each view — the response
-            # stays private and the check still runs — and `FileResponse`
-            # answers a matching `If-None-Match` with a 304. `get_screenshot`
-            # keeps `no-store` correctly: it serves a fixed filename that a
-            # re-upload really does replace.
-            "Cache-Control": "private, no-cache",
-            "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'",
-        },
+        headers |= {
+            "X-Frame-Options": "DENY",
+            "Cache-Control": "private, no-store",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "Referrer-Policy": "no-referrer",
+        }
+    return DisconnectAwareFileResponse(
+        path, media_type=resolved if inline else "application/octet-stream", headers=headers
     )
 
 
@@ -1391,12 +1377,11 @@ async def get_comment_upload(
     )
 
 
-def _link_not_found() -> HTTPException:
-    return _err(404, "issue_not_found", "no such file")
+_LINK_NOT_FOUND = (404, "issue_not_found", "no such file")
 
 
 @router.get(
-    "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}",
+    LINK_PATH_PREFIX + "/{issue_id}/{upload_id}/{expires}/{signature}",
     response_class=DisconnectAwareFileResponse,
     responses={200: {"content": {"application/octet-stream": {}}}},
 )
@@ -1428,13 +1413,13 @@ def download_linked_upload(issue_id: str, upload_id: str, expires: str, signatur
     from app.services.issue_file_links import verify
 
     if not ATTACHMENT_ID_RE.match(issue_id) or not ATTACHMENT_ID_RE.match(upload_id):
-        raise _link_not_found()
+        raise _err(*_LINK_NOT_FOUND)
     if not verify(issue_id, upload_id, expires, signature):
-        raise _link_not_found()
-    repo = _issues_repo()
-    upload = repo.get_upload(issue_id, upload_id)
-    if not upload or upload.get("removed_at") or not (upload_dir(issue_id) / upload_id).is_file():
-        raise _link_not_found()
+        raise _err(*_LINK_NOT_FOUND)
+    directory = upload_dir(issue_id)
+    upload = _issues_repo().get_upload(issue_id, upload_id)
+    if not upload or upload.get("removed_at") or not (directory / upload_id).is_file():
+        raise _err(*_LINK_NOT_FOUND)
 
     from src.audit_helpers import log_safe
 
@@ -1445,11 +1430,7 @@ def download_linked_upload(issue_id: str, upload_id: str, expires: str, signatur
         params={"upload_id": upload_id, "comment_id": str(upload["comment_id"])},
     )
     return _serve_stored_file(
-        upload_dir(issue_id),
-        upload_id,
-        filename=upload["filename"],
-        media_type=upload["media_type"],
-        download_only=True,
+        directory, upload_id, filename=upload["filename"], media_type=upload["media_type"], download_only=True
     )
 
 

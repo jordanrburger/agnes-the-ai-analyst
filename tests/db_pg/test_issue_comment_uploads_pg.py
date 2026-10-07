@@ -185,8 +185,9 @@ class TestTheLimits:
     def test_the_user_guide_names_the_same_limit_the_refusal_does(self):
         from pathlib import Path
 
-        from app.api.issues import _MAX_LINKED_UPLOAD_BYTES, _MAX_UPLOAD_BYTES
+        from app.api.issues import _MAX_LINKED_UPLOAD_BYTES
         from app.services.issue_file_links import size_in_mb
+        from src.models.issue_reports import WIRE_UPLOAD_MAX_BYTES as _MAX_UPLOAD_BYTES
 
         text = (Path(__file__).resolve().parents[2] / "app" / "user_docs" / "troubleshooting.md").read_text(
             encoding="utf-8"
@@ -203,7 +204,7 @@ class TestTheLimits:
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
         row = _report(c, tok)
         comment = _comment(c, tok, row["id"])
-        from app.api.issues import _MAX_UPLOAD_BYTES
+        from src.models.issue_reports import WIRE_UPLOAD_MAX_BYTES as _MAX_UPLOAD_BYTES
 
         r = _upload(c, tok, row["id"], comment["id"], data=b"x" * (_MAX_UPLOAD_BYTES + 1))
         assert r.status_code == 413, r.text
@@ -219,7 +220,7 @@ class TestTheLimits:
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
         row = _report(c, tok)
         comment = _comment(c, tok, row["id"])
-        from app.api.issues import _MAX_UPLOAD_BYTES
+        from src.models.issue_reports import WIRE_UPLOAD_MAX_BYTES as _MAX_UPLOAD_BYTES
 
         r = _upload(c, tok, row["id"], comment["id"], data=b"x" * (_MAX_UPLOAD_BYTES + 1))
         assert r.status_code == 413, r.text
@@ -629,7 +630,8 @@ class TestTheCapIsDecidedInTheDatabase:
         _pg_only(state_backend)
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
-        from app.api.issues import _MAX_UPLOAD_BYTES, upload_dir
+        from app.api.issues import upload_dir
+        from src.models.issue_reports import WIRE_UPLOAD_MAX_BYTES as _MAX_UPLOAD_BYTES
 
         row = _report(c, tok)
         comment = _comment(c, tok, row["id"])

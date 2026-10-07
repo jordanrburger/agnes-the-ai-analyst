@@ -100,6 +100,7 @@ const DETAIL = {
   context_json: { app_version: '1.2.3' },
   comment_count: 1,
   comments: [COMMENT],
+  max_upload_bytes: 50_000_000,
 }
 
 const DETAIL_HANDLERS: Record<string, Handler> = {

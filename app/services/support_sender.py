@@ -582,7 +582,7 @@ def _upload_bytes(upload: dict[str, Any]) -> bytes | SendResult:
     **Missing bytes are permanent**: Agnes is the only place they ever were,
     so no retry brings them back. Any other read failure is transient.
     """
-    from app.api.issues import _MAX_UPLOAD_BYTES, upload_dir
+    from app.api.issues import upload_dir
 
     upload_id = str(upload.get("id") or "")
     if not ATTACHMENT_ID_RE.match(upload_id):
@@ -597,9 +597,9 @@ def _upload_bytes(upload: dict[str, Any]) -> bytes | SendResult:
     except Exception:  # a read failure is this instance's, and may clear
         logger.warning("upload %s could not be read; will retry", upload_id, exc_info=True)
         return SendResult()
-    if len(data) > _MAX_UPLOAD_BYTES:
+    if len(data) > WIRE_UPLOAD_MAX_BYTES:
         return SendResult(
-            permanent_error=f"{len(data)} bytes is over the {_MAX_UPLOAD_BYTES} byte limit", attempted=False
+            permanent_error=f"{len(data)} bytes is over the {WIRE_UPLOAD_MAX_BYTES} byte limit", attempted=False
         )
     return data
 
@@ -1317,11 +1317,10 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
         # next line, not an event. Logging one per comment would add the
         # feature's highest-volume write to the audit trail while recording
         # no decision anybody made.
+        if links:
+            repo.mark_uploads_linked(str(comment["id"]), [upload_id for upload_id, _ in links])
         if not repo.mark_comment_external(
-            str(comment["id"]),
-            external_comment_id=result.external_id,
-            issue_key=issue_key,
-            linked_upload_ids=[upload_id for upload_id, _ in links],
+            str(comment["id"]), external_comment_id=result.external_id, issue_key=issue_key
         ):
             # Unlinked while in flight, and the tracker ACCEPTED it: the reply
             # is on a ticket the report no longer points at. Its id is not
@@ -1332,7 +1331,6 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
             stamp = f"reached {issue_key} after the report was unlinked from it; not re-sent"
             logger.warning("comment %s %s", comment["id"], stamp)
             repo.mark_comment_external_error(str(comment["id"]), error=stamp)
-            repo.mark_uploads_linked(str(comment["id"]), [upload_id for upload_id, _ in links])
             _stamp_refused_comment_files(
                 repo, str(comment["id"]), error="not in the thread: its comment reached a ticket since unlinked"
             )

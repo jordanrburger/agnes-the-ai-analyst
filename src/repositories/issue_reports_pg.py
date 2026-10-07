@@ -1283,7 +1283,7 @@ class IssueReportsPgRepository:
                      WHERE u.external_attachment_id IS NULL
                        AND u.external_error IS NULL
                        AND u.removed_at IS NULL
-                       AND u.size_bytes <= :wire_max_bytes
+                       AND u.size_bytes <= {WIRE_UPLOAD_MAX_BYTES}
                        AND u.next_attempt_at <= current_timestamp
                        AND c.{OUTBOUND_AUTHOR_KINDS_SQL}
                        AND c.external_comment_id IS NULL
@@ -1294,7 +1294,7 @@ class IssueReportsPgRepository:
                      LIMIT :limit
                     """
                 ),
-                {"limit": max(1, min(int(limit), 500)), "wire_max_bytes": WIRE_UPLOAD_MAX_BYTES},
+                {"limit": max(1, min(int(limit), 500))},
             ).mappings()
             return [dict(row) for row in rows]
 
@@ -2205,14 +2205,7 @@ class IssueReportsPgRepository:
             return None
         return {**row, "cleared_external_key": cleared, "released_comments": released_comments}
 
-    def mark_comment_external(
-        self,
-        comment_id: str,
-        *,
-        external_comment_id: str,
-        issue_key: str | None = None,
-        linked_upload_ids: Sequence[str] = (),
-    ) -> bool:
+    def mark_comment_external(self, comment_id: str, *, external_comment_id: str, issue_key: str | None = None) -> bool:
         """Record the id the tracker gave a comment Agnes sent.
 
         This is the echo guard: the next inbound snapshot carries that
@@ -2221,24 +2214,8 @@ class IssueReportsPgRepository:
         ``issue_key`` guards the write on the ticket the request went to (see
         :meth:`_ticket_guarded_update`). Returns whether it was recorded.
         """
-        followups: list[tuple[str, dict[str, Any]]] = []
-        if linked_upload_ids:
-            followups.append(
-                (
-                    (
-                        "UPDATE issue_comment_uploads SET link_sent_at = current_timestamp "
-                        "WHERE comment_id = :comment_id AND id = ANY(:ids)"
-                    ),
-                    {"comment_id": comment_id, "ids": list(linked_upload_ids)},
-                )
-            )
         return self._ticket_guarded_update(
-            "issue_comments",
-            comment_id,
-            "external_comment_id = :ext",
-            {"ext": external_comment_id},
-            issue_key,
-            followups=followups,
+            "issue_comments", comment_id, "external_comment_id = :ext", {"ext": external_comment_id}, issue_key
         )
 
     def _ticket_guarded_update(
@@ -2250,7 +2227,6 @@ class IssueReportsPgRepository:
         issue_key: str | None,
         *,
         lock_report: bool = False,
-        followups: Sequence[tuple[str, dict[str, Any]]] = (),
     ) -> bool:
         """An outcome the TRACKER returned, written only if it still applies.
 
@@ -2288,11 +2264,7 @@ class IssueReportsPgRepository:
                     ),
                     {"id": row_id},
                 )
-            written = bool(conn.execute(sa.text(f"UPDATE {table} SET {set_clause} WHERE {where}"), bound).rowcount)
-            if written:
-                for statement, statement_params in followups:
-                    conn.execute(sa.text(statement), statement_params)
-            return written
+            return bool(conn.execute(sa.text(f"UPDATE {table} SET {set_clause} WHERE {where}"), bound).rowcount)
 
     def set_screenshot(self, issue_id: str, relative_path: str) -> None:
         self._update(issue_id, "screenshot_path = :v", {"v": relative_path})
