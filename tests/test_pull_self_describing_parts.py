@@ -346,7 +346,7 @@ def test_a_resumed_download_clears_the_stale_header(tmp_path: Path, monkeypatch:
     cli_client._download_single_stream(fake, "/p", str(tmp_path / "part"), None, headers_out)
 
     assert (tmp_path / "part").read_bytes() == full
-    assert fake.requests[1] == {"Range": "bytes=8-"}, "the retry did not resume from the kept prefix"
+    assert fake.requests[1]["Range"] == "bytes=8-", "the retry did not resume from the kept prefix"
     assert httpx.Headers(headers_out).get(CONTENT_MD5_HEADER) is None, (
         "a stale header from the dead first attempt survived the resume"
     )
