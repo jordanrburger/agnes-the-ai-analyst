@@ -78,96 +78,6 @@ def test_client_pages_members_through_the_link_header(org):
     assert org.calls.count("GET /api/v1/groups/00gA/users") == 3
 
 
-def test_fetch_maps_a_login_to_group_names_case_insensitively(org):
-    from app.auth.group_sources import okta
-
-    result = okta.fetch("u1", "ALICE@example.com")
-    assert _keys(result) == {"okta:00gA": "grp_sales_viewer", "okta:00gB": "grp_sales_editor"}
-    assert _keys(okta.fetch("u2", "bob@example.com")) == {"okta:00gA": "grp_sales_viewer"}
-    assert _keys(okta.fetch("u3", "nobody@example.com")) == {}
-
-
-def test_fetch_requests_the_groups_scope_and_makes_no_per_user_calls(org):
-    from app.auth.group_sources import okta
-
-    okta.fetch("u1", "alice@example.com")
-    assert set().union(*org.token_scopes.values()) == {"okta.groups.read"}
-    assert not [c for c in org.calls if c.startswith("GET /api/v1/users")]
-
-
-def test_membership_is_cached_between_sign_ins(org):
-    from app.auth.group_sources import okta
-
-    okta.fetch("u1", "alice@example.com")
-    before = len(org.calls)
-    okta.fetch("u2", "bob@example.com")
-    assert len(org.calls) == before
-
-
-def test_fallback_group_name_falls_back_to_the_id(org, settings):
-    from app.auth.group_sources import okta
-
-    org.forbid_listing = True
-    org.hide_group_names = True
-    settings["groups"] = ["00gA"]
-    assert _keys(okta.fetch("u1", "alice@example.com")) == {"okta:00gA": "00gA"}
-
-
-def test_a_group_never_read_makes_the_fetch_unavailable(org):
-    from app.auth.group_sources import okta
-    from app.auth.group_sources.types import Unavailable
-
-    org.forbidden_groups = {"00gB"}
-    assert okta.fetch("u1", "alice@example.com") == Unavailable("group_forbidden")
-
-
-def test_new_groups_appear_on_the_next_refresh(org, monkeypatch):
-    from app.auth.group_sources import okta
-
-    assert set(_keys(okta.fetch("u1", "alice@example.com"))) == {"okta:00gA", "okta:00gB"}
-    org.group_names["00gC"] = "grp_sales_admin"
-    org.group_members["00gC"] = ["00u1"]
-    monkeypatch.setattr("app.auth.group_resync.RESYNC_INTERVAL_SECONDS", 0)
-    assert set(_keys(okta.fetch("u1", "alice@example.com"))) == {"okta:00gA", "okta:00gB", "okta:00gC"}
-
-
-def test_discovery_pages_the_group_listing(org):
-    from app.auth.group_sources import okta
-
-    org.page_size = 1
-    assert set(_keys(okta.fetch("u1", "alice@example.com"))) == {"okta:00gA", "okta:00gB"}
-    assert "okta:00gZ" not in _keys(okta.fetch("u1", "alice@example.com"))
-
-
-def test_refused_listing_falls_back_to_the_configured_ids(org, settings):
-    from app.auth.group_sources import okta
-
-    org.forbid_listing = True
-    settings["groups"] = ["00gA"]
-    assert _keys(okta.fetch("u1", "alice@example.com")) == {"okta:00gA": "grp_sales_viewer"}
-    result = okta.probe("alice@example.com")
-    assert (result.ok, result.discovery_path, result.listing_error) == (True, "fallback", "group_listing_forbidden")
-
-
-def test_refused_listing_without_ids_is_unavailable(org):
-    from app.auth.group_sources import okta
-    from app.auth.group_sources.types import Unavailable
-
-    org.forbid_listing = True
-    assert okta.fetch("u1", "alice@example.com") == Unavailable("group_listing_forbidden")
-
-
-def test_a_failed_refresh_keeps_the_last_known_members(org, monkeypatch):
-    from app.auth.group_sources import okta
-
-    assert len(okta.fetch("u1", "alice@example.com").groups) == 2
-    org.forbidden_groups = {"00gB"}
-    org.group_members["00gA"] = []
-    monkeypatch.setattr("app.auth.group_resync.RESYNC_INTERVAL_SECONDS", 0)
-    monkeypatch.setattr(okta, "_RETRY_SECONDS", 0)
-    assert _keys(okta.fetch("u1", "alice@example.com")) == {"okta:00gB": "grp_sales_editor"}
-
-
 def test_probe_reports_each_group_and_survives_a_403(org):
     from app.auth.group_sources import okta
 
@@ -205,3 +115,62 @@ def test_without_a_group_list_the_per_user_mode_is_unchanged(org, settings):
     result = okta.probe("alice@example.com")
     assert (result.ok, result.okta_user_id, result.group_reports) == (True, "00u1", ())
     assert set().union(*org.token_scopes.values()) == {"okta.users.read"}
+
+
+def test_probe_discovers_by_prefix_and_pages_the_listing(org):
+    from app.auth.group_sources import okta
+
+    org.page_size = 1
+    result = okta.probe("alice@example.com")
+    assert [r.id for r in result.group_reports] == ["00gA", "00gB"]
+    assert result.discovery_path == "discovery"
+
+
+def test_refused_listing_falls_back_to_the_configured_ids(org, settings):
+    from app.auth.group_sources import okta
+
+    org.forbid_listing = True
+    settings["groups"] = ["00gA"]
+    result = okta.probe("alice@example.com")
+    assert (result.ok, result.discovery_path, result.listing_error) == (True, "fallback", "group_listing_forbidden")
+    assert [r.id for r in result.group_reports] == ["00gA"]
+
+
+def test_an_empty_prefix_never_lists_groups(org, settings):
+    from app.auth.group_sources import okta
+
+    settings["group_prefix"] = ""
+    settings["groups"] = ["00gA"]
+    result = okta.probe("alice@example.com")
+    assert [r.id for r in result.group_reports] == ["00gA"]
+    assert not [c for c in org.calls if c == "GET /api/v1/groups"]
+
+
+def test_an_empty_prefix_without_ids_is_not_a_listing_of_everything(org, settings):
+    from app.auth.group_sources import okta
+
+    settings["group_prefix"] = ""
+    assert okta.probe("alice@example.com").error_code == "no_groups_found"
+    assert not [c for c in org.calls if c == "GET /api/v1/groups"]
+
+
+@pytest.mark.parametrize("prefix", ['grp"', "grp\\", "gr\np"])
+def test_an_unusable_prefix_is_unavailable_and_calls_nothing(org, settings, prefix):
+    from app.auth.group_sources import okta, okta_config
+
+    settings["group_prefix"] = prefix
+    assert okta_config.prefix_error(prefix)
+    assert okta.probe("alice@example.com").error_code == "bad_prefix"
+    assert not [c for c in org.calls if c == "GET /api/v1/groups"]
+
+
+def test_a_failed_listing_is_not_retried_inside_the_window(org):
+    from app.auth.group_sources import okta
+
+    org.forbid_listing = True
+    cfg = okta.okta_config.load()
+    client = okta._client(cfg, okta.okta_config.signing_key_pem())
+    for _ in range(3):
+        with pytest.raises(okta.OktaUnavailable):
+            okta._group_data(cfg, client)
+    assert org.calls.count("GET /api/v1/groups") == 1

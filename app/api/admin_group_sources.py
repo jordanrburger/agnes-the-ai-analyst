@@ -32,6 +32,7 @@ _HINTS = {
     "group_forbidden": "Okta refused to list this group's members. Ask the Okta admin to add the group to the app's allowed groups.",
     "group_listing_forbidden": "Okta refused to list groups. Ask the Okta admin to allow okta.groups.read for the app, or enter the group IDs to read.",
     "no_groups_found": "No Okta group matched the group prefix. Check the prefix, or enter the group IDs to read.",
+    "bad_prefix": "The group prefix is empty or contains quotes, backslashes or control characters.",
     "group_not_found": "Okta has no group with this ID.",
     "too_many_members": "The group has more members than can be read.",
 }
@@ -228,6 +229,9 @@ def put_okta_config(body: OktaConfigBody, user: dict = Depends(require_admin)) -
     client_id = body.client_id.strip()
     current = okta_config.load()
     values: dict[str, Any] = {"domain": domain, "client_id": client_id, "group_prefix": body.group_prefix.strip()}
+    prefix_problem = okta_config.prefix_error(values["group_prefix"])
+    if prefix_problem and (body.membership_mode or current.membership_mode) == "group":
+        raise HTTPException(status_code=422, detail=f"group_prefix: {prefix_problem}")
     if body.membership_mode is not None:
         if body.membership_mode not in okta_config.MEMBERSHIP_MODES:
             raise HTTPException(status_code=422, detail="membership_mode: must be 'user' or 'group'")

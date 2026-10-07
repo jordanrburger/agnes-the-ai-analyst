@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.auth.group_sources import okta_config
 from app.auth.group_sources.okta_client import GROUPS_SCOPE, OktaClient, OktaNotFound, OktaUnavailable
@@ -24,7 +24,8 @@ _RETRY_SECONDS = 60
 @dataclass
 class _GroupData:
     name: str = ""
-    members: frozenset[str] = frozenset()
+    by_address: dict[str, str] = field(default_factory=dict)
+    ids: frozenset[str] = frozenset()
     loaded: bool = False
     attempted_at: float = 0.0
     error: str = ""
@@ -120,12 +121,16 @@ def _read_group(client: OktaClient, group_id: str, name: str) -> _GroupData:
     try:
         members = client.list_group_members(group_id)
     except OktaNotFound:
-        data.error = "group_not_found"
+        _refuse(data, "group_not_found")
         return data
     except OktaUnavailable as exc:
-        data.error = "group_forbidden" if exc.code == "role_missing" else exc.code
+        if exc.code == "role_missing":
+            _refuse(data, "group_forbidden")
+        else:
+            data.error = exc.code
         return data
-    data.members = frozenset(addr for m in members for addr in (m.login, m.email) if addr)
+    data.by_address = {addr: m.id for m in members for addr in (m.login, m.email) if addr}
+    data.ids = frozenset(m.id for m in members)
     data.member_count = len(members)
     data.loaded = True
     data.error = ""
@@ -139,29 +144,39 @@ def _read_group(client: OktaClient, group_id: str, name: str) -> _GroupData:
     return data
 
 
+def _refuse(data: _GroupData, code: str) -> None:
+    data.loaded = False
+    data.by_address = {}
+    data.ids = frozenset()
+    data.member_count = 0
+    data.error = code
+
+
 def _discover(cfg: OktaConfig, client: OktaClient, now: float, force: bool) -> None:
     from app.auth.group_resync import RESYNC_INTERVAL_SECONDS
 
     key = (cfg.group_prefix, cfg.groups)
-    listed = _listing.get("groups") is not None and _listing.get("key") == key
-    wait = _RETRY_SECONDS if _listing.get("error") or not listed else RESYNC_INTERVAL_SECONDS
-    if not force and listed and now - _listing["at"] < wait:
-        return
     if _listing.get("key") != key:
         _listing.clear()
+    if "at" in _listing and not force:
+        wait = _RETRY_SECONDS if _listing.get("error") else RESYNC_INTERVAL_SECONDS
+        if now - _listing["at"] < wait:
+            return
     _listing["at"] = now
     _listing["key"] = key
+    if not cfg.group_prefix:
+        _listing.update(error="", path="fallback", groups={gid: "" for gid in cfg.groups})
+        return
     try:
         found = client.list_groups_by_prefix(cfg.group_prefix)
     except OktaUnavailable as exc:
         _listing["error"] = "group_listing_forbidden" if exc.code == "role_missing" else exc.code
-        if (_listing.get("groups") is None or _listing["path"] == "fallback") and cfg.groups:
-            _listing["groups"] = {gid: "" for gid in cfg.groups}
-            _listing["path"] = "fallback"
+        if cfg.groups:
+            _listing.update(path="fallback", groups={gid: "" for gid in cfg.groups})
+        elif _listing.get("path") != "discovery":
+            _listing.pop("groups", None)
         return
-    _listing["error"] = ""
-    _listing["path"] = "discovery"
-    _listing["groups"] = {g.id: g.name for g in found if g.type != "BUILT_IN"}
+    _listing.update(error="", path="discovery", groups={g.id: g.name for g in found})
 
 
 def _group_data(cfg: OktaConfig, client: OktaClient, *, force: bool = False) -> list[tuple[str, _GroupData]]:
@@ -170,8 +185,8 @@ def _group_data(cfg: OktaConfig, client: OktaClient, *, force: bool = False) -> 
     now = time.monotonic()
     with _lock:
         _discover(cfg, client, now, force)
-        if _listing.get("groups") is None:
-            raise OktaUnavailable(_listing.get("error") or "group_listing_forbidden")
+        if not _listing.get("groups"):
+            raise OktaUnavailable(_listing.get("error") or "no_groups_found")
         rows = []
         for group_id, name in _listing["groups"].items():
             data = _membership.get(group_id)
@@ -182,17 +197,51 @@ def _group_data(cfg: OktaConfig, client: OktaClient, *, force: bool = False) -> 
         return rows
 
 
-def _fetch_from_groups(cfg: OktaConfig, signing_key: str, email: str) -> FetchResult:
+def _held_groups(user_id: str) -> dict[str, str]:
+    from src.repositories import user_group_members_repo
+
+    return {
+        row["name"]: row.get("description") or ""
+        for row in user_group_members_repo().list_groups_with_meta_for_user(user_id)
+        if row.get("source") == SOURCE
+    }
+
+
+def _fetch_from_groups(cfg: OktaConfig, signing_key: str, user_id: str, email: str) -> FetchResult:
+    from src.repositories import group_sync_state_repo
+    from src.repositories.group_sync_state_pg import BindingConflictError
+
     try:
         rows = _group_data(cfg, _client(cfg, signing_key))
     except OktaUnavailable as exc:
         return Unavailable(exc.code)
-    if not all(data.loaded for _, data in rows):
-        return Unavailable(next(data.error for _, data in rows if not data.loaded))
+    repo = group_sync_state_repo()
+    state = repo.get(user_id, SOURCE) or {}
+    bound_id = state.get("external_id") if state.get("external_tenant") == cfg.domain else None
     address = email.strip().lower()
-    return Groups(
-        tuple(ExternalGroup(key=f"okta:{gid}", label=data.name or gid) for gid, data in rows if address in data.members)
-    )
+    candidates = {data.by_address[address] for _, data in rows if address in data.by_address}
+    okta_id = bound_id
+    if bound_id is None:
+        if len(candidates) > 1:
+            return Unavailable("ambiguous_login")
+        okta_id = next(iter(candidates), None)
+        if okta_id is not None:
+            try:
+                repo.link(user_id, SOURCE, external_id=okta_id, external_tenant=cfg.domain, login_at_link=address)
+            except BindingConflictError:
+                return Unavailable("binding_conflict")
+    elif bound_id not in {i for _, data in rows for i in data.ids} and candidates - {bound_id}:
+        return UserGone(conflict=True)
+    held = _held_groups(user_id)
+    groups = []
+    for gid, data in rows:
+        key = f"okta:{gid}"
+        if data.loaded:
+            if okta_id is not None and okta_id in data.ids:
+                groups.append(ExternalGroup(key=key, label=data.name or gid))
+        elif key in held:
+            groups.append(ExternalGroup(key=key, label=held[key] or data.name or gid))
+    return Groups(tuple(groups))
 
 
 def fetch(user_id: str, email: str) -> FetchResult:
@@ -204,7 +253,7 @@ def fetch(user_id: str, email: str) -> FetchResult:
     if not signing_key:
         return Unavailable("not_configured")
     if cfg.group_centric:
-        return _fetch_from_groups(cfg, signing_key, email)
+        return _fetch_from_groups(cfg, signing_key, user_id, email)
     repo = group_sync_state_repo()
     state = repo.get(user_id, SOURCE) or {}
     bound_id = state.get("external_id") if state.get("external_tenant") == cfg.domain else None
@@ -340,7 +389,7 @@ def _probe_groups(cfg: OktaConfig, signing_key: str, login: str) -> ProbeResult:
     mine = tuple(
         ProbeGroup(gid, data.name or gid, "OKTA_GROUP", True)
         for gid, data in rows
-        if data.loaded and address in data.members
+        if data.loaded and address in data.by_address
     )
     readable = any(data.loaded for _, data in rows)
     code = "" if readable else next((r.error_code for r in reports if r.error_code), "no_groups_found")

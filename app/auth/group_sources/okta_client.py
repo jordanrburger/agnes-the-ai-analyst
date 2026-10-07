@@ -15,7 +15,7 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
 from jwt.algorithms import ECAlgorithm
 
-from app.auth.group_sources import okta_keys
+from app.auth.group_sources import okta_config, okta_keys
 
 SCOPE = "okta.users.read"
 GROUPS_SCOPE = "okta.groups.read"
@@ -48,6 +48,7 @@ class OktaUser:
 
 @dataclass(frozen=True)
 class OktaMember:
+    id: str
     login: str
     email: str
 
@@ -269,22 +270,24 @@ class OktaClient:
         return self._paged(
             f"/api/v1/groups/{quote(group_id, safe='')}/users",
             lambda raw: OktaMember(
-                login=str(raw["profile"]["login"]).lower(), email=str(raw["profile"].get("email") or "").lower()
+                id=str(raw["id"]),
+                login=str(raw["profile"]["login"]).lower(),
+                email=str(raw["profile"].get("email") or "").lower(),
             ),
             "too_many_members",
         )
 
     def list_groups_by_prefix(self, prefix: str) -> list[OktaGroup]:
-        if '"' in prefix or "\\" in prefix:
-            return []
-        extra = {"search": f'profile.name sw "{prefix}"'} if prefix else None
+        if not prefix or okta_config.prefix_error(prefix):
+            raise OktaUnavailable("bad_prefix")
+        extra = {"search": f'profile.name sw "{prefix}"'}
         groups = self._paged(
             "/api/v1/groups",
             lambda raw: OktaGroup(id=str(raw["id"]), name=str(raw["profile"]["name"]), type=str(raw.get("type") or "")),
             "too_many_groups",
             extra,
         )
-        return [g for g in groups if g.name.lower().startswith(prefix.lower())]
+        return [g for g in groups if g.type != "BUILT_IN" and g.name.lower().startswith(prefix.lower())]
 
     def get_group_name(self, group_id: str) -> str:
         response = self._get(f"/api/v1/groups/{quote(group_id, safe='')}")

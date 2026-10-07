@@ -66,6 +66,12 @@ def groups_error(groups: tuple[str, ...]) -> str | None:
     return None
 
 
+def prefix_error(prefix: str) -> str | None:
+    if any(ch in prefix for ch in ('"', "\\")) or any(ord(ch) < 32 or ord(ch) == 127 for ch in prefix):
+        return "The group prefix must not contain quotes, backslashes or control characters."
+    return None
+
+
 def load() -> OktaConfig:
     from app import instance_config
 

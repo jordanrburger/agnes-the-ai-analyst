@@ -147,24 +147,104 @@ def test_unavailable_keeps_memberships(okta_org, alice):
     assert _state(alice["id"])["last_outcome"] == "unavailable:rate_limited"
 
 
-def test_group_mode_failed_refresh_keeps_memberships(okta_org, alice, settings, monkeypatch):
-    from app.auth.group_sources import okta
-
+@pytest.fixture
+def group_org(okta_org, settings):
     settings["membership_mode"] = "group"
     settings["group_prefix"] = "grp_sales_"
-    okta_org.group_names = {"00gA": "grp_sales_viewer"}
-    okta_org.group_members = {"00gA": ["00u1"]}
-    assert _refresh(alice) == "applied"
-    assert _groups(alice["id"]) == {"okta:00gA": "grp_sales_viewer"}
+    okta_org.group_names = {"00gA": "grp_sales_viewer", "00gB": "grp_sales_editor", "00gZ": "other_team"}
+    okta_org.group_members = {"00gA": ["00u1"], "00gB": ["00u1"], "00gZ": ["00u1"]}
+    return okta_org
+
+
+@pytest.fixture
+def fast_refresh(monkeypatch):
+    from app.auth.group_sources import okta
+
     monkeypatch.setattr("app.auth.group_resync.RESYNC_INTERVAL_SECONDS", 0)
     monkeypatch.setattr(okta, "_RETRY_SECONDS", 0)
-    okta_org.forbidden_groups = {"00gA"}
-    okta_org.group_members = {"00gA": []}
+
+
+def test_group_mode_mirrors_discovered_groups_by_prefix(group_org, alice):
+    assert _refresh(alice) == "applied"
+    assert _groups(alice["id"]) == {"okta:00gA": "grp_sales_viewer", "okta:00gB": "grp_sales_editor"}
+    assert set().union(*group_org.token_scopes.values()) == {"okta.groups.read"}
+    assert not [c for c in group_org.calls if c.startswith("GET /api/v1/users")]
+
+
+def test_group_mode_picks_up_new_groups(group_org, alice, fast_refresh):
+    _refresh(alice)
+    group_org.group_names["00gC"] = "grp_sales_admin"
+    group_org.group_members["00gC"] = ["00u1"]
+    _refresh(alice)
+    assert "okta:00gC" in _groups(alice["id"])
+
+
+def test_group_mode_failed_refresh_keeps_memberships(group_org, alice, fast_refresh):
+    _refresh(alice)
+    group_org.fail_with = 503
+    assert _refresh(alice) == "applied"
+    assert _groups(alice["id"]) == {"okta:00gA": "grp_sales_viewer", "okta:00gB": "grp_sales_editor"}
+
+
+def test_group_mode_one_refused_group_does_not_block_the_others(group_org, alice, fast_refresh):
+    group_org.forbidden_groups = {"00gB"}
     assert _refresh(alice) == "applied"
     assert _groups(alice["id"]) == {"okta:00gA": "grp_sales_viewer"}
-    okta_org.forbidden_groups = set()
+
+
+def test_group_mode_keeps_memberships_of_a_group_that_becomes_unreadable(group_org, alice, fast_refresh):
+    _refresh(alice)
+    group_org.forbidden_groups = {"00gB"}
+    group_org.group_members["00gA"] = []
     assert _refresh(alice) == "applied"
+    assert _groups(alice["id"]) == {"okta:00gB": "grp_sales_editor"}
+
+
+def test_group_mode_refused_listing_without_ids_changes_nothing(group_org, alice, fast_refresh):
+    _refresh(alice)
+    group_org.forbid_listing = True
+    from app.auth.group_sources import okta
+
+    okta.reset_clients()
+    assert _refresh(alice) == "unavailable"
+    assert _state(alice["id"])["last_outcome"] == "unavailable:group_listing_forbidden"
+    assert len(_groups(alice["id"])) == 2
+
+
+def test_group_mode_binds_the_okta_user_on_first_match(group_org, alice):
+    _refresh(alice)
+    assert _state(alice["id"])["external_id"] == "00u1"
+
+
+def test_group_mode_reassigned_email_does_not_inherit_groups(group_org, alice, fast_refresh):
+    _refresh(alice)
+    group_org.users.pop("00u1")
+    group_org.add_user("00u9", "alice@example.com")
+    group_org.group_members = {"00gA": ["00u9"], "00gB": [], "00gZ": []}
+    assert _refresh(alice) == "conflict"
     assert _groups(alice["id"]) == {}
+    assert _state(alice["id"])["external_id"] == "00u1"
+
+
+def test_group_mode_follows_the_bound_user_through_an_email_change(group_org, alice, fast_refresh):
+    _refresh(alice)
+    group_org.users["00u1"]["profile"]["login"] = "alice.new@example.com"
+    group_org.users["00u1"]["profile"]["email"] = "alice.new@example.com"
+    assert _refresh(alice) == "applied"
+    assert len(_groups(alice["id"])) == 2
+
+
+def test_group_mode_unbound_account_cannot_take_an_already_bound_okta_user(group_org, alice, pg_instance, fast_refresh):
+    from src.repositories import google_group_sync_state_repo, users_repo
+
+    _refresh(alice)
+    users_repo().create(id="u-eve", email="eve@example.com", name="Eve")
+    google_group_sync_state_repo().mark_google_sign_in("u-eve")
+    group_org.users["00u1"]["profile"]["email"] = "eve@example.com"
+    group_org.users["00u1"]["profile"]["login"] = "eve@example.com"
+    eve = {"id": "u-eve", "email": "eve@example.com", "kind": "human"}
+    assert _refresh(eve) == "unavailable"
+    assert _groups("u-eve") == {}
 
 
 def test_bound_user_keeps_memberships_when_the_app_loses_its_role(okta_org, alice):
