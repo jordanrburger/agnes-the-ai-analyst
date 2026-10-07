@@ -567,8 +567,6 @@ describe('ArtifactsFiltersPage', () => {
     await waitFor(() => expect(calls).toHaveLength(1))
     expect(calls[0]).not.toBe('public')
     await screen.findAllByText('Only the people and groups below can open it now')
-    // The toast sits outside the modal dialog, out of reach by keyboard, so the
-    // dialog repeats the last change with its own Undo.
     const status = within(share).getByRole('status')
     expect(status).toHaveTextContent('Only the people and groups below can open it now')
     await user.click(within(status).getByRole('button', { name: 'Undo' }))
@@ -660,8 +658,6 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Quarterly review')
     await user.click(screen.getByRole('button', { name: 'Actions for Quarterly review' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Share…' }))
-    // The drawer opens behind the dialog, which hides it from assistive tech
-    // while the dialog is open.
     let share = await screen.findByRole('dialog', { name: /^Share “/ })
     await waitFor(() =>
       expect(document.activeElement).toBe(

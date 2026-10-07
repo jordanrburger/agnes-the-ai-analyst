@@ -585,9 +585,6 @@
 .fbar-filter__btn:disabled:hover {
   border-color: var(--ds-border);
 }
-/* `trigger="add"`: the "+" that extends a row of chips. Chip height and
-   ghost by default, so it reads as the next chip rather than a toolbar
-   button; square when it is the icon alone. */
 .fbar-filter__add {
   display: inline-flex;
   align-items: center;
@@ -677,8 +674,6 @@
 .fbar-menu__opt[hidden] {
   display: none;
 }
-/* A fixed-vocabulary value no row carries right now: still offered (and
-   pickable, for a view meant for later), but quiet, its "0" saying why. */
 .fbar-menu__opt.fbar-menu__opt--empty {
   color: var(--ds-text-muted);
 }

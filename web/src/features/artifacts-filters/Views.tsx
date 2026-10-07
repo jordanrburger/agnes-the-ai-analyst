@@ -568,10 +568,7 @@ export function ViewBar({
   note: string | null
   emptyHint: string
   actions: ReactNode
-  /** The Filter button. While a view is created or edited, the page toolbar
-   *  steps aside and the card's own bottom row carries it, like Linear. */
   filter: ReactNode
-  /** Sort and Display, shown at the end of that row while editing. */
   tools: ReactNode
   narrow: boolean
   onCancel: () => void
@@ -579,9 +576,6 @@ export function ViewBar({
   onDelete?: () => void
 }) {
   if (!editing && !hasChips && !actions) return null
-  // The view's conditions: its chips, then "+" to add one, and the view's
-  // own options (sort, display) as icons at the end. One line where it fits,
-  // so the row reads as a definition rather than a second toolbar.
   const editRow = (
     <div
       className="fbar-viewbar tw:flex tw:items-center tw:gap-3"
@@ -649,9 +643,6 @@ export function ViewBar({
         onDelete={onDelete}
       />
 
-      {/* No overflow clipping on the card: the Filter menu opens out of this
-          row, and a clipping card would cut it off and scroll its header away
-          when the menu takes focus. The row rounds its own corners instead. */}
       <div
         style={{
           borderTop: `1px solid ${T.border}`,
@@ -678,8 +669,6 @@ function ViewHeader({
   editing: ViewEditing
   takenNames: readonly string[]
   narrow: boolean
-  /** What the view starts from and keeps besides its filters ("Starts from
-   *  All I can see · Sorted by title"), under the fields that name it. */
   note: string | null
   onCancel: () => void
   onSubmit: (draft: ViewDraft) => void

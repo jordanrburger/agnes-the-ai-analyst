@@ -3,10 +3,6 @@ import { createPortal } from 'react-dom'
 
 const DialogHostContext = createContext<HTMLElement | null>(null)
 
-/** Opt-in: inside another dialog (a design-system Modal), confirmations
- *  render into its top-level node rather than in place. In place they would
- *  sit inside the modal's scrolling body, which clips their backdrop to that
- *  body instead of covering the screen. Without a host, nothing changes. */
 export function DialogHost({ host, children }: { host: HTMLElement | null; children: ReactNode }) {
   return <DialogHostContext.Provider value={host}>{children}</DialogHostContext.Provider>
 }

@@ -15,8 +15,6 @@ export type Place =
 
 export const DESIGN_SYSTEMS_VIEW = 'design-systems'
 export const CONTENT_SYSTEMS_VIEW = 'content-systems'
-/** Tabs that list what artifacts are built with, not artifacts: no filters,
- *  details panel, bulk actions or saved views. */
 const LIBRARY_VIEWS = [DESIGN_SYSTEMS_VIEW, CONTENT_SYSTEMS_VIEW] as const
 type LibraryView = (typeof LIBRARY_VIEWS)[number]
 
@@ -162,9 +160,6 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
     const joined = joinValues(values)
     if (joined) out[key] = joined
   }
-  // Edited became single-choice and its last range was renamed: an older link
-  // or saved view may carry "Older" or several nested ranges, which meant the
-  // widest of them. Keep that one.
   if (out.edited) {
     const ranges = ['Today', 'Last 7 days', 'Last 30 days', 'Older than 30 days']
     const picked = splitValues(out.edited).map((v) => (v === 'Older' ? 'Older than 30 days' : v))

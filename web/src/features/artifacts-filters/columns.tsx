@@ -26,7 +26,6 @@ export type DetailsFocus = 'tags' | 'sharing'
 export interface FocusRequest {
   focus: DetailsFocus
   seq: number
-  /** The artifact it is for: the drawer may still show the previous one. */
   id: string
 }
 
@@ -469,13 +468,6 @@ function SelectCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
 const NO_HOVER =
   typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches === true
 
-/**
- * The grid card's preview with its selection checkbox in the corner, as in
- * Drive or Figma: shown on hover or keyboard focus, and on every card once
- * anything is selected (or always, on a touch screen), so picking several
- * stays one click each. The checkbox sits beside the preview, not in it,
- * because the preview is inert.
- */
 function GridPreview({
   row,
   ctx,
@@ -598,7 +590,6 @@ export function ArtifactCard({
 }: {
   row: ArtifactRowData
   ctx: RowContext
-  /** The grid's live preview, shown above the title. */
   preview?: ReactNode
 }) {
   const { label } = dateText(row.updated_at)

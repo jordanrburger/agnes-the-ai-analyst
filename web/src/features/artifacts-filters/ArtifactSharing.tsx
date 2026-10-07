@@ -491,9 +491,6 @@ export function ArtifactSharing({
   row: ArtifactRowData
   me: string | null
   onChanged: () => void
-  /** Also show the last change with its Undo inside these controls. In a
-   *  modal dialog the toast's Undo is outside the dialog, so keyboard and
-   *  screen-reader users could not reach it. */
   inlineUndo?: boolean
 }) {
   const [lastChange, setLastChange] = useState<{ text: string; undo?: () => void } | null>(null)

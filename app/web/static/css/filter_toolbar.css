@@ -1237,9 +1237,6 @@ button.fbar-card__access--fixed:hover svg { color: var(--ds-text-secondary); }
 /* The grid host's "nothing matches" line is a <p>, not a table row. */
 .fbar-cardsec .fbar-group__empty { font-size: 13px; color: var(--ds-text-muted); padding: 8px 4px; }
 .fbar-viewbar .fbar-chips { margin: 0; }
-/* In a view editor the "+" follows the chips, so it moves right with every
-   filter added. The menu hangs from the ROW's left edge instead of the button,
-   so ticking a value never slides the menu out from under the pointer. */
 .fbar-viewbar { position: relative; }
 .fbar-viewbar .fbar-filter { position: static; }
 .fbar-viewbar .fbar-menu { right: auto; left: 12px; }

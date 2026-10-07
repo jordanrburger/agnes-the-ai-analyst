@@ -68,10 +68,6 @@ export interface FacetFilterProps<T> {
   /** Shared with `FacetChips` via `useFacetMenu`; the menu keeps its own otherwise. */
   menu?: FacetMenu
   counts?: boolean
-  /** `add` is the trigger for a row of chips that defines something, as a
-   *  saved view's conditions do: a chip-height "+" after the chips (labelled
-   *  "Add filter" while there are none) and no count, since the chips beside
-   *  it already show what is applied. Defaults to the toolbar's Filter button. */
   trigger?: 'filter' | 'add'
 }
 
@@ -164,7 +160,6 @@ interface CatOptionsProps {
   options: string[]
   picked: readonly string[]
   counts?: Map<string, number>
-  /** Radios rather than checkboxes (`Facet.single`). */
   single?: boolean
   onToggle: (value: string) => void
   /** The options changed height; re-place them against the viewport. */
@@ -252,8 +247,6 @@ function CatOptions({
           key={v}
         >
           {single ? (
-            // A radio that can be cleared: picking the chosen one again
-            // drops it, as unticking a checkbox would.
             <input
               type="radio"
               name={`fbar-${label}`}
@@ -319,13 +312,7 @@ export function FacetFilter<T>({
   const cssMax = useRef<number | null>(null)
   const place = useCallback(() => placeSubmenu(menuEl.current, popEl.current), [])
 
-  // Before paint: clamp the menu to the room below its anchor and place the
   // open category's options; again whenever the page scrolls or resizes
-  // under them (capture phase, as the legacy script), and when the selection
-  // changes, since a new chip can wrap a row the menu hangs from (a view
-  // editor anchors it to the row, not the button). The menu's own scrolling
-  // re-places only — it cannot move the menu, and re-clamping on it is what
-  // fought the reader in the legacy script.
   useLayoutEffect(() => {
     if (!open) return
     const node = menuEl.current
@@ -617,8 +604,6 @@ export interface FacetChipsProps<T> {
   onChange: (next: FacetSelection) => void
   /** A chip's label reopens the Filter menu at its category (`FacetMenu.openAt`). */
   onEdit?: (key: string) => void
-  /** Off where every chip's × is enough and a "Clear all" would only crowd the
-   *  row, e.g. a saved view's conditions. On by default. */
   clearAll?: boolean
 }
 

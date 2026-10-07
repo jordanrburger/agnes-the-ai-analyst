@@ -68,8 +68,6 @@ export interface ArtifactDrawerProps {
   onPatch: (body: ArtifactPatch) => void
   onSetTags: (change: { add: string[]; remove: string[] }) => Promise<unknown>
   onSharingChanged: () => void
-  /** The focus request was acted on: the page clears it, so a drawer that
-   *  remounts (docked to sheet on resize) does not act on it again. */
   onFocusHandled?: () => void
   onTrash: () => void
   onRestore: () => void
@@ -78,9 +76,6 @@ export interface ArtifactDrawerProps {
 const SHEET_WIDTH = 'min(28rem, calc(100vw - 4rem))'
 const FOCUS_TRIES = 20
 const FOCUS_RETRY_MS = 100
-// One line per property, Linear-style: a muted label column and a value
-// column whose controls (status, access) sit on the same baseline as plain
-// values, so the block reads as a quiet list rather than a form.
 const PROPERTY_GRID = {
   display: 'grid',
   gridTemplateColumns: '6.5rem minmax(0, 1fr)',
@@ -90,9 +85,6 @@ const PROPERTY_GRID = {
   margin: 0,
 } as const
 const ROW = { minHeight: 32, display: 'flex', alignItems: 'center' } as const
-// Centred without a CSS translate: a translated box becomes the frame for
-// fixed-position children, which would shrink a confirmation's backdrop
-// ("Make it public?") to the Share dialog instead of the whole screen.
 const SHARE_DIALOG_POSITION = {
   translate: 'none',
   inset: 0,
@@ -127,7 +119,6 @@ function Property({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-/** A plain property value, inset to line up with the button-backed ones. */
 function Plain({ children, title }: { children: ReactNode; title?: string }) {
   return (
     <span className="tw:min-w-0 tw:truncate" title={title} style={VALUE_INSET}>
@@ -162,7 +153,6 @@ function Title({
 }) {
   const [editing, setEditing] = useState(false)
   const [hover, setHover] = useState(false)
-  // Touch screens have no hover and no double-click: keep the pencil visible.
   const [noHover] = useState(
     () => typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches === true,
   )
@@ -229,8 +219,6 @@ function Title({
         {row.title || 'Untitled artifact'}
       </h2>
       {canEdit && (
-        // Quiet until wanted: shown on hover, and always when it has
-        // keyboard focus, so the title reads as a title, not a form.
         <Button
           type="button"
           variant="invisible"
@@ -472,7 +460,6 @@ function VersionsActivity({ row, versions }: { row: ArtifactRowData; versions?: 
   )
 }
 
-/** Who may comment: part of who can do what, so it lives in the Share dialog. */
 function CommentRule({
   row,
   patching,
@@ -546,11 +533,9 @@ export function ArtifactDrawer({
   const agent = row.created_by_agent_name
   const edited = dateText(row.updated_at)
   const AccessIcon = row.access_label ? ACCESS_ICON[row.access_label] : undefined
-  // Open for one artifact only: selecting another row closes it.
   const [shareFor, setShareFor] = useState<string | null>(null)
   const shareOpen = shareFor === row.id
   const setShareOpen = (open: boolean) => setShareFor(open ? row.id : null)
-  // Opening Share by its button lands on the people search too, once it loads.
   const [shareFocus, setShareFocus] = useState(0)
   const [tagsFocus, setTagsFocus] = useState(0)
   const lastFocus = useRef({ share: 0, tags: 0 })
@@ -574,14 +559,9 @@ export function ArtifactDrawer({
   const focusHandled = useRef(onFocusHandled)
   focusHandled.current = onFocusHandled
   useEffect(() => {
-    // Act once per request, and only when the drawer shows its artifact: the
-    // request lands a render before the selection does. Placing the cursor
-    // runs in its own effect below, so clearing the request cannot cancel it.
     if (!requestSeq || requestSeq === handledSeq.current || requestId !== row.id) return
     handledSeq.current = requestSeq
     focusHandled.current?.()
-    // "Share…" from a row's menu opens the dialog and lands on its people
-    // search; "Tag…" lands on the tag picker.
     if (requestFocus === 'sharing') {
       if (shareable) {
         setShareFor(row.id)
@@ -747,7 +727,6 @@ export function ArtifactDrawer({
               </Button>
             </Tooltip>
           ) : (
-            // No hover on a phone: say how they got access, not only on hover.
             <span className="tw:flex tw:min-w-0 tw:flex-col tw:py-1" style={VALUE_INSET}>
               <span className="tw:inline-flex tw:items-center tw:gap-1.5">{accessLabel}</span>
               <span className="tw:text-xs" style={{ color: T.textMuted }}>
@@ -835,22 +814,14 @@ export function ArtifactDrawer({
           <Modal.Content
             size="medium"
             ref={setShareEl}
-            // The Modal portals to <body>; this attribute lets the SPA's theme
-            // (dark mode, instance brand) reach it as it reaches other portals.
             data-agnes-spa-portal=""
             style={SHARE_DIALOG_POSITION}
-            // Focus goes to the people search once it has loaded (above).
             onOpenAutoFocus={(event) => event.preventDefault()}
             onInteractOutside={(event) => {
-              // A sharing change shows a toast with Undo: using it must not
-              // close the dialog the change was made in.
               const target = event.target as Element | null
               if (target?.closest('[data-sonner-toaster]')) event.preventDefault()
             }}
             onEscapeKeyDown={(event) => {
-              // Escape belongs to an open confirmation first. The Modal stops
-              // the key from reaching the confirmation's own listener, so hand
-              // it over: a click on its backdrop is its dismiss.
               const confirm = shareEl?.querySelector<HTMLElement>('.modal-backdrop.is-open')
               if (!confirm) return
               event.preventDefault()

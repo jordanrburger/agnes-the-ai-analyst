@@ -5,8 +5,6 @@ import { DRAFT, FINAL, LIVE_DATA, STATIC_DATA, YOU, type FacetKey, type Place } 
 
 const DAY_MS = 86_400_000
 
-// Nested ranges, so Edited is single-choice: a row edited today is in all of
-// the first three. The last names its boundary rather than a bare "Older".
 export const EDITED = ['Today', 'Last 7 days', 'Last 30 days', 'Older than 30 days'] as const
 
 function startOfDay(date: Date): number {

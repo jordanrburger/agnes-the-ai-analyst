@@ -21,8 +21,6 @@ export function matchesContentSystem(row: ContentSystemRow, q: string | undefine
   )
 }
 
-/** The gallery's address for one: a built-in by its slug, anything else by
- *  its full reference (the server-rendered page resolves both). */
 export function contentSystemHref(row: ContentSystemRow): string {
   const slug = row.kind === 'starter' ? row.ref.split('/', 2)[1]?.split('@', 1)[0] : undefined
   return `/artifacts/content-systems/${slug ?? row.ref}`
@@ -91,11 +89,6 @@ function Group({
   )
 }
 
-/**
- * The content systems an artifact can follow, as on the server-rendered
- * gallery: document types (the outline) first, then writing styles (the
- * sentences). Each card opens that gallery's guide.
- */
 export function ContentSystemsList({
   rows,
   state,

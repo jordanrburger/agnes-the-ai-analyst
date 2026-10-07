@@ -302,7 +302,6 @@ export function ArtifactsFiltersPage({
   const query = listQuery(search)
   const isDesignSystems = place === 'design-systems'
   const isContentSystems = place === 'content-systems'
-  /** A tab of what artifacts are built with, not of artifacts. */
   const isLibrary = isDesignSystems || isContentSystems
   const list = useQuery({
     queryKey: KEYS.list(query),
@@ -380,8 +379,6 @@ export function ArtifactsFiltersPage({
     window.setTimeout(() => {
       document.querySelector<HTMLElement>('.fbar-filter__btn, .fbar-filter__add')?.focus()
     }, 0)
-    // In the view editor the last chip's × is all it took: no Clear all, so
-    // nothing to announce or undo beyond what the row already shows.
     if (editor) return
     toast.success('Cleared all filters', {
       id: 'filters-cleared',
@@ -559,8 +556,6 @@ export function ArtifactsFiltersPage({
     staleTime: 30_000,
   })
   const showDetails = (row: ArtifactRowData, focus?: DetailsFocus) => {
-    // A running count, so a cleared request never reuses a number a drawer
-    // has already handled.
     if (focus) {
       focusSeq.current += 1
       setFocusRequest({ focus, seq: focusSeq.current, id: row.id })

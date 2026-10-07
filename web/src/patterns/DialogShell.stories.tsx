@@ -59,8 +59,6 @@ export const Closed: Story = {
   args: { open: false },
 }
 
-/** Inside another dialog: `DialogHost` names that dialog's top node, so the
- *  confirmation covers the screen rather than the dialog's scrolling body. */
 export const InsideAnotherDialog: Story = {
   render: (args) => {
     const host = typeof document === 'undefined' ? null : document.body

@@ -50,8 +50,6 @@ export type Layout = 'list' | 'grid'
 export interface DisplayPrefs {
   group: Grouping
   hidden: readonly Property[]
-  /** Absent means the list: settings saved before the grid existed stay as
-   *  they were. */
   layout?: Layout
 }
 
@@ -226,8 +224,6 @@ export function groupRows(
     }))
 }
 
-/** Orders offered under Display. Best match exists only while searching,
- *  where it is also the default. */
 function sortsFor(search: FiltersSearch): Sort[] {
   return search.q ? ['relevance', 'updated', 'created', 'title'] : ['updated', 'created', 'title']
 }
@@ -240,8 +236,6 @@ export function DisplayMenu({
   onPatch,
 }: {
   prefs: DisplayPrefs
-  /** Ordering lives here with Grouping (as in Linear); the order itself is
-   *  part of the URL, so it is read from and written to the search. */
   search: FiltersSearch
   compact?: boolean
   onChange: (next: DisplayPrefs) => void

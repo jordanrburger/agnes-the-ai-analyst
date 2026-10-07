@@ -4,30 +4,17 @@ import { T } from '../artifacts-preview/styles'
 import type { ArtifactRowData } from '../artifacts-preview/types'
 import type { FiltersApi } from './api'
 
-/** The page is drawn at a desktop width and scaled down to the card, so a
- *  preview shows the artifact's real layout rather than a squeezed one. */
 const FRAME_WIDTH = 1280
 const FRAME_HEIGHT = 800
-/** A grid can hold dozens of cards: ask for this many codes at a time. */
 const MAX_LOADING = 3
 const EMBED_GATE = 'agnes-artifact-embed-gate'
 
-/** Past this, a frame that has not finished loading gives its slot back, so
- *  one slow artifact cannot hold up the rest of the grid. */
 const SLOT_TIMEOUT_MS = 15_000
-/** After a frame loads, wait this long for the reader host's "may not show
- *  this" message before revealing it, so its gate page never flashes. */
 const REVEAL_DELAY_MS = 150
 
 let loading = 0
 const waiting: (() => void)[] = []
 
-/**
- * Ask for one of the {@link MAX_LOADING} loading slots. `granted` runs with a
- * `free` callback once a slot is this caller's. The returned function gives
- * the request up: a waiting one leaves the queue, a granted one frees its
- * slot. Either is safe to call more than once.
- */
 export function acquireSlot(granted: (free: () => void) => void): () => void {
   let state: 'waiting' | 'granted' | 'done' = 'waiting'
   const free = () => {
@@ -52,7 +39,6 @@ export function acquireSlot(granted: (free: () => void) => void): () => void {
   }
 }
 
-/** For tests: how many slots are taken and how many requests wait. */
 export function slotState(): { loading: number; waiting: number } {
   return { loading, waiting: waiting.length }
 }
@@ -63,14 +49,6 @@ export function canPreview(row: ArtifactRowData): boolean {
 
 type State = 'waiting' | 'loading' | 'ready' | 'unavailable'
 
-/**
- * A read-only, scaled-down view of the artifact's current version for a grid
- * card. It loads only once the card is near the screen, through a one-time
- * embed code, in a sandboxed frame with no pointer events, so a click lands
- * on the card. The reader host renders it without live data or the reader
- * menu, as in the version compare view. Anything it cannot show — no reader
- * host, the trash, no access — leaves the quiet placeholder.
- */
 export function ArtifactPreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
   const box = useRef<HTMLDivElement | null>(null)
   const frame = useRef<HTMLIFrameElement | null>(null)
@@ -85,9 +63,6 @@ export function ArtifactPreview({ row, api }: { row: ArtifactRowData; api: Filte
   const [src, setSrc] = useState<string | null>(null)
   const [state, setState] = useState<State>(previewable ? 'waiting' : 'unavailable')
 
-  // Load once the card comes within 200px of the screen; unload once it is
-  // more than ~two screens away, so a long grid does not keep every page
-  // running. Coming back loads it again.
   useEffect(() => {
     const el = box.current
     if (!el || !previewable) return
@@ -166,8 +141,6 @@ export function ArtifactPreview({ row, api }: { row: ArtifactRowData; api: Filte
     }
   }, [near, previewable, version, row.id, row.url, api])
 
-  // The reader host answers a frame it may not show with a gate page that
-  // says so by message; keep the placeholder instead of that page.
   useEffect(() => {
     if (!src) return
     const onMessage = (event: MessageEvent) => {
@@ -185,9 +158,6 @@ export function ArtifactPreview({ row, api }: { row: ArtifactRowData; api: Filte
     <div
       ref={box}
       aria-hidden
-      // A picture of the page, not part of this one: nothing inside it takes
-      // focus or clicks (tabIndex alone leaves the frame's own links in the
-      // Tab order).
       inert
       data-preview={state}
       className="tw:relative tw:overflow-hidden tw:rounded-md"
