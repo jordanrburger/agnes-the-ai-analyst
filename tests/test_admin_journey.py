@@ -88,8 +88,8 @@ class TestChainShape:
         setup = resolve_journey()["setup"]
         steps = {s["key"]: s for s in setup["steps"]}
         earlier_all_done = all(steps[k]["done"] for k in _STEPS[:-1])
-        reached = admin_dashboard._area_people()["reached_non_admin"]
-        assert steps["verify"]["done"] == (earlier_all_done and reached > 0)
+        delivers = admin_dashboard._area_people()["delivers_to_person"]
+        assert steps["verify"]["done"] == (earlier_all_done and delivers)
 
     @staticmethod
     def _areas(monkeypatch, *, data=None, people=None, access=None):
@@ -101,7 +101,7 @@ class TestChainShape:
             "packages_with_tables": 2,
             "unpackaged": 0,
         }
-        base_people = {"people": 12, "groups": 4, "covered": 12, "uncovered": 0, "reached_non_admin": 10}
+        base_people = {"people": 12, "groups": 4, "covered": 12, "uncovered": 0, "delivers_to_person": True}
         base_access = {"packages": 3, "shared": 3, "unshared": 0, "grants": 3, "groups_granted": 2}
         monkeypatch.setattr(admin_dashboard, "_area_data", lambda: {**base_data, **(data or {})})
         monkeypatch.setattr(admin_dashboard, "_area_people", lambda: {**base_people, **(people or {})})
@@ -111,7 +111,7 @@ class TestChainShape:
         self._areas(
             monkeypatch,
             data={"unpackaged": 25},
-            people={"uncovered": 3, "covered": 9, "reached_non_admin": 7},
+            people={"uncovered": 3, "covered": 9},
             access={"unshared": 1, "shared": 2},
         )
         setup = resolve_journey()["setup"]
@@ -123,7 +123,7 @@ class TestChainShape:
         assert steps["share"]["health"]["level"] == "warn"
 
     def test_verify_stays_open_while_only_admins_are_reached(self, monkeypatch):
-        self._areas(monkeypatch, people={"reached_non_admin": 0})
+        self._areas(monkeypatch, people={"delivers_to_person": False})
         steps = {s["key"]: s for s in resolve_journey()["setup"]["steps"]}
         assert all(steps[k]["done"] for k in _STEPS[:-1])
         assert steps["verify"]["done"] is False
@@ -134,7 +134,7 @@ class TestChainShape:
         assert steps["verify"]["done"] is False
 
     @staticmethod
-    def _granted_group(*, with_table: bool):
+    def _granted_group(*, with_table: bool = True, status: str = "prod", requirement: str = "required"):
         from src.repositories import (
             data_packages_repo,
             resource_grants_repo,
@@ -142,42 +142,59 @@ class TestChainShape:
             user_groups_repo,
         )
 
-        suffix = "full" if with_table else "empty"
-        group = user_groups_repo().create(name=f"journey-{suffix}")
+        group = user_groups_repo().create(name="journey-analysts")
         packages = data_packages_repo()
         pkg_id = packages.create(
-            name=f"journey-{suffix}",
-            slug=f"journey-{suffix}",
+            name="journey-pkg",
+            slug="journey-pkg",
             description=None,
             icon=None,
             color=None,
             created_by="admin1",
+            status=status,
         )
         if with_table:
             table_registry_repo().register(id="journey_t", name="journey_t", query_mode="local")
             packages.add_table(pkg_id, "journey_t", added_by="admin1")
-        resource_grants_repo().create(group["id"], "data_package", pkg_id)
+        resource_grants_repo().create(group["id"], "data_package", pkg_id, requirement=requirement)
         return group["id"]
 
-    def test_reached_non_admin_counts_a_person_granted_a_package_with_tables(self, seeded_app):
+    @staticmethod
+    def _delivers_after_adding(member_id: str, **package) -> bool:
         from src.repositories import user_group_members_repo
 
-        before = admin_dashboard._area_people()["reached_non_admin"]
-        group_id = self._granted_group(with_table=True)
-        user_group_members_repo().add_member("analyst1", group_id, source="admin")
-        user_group_members_repo().add_member("admin1", group_id, source="admin")
-        assert admin_dashboard._area_people()["reached_non_admin"] == before + 1
+        assert admin_dashboard._area_people()["delivers_to_person"] is False
+        group_id = TestChainShape._granted_group(**package)
+        user_group_members_repo().add_member(member_id, group_id, source="admin")
+        return admin_dashboard._area_people()["delivers_to_person"]
+
+    def test_a_person_granted_a_package_with_tables_is_delivered_to(self, seeded_app):
+        assert self._delivers_after_adding("analyst1") is True
+
+    def test_an_admin_granted_a_package_is_not_the_person_it_reaches(self, seeded_app):
+        assert self._delivers_after_adding("admin1") is False
 
     def test_a_grant_to_an_empty_package_reaches_nobody(self, seeded_app):
-        from src.repositories import user_group_members_repo
+        assert self._delivers_after_adding("analyst1", with_table=False) is False
 
-        before = admin_dashboard._area_people()["reached_non_admin"]
-        group_id = self._granted_group(with_table=False)
-        user_group_members_repo().add_member("analyst1", group_id, source="admin")
-        assert admin_dashboard._area_people()["reached_non_admin"] == before
+    @pytest.mark.parametrize("status", ["draft", "coming-soon"])
+    def test_an_undeliverable_package_reaches_nobody(self, seeded_app, status):
+        assert self._delivers_after_adding("analyst1", status=status) is False
+
+    def test_an_unsubscribed_available_grant_reaches_nobody_in_classic_mode(self, seeded_app, monkeypatch):
+        import app.instance_config as instance_config
+
+        monkeypatch.setattr(instance_config, "get_stack_auto_membership", lambda: False)
+        assert self._delivers_after_adding("analyst1", requirement="available") is False
+
+    def test_an_available_grant_reaches_its_members_under_auto_membership(self, seeded_app, monkeypatch):
+        import app.instance_config as instance_config
+
+        monkeypatch.setattr(instance_config, "get_stack_auto_membership", lambda: True)
+        assert self._delivers_after_adding("analyst1", requirement="available") is True
 
     def test_a_system_identity_is_not_a_person_reached(self, seeded_app):
-        from src.repositories import user_group_members_repo, users_repo
+        from src.repositories import users_repo
         from src.service_accounts import SYSTEM_IDENTITY_EMAILS
 
         users = users_repo()
@@ -186,10 +203,7 @@ class TestChainShape:
         uid = existing["id"] if existing else "journey-system"
         if not existing:
             users.create(id=uid, email=email, name="System")
-        before = admin_dashboard._area_people()["reached_non_admin"]
-        group_id = self._granted_group(with_table=True)
-        user_group_members_repo().add_member(uid, group_id, source="admin")
-        assert admin_dashboard._area_people()["reached_non_admin"] == before
+        assert self._delivers_after_adding(uid) is False
 
     def test_every_journey_href_is_a_real_admin_route(self):
         """Same dead-link rule as the signal registry: these URLs are

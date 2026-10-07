@@ -537,7 +537,7 @@ def _area_people() -> dict:
 
     admin_members = members_of(admin_ids)
     covered = admin_members | members_of(granted_group_ids)
-    delivered = members_of(delivering_group_ids) - admin_members
+    candidates = members_of(delivering_group_ids) - admin_members
     covered_count = sum(1 for u in active_users if u["id"] in covered)
 
     return {
@@ -545,8 +545,22 @@ def _area_people() -> dict:
         "groups": len(groups),
         "covered": covered_count,
         "uncovered": len(active_users) - covered_count,
-        "reached_non_admin": sum(1 for u in active_users if u["id"] in delivered and is_person(u)),
+        "delivers_to_person": _delivers_to_a_person(
+            sorted(u["id"] for u in active_users if u["id"] in candidates and is_person(u)),
+            packages_with_tables,
+        ),
     }
+
+
+def _delivers_to_a_person(candidate_ids: list[str], packages_with_tables: set[str]) -> bool:
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import StackResolver
+
+    resolver = StackResolver()
+    return any(
+        any(entry.id in packages_with_tables for entry in resolver.stack(uid, ResourceType.DATA_PACKAGE))
+        for uid in candidate_ids
+    )
 
 
 def _area_access() -> dict:
@@ -818,7 +832,7 @@ def _build_steps(data: Optional[dict], people: Optional[dict], access: Optional[
         ),
     ]
 
-    chain_ok = all(s["done"] for s in steps) and p.get("reached_non_admin", 0) > 0
+    chain_ok = all(s["done"] for s in steps) and bool(p.get("delivers_to_person"))
     reach = min(p.get("covered", 0), p.get("people", 0))
     steps.append(
         _step(
