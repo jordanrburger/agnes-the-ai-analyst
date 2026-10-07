@@ -724,7 +724,7 @@ remain in the table above either way.">Failing tools in this window</h3>
   }
   //  The stored value is the file-shape discriminator; these are what an
   //  operator calls the two surfaces.
-  const SOURCE_LABELS = { chat: 'Web chat', cli: 'All coding clients', upload: 'Uploaded', telemetry: 'Telemetry' };
+  const SOURCE_LABELS = { chat: 'Web chat', cli: 'All coding clients', upload: 'Uploaded', telemetry: 'Telemetry', 'telemetry+upload': 'Uploaded + telemetry' };
   const IDENTITY_LABELS = { claimed: 'Claimed', assigned: 'Assigned', unassigned: 'Unassigned' };
   const IDENTITY_TITLES = {
     claimed: 'Attributed on the client’s word (a shared token naming an e-mail), not the person’s own token.',
@@ -733,7 +733,7 @@ remain in the table above either way.">Failing tools in this window</h3>
   };
   function sourceCell(r) {
     const label = (SOURCE_LABELS[r.source] || r.source || '—') + (r.client === 'codex' ? ' · Codex' : '');
-    const chip = '<span class="sx-src-chip' + (r.source === 'telemetry' ? ' is-telemetry' : '') + '">'
+    const chip = '<span class="sx-src-chip' + (String(r.source || '').startsWith('telemetry') ? ' is-telemetry' : '') + '">'
       + escapeHtml(label) + '</span>';
     if (!r.identity || r.identity === 'verified') return chip;
     return chip + ' <span class="sx-src-chip is-' + escapeHtml(r.identity) + '" title="'

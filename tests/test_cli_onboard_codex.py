@@ -107,7 +107,10 @@ def test_codex_install_hint_names_the_package():
 
 
 def test_preflight_lists_only_what_the_selected_clients_need(monkeypatch):
+    from cli.clients import codex
+
     monkeypatch.setattr(onb.shutil, "which", lambda name: None)
+    monkeypatch.setattr(codex, "_app_bundled_codex", list)
     detail = onb._step_preflight(["codex"])["detail"]
     assert "codex" in detail and "claude" not in detail
     detail = onb._step_preflight(["claude-code", "codex"])["detail"]
@@ -194,3 +197,18 @@ def test_codex_only_onboarding_leaves_the_claude_project_marketplace_alone(monke
     called.clear()
     onb._step_marketplace(workspace=tmp_path, quiet=True, clients=["claude-code", "codex"])
     assert called == ["claude-project"]
+
+
+def test_preflight_and_handoff_use_the_chatgpt_app_codex(monkeypatch, tmp_path):
+    from cli.clients import codex
+
+    bundled = tmp_path / "Chat GPT.app" / "Contents" / "Resources" / "codex"
+    bundled.parent.mkdir(parents=True)
+    bundled.write_text("#!/bin/sh\n")
+    bundled.chmod(0o755)
+    monkeypatch.setattr(onb.shutil, "which", lambda name: "/usr/bin/git" if name == "git" else None)
+    monkeypatch.setattr(codex, "_app_bundled_codex", lambda: [bundled])
+    assert onb._step_preflight(["codex"])["status"] == "ok"
+    monkeypatch.setattr(onb.sys, "platform", "darwin")
+    command = onb._open_workspace_command(tmp_path, "codex")
+    assert command.endswith(f"&& '{bundled}'")

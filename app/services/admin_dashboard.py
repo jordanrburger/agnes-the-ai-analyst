@@ -515,29 +515,86 @@ def _area_people() -> dict:
 
     groups = user_groups_repo().list_all()
     active_users = [u for u in users_repo().list_all() if u.get("active", True)]
-    granted_group_ids = {g["group_id"] for g in _data_package_grants()}
+    grants = _data_package_grants()
+    granted_group_ids = {g["group_id"] for g in grants}
 
     everyone_ids = {g["id"] for g in groups if g.get("is_system") and g.get("name") == "Everyone"}
     admin_ids = {g["id"] for g in groups if g.get("is_system") and g.get("name") == "Admin"}
 
     members = user_group_members_repo()
-    if granted_group_ids & everyone_ids:
-        # Auto-membership: a grant to Everyone covers every account.
-        uncovered = 0
-        covered_count = len(active_users)
-    else:
-        covered: set[str] = set()
-        for gid in granted_group_ids | admin_ids:  # admins have god-mode
-            # `list_members_for_group` joins users — `id` is the USER id.
-            covered.update(m["id"] for m in members.list_members_for_group(gid))
-        covered_count = sum(1 for u in active_users if u["id"] in covered)
-        uncovered = len(active_users) - covered_count
+
+    def members_of(group_ids: set[str]) -> set[str]:
+        if group_ids & everyone_ids:
+            return {u["id"] for u in active_users}
+        out: set[str] = set()
+        for gid in group_ids:
+            out.update(m["id"] for m in members.list_members_for_group(gid))
+        return out
+
+    admin_members = members_of(admin_ids)
+    covered = admin_members | members_of(granted_group_ids)
+    covered_count = sum(1 for u in active_users if u["id"] in covered)
 
     return {
         "people": len(active_users),
         "groups": len(groups),
         "covered": covered_count,
-        "uncovered": uncovered,
+        "uncovered": len(active_users) - covered_count,
+        **_delivery(active_users, grants, admin_members),
+    }
+
+
+_DELIVERY_CONFIRMATIONS = 3
+
+
+def _delivery(
+    active_users: list[dict],
+    grants: list[dict],
+    admin_members: set[str],
+) -> dict:
+    from app.instance_config import get_stack_auto_membership
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import HIDDEN_STATUSES, UNDELIVERABLE_STATUSES, StackResolver
+    from src.grant_scopes import EVERYONE
+    from src.repositories import data_packages_repo, user_group_members_repo, user_stack_subscriptions_repo
+    from src.service_accounts import is_person
+
+    packages = data_packages_repo()
+    with_tables = {pid for pid, ids in packages.list_member_ids_bulk().items() if ids}
+    deliverable = {
+        p["id"]
+        for p in packages.list(limit=100000)
+        if p["id"] in with_tables and (p.get("status") or "prod") not in HIDDEN_STATUSES | UNDELIVERABLE_STATUSES
+    }
+    people = {u["id"] for u in active_users if is_person(u)} - admin_members
+    auto_membership = get_stack_auto_membership()
+    members = user_group_members_repo()
+    subscriptions = user_stack_subscriptions_repo()
+
+    candidates: set[str] = set()
+    reaching_packages: set[str] = set()
+    for grant in grants:
+        if grant["resource_id"] not in deliverable:
+            continue
+        if grant.get("scope") == EVERYONE:
+            audience = set(people)
+        else:
+            audience = {m["id"] for m in members.list_members_for_group(grant["group_id"])} & people
+        if grant.get("requirement") != "required" and not auto_membership:
+            audience &= set(subscriptions.list_users_subscribed_to("data_package", grant["resource_id"]))
+        if audience:
+            candidates |= audience
+            reaching_packages.add(grant["resource_id"])
+
+    resolver = StackResolver()
+    delivered = any(
+        any(entry.id in deliverable for entry in resolver.stack(uid, ResourceType.DATA_PACKAGE))
+        for uid in sorted(candidates)[:_DELIVERY_CONFIRMATIONS]
+    )
+    return {
+        "delivers_to_person": delivered,
+        "reached_people": len(candidates) if delivered else 0,
+        "reached_packages": len(reaching_packages) if delivered else 0,
     }
 
 
@@ -810,13 +867,9 @@ def _build_steps(data: Optional[dict], people: Optional[dict], access: Optional[
         ),
     ]
 
-    # Step six is the chain read back to front: it is done only when nothing
-    # earlier is merely "done" while still broken. It is deliberately the one
-    # step whose completion an admin cannot tick by visiting a page — "did my
-    # change actually reach anyone?" is the question the product could not
-    # answer at all before.
-    chain_ok = all(s["done"] for s in steps) and not (unhealthy_sources or unpackaged or uncovered or unshared)
-    reach = min(p.get("covered", 0), p.get("people", 0))
+    chain_ok = all(s["done"] for s in steps) and bool(p.get("delivers_to_person"))
+    reached_people = p.get("reached_people", 0)
+    reached_packages = p.get("reached_packages", 0)
     steps.append(
         _step(
             "verify",
@@ -825,21 +878,18 @@ def _build_steps(data: Optional[dict], people: Optional[dict], access: Optional[
             # makes this row a "could not be checked", never a green tick.
             area=(access if None not in (data, people, access) else None),
             done=chain_ok,
-            # Reports what HAS reached people even while the step is open —
-            # "nothing has reached anyone" would be a plain falsehood on an
-            # instance whose only unfinished step is "invite your team".
             detail=(
-                f"{reach} {_plural(reach, 'person', 'people')} can pull "
-                f"{a.get('shared', 0)} {_plural(a.get('shared', 0), 'package', 'packages')}"
+                f"{reached_packages} {_plural(reached_packages, 'package reaches', 'packages reach')} "
+                f"{reached_people} {_plural(reached_people, 'person', 'people')} besides admins"
                 f"{'.' if chain_ok else ' so far.'}"
-                if reach and a.get("shared")
-                else "Nothing has reached anyone yet."
+                if p.get("delivers_to_person")
+                else "No package has reached anyone besides admins yet."
             ),
             why=(
                 "Simulate a person to see the instance exactly as their groups leave it — the packages, "
                 "tools and library they get — before they tell you something is missing."
             ),
-            facts=[{"n": reach, "label": "reached"}],
+            facts=[{"n": reached_people, "label": "reached"}],
             # The Simulate LENS, not the Access workspace: Simulate is a real
             # URL (`?lens=simulate`), and a CTA that says "Simulate a person"
             # while landing on the grant editor is the one broken promise this

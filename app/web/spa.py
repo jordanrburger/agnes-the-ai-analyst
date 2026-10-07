@@ -222,6 +222,12 @@ def _table_exists(table_id: str, user: dict[str, Any]) -> bool:
     return table_registry_repo().get(table_id) is not None
 
 
+def _recipe_slug_exists(slug: str, user: dict[str, Any]) -> bool:
+    from app.api.recipes import visible_recipe_by_slug
+
+    return visible_recipe_by_slug(slug, user) is not None
+
+
 def _data_package_slug_exists(slug: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_packages_repo
 
@@ -315,6 +321,7 @@ ENTITIES: dict[str, EntityLookup] = {
         splat_exists=_semantic_object_exists,
     ),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found"),
+    "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
 }
 
 
@@ -872,4 +879,5 @@ def build_spa_router(routes: list[SpaRoute]) -> APIRouter:
     return router
 
 
-spa_router = build_spa_router(load_spa_routes())
+SPA_ROUTES: Final = load_spa_routes()
+spa_router = build_spa_router(SPA_ROUTES)

@@ -412,6 +412,14 @@
       "shared": []
     },
     {
+      "route": "/catalog/r/{slug}",
+      "heads": {
+        "jinja": ["app/web/templates/catalog_recipe_detail.html"],
+        "react": ["web/src/routes/catalog/r/$slug.tsx", "web/src/features/catalog-recipe-detail/"]
+      },
+      "shared": []
+    },
+    {
       "route": "/catalog/p/{slug}",
       "heads": {
         "jinja": ["app/web/templates/catalog_package_detail.html"],
@@ -445,6 +453,25 @@
         "react": [
           "web/src/routes/semantic-layer/$slug/$.tsx",
           "web/src/features/semantic-object-detail/"
+        ]
+      },
+      "shared": []
+    },
+    {
+      "route": "/admin/chat",
+      "heads": {
+        "jinja": ["app/web/templates/admin_chat.html"],
+        "react": ["web/src/routes/admin/chat.tsx", "web/src/features/admin-chat/"]
+      },
+      "shared": []
+    },
+    {
+      "route": "/admin/datasource-credentials",
+      "heads": {
+        "jinja": ["app/web/templates/admin_datasource_credentials.html"],
+        "react": [
+          "web/src/routes/admin/datasource-credentials.tsx",
+          "web/src/features/datasource-credentials/"
         ]
       },
       "shared": []

@@ -26,6 +26,7 @@ from pydantic import BaseModel
 
 from app.api.tokens import CreateTokenRequest, CreateTokenResponse, mint_pat
 from app.auth.access import require_admin
+from app.auth.pat_resolver import TELEMETRY_SCOPE
 from app.auth.dependencies import require_session_token
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, use_pg, users_repo
@@ -159,12 +160,19 @@ async def mint_service_account_token(
     treats any `users` row as a first-class PAT holder regardless of `kind`).
     """
     account = _get_service_account_or_404(service_account_id)
+    if payload.scope == TELEMETRY_SCOPE and payload.ttl_seconds is not None:
+        raise HTTPException(status_code=400, detail="A telemetry token never expires; ttl_seconds is not allowed")
     result = mint_pat(account["id"], account["email"], payload)
     log_safe(
         user_id=admin["id"],
         action="token.create",
         resource=f"token:{result.id}",
-        params={"name": payload.name, "surface": payload.surface, "for_user_id": account["id"]},
+        params={
+            "name": payload.name,
+            "surface": payload.surface,
+            "scope": payload.scope,
+            "for_user_id": account["id"],
+        },
     )
     return result
 

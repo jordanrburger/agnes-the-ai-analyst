@@ -20,7 +20,6 @@ GET /api/admin/dashboard/signals
 GET /api/admin/data-packages
 GET /api/admin/data-packages/{pkg_id}
 GET /api/admin/data-sources/{source_type}/tables
-GET /api/admin/datasource-secrets
 GET /api/admin/discover-tables
 GET /api/admin/doctor/support
 GET /api/admin/groups/member-search
@@ -235,7 +234,6 @@ PATCH /api/collections/{collection_id}
 PATCH /api/me/display-name
 PATCH /api/memory/admin/{item_id}
 POST /api/admin/analytics/migrate
-POST /api/admin/bigquery/test-connection
 POST /api/admin/cache-warmup/run
 POST /api/admin/configure
 POST /api/admin/contributed-skills
@@ -342,7 +340,6 @@ POST /api/admin/telemetry/prune
 POST /api/admin/telemetry/reprocess
 POST /api/admin/uploads/cover-image
 POST /api/admin/users/{user_id}/revoke-sessions
-POST /api/admin/validate-gws-credentials
 POST /api/agents/{agent_id}/builder/engine-reply
 POST /api/agents/{agent_id}/builder/turn
 POST /api/auth/keboola/projects

@@ -55,7 +55,9 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
+from starlette.requests import ClientDisconnect
 
+from app.api import broker_count_tokens_cache
 from app.api.broker_agent_policy import (
     cached_month_total,
     check_budget,
@@ -1634,7 +1636,10 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         llm_scope_session = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
         if llm_scope_session is None:
             raise HTTPException(status_code=401, detail="ticket_session_gone")
-    raw_body = await request.body()
+    try:
+        raw_body = await request.body()
+    except ClientDisconnect:
+        return Response(status_code=499)
     headers = {
         k: v
         for k, v in request.headers.items()
@@ -1929,6 +1934,14 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         if use_dispatcher
         else (vertex_upstream_base(getattr(chat_cfg, "vertex_region", "")) if vertex_mode else _ANTHROPIC_BASE_URL)
     )
+    count_tokens_key: Optional[str] = None
+    if is_count_tokens_post:
+        count_tokens_key = broker_count_tokens_cache.cache_key(
+            upstream_base, outbound_path, request.url.query, outbound_body, headers
+        )
+        cached_count = broker_count_tokens_cache.get(count_tokens_key)
+        if cached_count is not None:
+            return Response(content=cached_count.content, status_code=200, media_type=cached_count.media_type)
     # Stream-open the upstream call: status + headers arrive immediately, the
     # body stays unread. A 2xx SSE completion is then forwarded chunk-by-chunk
     # (StreamingResponse below) instead of buffered whole — buffering here
@@ -2486,6 +2499,11 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             cost_usd=record.cost_usd if record is not None else None,
             workload=completion_context.workload if completion_context is not None else None,
             upstream_error_type=refusal,
+        )
+
+    if count_tokens_key is not None:
+        broker_count_tokens_cache.put(
+            count_tokens_key, resp.status_code, resp.content, resp.headers.get("content-type")
         )
 
     return _to_response(resp, budget_headers)
