@@ -3430,14 +3430,18 @@ only while the `wallet` switch is on; `wallet_paid_fetch` mints the
 idempotency key when the caller sends none and returns it, decodes a UTF-8
 body to text capped at 200 KB, and runs without an approval card on both
 engines because the mandate is the approval.
-`POST /purchases` takes `{url, method, body_base64?, headers?, max_amount_usd,
-purpose, expected_deliverable, idempotency_key, quote_only?}`; the server fetches the HTTPS
+`POST /purchases` takes `{url, method, body_base64?, headers?, max_amount_usd?,
+purpose, expected_deliverable, idempotency_key, quote_only?}`; `max_amount_usd`
+is required and positive for a purchase, and a `quote_only` call may omit it or
+send `0`. The server fetches the HTTPS
 URL and, when the merchant answers 402 with x402 terms, pays it from the Agent
 Wallet within the agent's Spending Mandate, then returns `{paid, delivered,
 state, purchase_id, amount_usd, merchant, status, headers, body_base64,
 truncated, response_available}`. With `quote_only: true` it stops after
-checking the terms against the wallet, the mandate, `max_amount_usd` and the
-merchant, and returns `{quoted: true, amount_usd, merchant, pay_to, network,
+checking the terms against the wallet, the mandate, `max_amount_usd` (when
+given) and the merchant, including the per-purchase limits the purchase would
+hit (`over_purchase_cap` for the mandate's per-purchase cap or the merchant's
+published maximum, `over_instance_ceiling`), and returns `{quoted: true, amount_usd, merchant, pay_to, network,
 asset, resource}` with nothing reserved, signed or paid (audited as
 `wallet.quote`, not `wallet.purchase`); a resource that is not behind a paywall
 comes back unpaid as usual. Repeating an `idempotency_key` with the same
@@ -3445,7 +3449,9 @@ request returns the stored result instead of paying again. Every refusal is
 `402 {error, detail}` with `error` naming the reason (`wallet_disabled`,
 `no_active_mandate`, `mandate_exhausted`, `over_max_amount`, `mandate_changed`,
 `mandate_task_not_actionable` (the intent check found the mandate's task describes
-nothing to buy; its funding person edits the task), ...); malformed
+nothing to buy; its funding person edits the task), `intent_rejected` (its
+`detail` gives the check's reason, flattened to one line and length-capped, and
+quotes the mandate task it was judged against), ...); malformed
 input is `422 invalid_request`, an unreachable merchant `502
 merchant_unreachable`, an unreachable chain `503 chain_unavailable`, and any
 other failure `503 purchase_failed` with no detail. `GET

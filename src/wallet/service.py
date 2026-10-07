@@ -7,6 +7,7 @@ import json
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, Protocol
 from urllib.parse import parse_qs, urlsplit
 
@@ -17,7 +18,7 @@ from src.net.ssrf_safe_client import SSRFRejected, build_async_client
 from src.wallet import access_adapters
 from src.wallet.access_network import credential_scope
 from src.wallet.chain import ChainUnavailable
-from src.wallet.limits import ReservationSettings, month_bounds
+from src.wallet.limits import ReservationSettings, first_violation, month_bounds, per_purchase_checks
 from src.wallet.merchants import canonical_origin, check_payee, manifest_facts
 from src.wallet.networks import BASE_SEPOLIA, Network, network_for
 from src.wallet.refusals import Refusal, WalletRefused
@@ -233,15 +234,31 @@ def _adapter_for_url(url: str) -> access_adapters.AccessAdapter | None:
     return next((a for a in access_adapters.ADAPTERS.values() if a.matches_purchase_url(url)), None)
 
 
-def validate_purchase_request(req: PurchaseRequest) -> int:
+def validate_purchase_request(req: PurchaseRequest) -> int | None:
     method = req.method.strip().upper()
     if not method.isalpha():
         raise InvalidPurchaseRequest("method must be an HTTP method name")
     try:
         canonical_origin(req.url)
-        return usd_to_atomic(req.max_amount_usd)
+        return _caller_cap(req)
     except ValueError as exc:
         raise InvalidPurchaseRequest(str(exc)) from None
+
+
+def _caller_cap(req: PurchaseRequest) -> int | None:
+    raw = (req.max_amount_usd or "").strip()
+    if req.quote_only and (not raw or _is_zero(raw)):
+        return None
+    if not raw:
+        raise ValueError("max_amount_usd is required to buy; only a quote_only call may omit it")
+    return usd_to_atomic(raw)
+
+
+def _is_zero(raw: str) -> bool:
+    try:
+        return Decimal(raw) == 0
+    except InvalidOperation:
+        return False
 
 
 def _prepare(req: PurchaseRequest) -> _Prepared:
@@ -307,6 +324,15 @@ def _reservation_settings() -> ReservationSettings:
         max_purchase_atomic=usd_to_atomic(str(get_value("wallet", "max_purchase_usd", default="5"))),
         reserved_lease_s=int(get_value("wallet", "reserved_lease_seconds", default=60)),
     )
+
+
+def _check_per_purchase_caps(
+    requirement: PaymentRequirement, mandate: dict[str, Any], merchant: dict[str, Any] | None
+) -> None:
+    checks = per_purchase_checks(mandate, merchant, _reservation_settings().max_purchase_atomic)
+    violation = first_violation(requirement.amount, checks)
+    if violation is not None:
+        raise WalletRefused(violation)
 
 
 def _request_timeout() -> float:
@@ -518,9 +544,11 @@ class WalletService:
                 )
             requirement = self._requirement(first, network, max_atomic)
             if req.quote_only and req.kind == "access":
+                _check_per_purchase_caps(requirement, mandate, None)
                 return await self._access_quote(repo, requirement, prepared.url)
             merchant = await self._known_merchant(repo, spender, requirement, prepared.url, network, started)
             if req.quote_only:
+                _check_per_purchase_caps(requirement, mandate, merchant)
                 return PurchaseQuote(
                     amount_usd=atomic_to_usd(requirement.amount),
                     merchant=_merchant_view(merchant),
@@ -606,13 +634,13 @@ class WalletService:
             resource=requirement.resource or url,
         )
 
-    def _requirement(self, first: _Response, network: Network, max_atomic: int) -> PaymentRequirement:
+    def _requirement(self, first: _Response, network: Network, max_atomic: int | None) -> PaymentRequirement:
         if len(first.headers.get("payment-required", "")) > MAX_PAYMENT_HEADER:
             raise WalletRefused(Refusal.unsupported_terms, "payment terms header is too large")
         if first.truncated:
             raise WalletRefused(Refusal.unsupported_terms, "payment terms body is too large")
         requirement = select_requirement(parse_payment_required(first.headers, first.body or b""), network)
-        if requirement.amount > max_atomic:
+        if max_atomic is not None and requirement.amount > max_atomic:
             raise WalletRefused(Refusal.over_max_amount, f"the merchant asks {atomic_to_usd(requirement.amount)} USD")
         return requirement
 
