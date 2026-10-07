@@ -855,13 +855,22 @@ def _echo_artifact_header(body: dict, *, version: int | None = None, err: bool =
         typer.echo(f"Link: {url}", err=err)
 
 
+_READ_LIMIT_MAX = 200_000
+
+
 @artifact_app.command("read")
 def read(
     artifact_id: str = _ARTIFACT_REF_AS_GIVEN,
     version: int | None = typer.Option(None, "--version", help="A specific version; omit for the current one"),
     source: bool = typer.Option(False, "--source", help="Retained source verbatim, instead of the agent Markdown"),
     offset: int = typer.Option(0, "--offset", help="Character offset to resume from (the printed next offset)"),
-    limit: int = typer.Option(40000, "--limit", help="Max characters per page"),
+    limit: int = typer.Option(
+        40000,
+        "--limit",
+        min=1,
+        max=_READ_LIMIT_MAX,
+        help=f"Max characters per page (1-{_READ_LIMIT_MAX})",
+    ),
     raw: bool = typer.Option(
         False,
         "--raw",

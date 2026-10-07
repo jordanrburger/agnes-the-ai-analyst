@@ -3691,7 +3691,7 @@ agnes artifact show <id> [--version N]
 agnes artifact links <id>            # reader, raw, review, meta, versions, Markdown export
 agnes artifact versions <id>
 agnes artifact diff <id> 3..6 --format unified
-agnes artifact read <id> [--version N] [--source] [--offset N] [--limit N] [--raw] [--json]   # paged document text, fenced as untrusted unless --raw
+agnes artifact read <id> [--version N] [--source] [--offset N] [--limit N] [--raw] [--json]   # paged document text, fenced as untrusted unless --raw; --limit 1-200000
 agnes artifact query <id> <name> [--json]                  # one live-data query's current result
 agnes artifact comments <id|link> [--status open] [--kind document|passage] [--json]
 agnes artifact comments <id|link> --thread <thread_id>     # one comment in full

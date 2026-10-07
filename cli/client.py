@@ -233,11 +233,49 @@ def _log_traceback(exc: BaseException, *, context: str) -> Path:
     return log_file
 
 
+def _failed_request(exc: httpx.TransportError) -> httpx.Request | None:
+    try:
+        return exc.request
+    except RuntimeError:
+        return None
+
+
+def _used_implicit_server(exc: Exception) -> bool:
+    from cli.config import DEFAULT_SERVER_URL, resolve_server_url
+
+    if not isinstance(exc, httpx.TransportError):
+        return False
+    request = _failed_request(exc)
+    if request is None:
+        return False
+    try:
+        if resolve_server_url() is not None:
+            return False
+    except Exception:
+        return False
+    default = httpx.URL(DEFAULT_SERVER_URL)
+    return (request.url.scheme, request.url.host, request.url.port) == (default.scheme, default.host, default.port)
+
+
+def translate_unhandled_transport_error(exc: httpx.TransportError) -> AgnesTransportError:
+    request = _failed_request(exc)
+    if request is None:
+        return _translate_transport_error(exc, context="request", default_timeout_s=None)
+    read = (request.extensions.get("timeout") or {}).get("read")
+    return _translate_transport_error(
+        exc,
+        context=f"{request.method} {request.url.path}",
+        timeout_s=float(read) if isinstance(read, (int, float)) else None,
+        default_timeout_s=None,
+    )
+
+
 def _translate_transport_error(
     exc: Exception,
     *,
     context: str,
     timeout_s: float | None = None,
+    default_timeout_s: float | None = QUERY_TIMEOUT_S,
 ) -> AgnesTransportError:
     """Map httpx transport exceptions to user-facing CLI messages. The
     mapping is intentionally pragmatic — analysts care about "what do I
@@ -250,7 +288,13 @@ def _translate_transport_error(
     which only matches `agnes query --remote`)."""
     log = _log_traceback(exc, context=context)
     if isinstance(exc, httpx.ReadTimeout):
-        wait_s = timeout_s if timeout_s is not None else QUERY_TIMEOUT_S
+        wait_s = timeout_s if timeout_s is not None else default_timeout_s
+        if wait_s is None:
+            return AgnesTransportError(
+                f"Server didn't respond within the read timeout for {context}.",
+                hint=f"Server is slow or unreachable. Check `agnes status`; re-run if transient.\nFull traceback: {log}",
+                logfile_path=log,
+            )
         # The "long-running BQ" advisory only makes sense when the call
         # actually hit the query path (timeout ≥ ~60s). For short calls
         # (the 30s default on `agnes catalog` etc.) it's just confusing.
@@ -268,6 +312,15 @@ def _translate_transport_error(
         return AgnesTransportError(
             f"Server didn't respond within the read timeout ({wait_s:.0f}s) for {context}.",
             hint=hint,
+            logfile_path=log,
+        )
+    if isinstance(exc, httpx.ConnectError) and _used_implicit_server(exc):
+        return AgnesTransportError(
+            "No agnes server is configured for this profile.",
+            hint=(
+                "Run `agnes init --server-url <URL> --token <PAT>` or "
+                f"`agnes auth login --server <URL>`.\nFull traceback: {log}"
+            ),
             logfile_path=log,
         )
     if isinstance(exc, httpx.ConnectError):
