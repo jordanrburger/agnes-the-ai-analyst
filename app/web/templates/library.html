@@ -1260,6 +1260,7 @@
      for why the band, not the header, is the thing worth holding. */
   .lib-band { position: sticky; top: var(--app-header-height, 0px); z-index: 4; }
   .lib-group .fbar-grouptoggle { height: var(--lib-bandh); padding-top: 0; padding-bottom: 0; }
+  @media (max-width: 560px) { .lib-band .fbar-group__hint { display: none; } }
   /* The column header carries the SAME surface as the rows under it — white in
      light mode — so the group reads as one continuous list rather than a tinted
      strip bolted onto it. The row it heads is told apart by its type and its

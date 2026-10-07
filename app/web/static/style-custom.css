@@ -5701,7 +5701,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     .sched-table, .sess-table, .sub-table, .subs-table, .ud-table,
     .versions) thead th {
     position: sticky;
-    top: var(--app-header-height, 0px);
+    top: 0;
     z-index: 1;
     text-align: left;
     padding: var(--space-3) var(--space-4);

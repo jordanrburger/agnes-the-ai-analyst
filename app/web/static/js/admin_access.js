@@ -5749,7 +5749,7 @@
     const head = el("ax-gh");
     if (!sentinel || !head || typeof IntersectionObserver !== "function") return;
     const top = parseInt(
-      getComputedStyle(document.documentElement).getPropertyValue("--app-header-height"), 10) || 0;
+      getComputedStyle(document.body).getPropertyValue("--app-header-height"), 10) || 0;
     new IntersectionObserver(
       ([e]) => head.classList.toggle("is-stuck", !e.isIntersecting),
       { rootMargin: `-${top + 1}px 0px 0px 0px`, threshold: 0 },

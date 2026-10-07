@@ -98,7 +98,7 @@
 .aic-mode-tab.is-active .aic-mode-tab-label { color: #fff; }
 .aic-mode-tab.is-active .aic-mode-tab-sub { color: rgba(255,255,255,.82); }
 .aic-mode-tab:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: -2px; }
-.aic-mode-panel { display: none; flex-direction: column; gap: 24px; padding: 24px; scroll-margin-top: 24px; }
+.aic-mode-panel { display: none; flex-direction: column; gap: 24px; padding: 24px; scroll-margin-top: calc(var(--app-header-height, 0px) + 24px); }
 .aic-mode-panel.is-active { display: flex; }
 /* Inside the tabbed card the card owns the border, so inner sections sit
    flat; the beginner tutorial keeps its own frame — it is a collapsed
@@ -447,7 +447,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 /* ── Section furniture ───────────────────────────────────────────── */
 /* scroll-margin so an anchored jump doesn't tuck the heading under the
    sticky TOC bar in the stacked layout below. */
-.hiw-sec { scroll-margin-top: 24px; }
+.hiw-sec { scroll-margin-top: calc(var(--app-header-height, 0px) + 24px); }
 .hiw-sec > h2, .hiw-fold > summary h2 { font-size: 23px; line-height: 1.15; letter-spacing: -.021em; font-weight: 800; color: var(--ds-text-primary); margin: 0 0 10px; }
 .hiw-lede { font-size: 14.5px; line-height: 1.6; color: var(--ds-text-secondary); margin: 0 0 18px; max-width: 62ch; }
 
@@ -553,7 +553,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
   /* Labels are the whole point once it is a horizontal bar: unwind every
      collapsed-state rule rather than depending on hover to make the bar
      legible (there is no hover on touch). */
-  .hiw-toc { position: sticky; top: 0; z-index: 20; height: auto; margin-bottom: 26px; }
+  .hiw-toc { position: sticky; top: var(--app-header-height, 0px); z-index: 20; height: auto; margin-bottom: 26px; }
   .hiw-toc-inner { position: static; background: var(--ds-surface); border-color: var(--ds-border); border-radius: 10px; padding: 10px 13px; box-shadow: none; }
   .hiw-toc-h, .hiw-toc-foot { display: none; }
   .hiw-toc ol { flex-direction: row; flex-wrap: wrap; gap: 4px; }
@@ -561,7 +561,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
   .hiw-toc a.is-active { background: var(--ds-primary-light); }
   .hiw-toc-tick { display: none; }
   .hiw-toc-label, .hiw-toc:hover .hiw-toc-label { max-width: none; opacity: 1; }
-  .hiw-sec { scroll-margin-top: 62px; }
+  .hiw-sec { scroll-margin-top: calc(var(--app-header-height, 0px) + 62px); }
 }
 @media (max-width: 900px) {
   .aic-hero, .aic-help-grid { grid-template-columns: 1fr; }

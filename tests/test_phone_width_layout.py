@@ -223,3 +223,84 @@ def test_login_keeps_the_fixed_footer_on_a_desktop_viewport(open_page):
         ]"""
     )
     assert positions == ["fixed", "fixed"]
+
+
+_STICKY_PROBE = """(selector) => {
+    const bar = document.querySelector('nav.rail').getBoundingClientRect();
+    const pinned = document.querySelector(selector).getBoundingClientRect();
+    return {
+        barBottom: bar.bottom,
+        pinnedTop: pinned.top,
+        offset: parseFloat(getComputedStyle(document.body).getPropertyValue('--app-header-height')),
+    };
+}"""
+
+
+@pytest.mark.parametrize("viewport", [PHONE, TABLET], ids=["375", "768"])
+def test_how_it_works_contents_bar_pins_below_the_top_bar(open_page, seeded_app, viewport):
+    page = open_page("/how-it-works", viewport, seeded_app["analyst_token"])
+    page.wait_for_selector(".hiw-toc")
+    page.evaluate("window.scrollTo(0, 1500)")
+    page.wait_for_function("window.scrollY > 0")
+
+    probe = page.evaluate(_STICKY_PROBE, ".hiw-toc")
+    assert probe["barBottom"] > 40
+    assert probe["offset"] == pytest.approx(probe["barBottom"], abs=0.5)
+    assert probe["pinnedTop"] == pytest.approx(probe["barBottom"], abs=0.5)
+
+
+def test_library_group_band_pins_below_the_phone_top_bar(open_page, seeded_app):
+    client = seeded_app["client"]
+    token = seeded_app["analyst_token"]
+    for n in range(14):
+        created = client.post(
+            "/api/collections", json={"name": f"Pinned band {n}"}, headers={"Authorization": f"Bearer {token}"}
+        )
+        assert created.status_code == 201, created.text
+
+    page = open_page("/library", {"width": 375, "height": 500}, token)
+    page.wait_for_selector(".lib-band")
+    page.wait_for_load_state("networkidle")
+    band_top = page.evaluate("document.querySelector('.lib-band').getBoundingClientRect().top + window.scrollY")
+    page.evaluate(f"window.scrollTo(0, {band_top} + 200)")
+    page.wait_for_function("window.scrollY > 0")
+
+    probe = page.evaluate(_STICKY_PROBE, ".lib-band")
+    assert probe["pinnedTop"] == pytest.approx(probe["barBottom"], abs=0.5)
+    hints = page.evaluate(
+        "[...document.querySelectorAll('.lib-band .fbar-group__hint')].map(h => getComputedStyle(h).display)"
+    )
+    assert hints and set(hints) == {"none"}
+
+
+def test_top_bar_offset_survives_the_phone_menu_and_clears_on_desktop(open_page, seeded_app):
+    page = open_page("/how-it-works", PHONE, seeded_app["analyst_token"])
+    page.wait_for_selector(".hiw-toc")
+    closed = page.evaluate(_STICKY_PROBE, ".hiw-toc")["offset"]
+
+    page.click("#rail-collapse-toggle")
+    page.wait_for_selector("nav.rail.is-nav-open")
+    assert page.evaluate(_STICKY_PROBE, ".hiw-toc")["offset"] == pytest.approx(closed, abs=0.5)
+
+    page.keyboard.press("Escape")
+    page.wait_for_selector("nav.rail:not(.is-nav-open)")
+    assert page.evaluate(_STICKY_PROBE, ".hiw-toc")["offset"] == pytest.approx(closed, abs=0.5)
+
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.wait_for_function("getComputedStyle(document.querySelector('nav.rail')).position === 'fixed'")
+    page.wait_for_function("!document.documentElement.style.getPropertyValue('--rail-bar-h')")
+    assert page.evaluate(_STICKY_PROBE, ".hiw-toc")["offset"] == 0
+
+
+def test_table_header_stays_at_the_top_of_its_table_under_the_phone_bar(open_page, seeded_app):
+    page = open_page("/admin/telemetry", PHONE, seeded_app["admin_token"])
+    page.wait_for_selector(".obs-table thead th")
+    page.wait_for_load_state("networkidle")
+
+    gap = page.evaluate(
+        """() => {
+            const table = document.querySelector('.obs-table');
+            return table.querySelector('thead th').getBoundingClientRect().top - table.getBoundingClientRect().top;
+        }"""
+    )
+    assert gap <= 1.5
