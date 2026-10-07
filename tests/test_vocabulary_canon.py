@@ -3,17 +3,17 @@ CLI and MCP.
 
 Mirrors the static-guard style of `tests/test_ui_layout_theme.py` /
 `tests/test_data_source_vocabulary.py`: cheap regressions on retired
-synonyms, plus a functional check that every renamed CLI verb kept its old
-spelling working as a deprecated alias (breaking-with-alias, same pattern as
-`agnes admin telemetry` / `agnes admin usage`).
+synonyms, plus a functional check that every renamed CLI verb resolves under
+its new name and no longer under the old one.
 
 Canon (see `.claude/skills/agnes-conventions/references/command-ux.md` for
 the broader command-UX contract this rides on top of):
 
-- **Collection** is the file-corpus noun. `agnes stack artefacts` /
-  `stack_artefact_*` MCP tools still exist (wire-level names are unchanged —
-  a deeper rename than this cut takes on) but their user-facing help text
-  says "collection", not "artefact"/"corpus".
+- **Collection** is the file-corpus noun. The CLI group is `agnes stack
+  collections`; the `stack_artefact_*` MCP tools and `/api/stack/artefacts*`
+  still exist (wire-level names are unchanged — a deeper rename than this
+  cut takes on) but their user-facing help text says "collection", not
+  "artefact"/"corpus".
 - **Agent**, not "agent profile", in `agnes agent` CLI help.
 - **Semantic model document**, not "Ossie document", in the semantic-model
   CLI help (the literal "Apache Ossie JSON Schema" — the actual external
@@ -21,7 +21,8 @@ the broader command-UX contract this rides on top of):
   usage and stays).
 - **`agnes tools`**, not `agnes connectors`/`agnes connector` — the CLI
   verb collided with "Connector" = data source used throughout the docs.
-- Deprecated aliases (`connectors`, `connector`, `artefacts`) keep resolving.
+- The old spellings (`connectors`, `connector`, `artefacts`) were deprecated
+  aliases for one release and no longer resolve.
 
 Two items from the original brief turned out to already be resolved, or to
 conflict with a newer, already-partially-landed decision, once checked
@@ -38,7 +39,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -59,10 +60,10 @@ def test_stack_artefacts_help_no_longer_leads_with_corpus_wording():
     assert "Artefact (collection) id" not in text
     assert "Add an artefact to your Stack" not in text
     assert "Remove an artefact from your Stack" not in text
-    # The command GROUP is still named `artefacts` (deprecated alias) —
-    # only the user-facing wording retired the synonym.
+    # The command group is `collections`; the deprecated `artefacts` alias
+    # is gone.
     assert 'name="collections"' in text
-    assert 'name="artefacts"' in text
+    assert 'name="artefacts"' not in text
 
 
 def _cli_help_text(*args: str) -> str:
@@ -78,9 +79,9 @@ def test_semantic_model_cli_help_retires_ossie_document_wording():
     the module docstrings that never reach `--help` may still explain the
     Apache Ossie standard the format is based on)."""
     for args in (
-        ("admin", "semantic-model"),
-        ("admin", "semantic-model", "import"),
-        ("admin", "semantic-model", "validate"),
+        ("admin", "semantic"),
+        ("admin", "semantic", "import"),
+        ("semantic-model", "validate"),
         ("semantic-model", "apply"),
     ):
         out = _cli_help_text(*args)
@@ -114,7 +115,7 @@ def test_data_sources_page_title_is_connections():
 
 
 # ---------------------------------------------------------------------------
-# Renamed CLI verbs resolve, and their deprecated aliases keep working.
+# Renamed CLI verbs resolve under the new name only.
 # ---------------------------------------------------------------------------
 
 
@@ -125,15 +126,23 @@ def _invoke_ok(*args: str) -> None:
     assert result.exit_code == 0, f"agnes {' '.join(args)} --help failed:\n{result.output}"
 
 
-def test_tools_is_canonical_connectors_and_connector_still_resolve():
+def _invoke_gone(*args: str) -> None:
+    from cli.main import app
+
+    result = runner.invoke(app, [*args, "--help"])
+    assert result.exit_code == 2, f"agnes {' '.join(args)} should be gone:\n{result.output}"
+    assert "No such command" in result.output
+
+
+def test_tools_is_canonical_and_connectors_and_connector_are_gone():
     _invoke_ok("tools")
-    _invoke_ok("connectors")
-    _invoke_ok("connector")
+    _invoke_gone("connectors")
+    _invoke_gone("connector")
 
 
-def test_stack_collections_is_canonical_artefacts_still_resolves():
+def test_stack_collections_is_canonical_and_artefacts_is_gone():
     _invoke_ok("stack", "collections")
-    _invoke_ok("stack", "artefacts")
+    _invoke_gone("stack", "artefacts")
 
 
 def test_connectors_cli_and_hint_point_at_the_new_verb():

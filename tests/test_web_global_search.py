@@ -61,7 +61,7 @@ class TestGlobalSearchHeader:
         resp = c.get("/library", headers=_auth(token))
         assert resp.status_code == 200
         body = resp.text
-        search_pos = body.index('id="global-search"')
+        search_pos = body.index('id="rail-search-trigger"')
         admin_pos = body.index('href="/admin"')
         user_menu_pos = body.index('id="userMenu"')
         assert search_pos < admin_pos < user_menu_pos

@@ -17,9 +17,8 @@ import asyncio
 import json
 from unittest.mock import MagicMock, patch
 
-from typer.testing import CliRunner
-
 from cli.commands.semantic_model import semantic_model_app
+from tests._cli import CliRunner
 
 
 def _captured_selections_from_cli(args: list[str]) -> list[dict]:

@@ -28,8 +28,14 @@
     // (server === 'blue'), not on lightTheme: lightTheme also resolves to 'blue'
     // as the light-mode fallback for a dark-default instance (server === 'dark'),
     // which must NOT pick up the blue dark-variant — its brand isn't blue.
+    // `paper` joins `blue` here: the paper look's SHAPE sheets (detail-page.css,
+    // paper-skin.css, trustmark.css) are scoped to the paper brand, and dark
+    // mode on a paper instance used to drop every one of them — a resource
+    // detail page fell back to the retired gradient-slab layout the moment a
+    // reader chose dark. Stamping the variant lets those sheets follow the
+    // brand into dark while the palette stays the dark token set.
     function setVariant(dark) {
-      if (dark && server === 'blue') { el.dataset.themeVariant = 'blue'; }
+      if (dark && (server === 'blue' || server === 'paper')) { el.dataset.themeVariant = server; }
       else { delete el.dataset.themeVariant; }
     }
 
@@ -50,13 +56,10 @@
       return (p === 'light' || p === 'dark' || p === 'system') ? p : null;
     }
 
-    // The toggle position to show when nothing is stored — mirror the instance
-    // default so the control reflects reality on first load.
     function current() {
       var p = stored();
       if (p) return p;
-      if (server === 'dark') return 'dark';
-      return (server === 'auto') ? 'system' : 'light';
+      return (server === 'dark') ? 'dark' : 'system';
     }
 
     function apply(choice, persist) {

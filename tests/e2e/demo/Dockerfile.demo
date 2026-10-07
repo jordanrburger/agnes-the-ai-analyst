@@ -1,0 +1,14 @@
+# Dockerfile.demo — the demo's server image, layered on an already-built
+# tests/e2e/Dockerfile.e2e image (`e2e-agnes:latest`, or DEMO_BASE_IMAGE).
+#
+# Exists because a host whose Docker daemon cannot reach a registry (no pull
+# of python:3.13-slim / ghcr.io/astral-sh/uv) can still refresh the source
+# tree of a cached e2e image: it re-copies the repo and swaps in a wheel
+# built on the host (`uv build --wheel`, passed as the `wheel` build
+# context). Dependencies are the base image's — rebuild Dockerfile.e2e when
+# pyproject.toml's dependencies change.
+ARG DEMO_BASE_IMAGE=e2e-agnes:latest
+FROM ${DEMO_BASE_IMAGE}
+COPY . /app
+COPY --from=wheel *.whl /app/dist/
+RUN chmod +x /app/tests/e2e/start.sh /app/tests/e2e/demo/start_demo.sh

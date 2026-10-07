@@ -53,6 +53,13 @@ _PER_TYPE_COLUMN: Dict[str, str] = {
 }
 
 
+def _refuse_caller_conn(conn: Any) -> None:
+    """A caller-owned transaction is a Postgres-only capability (see
+    ``ResourceGrantsPgRepository.ensure_grant``)."""
+    if conn is not None:
+        raise RequiresPostgresBackend("resource_grants transactional write")
+
+
 class ResourceGrantsRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
@@ -295,6 +302,8 @@ class ResourceGrantsRepository:
         assigned_by: Optional[str] = None,
         source: Optional[str] = None,
         scope: Optional[str] = None,
+        *,
+        conn: Any = None,
     ) -> bool:
         """Create a grant if it does not already exist. Returns True iff the
         grant row exists after the call (whether newly inserted or already
@@ -314,7 +323,13 @@ class ResourceGrantsRepository:
         caller can pass it without asking which backend is active. ``scope``
         is accepted and dropped for the same reason — see the module
         docstring.
+
+        ``conn`` is the Postgres sibling's hook for writing in a caller's
+        transaction. Only a Postgres-only feature (artifact sharing) passes
+        one, so here it is refused rather than silently ignored — dropping it
+        would quietly lose the atomicity the caller asked for.
         """
+        _refuse_caller_conn(conn)
         del scope  # accepted and dropped — see docstring
         grant_id = str(uuid4())
         per_type_col = _PER_TYPE_COLUMN.get(resource_type)
@@ -393,8 +408,11 @@ class ResourceGrantsRepository:
         ).fetchall()
         return len(rows)
 
-    def delete(self, grant_id: str) -> bool:
-        """Remove a grant by id. Returns True iff a row was removed."""
+    def delete(self, grant_id: str, *, conn: Any = None) -> bool:
+        """Remove a grant by id. Returns True iff a row was removed.
+
+        ``conn`` — see :meth:`ensure_grant`; refused on this backend."""
+        _refuse_caller_conn(conn)
         res = self.conn.execute(
             "DELETE FROM resource_grants WHERE id = ? RETURNING 1",
             [grant_id],

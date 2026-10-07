@@ -113,15 +113,25 @@
 
   /** The two lines of a notification. `title` is the conversation's name as
    *  the row shows it; anything blank falls back rather than rendering a
-   *  notification whose body is empty. */
-  function notificationCopy(status, title) {
+   *  notification whose body is empty.
+   *
+   *  `brand` is the instance's configurable product name (see
+   *  chat_errors.js's own `BRAND`); this module is a classic, non-module
+   *  script (see the file header), so it cannot `import` that export and
+   *  instead takes the same value as a parameter from the caller, which DOES
+   *  have `window` — this function stays inside the pure region below,
+   *  which the node harness runs with no `window` at all. Defaults to the
+   *  literal "Agnes" so every existing call in this file and its tests keeps
+   *  working unchanged. */
+  function notificationCopy(status, title, brand) {
     const name = (title && String(title).trim()) || "Untitled chat";
+    const brandName = (brand && String(brand).trim()) || "Agnes";
     const state = status && status.state;
     if (state === "awaiting_approval") {
-      return { title: "Agnes needs your input", body: name + ": approve a tool call" };
+      return { title: brandName + " needs your input", body: name + ": approve a tool call" };
     }
     if (state === "awaiting_answer") {
-      return { title: "Agnes needs your input", body: name + ": answer a question" };
+      return { title: brandName + " needs your input", body: name + ": answer a question" };
     }
     const outcome = status && status.outcome;
     if (outcome === "error" || outcome === "budget") return { title: "Turn failed", body: name };
@@ -246,13 +256,7 @@
     if (session && session.status) record(chatId, session.status);
     const status = statusByChat.get(chatId) || null;
     const indicator = deriveIndicator(status, seen[chatId] || null);
-    let dot = null;
-    for (const child of li.children) {
-      if (child.classList && child.classList.contains("cloud-chat-list-status")) {
-        dot = child;
-        break;
-      }
-    }
+    let dot = li.querySelector(".cloud-chat-list-status");
     if (!indicator) {
       if (dot) dot.remove();
       return;
@@ -265,14 +269,27 @@
       // Right after the label, i.e. before the surface/paused/pin badges and
       // the row menu: the state of the conversation reads with its name, and
       // the badges keep their order relative to each other.
-      if (label && label.parentNode === li) label.after(dot);
+      if (label) label.after(dot);
       else li.appendChild(dot);
     }
     dot.dataset.state = indicator;
-    // The indicator carries its own label; the ROW's aria-label ("Open …")
-    // is deliberately untouched, so the list still reads as a list of
-    // conversations rather than of states.
     dot.setAttribute("aria-label", INDICATOR_LABEL[indicator] || "");
+    dot.title = INDICATOR_LABEL[indicator] || "";
+    syncChatsBadge();
+  }
+
+  function syncChatsBadge() {
+    const n = attentionCount(statusByChat);
+    for (const id of ["nav-chats", "rail-chats-toggle"]) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      if (n > 0) el.dataset.attention = String(n);
+      else delete el.dataset.attention;
+    }
+    const toggle = document.getElementById("rail-chats-toggle");
+    if (!toggle) return;
+    if (n > 0) toggle.setAttribute("aria-label", "Chats, " + n + (n === 1 ? " needs" : " need") + " you");
+    else toggle.removeAttribute("aria-label");
   }
 
   function redecorate(chatId) {
@@ -280,6 +297,7 @@
   }
 
   function syncTitle() {
+    syncChatsBadge();
     const n = attentionCount(statusByChat);
     document.title = n > 0 ? "(" + n + ") " + originalTitle : originalTitle;
   }
@@ -382,7 +400,7 @@
     const key = String(status.state) + "|" + String(status.at || "");
     if (lastNotified.get(chatId) === key) return;
     lastNotified.set(chatId, key);
-    const copy = notificationCopy(status, rowTitle(chatId));
+    const copy = notificationCopy(status, rowTitle(chatId), window.AGNES_BRAND_SHORT);
     let n;
     try {
       n = new window.Notification(copy.title, {

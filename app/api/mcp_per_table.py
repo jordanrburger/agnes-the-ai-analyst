@@ -45,11 +45,17 @@ from src.access_policy import (
     row_scope_payload,
 )
 from src.repositories import table_registry_repo
+from src.source_access.refusals import refuse_materialized_bigquery, refuse_unsupported_bigquery_path
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/mcp/query-table", tags=["mcp-per-table"])
+
+QUERY_TABLE_PASSTHROUGH_HINT = (
+    "This per-table lookup reads BigQuery under the service identity, which passthrough mode forbids. "
+    "Use /api/query or the MCP query tool, which run under your own credential."
+)
 
 
 MAX_LIMIT = 1000
@@ -160,6 +166,8 @@ def query_table(
         raise HTTPException(status_code=404, detail="table_not_found")
     if not can_access_table(user, table_id, conn):
         raise HTTPException(status_code=403, detail=f"no grant on table {table_id!r}")
+    refuse_unsupported_bigquery_path(user, hint=QUERY_TABLE_PASSTHROUGH_HINT, row=table)
+    refuse_materialized_bigquery(user, table)
 
     # The orchestrator creates views in analytics.duckdb under the
     # table_registry id. Use the id rather than .name — the view

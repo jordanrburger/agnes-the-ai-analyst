@@ -24,7 +24,7 @@ placeholder regex it used to exercise.
 
 `renderNextActions` builds DOM and this repo carries no jsdom dependency, so
 its click-handler wiring is pinned structurally — the same trade-off
-`tests/test_chat_facts_rendering_ui.py` documents for other DOM-building
+`tests/test_chat_graph_rendering_ui.py` documents for other DOM-building
 functions.
 """
 

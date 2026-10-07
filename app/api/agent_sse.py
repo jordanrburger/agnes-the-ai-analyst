@@ -91,18 +91,32 @@ def frame_to_agui(frame: dict[str, Any]) -> dict[str, Any] | None:
     if ftype == "assistant_message":
         return {"type": "TEXT_MESSAGE_END", "content": frame.get("content")}
     if ftype == "tool_call":
-        return {
+        start: dict[str, Any] = {
             "type": "TOOL_CALL_START",
             "name": frame.get("tool"),
             "args": frame.get("args"),
         }
+        # The call's id — the SAME key the approval events carry, so a client
+        # can tell which tool row an APPROVAL_REQUEST/RESOLVED is about even
+        # when several calls share a name. Optional on the wire, like there.
+        if frame.get("tool_use_id"):
+            start["tool_use_id"] = frame.get("tool_use_id")
+        return start
     if ftype == "tool_result":
-        return {"type": "TOOL_CALL_END", "result": frame.get("result")}
+        end: dict[str, Any] = {"type": "TOOL_CALL_END", "result": frame.get("result")}
+        # The tool's name (same value as TOOL_CALL_START's `name`), so a
+        # client that never saw the start — joined mid-turn — can still say
+        # which tool this is the result of. Optional, like `tool_use_id`.
+        if frame.get("tool"):
+            end["name"] = frame.get("tool")
+        if frame.get("tool_use_id"):
+            end["tool_use_id"] = frame.get("tool_use_id")
+        return end
     if ftype == "approval_request":
         # Field names are the runner's own (ApprovalGate.__call__). `attended`
         # is deliberately absent: it is ChatManager's internal record of who
         # was attached when the card was RAISED, not a statement to a client.
-        return {
+        request: dict[str, Any] = {
             "type": "APPROVAL_REQUEST",
             "request_id": frame.get("request_id"),
             "tool": frame.get("tool"),
@@ -110,12 +124,23 @@ def frame_to_agui(frame: dict[str, Any]) -> dict[str, Any] | None:
             "reason": frame.get("reason"),
             "timeout_seconds": frame.get("timeout_seconds"),
         }
+        # Optional on the wire, not null-filled, for the same reason the
+        # resolution's `reason` is: a client tells a plan card from a
+        # command card by this field's PRESENCE, and a `plan: null` on
+        # every ordinary approval would make that check meaningless.
+        if frame.get("plan"):
+            request["plan"] = frame.get("plan")
+        if frame.get("tool_use_id"):
+            request["tool_use_id"] = frame.get("tool_use_id")
+        return request
     if ftype == "approval_resolved":
         resolved: dict[str, Any] = {
             "type": "APPROVAL_RESOLVED",
             "request_id": frame.get("request_id"),
             "decision": frame.get("decision"),
         }
+        if frame.get("tool_use_id"):
+            resolved["tool_use_id"] = frame.get("tool_use_id")
         # Optional on the wire, not null-filled: a client reconciling cards by
         # request_id checks presence, and a `reason: null` on every clean
         # resolution is noise on the most frequent event of the pair.

@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 import re
 
 from app.auth.access import require_admin as _require_admin
+from connectors.jira import config as jira_config
 from connectors.jira.service import Config, get_jira_service
 from connectors.jira.validation import is_valid_issue_key, safe_join_under
 from src.audit_helpers import log_safe
@@ -37,15 +38,12 @@ router = APIRouter(prefix="/webhooks", tags=["jira-webhooks"])
 WEBHOOK_LOG_DIR = Config.JIRA_DATA_DIR / "webhook_events"
 
 
-def _verify_signature(payload: bytes, signature: str | None) -> bool:
+def _verify_signature(payload: bytes, signature: str | None, secret: str) -> bool:
     """Verify HMAC-SHA256 signature from Jira webhook.
 
-    Fail-closed: callers must check ``Config.JIRA_WEBHOOK_SECRET`` is set
-    before invoking. If it is not, this returns False (so a misconfigured
-    deploy cannot accept unauthenticated webhooks). Issue #83.
+    Fail-closed: an empty ``secret`` returns False, so a misconfigured
+    deploy cannot accept unauthenticated webhooks. Issue #83.
     """
-    secret = Config.JIRA_WEBHOOK_SECRET
-
     if not secret:
         return False
 
@@ -101,8 +99,9 @@ async def receive_jira_webhook(request: Request) -> Response:
     # Refuse to process if the operator hasn't configured a webhook secret.
     # Returning 503 (not 401) signals "operator misconfiguration" rather
     # than "attacker guessed wrong". Issue #83.
-    if not Config.JIRA_WEBHOOK_SECRET:
-        logger.error("JIRA_WEBHOOK_SECRET not configured — refusing webhook")
+    secret = await run_in_threadpool(jira_config.webhook_secret)
+    if not secret:
+        logger.error("Jira webhook secret not configured — refusing webhook")
         return JSONResponse(
             {"detail": "Webhook secret not configured"},
             status_code=503,
@@ -112,7 +111,7 @@ async def receive_jira_webhook(request: Request) -> Response:
 
     # Verify signature
     signature = request.headers.get("X-Hub-Signature-256") or request.headers.get("X-Hub-Signature")
-    if not _verify_signature(payload, signature):
+    if not _verify_signature(payload, signature, secret):
         logger.warning("Invalid webhook signature from %s", request.client.host if request.client else "unknown")
         log_safe(
             user_id=None,
@@ -176,7 +175,7 @@ async def receive_jira_webhook(request: Request) -> Response:
 
     logger.info(f"Received webhook: {webhook_event} for issue {issue_key}")
 
-    jira_service = get_jira_service()
+    jira_service = await run_in_threadpool(get_jira_service)
 
     if not jira_service.is_configured():
         logger.error("Jira service not configured, cannot process webhook")
@@ -205,10 +204,11 @@ async def receive_jira_webhook(request: Request) -> Response:
 @router.get("/jira/health")
 async def jira_webhook_health(user: dict = Depends(_require_admin)) -> dict:
     """Health check for Jira webhook endpoint. Admin-only: exposes secret presence."""
-    jira_service = get_jira_service()
+    jira_service = await run_in_threadpool(get_jira_service)
+    webhook_secret = await run_in_threadpool(jira_config.webhook_secret)
 
     return {
         "status": "ok",
         "configured": jira_service.is_configured(),
-        "webhook_secret_set": bool(Config.JIRA_WEBHOOK_SECRET),
+        "webhook_secret_set": bool(webhook_secret),
     }

@@ -188,7 +188,9 @@ def test_notify_sync_completed_publishes_per_source_per_active_user(monkeypatch)
     )
 
     calls = []
-    monkeypatch.setattr(sync_notifier, "publish_notification", lambda user, payload: calls.append((user, payload)))
+    monkeypatch.setattr(
+        sync_notifier, "publish_notification", lambda user, payload, **kw: calls.append((user, payload))
+    )
 
     sync_notifier.notify_sync_completed({"keboola": ["orders", "users"], "bigquery": ["events"]})
 
@@ -233,7 +235,9 @@ def test_notify_sync_completed_partial_run_carries_error_count(monkeypatch):
     )
 
     calls = []
-    monkeypatch.setattr(sync_notifier, "publish_notification", lambda user, payload: calls.append((user, payload)))
+    monkeypatch.setattr(
+        sync_notifier, "publish_notification", lambda user, payload, **kw: calls.append((user, payload))
+    )
 
     sync_notifier.notify_sync_completed({"keboola": ["orders"]}, error_count=2)
 
@@ -257,7 +261,9 @@ def test_notify_sync_completed_skips_inactive_users(monkeypatch):
     )
 
     calls = []
-    monkeypatch.setattr(sync_notifier, "publish_notification", lambda user, payload: calls.append((user, payload)))
+    monkeypatch.setattr(
+        sync_notifier, "publish_notification", lambda user, payload, **kw: calls.append((user, payload))
+    )
 
     sync_notifier.notify_sync_completed({"keboola": ["orders"]})
 
@@ -292,10 +298,24 @@ def test_notify_sync_completed_publish_raising_is_swallowed(monkeypatch):
         lambda: type("R", (), {"list_all": staticmethod(lambda: [_active_user("alice")])})(),
     )
 
-    def _boom(user, payload):
+    def _boom(user, payload, **kw):
         raise RuntimeError("coordination backend down")
 
     monkeypatch.setattr(sync_notifier, "publish_notification", _boom)
 
     # Must not raise.
     sync_notifier.notify_sync_completed({"keboola": ["orders"]})
+
+
+def test_sync_completed_is_never_kept_in_the_inbox(monkeypatch):
+    from app.services import sync_notifier
+
+    monkeypatch.setattr(
+        sync_notifier,
+        "users_repo",
+        lambda: type("R", (), {"list_all": staticmethod(lambda: [_active_user("alice")])})(),
+    )
+    kwargs: list[dict] = []
+    monkeypatch.setattr(sync_notifier, "publish_notification", lambda user, payload, **kw: kwargs.append(kw))
+    sync_notifier.notify_sync_completed({"keboola": ["orders"]})
+    assert kwargs == [{"inbox": False}]

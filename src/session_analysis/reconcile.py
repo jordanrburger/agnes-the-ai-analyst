@@ -16,6 +16,16 @@ Two departures from the pattern this is ported from, both deliberate:
   is a real thumb from a real user. No inference beats it, including a
   recorded error: a run can log an error, recover, and still leave the user
   satisfied, and the user is the authority on that.
+* **An external outcome is second.** A ``chat_message_feedback`` row with
+  ``source='external_outcome'`` records what happened to the work AFTER the
+  conversation — its pull request merged, closed, reverted — reported by the
+  agent-runs outcome endpoint. That is fact about whether the work landed,
+  so it outranks every signal read off the conversation itself (a recorded
+  error the run recovered from, the model's opinion). It never outranks a
+  person's thumb: a human who rated the answer is still the authority.
+
+The ladder: explicit feedback -> external outcome -> recorded error ->
+abrupt termination -> long engaged -> llm verdict.
 """
 
 from __future__ import annotations
@@ -31,13 +41,13 @@ _LONG_ENGAGED_TURNS = 15
 _LONG_ENGAGED_MIN_CONFIDENCE = 0.5
 
 #: Failure types that describe the MACHINERY breaking rather than the
-#: assistant handling the request badly. Rules 2 and 3 already know their
-#: own verdicts are technical; this set is what lets rule 5 classify the
+#: assistant handling the request badly. Rules 3 and 4 already know their
+#: own verdicts are technical; this set is what lets rule 6 classify the
 #: model's verdict instead of assuming. Without it a conversation the model
 #: itself labelled `tool_error` was filed as "behavioral", and the admin
 #: page's technical-vs-behavioral split — which exists to separate "our
 #: plumbing broke" from "we answered badly" — was wrong for every failure
-#: neither rule 2 nor rule 3 caught. On the analyst corpus, where nothing
+#: neither rule 3 nor rule 4 caught. On the analyst corpus, where nothing
 #: sets `last_run_status`, that was almost all of them.
 _TECHNICAL_FAILURE_TYPES = frozenset(
     {
@@ -150,7 +160,7 @@ def reconcile_explicit_feedback(
         return _succeeded("explicit_feedback")
     return Reconciled(
         task_succeeded=False,
-        # Deliberately NOT derived from the failure type, unlike Rule 5's
+        # Deliberately NOT derived from the failure type, unlike Rule 6's
         # ``_TECHNICAL_FAILURE_TYPES`` classification. A thumbs-down is a
         # statement about the ANSWER, and this hardcoding predates the
         # sweep — see docs/session-analysis.md -> Known limitations.
@@ -162,6 +172,53 @@ def reconcile_explicit_feedback(
     )
 
 
+def reconcile_external_outcome(
+    rating: int,
+    llm_failure_type: str,
+    llm_failure_detail: str,
+) -> Reconciled:
+    """Rule 2 on its own: the verdict when the work's external outcome is known.
+
+    Same shape as :func:`reconcile_explicit_feedback`, and split out for the
+    same reason — the late-feedback sweep re-decides a stored verdict from a
+    feedback snapshot and the two stored model fields, with no transcript
+    and no LLM call.
+
+    A negative outcome is ``behavioral``: a closed-unmerged or reverted pull
+    request says the WORK was wrong, not that the machinery broke.
+    """
+    if rating > 0:
+        return _succeeded("external_outcome")
+    return Reconciled(
+        task_succeeded=False,
+        failure_category="behavioral",
+        is_technical_failure=False,
+        failure_type=llm_failure_type or "quality_issue",
+        failure_detail=llm_failure_detail or "The work's external outcome was a failure (e.g. closed or reverted).",
+        success_signal_source="external_outcome",
+    )
+
+
+def reconcile_recorded_feedback(
+    explicit_rating: int | None,
+    external_rating: int | None,
+    llm_failure_type: str,
+    llm_failure_detail: str,
+) -> Reconciled | None:
+    """Rules 1 and 2 together — every verdict a ``chat_message_feedback``
+    row can decide, in ladder order. ``None`` when neither applies.
+
+    The ONE definition both :func:`reconcile` and the late-feedback sweep
+    call, so the sweep can never order the two rungs differently from a
+    fresh extraction.
+    """
+    if explicit_rating is not None:
+        return reconcile_explicit_feedback(explicit_rating, llm_failure_type, llm_failure_detail)
+    if external_rating is not None:
+        return reconcile_external_outcome(external_rating, llm_failure_type, llm_failure_detail)
+    return None
+
+
 def reconcile(
     record: ConversationRecord,
     deterministic: DeterministicFacets,
@@ -170,10 +227,17 @@ def reconcile(
     """Final success verdict for one conversation. First matching rule wins."""
 
     # Rule 1 — the user told us. Nothing outranks that.
-    if record.explicit_feedback_rating is not None:
-        return reconcile_explicit_feedback(record.explicit_feedback_rating, llm.failure_type, llm.failure_detail)
+    # Rule 2 — the world told us: the work's external outcome is known.
+    recorded = reconcile_recorded_feedback(
+        record.explicit_feedback_rating,
+        record.external_outcome_rating,
+        llm.failure_type,
+        llm.failure_detail,
+    )
+    if recorded is not None:
+        return recorded
 
-    # Rule 2 — the platform recorded an error.
+    # Rule 3 — the platform recorded an error.
     if record.has_error:
         terminal = next((t for t in record.error_types if t in TERMINAL_ERROR_TYPES), None)
         failure_type = (
@@ -190,7 +254,7 @@ def reconcile(
         )
         return _technical(failure_type, detail, "recorded_error")
 
-    # Rule 3 — died mid-flight after a tool call.
+    # Rule 4 — died mid-flight after a tool call.
     if not deterministic.assistant_responded_after_last_tool:
         return _technical(
             "abrupt_termination",
@@ -198,7 +262,7 @@ def reconcile(
             "abrupt_termination",
         )
 
-    # Rule 4 — long, engaged, not frustrated. People do not stay 15 turns in a
+    # Rule 5 — long, engaged, not frustrated. People do not stay 15 turns in a
     # conversation that is going nowhere.
     if (
         record.turn_count >= _LONG_ENGAGED_TURNS
@@ -208,7 +272,7 @@ def reconcile(
     ):
         return _succeeded("long_engaged")
 
-    # Rule 5 — the model's verdict. A missing verdict is NOT a success.
+    # Rule 6 — the model's verdict. A missing verdict is NOT a success.
     if llm.task_succeeded:
         return _succeeded("llm_verdict")
     failure_type = llm.failure_type or "other"

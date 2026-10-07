@@ -1,0 +1,110 @@
+# docker-compose.demo.yml — the autonomous coding-agent DEMO (ticket → draft PR).
+#
+# A third layer on top of the e2e stack and its Postgres overlay, never used
+# alone:
+#
+#   docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox
+#   docker build -t agnes-chat-sandbox:coding -f tests/e2e/demo/Dockerfile.sandbox-coding tests/e2e/demo
+#   uv build --wheel --out-dir /tmp/demo-wheel
+#   COMPOSE_PROJECT_NAME=agnes-demo AGNES_E2E_FAKE_AGENT=1 ANTHROPIC_API_KEY=dummy \
+#   DEMO_WHEEL_DIR=/tmp/demo-wheel \
+#   AGNES_E2E_PORT=8010 AGNES_E2E_RUNNER_PORT=8610 AGNES_E2E_MOCK_MCP_PORT=8775 \
+#     docker compose -f tests/e2e/docker-compose.e2e.yml \
+#                    -f tests/e2e/docker-compose.e2e.pg.yml \
+#                    -f tests/e2e/demo/docker-compose.demo.yml up -d --build --wait
+#
+# (tests/e2e/demo/run_demo.py does exactly this). Adds:
+#
+# - `git-server` — tests/e2e/demo/git_server.py: real `git http-backend`
+#   smart-HTTP, stand-in for github.com, requiring `x-access-token:<token>`.
+#   The agnes container's git broker is pointed at it through the broker's
+#   own `_UPSTREAM_TRANSPORT` test seam (tests/e2e/demo/agnes_serve.py).
+# - `mock-github` / `mock-linear` — tests/e2e/demo/mock_mcps.py, FastMCP
+#   servers recording the bearer token of every call.
+# - its own network names, so it can run next to another e2e stack.
+# - every service built from tests/e2e/demo/Dockerfile.demo: the cached e2e
+#   image with a fresh source tree + host-built wheel (no registry pull).
+#
+# Every token here is a throwaway for this demo stack.
+
+x-demo-build: &demo-build
+  context: ../..
+  dockerfile: tests/e2e/demo/Dockerfile.demo
+  additional_contexts:
+    # A host-built CLI wheel (`uv build --wheel --out-dir <dir>`): the one
+    # the chat manager stages into every sandbox.
+    wheel: "${DEMO_WHEEL_DIR:?set DEMO_WHEEL_DIR to a directory holding a freshly built agnes wheel}"
+  args:
+    DEMO_BASE_IMAGE: "${DEMO_BASE_IMAGE:-e2e-agnes:latest}"
+
+services:
+  apps-runner:
+    build: *demo-build
+  migrate:
+    build: *demo-build
+  mock-mcp:
+    build: *demo-build
+
+  agnes:
+    build: *demo-build
+    command: ["/app/tests/e2e/demo/start_demo.sh"]
+    environment:
+      DEMO_GIT_UPSTREAM: "http://git-server:9000"
+    depends_on:
+      git-server:
+        condition: service_healthy
+      mock-github:
+        condition: service_healthy
+      mock-linear:
+        condition: service_healthy
+
+  git-server:
+    build: *demo-build
+    command: ["/opt/venv/bin/python", "/app/tests/e2e/demo/git_server.py"]
+    environment:
+      GIT_SERVER_PORT: "9000"
+      GIT_SERVER_ROOT: "/srv/git"
+      # The bot's git token — the ONLY credential this "GitHub" accepts.
+      GIT_SERVER_TOKENS: "demo-bot-git-token"
+    ports:
+      - "127.0.0.1:${DEMO_GIT_PORT:-9010}:9000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/_health"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  mock-github:
+    build: *demo-build
+    command: ["/opt/venv/bin/python", "/app/tests/e2e/demo/mock_mcps.py"]
+    environment:
+      MOCK_KIND: "github"
+      MOCK_MCP_PORT: "8770"
+      GIT_SERVER_URL: "http://git-server:9000"
+    ports:
+      - "127.0.0.1:${DEMO_GITHUB_MCP_PORT:-8771}:8770"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8770/_health"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  mock-linear:
+    build: *demo-build
+    command: ["/opt/venv/bin/python", "/app/tests/e2e/demo/mock_mcps.py"]
+    environment:
+      MOCK_KIND: "linear"
+      MOCK_MCP_PORT: "8770"
+    ports:
+      - "127.0.0.1:${DEMO_LINEAR_MCP_PORT:-8772}:8770"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8770/_health"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+networks:
+  default:
+    name: agnes-demo
+  sandbox-internal:
+    name: agnes-demo-internal

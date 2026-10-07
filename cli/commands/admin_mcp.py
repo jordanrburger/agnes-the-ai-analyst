@@ -32,6 +32,8 @@ source_app = typer.Typer(help="MCP source registration and inspection")
 tool_app = typer.Typer(help="MCP tool registry CRUD")
 mcp_app.add_typer(source_app, name="source")
 mcp_app.add_typer(tool_app, name="tool")
+member_access_app = typer.Typer(help="Enable a source for groups: they get every tool it offers, including tools found later")
+source_app.add_typer(member_access_app, name="member-access")
 
 
 _console = Console()
@@ -157,6 +159,22 @@ def _print_tool_table(rows: list[dict], *, title: str = "MCP tools") -> None:
     _console.print(table)
 
 
+def _mutating_label(row: dict) -> str:
+    """The MUTATING column from the upstream's ``readOnlyHint``.
+
+    The introspect endpoint returns ``read_only`` (``True`` / ``False`` /
+    ``None`` = the server said nothing), never a ``mutating`` key — reading
+    ``mutating`` printed ``no`` for every tool, writes included. Unannotated
+    is shown as such: it is registered as mutating (the builder's rule), but
+    the server never claimed it."""
+    read_only = row.get("read_only")
+    if read_only is True:
+        return "no"
+    if read_only is False:
+        return "yes"
+    return "unmarked"
+
+
 def _print_discovered_tools(rows: list[dict]) -> None:
     table = Table(title=f"Discovered upstream tools ({len(rows)})")
     table.add_column("ORIGINAL_NAME", style="cyan", no_wrap=True)
@@ -178,7 +196,7 @@ def _print_discovered_tools(rows: list[dict]) -> None:
         table.add_row(
             str(row.get("original_name") or row.get("name") or ""),
             desc,
-            "yes" if row.get("mutating") else "no",
+            _mutating_label(row),
             schema_summary,
         )
     _console.print(table)
@@ -419,6 +437,76 @@ def source_grant(
             f"{body['admin_only']} of them are mutating and stay unreachable for the group — "
             "opt in per tool with `agnes admin mcp tool grant <tool_id> --group <g> --allow-mutating`."
         )
+
+
+def _print_member_access(access: dict) -> None:
+    if not access.get("enabled"):
+        typer.echo(f"Member access is off for {access.get('source_id')}")
+        return
+    writes = "on" if access.get("allow_writes") else "off"
+    typer.echo(f"Member access for {access.get('source_id')}: groups {', '.join(access.get('group_ids') or [])}; write tools {writes}")
+
+
+@member_access_app.command("show")
+def member_access_show(
+    name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
+    as_json: bool = typer.Option(False, "--json", help="Print the raw JSON response"),
+):
+    """Show which groups an MCP source is enabled for."""
+    src_id = _resolve_source_id(name_or_id)
+    resp = api_get(f"/api/admin/mcp-sources/{src_id}/member-access")
+    if resp.status_code != 200:
+        _fail(resp)
+    if as_json:
+        typer.echo(json.dumps(resp.json(), indent=2))
+        return
+    _print_member_access(resp.json())
+
+
+@member_access_app.command("set")
+def member_access_set(
+    name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
+    groups: list[str] = typer.Option(..., "--group", help="User group id; repeat for several"),
+    allow_writes: bool = typer.Option(False, "--allow-writes", help="Also grant the tools that change data"),
+    as_json: bool = typer.Option(False, "--json", help="Print the raw JSON response"),
+):
+    """Enable an MCP source for exactly these groups. They get every tool it offers now and every tool found when a member connects; write tools only with --allow-writes."""
+    src_id = _resolve_source_id(name_or_id)
+    resp = api_put(
+        f"/api/admin/mcp-sources/{src_id}/member-access",
+        json={"group_ids": groups, "allow_writes": allow_writes},
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _print_member_access(body.get("access") or {})
+    grants = body.get("grants") or {}
+    typer.echo(
+        f"Tool grants: {grants.get('added', 0)} added, {grants.get('updated', 0)} updated, "
+        f"{grants.get('removed', 0)} removed"
+    )
+    discovery = body.get("discovery") or {}
+    if discovery.get("error"):
+        typer.echo(f"Could not list the source's tools yet ({discovery['error']}); the next connect tries again.")
+    elif discovery.get("attempted"):
+        typer.echo(f"Found {discovery.get('listed', 0)} tools, {discovery.get('registered', 0)} new")
+    else:
+        typer.echo("Tools are found the first time someone connects their account.")
+
+
+@member_access_app.command("clear")
+def member_access_clear(
+    name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
+):
+    """Stop granting the source's future tools automatically. Grants already written stay."""
+    src_id = _resolve_source_id(name_or_id)
+    resp = api_delete(f"/api/admin/mcp-sources/{src_id}/member-access")
+    if resp.status_code not in (200, 204):
+        _fail(resp)
+    typer.echo(f"Member access cleared for {name_or_id}; existing grants were kept")
 
 
 @tool_app.command("grant")
@@ -704,15 +792,33 @@ def source_register_suggested(
         "--dry-run",
         help="Print what would be registered without calling POST /api/admin/mcp-tools",
     ),
+    include_mutating: bool = typer.Option(
+        False,
+        "--include-mutating",
+        help=(
+            "Also register the write tools the classifier skips (create_*/update_*/…) as passthrough, "
+            "marked mutating. They still need a per-tool grant with --allow-mutating before anyone can call them."
+        ),
+    ),
 ):
     """Accept the classifier proposals and bulk-register every non-skip tool.
 
     This is the "AI didn't help me curate, just take the defaults" fast path:
 
-      - ``suggested_mode == skip`` → ignored
+      - ``suggested_mode == skip`` → ignored (write-named tools), unless
+        ``--include-mutating``, which registers them as ``passthrough``
       - ``materialize`` → exposed_name = lowercase ``original_name``,
         schedule = ``every 6h`` (unless the proposal already carries one)
       - ``passthrough`` → exposed_name = ``{source_name}.{original_name}``
+
+    ``mutating`` follows the upstream's ``readOnlyHint`` exactly as the web
+    builder does: only a tool the server declares read-only is registered
+    non-mutating; a declared write AND an unannotated tool are registered
+    mutating (a mutating tool is callable only through a grant with
+    ``allow_mutating``). A tool that is already registered — under this
+    command's id or under any other, matched by the upstream tool's name — is
+    left alone and reported, so the command can be re-run after registering
+    some tools by hand.
 
     Each tool is POSTed individually; the first 4xx aborts the batch (with
     the count of successes so far printed) so a misconfigured proposal
@@ -737,14 +843,28 @@ def source_register_suggested(
         typer.echo(f"No proposals returned for source {name_or_id}.")
         return
 
+    existing_resp = api_get("/api/admin/mcp-tools", params={"source_id": src_id})
+    existing_rows = (existing_resp.json() or []) if existing_resp.status_code == 200 else []
+    existing_ids = {t.get("tool_id") for t in existing_rows}
+    # By NAME as well as by id: the web builder and the source page register under
+    # `<source>__<name>`, which this command's own `<source>.<exposed name>` never
+    # equals, so comparing ids alone registered the same upstream tool twice.
+    existing_by_name = {t["original_name"]: t.get("tool_id") for t in existing_rows if t.get("original_name")}
+
     candidates: list[dict] = []
     for prop in proposals:
         mode = prop.get("suggested_mode") or prop.get("mode")
+        write_named = mode == "skip" and "mutating" in str(prop.get("reason") or "")
+        if write_named and include_mutating:
+            mode = "passthrough"
         if not mode or mode == "skip":
             continue
         original_name = prop.get("original_name") or prop.get("name")
         if not original_name:
             continue
+        # Server-declared read-only is the only thing that makes a tool
+        # non-mutating; a write-named tool is mutating whatever it claims.
+        mutating = write_named or prop.get("read_only") is not True
         if mode == "materialize":
             exposed_name = prop.get("suggested_exposed_name") or prop.get("exposed_name") or original_name.lower()
             schedule = prop.get("schedule") or "every 6h"
@@ -770,6 +890,7 @@ def source_register_suggested(
                 "description": prop.get("description"),
                 "schedule": schedule,
                 "enabled": True,
+                "mutating": mutating,
             }
         )
 
@@ -777,11 +898,26 @@ def source_register_suggested(
         typer.echo(f"All proposals on {name_or_id} were classified as skip; nothing to register.")
         return
 
+    def _have(c: dict) -> bool:
+        return c["tool_id"] in existing_ids or c["original_name"] in existing_by_name
+
+    def _existing_id(c: dict) -> str:
+        return c["tool_id"] if c["tool_id"] in existing_ids else existing_by_name[c["original_name"]]
+
+    already = [c for c in candidates if _have(c)]
+    candidates = [c for c in candidates if not _have(c)]
+    for c in already:
+        typer.echo(f"  = already registered {c['original_name']} ({_existing_id(c)}); left unchanged")
+    if not candidates:
+        typer.echo(f"Nothing new to register on source {name_or_id}.")
+        return
+
     if dry_run:
         typer.echo(f"[DRY RUN] would register {len(candidates)} tool(s):")
         for c in candidates:
             sched = f" schedule={c['schedule']}" if c.get("schedule") else ""
-            typer.echo(f"  {c['mode']:11s} {c['original_name']:30s} → {c['exposed_name']}{sched}")
+            flag = " mutating" if c["mutating"] else ""
+            typer.echo(f"  {c['mode']:11s} {c['original_name']:30s} → {c['exposed_name']}{sched}{flag}")
         return
 
     registered = 0
@@ -802,7 +938,8 @@ def source_register_suggested(
             )
             raise typer.Exit(1)
         registered += 1
-        typer.echo(f"  + registered {c['mode']:11s} {c['original_name']} → {c['exposed_name']}")
+        flag = " (mutating)" if c["mutating"] else ""
+        typer.echo(f"  + registered {c['mode']:11s} {c['original_name']} → {c['exposed_name']}{flag}")
     typer.echo(f"Registered {registered} tool(s) on source {name_or_id}.")
 
 

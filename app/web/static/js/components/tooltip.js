@@ -35,8 +35,11 @@
   let timer = null;
   let target = null;
 
+  // In full screen only the full-screen element and its subtree are painted,
+  // so the bubble moves in there (the chat's deck preview presents that way).
   function mounted() {
-    if (!tip.isConnected && document.body) document.body.appendChild(tip);
+    const host = document.fullscreenElement || document.body;
+    if (host && tip.parentNode !== host) host.appendChild(tip);
     return tip.isConnected;
   }
 

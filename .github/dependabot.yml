@@ -1,15 +1,25 @@
 version: 2
 updates:
-  - package-ecosystem: "pip"
+  # Python dependencies: pyproject.toml + uv.lock. The `uv` ecosystem updates
+  # the lock itself; the former `pip` ecosystem never touched uv.lock.
+  - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"
+    # Supply-chain hardening: skip versions published less than 7 days ago —
+    # most malicious releases are detected and yanked within that window.
+    # Security updates are not subject to the cooldown.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
-    reviewers:
-      - "keboola/agnes-team"
     labels:
       - "dependencies"
+    groups:
+      # One PR a week for everything that is not a major bump; majors stay
+      # individual so they get an isolated review.
+      python-minor-patch:
+        update-types: ["minor", "patch"]
     ignore:
       # FastAPI 0.137+ has a bisected regression: APIRouter.include_router
       # stops copying routes on Python 3.13, leaving create_app() with zero
@@ -24,3 +34,10 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+    groups:
+      github-actions:
+        patterns: ["*"]

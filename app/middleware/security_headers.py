@@ -22,9 +22,9 @@ dashboard pages. A full nonce-based ``script-src`` CSP is tracked as a follow-up
 
 from __future__ import annotations
 
-from starlette.datastructures import MutableHeaders
-
 import re
+
+from starlette.datastructures import MutableHeaders
 
 # Non-breaking CSP subset — see module docstring.
 _CSP = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
@@ -47,6 +47,10 @@ _FRAMING_HEADERS = {
 }
 
 _HSTS = "max-age=31536000; includeSubDomains"
+
+# Mirrors app.artifacts.headers.FRAME_ALLOWLIST_SENTINEL (a literal here so
+# this middleware imports nothing from a feature package).
+_FRAME_ALLOWLIST_SENTINEL = "x-agnes-frame-allowlist"
 
 # Proxied Data App content is served at `/apps/<slug>/...` (three+ path
 # segments), including subdomain requests which DataAppSubdomainMiddleware
@@ -78,11 +82,21 @@ class SecurityHeadersMiddleware:
                     headers.setdefault(key, value)
                 if is_https:
                     headers.setdefault("strict-transport-security", _HSTS)
+                # A response whose own CSP names an explicit frame-ancestors
+                # allowlist (the artifact embed the main origin frames) says
+                # so with a private sentinel: X-Frame-Options cannot express
+                # "this one other origin", so none is defaulted onto it. The
+                # sentinel never leaves the process.
+                frame_allowlisted = _FRAME_ALLOWLIST_SENTINEL in headers
+                if frame_allowlisted:
+                    del headers[_FRAME_ALLOWLIST_SENTINEL]
                 # scope["path"] is read at response time, so it reflects any
                 # in-place rewrite done by DataAppSubdomainMiddleware on the way
                 # in — subdomain-routed apps are matched here too.
                 if not _DATA_APP_PROXY_PATH_RE.match(scope.get("path", "")):
                     for key, value in _FRAMING_HEADERS.items():
+                        if frame_allowlisted and key == "x-frame-options":
+                            continue
                         headers.setdefault(key, value)
             await send(message)
 

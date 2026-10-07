@@ -5,9 +5,8 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock
 
-from typer.testing import CliRunner
-
 import cli.commands.memory_admin as mod
+from tests._cli import CliRunner
 
 
 def _resp(status_code: int, body: dict):

@@ -266,7 +266,7 @@ def _compose_relationship(edge_name: str, edge_spec: dict[str, Any], report: Tra
     # item assignment rather than a dict(from=...) keyword argument.
     relationship["from"] = src
     relationship["to"] = dst
-    # Node ids are opaque (spec Sec 3, "facts.id is opaque"); there is no
+    # Node ids are opaque (spec Sec 3, "nodes.id is opaque"); there is no
     # real foreign-key column to name, so `id` stands in as the
     # schema-required join key on both sides, same placeholder pattern as
     # the field expression above.

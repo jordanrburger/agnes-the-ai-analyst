@@ -98,8 +98,77 @@ _PLACEHOLDER_LITERALS = {
     "n/a",
     "...",
 }
-# Unfilled jinja-style placeholder inside the description string itself.
-_PLACEHOLDER_TOKEN_RE = re.compile(r"\{\{\s*[A-Za-z_][A-Za-z0-9_\-]*[^}]*\}\}")
+
+
+def _has_placeholder_token(raw: str) -> bool:
+    """Whether ``raw`` contains an unfilled Jinja-style ``{{var}}`` token.
+
+    Replaces ``\\{\\{\\s*[A-Za-z_][A-Za-z0-9_\\-]*[^}]*\\}\\}``. The middle
+    character class (``[A-Za-z0-9_\\-]``) is a strict SUBSET of the one right
+    after it (``[^}]`` — every letter, digit, ``_`` and ``-`` is also "not
+    ``}``"), so the two adjacent greedy quantifiers can split a run of
+    qualifying characters in any of ``len + 1`` ways before the engine gives
+    up — the classic ``(a*)(a*)b`` shape. ``.search()`` then retries that
+    whole cost at every ``{{`` it finds, and a description string this checks
+    (a component's frontmatter, or ``plugin.json``) has no length cap of its
+    own beyond the 1 MiB multipart field limit — 60,000 repeats of ``{{a``
+    took several seconds. ``re`` holds the GIL for the whole match.
+
+    No such overlap survives here: after the mandatory first character, a
+    single pass looks for the FIRST ``}`` (there is only one way to find it,
+    so no backtracking is possible) and checks whether it starts a ``}}``
+    pair. A stray, un-paired ``}`` blocks the match outright — ``[^}]*``
+    cannot step over it either, so this is not a relaxation.
+
+    An earlier version of this function precomputed ``next_close[i]`` for
+    every index ``i`` in one array — O(1) per lookup,
+    but O(n) memory regardless of content, so a 190 MB brace-free description
+    (well within the ZIP's own uncompressed cap, and this check has no
+    length cap of its own) allocated roughly 1.5 GB before returning
+    ``False``. The candidate ``{{`` positions found below are strictly
+    increasing (``start`` only grows), and — proved by induction over the
+    gap between two candidates — the position each one needs its closing
+    ``}`` search to start FROM is strictly increasing too: if a candidate's
+    own whitespace-skip advances past some range, that whole range is by
+    definition whitespace, so no ``{{`` can start inside it, and the next
+    candidate's search-start is therefore at or beyond it regardless of how
+    much whitespace, if any, the next candidate skips itself. A single
+    forward-only cursor is therefore enough — no per-character memory, and
+    the closing search for a later candidate resumes work rather than
+    repeating it.
+    """
+    n = len(raw)
+    # The most recent `str.find("}", ...)` result: `None` before the first
+    # search, `-1` once a search finds no `}` at all from some point on (and
+    # every later candidate's search-start is at or past that point, by the
+    # monotonicity above, so it never will either), else the position found.
+    close_pos: int | None = None
+    start = 0
+    while True:
+        i = raw.find("{{", start)
+        if i == -1:
+            return False
+        j = i + 2
+        while j < n and raw[j].isspace():
+            j += 1
+        if j < n and (raw[j] == "_" or "A" <= raw[j] <= "Z" or "a" <= raw[j] <= "z"):
+            search_from = j + 1
+            if close_pos != -1 and (close_pos is None or close_pos < search_from):
+                close_pos = raw.find("}", search_from)
+            if (
+                close_pos is not None
+                and close_pos != -1
+                and close_pos + 1 < n
+                and raw[close_pos] == "}"
+                and raw[close_pos + 1] == "}"
+            ):
+                return True
+        # This `{{` is not a placeholder opener; an overlapping one may still
+        # start one character later (`{{{x}}`), so advance by exactly one —
+        # mirroring where `.search()` would retry next.
+        start = i + 1
+
+
 # Placeholder tokens at the START of the description string. Tightened
 # to start-of-string only so a legitimate description like "Use when
 # refactoring TODO-tagged code" doesn't false-positive.
@@ -449,7 +518,7 @@ def _evaluate_description_string(
                     "hint": _hint_for(component_kind, "placeholder_text"),
                 }
             ]
-    if _PLACEHOLDER_TOKEN_RE.search(raw):
+    if _has_placeholder_token(raw):
         return [
             {
                 "code": "placeholder_text",

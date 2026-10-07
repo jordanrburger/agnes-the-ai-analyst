@@ -2,7 +2,7 @@
 observability design §3.5).
 
 There is no jsdom dependency in this repo, so — following the precedent in
-``tests/test_chat_facts_rendering_ui.py`` — this file pins the shipped
+``tests/test_chat_graph_rendering_ui.py`` — this file pins the shipped
 source text rather than executing DOM-building functions: the article that
 gets rated carries ``dataset.turnId`` (stamped from the live frame's
 ``turn_id`` before ``attachMessageActions`` runs, and from a reloaded

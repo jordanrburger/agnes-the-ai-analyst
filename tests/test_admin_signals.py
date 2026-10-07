@@ -18,6 +18,7 @@ What these pin, and why each earns its place:
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -69,6 +70,12 @@ def _known_admin_paths() -> set[str]:
     hrefs the sidebar already vouches for (its own guard proves those are
     real, so reusing them keeps this test from re-deriving the same set)."""
     paths = {m.split("{")[0].rstrip("/") for m in _ROUTE_RE.findall(ROUTER_SRC)}
+    spa_routes = json.loads((Path(__file__).resolve().parents[1] / "web" / "spa-routes.json").read_text())
+    paths |= {
+        r["path"].split("{")[0].rstrip("/")
+        for r in spa_routes["routes"]
+        if r.get("spa") and r["path"].startswith("/admin")
+    }
     # A section is either a DESTINATION (`href` + `tabs`) or a legacy
     # disclosure GROUP (`items`) — never both. Reading only `items` skipped
     # every tabbed section's hrefs, and KeyError'd the moment one existed.

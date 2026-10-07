@@ -578,3 +578,24 @@ def test_saving_a_readable_interval_persists(seeded_app, tmp_path, monkeypatch):
         assert loaded["session_analysis"]["interval"] == "1 week"
     finally:
         ic._instance_config = None
+
+
+def test_the_approvals_switch_hint_says_off_denies():
+    """Off denies a gated call instantly (runner gate and the engine handle
+    both); the hint once claimed it auto-allows, the opposite."""
+    from app.api.admin import _KNOWN_FIELDS
+
+    hint = _KNOWN_FIELDS["chat"]["approvals_enabled"]["hint"]
+    assert "denies" in hint
+    assert "auto-allow" not in hint
+
+
+def test_knowledge_packaging_max_chunks_is_declared_and_live():
+    from app.api.admin import _KNOWN_FIELDS, _SECTION_BASELINE_EFFECT, _STATIC_EDITABLE_SECTIONS
+    from src.knowledge_packaging import _DEFAULT_MAX_CHUNKS
+
+    spec = _KNOWN_FIELDS["knowledge"]["packaging"]["fields"]["max_chunks"]
+    assert spec["kind"] == "int"
+    assert spec["default"] == _DEFAULT_MAX_CHUNKS
+    assert "knowledge" in _STATIC_EDITABLE_SECTIONS
+    assert _SECTION_BASELINE_EFFECT["knowledge"] == "live"

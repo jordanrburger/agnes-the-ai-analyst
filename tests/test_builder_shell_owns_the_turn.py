@@ -104,7 +104,11 @@ def test_every_conversational_builder_hands_a_failed_message_back(name):
     """Two of the four cleared the composer and left an orphan user bubble
     above an error, so a long typed message was unrecoverable."""
     src = BUILDERS[name].read_text(encoding="utf-8")
-    assert "convDraft = text" in src, f"{name} loses the author's message when a turn fails"
+    # /agents hands back through `handBack`, which PREPENDS to whatever the
+    # author typed while the turn was in the air (its composer stays live).
+    assert "convDraft = text" in src or "handBack('create', text);" in src, (
+        f"{name} loses the author's message when a turn fails"
+    )
 
 
 @pytest.mark.parametrize("name", sorted(BUILDERS))

@@ -371,9 +371,9 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         },
         "semantic_layer": semantic_layer,
         # The eval only varies semantic_layer.has_models (see docstring) — the
-        # facts feature is off for both arms, same as an instance that hasn't
+        # graph feature is off for both arms, same as an instance that hasn't
         # enabled it.
-        "facts": {"enabled": False},
+        "graph": {"enabled": False},
         # Referenced unconditionally by the "Documents" section (TEAG-21). The
         # eval has no document corpus, so the inventory is empty — the rule
         # that connected file sources are collections still renders.

@@ -9,3 +9,11 @@ services:
       - TESTING=0
     ports:
       - "8000:8000"
+    # Mount an EMPTY directory over /app/config, as a deployed VM does
+    # (/opt/agnes/config is empty there; instance.yaml lives on the data disk).
+    # The base file mounts the checkout's ./config, which holds every file the
+    # repo keeps under config/ — so a runtime read from there passed the smoke
+    # test and 500'd every page in production. Compose merges volumes by
+    # target, so this replaces the base `./config:/app/config:ro` entry.
+    volumes:
+      - ./.ci-host-config:/app/config:ro

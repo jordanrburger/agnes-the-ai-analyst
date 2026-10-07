@@ -25,7 +25,7 @@ def test_llm_cost_section_is_on_the_telemetry_page(seeded_app):
     assert 'aria-label="LLM cost"' in html
     assert "llm-cost?window=" in html
     assert "LLM cost needs the Postgres app-state backend." in html
-    assert "agnes admin usage llm-cost" in html
+    assert "agnes admin telemetry llm-cost" in html
 
 
 def test_llm_cost_window_selector_offers_all_four_windows(seeded_app):

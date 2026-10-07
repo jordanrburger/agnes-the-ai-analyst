@@ -18,6 +18,8 @@ from typing import Any
 
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -53,13 +55,12 @@ def _make_duckdb_repo(tmp_path):
 
 def _make_pg_repo(pg_engine, monkeypatch):
     """Run migrations on the per-test PG engine, then return a PG repo."""
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     import src.db_pg as db_pg
@@ -205,6 +206,65 @@ def test_distinct_idempotency_keys_do_not_collide(repo):
     a = repo.enqueue("send_email", {}, idempotency_key="key-a")
     b = repo.enqueue("send_email", {}, idempotency_key="key-b")
     assert a["id"] != b["id"]
+
+
+def test_enqueue_require_sql_guard_gates_insert_on_both_backends(repo):
+    """``require_sql``/``require_params`` (the fence a stale claim holder
+    uses to check, atomically with its own INSERT, that it still owns
+    whatever it is fencing against — see the agent-trigger dispatch fix)
+    is a ``JobsRepository``/``JobsPgRepository`` contract, not just a PG
+    feature: a guard that is true inserts normally, one that is false
+    inserts nothing and reports ``None``, on EITHER backend. The fragment
+    uses the shared ``:name`` placeholder convention both backends accept
+    (DuckDB's implementation rewrites it to its own positional ``?``
+    style internally) so one fragment works unchanged against both."""
+    inserted = repo.enqueue(
+        "send_email",
+        {},
+        idempotency_key="guard-true-key",
+        require_sql=":flag",
+        require_params={"flag": True},
+    )
+    assert inserted is not None
+    assert inserted["deduped"] is False
+    assert len(repo.list_by_idempotency_prefix("guard-true-key")) == 1
+
+    refused = repo.enqueue(
+        "send_email",
+        {},
+        idempotency_key="guard-false-key",
+        require_sql=":flag",
+        require_params={"flag": False},
+    )
+    assert refused is None
+    # Nothing was inserted for the refused call's idempotency key.
+    assert repo.list_by_idempotency_prefix("guard-false-key") == []
+
+
+def test_enqueue_require_sql_false_wins_over_a_live_dedup_match_on_both_backends(repo):
+    """A false guard must return ``None`` even when a live (queued or
+    running) job with the SAME ``idempotency_key`` already exists -- the
+    guard's precedence over dedup must match on both backends. Reusing the
+    live job instead would tell a caller whose fence just failed "your
+    enqueue succeeded" for work it does not actually own; the caller's own
+    post-``None`` fallback (looking up any persisted job for the key,
+    regardless of status) is the correct way to find and reuse it."""
+    first = repo.enqueue("send_email", {}, idempotency_key="guard-vs-dedup-key")
+    assert first["deduped"] is False
+    assert first["status"] == "queued"
+
+    refused = repo.enqueue(
+        "send_email",
+        {},
+        idempotency_key="guard-vs-dedup-key",
+        require_sql=":flag",
+        require_params={"flag": False},
+    )
+    assert refused is None
+    # Still exactly the one, original row -- no second insert either.
+    matches = repo.list_by_idempotency_prefix("guard-vs-dedup-key")
+    assert len(matches) == 1
+    assert matches[0]["id"] == first["id"]
 
 
 def test_list_filters_by_status(repo):
@@ -368,6 +428,7 @@ def test_lane_constants(repo):
     assert type(repo).HEAVY_LANE == "heavy"
     assert type(repo).LIGHT_LANE == "light"
     assert type(repo).EXTRACTION_LANE == "extraction"
+    assert type(repo).AGENT_LANE == "agent"
 
 
 def test_claim_next_returns_none_when_nothing_eligible(repo):
@@ -671,6 +732,33 @@ def test_reap_exhausted_finalizes_stuck_running_job_at_max_attempts(repo):
     assert row["finished_at"] is not None
     assert row["lease_expires_at"] is None
     assert row["error"] == "lease expired after max attempts"
+
+
+def test_a_fresh_agent_response_whose_worker_was_lost_is_reaped_not_resent(repo):
+    from app.worker.registry import job_max_attempts
+
+    payload = {"mode": "fresh", "agent_id": "agent-1", "prompt": "pay for it once"}
+    job = repo.enqueue("agent_response", payload, max_attempts=job_max_attempts("agent_response", payload))
+    repo.claim_next(kinds=["agent_response"], worker_id="w1", lease_seconds=-5)
+
+    assert repo.claim_next(kinds=["agent_response"], worker_id="w2") is None
+    reaped = repo.reap_exhausted()
+    assert [r["id"] for r in reaped] == [job["id"]]
+    row = repo.get(job["id"])
+    assert row["status"] == "failed"
+    assert row["error"] == "lease expired after max attempts"
+
+
+def test_a_continue_agent_response_whose_worker_was_lost_is_reclaimed(repo):
+    from app.worker.registry import job_max_attempts
+
+    payload = {"mode": "continue", "agent_id": "agent-1", "chat_id": "c1"}
+    job = repo.enqueue("agent_response", payload, max_attempts=job_max_attempts("agent_response", payload))
+    repo.claim_next(kinds=["agent_response"], worker_id="w1", lease_seconds=-5)
+
+    again = repo.claim_next(kinds=["agent_response"], worker_id="w2", lease_seconds=60)
+    assert again is not None and again["id"] == job["id"]
+    assert again["attempts"] == 2
 
 
 def test_reap_exhausted_ignores_running_job_with_attempts_remaining(repo):
@@ -1047,13 +1135,12 @@ def test_pg_enqueue_retries_insert_when_fallback_select_misses(pg_engine, monkey
     READ COMMITTED that SELECT then deterministically observes the
     post-flip state and misses too, forcing the retry path.
     """
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     import src.db_pg as db_pg
@@ -1112,3 +1199,105 @@ def test_pg_enqueue_retries_insert_when_fallback_select_misses(pg_engine, monkey
     all_matching = repo.list(kind="send_email", limit=50)
     ids = {r["id"] for r in all_matching}
     assert {winner["id"], second["id"]} <= ids
+
+
+
+def _raw_update(repo, sql: str, params: dict) -> None:
+    if hasattr(repo, "conn"):
+        import re as _re
+
+        names = _re.findall(r":(\w+)", sql)
+        repo.conn.execute(_re.sub(r":(\w+)", "?", sql), [params[n] for n in names])
+        return
+    import sqlalchemy as sa
+
+    with repo._engine.begin() as conn:
+        conn.execute(sa.text(sql), params)
+
+
+def _hand_off(repo, job_id: str) -> str:
+    _raw_update(
+        repo,
+        "UPDATE jobs SET lease_token = :t, leased_by = :by, lease_expires_at = NULL WHERE id = :id",
+        {"t": "gateway-token", "by": "gateway:gw1", "id": job_id},
+    )
+    return "gateway-token"
+
+
+def test_defer_requeues_refunds_the_attempt_and_clears_the_lease(repo):
+    job = repo.enqueue("deferrable", {}, max_attempts=2)
+    claimed = repo.claim_next(kinds=["deferrable"], worker_id="w1")
+    run_after = datetime.now(timezone.utc) + timedelta(seconds=60)
+    assert repo.defer(job["id"], claimed["lease_token"], run_after) is True
+    row = repo.get(job["id"])
+    assert row["status"] == "queued"
+    assert row["attempts"] == 0
+    assert row["lease_token"] is None
+    assert row["leased_by"] is None
+    assert row["lease_expires_at"] is None
+    assert _naive(row["run_after"]) == _naive(run_after)
+    assert repo.claim_next(kinds=["deferrable"], worker_id="w2") is None
+
+
+def test_defer_with_a_due_run_after_is_claimable_again(repo):
+    job = repo.enqueue("deferrable_due", {}, max_attempts=1)
+    claimed = repo.claim_next(kinds=["deferrable_due"], worker_id="w1")
+    assert repo.defer(job["id"], claimed["lease_token"], datetime.now(timezone.utc) - timedelta(seconds=1))
+    again = repo.claim_next(kinds=["deferrable_due"], worker_id="w2")
+    assert again is not None and again["id"] == job["id"]
+    assert again["attempts"] == 1
+
+
+def test_defer_is_noop_for_a_wrong_or_stale_token_and_when_repeated(repo):
+    job = repo.enqueue("deferrable_stale", {}, max_attempts=3)
+    claimed = repo.claim_next(kinds=["deferrable_stale"], worker_id="w1")
+    run_after = datetime.now(timezone.utc) + timedelta(seconds=60)
+    assert repo.defer(job["id"], "not-the-token", run_after) is False
+    assert repo.get(job["id"])["status"] == "running"
+    assert repo.defer(job["id"], claimed["lease_token"], run_after) is True
+    assert repo.defer(job["id"], claimed["lease_token"], run_after) is False
+    assert repo.get(job["id"])["attempts"] == 0
+
+
+def test_running_job_without_a_lease_is_never_reclaimed_nor_reaped(repo):
+    job = repo.enqueue("handed_off", {}, max_attempts=1)
+    repo.claim_next(kinds=["handed_off"], worker_id="w1")
+    _hand_off(repo, job["id"])
+    assert repo.claim_next(kinds=["handed_off"], worker_id="w2") is None
+    assert repo.reap_exhausted(now=datetime.now(timezone.utc) + timedelta(days=365)) == []
+    row = repo.get(job["id"])
+    assert row["status"] == "running"
+    assert row["leased_by"] == "gateway:gw1"
+
+
+def test_reap_exhausted_never_reaps_a_durable_agent_job(repo):
+    durable = repo.enqueue("agent_run", {}, max_attempts=1)
+    other = repo.enqueue("stuck_other", {}, max_attempts=1)
+    repo.claim_next(kinds=["agent_run"], worker_id="w1", lease_seconds=-5)
+    repo.claim_next(kinds=["stuck_other"], worker_id="w1", lease_seconds=-5)
+    reaped = repo.reap_exhausted()
+    assert [r["id"] for r in reaped] == [other["id"]]
+    assert repo.get(durable["id"])["status"] == "running"
+
+
+def test_old_worker_token_is_dead_after_hand_off(repo):
+    job = repo.enqueue("handed_off_token", {}, max_attempts=3)
+    claimed = repo.claim_next(kinds=["handed_off_token"], worker_id="w1")
+    _hand_off(repo, job["id"])
+    old = claimed["lease_token"]
+    assert repo.heartbeat(job["id"], "w1", old) is False
+    assert repo.complete(job["id"], "w1", old, result={"answer": "x"}) is False
+    assert repo.fail(job["id"], "w1", old, "boom", retry_in_seconds=5) is False
+    assert repo.defer(job["id"], old, datetime.now(timezone.utc)) is False
+    row = repo.get(job["id"])
+    assert row["status"] == "running"
+    assert row["lease_token"] == "gateway-token"
+    assert row["lease_expires_at"] is None
+
+
+def test_raw_cancel_still_terminates_a_handed_off_job(repo):
+    job = repo.enqueue("handed_off_cancel", {}, max_attempts=3)
+    repo.claim_next(kinds=["handed_off_cancel"], worker_id="w1")
+    _hand_off(repo, job["id"])
+    assert repo.cancel(job["id"]) is True
+    assert repo.get(job["id"])["status"] == "failed"

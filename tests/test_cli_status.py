@@ -3,9 +3,9 @@
 import json
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.commands.status import status_app
+from tests._cli import CliRunner
 
 # CI-safety: Typer/rich emits ANSI escapes in --help output. Strip before asserts.
 _ANSI_RE = __import__("re").compile(r"\x1b\[[0-9;]*m")

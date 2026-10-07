@@ -1,0 +1,372 @@
+from __future__ import annotations
+
+import textwrap
+
+import pytest
+
+from scripts.verify_syncmap import (
+    BLOCKING,
+    WARN,
+    Finding,
+    check_cloud_provider_dependencies,
+    check_code_comments,
+    check_new_env_reads,
+    env_names_read,
+)
+
+
+def _py(path: str, source: str, added: list[int] | None = None):
+    source = textwrap.dedent(source)
+    lines = source.splitlines()
+    numbers = added if added is not None else list(range(1, len(lines) + 1))
+    return {path: [(n, lines[n - 1]) for n in numbers]}, {path: source}
+
+
+def _lines(path: str, *texts: str):
+    return {path: [(n, text) for n, text in enumerate(texts, start=1)]}
+
+
+def _never_existed(_: str) -> bool:
+    return False
+
+
+def test_python_comment_line_is_reported_with_its_line():
+    added, sources = _py("app/api/foo.py", "x = 1\n# explain x\ny = 2\n")
+    findings = check_code_comments(added, sources)
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert findings[0].file == "app/api/foo.py"
+    assert findings[0].line == 2
+
+
+def test_python_trailing_comment_is_reported():
+    added, sources = _py("src/foo.py", "x = compute()  # why this\n")
+    assert [f.line for f in check_code_comments(added, sources)] == [1]
+
+
+def test_python_hash_inside_a_string_is_not_a_comment():
+    added, sources = _py("src/foo.py", 'url = "https://example.com/#anchor"\nsql = "SELECT 1 -- no"\n')
+    assert check_code_comments(added, sources) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "import foo  # noqa: F401",
+        "x = y  # type: ignore[attr-defined]",
+        "def f():  # pragma: no cover",
+        "run(cmd)  # nosec B603",
+        "#!/usr/bin/env python3",
+        "# fmt: off",
+    ],
+)
+def test_python_tool_directives_are_not_comments(line: str):
+    added, sources = _py("src/foo.py", line + "\n")
+    assert check_code_comments(added, sources) == []
+
+
+def test_python_comment_on_an_untouched_line_is_ignored():
+    added, sources = _py("src/foo.py", "# old comment\nx = 1\n", added=[2])
+    assert check_code_comments(added, sources) == []
+
+
+def test_python_docstring_is_left_to_review():
+    added, sources = _py("src/foo.py", 'def f():\n    """Runtime text."""\n    return 1\n')
+    assert check_code_comments(added, sources) == []
+
+
+def test_unparseable_python_falls_back_to_whole_line_comments():
+    added, sources = _py("src/foo.py", 'x = "unterminated\n# a comment\n')
+    assert [f.line for f in check_code_comments(added, sources)] == [2]
+
+
+def test_one_finding_per_file_counts_every_comment_line():
+    added, sources = _py("tests/test_foo.py", "# a\nx = 1\n# b\ny = 2  # c\n")
+    findings = check_code_comments(added, sources)
+    assert len(findings) == 1
+    assert findings[0].line == 1
+    assert "3 added comment lines" in findings[0].message
+    assert "1, 3, 4" in findings[0].message
+
+
+@pytest.mark.parametrize(
+    ("path", "text"),
+    [
+        ("web/src/routes/foo.tsx", "  // explain the effect"),
+        ("web/src/routes/foo.tsx", "  {/* explain the markup */}"),
+        ("app/web/static/js/foo.js", "/* block */"),
+        ("app/web/static/css/foo.css", "/* spacing */"),
+        ("scripts/ops/foo.sh", "  # restart first"),
+        (".github/workflows/ci.yml", "      # why this step"),
+        ("migrations/versions/0200_x.sql", "-- backfill"),
+        ("infra/modules/customer-instance/main.tf", "# why"),
+        ("app/web/templates/foo.html", "  {# jinja note #}"),
+        ("app/web/templates/foo.html", "  <!-- html note -->"),
+        ("Dockerfile", "# pin the base"),
+    ],
+)
+def test_other_languages_report_whole_line_comments(path: str, text: str):
+    assert len(check_code_comments(_lines(path, text), {})) == 1
+
+
+@pytest.mark.parametrize(
+    ("path", "text"),
+    [
+        ("web/src/routes/foo.tsx", 'const url = "https://example.com";'),
+        ("web/src/routes/foo.tsx", "  // eslint-disable-next-line react-hooks/exhaustive-deps"),
+        ("web/src/routes/foo.tsx", "  // @ts-expect-error upstream typing"),
+        ("scripts/ops/foo.sh", "#!/usr/bin/env bash"),
+        ("scripts/ops/foo.sh", "# shellcheck disable=SC2086"),
+        ("Dockerfile", "# syntax=docker/dockerfile:1"),
+        (".github/workflows/ci.yml", "      run: echo '#1'"),
+        ("docs/foo.md", "# A heading"),
+        ("CLAUDE.md", "# A heading"),
+        ("config/.env.template", "# Operator guidance"),
+        ("app/web/static/vendor/lib.js", "// vendored"),
+        ("app/web/static/js/lib.min.js", "/* minified */"),
+        ("web/src/api/schema.d.ts", "  /** generated */"),
+    ],
+)
+def test_directives_prose_vendored_and_generated_files_are_not_flagged(path: str, text: str):
+    assert check_code_comments(_lines(path, text), {}) == []
+
+
+def test_cloud_sdk_import_in_application_code_is_reported():
+    findings = check_cloud_provider_dependencies(_lines("app/api/foo.py", "from google.cloud import secretmanager"))
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert "google.cloud" in findings[0].message
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "import boto3",
+        "from botocore.config import Config",
+        "from azure.storage.blob import BlobServiceClient",
+        "import googleapiclient.discovery",
+        "    from google.auth import default",
+        'METADATA = "http://metadata.google.internal/computeMetadata/v1/"',
+        'url = "http://169.254.169.254/latest/meta-data/"',
+    ],
+)
+def test_each_cloud_provider_signal_is_reported(text: str):
+    assert len(check_cloud_provider_dependencies(_lines("src/foo.py", text))) == 1
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "connectors/bigquery/extractor.py",
+        "tests/test_foo.py",
+        "infra/scripts/foo.py",
+        "scripts/ops/foo.py",
+        "src/object_store.py",
+    ],
+)
+def test_connectors_tests_infra_and_the_object_store_seam_are_exempt(path: str):
+    assert check_cloud_provider_dependencies(_lines(path, "from google.cloud import storage", "import boto3")) == []
+
+
+def test_new_cloud_sdk_dependency_in_pyproject_is_reported():
+    findings = check_cloud_provider_dependencies(_lines("pyproject.toml", '    "google-cloud-storage>=2.0",'))
+    assert len(findings) == 1
+    assert findings[0].file == "pyproject.toml"
+
+
+def test_unrelated_dependency_in_pyproject_is_not_reported():
+    assert check_cloud_provider_dependencies(_lines("pyproject.toml", '    "httpx>=0.27",')) == []
+
+
+def test_new_environment_read_in_server_code_is_reported():
+    findings = check_new_env_reads(
+        _lines("app/api/foo.py", '    timeout = int(os.environ.get("AGNES_FOO_TIMEOUT", "5"))'), _never_existed
+    )
+    assert len(findings) == 1
+    assert findings[0].severity == WARN
+    assert "AGNES_FOO_TIMEOUT" in findings[0].message
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'os.getenv("AGNES_FOO")',
+        'os.environ["AGNES_FOO"]',
+        "os.environ.get('AGNES_FOO') or get_value('foo', 'bar')",
+        'os.environ.setdefault("AGNES_FOO", "1")',
+    ],
+)
+def test_every_environment_read_shape_is_reported(text: str):
+    assert len(check_new_env_reads(_lines("src/foo.py", text), _never_existed)) == 1
+
+
+def test_environment_read_with_a_computed_name_is_reported():
+    findings = check_new_env_reads(_lines("services/foo.py", "value = os.environ.get(name)"), _never_existed)
+    assert len(findings) == 1
+    assert "computed" in findings[0].message
+
+
+def test_existing_environment_value_keeps_its_source():
+    findings = check_new_env_reads(_lines("app/api/foo.py", 'os.environ.get("AGNES_OLD")'), lambda n: n == "AGNES_OLD")
+    assert findings == []
+
+
+@pytest.mark.parametrize("name", ["DATABASE_URL", "AGNES_VAULT_KEY", "DATA_DIR", "AGNES_REDIS_URL"])
+def test_tier_zero_values_are_exempt(name: str):
+    assert check_new_env_reads(_lines("app/main.py", f'os.environ.get("{name}")'), _never_existed) == []
+
+
+def test_environment_assignment_is_not_a_read():
+    assert check_new_env_reads(_lines("src/foo.py", 'os.environ["AGNES_FOO"] = value'), _never_existed) == []
+
+
+@pytest.mark.parametrize("path", ["cli/commands/foo.py", "tests/test_foo.py", "scripts/foo.py"])
+def test_cli_tests_and_scripts_may_read_the_environment(path: str):
+    assert check_new_env_reads(_lines(path, 'os.environ.get("AGNES_FOO")'), _never_existed) == []
+
+
+def test_new_env_template_entry_is_reported():
+    findings = check_new_env_reads(_lines("config/.env.template", "AGNES_FOO_TOKEN=", "# AGNES_BAR="), _never_existed)
+    assert [f.line for f in findings] == [1, 2]
+
+
+def test_existing_env_template_entry_moved_within_the_file_is_not_reported():
+    assert check_new_env_reads(_lines("config/.env.template", "JIRA_TOKEN="), lambda n: n == "JIRA_TOKEN") == []
+
+
+def test_warning_renders_as_a_github_annotation():
+    finding = Finding(
+        file="app/a.py", line=3, severity=WARN, rule="Rule, with: punctuation", message="line one\nline two", mirror="m"
+    )
+    assert finding.annotation() == (
+        "::warning file=app/a.py,line=3,title=Rule%2C with%3A punctuation::line one%0Aline two%0Amirror: m"
+    )
+
+
+def test_blocking_finding_renders_as_an_error_annotation():
+    finding = Finding(file="a.py", line=1, severity=BLOCKING, rule="r", message="100% wrong", mirror="m")
+    assert finding.annotation() == "::error file=a.py,line=1,title=r::100%25 wrong%0Amirror: m"
+
+
+def test_multiline_environment_read_reports_the_added_argument_line():
+    added, sources = _py("app/api/foo.py", 'x = os.getenv(\n    "AGNES_NEW_SETTING",\n)\n', added=[2])
+    findings = check_new_env_reads(added, _never_existed, sources=sources)
+    assert [(f.line, "AGNES_NEW_SETTING" in f.message) for f in findings] == [(2, True)]
+
+
+def test_multiline_read_of_a_tier_zero_value_is_not_reported_as_computed():
+    added, sources = _py("app/main.py", 'url = os.environ.get(\n    "DATABASE_URL",\n    "",\n)\n')
+    assert check_new_env_reads(added, _never_existed, sources=sources) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        '# Avoid os.getenv("AGNES_NEW_SETTING"); use get_value instead\nx = 1\n',
+        "HELP = \"set os.environ['AGNES_NEW_SETTING'] before start\"\n",
+    ],
+)
+def test_environment_reads_in_comments_and_strings_are_not_reads(source: str):
+    added, sources = _py("src/foo.py", source)
+    assert check_new_env_reads(added, _never_existed, sources=sources) == []
+
+
+def test_names_read_counts_actual_reads_not_mentions():
+    source = '# AGNES_LATER will be introduced\nLABEL = "AGNES_LATER"\nx = os.getenv("AGNES_REAL")\n'
+    assert env_names_read("src/foo.py", source) == {"AGNES_REAL"}
+
+
+def test_names_read_in_the_env_template_are_its_entries():
+    assert env_names_read("config/.env.template", "JIRA_TOKEN=\n# SLACK_TOKEN=\nsee AGNES_X docs\n") == {
+        "JIRA_TOKEN",
+        "SLACK_TOKEN",
+    }
+
+
+@pytest.mark.parametrize(
+    ("source", "signal"),
+    [
+        ("import os, boto3\n", "boto3"),
+        ("from google import cloud\n", "google.cloud"),
+        ("from azure.storage import blob\n", "azure.storage"),
+        ('URL = f"http://metadata.google.internal/{path}"\n', "metadata.google.internal"),
+    ],
+)
+def test_cloud_imports_are_read_from_the_syntax_tree(source: str, signal: str):
+    added, sources = _py("src/foo.py", source)
+    findings = check_cloud_provider_dependencies(added, sources=sources)
+    assert len(findings) == 1
+    assert signal in findings[0].message
+
+
+def test_cloud_names_in_comments_are_not_dependencies():
+    added, sources = _py("src/foo.py", "# boto3 is not used here; see metadata.google.internal notes\nx = 1\n")
+    assert check_cloud_provider_dependencies(added, sources=sources) == []
+
+
+def test_new_multiline_cloud_import_reports_its_module_line():
+    added, sources = _py("src/foo.py", "from google.cloud import (\n    storage,\n)\n")
+    assert [f.line for f in check_cloud_provider_dependencies(added, sources=sources)] == [1]
+
+
+def test_new_name_from_an_existing_cloud_import_is_not_a_new_dependency():
+    added, sources = _py("src/foo.py", "from google.cloud import (\n    storage,\n    pubsub,\n)\n", added=[3])
+    assert check_cloud_provider_dependencies(added, sources=sources) == []
+
+
+def test_new_alias_beside_an_existing_cloud_import_is_not_reported():
+    source = "import boto3, \\\n    json\n"
+    added = {"src/foo.py": [(2, "    json")]}
+    assert check_cloud_provider_dependencies(added, sources={"src/foo.py": source}) == []
+
+
+def test_changing_only_the_fallback_of_an_existing_read_is_not_reported():
+    added, sources = _py("app/api/foo.py", 'x = os.getenv(\n    "AGNES_OLD",\n    "new-default",\n)\n', added=[3])
+    assert check_new_env_reads(added, _never_existed, sources=sources) == []
+
+
+def test_augmented_assignment_reads_the_environment():
+    added, sources = _py("src/foo.py", 'import os\nos.environ["AGNES_NEW"] += ":extra"\n', added=[2])
+    findings = check_new_env_reads(added, _never_existed, sources=sources)
+    assert [(f.line, "AGNES_NEW" in f.message) for f in findings] == [(2, True)]
+
+
+def test_plain_environment_assignment_is_still_a_write():
+    added, sources = _py("src/foo.py", 'import os\nos.environ["AGNES_NEW"] = "1"\n', added=[2])
+    assert check_new_env_reads(added, _never_existed, sources=sources) == []
+
+
+def test_local_getenv_and_environ_helpers_are_not_environment_reads():
+    source = 'def getenv(name):\n    return SETTINGS[name]\nenviron = {}\nx = getenv("AGNES_NEW")\ny = environ.get("AGNES_NEW")\n'
+    added, sources = _py("app/helpers.py", source, added=[4, 5])
+    assert check_new_env_reads(added, _never_existed, sources=sources) == []
+
+
+def test_names_imported_from_os_are_environment_reads():
+    source = 'from os import environ as env, getenv\nx = getenv("AGNES_A")\ny = env.get("AGNES_B")\n'
+    added, sources = _py("app/helpers.py", source, added=[2, 3])
+    findings = check_new_env_reads(added, _never_existed, sources=sources)
+    assert [f.line for f in findings] == [2, 3]
+
+
+def test_callee_changed_to_an_environment_read_is_reported():
+    added, sources = _py("app/api/foo.py", 'x = os.getenv(\n    "AGNES_NEW",\n)\n', added=[1])
+    assert [f.line for f in check_new_env_reads(added, _never_existed, sources=sources)] == [1]
+
+
+def test_environment_name_passed_as_keyword_is_read():
+    added, sources = _py("app/api/foo.py", 'x = os.getenv(\n    key="AGNES_NEW",\n)\n', added=[2])
+    findings = check_new_env_reads(added, _never_existed, sources=sources)
+    assert [(f.line, "AGNES_NEW" in f.message) for f in findings] == [(2, True)]
+
+
+def test_module_changed_into_a_cloud_parent_is_reported():
+    added, sources = _py("src/foo.py", "from google import (\n    cloud,\n)\n", added=[1])
+    findings = check_cloud_provider_dependencies(added, sources=sources)
+    assert [(f.line, "google.cloud" in f.message) for f in findings] == [(1, True)]
+
+
+def test_os_alias_imported_inside_one_function_does_not_bind_other_scopes():
+    source = "def a():\n    import os as client\n    return client\n\ndef b(client):\n    return client.getenv('AGNES_NEW')\n"
+    added, sources = _py("app/helpers.py", source, added=[6])
+    assert check_new_env_reads(added, _never_existed, sources=sources) == []

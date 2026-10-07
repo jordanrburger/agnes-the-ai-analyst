@@ -66,6 +66,9 @@ class FakeHandle:
         self._lines: asyncio.Queue[bytes] = asyncio.Queue()
         self._stdin_buf: list[bytes] = []
         self.killed = False
+        #: How many readers are currently blocked awaiting the next line.
+        #: Drives ``pump_parked`` — see its docstring.
+        self._readers_waiting = 0
 
     @property
     def stdin(self):
@@ -86,7 +89,11 @@ class FakeHandle:
 
         class _OutReader:
             async def readline(self) -> bytes:
-                return await outer._lines.get()
+                outer._readers_waiting += 1
+                try:
+                    return await outer._lines.get()
+                finally:
+                    outer._readers_waiting -= 1
 
         return _OutReader()
 
@@ -102,6 +109,28 @@ class FakeHandle:
 
     async def kill(self, *, grace_sec: float = 5.0) -> None:
         self.killed = True
+
+    @property
+    def pump_parked(self) -> bool:
+        """True once the frame pump has FULLY handled every emitted line.
+
+        The queue being empty is not enough: the pump pops a line and only
+        then runs the whole body of its loop, and that body is where the
+        session's observable effects happen. A test that stops the pump on
+        an intermediate flag can therefore cut the loop off partway —
+        ``ChatManager._pump_frames`` registers a card in
+        ``pending_approvals``/``pending_questions`` BEFORE the fan-out it
+        awaits, and publishes the session's status only at the END of the
+        body, so ``bool(live.pending_questions)`` goes true with the publish
+        still to come (see ``_run_pump`` in
+        tests/test_chat_session_status.py).
+
+        "Empty queue AND a reader blocked on the next line" is exactly
+        "nothing left to consume and nothing still being processed" — the
+        pump is back at the top of its loop. It is a state, not a delay, so
+        it holds on any machine under any load.
+        """
+        return self._lines.empty() and self._readers_waiting > 0
 
     # Test helpers
     def emit(self, payload: dict) -> None:

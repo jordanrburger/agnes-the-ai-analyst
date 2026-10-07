@@ -6,9 +6,10 @@ the transport-neutral ``LinkedAppRecord`` the generic projection consumes
 (``src/data_apps/linked_projection.py``). A future entity type gets its own
 adapter with the same shape; the projection/registry contract does not change.
 
-If the Keboola MCP tool returns only partial metadata (e.g. no URL), the
-supplement (Keboola Storage API for ``keboola.data-apps`` component configs)
-belongs HERE — the projection only needs ``{external_app_id, name, external_url}``.
+Whatever the Keboola MCP tool leaves out is supplemented HERE, never in the
+projection — it only needs ``{external_app_id, name, external_url}``. Today the
+one gap is the name: the lister's summary rows carry none, so it is derived
+from the app's hosted URL (``_name_from_hosted_url``).
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import hashlib
 import re
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 # The table the Universal-MCP materialize path writes for the data-app lister
 # tool (one row per Keboola data-app config). Kept as a constant so the sync
@@ -82,6 +84,51 @@ def _safe_url(value: str) -> str:
     return safe_external_url(value)
 
 
+def _name_from_hosted_url(raw: dict[str, Any], url: str) -> str:
+    """The app's name as its hosted URL spells it, or ``''``.
+
+    A Keboola data app is served at ``https://<slug>-<data_app_id>.hub.<stack>``
+    — the shape seen on live projects, not a documented contract — and its
+    lister summary carries no ``name`` column at all, so the host's first
+    label (the app's own name, slugified, with the app id on its tail) is the
+    only human label on offer. Without it every linked row landed nameless and
+    every surface fell back to ``kbc-<configuration_id>-<hash>``.
+
+    Derived only from a host that really is that shape: directly under a
+    ``hub`` label, with a first label that ends in the app's id. When the row
+    carries a ``data_app_id`` that has to be the id — a host ending in a
+    different one is not this app's host, and an id on the end of some other
+    host (``sales-7.example.com``) is no proof of anything. When the row
+    carries none, ``-<digits>`` is all there is to go on. Either way what is
+    left in front must contain a letter. Anything else says nothing about the
+    app's name, and inventing one (``analytics.hub…`` → "Analytics",
+    ``<id>.hub…`` → the id) would be worse than the slug. The name is lossy by
+    construction: the slug is lowercase with its punctuation gone.
+    """
+    try:
+        host = urlsplit(url).hostname or ""
+    except ValueError:
+        return ""
+    labels = host.split(".")
+    if len(labels) < 3 or labels[1] != "hub":
+        return ""
+    label = labels[0]
+    app_id = str(raw.get("data_app_id") or "").strip()
+    stem = ""
+    if app_id:
+        if label.endswith("-" + app_id):
+            stem = label[: -len(app_id) - 1]
+    else:
+        tail = re.fullmatch(r"(.+)-\d+", label)
+        stem = tail.group(1) if tail else ""
+    stem = stem.strip("-")
+    # `hostname` is lowercased, so a letter test is a-z.
+    if not re.search(r"[a-z]", stem):
+        return ""
+    words = stem.replace("-", " ")
+    return words[:1].upper() + words[1:]
+
+
 def map_row(raw: dict[str, Any], mapping: dict[str, str] | None = None) -> LinkedAppRecord:
     """Map one materialized lister row to a ``LinkedAppRecord``.
 
@@ -89,12 +136,17 @@ def map_row(raw: dict[str, Any], mapping: dict[str, str] | None = None) -> Linke
     the admin's explicit choice of which columns carry what — wins whenever it
     names a key. Anything it leaves out falls back to the alias guesses below.
 
-    The guesses exist because the first upstream happened to fit them; they are
-    not a contract. A server naming its columns anything else has every row
-    dropped for want of an id, and the projection reports "0 new, 0 updated" —
-    indistinguishable from an upstream with nothing to offer. That is what the
-    mapping is for; the aliases stay as the zero-configuration path for
-    upstreams they already suit.
+    The guesses are not a contract: a server naming its columns anything else
+    has every row dropped for want of an id, and the projection reports
+    "0 new, 0 updated" — which is what the mapping is for. What the guesses DO
+    promise is that the upstream this adapter is named after links with no
+    configuration: a Keboola lister keys its apps by ``configuration_id`` (the
+    id every Keboola data-app tool takes) with ``data_app_id`` as the other
+    identity, and carries neither ``id`` nor ``name``. Before those two were
+    guesses a project full of apps read as "listed no apps" (#1373 added the
+    mapping as the override; the mapping still wins whenever it names a key).
+    ``configuration_id`` outranks ``data_app_id`` on purpose — the slug is
+    derived from the id, so a re-read must never pick the other one.
     """
 
     def pick(*keys: str) -> str:
@@ -114,9 +166,23 @@ def map_row(raw: dict[str, Any], mapping: dict[str, str] | None = None) -> Linke
             return pick(col)
         return pick(*fallback)
 
+    # The order below is an invariant, not a taste: the slug is derived from the id
+    # and grants are keyed by slug, so a row that resolved an id under the old
+    # aliases must resolve the SAME one now. `configuration_id` and `data_app_id`
+    # come last because they only reach rows the OLD aliases could not read. In the
+    # zero-configuration path those were skipped, so nothing was linked or granted
+    # for them; an instance that mapped `data_app_id` by hand keeps that mapping,
+    # and it still wins.
+    # (`tests/test_linked_projection.py::test_new_id_guesses_never_outrank_the_old_ones`)
+    external_url = _safe_url(chosen("url", "external_url", "url", "app_url", "deployment_url"))
+    name = chosen("name", "name", "app_name", "title")
+    # A mapped column is authoritative even when empty (see `chosen`), so the
+    # derived label steps in only when no column was named for the name.
+    if not name and not (mapping or {}).get("name"):
+        name = _name_from_hosted_url(raw, external_url)
     return LinkedAppRecord(
-        external_app_id=chosen("id", "external_app_id", "id", "app_id", "config_id"),
-        name=chosen("name", "name", "app_name", "title"),
+        external_app_id=chosen("id", "external_app_id", "id", "app_id", "config_id", "configuration_id", "data_app_id"),
+        name=name,
         description=chosen("description", "description", "desc"),
-        external_url=_safe_url(chosen("url", "external_url", "url", "app_url", "deployment_url")),
+        external_url=external_url,
     )

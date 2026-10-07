@@ -29,8 +29,9 @@ from src.marketplace_filter import (
     _resolve_raw,
     escapes_base,
 )
-from src.marketplace_listing import _FRONTMATTER_RE, _parse_frontmatter
+from src.marketplace_listing import _parse_frontmatter
 from src.repositories import marketplace_plugins_repo
+from src.store_guardrails._frontmatter import match_frontmatter
 
 logger = logging.getLogger(__name__)
 
@@ -52,8 +53,8 @@ class SkillsResponse(BaseModel):
 
 
 def _body(text: str) -> str:
-    m = _FRONTMATTER_RE.match(text)
-    return text[m.end() :].lstrip("\n") if m else text
+    m = match_frontmatter(text)
+    return text[m[2] :].lstrip("\n") if m else text
 
 
 def _skills_for_plugin(

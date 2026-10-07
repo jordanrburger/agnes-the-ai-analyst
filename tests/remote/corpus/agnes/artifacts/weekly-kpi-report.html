@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Northwind Weekly KPIs</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Source+Serif+4:wght@600&display=swap">
+<style>
+:root{--bg:#f6f3ec;--surface:#fff;--text:#1c2430;--muted:#5f6875;--border:#d8d2c4;--accent:#c45c26}
+@media (prefers-color-scheme:dark){:root{--bg:#12161c;--surface:#1a2029;--text:#eceae4;--muted:#a3aab4;--border:#303845;--accent:#e8864f}}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 Inter,Helvetica,Arial,sans-serif}
+main{max-width:960px;margin:0 auto;padding:32px 16px}
+h1,h2{font-family:"Source Serif 4",Georgia,serif}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px}
+.tile{background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:16px}
+.tile .label{color:var(--muted);font-size:.8125rem;text-transform:uppercase}
+.tile .value{font-size:1.75rem;font-weight:600}
+table{width:100%;border-collapse:collapse;background:var(--surface)}
+th,td{border-bottom:1px solid var(--border);padding:8px;text-align:left}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+.bar{fill:var(--accent)}
+.foot{color:var(--muted);font-size:.8125rem}
+</style>
+</head>
+<body>
+<main>
+<h1>Northwind Outfitters - weekly KPIs</h1>
+<p>Prepared by Kestrel Analytics for the week of 23 February 2026, sample size s.</p>
+<section class="kpis">
+<div class="tile"><div class="label">Net revenue (12 months)</div><div class="value">1,800,240.68 EUR</div></div>
+<div class="tile"><div class="label">Average order value</div><div class="value">1,034.62 EUR</div></div>
+<div class="tile"><div class="label">Lead conversion</div><div class="value">17.3 %</div></div>
+<div class="tile"><div class="label">CSAT</div><div class="value">3.87</div></div>
+</section>
+<h2>Findings</h2>
+<p>The weekly KPI report reference is AGNX-9201. Mobile app orders grew faster than web orders for the third week in a row.</p>
+<p>The Kestrel recommendation for March is to move 2,000 EUR of display budget into retargeting, tracked as AGNX-9202.</p>
+<h2>Revenue by month</h2>
+<svg viewBox="0 0 600 160" width="100%" role="img" aria-label="Monthly net revenue bars">
+<rect class="bar" x="10" y="90" width="36" height="70"/><rect class="bar" x="60" y="80" width="36" height="80"/>
+<rect class="bar" x="110" y="84" width="36" height="76"/><rect class="bar" x="160" y="70" width="36" height="90"/>
+<rect class="bar" x="210" y="66" width="36" height="94"/><rect class="bar" x="260" y="60" width="36" height="100"/>
+<rect class="bar" x="310" y="72" width="36" height="88"/><rect class="bar" x="360" y="68" width="36" height="92"/>
+<rect class="bar" x="410" y="52" width="36" height="108"/><rect class="bar" x="460" y="40" width="36" height="120"/>
+<rect class="bar" x="510" y="20" width="36" height="140"/><rect class="bar" x="560" y="10" width="36" height="150"/>
+</svg>
+<h2>Support</h2>
+<table>
+<thead><tr><th>Measure</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>Ticket resolution rate</td><td class="num">75.2 %</td></tr>
+<tr><td>Median first response</td><td class="num">10.91 h</td></tr>
+<tr><td>Session bounce rate</td><td class="num">34.87 %</td></tr>
+</tbody>
+</table>
+<p class="foot">Net revenue: order totals after discounts, including shipping, excluding cancelled and returned orders.</p>
+</main>
+</body>
+</html>

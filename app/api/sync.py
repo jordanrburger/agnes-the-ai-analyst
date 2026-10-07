@@ -11,7 +11,7 @@ import time
 import traceback
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
@@ -41,7 +41,12 @@ from src.repositories import (
     usage_repo,
     users_repo,
 )
-from src.scheduler import filter_due_tables, is_table_due
+from src.scheduler import (
+    MATERIALIZED_DEFAULT_SCHEDULE,
+    effective_sync_schedule,
+    filter_due_tables,
+    is_table_due,
+)
 from src.sync_state_key import (
     KEY_KIND_UNKNOWN,
     fetch_sync_state_row_for_registry_row,
@@ -143,6 +148,7 @@ def _materialize_table(
     output_dir: str,
     max_bytes: int | None,
     fetch_timeout_s: float | None = None,
+    lineage: Any = None,
 ) -> dict:
     """Thin wrapper around `connectors.bigquery.extractor.materialize_query`
     so the trigger pass can be unit-tested by patching this seam without
@@ -156,6 +162,7 @@ def _materialize_table(
         output_dir=output_dir,
         max_bytes=max_bytes,
         fetch_timeout_s=fetch_timeout_s,
+        lineage=lineage,
     )
 
 
@@ -294,6 +301,26 @@ def _row_token_from_env(conn_id: str, token_env: str) -> str:
         )
         return ""
     return os.environ.get(token_env, "")
+
+
+def _skip_bigquery_materialize_in_passthrough(
+    ref_name: str, row: dict, sync_key: str, sync_kind: str | None, state, summary: dict
+) -> None:
+    from src import audit_helpers
+
+    logger.warning(
+        "materialize: skipping BigQuery table %s — BigQuery reads as each person (passthrough), "
+        "so no service-account copy is written; re-register it with query_mode='remote'",
+        ref_name,
+    )
+    summary["skipped"].append({"table": ref_name, "reason": "bigquery_passthrough"})
+    state.set_skipped(sync_key, "bigquery_passthrough", key_kind=sync_kind)
+    audit_helpers.log_safe(
+        user_id=None,
+        action="source_access.materialize_skipped",
+        resource=f"table:{row.get('id') or ref_name}"[:256],
+        params={"table": ref_name, "connection": "bigquery", "reason": "passthrough"},
+    )
 
 
 def _run_materialized_pass(
@@ -479,19 +506,31 @@ def _run_materialized_pass(
     registry = table_registry_repo()
     state = sync_state_repo()
 
-    summary = {"materialized": [], "skipped": [], "errors": []}
+    # `skipped_unchanged`: the `on_change` Keboola rows Storage proved
+    # unchanged this pass (also listed in `skipped` with reason
+    # `unchanged_upstream`); `_run_sync` folds them into the job result's
+    # tally next to the extractor path's.
+    summary = {"materialized": [], "skipped": [], "errors": [], "skipped_unchanged": []}
     # Per-connection-id cache of KeboolaStorageClient instances.
     # Keyed by connection_id (str) or None for the global/instance token.
     # A single client is shared across all rows that share the same
     # connection_id — requests.Session inside it reuses the HTTP keep-alive
     # pool across rows, same as the old single-client pattern.
     keboola_clients: dict = {}
+    # The stack URL each cached client was built for — the change check
+    # binds its records to stack + project, and only the URL says which.
+    keboola_urls: dict = {}
+    kb_change_check = _KeboolaMaterializedChangeCheck(kb_output_dir)
 
     # Targeted-trigger filter. Compare against both id and name so an admin
     # who passes either form (the registry id slug, or the human-friendly
     # name) gets the same result. `None` means "no filter — process all
     # due materialized rows".
     target_set: set | None = set(tables) if tables is not None else None
+    from src.source_access.modes import ModeResolver
+    from src.source_access.refusals import EnforcementUnresolvable
+
+    mode_resolver: ModeResolver | None = None
 
     for row in registry.list_all():
         if row.get("query_mode") != "materialized":
@@ -551,7 +590,8 @@ def _run_materialized_pass(
         # recent `last_sync` and the table's parquet would never be
         # rematerialized. `row` IS the registry row, so the resolver takes
         # the id branch and refuses a row that says it is not ours.
-        last = (fetch_sync_state_row_for_registry_row(row, state.get_table_state) or {}).get("last_sync")
+        state_row = fetch_sync_state_row_for_registry_row(row, state.get_table_state) or {}
+        last = state_row.get("last_sync")
         last_iso = last.isoformat() if last else None
         # Per-table schedule wins; fall through to AGNES_DEFAULT_SYNC_SCHEDULE
         # (operator override), then to ``every 1h`` (OSS-historical default).
@@ -559,7 +599,9 @@ def _run_materialized_pass(
         # cadence without having to PUT every registry row — useful when
         # data freshness budget is "once per day" and the hourly default
         # over-fetches.
-        schedule = row.get("sync_schedule") or os.environ.get("AGNES_DEFAULT_SYNC_SCHEDULE", "").strip() or "every 1h"
+        # `effective_sync_schedule` is also what the admin registry and both
+        # catalogs label the row with, so the cadence shown is the cadence run.
+        schedule = effective_sync_schedule(row) or MATERIALIZED_DEFAULT_SCHEDULE
         # #1620: the `due_check` cadence gate exists for the routine,
         # untargeted sweep (scheduler tick / unscoped `POST /api/sync/
         # trigger`) — it must NOT swallow an explicit, bounded operator
@@ -573,11 +615,25 @@ def _run_materialized_pass(
             summary["skipped"].append({"table": ref_name, "reason": "due_check"})
             continue
 
+        if row_source_type == "bigquery":
+            try:
+                mode_resolver = mode_resolver or ModeResolver()
+                reads_as_person = mode_resolver.is_passthrough(row)
+            except EnforcementUnresolvable:
+                logger.exception("materialize %s: enforcement mode unresolvable; not run", ref_name)
+                summary["skipped"].append({"table": ref_name, "reason": "enforcement_unresolvable"})
+                continue
+            if reads_as_person:
+                _skip_bigquery_materialize_in_passthrough(ref_name, row, sync_key, sync_kind, state, summary)
+                continue
+
         # Dispatch by source_type. BQ rows keep using `_materialize_table`
         # (the existing test seam); Keboola rows use the new Keboola
         # materialize_query via a lazily-initialized KeboolaAccess.
         try:
             if row_source_type == "bigquery":
+                from src.source_access import stored_results
+
                 stats = _materialize_table(
                     table_id=ref_name,
                     sql=row["source_query"],
@@ -585,6 +641,7 @@ def _run_materialized_pass(
                     output_dir=bq_output_dir,
                     max_bytes=bq_max_bytes,
                     fetch_timeout_s=bq_fetch_timeout_s,
+                    lineage=stored_results.MaterializedLineage(str(row["id"])),
                 )
             elif row_source_type == "keboola":
                 conn_id = row.get("connection_id")
@@ -601,7 +658,18 @@ def _run_materialized_pass(
                         url=sc_url,
                         token=sc_token,
                     )
+                    keboola_urls[conn_id] = sc_url
                 keboola_access = keboola_clients[conn_id]
+                # TEAG-45: an `on_change` row passed `is_table_due` above on
+                # purpose — THIS is where "did it change" is decided for a
+                # materialized row. A targeted trigger bypasses it, as it
+                # bypasses `_drop_unchanged_keboola_rows`.
+                if not explicitly_targeted:
+                    unchanged = kb_change_check.unchanged(row, state_row, keboola_access, keboola_urls.get(conn_id))
+                    if unchanged is not None:
+                        summary["skipped"].append({"table": ref_name, "reason": "unchanged_upstream"})
+                        summary["skipped_unchanged"].append(unchanged)
+                        continue
                 kb_output_dir.mkdir(parents=True, exist_ok=True)
                 from connectors.keboola.extractor import (
                     materialize_query as kb_materialize_query,
@@ -621,6 +689,10 @@ def _run_materialized_pass(
                         }
                     )
                     continue
+                # Taken BEFORE the export: the change check compares Storage
+                # against when the snapshot was requested, not when the
+                # parquet landed (see `_KeboolaMaterializedChangeCheck`).
+                kb_started_at = datetime.now(UTC)
                 kb_stats = kb_materialize_query(
                     table_id=ref_name,
                     bucket=bucket,
@@ -629,6 +701,7 @@ def _run_materialized_pass(
                     storage_client=keboola_access,
                     output_dir=kb_output_dir,
                 )
+                kb_change_check.record_extracted(row, keboola_access, keboola_urls.get(conn_id), kb_started_at)
                 # Normalize Keboola materialize_query output to the shape the
                 # BQ branch uses for downstream sync_state updates. KB returns
                 # {table_id, path, rows, bytes, md5}; map to
@@ -802,6 +875,15 @@ def _run_materialized_pass(
             file_size_bytes=stats["size_bytes"],
             hash=parquet_hash,
             key_kind=sync_kind,
+        )
+        # #3077: the pass summary only counts tables. One line per table is
+        # what lets an operator prove afterwards that a given table refreshed.
+        logger.info(
+            "Materialized %s: %d rows, %d bytes (source=%s)",
+            ref_name,
+            stats["rows"],
+            stats["size_bytes"],
+            row_source_type,
         )
         summary["materialized"].append(ref_name)
 
@@ -1227,6 +1309,363 @@ def _keboola_extract_surface(registry_rows: list) -> list:
     return [r for r in registry_rows if _is_keboola_row(r) and (r.get("query_mode") or "local") in ("local", "remote")]
 
 
+def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
+    """Remove from ``table_configs`` (in place) every due Keboola ``local``
+    row whose ``sync_schedule`` requests the ``on_change`` refresh mode AND
+    whose Storage table has not changed since its parquet was extracted, and
+    return one skip record per removed row.
+
+    This is a PER-TABLE opt-in, not a global switch: a table's
+    ``sync_schedule`` decides whether ``daily 03:00`` means "download at
+    03:00" (the default, ``always``/``scheduled`` — extracted whenever due,
+    unconditionally, exactly as before this check existed) or "check Storage
+    at 03:00 and download only if it changed" (``sync_schedule='on_change'``).
+    See :func:`src.scheduler.classify_schedule`. With ``on_change`` a sweep
+    asks Storage first — one bucket listing per connection per tick — and
+    downloads only what moved, which is what makes a short schedule
+    affordable. The rule and its fail-open cases live in
+    ``connectors.keboola.change_detection``; this is the plumbing: resolve
+    each connection's credential, read the extract's ``_meta.extracted_at``,
+    and exclude rows whose last sync errored (their parquet may be stale or
+    missing whatever Storage says).
+
+    Only the bare sweep calls this. A ``tables=[...]`` trigger is an operator
+    saying "sync these now" and bypasses it, the same way it bypasses
+    ``filter_due_tables``. ``remote`` rows have nothing to download and
+    ``materialized`` rows never reach the extractor, so both pass through
+    untouched. Removing a row here leaves the pass scoped, so the extractor
+    runs with ``merge=True`` and the skipped rows keep their ``_meta`` row,
+    inner view and parquet exactly as a not-due sibling does.
+
+    Never raises: any failure logs and returns ``[]`` with the list intact.
+    """
+    from src.scheduler import classify_schedule
+
+    candidates = [
+        tc
+        for tc in table_configs
+        if _is_keboola_row(tc)
+        and (tc.get("query_mode") or "local") == "local"
+        and tc.get("bucket")
+        and classify_schedule(tc.get("sync_schedule")) == "on_change"
+    ]
+    if not candidates:
+        return []
+
+    try:
+        from connectors.keboola.change_detection import (
+            fetch_upstream_change_times,
+            keboola_table_id,
+            local_data_present,
+            read_extracted_at,
+            read_extraction_fingerprints,
+            record_change_checks,
+            resolve_connection_identity,
+            select_unchanged,
+        )
+        from connectors.keboola.extract_init import group_keboola_rows_by_connection
+        from connectors.keboola.storage_api import KeboolaStorageClient
+
+        extract_dir = Path(_get_data_dir()) / "extracts" / "keboola"
+        extracted_at = read_extracted_at(extract_dir / "extract.duckdb")
+        if not extracted_at:
+            return []
+        # What each table on disk was extracted WITH. `table_registry` has no
+        # updated_at, so this record is the only way to notice that an admin
+        # changed a filter or the strategy while Storage stood still.
+        fingerprints = read_extraction_fingerprints(extract_dir)
+        if not fingerprints:
+            return []
+
+        failed_names: set[str] = set()
+        for tc in candidates:
+            state = fetch_sync_state_row_for_registry_row(tc, state_repo.get_table_state)
+            if state and state.get("status") == "error" and tc.get("name"):
+                failed_names.add(tc["name"])
+
+        skipped: list[dict] = []
+        checked_at_iso = datetime.now(UTC).isoformat()
+        for conn_id, group in group_keboola_rows_by_connection(candidates).items():
+            try:
+                url, token = _resolve_keboola_credentials(conn_id)
+            except _KeboolaCredentialError:
+                # The extractor dispatch below reports this per table; here it
+                # only means nothing in the group can be proven unchanged.
+                continue
+            client = KeboolaStorageClient(url=url, token=token)
+            # Which stack + project this credential reaches TODAY. The row
+            # only names a connection; if that connection was repointed, the
+            # recorded fingerprint (bound to the old identity) will not
+            # match and the table is re-extracted. No identity → no skip.
+            identity = resolve_connection_identity(client.verify_token, url)
+            if identity is None:
+                continue
+            # Only a bucket Storage actually answered for gets its rows
+            # stamped "checked": the listing stops at the first failure and
+            # a row in an unlisted bucket was observed by nobody.
+            listed_buckets: set[str] = set()
+            upstream = fetch_upstream_change_times(
+                client.list_tables, [tc["bucket"] for tc in group], listed_buckets=listed_buckets
+            )
+            group_skipped = select_unchanged(
+                group,
+                upstream,
+                extracted_at,
+                failed_names,
+                data_present=lambda name: local_data_present(extract_dir, name),
+                fingerprints=fingerprints,
+                connection_identity=identity,
+            )
+            skipped.extend(group_skipped)
+            skipped_names = {s["table"] for s in group_skipped}
+            checks = {}
+            for tc in group:
+                name = tc.get("name")
+                if not name or tc.get("bucket") not in listed_buckets:
+                    continue
+
+                times = upstream.get(keboola_table_id(tc) or "")
+                checks[name] = {
+                    "checked_at": checked_at_iso,
+                    "upstream_changed_at": times.newest.isoformat() if times and times.newest else None,
+                    "outcome": "skipped" if name in skipped_names else None,
+                }
+            record_change_checks(extract_dir, checks)
+    except Exception:
+        logger.exception("keboola change detection failed — extracting every due table")
+        return []
+
+    if skipped:
+        # Remove by registry identity (`_registry_row_key`, the same key the
+        # prune-coverage check uses), never by name: `name` is not unique in
+        # storage, and a foreign row sharing one must stay in the pass.
+        skipped_keys = {str(s.get("row_id") or s["table"]) for s in skipped}
+        table_configs[:] = [tc for tc in table_configs if _registry_row_key(tc) not in skipped_keys]
+        logger.info(
+            "Keboola extract: %d due table(s) unchanged upstream since their last extraction — skipped: %s",
+            len(skipped),
+            ", ".join(sorted(s["table"] for s in skipped)),
+        )
+    return skipped
+
+
+class _KeboolaMaterializedChangeCheck:
+    """The ``on_change`` gate for Keboola MATERIALIZED rows in
+    :func:`_run_materialized_pass` — the materialized twin of
+    :func:`_drop_unchanged_keboola_rows`, which only ever sees the rows the
+    extractor subprocess is about to receive. Without it an ``on_change``
+    materialized row (the wizard's default *Whole table* registration) passed
+    ``is_table_due`` on every sweep and was re-exported every cycle.
+
+    Same rule, same sidecar (``extracts/keboola/change_detection.json``):
+    skip when Storage's newest stamp is older than the last export by
+    :data:`~connectors.keboola.change_detection.SKIP_SAFETY_MARGIN`, the
+    parquet is still on disk, and the recorded fingerprint (bound to the
+    connection's stack + project) matches the row as it stands. The export
+    time is the START of the last export, recorded in the sidecar by
+    :meth:`record_extracted` — not ``sync_state.last_sync``, which is stamped
+    when the export FINISHES: an import landing mid-export is newer than the
+    snapshot but older than that finish stamp, and comparing against it would
+    skip the stale parquet for good. A row with no recorded start (never
+    exported through this gate) is materialized. Storage is asked once per
+    bucket per pass; a bucket whose listing failed is neither skipped nor
+    stamped as checked. Fail-open throughout: any error means
+    "materialize"."""
+
+    def __init__(self, kb_output_dir: Path) -> None:
+        self._data_dir = kb_output_dir
+        self._extract_dir = kb_output_dir.parent
+        self._checked_at_iso = datetime.now(UTC).isoformat()
+        # Per connection_id: the resolved identity (None = could not
+        # resolve), the upstream stamps seen so far, the buckets asked for
+        # and the buckets Storage actually answered for.
+        self._identity: dict = {}
+        self._upstream: dict = {}
+        self._attempted: dict = {}
+        self._listed: dict = {}
+        # The sidecar (`read_table_status`), read once per pass and again
+        # after an export re-stamps it.
+        self._status: dict[str, dict] | None = None
+
+    @staticmethod
+    def _is_on_change(row: dict) -> bool:
+        from src.scheduler import classify_schedule
+
+        return classify_schedule(row.get("sync_schedule")) == "on_change"
+
+    def _identity_for(self, conn_id, client, url: str | None) -> str | None:
+        if conn_id not in self._identity:
+            from connectors.keboola.change_detection import resolve_connection_identity
+
+            self._identity[conn_id] = resolve_connection_identity(client.verify_token, url) if url else None
+        return self._identity[conn_id]
+
+    def _upstream_for(self, conn_id, client, bucket: str) -> tuple[dict, bool]:
+        """``(upstream stamps for the connection, whether `bucket` was listed)``."""
+        from connectors.keboola.change_detection import fetch_upstream_change_times
+
+        upstream = self._upstream.setdefault(conn_id, {})
+        attempted = self._attempted.setdefault(conn_id, set())
+        listed = self._listed.setdefault(conn_id, set())
+        if bucket not in attempted:
+            attempted.add(bucket)
+            upstream.update(fetch_upstream_change_times(client.list_tables, [bucket], listed_buckets=listed))
+        return upstream, bucket in listed
+
+    def unchanged(self, row: dict, state_row: dict, client, url: str | None) -> dict | None:
+        """The skip record for ``row`` when Storage proves it unchanged since
+        its last export, else ``None`` (materialize). Stamps the check in the
+        sidecar when the row's bucket was listed."""
+        name = row.get("name")
+        bucket = row.get("bucket")
+        if not name or not bucket or not self._is_on_change(row):
+            return None
+        try:
+            from connectors.keboola.change_detection import (
+                _as_utc,
+                keboola_table_id,
+                read_table_status,
+                record_change_checks,
+                select_unchanged,
+            )
+
+            if self._status is None:
+                self._status = read_table_status(self._extract_dir)
+            exported_at = _as_utc((self._status.get(name) or {}).get("extracted_at"))
+            if exported_at is None:
+                return None
+            failed_names = {name} if (state_row or {}).get("status") == "error" else set()
+            fingerprints = {n: e["fp"] for n, e in self._status.items()}
+            conn_id = row.get("connection_id")
+            identity = self._identity_for(conn_id, client, url)
+            if identity is None:
+                return None
+            upstream, listed = self._upstream_for(conn_id, client, bucket)
+            if not listed:
+                return None
+            skipped = select_unchanged(
+                [row],
+                upstream,
+                {name: exported_at},
+                failed_names,
+                data_present=lambda n: (self._data_dir / f"{n}.parquet").exists(),
+                fingerprints=fingerprints,
+                connection_identity=identity,
+            )
+            times = upstream.get(keboola_table_id(row) or "")
+            record_change_checks(
+                self._extract_dir,
+                {
+                    name: {
+                        "checked_at": self._checked_at_iso,
+                        "upstream_changed_at": times.newest.isoformat() if times and times.newest else None,
+                        "outcome": "skipped" if skipped else None,
+                    }
+                },
+            )
+            return skipped[0] if skipped else None
+        except Exception:
+            logger.exception("keboola change detection (materialized) failed for %s — materializing", name)
+            return None
+
+    def record_extracted(self, row: dict, client, url: str | None, started_at: datetime) -> None:
+        """After a successful export of an ``on_change`` row: record the
+        fingerprint and the export's START time the next sweep's check
+        compares against."""
+        if not self._is_on_change(row):
+            return
+        try:
+            from connectors.keboola.change_detection import write_extraction_fingerprints
+
+            identity = self._identity_for(row.get("connection_id"), client, url)
+            if identity is None:
+                return
+            write_extraction_fingerprints(
+                self._extract_dir, [row], connection_identity=identity, extracted_at=started_at
+            )
+            self._status = None  # re-read lazily on the next check
+        except Exception:
+            logger.exception("keboola change detection (materialized): recording %s failed", row.get("name"))
+
+
+def _keboola_connection_identity(url: str, token: str) -> str | None:
+    """Stack + project behind ONE concrete credential pair, for binding
+    change-detection records (``connectors.keboola.change_detection``). Taken
+    at dispatch from the exact pair a subprocess gets, so what is recorded is
+    what produced the parquet. ``None`` (no pair, or verify failed) means
+    "record nothing for this group". Never raises."""
+    if not (url and token):
+        return None
+    try:
+        from connectors.keboola.change_detection import resolve_connection_identity
+        from connectors.keboola.storage_api import KeboolaStorageClient
+
+        return resolve_connection_identity(KeboolaStorageClient(url=url, token=token).verify_token, url)
+    except Exception:
+        logger.exception("keboola change detection: resolving the connection identity failed")
+        return None
+
+
+def _record_keboola_extraction_fingerprints(
+    table_configs: list,
+    synced_table_names: set,
+    group_identities: dict,
+) -> None:
+    """After the extractor ran, record what each Keboola ``local`` table it
+    produced was extracted WITH (``connectors.keboola.change_detection``), so
+    the next sweep's skip check can tell a filter or strategy edit from
+    "nothing changed". Only the rows the pass counted as synced — a failed
+    table keeps its old record and is re-extracted next tick.
+
+    ``group_identities`` maps ``connection_id`` → the identity captured at
+    dispatch (:func:`_keboola_connection_identity`) for the credential that
+    group was actually extracted with. It is deliberately NOT re-resolved
+    here: a connection rotated between extraction and this call would
+    otherwise certify the old project's bytes as the new project's. A group
+    with no identity records nothing. Never raises.
+    """
+    rows = [
+        tc
+        for tc in table_configs
+        if _is_keboola_row(tc) and (tc.get("query_mode") or "local") == "local" and tc.get("name") in synced_table_names
+    ]
+    if not rows:
+        return
+    try:
+        from connectors.keboola.change_detection import write_extraction_fingerprints
+        from connectors.keboola.extract_init import group_keboola_rows_by_connection
+
+        extract_dir = Path(_get_data_dir()) / "extracts" / "keboola"
+        for conn_id, group in group_keboola_rows_by_connection(rows).items():
+            identity = group_identities.get(conn_id)
+            if identity is None:
+                continue
+            write_extraction_fingerprints(extract_dir, group, connection_identity=identity)
+    except Exception:
+        logger.exception("keboola change detection: recording extraction fingerprints failed")
+
+
+def _prune_keboola_extraction_fingerprints(registry_rows: list) -> None:
+    """Drop change-detection records for tables the registry no longer has
+    as Keboola ``local`` or ``materialized`` rows (unregistered, renamed,
+    flipped to ``remote``), so the derived-state file tracks the registry
+    instead of growing forever. Materialized rows are live too: the
+    materialized pass records their fingerprint in the same sidecar
+    (`_KeboolaMaterializedChangeCheck`), and pruning it here — later in the
+    same sweep — would force a re-export on every cycle. Never raises."""
+    try:
+        from connectors.keboola.change_detection import prune_extraction_fingerprints
+
+        live = {
+            str(r["name"])
+            for r in registry_rows
+            if r.get("name") and _is_keboola_row(r) and (r.get("query_mode") or "local") in ("local", "materialized")
+        }
+        prune_extraction_fingerprints(Path(_get_data_dir()) / "extracts" / "keboola", live)
+    except Exception:
+        logger.exception("keboola change detection: pruning extraction fingerprints failed")
+
+
 def _pass_covers_surface(table_configs: list, surface_rows: list) -> bool:
     """Does this pass carry every row in ``surface_rows``?
 
@@ -1346,6 +1785,14 @@ def _run_sync(
     # before returning (see the `except Exception` around the call).
     mat_summary_result: dict | None = None
 
+    # Due Keboola local rows the bare sweep left out because Storage reported
+    # nothing newer than their parquet (`_drop_unchanged_keboola_rows`).
+    # Surfaced via `result_sink["skipped_unchanged"]` so the job result says
+    # the sweep ran and found nothing to download, rather than looking like a
+    # tick where nothing was due.
+    skipped_unchanged: list[dict] = []
+    any_local_due = False
+
     try:
         from app.instance_config import get_data_source_type
         from src.db import get_system_db
@@ -1441,6 +1888,12 @@ def _run_sync(
             # no schedule pass through unchanged (opt-in feature).
             state_repo = sync_state_repo()
             table_configs = filter_due_tables(table_configs, state_repo)
+            # Custom connectors run whenever any local row is DUE — decided
+            # before the change check below, or an instance whose Keboola
+            # tables sit unchanged for days would never run them.
+            any_local_due = any((tc.get("query_mode") or "local") == "local" for tc in table_configs)
+            # Due is not the same as changed: ask Storage before downloading.
+            skipped_unchanged = _drop_unchanged_keboola_rows(table_configs, state_repo)
 
         if not table_configs:
             # Auto-discover tables on first sync when registry is empty.
@@ -1513,7 +1966,9 @@ def _run_sync(
         # launch every mounted custom connector for nothing. The gate is
         # explicitly "any LOCAL row", per the comment at this block's other
         # use below — never widen it back to "any row".
-        run_custom_connectors = any((tc.get("query_mode") or "local") == "local" for tc in table_configs)
+        run_custom_connectors = any_local_due or any(
+            (tc.get("query_mode") or "local") == "local" for tc in table_configs
+        )
         if not run_extractor_subprocess:
             logger.info(
                 "No local-mode tables to sync for source_type=%s "
@@ -1591,10 +2046,20 @@ def _run_sync(
                     len(_keboola_surface),
                 )
 
+            # The connection identity (stack + project) each group is extracted
+            # THROUGH, taken from the exact credential handed to its
+            # subprocess — never re-resolved afterwards, because a secret
+            # rotated between extraction and recording would otherwise bind
+            # the old project's parquet to the new project's identity.
+            _group_identities: dict[str | None, str | None] = {}
+
             _first_group = True
             for _conn_id in sorted(_by_connection, key=lambda c: (c is not None, c or "")):
                 _group_configs = _by_connection[_conn_id]
                 if _conn_id is None:
+                    _group_identities[None] = _keboola_connection_identity(
+                        env.get("KEBOOLA_STACK_URL", ""), env.get("KEBOOLA_STORAGE_TOKEN", "")
+                    )
                     _invoke_keboola_extractor_subprocess(
                         _group_configs,
                         env,
@@ -1617,6 +2082,7 @@ def _run_sync(
                             err_state.set_error(_err_key, "missing_connection_token", key_kind=_err_kind)
                             collected_errors.append({"table": _tname, "error": "missing_connection_token"})
                     continue
+                _group_identities[_conn_id] = _keboola_connection_identity(_sc_url, _sc_token)
                 _group_env = {**env, "KEBOOLA_STACK_URL": _sc_url, "KEBOOLA_STORAGE_TOKEN": _sc_token}
                 _invoke_keboola_extractor_subprocess(
                     _group_configs,
@@ -1626,6 +2092,14 @@ def _run_sync(
                     merge=not (_first_group and _covers_keboola_surface),
                 )
                 _first_group = False
+
+            _record_keboola_extraction_fingerprints(keboola_configs, synced_table_names, _group_identities)
+
+        # Whether or not anything was extracted this pass, records for tables
+        # the registry no longer holds as Keboola local rows can never match
+        # again — drop them so the file tracks the registry.
+        if keboola_extract_in_scope:
+            _prune_keboola_extraction_fingerprints(registry_rows)
 
         # Run custom connectors (Tier A: local mount) — only when there were
         # local-mode tables to drive the extractor. Custom connectors currently
@@ -1712,6 +2186,7 @@ def _run_sync(
                 if mat_conn is not None:
                     mat_conn.close()
             mat_summary_result = mat_summary
+            skipped_unchanged.extend(mat_summary.get("skipped_unchanged") or [])
             skipped_count = len(mat_summary["skipped"])
             in_flight_count = sum(1 for s in mat_summary["skipped"] if s.get("reason") == "in_flight")
             print(
@@ -1933,6 +2408,7 @@ def _run_sync(
             result_sink["materialized"] = mat_summary_result
             result_sink["errors"] = list(collected_errors)
             result_sink["synced_tables"] = sorted(synced_table_names)
+            result_sink["skipped_unchanged"] = list(skipped_unchanged)
         _sync_lock.release()
 
 
@@ -2066,7 +2542,7 @@ def _compute_manifest_policy_fingerprint(reg: dict, principal) -> "str | None":
         return None
 
 
-def _table_manifest_entry(state: dict, reg: dict, *, principal=None) -> dict:
+def _table_manifest_entry(state: dict, reg: dict, *, principal=None, mode_resolver=None) -> dict:
     """Shape one ``sync_state`` row + registry metadata into the per-table
     manifest object used in ``data_packages[].tables`` and ``direct_tables``.
 
@@ -2092,6 +2568,7 @@ def _table_manifest_entry(state: dict, reg: dict, *, principal=None) -> dict:
     name from).
     """
     name = reg.get("name") or state.get("table_id") or reg.get("id") or ""
+    passthrough, withheld = _bigquery_passthrough_marks(reg, mode_resolver)
     entry = {
         "id": reg.get("id") or name,
         "name": name,
@@ -2102,7 +2579,7 @@ def _table_manifest_entry(state: dict, reg: dict, *, principal=None) -> dict:
         "query_mode": reg.get("query_mode") or "local",
         # #607 — distribution flag. Listed in the manifest (catalog + RBAC)
         # but `agnes pull` skips its parquet download when true.
-        "server_only": bool(reg.get("server_only")),
+        "server_only": bool(reg.get("server_only")) or (passthrough and withheld),
         # Task 11 (§10 item 4) — disclosure marker, not an enforcement gate:
         # `agnes pull` reads this to name policied tables in a
         # `.claude/rules/` entry BEFORE an agent writes a query, the only
@@ -2121,10 +2598,30 @@ def _table_manifest_entry(state: dict, reg: dict, *, principal=None) -> dict:
     # cheap "changed?" compare + object-store mirror keep working.
     if state.get("parts") is not None:
         entry["parts"] = state.get("parts")
+    if passthrough:
+        entry["source_passthrough"] = True
+    elif withheld:
+        entry["stored_withheld"] = True
     return entry
 
 
-def _build_data_packages_section(conn, user, registry_by_name: dict, states_by_table_id: dict) -> tuple[list, set, set]:
+def _bigquery_passthrough_marks(reg: dict, mode_resolver=None) -> tuple[bool, bool]:
+    if (reg.get("source_type") or "") != "bigquery":
+        return False, False
+    from src.source_access import modes
+    from src.source_access.refusals import is_materialized_bigquery
+    from src.source_access.stored_results import MATERIALIZED_FROM_PASSTHROUGH, materialized_verdict
+
+    resolver = mode_resolver or modes.ModeResolver()
+    if resolver.is_passthrough(reg):
+        return True, is_materialized_bigquery(reg)
+    verdict = materialized_verdict(reg, resolver=resolver)
+    return verdict == MATERIALIZED_FROM_PASSTHROUGH, verdict is not None
+
+
+def _build_data_packages_section(
+    conn, user, registry_by_name: dict, states_by_table_id: dict, mode_resolver=None
+) -> tuple[list, set, set]:
     """Build the ``data_packages`` array per Section 5.1 of the design.
 
     Returns ``(data_packages, packaged_table_ids, non_download_table_names)``:
@@ -2189,7 +2686,9 @@ def _build_data_packages_section(conn, user, registry_by_name: dict, states_by_t
             # table's row whose NAME happens to equal this table's id (#2606).
             reg = registry_by_name.get(t["name"]) or {}
             state = sync_state_row_for_registry_row(t, states_by_table_id) or {}
-            entry_obj = _table_manifest_entry(state, reg or {"id": t["id"]}, principal=user)
+            entry_obj = _table_manifest_entry(
+                state, reg or {"id": t["id"]}, principal=user, mode_resolver=mode_resolver
+            )
             if not entry.materialized:
                 # Auto-membership: authorized + listed, but not downloaded
                 # until the user subscribes (mirrors server_only semantics).
@@ -2557,16 +3056,23 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
     # the already-filtered `all_states`) rather than in its historical spot
     # after the flat loop, purely to make that OR possible in one pass.
     states_by_table_id = {s["table_id"]: s for s in all_states}
+    from src.source_access.modes import ModeResolver
+    from src.source_access.refusals import EnforcementUnresolvable
+
+    mode_resolver = ModeResolver()
     try:
         data_packages, packaged_ids, non_download_table_names = _build_data_packages_section(
             conn,
             user,
             registry_by_name,
             states_by_table_id,
+            mode_resolver,
         )
+    except EnforcementUnresolvable:
+        raise
     except Exception:
         logger.exception("manifest data_packages section build failed")
-        data_packages, packaged_ids, non_download_table_names = [], set(), set()
+        raise _manifest_unavailable() from None
 
     # WF-2 (signed-URL distribution) — resolved ONCE per manifest build, not
     # per-table. See `_resolve_signed_url_context`'s docstring for the
@@ -2592,7 +3098,8 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         # auto-membership flag: authorized+listed but not downloaded until
         # the user subscribes to a local copy of the owning data package.
         registry_server_only = bool(reg.get("server_only"))
-        server_only = registry_server_only or table_id in non_download_table_names
+        passthrough, withheld = _bigquery_passthrough_marks(reg, mode_resolver)
+        server_only = registry_server_only or table_id in non_download_table_names or (passthrough and withheld)
         entry = {
             "hash": state.get("hash", ""),
             "updated": state.get("last_sync").isoformat() if state.get("last_sync") else None,
@@ -2624,11 +3131,15 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         # stay byte-identical for old CLIs / manifest-parity tests.
         if state.get("parts") is not None:
             entry["parts"] = state.get("parts")
+        if passthrough:
+            entry["source_passthrough"] = True
+        elif withheld:
+            entry["stored_withheld"] = True
         _apply_signed_url(
             entry,
             table_id,
             query_mode=query_mode,
-            server_only=server_only,
+            server_only=server_only or withheld,
             store=_signed_url_store,
             mirror_index=_mirror_index,
         )
@@ -2661,7 +3172,7 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         memory_domains = _build_memory_domains_section(conn, user)
     except Exception:
         logger.exception("manifest memory_domains section build failed")
-        memory_domains = []
+        raise _manifest_unavailable() from None
     try:
         direct_tables = _build_direct_tables_section(
             conn,
@@ -2672,14 +3183,14 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         )
     except Exception:
         logger.exception("manifest direct_tables section build failed")
-        direct_tables = []
+        raise _manifest_unavailable() from None
     try:
         knowledge_artifacts = _build_knowledge_artifacts_section(user)
     except Exception:
         logger.exception("manifest knowledge_artifacts section build failed")
-        knowledge_artifacts = []
+        raise _manifest_unavailable() from None
 
-    return {
+    manifest = {
         "tables": tables,
         "assets": assets,
         "server_time": datetime.now(UTC).isoformat(),
@@ -2697,6 +3208,47 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         # no scan attempted); a pre-this-feature CLI simply ignores the key.
         "access_policy_auto_snapshot_max_bytes": _resolve_access_policy_auto_snapshot_max_bytes(),
     }
+    passthrough_tables, withheld_stored = _bigquery_stored_marks(all_tables, _allowed, mode_resolver)
+    if passthrough_tables:
+        manifest["source_passthrough"] = {"bigquery": passthrough_tables}
+    if withheld_stored:
+        manifest["withheld_stored"] = withheld_stored
+    return manifest
+
+
+MANIFEST_RETRY_AFTER_SECONDS = 5
+
+
+def _manifest_unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail={
+            "error": "manifest_unavailable",
+            "message": "The server could not build the full manifest right now. Nothing was changed; retry shortly.",
+        },
+        headers={"Retry-After": str(MANIFEST_RETRY_AFTER_SECONDS)},
+    )
+
+
+def _bigquery_stored_marks(
+    all_tables: list[dict], allowed: set | None, mode_resolver=None
+) -> tuple[list[str], list[str]]:
+    from src.source_access import modes
+
+    resolver = mode_resolver or modes.ModeResolver()
+    passthrough: set[str] = set()
+    withheld: set[str] = set()
+    for row in all_tables:
+        if (row.get("source_type") or "") != "bigquery":
+            continue
+        is_passthrough, is_withheld = _bigquery_passthrough_marks(row, resolver)
+        if not (is_passthrough or is_withheld):
+            continue
+        if allowed is not None and row.get("id") not in allowed:
+            continue
+        keys = {str(k) for k in (row.get("id"), row.get("name")) if k}
+        (passthrough if is_passthrough else withheld).update(keys)
+    return sorted(passthrough), sorted(withheld)
 
 
 def _resolve_access_policy_auto_snapshot_max_bytes() -> int:
@@ -2872,7 +3424,13 @@ def pull_confirm(
 # ---- Status ----
 
 
-@router.get("/status")
+class SyncStatusResponse(BaseModel):
+    """Whether a sync is currently in flight on this app process."""
+
+    locked: bool
+
+
+@router.get("/status", response_model=SyncStatusResponse)
 def sync_status():
     """Whether a sync is currently in flight on this app process.
 
@@ -2908,7 +3466,17 @@ def sync_status():
 _DATA_REFRESH_IDEMPOTENCY_KEY = "sync"
 
 
-@router.post("/trigger")
+class TriggerSyncResponse(BaseModel):
+    """``POST /api/sync/trigger``'s success shape (a new job was enqueued)."""
+
+    status: Literal["triggered"]
+    tables: list[str] | Literal["all"]
+    source: str
+    job_id: str
+    message: str
+
+
+@router.post("/trigger", response_model=TriggerSyncResponse)
 def trigger_sync(
     body: Any | None = Body(None),
     source: str | None = Query(

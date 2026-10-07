@@ -19,12 +19,11 @@ import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-import duckdb
 import pytest
 
 from src.chat_icons import ALL_ICON_NAMES, CHAT_INLINE_ICON_NAMES, CHROME_ICON_NAMES
 from src.claude_md import compute_default_claude_md
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 _REPO = Path(__file__).resolve().parent.parent
 _SPRITE = _REPO / "app" / "web" / "static" / "vendor" / "lucide-sprite.svg"
@@ -89,8 +88,7 @@ def test_js_allowlist_matches_inline_names():
 @pytest.fixture
 def conn(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    c = duckdb.connect(str(tmp_path / "system.duckdb"))
-    _ensure_schema(c)
+    c = migrated_system_db(str(tmp_path / "system.duckdb"))
     monkeypatch.setattr("src.repositories.get_system_db", lambda: c)
     yield c
     c.close()

@@ -1,0 +1,62 @@
+{#- "Who sees what" — the artifact detail page's reach card.
+
+   Included twice by `artifact_detail.html`: as the first rail block on
+   the editorial (paper) layout, and at the top of the main column where
+   there is no rail. Every sentence is computed server-side by
+   `app/artifacts/reach_summary.py` (`reach`); this only lays it out. The
+   card's styles live in `artifact_detail.html`'s `head_extra`
+   (`.pd-reach*`), because page CSS never goes in the body.
+
+   `reach_variant` is `side` (rail) or `section` (main column). -#}
+{% import "macros/_detail.html" as detail with context %}
+{% set _rs_manage = level in ('manage', 'owner', 'admin') %}
+{% set _rs_owner = level in ('owner', 'admin') %}
+{% set _rs_live = pub.status != 'trashed' %}
+{% if reach_variant == 'side' %}{{ detail.side_open('Who sees what', icon='share', id='pd-reach') }}
+{% else %}{{ detail.section_open('Who sees what', icon='share', id='pd-reach', collapse='artifact-reach', status=reach.who.text) }}{% endif %}
+  <dl class="pd-reach">
+    <div class="pd-reach__row">
+      <dt class="pd-reach__key">Who can open it</dt>
+      <dd class="pd-reach__val">
+        <span class="pd-reach__text" id="pd-reach-who">{{ reach.who.text }}</span>
+        <span class="pd-reach__sub">{{ reach.who.detail }}</span>
+        {% if _rs_owner and _rs_live %}
+        {# Groups, levels and the link are all edited in People & access. #}
+        <span class="pd-reach__actions"><a class="pd-reach__link" href="#pd-access" data-access-jump>Change sharing</a></span>
+        {% endif %}
+      </dd>
+    </div>
+    <div class="pd-reach__row">
+      <dt class="pd-reach__key">Live data</dt>
+      <dd class="pd-reach__val">
+        {%- set _acct = reach.data.account_name if (is_page_admin and reach.data.account_id) else '' -%}
+        {%- if _acct and _acct in reach.data.text -%}
+        {%- set _parts = reach.data.text.split(_acct, 1) %}
+        <span class="pd-reach__text" id="pd-reach-data">{{ _parts[0] }}<a href="/admin/users/{{ reach.data.account_id | urlencode }}" target="_blank" rel="noopener" data-reach-account>{{ _acct }}</a>{{ _parts[1] }}</span>
+        {%- else %}
+        <span class="pd-reach__text" id="pd-reach-data">{{ reach.data.text }}</span>
+        {%- endif %}
+        {% if _rs_manage and _rs_live %}
+        <span class="pd-reach__actions"><a class="pd-reach__link" href="#pd-data">Change data</a></span>
+        {% endif %}
+      </dd>
+    </div>
+    {% if reach.checks %}
+    <div class="pd-reach__row">
+      <dt class="pd-reach__key">Check</dt>
+      <dd class="pd-reach__val">
+        {% for c in reach.checks %}
+        <p class="pd-reach__check pd-reach__check--{{ c.tone }}" data-reach-check="{{ c.tone }}"
+           {% if c.tone != 'ok' %}role="status"{% endif %}>{{ c.text }}</p>
+        {% endfor %}
+      </dd>
+    </div>
+    {% endif %}
+  </dl>
+  {% if reach.password_badge %}
+  <p class="pd-reach__pw" id="pd-reach-password-badge">{{ reach.password_badge }}</p>
+  {% endif %}
+  {% if reach.password_inert_note %}
+  <p class="pd-reach__pw pd-reach__pw--inert" id="pd-reach-password-inert">{{ reach.password_inert_note }}</p>
+  {% endif %}
+{% if reach_variant == 'side' %}{{ detail.side_close() }}{% else %}{{ detail.section_close() }}{% endif %}

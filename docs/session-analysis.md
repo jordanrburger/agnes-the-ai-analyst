@@ -34,7 +34,7 @@ before anything else happens:
   `src.conversation_export.iter_conversations` — the same assembly the
   conversation-export push sink uses — resuming from a durable watermark in
   `export_watermarks` under the sink name **`session_facets:v{PROMPT_VERSION}`**
-  (today `session_facets:v1`), not a bare `session_facets`. The version
+  (today `session_facets:v2`), not a bare `session_facets`. The version
   suffix is deliberate: a `PROMPT_VERSION` bump must re-walk the corpus from
   the beginning, and it gets a fresh watermark row rather than rewinding the
   old one — so a rollback resumes where that generation left off instead of
@@ -156,7 +156,8 @@ mid-turn at tick time is left for the next tick rather than extracted twice.
 ## Incremental caching
 
 Facet extraction costs one LLM call per conversation, so both drivers cache
-on the pair **(source, thread_id, conversation_end)**. `conversation_end`
+on the pair **(source, thread_id, conversation_end)** (plus `prompt_version`,
+see below). `conversation_end`
 plays double duty: it is a reporting field on the stored row, and it is the
 cache key. A driver reads the current `(thread_id -> conversation_end)` map
 for its corpus once per tick (`SessionFacetsPgRepository.get_cache_keys`,
@@ -170,23 +171,24 @@ generations of it double-counted.
 
 Two things invalidate the whole cache, not just one conversation:
 
-- **A processor `version` bump.** `FacetsProcessor.version` is read by the
-  analyst-corpus session-pipeline framework; incrementing it reprocesses
-  every session regardless of its cached `conversation_end`. There is no
-  equivalent lever on the chat-corpus worker job today — see
-  [Known limitations](#known-limitations).
 - **A `PROMPT_VERSION` bump** (`src/session_analysis/record.py`). This
-  constant is stored on every row (`prompt_version`) but nothing currently
-  reads it back to force a re-extraction — bumping it is a signal for a
-  human doing a deliberate prompt change to also force a backfill (see
-  [Known limitations](#known-limitations)), not an automatic trigger. Bump
-  it **only** for a deliberate prompt change: every existing row becomes
-  stale project-wide the moment you do, and reprocessing the backlog costs
-  real LLM money.
+  constant is stored on every row (`prompt_version`) and read back on every
+  tick: `already_extracted` (`record.py`) treats a stored row as current only
+  when its `prompt_version` is at this generation or newer, and the chat
+  driver's watermark is versioned (`session_facets:v{PROMPT_VERSION}`), so a
+  bump re-walks and re-extracts the whole corpus automatically (see
+  [Known limitations](#known-limitations)). `FacetsProcessor.version`
+  (`services/session_processors/facets.py`) — the lever the analyst-corpus
+  session-pipeline framework reads to re-offer every file regardless of its
+  cached `conversation_end` — tracks `PROMPT_VERSION` directly, so the two
+  corpora reprocess together from one bump; there is no separate processor
+  version to remember to move in step. Bump `PROMPT_VERSION` **only** for a
+  deliberate prompt change: every existing row becomes stale project-wide
+  the moment you do, and reprocessing the backlog costs real LLM money.
 
 ## Reconciliation: how `task_succeeded` is decided
 
-The LLM's own verdict is not the last word. Five ordered rules run in
+The LLM's own verdict is not the last word. Six ordered rules run in
 `src/session_analysis/reconcile.py::reconcile`; the **first** one that
 matches wins, and the winning rule name is stored on the row
 (`success_signal_source`) so a surprising verdict is always traceable back
@@ -198,25 +200,45 @@ to the rule that produced it rather than being a black box:
    fires for it). This outranks everything else, including a recorded
    error, because a run can log an error, recover, and still leave the user
    satisfied — the user is the authority on that outcome, not any inferred
-   signal.
-2. **`recorded_error`** — the platform *recorded* an error for this run
+   signal. Only rows with `source='user'` count here; when several people
+   rated one conversation, any thumbs-down wins (the pessimistic read).
+2. **`external_outcome`** — what became of the work *after* the
+   conversation: a `chat_message_feedback` row with
+   `source='external_outcome'`, filed by
+   `POST /api/v1/agents/{slug}/runs/{run_id}/outcome` (MCP
+   `agent_run_report_outcome`, CLI `agnes agent run outcome`) on the agent
+   run's last turn under `user_id='external:<run_id>:<kind>'` — its pull request
+   merged (`success`), closed unmerged or reverted (`failure`), reopened, or
+   a `custom` outcome. That is fact about whether the work landed, so it
+   outranks every signal read off the conversation itself, a recovered
+   error included — but never a person's own thumb (Rule 1). Several
+   outcomes of ONE run are a timeline, not a vote: that run's **latest**
+   wins (merged, then reverted, is a failure; merged again after a reopen is
+   a success). Outcomes of DIFFERENT runs in one conversation are
+   independent pieces of work, so they merge pessimistically: one run whose
+   work failed means the conversation did not fully land, however late
+   another run's success was reported. A failure is `behavioral` (the work was wrong, not the
+   machinery), carrying the model's own `failure_type` when it gave one,
+   else `quality_issue`. The analyst corpus has no agent runs and always
+   contributes `None`.
+3. **`recorded_error`** — the platform *recorded* an error for this run
    (`last_run_status == "error"` or a non-empty `error_types`, sourced from
    the `llm_calls` ledger — not inferred from the transcript's tone). A hard
    override: Agnes's error signal is a fact, not a heuristic guess.
-3. **`abrupt_termination`** — the conversation ended on a tool result with
+4. **`abrupt_termination`** — the conversation ended on a tool result with
    no assistant reply after it. This fires for the analyst corpus, where a
    session can genuinely end mid-tool-call. It does not fire for the chat
    corpus — `role="tool"` never occurs there, because a tool result rides
    inside a user-role content block rather than its own role — so the
-   equivalent "died mid-flight" case on chat is caught by Rule 2 instead
+   equivalent "died mid-flight" case on chat is caught by Rule 3 instead
    (an incomplete streamed run surfaces as a recorded `error_types` entry;
    see `app/worker/kinds_session_facets.py::record_from_conversation`).
-4. **`long_engaged`** — 15+ turns, the model's own confidence at least 0.5,
+5. **`long_engaged`** — 15+ turns, the model's own confidence at least 0.5,
    sentiment not `"frustrated"`, and the model didn't explicitly say "no".
    People do not stay engaged for 15 turns in a conversation that is going
    nowhere, so a long, calm conversation reads as a success even when the
    model declines to commit to one.
-5. **`llm_verdict`** — falls through to the model's own `task_succeeded`
+6. **`llm_verdict`** — falls through to the model's own `task_succeeded`
    field. A **missing** verdict (the model omitted the field, or the
    response failed to parse) is treated as failure, never as success by
    default.
@@ -297,8 +319,60 @@ attributable in the `llm_calls` ledger.
 Nothing else leaves the instance: the stored facets are structured and
 PII-free by construction (the prompt asks for categories and summaries, not
 quotes), and the aggregate is served from the local `session_facets` table.
-If sending transcripts to your LLM provider is not acceptable for a given
-deployment, leave this feature off — there is no pseudonymized mode for it.
+The one exception is memory: with `corporate_memory_v2.enabled` on, a `knowledge_signals`
+lesson's evidence is a verbatim quote, stored in `memory_signals` rather than
+`session_facets` (see [Memory signals](#memory-signals) below) and surfaced
+only to admins. If sending transcripts to your LLM provider is not
+acceptable for a given deployment, leave this feature off — there is no
+pseudonymized mode for it.
+
+## Memory signals
+
+With `corporate_memory_v2.enabled` on (`instance.yaml`, off by default,
+Postgres-only), facet extraction runs prompt version 2
+(`SIGNALS_PROMPT_VERSION`), which also asks the model for `knowledge_signals`:
+the moments in the conversation where knowledge about the user's organisation
+was taught, corrected, discovered, or found missing. Its transcript lines carry
+a `[tN]` turn marker (`src/session_analysis/prompt.py::render_marked_transcript`)
+so a signal can cite which turn it came from. With the switch off, extraction
+keeps prompt version 1, unchanged, with no `knowledge_signals` and no turn
+markers. The version is part of the facet cache key, so turning the switch on
+re-analyzes both corpora once (the chat walk restarts under its
+`session_facets:v2` watermark; the analyst processor's `version` moves to 2 and
+the runner re-offers every file), and turning it off re-analyzes nothing,
+because a version 2 row counts as current for version 1. The analyst processor
+declares `accepts_newer_versions`, so the runner's state check
+(`scan_unprocessed_for`/`is_processed` with `accept_newer=True`) also treats a
+file processed at version 2 as done for version 1 and does not re-offer it. Each
+`knowledge_signals` entry of an excerptable kind gets one further LLM call
+(`src/corporate_memory/signal_pass.py`) that re-reads just the cited turns and
+produces a verbatim `evidence_quote` — checked against the excerpt text, never
+accepted on the model's word alone — plus a short `statement` and an
+`audience_hint`. A signal whose `audience_hint` is `personal` is discarded
+rather than stored — it is a statement about one person, and this release has
+no hand-off to a personal-memory notebook for it yet. The remaining results
+are stored in `memory_signals`, admin-only via
+`GET /api/memory/signals` or `agnes admin memory signals list`. Email addresses
+and phone numbers in the `statement` and `evidence_quote` are replaced with
+`[email]` / `[phone]` before storage; `pii_findings` records which kinds were
+found.
+
+Each conversation's capture state lives in `memory_signal_captures`, keyed
+`(source, thread_id, prompt_version)`, apart from the signals themselves. A
+completed capture — including one that found nothing — records the
+`conversation_end` it covered, so a slower capture of an older state of the
+same conversation can never write over it. A run that skips or fails any
+excerptable lesson (a spent deadline, a provider error) leaves the stored set
+untouched rather than replacing it with a partial one, and marks the capture
+`pending` together with the lesson references it needs. Both drivers retry a
+pending capture from those references on a later tick without paying for the
+facet call again: the chat driver holds its watermark on the page and reports
+`signals_recaptured`; the analyst driver leaves the session unprocessed so the
+runner offers it again. After three incomplete attempts the capture is
+`abandoned` and the previous set stays. See `src/corporate_memory/capture.py`.
+Deleting a chat or an account, and transcript retention, delete a
+conversation's signals and capture state together with its facets. Nothing
+here is delivered to agents yet; this is the capture stage only.
 
 ## Triggering a run manually
 
@@ -331,8 +405,9 @@ Both routes require admin (`Depends(require_admin)`).
 
 ## Late feedback
 
-A thumbs-up/down is Rule 1, the highest-precedence signal in reconciliation
-— but it lands in `chat_message_feedback`, which moves neither
+A thumbs-up/down is Rule 1, the highest-precedence signal in reconciliation,
+and an external outcome (Rule 2) usually arrives days after the run — but both
+land in `chat_message_feedback`, which moves neither
 `chat_sessions.last_message_at` nor `conversation_end`. A conversation
 extracted at 10:05 and thumbed-down at 11:00 therefore satisfies *neither*
 revisit mechanism on its own: the chat driver's keyset walk has already
@@ -346,8 +421,9 @@ problem). It runs after the main walk on every tick — including a tick whose
 walk found nothing, which is the steady state and precisely when a late thumb
 has no other way of being noticed.
 
-**It makes no LLM call.** Rule 1 returns before rules 2–5 are reached, so a
-rated conversation derives its entire verdict from the rating plus, on the
+**It makes no LLM call.** Rules 1–2 return before rules 3–6 are reached, so
+a rated (or outcome-reported) conversation derives its entire verdict from the
+rating plus, on the
 negative branch, the model's `failure_type` and `failure_detail` — both
 already stored on the row. The transcript has not changed; only the feedback
 has. So the sweep reconciles **in place**, rewriting only the six reconciled
@@ -366,10 +442,11 @@ Four details worth knowing:
   successful row still labelled `capability_gap` contradicts itself), so an
   up-then-down flip would otherwise have nothing left to carry forward.
   Rows predating 0136 carry NULL and fall back to the reconciled fields,
-  trusted only when `success_signal_source` is `llm_verdict` or
-  `explicit_feedback` — a row decided by Rule 2 or Rule 3 stores a *derived*
-  type (`rate_limit_error`, `abrupt_termination`), and feeding that back
-  through Rule 1 would store the self-contradictory `rate_limit_error` /
+  trusted only when `success_signal_source` is `llm_verdict`,
+  `explicit_feedback` or `external_outcome` — a row decided by Rule 3 or
+  Rule 4 stores a *derived* type (`rate_limit_error`,
+  `abrupt_termination`), and feeding that back through Rule 1 or 2 would
+  store the self-contradictory `rate_limit_error` /
   `behavioral` pairing.
 - **Every scanned conversation is reconciled, including one the same tick just
   extracted.** Skipping those reads as an obvious saving — their record
@@ -453,11 +530,12 @@ the only way to pick up accumulated feedback.
   timeout times its three retries) across at most `max_concurrent` calls that
   started just under the wire. The LIGHT lane's lease is heartbeat-protected,
   so this extends a tick rather than losing the lease.
-- **The scheduler reads its config once, at start.** `build_jobs()` runs at
-  scheduler startup, so turning `session_analysis` on (or adding a corpus to
-  `corpora`) takes effect on the next scheduler restart — same as every other
-  conditionally-registered row. Until it restarts, "Run now" (above) is the
-  way to process a batch — it needs no restart, which is the point of it.
+- **The scheduler follows the config within a minute.** It re-derives its job
+  rows every minute (`reconcile_tick`), so turning `session_analysis` on, adding
+  a corpus to `corpora` or changing `interval_minutes` registers or re-times the
+  rows without a restart. "Run now" (above) processes a batch at once. An
+  `AGNES_SESSION_ANALYSIS_*` or `SCHEDULER_SESSION_*` environment override still
+  needs a restart.
 - **No bounded backfill control.** `/admin/session-analysis` can start a
   run ("Run now") and report the state of the feature, but neither it nor the
   API can scope a backfill to a date range or a subset of conversations: a
@@ -470,8 +548,328 @@ the only way to pick up accumulated feedback.
   The cache key is `(conversation_end, prompt_version)`, so raising
   `PROMPT_VERSION` in `src/session_analysis/record.py` makes every stored row
   stale and the next scheduled tick re-extracts it — one paid LLM call per
-  conversation, all over again. That is the intended way to roll out a prompt
-  change (and the only way to pick up accumulated feedback, see above), but
-  bump it deliberately and with the corpus size in mind, not as a routine
-  edit. Bump the processor's `version` alongside it so the analyst corpus's
-  own framework-level state is invalidated too.
+  conversation, all over again, across both corpora (`FacetsProcessor.version`
+  tracks `PROMPT_VERSION`, so the analyst corpus's own framework-level state
+  is invalidated by the same bump). That is the intended way to roll out a
+  prompt change (and the only way to pick up accumulated feedback, see
+  above), but bump it deliberately and with the corpus size in mind, not as a
+  routine edit.
+
+## Clustering (leaf topics)
+
+A second increment on top of facet extraction: rather than relying only on
+the hand-authored `task_category` enum, an hourly job embeds each
+conversation's distilled facets and clusters them with KMeans, discovering
+leaf topics at whatever resolution the corpus actually has — a reference
+pipeline resolving 25k+ conversations into ~121 topics is the shape this
+targets. **The one invariant: clustering runs on distilled facet text, never
+on raw transcripts.** Facet text is cheap to embed, safe to store and show,
+and clusters far better than a transcript would, because extraction has
+already discarded the surface variation (greetings, formatting, tool-call
+noise, phrasing habits) that would otherwise dominate embedding distance. A
+future change that reaches back to the transcript for clustering input would
+be a regression of this idea, not an optimization of it.
+
+Design rationale:
+[`superpowers/specs/2026-09-16-session-analysis-clustering-design.md`](superpowers/specs/2026-09-16-session-analysis-clustering-design.md).
+
+**This requires the `agnes[embeddings]` extra — the published `-rich`
+image.** Agnes ships a self-hosted embedder (`src/ingest/embeddings.py`,
+bge-small-en-v1.5, 384-dim), but that module lives behind the `embeddings`
+extra, which pulls in `torch` and is not part of the default server image.
+Clustering additionally needs `scikit-learn` (also declared in that extra).
+On any other image, `session_analysis.clustering.enabled` can still be set
+to `true`, but every read and job reports a clean "requires
+`agnes[embeddings]`" reason rather than an error — see
+[Availability](#availability) below.
+
+Clustering is off by default, and is a **separate** gate nested under facet
+extraction: turning it on requires `session_analysis.enabled: true` as well
+as `session_analysis.clustering.enabled: true`, because an instance running
+facets on the default image needs to be able to leave clustering off
+without that reading as a misconfiguration.
+
+### Three cache tiers
+
+Facets arrive continuously (one conversation per hourly tick); a KMeans fit
+is a batch operation over the whole corpus. Reconciling the two is three
+cache tiers, each invalidated only by the tier above it — change cascades
+downward and never back up:
+
+| Tier | Key | Invalidated by | Cost |
+|---|---|---|---|
+| Facet | `(source, thread_id, conversation_end)` | a new turn | 1 LLM call |
+| Embedding | `text_sha256` of the composed facet text | the facet text changing, or an `EMBEDDING_VERSION` bump | local, free |
+| Assignment | `(run_id, source, thread_id)` | a new fit, or a newer embedding for that row | k dot products |
+
+The assign job's row selection for embedding is three clauses — no stored
+embedding, a changed `text_sha256`, or a stale `embedding_version` — and its
+row selection for assignment is **`assigned_at < embedded_at`, not merely
+"has no assignment row."** A re-extracted conversation already has an
+assignment for the active run — a stale one, pointing at whatever topic its
+previous facet text landed in. Selecting only unassigned rows would leave it
+stale forever; comparing the two timestamps catches both "never assigned"
+and "assigned before the current embedding" with no extra column. This
+matters most under a `PROMPT_VERSION` bump, which re-extracts the whole
+corpus and would otherwise leave every assignment silently pointing at a
+vector that no longer exists.
+
+Fit and assign are separate operations. **Assign** (hourly) embeds pending
+rows and moves newly-embedded ones onto the active run's nearest centroid —
+no refit, no renaming, no LLM call. **Fit** (job-chained, see
+[Scheduling](#scheduling-1)) reads every currently-embedded row, runs
+KMeans, and writes a brand-new `session_topic_runs` row before flipping it
+`active` and marking the previous run `superseded`. A completed run is
+immutable; a fit never rewrites facets or embeddings.
+
+### Configuration
+
+All keys live under `session_analysis.clustering:` in `instance.yaml`,
+nested under `session_analysis:`:
+
+| Key | Default | Bounds / notes |
+|---|---|---|
+| `enabled` | `false` | Same truthy-string coercion as `session_analysis.enabled` above. A separate gate — see [above](#clustering-leaf-topics). |
+| `target_topic_size` | `200` | Clamped to `[20, 5000]`. Sizes `k`: see [How k is chosen](#how-k-is-chosen) below. |
+| `min_topic_size` | `5` | Clamped to `[2, 100]`. A cluster smaller than this collapses into the reserved miscellaneous topic (`topic_id = 0`). |
+| `min_conversations` | `100` | Clamped to `[10, 100000]`. Below this the fit refuses and reports "not enough analysed conversations to cluster," rather than emitting a k=2 result that looks like an answer. |
+| `max_topics` | `500` | Clamped to `[2, 2000]`. Upper bound on `k` regardless of corpus size. |
+| `refit_interval_days` | `7` | Clamped to `[1, 365]`. An active run older than this is due for a refit even with no drift. |
+| `refit_drift_threshold` | `0.20` | Clamped to `[0.01, 1.0]`. Fraction of the active run's assignments placed by nearest-centroid (`assigned_by='nearest_centroid'`) rather than by the fit itself; crossing it enqueues a refit. |
+| `random_seed` | `42` | Clamped to `[0, 2147483647]`. Passed to `MiniBatchKMeans`; the same embeddings, seed and `k` reproduce the same topics. |
+| `max_embed_per_run` | `2000` | Clamped to `[1, 50000]`. Per-tick cap on how many pending facet rows the assign job embeds. |
+
+`get_session_analysis_clustering_config()` (`app/instance_config.py`) is the
+single resolution point, mirroring `get_session_analysis_config()`: it
+returns `None` — not a dict with `enabled: False` — whenever
+`session_analysis` itself is off, so every caller guards with one
+`if cfg is None: return`. A malformed value is clamped or defaulted, never
+raised, because this is read on a scheduler tick. The commented block in
+`config/instance.yaml.example` documents the same keys and defaults.
+
+### Scheduling
+
+One scheduler row, `session-topics-assign` (LIGHT lane), on
+`SCHEDULER_SESSION_TOPICS_INTERVAL` (seconds, default `3600`, i.e. hourly) —
+registered in `services/scheduler/__main__.py::build_jobs()` only when
+clustering is enabled, same off-by-default discipline as `session-facets`.
+
+There is **no scheduler row for `session-topics-fit`.** The fit is
+job-chained from the end of every assign tick instead of cron'd: if there is
+no active run, the active run's `embedding_version` no longer matches the
+current `EMBEDDING_VERSION` constant, the run is older than
+`refit_interval_days`, or drift exceeds `refit_drift_threshold`, the assign
+job enqueues a fit under the **fixed** idempotency key
+`session-topics-fit`. The jobs table's partial unique index covers
+`status IN ('queued', 'running')`, so the fixed key dedupes against a fit
+that is already *running*, not merely one still pending — two overlapping
+assign ticks, or an operator clicking "Refit now" while an automatic fit is
+in flight, cannot spawn two concurrent KMeans runs; the click joins whatever
+is already running instead of racing it. `POST
+/api/admin/session-analysis/topics/refit` enqueues under that same key.
+
+### How k is chosen
+
+`k = clamp(round(n / target_topic_size), 2, max_topics)`. At 25k
+conversations and the default `target_topic_size = 200`, that is k = 125,
+next to the reference pipeline's ~121 from a similarly-sized corpus.
+
+**There is no silhouette sweep.** A sweep multiplies runtime by the
+candidate count for a score that is notoriously flat on cosine-normalized
+384-dimensional text embeddings, and the actual constraint on `k` here is
+not a statistical optimum — it is how many topics a human can review, and
+how many an eventual naming pass can afford to name. Sizing `k` by target
+topic size states that constraint directly instead of laundering it through
+a metric that was never measuring it.
+
+### The miscellaneous bucket
+
+Any cluster smaller than `min_topic_size` collapses into a single reserved
+topic (`topic_id = 0`, `is_misc = true`) rather than surfacing as its own
+row. This targets the failure mode that actually shows up in practice —
+KMeans emitting a handful of degenerate slivers alongside the real topics —
+not run-of-the-mill outliers.
+
+**Per-point outliers are not bucketed.** A single conversation sitting far
+from every centroid keeps its own topic assignment; its distance is stored
+and surfaced on the drill-through view, because a conversation far from
+every centroid is information about the run, not a defect in the
+conversation that needs hiding.
+
+### Availability
+
+Reading or acting on topics can report one of five distinct reasons rather
+than a generic "unavailable" — conflating any of these would send an
+operator down the wrong fix:
+
+1. `session_analysis.enabled` is `false` — session analysis itself is off.
+2. `session_analysis.clustering.enabled` is `false` — clustering specifically is off.
+3. the embedding model degraded on a worker at runtime — either an encode
+   failed, or the model never loaded at all. **Restart the worker** (for a
+   model that never loaded, fix its weight cache or the host's egress
+   first) — not the extra's fault.
+4. the `agnes[embeddings]` extra is absent — **rebuild with the `-rich` image**.
+5. the app-state backend is DuckDB — every read answers `available: false`
+   with the reason `requires the Postgres app-state backend`, as a clean
+   `200` rather than an error; both worker jobs degrade the same way (a
+   `"skipped"` result) rather than raising, matching the same
+   catch-and-degrade convention `session_facets`' own consumers use (see
+   [Where the data lands](#where-the-data-lands) above — the *raw* repo
+   resolution still raises the typed `RequiresPostgresBackend`, which is
+   what the two READ endpoints (`GET /topics`, `GET /topics/{topic_id}`) and
+   both job handlers each catch explicitly). The refit endpoint touches no
+   Postgres-only repo of its own — it enqueues through `jobs`, a frozen
+   dual-backend pair — so it used to answer `"enqueued"` on DuckDB and let
+   the queued `session-topics-fit` job degrade later, which meant an
+   operator was told a refit was coming that could never run. The shared
+   availability gate now resolves a clustering repo itself, so this state
+   is refused up front (`"skipped"`, same Postgres-backend reason) and
+   `refit_available` reports it too, which is what keeps the page's button
+   off rather than offering a control guaranteed to do nothing.
+
+States 3 and 4 look identical from `embedding_capability()` alone (it
+returns `False` for both, and it documents that a degraded model IS the
+truth once it happens), and the `/admin/session-analysis` page renders in
+the **api** process while the embedder degrades in a **worker** process, so
+the api side has no in-memory way to see it. The assign job closes that gap
+by raising a typed `EmbedderDegraded` on any encode failure, whose message
+carries the marker `embedder_degraded:`; the worker runtime persists that
+into `jobs.error`, and the page reads it back
+(`jobs_repo().list(kind="session-topics-assign", limit=1)`) to report state
+3 specifically.
+
+There are two ways into state 3, and `_load_model` collapses both of them
+with state 4 by caching `_model = False` for all three: a failed *encode*,
+and a failed model *construction* — a rich image on an egress-restricted
+host with no cached weights. The second used to be reported as state 4 and
+skipped cleanly on every tick, while the api process (whose own `_model` is
+still `None`, so `embedding_capability()` falls through to a package probe)
+rendered the feature as healthy indefinitely. The assign job now asks
+whether the package itself is importable — `embedding_extra_installed()`,
+which deliberately ignores the cached model — and treats "importable but
+unloadable" as a degradation, persisted and raised exactly like an encode
+failure. State 4 stays a clean skip, because a missing package is not a
+degradation.
+
+A degraded embedder is **process-wide and sticky until that
+worker restarts** — `embed_texts` flips its cached model off permanently on
+any encode failure — so the assign job keeps failing and retrying (every 5
+minutes, per its `retry_in_seconds`) until someone restarts it. That is
+intended, not a bug: it is the loudest available signal for a state that
+needs a human to notice it, and it is why state 3 is reported as its own
+page state instead of folded into state 4 — the fixes are different
+(restart a process vs. rebuild an image).
+
+The page's **Refit topics** button follows a *different* gate from the panel
+around it, and `GET /topics` answers both questions rather than letting the
+browser infer one from the other: `available` for the read, `refit_available`
+(with `refit_reason`) for a fit. A fit clusters vectors that are already
+stored, so it survives states 3 and 4 — and state 3 is exactly when a stale
+run most needs refitting, because a degraded assign job raises at its own
+embedder gate and can no longer job-chain a refit. Gating the button on
+`available` disabled the one control still capable of recovering the run.
+Both gates are `_clustering_availability`, called with and without
+`needs_embedder`; neither is a browser's to guess at.
+
+### Known limitations
+
+- **Assignment rows have no foreign key to `session_facets`.** This is
+  deliberate, not an oversight: an `ON DELETE CASCADE` would mutate a
+  *completed* run — deleting a facet row would silently shrink a historical
+  run's assignment count while that run's stored `session_topics.size`
+  stayed put, contradicting the invariant that a completed run is immutable.
+  `ON DELETE RESTRICT` would instead block facet retention outright. Neither
+  is acceptable, so there is no FK at all. **If a facet-retention or purge
+  job is ever added, it must purge `session_topic_assignments` rows
+  alongside**, or they will orphan.
+- **A degraded embedder is process-wide and sticky until that worker
+  restarts.** See [Availability](#availability) above — the assign job will
+  keep failing and retrying every five minutes until someone restarts the
+  worker. That is intended, not a bug.
+- **An `EMBEDDING_VERSION` or `PROMPT_VERSION` bump re-embeds the whole
+  corpus and forces a refit.** A version bump invalidates every stored
+  embedding (the cache key includes it) *and* the active run, because that
+  run's centroids are points in the old vector space and assigning a
+  newly-embedded row against them would be meaningless rather than merely
+  imprecise. Embedding is local and free, so this is not an LLM bill — but
+  it is not instant either, and a large corpus takes real wall-clock time to
+  drain through `max_embed_per_run`-sized ticks.
+- **Drift and the pending-embeddings count answer different questions, and
+  neither substitutes for the other.** Drift is the fraction of the active
+  run's assignments placed by nearest-centroid since the fit — "are the
+  topics still true." Pending-embeddings is the count of analysed
+  conversations with no current embedding — "are the topics still about
+  everything." A growing never-embedded backlog (a stuck assign job, or an
+  operator who raised `min_conversations` above what has actually been
+  embedded) is invisible to drift, which only ever looks at rows that
+  already have an assignment; that is why the page reports both numbers
+  side by side rather than folding one into the other.
+- **Topics carry provisional names only.** Each topic's `provisional_name`
+  is the `task_label` of the conversation nearest its centroid — zero LLM
+  cost, computed inside the fit, and good enough to be actionable ("Debug a
+  failing snapshot fetch (+212 similar)" rather than "Cluster 47 (213)")
+  but not a final name. LLM-generated naming is a later increment.
+- **For whoever builds the naming increment: auto-refit is free only because
+  this increment makes zero LLM calls anywhere** — embedding, the fit, and
+  incremental assignment are all local. Once an LLM names each topic, an
+  automatic refit implies an automatic re-naming bill across every topic on
+  every trigger (age, drift, or a version bump). The naming increment must
+  decide explicitly whether naming follows a refit automatically or waits
+  for an operator to trigger it — this is recorded here so that call gets
+  made deliberately rather than inherited by default.
+- **Embedding-model weights are fetched on first load, not baked into the
+  image.** This feature is the first *unattended* caller of `embed_texts`
+  running inside a worker (every prior caller was a request-driven admin
+  action) — `_load_model` (`src/ingest/embeddings.py`) instantiates
+  `SentenceTransformer(_MODEL_NAME)`, which downloads weights from the model
+  hub on first use when nothing is already cached locally; nothing in the
+  `-rich` image pre-bakes them. On an egress-restricted instance that
+  download fails, `embed_texts` degrades exactly like a real encode failure
+  would — the cached model latches to `False` permanently (see
+  [Availability](#availability) above) — so the gate reports "restart the
+  worker to recover" / "rebuild with the `-rich` image" for what is actually
+  a network-egress problem, not a missing extra or a dead process.
+- **Refit churn is expected during the initial backfill, not a bug.** At
+  `max_embed_per_run = 2000` on a corpus of 25k conversations, drift exceeds
+  the default 20% threshold on nearly every assign tick from roughly the
+  third tick onward — the newly-embedded share of the corpus is still large
+  relative to what the last fit covered — so a refit runs about once an
+  hour, with every topic's id renumbered each time (KMeans labels are not
+  stable across fits), until the backlog fully drains. This is the intended
+  behavior of the drift threshold, not a mistuned default, but it does mean
+  topic ids are not a stable identifier to link against during a backfill.
+- **The drift banner reports counts, not the mean-distance ratio the design
+  also calls for.** `drift_for` (`src/repositories/session_topics_pg.py`)
+  returns only `{"total", "incremental"}` — the fraction of assignments
+  placed by nearest-centroid since the fit. The design additionally
+  describes a mean-distance-based signal (how far incrementally-assigned
+  points sit from their centroid, not merely how many there are), which
+  would catch a corpus that has drifted qualitatively even while the
+  incremental *share* stays under threshold. That signal does not exist yet
+  — recorded here as a known gap deferred to a later increment, not
+  something the current page silently claims to already show.
+- **A collapsed sliver's per-point distances are measured against its
+  pre-collapse centroid, not the miscellaneous bucket's.** `collapse_small_
+  topics` folds several undersized KMeans clusters into the single
+  `topic_id = 0` bucket, but each member's stored `distance` was computed in
+  `kmeans_fit` before the collapse, against that member's ORIGINAL cluster's
+  centroid — not the mean-of-members centroid `_centroids_for` gives the
+  miscellaneous bucket afterward. A distance shown on the drill-through view
+  for a miscellaneous-bucket conversation is therefore a real number, just
+  not one measured against the same center the bucket itself now reports.
+  Scoped out deliberately (Devin review, PR #2746): this only affects
+  per-point distances for already-collapsed slivers, never the bucket's own
+  `mean_distance` or membership, and recomputing every collapsed member's
+  distance against the new mean centroid is a real but separate change, not
+  bundled into this fix wave.
+- **The drift-driven refit trigger lags by up to one assign tick.**
+  `_refit_reason` is evaluated inside `run_assign`, which runs on the
+  `session-topics-assign` schedule (hourly by default). A refit that becomes
+  due partway through a tick interval is not enqueued until the NEXT tick
+  notices it, so the trigger is accurate to within one tick, not
+  instantaneous. Harmless: a refit landing at most one hour later than the
+  threshold was crossed does not change which conversations get assigned in
+  the meantime (the active run's centroids are still used, exactly as
+  designed for every other refit reason — see the note on `run` staying
+  non-`None` in `run_assign`'s docstring), so this is a bounded delay, not a
+  correctness gap.

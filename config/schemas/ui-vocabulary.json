@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agnes UI vocabulary",
+  "description": "Closed vocabularies shared by the server-rendered pages, the SSE agent stream and the SPA. Each enum is pinned to its runtime source by tests/test_ui_vocabulary_contract.py; change both together.",
+  "$defs": {
+    "stateKind": {
+      "description": "The 'nothing to show' panel kinds of app/web/templates/macros/_state.html — see docs/superpowers/specs/2026-08-29-empty-blocked-forbidden-vocabulary-design.md. `blocked` is the DISCLOSED denial only; an undisclosed denial renders as nothing_found.",
+      "enum": ["nothing_found", "empty", "blocked", "failed"]
+    },
+    "agUiEvent": {
+      "description": "AG-UI event `type` values emitted by app/api/agent_sse.py on /api/v1 agent session streams.",
+      "enum": ["RUN_STARTED", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "TOOL_CALL_START", "TOOL_CALL_END", "RUN_FINISHED", "RUN_ERROR", "APPROVAL_REQUEST", "APPROVAL_RESOLVED", "QUESTION_REQUEST", "QUESTION_RESOLVED", "CONFIRMATION_REQUIRED"]
+    },
+    "navStyle": {
+      "description": "Values of the `nav_style` switch (app/switches.py). It selects the presentation of the ONE nav DOM in app/web/templates/_app_rail.html: `topbar` adds the `.rail-topbar` class to `<nav class=\"rail\">`, `rail` leaves it off. Not `<html data-ui-layout>` — that attribute is a separate, hard-wired `rail`.",
+      "enum": ["rail", "topbar"]
+    },
+    "themeValue": {
+      "description": "Values of `<html data-theme>`, i.e. the themes app/instance_config.py::get_theme accepts: `auto` follows the OS, `navy` is the unscoped :root palette of design-tokens.css, and every other value has its own :root[data-theme=…] block there.",
+      "enum": ["paper", "blue", "navy", "dark", "auto"]
+    }
+  }
+}

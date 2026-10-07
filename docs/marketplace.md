@@ -13,11 +13,13 @@ Admin-managed git repos cloned nightly to `${DATA_DIR}/marketplaces/<slug>/` so
 FastAPI can read their contents from disk.
 
 - Register via `/admin/marketplaces` (admin UI) or `POST /api/marketplaces`.
-- Scheduler calls `POST /api/marketplaces/sync-all` (admin-only, authed via
-  `SCHEDULER_API_TOKEN`) at `daily 03:00` UTC. Routing through HTTP keeps the
-  app the sole writer to `system.duckdb` — the previous in-process call from the
-  scheduler container raced the app's long-lived DB handle and 500-ed on
-  `Could not set lock on file`.
+- Scheduler enqueues a `marketplaces-sync` job (`POST /api/jobs`, authed via
+  `SCHEDULER_API_TOKEN`) at `daily 03:00` UTC; a worker process runs it
+  (`app/worker/kinds.py` → `src.marketplace.sync_marketplaces`, the same body
+  behind the admin-only `POST /api/marketplaces/sync-all`). Routing through
+  HTTP keeps the app the sole writer to `system.duckdb` — the previous
+  in-process call from the scheduler container raced the app's long-lived DB
+  handle and 500-ed on `Could not set lock on file`.
 - Manual re-sync from the UI ("Sync now") hits `POST /api/marketplaces/{id}/sync`.
 - PATs for private repos persist through the shared `persist_overlay_token`
   helper (`app/secrets.py`), whose backend depends on `$AGNES_VAULT_KEY` —
@@ -94,9 +96,10 @@ A grant is eligibility, not inclusion: the served set is
 `/marketplace`; grants held at `requirement='required'` are always-in-stack
 for the granted groups' members (no subscription row needed, unsubscribe
 returns 409) — the same tier semantics the StackResolver applies to data
-packages. The separate global `marketplace_plugins.is_system` flag remains
-the instance-wide mandatory path (fans out materialized subscriptions to
-every user).
+packages. The former global `marketplace_plugins.is_system` flag was retired
+in migration `0098_everyone_becomes_a_scope` — an instance-wide mandatory plugin is now a
+`requirement='required'` grant at `scope='everyone'`; the column survives only
+as a legacy read for the DuckDB-side reconcile.
 
 **Two filtering layers — `admin_disabled` gates above RBAC.** Before the
 grant/group join runs, a plugin an admin disables via the `/admin/marketplaces`
@@ -121,8 +124,7 @@ URL is reachable only by a caller who already knows it. Pinned by
 `tests/test_admin_disabled_curated_surfaces.py`.
 
 The only surface that still shows a disabled plugin in the UI is the Details
-modal, where it can be re-enabled. Disabling also clears `is_system` (re-enabling does **not** restore
-it), and the disabled state survives nightly sync and the built-in re-seed on
+modal, where it can be re-enabled. The disabled state survives nightly sync and the built-in re-seed on
 boot (the `replace_for_marketplace` upsert never resets `admin_disabled`), so a
 disabled plugin stays disabled across restarts.
 
@@ -192,7 +194,16 @@ the plugin detail page's file list and bundle size apply the same exclusion.
 
 **Cache:** content-addressed bare repos at `${DATA_DIR}/marketplaces/git-cache/`
 keyed by sha256(filtered content). Two users with the same RBAC view share one
-repo; content change → new repo next to the old one. No TTL / prune yet.
+repo; content change → new repo next to the old one. Every request refreshes
+its repo's modification time, which is the cache's last-access clock. A cache
+miss starts a background sweep once its build finishes or fails (at most one
+per 10 minutes, one process at a time via `.evict.lock`) that removes
+abandoned `.tmp-*` builds older than 6 hours, removes repos not served for 7
+days, and then evicts the least
+recently served repos until the cache fits `marketplace.git_cache_max_mb`
+(default 5120, editable in `/admin/server-config`). A repo served or built in
+the last 30 minutes is never evicted, and an evicted repo is rebuilt on its
+next request.
 
 ## Updating an uploaded plugin
 
@@ -264,6 +275,18 @@ bundle onto the **same entity** rather than requiring a new one.
 - Both paths feed the same served `marketplace.zip` / `marketplace.git`; a
   promoted update invalidates the served ETag so `marketplace.zip`
   consumers see it on their next fetch.
+
+### Content systems in the Store
+
+A Store skill whose tree carries a `content-system.json` is a content system
+([`artifacts.md` → Content systems](artifacts.md#content-systems)). It is
+served through `/marketplace.zip` and `/marketplace.git` like any other
+skill, but its tree is fixed — one generated `SKILL.md` (frontmatter
+`disable-model-invocation: true`) next to the payload and nothing else — and
+it is published from the payload (`agnes content-system publish`), never by
+uploading a hand-edited `SKILL.md`. The built-in content systems ship inside
+the `artifact-publisher` plugin of the built-in marketplace as the
+`artifact-content-systems` skill, and that plugin's Library page lists them.
 
 ## User registration inside Claude Code
 

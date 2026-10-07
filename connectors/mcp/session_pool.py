@@ -103,6 +103,8 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Set, cast
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from connectors.mcp.bounded_session import BoundedClientSession
+
 logger = logging.getLogger(__name__)
 
 
@@ -335,7 +337,7 @@ class _Pool:
         async def _keeper() -> None:
             try:
                 async with stdio_client(params) as (read, write):
-                    async with ClientSession(read, write) as session:
+                    async with BoundedClientSession(read, write) as session:
                         await session.initialize()
                         ready.set_result(session)
                         await close.wait()

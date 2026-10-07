@@ -191,6 +191,7 @@ def _seed_lister_source(tools: list[dict], source_id: str = "src_lister") -> Non
             schedule="daily 03:00",
             input_schema=t.get("input_schema"),
             mutating=t.get("mutating", True),
+            enabled=t.get("enabled", True),
         )
     conn.close()
 
@@ -226,6 +227,30 @@ def test_lister_is_refused_for_a_tool_that_cannot_be_one(seeded_app, never_diall
     )
     assert r.status_code == 400, r.text
     assert r.json()["detail"]["error"] == "not_a_lister_tool"
+    assert r.json()["detail"]["hint"].startswith("Choose the tool that lists apps")
+    assert never_dialled == [], "the endpoint dialled the upstream before refusing"
+
+
+def test_lister_is_refused_for_a_disabled_row(seeded_app, never_dialled):
+    """The materialize step skips a disabled row, so without this the run answers
+    200 "no materialize tools to run" and the panel reports a source with no apps.
+    The client stopped offering such a tool; a hand-rolled request must get the
+    same answer, and a real reason, before anything is dialled."""
+    _seed_lister_source([{"tool_id": "d1", "name": "get_data_apps", "mutating": False, "enabled": False}])
+    r = seeded_app["client"].post(
+        "/api/admin/mcp-sources/src_lister/materialize",
+        json={"tool_id": "d1", "lister": True},
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+    assert r.status_code == 400, r.text
+    detail = r.json()["detail"]
+    assert detail["error"] == "not_a_lister_tool"
+    assert "disabled" in detail["message"]
+    # The panel renders only `message`, so the remedy has to be in it.
+    assert "switch it on" in detail["message"].lower()
+    # The hint fits the reason: this one is fixed by switching the tool on, not by
+    # choosing another.
+    assert "switch the tool on" in detail["hint"].lower()
     assert never_dialled == [], "the endpoint dialled the upstream before refusing"
 
 
@@ -338,3 +363,34 @@ def test_choosing_another_tool_drops_what_was_read():
     assert res["state"]["fetched"] is False
     assert res["state"]["total"] == 0
     assert '<option value="t5" selected>' in res["html"], "the new tool is not the chosen one"
+
+
+# --------------------------------------------------------------------------
+# A disabled row cannot be read through
+# --------------------------------------------------------------------------
+
+
+def test_a_disabled_row_is_never_a_candidate():
+    """The materialize step skips a disabled row, so a read through one PUTs it
+    into materialize mode, runs nothing, and reports a source with no apps —
+    which is not what is wrong. `/admin/linked-apps` hands the panel registry
+    rows, which carry `enabled`."""
+    got = _candidates([{"tool_id": "t1", "original_name": "get_data_apps", "mutating": False, "enabled": False}])
+    assert got == [], f"a disabled lister was offered: {got}"
+
+
+def test_an_enabled_sibling_is_chosen_over_a_disabled_lister():
+    got = _candidates(
+        [
+            {"tool_id": "t1", "original_name": "get_data_apps", "mutating": False, "enabled": False},
+            {"tool_id": "t2", "original_name": "list_data_apps", "mutating": False, "enabled": True},
+        ]
+    )
+    assert [c["tool_id"] for c in got] == ["t2"]
+
+
+def test_a_probe_row_without_the_flag_is_still_a_candidate():
+    """The MCP builder hands the panel rows it probed or rebuilt from the
+    registry, and those carry no `enabled`. Absent is not disabled."""
+    got = _candidates([{"name": "list_data_apps", "read_only": True}])
+    assert [c["name"] for c in got] == ["list_data_apps"]

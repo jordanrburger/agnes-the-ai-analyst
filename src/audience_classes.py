@@ -13,7 +13,7 @@ dedup and Task 11's "top class only" rule both rank by
 ``_scope_out``). This module is the ONLY place that scans ``source_connections``
 rows' ``config.scopes`` to read that mapping back at runtime, AND the ONLY
 place that resolves a caller's membership against it — Tasks 10/11 (the
-``facts_pg`` visibility predicate and the collections document-text gate)
+``graph_pg`` visibility predicate and the collections document-text gate)
 must call :func:`audience_class_map` / :func:`tiered_collection_ids` /
 :func:`audience_classes_for_caller` / :func:`top_class_for` rather than
 re-deriving any of this themselves, so both the on-disk shape and the
@@ -204,3 +204,14 @@ def audience_classes_for_caller(caller: Any, collection_ids: Iterable[str]) -> D
             # nothing in it, same shape as a plain user in no class).
             result[collection_id] = frozenset()
     return result
+
+
+def audience_classes_readable_by_caller(caller: Any, collection_ids: Iterable[str]) -> Dict[str, FrozenSet[str]]:
+    held_by_collection = audience_classes_for_caller(caller, collection_ids)
+    class_map = audience_class_map()
+    readable: Dict[str, FrozenSet[str]] = {}
+    for collection_id, held in held_by_collection.items():
+        ordered_names = [name for name, _ in class_map.get(collection_id, [])]
+        best_rank = min((idx for idx, name in enumerate(ordered_names) if name in held), default=None)
+        readable[collection_id] = frozenset() if best_rank is None else frozenset(ordered_names[best_rank:])
+    return readable

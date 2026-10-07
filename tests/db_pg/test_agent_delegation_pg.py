@@ -31,6 +31,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Mirrors tests/test_agent_delegation.py's OWN_ROWS_POLICY exactly — the
@@ -42,13 +44,12 @@ def _migrate_pg(pg_engine, monkeypatch) -> None:
     """Alembic-upgrade the test Postgres + point the repo factory at it,
     then seed the Admin/Everyone system groups alembic itself doesn't seed
     (mirrors ``tests/db_pg/_parity_sweep_util.py``'s ``build_seeded_client``)."""
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     import src.db_pg as db_pg

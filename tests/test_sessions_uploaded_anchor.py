@@ -2,15 +2,14 @@
 
 from datetime import datetime, timedelta, timezone
 
-import duckdb
 import pytest
 
-from src.db import _ensure_schema, _v104_to_v105
+from src.db import _v104_to_v105
+from tests._system_db import migrated_system_db
 
 
 def _mk(tmp_path):
-    conn = duckdb.connect(str(tmp_path / "c.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "c.duckdb"))
     return conn
 
 

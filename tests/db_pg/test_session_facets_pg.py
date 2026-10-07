@@ -115,9 +115,16 @@ def test_same_thread_id_in_two_corpora_does_not_collide(pg_engine, monkeypatch):
 def test_summary_counts_by_category_and_success(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     repo.upsert(_row("t1", task_category="data-analysis", task_succeeded=True))
-    repo.upsert(_row("t2", task_category="data-analysis", task_succeeded=False,
-                     failure_category="technical", is_technical_failure=True,
-                     failure_type="tool_error"))
+    repo.upsert(
+        _row(
+            "t2",
+            task_category="data-analysis",
+            task_succeeded=False,
+            failure_category="technical",
+            is_technical_failure=True,
+            failure_type="tool_error",
+        )
+    )
     repo.upsert(_row("t3", task_category="sql-authoring", task_succeeded=True))
     out = repo.summary(since=None, source=None)
     assert out["total"] == 3
@@ -226,10 +233,24 @@ def test_summary_counts_the_technical_split_from_the_stored_column(pg_engine, mo
     failure-type vocabulary — reconciliation already decided it per row."""
     repo = _make_repo(pg_engine, monkeypatch)
     repo.upsert(_row("ok1", task_succeeded=True))
-    repo.upsert(_row("t1", task_succeeded=False, is_technical_failure=True,
-                     failure_category="technical", failure_type="tool_error"))
-    repo.upsert(_row("b1", task_succeeded=False, is_technical_failure=False,
-                     failure_category="behavioral", failure_type="capability_gap"))
+    repo.upsert(
+        _row(
+            "t1",
+            task_succeeded=False,
+            is_technical_failure=True,
+            failure_category="technical",
+            failure_type="tool_error",
+        )
+    )
+    repo.upsert(
+        _row(
+            "b1",
+            task_succeeded=False,
+            is_technical_failure=False,
+            failure_category="behavioral",
+            failure_type="capability_gap",
+        )
+    )
 
     out = repo.summary(since=None, source=None)
     assert out["technical_failures"] == 1
@@ -296,8 +317,7 @@ def test_null_conversation_end_policy(pg_engine, monkeypatch):
     assert repo.upsert(_row("stored_real", conversation_end=None, task_label="nothing known")) is False
 
     rows = {
-        r["thread_id"]: r
-        for r in repo.list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
+        r["thread_id"]: r for r in repo.list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
     }
     assert rows["stored_null"]["task_label"] == "a real timestamp"
     assert rows["stored_real"]["task_label"] == "a real timestamp"
@@ -366,9 +386,7 @@ def test_audit_flags_a_row_that_contradicts_itself(pg_engine, monkeypatch):
     repo.upsert(_row("ok", task_succeeded=True, user_sentiment="positive", estimated_satisfaction=5))
     repo.upsert(_row("succeeded_but_angry", task_succeeded=True, user_sentiment="frustrated"))
     repo.upsert(_row("succeeded_but_unhappy", task_succeeded=True, estimated_satisfaction=1))
-    repo.upsert(
-        _row("failed_but_delighted", task_succeeded=False, user_sentiment="positive", estimated_satisfaction=5)
-    )
+    repo.upsert(_row("failed_but_delighted", task_succeeded=False, user_sentiment="positive", estimated_satisfaction=5))
 
     assert repo.audit(since=None, source=None)["contradictions"] == 3
 
@@ -390,6 +408,23 @@ def test_audit_does_not_count_rule_1_working_as_a_contradiction(pg_engine, monke
             user_sentiment="positive",
             estimated_satisfaction=5,
             success_signal_source="explicit_feedback",
+        )
+    )
+    assert repo.audit(since=None, source=None)["contradictions"] == 0
+
+
+def test_an_external_outcome_overriding_the_model_is_not_a_contradiction(pg_engine, monkeypatch):
+    """Same reasoning one rung down (autonomous-coding-agents §G): a PR that
+    was reverted after a conversation that read as a happy success is the
+    external-outcome rung working, not the row disagreeing with itself."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(
+        _row(
+            "reverted",
+            task_succeeded=False,
+            user_sentiment="positive",
+            estimated_satisfaction=5,
+            success_signal_source="external_outcome",
         )
     )
     assert repo.audit(since=None, source=None)["contradictions"] == 0
@@ -433,9 +468,7 @@ def test_flagged_filter_returns_exactly_what_the_audit_counted(pg_engine, monkey
 
     a = repo.audit(since=None, source=None)
     flagged_total = repo.count_facets(source=None, category=None, succeeded=None, flag="any")
-    rows = repo.list_facets(
-        source=None, category=None, succeeded=None, limit=50, offset=0, flag="any"
-    )
+    rows = repo.list_facets(source=None, category=None, succeeded=None, limit=50, offset=0, flag="any")
     # The audit reports the UNION directly, so the table and the number the
     # page prints beside it are the same quantity — not a sum of overlapping
     # counts that would over-report whenever one row trips two checks.
@@ -481,9 +514,7 @@ def test_the_unclassified_row_opens_only_its_own_conversations(pg_engine, monkey
     repo.upsert(_row("blanked", task_category="   "))
 
     n = repo.count_facets(source=None, category=repo.UNCLASSIFIED, succeeded=None)
-    rows = repo.list_facets(
-        source=None, category=repo.UNCLASSIFIED, succeeded=None, limit=50, offset=0
-    )
+    rows = repo.list_facets(source=None, category=repo.UNCLASSIFIED, succeeded=None, limit=50, offset=0)
     assert n == len(rows) == 2
     assert {r["thread_id"] for r in rows} == {"nulled", "blanked"}
 
@@ -569,9 +600,7 @@ def test_flags_agree_with_the_filter_that_selected_the_row(pg_engine, monkeypatc
     repo.upsert(_row("uc", task_success_confidence=0.9, task_category="other"))
 
     for check in ("low_confidence", "unlabelled", "uncategorised"):
-        rows = repo.list_facets(
-            source=None, category=None, succeeded=None, limit=50, offset=0, flag=check
-        )
+        rows = repo.list_facets(source=None, category=None, succeeded=None, limit=50, offset=0, flag=check)
         assert rows, f"{check} selected nothing"
         for r in rows:
             assert check in r["flags"], f"{r['thread_id']} fetched by {check} but does not report it"
@@ -586,29 +615,24 @@ def test_a_single_opposing_signal_is_a_contradiction_either_way(pg_engine, monke
     strongest disagreement a row can carry — was counted as consistent.
     """
     repo = _make_repo(pg_engine, monkeypatch)
-    repo.upsert(_row("failed_but_delighted", task_succeeded=False,
-                     user_sentiment="neutral", estimated_satisfaction=5))
-    repo.upsert(_row("failed_but_positive", task_succeeded=False,
-                     user_sentiment="positive", estimated_satisfaction=3))
-    repo.upsert(_row("succeeded_but_unhappy", task_succeeded=True,
-                     user_sentiment="neutral", estimated_satisfaction=1))
-    repo.upsert(_row("succeeded_but_angry", task_succeeded=True,
-                     user_sentiment="frustrated", estimated_satisfaction=3))
+    repo.upsert(_row("failed_but_delighted", task_succeeded=False, user_sentiment="neutral", estimated_satisfaction=5))
+    repo.upsert(_row("failed_but_positive", task_succeeded=False, user_sentiment="positive", estimated_satisfaction=3))
+    repo.upsert(_row("succeeded_but_unhappy", task_succeeded=True, user_sentiment="neutral", estimated_satisfaction=1))
+    repo.upsert(_row("succeeded_but_angry", task_succeeded=True, user_sentiment="frustrated", estimated_satisfaction=3))
     # Consistent rows, one of each verdict, must stay out of the count.
     repo.upsert(_row("fine", task_succeeded=True, user_sentiment="positive", estimated_satisfaction=5))
-    repo.upsert(_row("fairly_failed", task_succeeded=False, user_sentiment="frustrated",
-                     estimated_satisfaction=1))
+    repo.upsert(_row("fairly_failed", task_succeeded=False, user_sentiment="frustrated", estimated_satisfaction=1))
 
     assert repo.audit(since=None, source=None)["contradictions"] == 4
     flagged = {
         r["thread_id"]
-        for r in repo.list_facets(
-            source=None, category=None, succeeded=None, limit=50, offset=0, flag="contradiction"
-        )
+        for r in repo.list_facets(source=None, category=None, succeeded=None, limit=50, offset=0, flag="contradiction")
     }
     assert flagged == {
-        "failed_but_delighted", "failed_but_positive",
-        "succeeded_but_unhappy", "succeeded_but_angry",
+        "failed_but_delighted",
+        "failed_but_positive",
+        "succeeded_but_unhappy",
+        "succeeded_but_angry",
     }
 
 
@@ -1131,9 +1155,7 @@ def test_a_prompt_upgrade_that_saw_the_same_feedback_rewrites_the_verdict(pg_eng
     repo = _make_repo(pg_engine, monkeypatch)
     seen = datetime(2026, 9, 2, 9, 0, tzinfo=UTC)
 
-    repo.upsert(
-        _row("t1", task_succeeded=False, success_signal_source="explicit_feedback", feedback_seen_at=seen)
-    )
+    repo.upsert(_row("t1", task_succeeded=False, success_signal_source="explicit_feedback", feedback_seen_at=seen))
     repo.upsert(
         _row(
             "t1",

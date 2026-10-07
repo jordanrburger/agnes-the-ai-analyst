@@ -271,7 +271,9 @@ class TestAgentSlugDeepLinkDoesNotRaceASessionDeepLink:
     def test_agent_slug_spawn_is_gated_on_a_pending_session_deep_link(self):
         js = self._js()
         assert "_hadInitialSession" in js
-        marker = "if (_agentSlug && !currentChatId && !_hadInitialSession)"
+        # The agent-slug and artifact deep links share one spawn (a combined
+        # link must create ONE session), gated on the same pre-open flag.
+        marker = "if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession)"
         assert marker in js, "the agent-slug spawn no longer checks the captured pre-open flag"
 
     def test_the_flag_is_captured_before_the_deep_link_is_consumed(self):
@@ -432,7 +434,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
             assert gone_js not in js, f"dead picker code left behind: {gone_js}"
         # The retired composer footer row stays retired.
         assert ".cloud-chat-composer-foot {" not in css, "the footer row is back"
-        assert ".rdb-context {" not in re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+        assert ".rdb-context {" not in re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
 
     def test_the_identity_IS_the_switcher(self):
         """The agent's name is the page's heading AND the control that changes
@@ -509,7 +511,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         html = self._html()
         assert "data-brand=" in html[html.index('id="chat-agent-select"') :][:250], (
             "the selector cannot name the default agent without the brand; the "
-            "row is called \"Default\", which names the mechanism"
+            'row is called "Default", which names the mechanism'
         )
 
     def test_the_control_says_it_is_about_agents(self):
@@ -611,7 +613,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
             )
 
     def test_the_cap_failure_says_whose_problem_it_is(self):
-        """"Could not start a chat with that agent" blamed the agent for a slot
+        """ "Could not start a chat with that agent" blamed the agent for a slot
         the reader is holding themselves.
 
         Asserted on the branch and what it names, not on one exact sentence:
@@ -670,16 +672,10 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         # offerable can no longer inherit the instance's own tasks, which is
         # where the admin governance card came from.
         code = "\n".join(ln for ln in dash.splitlines() if not ln.lstrip().startswith("//"))
-        assert "buildSuggestedActions" not in code, (
-            "the client is deriving its own suggestion set again"
-        )
-        assert "zeroInstanceActions(isAdmin)" in code, (
-            "the zero-reach product questions are the one client-side set"
-        )
+        assert "buildSuggestedActions" not in code, "the client is deriving its own suggestion set again"
+        assert "zeroInstanceActions(isAdmin)" in code, "the zero-reach product questions are the one client-side set"
         css = self._css()
-        assert ".cloud-chat-main.has-agent-intro > #chat-suggested" not in css, (
-            "the blanket withholding rule is back"
-        )
+        assert ".cloud-chat-main.has-agent-intro > #chat-suggested" not in css, "the blanket withholding rule is back"
 
     def test_the_default_agent_is_never_badged(self):
         """The plain chat is the unmarked case. Badging every conversation with
@@ -748,9 +744,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         js = self._js()
         block = js[js.index("function _renderAgentHero(") :]
         block = block[: block.index("\n}\n")]
-        assert "paint();\n  if (!animate) return;" in block, (
-            "the content waits on the animation again"
-        )
+        assert "paint();\n  if (!animate) return;" in block, "the content waits on the animation again"
         assert "void el.offsetWidth" in block, "no reflow, so the settle cannot restart"
         assert "cld-settle" in block
         from pathlib import Path
@@ -766,9 +760,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         js = self._js()
         block = js[js.index("async function _refreshAgents()") :]
         block = block[: block.index("\n}")]
-        assert "a.mine" in block and "a.slug" in block, (
-            "a shared agent is offered again; it would 404 on click"
-        )
+        assert "a.mine" in block and "a.slug" in block, "a shared agent is offered again; it would 404 on click"
 
     def test_the_selector_offers_ready_agents_only(self):
         """A draft is unfinished by its author's own say-so, so it is not
@@ -785,8 +777,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         block = block[: block.index("\n}")]
         assert 'a.status === "ready"' in block, "drafts are offered again"
         assert "a.is_default" in block, (
-            "the default agent is filtered out with the drafts, so a plain chat "
-            "would be badged as a named agent"
+            "the default agent is filtered out with the drafts, so a plain chat would be badged as a named agent"
         )
 
     def test_the_identity_keys_on_turns_not_on_session_existence(self):
@@ -865,7 +856,9 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         assert "export function fillComposer(text, opts)" in js, "no shared prefill helper"
         block = js[js.index("export function fillComposer(text, opts)") :]
         block = block[: block.index("\n}\n")]
-        assert "el.value = text;" in block and "el.focus()" in block
+        # Assigned through the one programmatic setter (it resyncs the
+        # fold-comment note and drops a stale chip seed), then focused.
+        assert "_setComposerText(el, text);" in block and "el.focus()" in block
         assert "submitUserMessage" not in block, "the prefill helper sends"
         # A caret at the end for an ordinary prefill; a SELECTION only when the
         # caller names the span of a placeholder.
@@ -873,9 +866,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         # And with no span, the caret goes to the END. Dropping this let a
         # regression through where the /chat?q=… deep link would select the
         # whole seeded question and the reader's first keystroke wiped it.
-        assert "el.value.length" in block, (
-            "an ordinary prefill no longer parks the caret at the end"
-        )
+        assert "el.value.length" in block, "an ordinary prefill no longer parks the caret at the end"
 
         from pathlib import Path
 
@@ -923,9 +914,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         assert openers, "no openers found — the shape of this test is stale"
         for o in openers:
             assert len(o.split()) <= 25, f"an opener is still model-facing prose: {o[:60]}…"
-            assert "Ask me" not in o, (
-                f"an opener still opens an interview instead of asking: {o[:60]}…"
-            )
+            assert "Ask me" not in o, f"an opener still opens an interview instead of asking: {o[:60]}…"
 
     def test_the_generic_category_cards_are_gone(self):
         """A category cannot be answered, only narrowed — which is why all four
@@ -937,9 +926,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         dash = Path("app/web/static/js/chat_dashboard.js").read_text(encoding="utf-8")
         # Comments stripped: the note explaining the removal names all four,
         # and a naive search finds the explanation instead of a live card.
-        code = "\n".join(
-            ln for ln in dash.splitlines() if not ln.lstrip().startswith("//")
-        )
+        code = "\n".join(ln for ln in dash.splitlines() if not ln.lstrip().startswith("//"))
         for retired in (
             '"Summarize a document"',
             '"Find an owner or expert"',
@@ -987,9 +974,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         choose = choose[: choose.index("_renderAgentHero({ animate: true });") + 40]
         # Comments stripped: this handler's own note explains what it USED to
         # call, and a naive substring search finds that instead of a real call.
-        code = "\n".join(
-            ln for ln in choose.splitlines() if not ln.lstrip().startswith("//")
-        )
+        code = "\n".join(ln for ln in choose.splitlines() if not ln.lstrip().startswith("//"))
         assert "newChat(" not in code, "picking an agent still spends a session"
         assert "_pendingAgentSlug = a.slug || null;" in choose
         assert "_renderAgentHero({ animate: true })" in choose, (
@@ -1000,6 +985,25 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         assert "newChat(_pendingAgentSlug || undefined)" in ready, (
             "the held choice never reaches the session the first message creates"
         )
+
+    def test_send_joins_an_in_flight_upload_chat_instead_of_racing_it(self):
+        """An upload on a fresh landing (TEAG-212, `_ensureUploadChatId`)
+        creates its own chat asynchronously, ahead of any send. Pressing Send
+        while that creation is still in flight must join THAT chat, not start
+        an independent `newChat()` — two concurrent creates each open their
+        own session, and whichever resolves last wins `currentChatId` while
+        the upload stays scoped to the one it made itself (#2869, round 5)."""
+        js = self._js()
+        ready = js[js.index("async function ensureWsReady(") :]
+        ready = ready[: ready.index("\n}\n")]
+        no_chat_branch = ready[ready.index("} else if (currentChatId)") :]
+        assert "_pendingUploadChatId" in no_chat_branch, (
+            "ensureWsReady's no-current-chat fallback must check for an "
+            "upload's own in-flight chat creation before starting a new one"
+        )
+        assert no_chat_branch.index("_pendingUploadChatId") < no_chat_branch.index(
+            "newChat(_pendingAgentSlug || undefined)"
+        ), "the shared in-flight creation must be checked before falling back to a fresh newChat()"
 
     def test_an_empty_agent_session_opens_with_the_authored_greeting(self):
         """``agents.greeting`` (v110) was authored in the builder and previewed
@@ -1013,8 +1017,155 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         """The `/chat?agent=` deep link and a starter chip both open a session
         within the same tick as the `/api/v1/agents` fetch."""
         js = self._js()
-        idx_await = js.index("await _agentsLoaded;\n    const agent = _agentById(_currentAgentId);")
-        assert idx_await > 0
+        # Not a single concatenated literal: TEAG-158/Devin Review on #2814
+        # inserted a generation check + the skeleton's clear between the
+        # await and the lookup, so only the ORDER is load-bearing here.
+        idx_await = js.index("await _agentsLoaded;")
+        idx_lookup = js.index("const agent = _agentById(_currentAgentId);")
+        assert 0 < idx_await < idx_lookup
+
+
+class TestTheSessionListSaysWhoAnswered:
+    """The agent's NAME on the wire, not just its id.
+
+    `agent_id` alone forced every renderer to fetch `/api/v1/agents` and join
+    it itself. `rail_history.js` — which draws this same list on every page
+    except /chat — never did, so the rail could not name an agent at all; and
+    the join is wrong even where it happens, because that endpoint filters
+    soft-deleted agents out.
+
+    See `app.chat.agent_display` for the resolution these three fields are a
+    projection of.
+    """
+
+    def test_a_named_agent_is_named(self, seeded_app):
+        agent = _make_agent(seeded_app, seeded_app["analyst_token"], "Delivery Health")
+        created = _chat_or_skip(seeded_app, surface="web", agent_slug=agent["slug"])
+        assert created.status_code == 201, created.text
+
+        row = _listed_row(seeded_app, created.json()["id"])
+        assert row["agent_name"] == "Delivery Health"
+        assert row["agent_is_default"] is False
+        assert row["agent_deleted"] is False
+
+    def test_the_default_agent_says_so(self, seeded_app):
+        """The seeded default row is literally named "Default", so the flag —
+        not the name — is what a client keys the instance's own brand on."""
+        created = _chat_or_skip(seeded_app, surface="web")
+        assert created.status_code == 201, created.text
+
+        row = _listed_row(seeded_app, created.json()["id"])
+        assert row["agent_is_default"] is True
+
+    def test_a_deleted_agent_keeps_its_name(self, seeded_app):
+        """The bug this fixes: agents are SOFT-deleted, so the name survives —
+        but resolving through the live-agents list dropped it, and `/chats`
+        then relabelled the conversation as the DEFAULT agent's. That is a
+        false claim about who answered, built out of information we still hold.
+        """
+        agent = _make_agent(seeded_app, seeded_app["analyst_token"], "Revenue QA")
+        created = _chat_or_skip(seeded_app, surface="web", agent_slug=agent["slug"])
+        assert created.status_code == 201, created.text
+
+        gone = seeded_app["client"].delete(f"/api/v1/agents/{agent['id']}", headers=_auth(seeded_app["analyst_token"]))
+        assert gone.status_code == 204, gone.text
+
+        row = _listed_row(seeded_app, created.json()["id"])
+        assert row["agent_name"] == "Revenue QA", (
+            "a deleted agent's conversations lost the name the database still holds"
+        )
+        assert row["agent_deleted"] is True
+        assert row["agent_is_default"] is False, "a deleted agent must not fall back to reading as the default agent"
+        # The desktop client's label on the SAME row must agree: two fields on
+        # one row disagreeing about who answered is the bug in another coat.
+        assert row["agent_label"] == "Revenue QA", "agent_label relabelled a deleted agent's conversation"
+
+    def test_a_session_with_no_agent_claims_nothing(self, seeded_app):
+        """Sessions predating the column, and a /skills Preview's scratch
+        identity, both resolve to no name — the honest answer, and the one
+        every renderer already has to handle."""
+        from app.chat.agent_display import resolve_agent_display
+
+        assert resolve_agent_display("analyst1", [None]) == {}
+        assert resolve_agent_display("analyst1", ["no-such-agent"]) == {}
+
+
+def _listed_row(seeded_app, session_id: str) -> dict:
+    listed = seeded_app["client"].get("/api/chat/sessions", headers=_auth(seeded_app["analyst_token"]))
+    assert listed.status_code == 200, listed.text
+    row = next((s for s in listed.json() if s["id"] == session_id), None)
+    assert row is not None, "the just-created session is missing from the list"
+    return row
+
+
+class TestTheListRendersWhoAnswered:
+    """The two JavaScript renderers of the conversation list.
+
+    Structural, in the same style as `TestTheComposerPicker` above: the rule
+    these pin is that the rail's renderer and /chat's renderer draw the SAME
+    row. They diverged before — the rail could not name an agent at all — and
+    the only thing stopping them diverging again is that both call one shared
+    component.
+    """
+
+    @staticmethod
+    def _read(name: str) -> str:
+        from pathlib import Path
+
+        return Path(f"app/web/static/js/{name}").read_text(encoding="utf-8")
+
+    def test_both_renderers_draw_the_shared_mark(self):
+        for name in ("chat.js", "rail_history.js"):
+            js = self._read(name)
+            assert "window.agentMark" in js and ".el(s)" in js, (
+                f"{name} no longer draws the shared agent mark, so its rows disagree "
+                "with the other renderer's about who answered"
+            )
+
+    def test_neither_renderer_derives_the_monogram_itself(self):
+        """`agent_initials` is derived once, on the server
+        (`app.chat.agent_display.initials`), because a Jinja surface draws this
+        mark too. A JavaScript copy of the rule would diverge on exactly the
+        inputs nobody tests — emoji, one-word names, non-Latin scripts."""
+        for name in ("chat.js", "rail_history.js", "components/agent_mark.js"):
+            js = self._read(name)
+            assert "toUpperCase()" not in js.split("agent_initials")[-1][:400], (
+                f"{name} looks like it derives initials in the browser"
+            )
+
+    def test_automated_runs_stay_out_of_the_recent_feed(self):
+        """A scheduled run creates a real session owned by the caller, so one
+        agent on a daily cadence puts thirty conversations a month into a
+        five-row feed whose job is resuming the caller's OWN work."""
+        assert "_isBackgroundRun(s)" in self._read("chat.js")
+        assert "!s.unattended" in self._read("rail_history.js")
+
+    def test_neither_renderer_decides_that_from_the_surface(self):
+        """`agnes chat <slug>` opens a `Surface.API` session exactly as a
+        schedule does, so keying on the transport dropped a conversation
+        someone was actively typing out of their own sidebar. The server
+        answers it from the run's own trigger instead."""
+        # `s.surface` with the property access, so the prose explaining WHY
+        # this is wrong (which quotes the old expression) does not match.
+        for name in ("chat.js", "rail_history.js"):
+            js = self._read(name)
+            assert 's.surface === "api"' not in js, f"{name} decides 'unattended' from the transport again"
+            assert 's.surface !== "api"' not in js, f"{name} decides 'unattended' from the transport again"
+
+    def test_the_open_conversation_is_exempt_from_that_filter(self):
+        """Being inside a conversation that is missing from the list beside it
+        reads as a bug, so /chat's copy of the rule keeps the open row."""
+        js = self._read("chat.js")
+        body = js[js.index("function _isBackgroundRun") :]
+        body = body[: body.index("\n}")]
+        assert "currentChatId" in body
+
+    def test_the_mark_is_never_the_only_signal(self):
+        """The tile is `aria-hidden`, so the agent has to reach a screen reader
+        (and a hover) some other way — `describe` is that way, and a renderer
+        that stops calling it leaves a monogram standing alone."""
+        for name in ("chat.js", "rail_history.js"):
+            assert "describe(" in self._read(name)
 
 
 class TestAnUncommittedPickDoesNotOutliveItsLanding:
@@ -1068,16 +1219,12 @@ class TestAnUncommittedPickDoesNotOutliveItsLanding:
         js = self._js()
         start = js.index("function _clearPendingAgent() {")
         body = js[start : js.index("\n}\n", start) + 3]
-        script = "\n".join(
-            [
-                "let _pendingAgentSlug = 'revenue';",
-                "let _pendingAgentId = 'agt_1';",
-                body,
-                "_clearPendingAgent();",
-                "console.log(JSON.stringify([_pendingAgentSlug, _pendingAgentId]));",
-            ]
+        script = (
+            "let _pendingAgentSlug = 'revenue';\n"
+            "let _pendingAgentId = 'agt_1';\n"
+            f"{body}\n"
+            "_clearPendingAgent();\n"
+            "console.log(JSON.stringify([_pendingAgentSlug, _pendingAgentId]));"
         )
-        out = subprocess.run(
-            [node, "-e", script], capture_output=True, text=True, timeout=30, check=True
-        )
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30, check=True)
         assert json.loads(out.stdout) == [None, None]

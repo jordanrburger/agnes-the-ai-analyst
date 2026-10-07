@@ -67,9 +67,12 @@ Notes:
   no UI at all.
 - The `agnes_*` keys are Marker custom data; the Marker.io project settings
   decide which of them are mapped into the connected tracker's fields.
-- Set `silent: true` in `window.markerConfig` if you want the rail button to
-  be the only entry point and hide Marker's own floating button — see the
-  Marker.io widget documentation.
+- The rail button is the only entry point: when it hands off to Marker it
+  hides Marker's own floating launcher (`Marker.hide()` on the widget's
+  `load` event, and again on every `show`, because Marker re-shows the
+  launcher after a capture closes). Nothing to configure. Note that
+  `silent: true` in `window.markerConfig` does **not** hide the launcher — it
+  only mutes Marker's console logging.
 - The native dialog and `POST /api/issues` stay as the fallback: an instance
   without a widget, or a hand-off whose widget method throws, gets the dialog.
   `agnes issue report` and the `report_issue` MCP tool always file into the
@@ -114,12 +117,43 @@ that is not resolved**, which includes one the support tracker has moved to
 `awaiting_customer`: that one badges as **Waiting for you** (**Waiting on
 reporter** in the admin queue) and means support has answered and is waiting
 on you. It is deliberately not a fourth tab, because a filter is the wrong
-place to learn that the ball is yours. Opening one shows the
+place to learn that the ball is yours. When support replies, the reporter
+also gets a [notification](../app/user_docs/notifications.md) (kind
+`issue_support_reply`) that opens the report: "Support replied on AGNES-8
+“…”", or "Support is waiting for your reply on …" when the report is
+`awaiting_customer`. One per ticket per push from the tracker,
+however many replies it carries, keyed on the tracker's id for one of them,
+so a re-push never repeats it. The reporter's own emailed replies and status
+changes alone notify nobody. A reminder from the tracker is a reply like any
+other, so a tracker rule that nudges by posting a public comment reaches the
+reporter this way.
+
+Opening a report shows the
 body, the auto-captured context rendered readably (page, version, browser,
 chat session, recent client errors), the screenshot when there is one, the
 comment thread, and a box to add a comment. It is a static page: everything
 on it comes from the same JSON API the CLI and MCP tools use below, fetched
 client-side — there is no separate web-only endpoint.
+
+**A closed report takes no more replies.** When the support tracker closes
+a report for good (it pushes `replies_closed`, see
+[`api-reference.md`](api-reference.md) under `/api/support/changes`), the
+report stays **Resolved** and its reply box is replaced by "This report is
+closed. If you still need help, report a new problem.", where "report a new
+problem" closes the report's panel and opens the same **Report a problem**
+dialog as everywhere else, with nothing prefilled. The admin's report panel
+shows "This report is closed in the support tracker, so replies are turned
+off." instead. The API refuses a comment or a comment upload on such a report
+with `409 replies_closed`, for the reporter and for an admin, so `agnes issue
+comment`, `agnes admin issue reply` and the MCP comment tools say the same; a
+panel that meets the refusal shows it and swaps the reply box for the notice.
+A resolved report the tracker has not closed keeps taking replies, and a
+reply there reopens it. A comment posted moments before the close arrived is
+still sent, but a file uploaded onto it after the close is refused, so the
+comment goes without it. `agnes issue show` prints `replies closed` in its
+header line. Clearing the external link (`POST
+/api/admin/issues/{id}/unlink-external`, the External tracker section of the
+admin's report panel) clears the flag with the rest of the link.
 
 **What identifies a row.** Once the outbound send lands, the support
 tracker's own key (`external_key`) is the identifier shown on the list and in
@@ -142,7 +176,8 @@ The **Category** column is the tracker's classification after triage
 two ordinary cases: a report filed minutes ago that nobody has triaged yet,
 and a legacy row that predates the tracker sending categories at all.
 Neither gets a placeholder. The column is left off the table altogether when
-the instance has no tracker configured to push (`support.push_secret`) AND no
+the instance has no tracker configured to push (`AGNES_SUPPORT_PUSH_SECRET`, from
+the environment or the vault) AND no
 report carries a category — the second half matters because retiring a
 tracker must not hide the classifications it already wrote. There is no kind picker
 on any surface: the classification is the tracker's, applied by whoever

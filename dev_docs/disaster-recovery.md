@@ -39,7 +39,7 @@ docker compose pull
 docker compose up -d
 
 # Check health
-curl https://your-instance.example.com/health
+curl https://your-instance.example.com/api/health
 ```
 
 If a bad image was pushed, roll back to the previous tag:
@@ -140,7 +140,7 @@ not regenerated — user accounts and table definitions are not recreated by syn
 After any recovery, verify:
 
 - [ ] `docker compose ps` — all services `Up`
-- [ ] `https://your-instance.example.com/health` returns `{"status": "ok"}`
+- [ ] `https://your-instance.example.com/api/health` returns `{"status": "ok", ...}`
 - [ ] Login works (Google OAuth or email magic link)
 - [ ] At least one table appears in the data catalog
 - [ ] `docker compose logs app` — no ERROR lines at startup

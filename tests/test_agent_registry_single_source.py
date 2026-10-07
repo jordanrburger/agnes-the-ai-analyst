@@ -14,9 +14,10 @@ from app.web.agent_registry import AGENTS, connect_agents, token_snippet_agents
 TEMPLATES = Path(__file__).resolve().parents[1] / "app" / "web" / "templates"
 
 
-def test_connect_guides_cover_the_six_tools_in_registry_order():
+def test_connect_guides_cover_the_seven_tools_in_registry_order():
     assert [a.id for a in connect_agents()] == [
         "claude-code",
+        "codex",
         "cursor",
         "vscode-copilot",
         "claude-desktop",
@@ -78,3 +79,13 @@ def test_how_it_works_honours_the_tool_query_parameter(seeded_app):
         .text
     )
     assert "URLSearchParams(window.location.search).get('tool')" in body
+
+
+def test_local_adapter_tiles_come_from_src_clients():
+    from src.clients import CLIENTS
+
+    tiles = {a.id: a for a in AGENTS}
+    for c in CLIENTS:
+        assert c.id in tiles, c.id
+        assert tiles[c.id].label == c.label
+        assert tiles[c.id].capability == "commands"

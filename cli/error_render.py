@@ -85,6 +85,38 @@ _ACCESS_POLICY_HINTS: dict[str, str] = {
 }
 
 
+def _absolute_connect_url(url: object) -> object:
+    if not isinstance(url, str) or not url.startswith("/") or url.startswith("//"):
+        return url
+    try:
+        from cli.config import resolve_server_url
+
+        base = resolve_server_url()
+    except Exception:  # noqa: BLE001
+        return url
+    return f"{base}{url}" if base else url
+
+
+def _with_source_access_hint(detail: dict) -> dict:
+    reason = detail.get("reason")
+    conn = detail.get("connection") or "bigquery"
+    if reason in ("credential_missing", "credential_expired"):
+        if detail.get("connect_url"):
+            detail = {**detail, "connect_url": _absolute_connect_url(detail["connect_url"])}
+        step = f"Run `agnes sources connect {conn}`"
+        if detail.get("connect_url"):
+            step += f" or open {detail['connect_url']}"
+        step += " to connect your own account, then retry."
+        base = detail.get("hint")
+        return {**detail, "hint": f"{base} {step}" if base else step}
+    if reason == "protected_in_source" and detail.get("columns"):
+        cols = ", ".join(str(c) for c in detail["columns"])
+        step = f"retry without: {cols} (e.g. SELECT * EXCEPT({cols}))"
+        base = detail.get("hint")
+        return {**detail, "hint": f"{base} {step}" if base else step}
+    return detail
+
+
 def _with_access_policy_hint(detail: dict) -> dict:
     """Inject the §16 next-step text for a recognized access-policy
     ``reason`` when the server payload doesn't already carry its own
@@ -98,7 +130,7 @@ def _with_access_policy_hint(detail: dict) -> dict:
     return {**detail, "hint": _ACCESS_POLICY_HINTS[reason]}
 
 
-def render_error(status_code: int, body: Any) -> str:
+def render_error(status_code: int, body: Any, web_path: str | None = None) -> str:
     """Format an HTTP error body for stderr.
 
     Recognized shapes (pretty-printed):
@@ -112,6 +144,9 @@ def render_error(status_code: int, body: Any) -> str:
     Anything else: fallback ``f"HTTP {status_code}: {str(body)[:500]}"``.
     """
     detail = _detail_dict(body)
+    refusal = credential_refusal_text(detail, web_path)
+    if refusal is not None:
+        return f"HTTP {status_code}: {refusal}"
     if detail is not None and detail.get("code") == "validation_failed":
         return _format_validation_failed(status_code, detail)
     if detail is not None and ("kind" in detail or "reason" in detail or "code" in detail):
@@ -159,6 +194,40 @@ def _with_session_only_hint(rendered: str, detail: str) -> str:
     )
 
 
+CREDENTIAL_REFUSAL_CODES = frozenset(
+    {
+        "stack_surface_credential",
+        "agent_pat_not_allowed",
+        "restricted_principal_not_allowed",
+        "sandbox_credential_not_allowed",
+        "credential_surface_not_allowed",
+        "storage_token_not_allowed",
+        "service_token_not_allowed",
+        "interactive_session_required",
+    }
+)
+
+
+def credential_refusal_text(detail: Any, web_path: str | None = None) -> str | None:
+    if not isinstance(detail, dict) or detail.get("code") not in CREDENTIAL_REFUSAL_CODES:
+        return None
+    code = detail["code"]
+    lines = [f"{detail.get('message') or code} ({code})"]
+    try:
+        from cli.config import get_server_url
+
+        base = get_server_url().rstrip("/")
+    except Exception:
+        return lines[0]
+    if code == "stack_surface_credential":
+        lines.append(f"  Create the token at {base}/me/profile, then run: agnes auth import-token --server {base}")
+    elif code == "agent_pat_not_allowed":
+        lines.append(f"  The owner can do this at {base}{web_path or ''}")
+    elif code == "interactive_session_required":
+        lines.append(f"  Do this in the web UI at {base}{web_path or ''}")
+    return "\n".join(lines)
+
+
 def _detail_dict(body: Any) -> dict | None:
     """Return ``body['detail']`` when it's a dict, else None."""
     if isinstance(body, dict):
@@ -177,7 +246,7 @@ def _format_dict(status_code: int, detail: dict) -> str:
     other must still appear in the key/value section so its value isn't
     silently dropped. Devin Review iter #4 caught this.
     """
-    detail = _with_access_policy_hint(detail)
+    detail = _with_source_access_hint(_with_access_policy_hint(detail))
     label_key = next(
         (k for k in ("kind", "reason", "code") if detail.get(k)),
         None,
@@ -215,6 +284,8 @@ def _format_dict(status_code: int, detail: dict) -> str:
                 width=80,
                 initial_indent=f"  {key}: ",
                 subsequent_indent="    ",
+                break_long_words=False,
+                break_on_hyphens=False,
             )
             lines.append(wrapped)
     return "\n".join(lines)

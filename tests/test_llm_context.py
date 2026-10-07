@@ -86,5 +86,7 @@ def test_workload_vocabulary_is_the_spec_list():
             "verification",
             "admin_ask",
             "session_analysis",
+            "artifacts",
+            "wallet",
         }
     )

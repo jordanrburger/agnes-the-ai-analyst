@@ -1,0 +1,1644 @@
+{
+ "nodes": [
+  {
+   "id": "client:corundum-foods",
+   "type": "client",
+   "attrs": {
+    "name": "Corundum Foods"
+   },
+   "evidence": [
+    {
+     "quote": "Corundum Foods",
+     "doc_id": "document:ac67892af5503545"
+    }
+   ]
+  },
+  {
+   "id": "finding:technology-risk-assessment",
+   "type": "finding",
+   "attrs": {
+    "finding_type": "client_feedback",
+    "text": "The due diligence team gave us a clear-eyed view of the technology risk before we signed.",
+    "verbatim_text": "The due diligence team gave us a clear-eyed view of the technology risk before we signed."
+   },
+   "evidence": [
+    {
+     "quote": "The due diligence team gave us a clear-eyed view of the technology risk before we signed.",
+     "doc_id": "document:ac67892af5503545"
+    }
+   ]
+  },
+  {
+   "id": "client:corundum-foods",
+   "type": "client",
+   "attrs": {
+    "name": "Corundum Foods"
+   },
+   "evidence": [
+    {
+     "quote": "Corundum Foods",
+     "doc_id": "document:ac67892af5503545"
+    }
+   ]
+  },
+  {
+   "id": "finding:technology-risk-view",
+   "type": "finding",
+   "attrs": {
+    "finding_type": "client_feedback",
+    "text": "The due diligence team gave us a clear-eyed view of the technology risk before we signed."
+   },
+   "evidence": [
+    {
+     "quote": "The due diligence team gave us a clear-eyed view of the technology risk before we signed.",
+     "doc_id": "document:ac67892af5503545"
+    }
+   ]
+  },
+  {
+   "id": "client:osprey-fulfillment-group",
+   "type": "client",
+   "attrs": {
+    "name": "Osprey Fulfillment Group"
+   },
+   "evidence": [
+    {
+     "quote": "Osprey Fulfillment Group",
+     "doc_id": "document:e90b0de33c27541d"
+    }
+   ]
+  },
+  {
+   "id": "sponsor:anchorstone-capital",
+   "type": "sponsor",
+   "attrs": {
+    "name": "Anchorstone Capital"
+   },
+   "evidence": [
+    {
+     "quote": "Anchorstone Capital",
+     "doc_id": "document:e90b0de33c27541d"
+    }
+   ]
+  },
+  {
+   "id": "client:osprey-fulfillment-group",
+   "type": "client",
+   "attrs": {
+    "name": "Osprey Fulfillment Group"
+   },
+   "evidence": [
+    {
+     "quote": "Osprey Fulfillment Group",
+     "doc_id": "document:16bf90bc7fe22c45"
+    }
+   ]
+  },
+  {
+   "id": "sponsor:meridian-peak-advisors",
+   "type": "sponsor",
+   "attrs": {
+    "name": "Meridian Peak Advisors"
+   },
+   "evidence": [
+    {
+     "quote": "Meridian Peak Advisors",
+     "doc_id": "document:16bf90bc7fe22c45"
+    }
+   ]
+  },
+  {
+   "id": "engagement:ai-value-backlog",
+   "type": "engagement",
+   "attrs": {
+    "name": "AI Value Backlog"
+   },
+   "evidence": [
+    {
+     "quote": "AI Value Backlog engagement",
+     "doc_id": "document:16bf90bc7fe22c45"
+    }
+   ]
+  },
+  {
+   "id": "service_offering:ai-value-backlog",
+   "type": "service_offering",
+   "attrs": {
+    "name": "AI Value Backlog"
+   },
+   "evidence": [
+    {
+     "quote": "AI Value Backlog",
+     "doc_id": "document:16bf90bc7fe22c45"
+    }
+   ]
+  },
+  {
+   "id": "client:vantable-systems",
+   "type": "client",
+   "attrs": {
+    "name": "Vantable Systems"
+   },
+   "evidence": [
+    {
+     "quote": "Vantable Systems' IT director",
+     "doc_id": "document:25e610dce18e6333"
+    }
+   ]
+  },
+  {
+   "id": "person:bartholomew-quillfeather-ashgrove",
+   "type": "person",
+   "attrs": {
+    "name": "Bartholomew Quillfeather Ashgrove",
+    "org": "Vantable Systems",
+    "title": "IT director"
+   },
+   "evidence": [
+    {
+     "quote": "Bartholomew Quillfeather Ashgrove, Vantable Systems' IT director",
+     "doc_id": "document:25e610dce18e6333"
+    }
+   ]
+  },
+  {
+   "id": "person:dax-okonkwo-reyes",
+   "type": "person",
+   "attrs": {
+    "name": "Dax Okonkwo-Reyes"
+   },
+   "evidence": [
+    {
+     "quote": "Dax Okonkwo-Reyes flagged the integration risk based on his Risk Assessment background.",
+     "doc_id": "document:fd7b800f155d5352"
+    }
+   ]
+  },
+  {
+   "id": "client:corundum-foods",
+   "type": "client",
+   "attrs": {
+    "name": "Corundum Foods"
+   },
+   "evidence": [
+    {
+     "quote": "Corundum Foods",
+     "doc_id": "document:fd7b800f155d5352"
+    }
+   ]
+  },
+  {
+   "id": "finding:legacy-edi-integration-risk",
+   "type": "finding",
+   "attrs": {
+    "finding_type": "risk",
+    "text": "Legacy EDI integration remains a single point of failure through the transition period."
+   },
+   "evidence": [
+    {
+     "quote": "Legacy EDI integration remains a single point of failure through the transition period.",
+     "doc_id": "document:fd7b800f155d5352"
+    }
+   ]
+  },
+  {
+   "id": "client:osprey-fulfillment-group",
+   "type": "client",
+   "attrs": {
+    "name": "Osprey Fulfillment Group"
+   },
+   "evidence": [
+    {
+     "quote": "Osprey Fulfillment Group is a portfolio company of Redwater Partners.",
+     "doc_id": "document:759834613640bd4e"
+    }
+   ]
+  },
+  {
+   "id": "sponsor:redwater-partners",
+   "type": "sponsor",
+   "attrs": {
+    "name": "Redwater Partners"
+   },
+   "evidence": [
+    {
+     "quote": "Osprey Fulfillment Group is a portfolio company of Redwater Partners.",
+     "doc_id": "document:759834613640bd4e"
+    }
+   ]
+  },
+  {
+   "id": "client:corundum-foods",
+   "type": "client",
+   "attrs": {
+    "name": "Corundum Foods"
+   },
+   "evidence": [
+    {
+     "quote": "Corundum Foods",
+     "doc_id": "document:9e6a7797df9a61e3"
+    }
+   ]
+  },
+  {
+   "id": "engagement:corundum-foods-sell-side-it-dd",
+   "type": "engagement",
+   "attrs": {
+    "name": "Corundum Foods Sell-side IT Due Diligence",
+    "status": "active"
+   },
+   "evidence": [
+    {
+     "quote": "Corundum Foods Sell-side IT Due Diligence engagement is currently active",
+     "doc_id": "document:9e6a7797df9a61e3"
+    }
+   ]
+  },
+  {
+   "id": "service_offering:sell-side-it-due-diligence",
+   "type": "service_offering",
+   "attrs": {
+    "name": "Sell-side IT Due Diligence"
+   },
+   "evidence": [
+    {
+     "quote": "Sell-side IT Due Diligence",
+     "doc_id": "document:9e6a7797df9a61e3"
+    }
+   ]
+  },
+  {
+   "id": "client:corundum-foods",
+   "type": "client",
+   "attrs": {
+    "name": "Corundum Foods",
+    "revenue_usd_estimate": 96000000,
+    "ownership": "Redwater Partners"
+   },
+   "evidence": [
+    {
+     "quote": "Corundum Foods, a food manufacturer with roughly $96M in estimated revenue",
+     "doc_id": "document:9d1c994b95f6c230"
+    },
+    {
+     "quote": "Corundum Foods is owned by Redwater Partners",
+     "doc_id": "document:9d1c994b95f6c230"
+    }
+   ]
+  },
+  {
+   "id": "sponsor:redwater-partners",
+   "type": "sponsor",
+   "attrs": {
+    "name": "Redwater Partners"
+   },
+   "evidence": [
+    {
+     "quote": "Corundum Foods is owned by Redwater Partners",
+     "doc_id": "document:9d1c994b95f6c230"
+    }
+   ]
+  },
+  {
+   "id": "engagement:corundum-foods-sell-side-it-dd",
+   "type": "engagement",
+   "attrs": {
+    "name": "Corundum Foods Sell-side IT Due Diligence",
+    "summary": "Sell-side IT Due Diligence engagement for Corundum Foods"
+   },
+   "evidence": [
+    {
+     "quote": "Meridian Peak Advisors completed a Sell-side IT Due Diligence engagement for Corundum Foods",
+     "doc_id": "document:9d1c994b95f6c230"
+    }
+   ]
+  },
+  {
+   "id": "service_offering:sell-side-it-dd",
+   "type": "service_offering",
+   "attrs": {
+    "name": "Sell-side IT Due Diligence"
+   },
+   "evidence": [
+    {
+     "quote": "Sell-side IT Due Diligence engagement for Corundum Foods",
+     "doc_id": "document:9d1c994b95f6c230"
+    }
+   ]
+  },
+  {
+   "id": "industry:food-manufacturing",
+   "type": "industry",
+   "attrs": {
+    "name": "Food Manufacturing",
+    "parent": "Manufacturing"
+   },
+   "evidence": [
+    {
+     "quote": "Corundum Foods sits in the Food Manufacturing industry, a subsegment of Manufacturing",
+     "doc_id": "document:9d1c994b95f6c230"
+    }
+   ]
+  },
+  {
+   "id": "industry:manufacturing",
+   "type": "industry",
+   "attrs": {
+    "name": "Manufacturing"
+   },
+   "evidence": [
+    {
+     "quote": "Food Manufacturing industry, a subsegment of Manufacturing",
+     "doc_id": "document:9d1c994b95f6c230"
+    }
+   ]
+  },
+  {
+   "id": "person:dax-okonkwo-reyes",
+   "type": "person",
+   "attrs": {
+    "name": "Dax Okonkwo-Reyes",
+    "title": "Senior Consultant"
+   },
+   "evidence": [
+    {
+     "quote": "Dax Okonkwo-Reyes served as Senior Consultant on the Corundum Foods engagement",
+     "doc_id": "document:9d1c994b95f6c230"
+    }
+   ]
+  },
+  {
+   "id": "skill:netsuite-implementation",
+   "type": "skill",
+   "attrs": {
+    "name": "NetSuite implementation",
+    "category": "ERP"
+   },
+   "evidence": [
+    {
+     "quote": "Dax Okonkwo-Reyes has hands-on NetSuite implementation experience",
+     "doc_id": "document:9d1c994b95f6c230"
+    }
+   ]
+  },
+  {
+   "id": "person:dax-okonkwo-reyes",
+   "type": "person",
+   "attrs": {
+    "name": "Dax Okonkwo-Reyes"
+   },
+   "evidence": [
+    {
+     "quote": "Dax Okonkwo-Reyes is the lead consultant on the ERP Rollout engagement",
+     "doc_id": "document:95f5dfadf5596c63"
+    }
+   ]
+  },
+  {
+   "id": "engagement:halyard-precision-erp-rollout",
+   "type": "engagement",
+   "attrs": {
+    "name": "ERP Rollout",
+    "start_date": "2026-03-01"
+   },
+   "evidence": [
+    {
+     "quote": "ERP Rollout engagement that began March 1, 2026",
+     "doc_id": "document:95f5dfadf5596c63"
+    }
+   ]
+  },
+  {
+   "id": "client:halyard-precision",
+   "type": "client",
+   "attrs": {
+    "name": "Halyard Precision"
+   },
+   "evidence": [
+    {
+     "quote": "halyard-precision",
+     "doc_id": "document:95f5dfadf5596c63"
+    }
+   ]
+  },
+  {
+   "id": "service_offering:erp-rollout",
+   "type": "service_offering",
+   "attrs": {
+    "name": "ERP Rollout"
+   },
+   "evidence": [
+    {
+     "quote": "ERP Rollout service offering",
+     "doc_id": "document:95f5dfadf5596c63"
+    }
+   ]
+  },
+  {
+   "id": "sponsor:meridian-peak-advisors",
+   "type": "sponsor",
+   "attrs": {
+    "name": "Meridian Peak Advisors"
+   },
+   "evidence": [
+    {
+     "quote": "Meridian Peak Advisors",
+     "doc_id": "document:95f5dfadf5596c63"
+    }
+   ]
+  },
+  {
+   "id": "client:vantable-systems",
+   "type": "client",
+   "attrs": {
+    "name": "Vantable Systems"
+   },
+   "evidence": [
+    {
+     "quote": "Vantable Systems",
+     "doc_id": "document:713cbd2d69eb4215"
+    }
+   ]
+  },
+  {
+   "id": "engagement:vantable-systems-ai-value-backlog",
+   "type": "engagement",
+   "attrs": {
+    "name": "AI Value Backlog"
+   },
+   "evidence": [
+    {
+     "quote": "Vantable Systems AI Value Backlog",
+     "doc_id": "document:713cbd2d69eb4215"
+    }
+   ]
+  },
+  {
+   "id": "tool:keboola",
+   "type": "tool",
+   "attrs": {
+    "name": "Keboola"
+   },
+   "evidence": [
+    {
+     "quote": "Keboola",
+     "doc_id": "document:713cbd2d69eb4215"
+    }
+   ]
+  },
+  {
+   "id": "tool:netsuite",
+   "type": "tool",
+   "attrs": {
+    "name": "NetSuite",
+    "vendor": "Oracle"
+   },
+   "evidence": [
+    {
+     "quote": "NetSuite",
+     "doc_id": "document:713cbd2d69eb4215"
+    }
+   ]
+  },
+  {
+   "id": "client:vantable-systems",
+   "type": "client",
+   "attrs": {
+    "name": "Vantable Systems",
+    "revenue_usd_estimate": 210000000,
+    "ownership": "PE-owned"
+   },
+   "evidence": [
+    {
+     "quote": "Vantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue.",
+     "doc_id": "document:88b5d64187616227"
+    }
+   ]
+  },
+  {
+   "id": "engagement:vantable-systems-ai-value-backlog",
+   "type": "engagement",
+   "attrs": {
+    "name": "AI Value Backlog",
+    "sow_date": "2025-11-03",
+    "summary": "AI Value Backlog identified $1.4M in annualized automation opportunity across three business units."
+   },
+   "evidence": [
+    {
+     "quote": "signed SOW date of November 3, 2025",
+     "doc_id": "document:88b5d64187616227"
+    },
+    {
+     "quote": "The AI Value Backlog identified $1.4M in annualized automation opportunity across three business units.",
+     "doc_id": "document:88b5d64187616227"
+    }
+   ]
+  },
+  {
+   "id": "industry:manufacturing",
+   "type": "industry",
+   "attrs": {
+    "name": "Manufacturing"
+   },
+   "evidence": [
+    {
+     "quote": "Vantable Systems operates in the Manufacturing industry.",
+     "doc_id": "document:88b5d64187616227"
+    }
+   ]
+  },
+  {
+   "id": "sponsor:anchorstone-capital",
+   "type": "sponsor",
+   "attrs": {
+    "name": "Anchorstone Capital",
+    "type": "PE"
+   },
+   "evidence": [
+    {
+     "quote": "Vantable Systems is a portfolio company of Anchorstone Capital.",
+     "doc_id": "document:88b5d64187616227"
+    }
+   ]
+  },
+  {
+   "id": "service_offering:ai-value-backlog",
+   "type": "service_offering",
+   "attrs": {
+    "name": "AI Value Backlog"
+   },
+   "evidence": [
+    {
+     "quote": "AI Value Backlog under Meridian Peak Advisors' standard service catalog",
+     "doc_id": "document:88b5d64187616227"
+    }
+   ]
+  },
+  {
+   "id": "person:priya-shenvi",
+   "type": "person",
+   "attrs": {
+    "name": "Priya Shenvi",
+    "title": "Engagement Lead"
+   },
+   "evidence": [
+    {
+     "quote": "Priya Shenvi is the Engagement Lead on the Vantable Systems AI Value Backlog engagement.",
+     "doc_id": "document:88b5d64187616227"
+    }
+   ]
+  },
+  {
+   "id": "skill:data-architecture",
+   "type": "skill",
+   "attrs": {
+    "name": "Data Architecture"
+   },
+   "evidence": [
+    {
+     "quote": "Priya Shenvi brings deep Data Architecture experience to the engagement.",
+     "doc_id": "document:88b5d64187616227"
+    }
+   ]
+  },
+  {
+   "id": "engagement:corundum-foods-sell-side-it-dd",
+   "type": "engagement",
+   "attrs": {
+    "name": "Corundum Foods Sell-side IT Due Diligence",
+    "status": "completed"
+   },
+   "evidence": [
+    {
+     "quote": "The Corundum Foods Sell-side IT Due Diligence engagement is now completed.",
+     "doc_id": "document:c5a75cb1db7bbdbc"
+    }
+   ]
+  },
+  {
+   "id": "client:corundum-foods",
+   "type": "client",
+   "attrs": {
+    "name": "Corundum Foods"
+   },
+   "evidence": [
+    {
+     "quote": "Corundum Foods",
+     "doc_id": "document:c5a75cb1db7bbdbc"
+    }
+   ]
+  },
+  {
+   "id": "service_offering:sell-side-it-due-diligence",
+   "type": "service_offering",
+   "attrs": {
+    "name": "Sell-side IT Due Diligence"
+   },
+   "evidence": [
+    {
+     "quote": "Sell-side IT Due Diligence",
+     "doc_id": "document:c5a75cb1db7bbdbc"
+    }
+   ]
+  },
+  {
+   "id": "client:osprey-fulfillment-group",
+   "type": "client",
+   "attrs": {
+    "name": "Osprey Fulfillment Group"
+   },
+   "evidence": [
+    {
+     "quote": "Osprey Fulfillment Group",
+     "doc_id": "document:58910be38fe74735"
+    }
+   ]
+  },
+  {
+   "id": "engagement:ai-value-backlog-osprey",
+   "type": "engagement",
+   "attrs": {
+    "name": "AI Value Backlog",
+    "start_date": "2026-02",
+    "summary": "AI Value Backlog engagement for Osprey Fulfillment Group"
+   },
+   "evidence": [
+    {
+     "quote": "Meridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026",
+     "doc_id": "document:58910be38fe74735"
+    }
+   ]
+  },
+  {
+   "id": "sponsor:meridian-peak-advisors",
+   "type": "sponsor",
+   "attrs": {
+    "name": "Meridian Peak Advisors"
+   },
+   "evidence": [
+    {
+     "quote": "Meridian Peak Advisors",
+     "doc_id": "document:58910be38fe74735"
+    }
+   ]
+  },
+  {
+   "id": "industry:logistics",
+   "type": "industry",
+   "attrs": {
+    "name": "Logistics"
+   },
+   "evidence": [
+    {
+     "quote": "Osprey Fulfillment Group operates in the Logistics industry",
+     "doc_id": "document:58910be38fe74735"
+    }
+   ]
+  },
+  {
+   "id": "service_offering:ai-value-backlog",
+   "type": "service_offering",
+   "attrs": {
+    "name": "AI Value Backlog"
+   },
+   "evidence": [
+    {
+     "quote": "Meridian Peak Advisors' standard AI Value Backlog service offering",
+     "doc_id": "document:58910be38fe74735"
+    }
+   ]
+  },
+  {
+   "id": "finding:consolidate-fulfillment-reporting-snowflake",
+   "type": "finding",
+   "attrs": {
+    "finding_type": "outcome",
+    "text": "Consolidating fulfillment reporting onto Snowflake cut month-end close by four days"
+   },
+   "evidence": [
+    {
+     "quote": "Consolidating fulfillment reporting onto Snowflake cut month-end close by four days",
+     "doc_id": "document:58910be38fe74735"
+    }
+   ]
+  },
+  {
+   "id": "tool:snowflake",
+   "type": "tool",
+   "attrs": {
+    "name": "Snowflake"
+   },
+   "evidence": [
+    {
+     "quote": "Snowflake",
+     "doc_id": "document:58910be38fe74735"
+    }
+   ]
+  },
+  {
+   "id": "tool:keboola",
+   "type": "tool",
+   "attrs": {
+    "name": "Keboola"
+   },
+   "evidence": [
+    {
+     "quote": "Keboola",
+     "doc_id": "document:58910be38fe74735"
+    }
+   ]
+  },
+  {
+   "id": "engagement:ai-value-backlog",
+   "type": "engagement",
+   "attrs": {
+    "name": "AI Value Backlog"
+   },
+   "evidence": [
+    {
+     "quote": "AI Value Backlog engagement's outcomes",
+     "doc_id": "document:16bf90bc7fe22c45"
+    }
+   ]
+  },
+  {
+   "id": "client:osprey-fulfillment-group",
+   "type": "client",
+   "attrs": {
+    "name": "Osprey Fulfillment Group"
+   },
+   "evidence": [
+    {
+     "quote": "Osprey Fulfillment Group",
+     "doc_id": "document:16bf90bc7fe22c45"
+    }
+   ]
+  },
+  {
+   "id": "sponsor:meridian-peak-advisors",
+   "type": "sponsor",
+   "attrs": {
+    "name": "Meridian Peak Advisors"
+   },
+   "evidence": [
+    {
+     "quote": "Meridian Peak Advisors",
+     "doc_id": "document:16bf90bc7fe22c45"
+    }
+   ]
+  },
+  {
+   "id": "client:halyard-precision-manufacturing",
+   "type": "client",
+   "attrs": {
+    "name": "Halyard Precision Manufacturing"
+   },
+   "evidence": [
+    {
+     "quote": "Halyard Precision Manufacturing",
+     "doc_id": "document:0dbb33e8459f8ac5"
+    }
+   ]
+  },
+  {
+   "id": "engagement:erp-rollout",
+   "type": "engagement",
+   "attrs": {
+    "name": "ERP Rollout"
+   },
+   "evidence": [
+    {
+     "quote": "The ERP Rollout engagement",
+     "doc_id": "document:0dbb33e8459f8ac5"
+    }
+   ]
+  },
+  {
+   "id": "service_offering:erp-implementation",
+   "type": "service_offering",
+   "attrs": {
+    "name": "ERP Rollout"
+   },
+   "evidence": [
+    {
+     "quote": "ERP Rollout engagement",
+     "doc_id": "document:0dbb33e8459f8ac5"
+    }
+   ]
+  },
+  {
+   "id": "engagement:vantable-systems-scope-extension",
+   "type": "engagement",
+   "attrs": {
+    "name": "Vantable Systems \u2014 Confidential Scope Extension"
+   },
+   "evidence": [
+    {
+     "quote": "Vantable Systems \u2014 Confidential Scope Extension",
+     "doc_id": "document:6e609b2556760c1b"
+    }
+   ]
+  },
+  {
+   "id": "client:vantable-systems",
+   "type": "client",
+   "attrs": {
+    "name": "Vantable Systems"
+   },
+   "evidence": [
+    {
+     "quote": "Vantable Systems",
+     "doc_id": "document:6e609b2556760c1b"
+    }
+   ]
+  },
+  {
+   "id": "person:priya-shenvi",
+   "type": "person",
+   "attrs": {
+    "name": "Priya Shenvi"
+   },
+   "evidence": [
+    {
+     "quote": "Priya Shenvi",
+     "doc_id": "document:f1371df279019c06"
+    }
+   ]
+  },
+  {
+   "id": "skill:netsuite-configuration",
+   "type": "skill",
+   "attrs": {
+    "name": "NetSuite configuration",
+    "category": null
+   },
+   "evidence": [
+    {
+     "quote": "NetSuite configuration",
+     "doc_id": "document:f1371df279019c06"
+    }
+   ]
+  },
+  {
+   "id": "tool:netsuite",
+   "type": "tool",
+   "attrs": {
+    "name": "NetSuite",
+    "vendor": null
+   },
+   "evidence": [
+    {
+     "quote": "NetSuite",
+     "doc_id": "document:f1371df279019c06"
+    }
+   ]
+  },
+  {
+   "id": "person:tomas-padrak",
+   "type": "person",
+   "attrs": {
+    "name": "Tom\u00e1\u0161 Pad\u00e1k"
+   },
+   "evidence": [
+    {
+     "quote": "Tom\u00e1\u0161i Padr\u00e1kovi",
+     "doc_id": "document:b6bc0f71bd98f373"
+    }
+   ]
+  },
+  {
+   "id": "person:tomas-padrak",
+   "type": "person",
+   "attrs": {
+    "name": "Tom\u00e1\u0161 Padr\u00e1k"
+   },
+   "evidence": [
+    {
+     "quote": "Tom\u00e1\u0161 Padr\u00e1k vedl intern\u00ed workshop",
+     "doc_id": "document:3e608a3ba2d269a8"
+    }
+   ]
+  },
+  {
+   "id": "skill:data-architecture",
+   "type": "skill",
+   "attrs": {
+    "name": "data architecture",
+    "category": null
+   },
+   "evidence": [
+    {
+     "quote": "workshop o datov\u00e9 architektu\u0159e",
+     "doc_id": "document:3e608a3ba2d269a8"
+    }
+   ]
+  },
+  {
+   "id": "client:corundum-foods",
+   "type": "client",
+   "attrs": {
+    "name": "Corundum Foods"
+   },
+   "evidence": [
+    {
+     "quote": "t\u00fdm Corundum Foods",
+     "doc_id": "document:3e608a3ba2d269a8"
+    }
+   ]
+  },
+  {
+   "id": "engagement:vantable-systems-ai-value-backlog",
+   "type": "engagement",
+   "attrs": {
+    "name": "Vantable Systems AI Value Backlog",
+    "status": "wrapped ahead of schedule"
+   },
+   "evidence": [
+    {
+     "quote": "The Vantable Systems AI Value Backlog engagement wrapped ahead of schedule.",
+     "doc_id": "document:0f11ca3ad678d626"
+    }
+   ]
+  },
+  {
+   "id": "client:vantable-systems",
+   "type": "client",
+   "attrs": {
+    "name": "Vantable Systems"
+   },
+   "evidence": [
+    {
+     "quote": "Vantable Systems AI Value Backlog",
+     "doc_id": "document:0f11ca3ad678d626"
+    }
+   ]
+  },
+  {
+   "id": "engagement:osprey-fulfillment-group-ai-value-backlog",
+   "type": "engagement",
+   "attrs": {
+    "name": "Osprey Fulfillment Group AI Value Backlog",
+    "price_usd": 412000
+   },
+   "evidence": [
+    {
+     "quote": "The Osprey Fulfillment Group AI Value Backlog engagement is priced at $412,000.",
+     "doc_id": "document:29e10f4722690706"
+    }
+   ]
+  },
+  {
+   "id": "client:osprey-fulfillment-group",
+   "type": "client",
+   "attrs": {
+    "name": "Osprey Fulfillment Group"
+   },
+   "evidence": [
+    {
+     "quote": "Osprey Fulfillment Group",
+     "doc_id": "document:29e10f4722690706"
+    }
+   ]
+  },
+  {
+   "id": "client:corundum-foods-inc",
+   "type": "client",
+   "attrs": {
+    "name": "Corundum Foods, Inc."
+   },
+   "evidence": [
+    {
+     "quote": "Corundum Foods, Inc.",
+     "doc_id": "document:49b055c74b60773e"
+    }
+   ]
+  },
+  {
+   "id": "engagement:corundum-foods-inc-phase-2",
+   "type": "engagement",
+   "attrs": {
+    "name": "Phase 2 Kickoff",
+    "summary": "NetSuite rollout work"
+   },
+   "evidence": [
+    {
+     "quote": "Corundum Foods, Inc. engaged Meridian Peak Advisors for a second phase of NetSuite rollout work",
+     "doc_id": "document:49b055c74b60773e"
+    }
+   ]
+  },
+  {
+   "id": "service_offering:netsuite-rollout",
+   "type": "service_offering",
+   "attrs": {
+    "name": "NetSuite rollout"
+   },
+   "evidence": [
+    {
+     "quote": "NetSuite rollout work",
+     "doc_id": "document:49b055c74b60773e"
+    }
+   ]
+  },
+  {
+   "id": "tool:netsuite",
+   "type": "tool",
+   "attrs": {
+    "name": "NetSuite"
+   },
+   "evidence": [
+    {
+     "quote": "NetSuite",
+     "doc_id": "document:49b055c74b60773e"
+    }
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "src": "client:osprey-fulfillment-group",
+   "type": "owned_by",
+   "dst": "sponsor:anchorstone-capital",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Osprey Fulfillment Group is owned by Anchorstone Capital",
+     "doc_id": "document:e90b0de33c27541d"
+    }
+   ]
+  },
+  {
+   "src": "engagement:ai-value-backlog",
+   "type": "for_client",
+   "dst": "client:osprey-fulfillment-group",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Osprey Fulfillment Group held a retrospective covering the AI Value Backlog engagement's outcomes",
+     "doc_id": "document:16bf90bc7fe22c45"
+    }
+   ]
+  },
+  {
+   "src": "engagement:ai-value-backlog",
+   "type": "of_type",
+   "dst": "service_offering:ai-value-backlog",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "AI Value Backlog engagement",
+     "doc_id": "document:16bf90bc7fe22c45"
+    }
+   ]
+  },
+  {
+   "src": "person:dax-okonkwo-reyes",
+   "type": "worked_on",
+   "dst": "client:corundum-foods",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Dax Okonkwo-Reyes flagged the integration risk",
+     "doc_id": "document:fd7b800f155d5352"
+    }
+   ]
+  },
+  {
+   "src": "client:osprey-fulfillment-group",
+   "type": "owned_by",
+   "dst": "sponsor:redwater-partners",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Osprey Fulfillment Group is a portfolio company of Redwater Partners.",
+     "doc_id": "document:759834613640bd4e"
+    }
+   ]
+  },
+  {
+   "src": "engagement:corundum-foods-sell-side-it-dd",
+   "type": "for_client",
+   "dst": "client:corundum-foods",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Corundum Foods Sell-side IT Due Diligence engagement",
+     "doc_id": "document:9e6a7797df9a61e3"
+    }
+   ]
+  },
+  {
+   "src": "engagement:corundum-foods-sell-side-it-dd",
+   "type": "of_type",
+   "dst": "service_offering:sell-side-it-due-diligence",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Sell-side IT Due Diligence",
+     "doc_id": "document:9e6a7797df9a61e3"
+    }
+   ]
+  },
+  {
+   "src": "engagement:corundum-foods-sell-side-it-dd",
+   "type": "for_client",
+   "dst": "client:corundum-foods",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Meridian Peak Advisors completed a Sell-side IT Due Diligence engagement for Corundum Foods",
+     "doc_id": "document:9d1c994b95f6c230"
+    }
+   ]
+  },
+  {
+   "src": "client:corundum-foods",
+   "type": "owned_by",
+   "dst": "sponsor:redwater-partners",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Corundum Foods is owned by Redwater Partners",
+     "doc_id": "document:9d1c994b95f6c230"
+    }
+   ]
+  },
+  {
+   "src": "client:corundum-foods",
+   "type": "in_industry",
+   "dst": "industry:food-manufacturing",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Corundum Foods sits in the Food Manufacturing industry",
+     "doc_id": "document:9d1c994b95f6c230"
+    }
+   ]
+  },
+  {
+   "src": "industry:food-manufacturing",
+   "type": "industry_parent_hierarchy",
+   "dst": "industry:manufacturing",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Food Manufacturing industry, a subsegment of Manufacturing",
+     "doc_id": "document:9d1c994b95f6c230"
+    }
+   ]
+  },
+  {
+   "src": "engagement:corundum-foods-sell-side-it-dd",
+   "type": "of_type",
+   "dst": "service_offering:sell-side-it-dd",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Sell-side IT Due Diligence engagement for Corundum Foods",
+     "doc_id": "document:9d1c994b95f6c230"
+    }
+   ]
+  },
+  {
+   "src": "person:dax-okonkwo-reyes",
+   "type": "worked_on",
+   "dst": "engagement:corundum-foods-sell-side-it-dd",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Dax Okonkwo-Reyes served as Senior Consultant on the Corundum Foods engagement",
+     "doc_id": "document:9d1c994b95f6c230"
+    }
+   ]
+  },
+  {
+   "src": "person:dax-okonkwo-reyes",
+   "type": "has_skill",
+   "dst": "skill:netsuite-implementation",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Dax Okonkwo-Reyes has hands-on NetSuite implementation experience",
+     "doc_id": "document:9d1c994b95f6c230"
+    }
+   ]
+  },
+  {
+   "src": "person:dax-okonkwo-reyes",
+   "type": "worked_on",
+   "dst": "engagement:halyard-precision-erp-rollout",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Dax Okonkwo-Reyes is the lead consultant on the ERP Rollout engagement",
+     "doc_id": "document:95f5dfadf5596c63"
+    }
+   ]
+  },
+  {
+   "src": "engagement:halyard-precision-erp-rollout",
+   "type": "for_client",
+   "dst": "client:halyard-precision",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "halyard-precision",
+     "doc_id": "document:95f5dfadf5596c63"
+    }
+   ]
+  },
+  {
+   "src": "engagement:halyard-precision-erp-rollout",
+   "type": "of_type",
+   "dst": "service_offering:erp-rollout",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "This engagement follows Meridian Peak Advisors' ERP Rollout service offering",
+     "doc_id": "document:95f5dfadf5596c63"
+    }
+   ]
+  },
+  {
+   "src": "engagement:vantable-systems-ai-value-backlog",
+   "type": "for_client",
+   "dst": "client:vantable-systems",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Vantable Systems AI Value Backlog",
+     "doc_id": "document:713cbd2d69eb4215"
+    }
+   ]
+  },
+  {
+   "src": "engagement:vantable-systems-ai-value-backlog",
+   "type": "used_tool",
+   "dst": "tool:keboola",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "The delivery team will use Keboola to build the data pipelines for this engagement.",
+     "doc_id": "document:713cbd2d69eb4215"
+    }
+   ]
+  },
+  {
+   "src": "client:vantable-systems",
+   "type": "uses_technology",
+   "dst": "tool:netsuite",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Vantable Systems already runs NetSuite as its core ERP platform.",
+     "doc_id": "document:713cbd2d69eb4215"
+    }
+   ]
+  },
+  {
+   "src": "engagement:vantable-systems-ai-value-backlog",
+   "type": "for_client",
+   "dst": "client:vantable-systems",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Meridian Peak Advisors will deliver the AI Value Backlog engagement for Vantable Systems",
+     "doc_id": "document:88b5d64187616227"
+    }
+   ]
+  },
+  {
+   "src": "client:vantable-systems",
+   "type": "in_industry",
+   "dst": "industry:manufacturing",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Vantable Systems operates in the Manufacturing industry.",
+     "doc_id": "document:88b5d64187616227"
+    }
+   ]
+  },
+  {
+   "src": "client:vantable-systems",
+   "type": "owned_by",
+   "dst": "sponsor:anchorstone-capital",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Vantable Systems is a portfolio company of Anchorstone Capital.",
+     "doc_id": "document:88b5d64187616227"
+    }
+   ]
+  },
+  {
+   "src": "engagement:vantable-systems-ai-value-backlog",
+   "type": "of_type",
+   "dst": "service_offering:ai-value-backlog",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "engagement is scoped as an AI Value Backlog under Meridian Peak Advisors' standard service catalog",
+     "doc_id": "document:88b5d64187616227"
+    }
+   ]
+  },
+  {
+   "src": "person:priya-shenvi",
+   "type": "worked_on",
+   "dst": "engagement:vantable-systems-ai-value-backlog",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Priya Shenvi is the Engagement Lead on the Vantable Systems AI Value Backlog engagement.",
+     "doc_id": "document:88b5d64187616227"
+    }
+   ]
+  },
+  {
+   "src": "person:priya-shenvi",
+   "type": "has_skill",
+   "dst": "skill:data-architecture",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Priya Shenvi brings deep Data Architecture experience to the engagement.",
+     "doc_id": "document:88b5d64187616227"
+    }
+   ]
+  },
+  {
+   "src": "engagement:corundum-foods-sell-side-it-dd",
+   "type": "for_client",
+   "dst": "client:corundum-foods",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "The Corundum Foods Sell-side IT Due Diligence engagement",
+     "doc_id": "document:c5a75cb1db7bbdbc"
+    }
+   ]
+  },
+  {
+   "src": "engagement:corundum-foods-sell-side-it-dd",
+   "type": "of_type",
+   "dst": "service_offering:sell-side-it-due-diligence",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Corundum Foods Sell-side IT Due Diligence engagement",
+     "doc_id": "document:c5a75cb1db7bbdbc"
+    }
+   ]
+  },
+  {
+   "src": "engagement:ai-value-backlog-osprey",
+   "type": "for_client",
+   "dst": "client:osprey-fulfillment-group",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Meridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group",
+     "doc_id": "document:58910be38fe74735"
+    }
+   ]
+  },
+  {
+   "src": "client:osprey-fulfillment-group",
+   "type": "owned_by",
+   "dst": "sponsor:meridian-peak-advisors",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Meridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group",
+     "doc_id": "document:58910be38fe74735"
+    }
+   ]
+  },
+  {
+   "src": "client:osprey-fulfillment-group",
+   "type": "in_industry",
+   "dst": "industry:logistics",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Osprey Fulfillment Group operates in the Logistics industry",
+     "doc_id": "document:58910be38fe74735"
+    }
+   ]
+  },
+  {
+   "src": "engagement:ai-value-backlog-osprey",
+   "type": "of_type",
+   "dst": "service_offering:ai-value-backlog",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Meridian Peak Advisors' standard AI Value Backlog service offering",
+     "doc_id": "document:58910be38fe74735"
+    }
+   ]
+  },
+  {
+   "src": "engagement:ai-value-backlog-osprey",
+   "type": "has_finding",
+   "dst": "finding:consolidate-fulfillment-reporting-snowflake",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Consolidating fulfillment reporting onto Snowflake cut month-end close by four days",
+     "doc_id": "document:58910be38fe74735"
+    }
+   ]
+  },
+  {
+   "src": "engagement:ai-value-backlog-osprey",
+   "type": "used_tool",
+   "dst": "tool:snowflake",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Consolidating fulfillment reporting onto Snowflake cut month-end close by four days",
+     "doc_id": "document:58910be38fe74735"
+    }
+   ]
+  },
+  {
+   "src": "engagement:ai-value-backlog-osprey",
+   "type": "used_tool",
+   "dst": "tool:keboola",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "The delivery team used Keboola for the underlying data integration work",
+     "doc_id": "document:58910be38fe74735"
+    }
+   ]
+  },
+  {
+   "src": "engagement:ai-value-backlog-osprey",
+   "type": "part_of",
+   "dst": "document:58910be38fe74735",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "AI Value Backlog",
+     "doc_id": "document:58910be38fe74735"
+    }
+   ]
+  },
+  {
+   "src": "engagement:ai-value-backlog",
+   "type": "for_client",
+   "dst": "client:osprey-fulfillment-group",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Osprey Fulfillment Group held a retrospective covering the AI Value Backlog engagement's outcomes",
+     "doc_id": "document:16bf90bc7fe22c45"
+    }
+   ]
+  },
+  {
+   "src": "client:osprey-fulfillment-group",
+   "type": "owned_by",
+   "dst": "sponsor:meridian-peak-advisors",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Meridian Peak Advisors and Osprey Fulfillment Group held a retrospective",
+     "doc_id": "document:16bf90bc7fe22c45"
+    }
+   ]
+  },
+  {
+   "src": "engagement:erp-rollout",
+   "type": "for_client",
+   "dst": "client:halyard-precision-manufacturing",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "The ERP Rollout engagement is being delivered for Halyard Precision Manufacturing",
+     "doc_id": "document:0dbb33e8459f8ac5"
+    }
+   ]
+  },
+  {
+   "src": "engagement:erp-rollout",
+   "type": "of_type",
+   "dst": "service_offering:erp-implementation",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "The ERP Rollout engagement",
+     "doc_id": "document:0dbb33e8459f8ac5"
+    }
+   ]
+  },
+  {
+   "src": "engagement:vantable-systems-scope-extension",
+   "type": "for_client",
+   "dst": "client:vantable-systems",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Vantable Systems \u2014 Confidential Scope Extension",
+     "doc_id": "document:6e609b2556760c1b"
+    }
+   ]
+  },
+  {
+   "src": "person:priya-shenvi",
+   "type": "has_skill",
+   "dst": "skill:netsuite-configuration",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Priya Shenvi also demonstrated strong NetSuite configuration skills",
+     "doc_id": "document:f1371df279019c06"
+    }
+   ]
+  },
+  {
+   "src": "person:tomas-padrak",
+   "type": "has_skill",
+   "dst": "skill:data-architecture",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Tom\u00e1\u0161 Padr\u00e1k vedl intern\u00ed workshop o datov\u00e9 architektu\u0159e",
+     "doc_id": "document:3e608a3ba2d269a8"
+    }
+   ]
+  },
+  {
+   "src": "engagement:vantable-systems-ai-value-backlog",
+   "type": "for_client",
+   "dst": "client:vantable-systems",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Vantable Systems AI Value Backlog engagement",
+     "doc_id": "document:0f11ca3ad678d626"
+    }
+   ]
+  },
+  {
+   "src": "engagement:osprey-fulfillment-group-ai-value-backlog",
+   "type": "for_client",
+   "dst": "client:osprey-fulfillment-group",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "The Osprey Fulfillment Group AI Value Backlog engagement is priced at $412,000.",
+     "doc_id": "document:29e10f4722690706"
+    }
+   ]
+  },
+  {
+   "src": "engagement:corundum-foods-inc-phase-2",
+   "type": "for_client",
+   "dst": "client:corundum-foods-inc",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "Corundum Foods, Inc. engaged Meridian Peak Advisors for a second phase of NetSuite rollout work",
+     "doc_id": "document:49b055c74b60773e"
+    }
+   ]
+  },
+  {
+   "src": "engagement:corundum-foods-inc-phase-2",
+   "type": "of_type",
+   "dst": "service_offering:netsuite-rollout",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "NetSuite rollout work",
+     "doc_id": "document:49b055c74b60773e"
+    }
+   ]
+  },
+  {
+   "src": "engagement:corundum-foods-inc-phase-2",
+   "type": "used_tool",
+   "dst": "tool:netsuite",
+   "attrs": {},
+   "evidence": [
+    {
+     "quote": "NetSuite rollout work",
+     "doc_id": "document:49b055c74b60773e"
+    }
+   ]
+  }
+ ],
+ "input_tokens": 69918,
+ "output_tokens": 8669,
+ "cache_read_tokens": 0,
+ "cache_creation_tokens": 0,
+ "calls": 24,
+ "seconds": 74.80958554090466,
+ "model": "claude-haiku-4-5-20251001",
+ "skipped": false,
+ "skipped_docs": 0
+}

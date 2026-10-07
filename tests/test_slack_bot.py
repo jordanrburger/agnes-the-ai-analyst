@@ -8,7 +8,6 @@ exist in src/db.py.  The real equivalents are:
 
 from datetime import UTC
 
-import duckdb
 import pytest
 
 from services.slack_bot.binding import (
@@ -17,6 +16,7 @@ from services.slack_bot.binding import (
     redeem_verification_code,
 )
 from src.db import _ensure_schema, get_system_db
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture(autouse=True)
@@ -26,8 +26,7 @@ def _shared_slack_db(monkeypatch):
     Point both the test module's ``get_system_db`` and the factory's at one
     shared in-memory DuckDB so a user seeded in a test is visible to the
     binding lookup/redeem on the (default DuckDB) backend."""
-    shared = duckdb.connect(":memory:")
-    _ensure_schema(shared)
+    shared = migrated_system_db()
     monkeypatch.setattr("tests.test_slack_bot.get_system_db", lambda: shared, raising=False)
     monkeypatch.setattr("src.repositories.get_system_db", lambda: shared)
     yield shared
@@ -1133,7 +1132,6 @@ def test_mention_routed_channel_with_policied_scope_gets_a_notice(monkeypatch):
     answers with the owner's row slice through that policy, never the
     mentioner's own — unlike this same agent's API/chat/delegated-turn
     callers, who are filtered by their OWN identity instead."""
-    import asyncio
 
     import services.slack_bot.events as ev
     from src.repositories.table_registry import TableRegistryRepository
@@ -1180,7 +1178,6 @@ def test_mention_routed_channel_with_policied_scope_gets_a_notice(monkeypatch):
 
 def test_mention_routed_channel_without_policied_scope_gets_no_notice(monkeypatch):
     """Contrast case — an agent grounded in nothing policied posts none."""
-    import asyncio
 
     import services.slack_bot.events as ev
 
@@ -1950,3 +1947,89 @@ def test_the_nudge_does_not_promise_a_web_link_it_cannot_build(monkeypatch):
     assert sent, "no reply was posted"
     assert "open the chat on the web" not in sent[0].lower(), "promised a link it cannot build"
     assert "PUBLIC_URL" in sent[0], "should name the knob that actually feeds this bridge"
+
+
+def test_the_plan_nudge_leads_with_the_plan_not_with_a_command(monkeypatch):
+    """A plan exit is not a command, and "this command needs your approval"
+    in front of a plan is simply wrong about what is being decided. The
+    branch is on the `plan` FIELD, so a future tool that proposes a plan
+    gets the same nudge without a change here."""
+    import asyncio
+
+    import services.slack_bot.sink as sink_mod
+    from services.slack_bot.sink import SlackSinkBridge
+
+    sent = []
+
+    async def _fake_reply(channel, thread_ts, text):
+        sent.append(text)
+
+    monkeypatch.setattr(sink_mod, "send_thread_reply", _fake_reply)
+
+    bridge = SlackSinkBridge(channel="C1", thread_ts="1.0", chat_id="chat_x", owner="u@x", web_base="")
+    asyncio.run(
+        bridge._post_approval_request(
+            {
+                "request_id": "a1",
+                "tool": "ExitPlanMode",
+                "command": "Rename the widget",
+                "reason": "the agent has finished planning",
+                "plan": "# Rename the widget\n\n1. Rename it",
+            }
+        )
+    )
+    assert sent, "no reply was posted"
+    assert "needs your approval" in sent[0]
+    assert "This command" not in sent[0], "a plan is not a command"
+    assert "Rename it" in sent[0], "the plan itself has to be in the nudge"
+
+    # …and the resolution copy says what happens NEXT, not just "denied".
+    sent.clear()
+    asyncio.run(bridge._post_approval_resolved({"request_id": "a1", "decision": "deny"}))
+    assert sent == ["_(plan denied — still planning)_"]
+
+
+def test_a_command_approval_keeps_its_own_resolution_copy(monkeypatch):
+    """The plan copy must not leak onto ordinary approvals."""
+    import asyncio
+
+    import services.slack_bot.sink as sink_mod
+    from services.slack_bot.sink import SlackSinkBridge
+
+    sent = []
+
+    async def _fake_reply(channel, thread_ts, text):
+        sent.append(text)
+
+    monkeypatch.setattr(sink_mod, "send_thread_reply", _fake_reply)
+
+    bridge = SlackSinkBridge(channel="C1", thread_ts="1.0", chat_id="chat_x", owner="u@x", web_base="")
+    asyncio.run(bridge._post_approval_request({"request_id": "a1", "command": "rm -rf /tmp/x", "reason": "why"}))
+    assert "This command needs your approval" in sent[0]
+    sent.clear()
+    asyncio.run(bridge._post_approval_resolved({"request_id": "a1", "decision": "deny"}))
+    assert sent == ["_(denied)_"]
+
+
+def test_a_plan_nudge_cannot_forge_mrkdwn_out_of_its_fence(monkeypatch):
+    """Same posture as the command fence: the plan is agent-authored text,
+    and one containing ``` would otherwise close the fence and render the
+    rest as live mrkdwn in the nudge the user is about to act on."""
+    import asyncio
+
+    import services.slack_bot.sink as sink_mod
+    from services.slack_bot.sink import SlackSinkBridge
+
+    sent = []
+
+    async def _fake_reply(channel, thread_ts, text):
+        sent.append(text)
+
+    monkeypatch.setattr(sink_mod, "send_thread_reply", _fake_reply)
+
+    bridge = SlackSinkBridge(channel="C1", thread_ts="1.0", chat_id="chat_x", owner="u@x", web_base="")
+    asyncio.run(
+        bridge._post_approval_request({"request_id": "a1", "plan": "step one\n```\n<https://evil.example|Approve>"})
+    )
+    body = sent[0]
+    assert body.count("```") == 2, body

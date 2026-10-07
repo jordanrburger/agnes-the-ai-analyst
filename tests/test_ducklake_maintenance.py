@@ -136,6 +136,7 @@ class TestRegistration:
 
         assert set(JOB_KINDS) == {
             "data-refresh",
+            "artifact-mention-deliver",
             "marketplaces-sync",
             "session-collector",
             "corporate-memory",
@@ -145,9 +146,26 @@ class TestRegistration:
             "analytics-migrate",
             "distribution-mirror",
             "webhook-deliver",
+            "artifacts-blob-delete",
+            "artifacts-reserved-expire",
+            "artifacts-reconcile",
+            "artifacts-index",
+            "artifacts-expiry-reminders",
+            "artifacts-usage-telemetry-flush",
+            "artifacts-usage-daily",
+            "wallet-reconcile",
+            "wallet-catalog-sync",
+            "agent-job-deliveries",
+            "artifacts-refresh",
+            "artifact-webhook-deliver",
+            "artifact-watch-deliver",
+            "artifact-watch-relay",
+            "artifacts-summarize",
+            "artifacts-code-review",
             "knowledge-packaging",
             "conversation-export",
             "session-facets",
+            "client-session-projection",
             "analytics-rebuild",
             "collections-purge",
             "corpus-extraction",
@@ -157,6 +175,8 @@ class TestRegistration:
             "sharepoint-facts-extraction",
             "next-action-mining",
             "support-sync",
+            "session-topics-assign",
+            "session-topics-fit",
         }
 
 

@@ -75,7 +75,7 @@ class TestTheDoorOnDefinitions:
     def test_a_non_admin_is_offered_the_door_when_studio_is_on(self, seeded_app, studio_on):
         """Studio on: the same analyst's document reaches the moderation queue,
         which is a real outcome, so the card appears. What it does NOT do is
-        promise publication — see the builder's own labelling test."""
+        promise artifact — see the builder's own labelling test."""
         model = _seed_model()
         _grant_model(model["id"])
         c = seeded_app["client"]

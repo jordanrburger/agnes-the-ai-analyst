@@ -46,7 +46,17 @@ class TestSupportDoctorAuth:
 class TestSupportDoctorShape:
     def test_all_sections_present(self, seeded_app):
         report = _run(seeded_app["client"], seeded_app["admin_token"])
-        for key in ("build", "schema", "retrieval", "sync", "disk", "process", "support_mirror", "secrets"):
+        for key in (
+            "build",
+            "schema",
+            "retrieval",
+            "sync",
+            "disk",
+            "process",
+            "support_mirror",
+            "kai_sandboxes",
+            "secrets",
+        ):
             assert key in report, f"section {key!r} missing: {sorted(report)}"
 
     def test_build_section_carries_version_fields(self, seeded_app):
@@ -332,6 +342,141 @@ class TestSupportMirrorSection:
         assert report["secrets"]["AGNES_SUPPORT_INTAKE_SECRET"] is False
         assert report["support_mirror"]["inbound_configured"] is True
 
+    def test_a_vault_held_secret_is_present_and_its_source_is_named(self, seeded_app, monkeypatch):
+        """env > vault: a secret only the vault holds must not read as absent
+        in `secrets`, and `secret_sources` says where each one comes from."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("support/push_secret", self.SECRET)
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            system_secrets_repo().delete("support/push_secret")
+            _reset_ephemeral_key_for_tests()
+        assert self.SECRET not in str(report)
+        assert report["secrets"]["AGNES_SUPPORT_PUSH_SECRET"] is True
+        assert report["secrets"]["AGNES_SUPPORT_INTAKE_SECRET"] is False
+        assert report["support_mirror"]["secret_sources"] == {
+            "AGNES_SUPPORT_INTAKE_SECRET": "unset",
+            "AGNES_SUPPORT_PUSH_SECRET": "vault",
+        }
+        assert report["support_mirror"]["inbound_configured"] is True
+
+    def test_an_undecryptable_vault_row_reads_vault_as_the_admin_card_does(self, seeded_app, monkeypatch):
+        """After a vault-key change the row still exists but will not decrypt.
+        The admin card calls it an unusable vault row; the bundle (and so
+        `agnes doctor`) must name the same source, not `unset`, while still
+        not counting it as present."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("support/push_secret", self.SECRET)
+            monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+            _reset_ephemeral_key_for_tests()
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+            card = seeded_app["client"].get(
+                "/api/admin/support-secrets",
+                headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+            )
+        finally:
+            system_secrets_repo().delete("support/push_secret")
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["AGNES_SUPPORT_PUSH_SECRET"] is False
+        assert report["support_mirror"]["secret_sources"]["AGNES_SUPPORT_PUSH_SECRET"] == "vault"
+        card_row = {row["name"]: row for row in card.json()["secrets"]}["AGNES_SUPPORT_PUSH_SECRET"]
+        assert (card_row["source"], card_row["usable"]) == ("vault", False)
+
+    def test_a_vault_held_slack_token_is_present_too(self, seeded_app, monkeypatch):
+        """The Slack tokens resolve env > vault as well, and read the same
+        way: a token only the vault holds is not absent."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("SLACK_BOT_TOKEN", "xoxb-" + "t" * 30)
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["SLACK_BOT_TOKEN"] is True
+        assert "xoxb-" + "t" * 30 not in str(report)
+
+    def test_an_undecryptable_vault_row_is_not_present(self, seeded_app, monkeypatch):
+        """After an AGNES_VAULT_KEY change the row still exists, but its
+        reader gets None, so the bundle must not call it present."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("SLACK_BOT_TOKEN", "xoxb-" + "t" * 30)
+            monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+            _reset_ephemeral_key_for_tests()
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            system_secrets_repo().delete("SLACK_BOT_TOKEN")
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["SLACK_BOT_TOKEN"] is False
+
+    def test_a_vault_row_for_an_env_only_name_is_not_present(self, seeded_app, monkeypatch):
+        """SMTP_PASSWORD is read from the environment only, so a vault row of
+        that name is nothing its reader would use and must not read present."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        monkeypatch.delenv("SMTP_PASSWORD", raising=False)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("SMTP_PASSWORD", "p" * 40)
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            system_secrets_repo().delete("SMTP_PASSWORD")
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["SMTP_PASSWORD"] is False
+
+    def test_a_support_row_under_the_variable_name_is_not_present(self, seeded_app, monkeypatch):
+        """The support secrets live under ``support/<name>``; a row keyed by
+        the variable name is not what the resolver reads."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("AGNES_SUPPORT_PUSH_SECRET", self.SECRET)
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            system_secrets_repo().delete("AGNES_SUPPORT_PUSH_SECRET")
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["AGNES_SUPPORT_PUSH_SECRET"] is False
+        assert report["support_mirror"]["secret_sources"]["AGNES_SUPPORT_PUSH_SECRET"] == "unset"
+
     def test_the_bundle_and_the_deploy_gate_grade_the_same_instance_alike(self, seeded_app, monkeypatch):
         """One verdict, two surfaces. They had no shared owner before, and a
         bundle that said "fine" over a deploy gate that said "half-set" is
@@ -377,3 +522,65 @@ class TestSupportMirrorSection:
         report = _run(seeded_app["client"], seeded_app["admin_token"])
         assert report["support_mirror"]["status"] == "warning"
         assert report["support_mirror"]["status"] != "ok"
+
+
+class TestKaiSandboxesSection:
+    def _readyz(self, *, running, paused, max_total, api_key=True, stopped=None):
+        import httpx
+
+        return httpx.Response(
+            200,
+            json={
+                "ready": True,
+                "checks": {"api_key": api_key, "image": True, "network": True},
+                "sandboxes": {
+                    "running": running,
+                    "paused": paused,
+                    "max_total": max_total,
+                    **({} if stopped is None else {"stopped": stopped}),
+                },
+            },
+            request=httpx.Request("GET", "http://apps-runner:8600/e2b/readyz"),
+        )
+
+    def _section(self, seeded_app, response=None, error=None):
+        with patch("httpx.get", return_value=response, side_effect=error) as get:
+            section = _run(seeded_app["client"], seeded_app["admin_token"])["kai_sandboxes"]
+        return section, get
+
+    def test_without_a_gateway_key_nothing_is_probed(self, seeded_app, monkeypatch):
+        monkeypatch.delenv("KAI_SANDBOX_GATEWAY_KEY", raising=False)
+        section, get = self._section(seeded_app)
+        assert section["status"] == "info"
+        get.assert_not_called()
+
+    def test_counts_below_the_cap_are_ok(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", "e2b_" + "a" * 40)
+        section, get = self._section(seeded_app, self._readyz(running=2, paused=5, max_total=20))
+        assert section == {"status": "ok", "running": 2, "paused": 5, "stopped": 0, "max_total": 20}
+        assert get.call_args.args[0].endswith("/e2b/readyz")
+
+    def test_a_host_at_its_cap_is_a_warning(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", "e2b_" + "a" * 40)
+        section, _ = self._section(seeded_app, self._readyz(running=3, paused=17, max_total=20))
+        assert section["status"] == "warning"
+        assert (section["running"], section["paused"], section["max_total"]) == (3, 17, 20)
+
+    def test_stopped_sandboxes_count_towards_the_cap(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", "e2b_" + "a" * 40)
+        section, _ = self._section(seeded_app, self._readyz(running=2, paused=3, stopped=15, max_total=20))
+        assert section["status"] == "warning"
+        assert section["stopped"] == 15
+
+    def test_a_disabled_cap_is_never_a_warning(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", "e2b_" + "a" * 40)
+        section, _ = self._section(seeded_app, self._readyz(running=40, paused=90, max_total=0))
+        assert section["status"] == "ok"
+
+    def test_an_unreachable_sidecar_is_informational_not_an_error(self, seeded_app, monkeypatch):
+        import httpx
+
+        monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", "e2b_" + "a" * 40)
+        section, _ = self._section(seeded_app, error=httpx.ConnectError("no route"))
+        assert section["status"] == "info"
+        assert "not reachable" in section["detail"]

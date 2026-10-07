@@ -255,7 +255,8 @@ async def compute_completeness(
     count against, so no Graph call is ever attempted); a connection WITH
     scopes always gets a resolved token from its caller.
     """
-    from connectors.sharepoint.crawler import _scope_kind, _unsupported_extensions, load_state
+    from connectors.sharepoint.crawler import _unsupported_extensions, load_state
+    from connectors.sharepoint.drive_paths import scope_kind
     from connectors.sharepoint.graph_client import (
         SharePointGraphError,
         get_item_web_url,
@@ -300,7 +301,7 @@ async def compute_completeness(
     for scope in scopes:
         source_scope_id = str(scope.get("source_scope_id") or "")
         drive_id = scope.get("drive_id")
-        kind = _scope_kind(source_scope_id)
+        kind = scope_kind(source_scope_id)
         item_id = source_scope_id if kind == "folder" else None
         if kind == "site":
             expected: Optional[int] = None
@@ -349,7 +350,7 @@ async def compute_completeness(
     folder_rows: List[Dict[str, Any]] = []
     if (
         single_scope
-        and _scope_kind(str(scopes[0].get("source_scope_id") or "")) == "drive"
+        and scope_kind(str(scopes[0].get("source_scope_id") or "")) == "drive"
         and scopes[0].get("drive_id")
     ):
         scope = scopes[0]

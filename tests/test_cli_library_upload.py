@@ -28,9 +28,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
-from typer.testing import CliRunner
 
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

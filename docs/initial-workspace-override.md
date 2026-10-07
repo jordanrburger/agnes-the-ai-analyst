@@ -64,8 +64,8 @@ responsibilities listed below.
 
 ## Configuration
 
-On the admin UI at `/admin/initial-workspace` (in the Admin → Agent
-Experience menu):
+On the admin UI at `/admin/prompts` → *Template repository* tab (`?tab=repo`) (in the Admin → Agent
+Experience menu; `/admin/initial-workspace` redirects there):
 
 1. Click **Link to Template Repository**.
 2. In the modal, fill in:
@@ -119,8 +119,9 @@ override `SCHEDULER_INITIAL_WORKSPACE_SCHEDULE` takes precedence.
 When configured, every nightly run clones/fast-forwards the repo, drops the
 connector-manifest cache, re-runs the render dry-run, probes prompt
 divergence, and writes one `initial_workspace.sync` audit row. The
-scheduler reads `sync_schedule` **once at container start** (`build_jobs()`),
-so a UI edit takes effect only on the next scheduler restart. On instances
+scheduler re-reads `sync_schedule` every minute (`reconcile_tick`), so an edit
+takes effect within about a minute; `SCHEDULER_INITIAL_WORKSPACE_SCHEDULE`, if
+set, wins and needs a restart. On instances
 with no IWT registered the nightly job is a silent no-op (the
 `/sync-if-configured` endpoint short-circuits with `{"skipped": true}`).
 
@@ -343,10 +344,14 @@ NOT need to ship these in your template (if you do, Agnes replaces its own
 entries; foreign hook entries and a custom statusLine are preserved):
 
 - **SessionStart** → one detached `agnes update --quiet` (the convergence:
-  self-upgrade + template + Agnes-owned hooks/commands + marketplace + session
-  push catch-up + pull).
-- **SessionEnd** → detached `agnes push`.
-- **statusLine** → `agnes statusline` (the `🔒 agnes-private` indicator).
+  self-upgrade + template + Agnes-owned hooks/commands + marketplace +
+  content-export policy + pull; it never uploads session content), plus a synchronous `agnes statusline --session-start`
+  that tells Claude when the previous update run failed, so it tells the user.
+- **SessionEnd** → detached `agnes push --client claude-code` (only Claude Code
+  sessions; Codex runs these hooks too and uploads its own sessions from its
+  own SessionEnd hook).
+- **statusLine** → `agnes statusline` (the `🔒 agnes-private` indicator, or
+  the last update's problems and news).
 - **Slash commands** → `/update-agnes-plugins`, `/agnes-private`.
 - **Permission allow-rules** → `Bash(agnes:*)` + `Bash(agnes *)` appended to
   `permissions.allow` so Claude Code's auto-mode classifier never pauses on
@@ -372,6 +377,14 @@ you don't ship the Agnes entries:
             "command": "bash -c \"( nohup agnes update --quiet </dev/null >/dev/null 2>&1 & ) ; true\""
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c \"agnes statusline --session-start 2>/dev/null ; true\""
+          }
+        ]
       }
     ],
     "SessionEnd": [
@@ -379,7 +392,7 @@ you don't ship the Agnes entries:
         "hooks": [
           {
             "type": "command",
-            "command": "bash -c \"( nohup agnes push --quiet </dev/null >/dev/null 2>&1 & ) ; true\""
+            "command": "bash -c \"( nohup agnes push --quiet --client claude-code --workspace . </dev/null >/dev/null 2>&1 & ) ; true\""
           }
         ]
       }
@@ -395,9 +408,11 @@ you don't ship the Agnes entries:
 These hook/statusLine entries mirror what Agnes installs automatically, so you
 normally leave them OUT of your repo — Agnes re-asserts them on every
 `agnes update`. They are shown only so you can see what the converged
-workspace ends up with. The single SessionStart `agnes update` runs the whole
-convergence (self-upgrade, template, marketplace, session push catch-up, pull)
-in the background; the SessionEnd `agnes push` is detached so headless-mode
+workspace ends up with. The first SessionStart entry, `agnes update`, runs the
+whole convergence (self-upgrade, template, marketplace, content-export policy,
+pull) in the background; it never uploads session content. The second runs synchronously, because its output is
+the point: when the previous update run reported a problem it hands it to
+Claude as `additionalContext`, and it prints nothing otherwise. The SessionEnd `agnes push` is detached so headless-mode
 SIGTERM can't truncate it.
 
 ### Slash commands
@@ -595,8 +610,8 @@ not flag these as regressions.
 
 For implementation details, see:
 - `app/api/initial_workspace.py` — admin + analyst endpoints (`_do_sync` shared by the manual `/sync` route and the nightly `/sync-if-configured` wrapper)
-- `app/web/router.py` — `/admin/initial-workspace` page route
-- `app/web/templates/admin_initial_workspace.html` — the admin page (register / sync / delete + prompt-bindings provenance)
+- `app/web/router.py` — `/admin/prompts` page route (`/admin/initial-workspace` is a 308 redirect to `/admin/prompts?tab=repo`)
+- `app/web/templates/_admin_prompts_repo_pane.html` (included by `admin_prompts.html`) — the admin pane (register / sync / delete + prompt-bindings provenance)
 - `services/scheduler/__main__.py` — `_iw_sync_schedule()` + the `initial-workspace` nightly job tuple
 - `src/scheduler.py` — `is_valid_schedule()` cadence validator + grammar
 - `src/initial_workspace.py` — clone/validate/zip

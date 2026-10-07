@@ -1,0 +1,92 @@
+import Foundation
+import XCTest
+
+@testable import AgnesDesktop
+
+/// `WebLinkOpener.url` is the entire desktop-side enforcement of spec 5.6
+/// ("never hardcodes a host and never appends credentials"). Every guard
+/// gets its own pinned case so a later relaxation of any one of them fails a
+/// test instead of only a review.
+final class WebLinkOpenerTests: XCTestCase {
+  func testNilWebURLYieldsNoLink() {
+    XCTAssertNil(WebLinkOpener.url(webUrl: nil, path: "/library"))
+  }
+
+  func testNonAbsoluteWebURLIsRejected() {
+    // No scheme at all: `URL(string:)` parses this, but it is not a base
+    // the desktop may treat as `instance.web_url`.
+    XCTAssertNil(WebLinkOpener.url(webUrl: "agnes.example.com", path: "/library"))
+  }
+
+  func testNonHTTPSchemeIsRejected() {
+    XCTAssertNil(
+      WebLinkOpener.url(webUrl: "file:///etc/passwd", path: "/library"))
+  }
+
+  func testHTTPSchemeIsAccepted() {
+    // Not every deployment is TLS-terminated at the desktop's view; the
+    // guard is an allow-list of http/https, not an https-only requirement.
+    XCTAssertEqual(
+      WebLinkOpener.url(webUrl: "http://agnes.internal", path: "/library")?.absoluteString,
+      "http://agnes.internal/library")
+  }
+
+  func testPathWithoutLeadingSlashIsRejected() {
+    XCTAssertNil(
+      WebLinkOpener.url(webUrl: "https://agnes.example.com", path: "library"))
+  }
+
+  func testPathWithEmptyStringIsRejected() {
+    XCTAssertNil(WebLinkOpener.url(webUrl: "https://agnes.example.com", path: ""))
+  }
+
+  func testProtocolRelativePathIsRejected() {
+    // `//evil.com` is a scheme-relative URL: resolved against any base it
+    // silently jumps host. This is the guard that keeps a server-supplied
+    // path from ever redirecting off `instance.web_url`.
+    XCTAssertNil(
+      WebLinkOpener.url(webUrl: "https://agnes.example.com", path: "//evil.com"))
+  }
+
+  func testAbsoluteURLAsPathIsRejected() {
+    XCTAssertNil(
+      WebLinkOpener.url(webUrl: "https://agnes.example.com", path: "https://evil.com"))
+  }
+
+  func testValidPathIsJoinedWithoutDoubleSlashes() {
+    XCTAssertEqual(
+      WebLinkOpener.url(webUrl: "https://agnes.example.com", path: "/library/crm")?
+        .absoluteString,
+      "https://agnes.example.com/library/crm")
+  }
+
+  func testWebURLWithTrailingSlashDoesNotProduceADoubleSlash() {
+    XCTAssertEqual(
+      WebLinkOpener.url(webUrl: "https://agnes.example.com/", path: "/library/crm")?
+        .absoluteString,
+      "https://agnes.example.com/library/crm")
+  }
+
+  func testNoCredentialsAreAppended() {
+    // Even if a caller passed a base carrying userinfo, the resulting URL
+    // is built from the base's host, not smuggled query/userinfo the path
+    // itself could carry — `path` is asserted to reach the result verbatim.
+    let url = WebLinkOpener.url(
+      webUrl: "https://agnes.example.com", path: "/library/crm?x=1")
+    XCTAssertEqual(url?.absoluteString, "https://agnes.example.com/library/crm?x=1")
+    XCTAssertNil(url?.user)
+    XCTAssertNil(url?.password)
+  }
+
+  func testBaseWithAPathPrefixKeepsItsOwnPathReplacedByTheAbsolutePathGiven() {
+    // `instance.web_url` is documented as a base URL; a caller-supplied
+    // absolute path (leading `/`) replaces any path component the base
+    // itself carried, matching `URL(string:relativeTo:)` semantics for an
+    // absolute reference — asserted explicitly so a future switch to
+    // `appendingPathComponent` (which would NOT replace it) is caught.
+    XCTAssertEqual(
+      WebLinkOpener.url(webUrl: "https://agnes.example.com/app", path: "/library/crm")?
+        .absoluteString,
+      "https://agnes.example.com/library/crm")
+  }
+}

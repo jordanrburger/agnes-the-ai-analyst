@@ -62,8 +62,8 @@ class TestTheTierSaysWhatItDoes:
         tooltip two tests down says exactly that. Offering *Available* as the
         opposite of *Required* draws a distinction the system does not make.
         """
-        assert ">{}<".format(vocabulary.TIER_AUTOMATIC) in page
-        assert ">{}<".format(vocabulary.TIER_OPTIONAL) in page
+        assert f">{vocabulary.TIER_AUTOMATIC}<" in page
+        assert f">{vocabulary.TIER_OPTIONAL}<" in page
 
     @pytest.mark.parametrize("retired", ["Available"])
     def test_the_retired_label_is_gone(self, page, retired):
@@ -395,7 +395,7 @@ class TestAnEveryoneAudienceIsNotARoster:
         src = self._source()
         labelled = src.count('"person" : "people"')
         assert labelled == 2, f"expected 2 people-sourced labels, found {labelled}"
-        assert "matched_people === 1 ?" in src              # the member search
+        assert "matched_people === 1 ?" in src  # the member search
         assert '${reach} ${reach === 1 ? "person" : "people"}' in src  # the footer
 
     def test_the_column_over_the_count_does_not_promise_a_reach(self):
@@ -571,9 +571,9 @@ class TestThePersonLensNamesItsSubject:
         the whole reason the name appears on that path."""
         src = self._source()
         block = src[src.index("async function resolvePerson(") : src.index("function paintSimWho")]
-        assert "users.find(" in block            # cache first
-        assert "USERS_LIST_API}/" in block       # then the one account
-        assert "return null" in block            # and never throw into the chain
+        assert "users.find(" in block  # cache first
+        assert "USERS_LIST_API}/" in block  # then the one account
+        assert "return null" in block  # and never throw into the chain
 
     def test_picking_paints_it_and_going_back_clears_it(self):
         src = self._source()
@@ -903,7 +903,7 @@ class TestThePickerAsksAboutTheTierInsteadOfDeciding:
         import re
 
         src = self._source()
-        assigns = re.findall(r"els\.sub\.textContent\s*=[^;]*;", src, re.S)
+        assigns = re.findall(r"els\.sub\.textContent\s*=[^;]*;", src, re.DOTALL)
         assert assigns, "the subtitle assignments moved; this guard needs rewriting"
         joined = "\n".join(assigns)
         assert "added as Available" not in joined
@@ -1114,8 +1114,8 @@ class TestThePersonTabSaysWhatKindOfTabItIs:
         # Comments stripped: the note has to keep NAMING the retired clause
         # to explain what gave way and why. What must not survive is a
         # rendered one.
-        text = re.sub(r"\{#.*?#\}", "", src, flags=re.S)
-        text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+        text = re.sub(r"\{#.*?#\}", "", src, flags=re.DOTALL)
+        text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
         text = re.sub(r"(?m)^\s*//.*$", "", text)
         assert "view as them" not in text
         # All three say what they are for, in the tab rather than under it.
@@ -1679,8 +1679,59 @@ class TestSharingBesideAnEveryoneGrantSaysWhatItWouldDo:
         # them. What must not survive is a string the page can render.
         import re
 
-        src = re.sub(r"/\*.*?\*/", "", self._source(), flags=re.S)
+        src = re.sub(r"/\*.*?\*/", "", self._source(), flags=re.DOTALL)
         src = re.sub(r"(?m)^\s*//.*$", "", src)
         assert "could have it" not in src
         assert "every group already has it" not in src
         assert "authored, then never handed to anyone" not in src
+
+
+@pytest.fixture
+def corporate_memory_page(seeded_app):
+    """The admin Corporate Memory page — the surface that also lets an admin
+    set a per-group grant tier for a memory domain (``resource_type=
+    memory_domain``, the same wire values / resource_grants row Access
+    manages). Its own inline "Group access" matrix used to spell the same
+    tier out as raw wire words (``available`` / ``required``) instead of the
+    admin-facing labels this page already renamed everywhere else.
+    """
+    r = seeded_app["client"].get("/admin/corporate-memory", headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 200, r.text
+    return r.text
+
+
+class TestCorporateMemoryGrantTierMatchesAccess:
+    """The "Group access" matrix in the Create/Edit Memory Domain modals
+    grants the exact same ``resource_grants`` row (``resource_type=
+    memory_domain``, ``requirement in ("required", "available")``) as the
+    unified /admin/access page — it is a second surface over the SAME axis,
+    not a different one, so it owes the reader the same two words.
+    """
+
+    def test_the_tier_labels_are_automatic_and_optional(self, corporate_memory_page):
+        assert f"opt('available', '{vocabulary.TIER_OPTIONAL}')" in corporate_memory_page
+        assert f"opt('required', '{vocabulary.TIER_AUTOMATIC}')" in corporate_memory_page
+        assert f"'<option value=\"available\">{vocabulary.TIER_OPTIONAL}</option>'" in corporate_memory_page
+        assert f"'<option value=\"required\">{vocabulary.TIER_AUTOMATIC}</option>'" in corporate_memory_page
+
+    def test_the_wire_values_are_unchanged(self, corporate_memory_page):
+        """Only the label a person reads moved — the value POSTed to
+        ``/api/admin/grants`` as ``requirement`` is still the API's own
+        word, same as every other tiered kind on /admin/access."""
+        assert "opt('available'," in corporate_memory_page
+        assert "opt('required'," in corporate_memory_page
+        assert 'value="available"' in corporate_memory_page
+        assert 'value="required"' in corporate_memory_page
+
+    def test_the_prose_uses_the_same_two_words(self, corporate_memory_page):
+        assert f"<em>{vocabulary.TIER_AUTOMATIC}</em>" in corporate_memory_page
+        assert f"<em>{vocabulary.TIER_OPTIONAL}</em>" in corporate_memory_page
+
+    def test_the_item_level_required_reading_badge_is_untouched(self, corporate_memory_page):
+        """A memory ITEM's own ``is_required`` ("required reading" — the
+        agent must always load it) is a different axis that only shares the
+        word, and this page may legitimately keep calling it Required. The
+        rename above must not have swept this up too."""
+        assert 'badge--required">Required<' in corporate_memory_page
+        assert '<option value="__required__">Required</option>' in corporate_memory_page
+        assert "Mark as Required" in corporate_memory_page

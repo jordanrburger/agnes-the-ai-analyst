@@ -7,10 +7,9 @@ semantic-layer`, `agnes admin data-semantics`) become two:
   * ``agnes semantic-model``  — anything any authenticated caller may do
   * ``agnes admin semantic``  — anything that needs an admin
 
-Every old invocation keeps working for one release as a HIDDEN alias that
-prints a one-line stderr notice naming the new path. This module is the
-contract for both halves: the new commands, and the aliases that keep the
-old ones alive.
+Every old invocation was a HIDDEN alias for one release, printing a one-line
+stderr notice naming the new path; the aliases are gone. This module is the
+contract for the new commands and pins the removal.
 """
 
 from __future__ import annotations
@@ -20,9 +19,9 @@ import json
 from unittest.mock import MagicMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -238,19 +237,11 @@ class TestExportAndValidateAreUserCommands:
 
 
 class TestAdminSemanticGroup:
-    def test_the_three_old_admin_groups_are_hidden_aliases(self):
+    def test_the_three_old_admin_groups_are_gone(self):
         tree = _tree()
         assert "admin semantic" in tree
         for old in ("admin semantic-model", "admin semantic-source", "admin semantic-layer"):
-            assert old in tree, f"{old} must survive as an alias for one release"
-            assert tree[old].hidden is True, f"{old} must be hidden from --help"
-
-    def test_no_alias_is_invented_for_a_command_that_never_existed(self):
-        """An alias exists to honor a spelling somebody could have typed
-        before. `delete` is NEW in `agnes admin semantic` — there was no
-        `agnes admin semantic-model delete` to keep alive, and inventing one
-        would ship a deprecated path that was never live."""
-        assert "admin semantic-model delete" not in _tree()
+            assert old not in tree, f"{old} was removed after its one-release alias window"
 
     def test_admin_semantic_carries_every_promised_command(self):
         tree = _tree()
@@ -399,15 +390,10 @@ class TestHealthRendersEveryKeyItIsGiven:
 
     That makes the renderer the thing a move can quietly break: these pin the
     `orphaned_table_bindings` section (Block 5 of #1707, PR #1717) against the
-    NEW command, since the report is rendered by
-    `cli/commands/admin_semantic.py` now. `tests/test_cli_semantic_model_health.py`
-    covers the same section on the old path and patches
-    `cli.commands.semantic_model.api_get` — which no longer intercepts, because
-    the alias delegates into this module. Only its PATCH TARGET needs updating
-    when the two branches meet (to `cli.commands.admin_semantic.api_get`); the
-    invocation path it drives, `agnes semantic-model health`, keeps working as
-    a hidden alias and is worth keeping exactly as it is — that is the alias
-    being exercised.
+    command that renders it, `cli/commands/admin_semantic.py`.
+    `tests/test_cli_semantic_model_health.py` covers the same section and the
+    per-source sections through the same `agnes admin semantic health` entry
+    point.
     """
 
     def test_a_clean_report_says_nothing_is_wrong(self):
@@ -450,19 +436,6 @@ class TestHealthRendersEveryKeyItIsGiven:
         assert "orphaned_table_bindings" in result.output
         assert "orders_gone" in result.output
 
-    def test_the_deprecated_alias_renders_the_same_sections(self):
-        """The alias delegates into this module, so it inherits every section —
-        including any added after the move. This is the guard that would fail
-        if someone "resolved" the alias by re-copying an older renderer."""
-        body = _health_body(
-            orphaned_table_bindings=[{"binding": "column", "table_id": "orders_gone", "column_count": 7}]
-        )
-        with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, body)):
-            result = runner.invoke(app, ["semantic-model", "health"])
-        assert result.exit_code == 0
-        assert _DEPRECATED in result.output
-        assert "orders_gone" in result.output
-
 
 # ---------------------------------------------------------------------------
 # 4b. `feedback` obeys the same placement rule as everything else
@@ -487,11 +460,10 @@ class TestFeedbackPlacementFollowsAuthority:
         assert "admin semantic feedback submit" not in tree
         assert tree["semantic-model feedback submit"].hidden is not True
 
-    def test_the_old_admin_paths_survive_as_hidden_aliases(self):
+    def test_the_old_admin_paths_are_gone(self):
         tree = _tree()
         for path in ("semantic-model feedback list", "semantic-model feedback resolve"):
-            assert path in tree, f"{path} must survive as an alias for one release"
-            assert tree[path].hidden is True, f"{path} must be hidden from --help"
+            assert path not in tree, f"{path} was removed after its one-release alias window"
 
     def test_admin_feedback_list_reads_the_admin_endpoint(self):
         with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, {"items": []})) as m:
@@ -518,143 +490,54 @@ class TestFeedbackPlacementFollowsAuthority:
         assert m.call_args.args[0] == "/api/semantic-feedback"
         assert _DEPRECATED not in result.output
 
-    def test_feedback_list_alias_delegates_and_warns(self):
-        with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, {"items": []})):
-            result = runner.invoke(app, ["semantic-model", "feedback", "list"])
-        assert result.exit_code == 0
-        assert _DEPRECATED in result.output
-        assert "agnes admin semantic feedback list" in result.output
-
-    def test_feedback_resolve_alias_delegates_and_warns(self):
-        with patch(
-            "cli.commands.admin_semantic.api_post",
-            return_value=_resp(200, {"id": "sfb_1", "resolved_by": "admin@example.com"}),
-        ):
-            result = runner.invoke(app, ["semantic-model", "feedback", "resolve", "sfb_1"])
-        assert result.exit_code == 0
-        assert _DEPRECATED in result.output
-        assert "agnes admin semantic feedback resolve" in result.output
-
-    def test_the_alias_notice_leaves_json_pipeable(self):
-        with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, {"items": []})):
-            result = runner.invoke(app, ["semantic-model", "feedback", "list", "--json"])
-        assert _DEPRECATED not in result.stdout
-        json.loads(result.stdout)
-
 
 # ---------------------------------------------------------------------------
-# 5. Backward compatibility — every old path still works, and says so
+# 5. The old spellings are gone
 # ---------------------------------------------------------------------------
 
 
 _DEPRECATED = "Deprecated"
 
 
-class TestDeprecatedAliases:
-    def test_admin_semantic_model_list_delegates_and_warns(self):
-        with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, [_MODEL_ROW])):
-            result = runner.invoke(app, ["admin", "semantic-model", "list", "--json"])
-        assert result.exit_code == 0
-        assert _DEPRECATED in result.output
-        assert "agnes admin semantic" in result.output
+class TestRemovedAliases:
+    """The one-release hidden aliases are gone: an old spelling fails the way
+    any unknown command does. The old → new table lives in
+    docs/semantic-layer.md and the CHANGELOG."""
 
-    def test_admin_semantic_source_list_delegates_and_warns(self):
-        with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, [])):
-            result = runner.invoke(app, ["admin", "semantic-source", "list", "--json"])
-        assert result.exit_code == 0
-        assert _DEPRECATED in result.output
-        assert "agnes admin semantic source" in result.output
+    REMOVED = (
+        "admin semantic-model",
+        "admin semantic-source",
+        "admin semantic-layer",
+        "semantic-model coverage",
+        "semantic-model health",
+        "semantic-model mute",
+        "semantic-model mutes",
+        "semantic-model unmute",
+        "semantic-model feedback list",
+        "semantic-model feedback resolve",
+    )
 
-    def test_admin_semantic_layer_coverage_delegates_and_warns(self):
-        with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, {"sources": []})):
-            result = runner.invoke(app, ["admin", "semantic-layer", "coverage"])
-        assert result.exit_code == 0
-        assert _DEPRECATED in result.output
-        assert "agnes admin semantic keboola-import" in result.output
-
-    def test_admin_semantic_model_export_points_at_the_user_group(self):
-        with patch("cli.commands.semantic_model.api_get", return_value=_resp(200, text=DOC)):
-            result = runner.invoke(app, ["admin", "semantic-model", "export", "retail"])
-        assert result.exit_code == 0
-        assert _DEPRECATED in result.output
-        assert "agnes semantic-model export" in result.output
-        # ONE notice, naming ONE destination. `export` did not follow its group
-        # to `admin semantic`, so a generic group-level "the group moved" line
-        # printed alongside would send the reader to the wrong place.
-        assert result.output.count(_DEPRECATED) == 1
-        assert "admin semantic export" not in result.output
-
-    def test_each_alias_names_the_command_that_was_actually_run(self):
-        """ "The group moved" is not an instruction — the line has to name the
-        command the user just typed and its replacement."""
-        with patch("cli.commands.admin_semantic.api_post", return_value=_resp(200, {"package_ids": []})):
-            result = runner.invoke(app, ["admin", "semantic-model", "link-package", "retail", "pkg_1"])
-        assert result.exit_code == 0
-        assert "agnes admin semantic-model link-package" in result.output
-        assert "agnes admin semantic link-package" in result.output
-
-    def test_admin_semantic_model_validate_points_at_the_user_group(self, tmp_path):
-        p = tmp_path / "m.yaml"
-        p.write_text(DOC)
-        result = runner.invoke(app, ["admin", "semantic-model", "validate", str(p)])
-        assert result.exit_code == 0
-        assert _DEPRECATED in result.output
-        assert "agnes semantic-model validate" in result.output
-
-    def test_user_group_health_alias_delegates_and_warns(self):
-        with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, {})):
-            result = runner.invoke(app, ["semantic-model", "health"])
-        assert result.exit_code == 0
-        assert _DEPRECATED in result.output
-        assert "agnes admin semantic health" in result.output
-
-    def test_user_group_mutes_alias_delegates_and_warns(self):
-        with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, {"items": []})):
-            result = runner.invoke(app, ["semantic-model", "mutes"])
-        assert result.exit_code == 0
-        assert _DEPRECATED in result.output
-        assert "agnes admin semantic mutes" in result.output
-
-    def test_user_group_unmute_alias_delegates_and_warns(self):
-        with patch("cli.commands.admin_semantic.api_delete", return_value=_resp(204)):
-            result = runner.invoke(app, ["semantic-model", "unmute", "mute_1"])
-        assert result.exit_code == 0
-        assert _DEPRECATED in result.output
-        assert "agnes admin semantic unmute" in result.output
-
-    def test_user_group_bare_coverage_alias_delegates_and_warns(self):
-        with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, {"sources": []})):
-            result = runner.invoke(app, ["semantic-model", "coverage"])
-        assert result.exit_code == 0
-        assert _DEPRECATED in result.output
-        assert "agnes admin semantic coverage" in result.output
-
-    def test_user_group_coverage_tables_alias_delegates_and_warns(self):
-        with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, {"tables": []})):
-            result = runner.invoke(app, ["semantic-model", "coverage", "tables"])
-        assert result.exit_code == 0
-        assert _DEPRECATED in result.output
-        assert "agnes admin semantic coverage tables" in result.output
-
-    def test_every_alias_is_hidden_from_help(self):
+    def test_no_old_spelling_is_registered(self):
         tree = _tree()
-        for path in (
-            "semantic-model coverage",
-            "semantic-model health",
-            "semantic-model mute",
-            "semantic-model mutes",
-            "semantic-model unmute",
-        ):
-            assert path in tree, f"{path} must survive as an alias for one release"
-            assert tree[path].hidden is True, f"{path} must be hidden from --help"
+        for path in self.REMOVED:
+            assert path not in tree, f"{path} was removed and must not come back as an alias"
 
-    def test_the_notice_goes_to_stderr_so_json_stays_pipeable(self):
-        """A rename must not break `… --json | jq`."""
-        with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, [_MODEL_ROW])):
-            result = runner.invoke(app, ["admin", "semantic-model", "list", "--json"], catch_exceptions=False)
-        # CliRunner merges the streams into `.output`; `.stdout` is stdout only.
-        assert _DEPRECATED not in result.stdout
-        json.loads(result.stdout)
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["admin", "semantic-model", "list"],
+            ["admin", "semantic-source", "list"],
+            ["admin", "semantic-layer", "coverage"],
+            ["semantic-model", "health"],
+            ["semantic-model", "mutes"],
+            ["semantic-model", "coverage", "tables"],
+            ["semantic-model", "feedback", "list"],
+        ],
+    )
+    def test_invoking_an_old_spelling_fails_as_an_unknown_command(self, argv):
+        result = runner.invoke(app, argv)
+        assert result.exit_code == 2
+        assert "No such command" in result.output
 
 
 # ---------------------------------------------------------------------------

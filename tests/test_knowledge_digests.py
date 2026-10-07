@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-import duckdb
 import pytest
 
-from src.db import _ensure_schema
 from src.repositories.knowledge_digests import KnowledgeDigestsRepository
+from tests._system_db import migrated_system_db
 
 
 class FakeExtractor:
@@ -35,8 +34,7 @@ CORPUS_CHUNKS = {
 
 @pytest.fixture
 def repo(tmp_path):
-    conn = duckdb.connect(str(tmp_path / "system.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "system.duckdb"))
     r = KnowledgeDigestsRepository(conn)
     yield r
     conn.close()

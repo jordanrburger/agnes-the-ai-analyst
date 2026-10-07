@@ -324,7 +324,7 @@ async def admin_get(
 ):
     """Return the current ``initial_workspace:`` config + sync state."""
     section = _read_section()
-    file_count = len(list_template_files()) if section.get("last_commit_sha") else 0
+    file_count = len(await run_in_threadpool(list_template_files)) if section.get("last_commit_sha") else 0
     return _section_to_admin_response(section, file_count=file_count)
 
 
@@ -422,7 +422,7 @@ async def admin_post(
         },
     )
 
-    file_count = len(list_template_files()) if merged.get("last_commit_sha") else 0
+    file_count = len(await run_in_threadpool(list_template_files)) if merged.get("last_commit_sha") else 0
     return _section_to_admin_response(merged, file_count=file_count)
 
 
@@ -728,7 +728,7 @@ def _compute_render_dry_run() -> dict:
         summary["connectors"] = [e.slug for e in manifest]
 
         # Body probe — load_manifest() reads only the frontmatter, so an
-        # entry whose SKILL.md body `agnes connectors show <slug>` can't
+        # entry whose SKILL.md body `agnes tools show <slug>` can't
         # resolve still parses. The install prompt renders tiles either
         # way (bodies are fetched on demand, not inlined); this is where
         # the gap surfaces to the operator. A missing REQUIRED body is an
@@ -742,13 +742,13 @@ def _compute_render_dry_run() -> dict:
                     summary["errors"].append(
                         f"required connector {entry.slug}: SKILL.md body "
                         "missing from the synced seed — the mandatory "
-                        "install step's `agnes connectors show` will fail"
+                        "install step's `agnes tools show` will fail"
                     )
                     summary["ok"] = False
                 else:
                     summary["warnings"].append(
                         f"connector {entry.slug}: SKILL.md body missing "
-                        "from the synced seed — `agnes connectors show "
+                        "from the synced seed — `agnes tools show "
                         f"{entry.slug}` will fail until the seed is fixed"
                     )
 
@@ -895,7 +895,7 @@ async def analyst_status(
         template_source=section.get("url"),
         template_sha=section.get("last_commit_sha"),
         synced_at=section.get("last_synced_at"),
-        files=list_template_files() if synced else [],
+        files=await run_in_threadpool(list_template_files) if synced else [],
     )
 
 
@@ -947,7 +947,9 @@ async def analyst_zip(
         # replaces the clone's workspace/CLAUDE.md for override-mode init
         # (#622) — rendered for the requesting analyst, since this zip
         # bypasses the /api/welcome render step (#638 review).
-        data = build_zip(conn, user=user, server_url=str(request.base_url).rstrip("/"))
+        data = await run_in_threadpool(
+            build_zip, conn, user=user, server_url=str(request.base_url).rstrip("/")
+        )
     except TemplateValidationError as e:
         # Defense in depth — sync_template already validates, but a
         # manual edit on disk between sync and zip-fetch should fail

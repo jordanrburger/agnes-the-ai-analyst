@@ -1,6 +1,6 @@
 """Append-only Alembic revision-id ratchet (issue #2086).
 
-``facts_ingest_runs`` shipped as revision id ``0077_facts_ingest_runs``, then
+``graph_ingest_runs`` shipped as revision id ``0077_facts_ingest_runs``, then
 got RENUMBERED to ``0078_facts_ingest_runs`` when ``0077_ontology_drafts``
 was inserted before it. A database that had already applied the old id was
 left stranded: no image, past or future, ships a migration script under that

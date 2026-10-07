@@ -8,6 +8,7 @@ Bound on the internal compose network only; token-gated.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextlib
 import functools
 import hmac
@@ -15,6 +16,7 @@ import json
 import logging
 import os
 import socket
+import threading
 from pathlib import Path
 
 from fastapi import Body, FastAPI, Header, HTTPException
@@ -22,6 +24,7 @@ from fastapi import Body, FastAPI, Header, HTTPException
 from services.apps_runner.audit_report import report_event
 
 logger = logging.getLogger(__name__)
+
 
 @contextlib.asynccontextmanager
 async def _lifespan(_app: FastAPI):
@@ -114,6 +117,12 @@ def _container(name: str):
 # The upstream runtime image runs its entire entrypoint as a fixed non-root
 # `app` user (uid/gid 1000) — it never runs as, or elevates to, root.
 _CACHE_VOLUME_OWNER = "1000:1000"
+
+
+#: The bridge hosted apps run on (`src.data_apps.spec.NETWORK`). Named here
+#: rather than imported so the sidecar keeps no dependency on the app package,
+#: and pinned by a test so the two cannot drift.
+_INTERNAL_APP_NETWORK = "agnes-dataapps-internal"
 
 
 def _ensure_cache_volume(client, spec: dict) -> None:
@@ -273,8 +282,31 @@ def up(slug: str, payload: dict = Body(...), x_runner_token: str | None = Header
     # for `agnes-apps` also matches `agnes-apps-internal` and the network the
     # app actually needs would never be created — every run then fails on an
     # unknown network. Same hazard the sandbox path hit (Devin Review on #1148).
-    if not [n for n in client.networks.list(names=[spec["network"]]) if getattr(n, "name", n) == spec["network"]]:
-        client.networks.create(spec["network"], driver="bridge")
+    existing_nets = [
+        n for n in client.networks.list(names=[spec["network"]]) if getattr(n, "name", n) == spec["network"]
+    ]
+    # NOT `spec["internal_network"]` alone. The spec comes from the control
+    # plane, and during a rolling upgrade an older one sends neither the flag
+    # nor the new network name -- taking the caller's word would let that spec
+    # put an app back on a routable bridge. The name this runner knows is
+    # isolated is the authority; the flag can only ask for MORE.
+    internal = spec["network"] == _INTERNAL_APP_NETWORK or bool(spec.get("internal_network"))
+    if not existing_nets:
+        net_kwargs: dict = {"driver": "bridge"}
+        if internal:
+            # No route off the host. Creating it as a plain bridge would hand
+            # the container open egress, which is the opposite of what the
+            # spec asked for -- and compose is not always what creates it.
+            net_kwargs["internal"] = True
+        client.networks.create(spec["network"], **net_kwargs)
+    elif internal:
+        # The isolation has to hold for a network that already exists too: a
+        # same-named non-internal bridge, pre-created by an operator or left
+        # by an older version, would silently restore full egress. Fail
+        # closed, the same way the sandbox path does.
+        attrs = getattr(existing_nets[0], "attrs", None) or {}
+        if not attrs.get("Internal"):
+            raise HTTPException(status_code=400, detail="network_not_internal")
     _ensure_cache_volume(client, spec)
     old = _container(spec["name"])
     if old is not None:
@@ -298,6 +330,10 @@ def up(slug: str, payload: dict = Body(...), x_runner_token: str | None = Header
         cap_drop=spec.get("cap_drop") or ["ALL"],
         security_opt=spec.get("security_opt") or ["no-new-privileges:true"],
         pids_limit=int(spec.get("pids_limit") or 512),
+        # Absent on a spec from before the readiness move; `_ready` then probes
+        # the container by exec instead of reading a health block, so an older
+        # spec still reports honestly rather than hanging in `deploying`.
+        healthcheck=spec.get("healthcheck") or None,
         # A read-only rootfs is opt-in and OFF by default — its tmpfs list is
         # unverified against the shipped nginx+supervisord image (see
         # `_READ_ONLY_TMPFS` in the spec builder), so it is the operator's
@@ -363,6 +399,118 @@ def resume(slug: str, x_runner_token: str | None = Header(default=None)):
     return {"status": "running"}
 
 
+#: The readiness check, as a container healthcheck runs it and as `_ready`
+#: re-runs it inside a container that predates the healthcheck.
+_READY_PROBE = [
+    "python3",
+    "-c",
+    "import socket,sys;s=socket.create_connection(('127.0.0.1',8888),timeout=3);s.close()",
+]
+
+
+#: Ceiling on one readiness exec, comfortably under the 60s the caller
+#: (`src.data_apps.runner_client`) waits and far under the Docker client's own.
+_READY_PROBE_DEADLINE_S = 10
+
+
+#: Readiness probes that may be in flight at once. A wedged daemon leaves its
+#: thread blocked on a socket read that nothing can cancel, so this caps how
+#: many such threads can ever exist.
+_PROBE_POOL_WORKERS = 4
+_probe_pool: concurrent.futures.ThreadPoolExecutor | None = None
+_probe_pool_lock = threading.Lock()
+#: Handed out before a submit, returned when the WORK ends -- not when the
+#: caller stops waiting. Bounding the pool alone bounded threads and not the
+#: queue: `submit` accepts regardless, so every poll during an outage appended
+#: another pending exec, and on recovery that backlog ran first while fresh
+#: probes waited behind it. With a slot per worker nothing ever queues; a poll
+#: that finds none free is answered now, and "not ready" is the honest answer
+#: when the daemon cannot be asked.
+_probe_slots = threading.Semaphore(_PROBE_POOL_WORKERS)
+
+
+def _probe_executor() -> concurrent.futures.ThreadPoolExecutor:
+    global _probe_pool
+    with _probe_pool_lock:
+        if _probe_pool is None:
+            _probe_pool = concurrent.futures.ThreadPoolExecutor(
+                max_workers=_PROBE_POOL_WORKERS, thread_name_prefix="ready-probe"
+            )
+        return _probe_pool
+
+
+def _exec_with_deadline(container, cmd, deadline_s: int):
+    """``container.exec_run(cmd)`` that cannot outlive ``deadline_s``, and
+    never queues behind a call that already gave up.
+
+    docker-py offers no per-call timeout, so the call runs on a worker and the
+    caller stops waiting. It must NOT be a `with ThreadPoolExecutor(...)`:
+    leaving that block calls `shutdown(wait=True)`, which waits for the very
+    call the deadline exists to stop waiting for.
+    """
+    if not _probe_slots.acquire(blocking=False):
+        raise TimeoutError("no readiness probe slot free")
+
+    def _work():
+        try:
+            return container.exec_run(cmd)
+        finally:
+            _probe_slots.release()
+
+    try:
+        future = _probe_executor().submit(_work)
+    except BaseException:
+        # `_work` never ran, so nothing will return the slot. Without this a
+        # handful of failed submits -- a shut-down executor, a host that
+        # cannot spawn the thread -- strand every slot permanently and no
+        # container without a health block is ever reported ready again.
+        _probe_slots.release()
+        raise
+    try:
+        return future.result(timeout=deadline_s)
+    except concurrent.futures.TimeoutError as exc:
+        raise TimeoutError(f"readiness probe exceeded {deadline_s}s") from exc
+
+
+def _ready(container) -> bool:
+    """Is the app inside ``container`` actually serving?
+
+    Read from the container's OWN healthcheck, through the Docker socket.
+    This used to be a TCP connect to ``agnes-dataapp-<slug>:8888`` from here,
+    which needed the runner to share a network with every app it starts --
+    and sharing that network is what let a hosted app reach the one process
+    holding the Docker socket. The probe moved inside the container so the
+    runner could be taken off that network (TEAG-138).
+
+    A container started before this change reports no ``Health`` block at all.
+    Probe it by running the same check INSIDE it, over the socket — calling it
+    ready just because it is running would flip ``deploying`` to ``running``
+    while the app is still booting, and the waking page reloads the moment
+    that happens.
+
+    A probe that cannot run at all answers "not ready", not "ready". It is an
+    unknown, and the two ways to resolve an unknown are not symmetric: a false
+    "ready" sends people to an app that does not answer, while a false "not
+    ready" leaves the row in ``deploying`` until ``reap-idle`` marks it
+    ``error`` past ``_DEPLOY_STALE_TIMEOUT_S`` — visible, and recoverable by a
+    redeploy. Prefer the failure someone can see.
+    """
+    attrs = getattr(container, "attrs", None) or {}
+    health = (attrs.get("State") or {}).get("Health")
+    if health:
+        return health.get("Status") == "healthy"
+    try:
+        # The probe itself bounds the wait (`timeout=3` inside `_READY_PROBE`),
+        # but `exec_run` has no transport timeout of its own: a wedged daemon
+        # would hold this thread for the client's full `_DOCKER_TIMEOUT`
+        # (600s by default) while the caller gave up after 60, and readiness
+        # is polled per waking app. Bound the call itself.
+        rc = _exec_with_deadline(container, _READY_PROBE, _READY_PROBE_DEADLINE_S)
+        return int(getattr(rc, "exit_code", rc[0] if isinstance(rc, tuple) else 1)) == 0
+    except Exception:  # noqa: BLE001 — status must not 500 because a probe misbehaved
+        return False
+
+
 @app.get("/apps/{slug}/status")
 @_docker_errors
 def status(slug: str, x_runner_token: str | None = Header(default=None)):
@@ -384,14 +532,7 @@ def status(slug: str, x_runner_token: str | None = Header(default=None)):
         state = "running"
     else:
         state = "stopped"
-    ready = False
-    if state == "running":
-        try:
-            with socket.create_connection((f"agnes-dataapp-{slug}", 8888), timeout=2):
-                ready = True
-        except OSError:
-            ready = False
-    return {"container": state, "ready": ready}
+    return {"container": state, "ready": _ready(c) if state == "running" else False}
 
 
 @app.get("/apps/{slug}/logs")

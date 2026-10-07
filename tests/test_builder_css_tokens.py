@@ -9,10 +9,10 @@ Moving a page's rules into ``static/css/*.css`` therefore moves them out from
 under those guards. Extracting the builder shell out of ``agents.html`` into
 ``builder.css`` did exactly that to ~200 lines, so this file follows them.
 
-**Why a list and not every stylesheet.** Six sheets still reference
+**Why a list and not every stylesheet.** Five sheets still reference
 ``var(--primary…)`` — ``style-custom.css``, ``home.css``, ``stack_card.css``,
-``tour.css``, ``marketplace.css``, and ``design-tokens.css`` (which legitimately
-DEFINES the compat shim). Sweeping them is its own change. So this is the
+``tour.css``, and ``design-tokens.css`` (which legitimately DEFINES the
+compat shim). Sweeping them is its own change. So this is the
 repo's usual ratchet shape: a named cohort held to the rule, which may only
 GROW. Sweep a sheet, add it here in the same change; never remove one.
 """

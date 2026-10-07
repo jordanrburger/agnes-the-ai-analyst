@@ -7,22 +7,35 @@
  * used to be inline icon buttons, which meant every new action cost horizontal
  * space in a ~250px rail and had to be duplicated per renderer. This is the
  * shared owner instead: every caller asks for a trigger button and hands over
- * callbacks. Actions are Pin/Unpin, Rename, Delete — plus, where the caller
- * supplies the handler, Archive or Restore.
+ * callbacks. Actions are Pin/Unpin and Rename — plus, where the caller
+ * supplies the handler, Archive or Restore, and Delete.
  *
  * Exposes ONE global so a classic script and an ES module can both use it:
  *
- *   window.chatRowMenu.trigger({ session, onPin, onRename, onDelete,
- *                                onArchive?, onRestore? })
+ *   window.chatRowMenu.trigger({ session, onPin, onRename,
+ *                                onArchive?, onRestore?, onDelete? })
  *       -> HTMLButtonElement to append to the row
+ *
+ *   window.chatRowMenu.trigger({ label, actions: [{id, label, run, danger?}] })
+ *   window.chatRowMenu.trigger({ label, actions: () => [ …the same… ] })
+ *       -> the same button for a caller whose row is NOT a conversation and
+ *          whose verbs are its own (/agents/schedules's schedules). Supplying
+ *          `actions` replaces the conversation vocabulary wholesale; the
+ *          popover, focus handling and outside-click are shared either way.
  *   window.chatRowMenu.close()   -> close whatever is open (renderers call
  *                                   this before wiping the list)
  *
  * `onArchive` / `onRestore` are OPTIONAL and mutually exclusive per row: the
- * menu offers Archive on a live conversation and Restore on an archived one,
- * and offers neither where the caller passes neither (the rail and the chat page
- * have no surface that lists archived rows, so archiving there would put a
- * conversation somewhere the caller cannot see it again).
+ * menu offers Archive on a live conversation and Restore on an archived one.
+ *
+ * `onDelete` is OPTIONAL too, and means PERMANENT delete — the item is the one
+ * destructive action here, so a caller passes it only when its handler really
+ * removes the row (`DELETE /api/chat/sessions/{id}/permanent`). The rail and the
+ * chat page pass `onArchive` and no `onDelete`: their action was always the
+ * soft-archive `DELETE /api/chat/sessions/{id}`, and it used to be labelled
+ * "Delete" with a "will be permanently deleted" confirmation — a promise the
+ * route did not keep. Archive / Delete now mean the same thing on every surface
+ * (/chats is where an archived conversation is listed and restored).
  *
  * Pin follows the same shape: an ARCHIVED row offers NO pin item at all. Pinned
  * and archived are contradictory states — a pin means "keep this at the top of
@@ -160,13 +173,16 @@
       item.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
+        const from = openTrigger;
+        const inRail = !!(from && from.closest(".rail"));
+        const list = from ? from.closest('[role="list"], ul, ol') : null;
         // Close BEFORE running: the action re-renders the list (and may open a
         // modal), and a menu still anchored to a row that no longer exists
         // would hang over the new one.
         close(false);
         Promise.resolve(action.run()).catch(() => {
           /* callers surface their own errors (toast on /chat, silent on the rail) */
-        });
+        }).then(() => returnFocus(from, inRail, list));
       });
       el.appendChild(item);
     }
@@ -190,6 +206,24 @@
     if (first) first.focus();
   }
 
+  function isShown(el) {
+    return !!el && el.isConnected && el.getClientRects().length > 0;
+  }
+
+  function returnFocus(from, inRail, list) {
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const sid = from && from.dataset.sessionId;
+    const scope = inRail ? document.querySelector(".rail") : list;
+    const twin = sid && scope
+      ? Array.from(scope.querySelectorAll(".chat-rowmenu-btn")).find((b) => b.dataset.sessionId === sid && isShown(b))
+      : null;
+    const heading = inRail ? document.getElementById("rail-chats-toggle") : null;
+    const nearestRow = list && list.isConnected ? Array.from(list.querySelectorAll(".chat-rowmenu-btn")).find(isShown) : null;
+    const target = [isShown(from) ? from : null, twin, heading && heading.tabIndex >= 0 && isShown(heading) ? heading : null, nearestRow].find(Boolean);
+    if (target) target.focus();
+  }
+
   /** Build the ⋮ button for one row. `session` is the row's session object
    *  (`{id, title, pinned, archived}`); the callbacks do the actual work and own
    *  their own error reporting + re-render. */
@@ -199,8 +233,13 @@
     btn.className = "chat-rowmenu-btn";
     btn.setAttribute("aria-haspopup", "menu");
     btn.setAttribute("aria-expanded", "false");
-    btn.title = "More actions";
+    // `data-tip` (js/components/tooltip.js), not `title`: the browser's own
+    // bubble arrives 600ms+ late and is styled like nothing else in the
+    // product, and for an icon-only control the tooltip is the label. The
+    // aria-label below stays the accessible name.
+    btn.setAttribute("data-tip", "More actions");
     btn.innerHTML = KEBAB_SVG;
+    if (opts.session && opts.session.id) btn.dataset.sessionId = String(opts.session.id);
 
     // Read `opts.session` at OPEN time, never at build time. The two rail
     // renderers rebuild every row after every action, so a snapshot worked for
@@ -208,10 +247,26 @@
     // search + filters the caller used to find it), so a snapshot would leave
     // the menu offering "Pin" on a row it had just pinned.
     const state = () => opts.session || {};
-    const label = () => state().title || "this conversation";
+    const label = () => state().title || opts.label || "this conversation";
     btn.setAttribute("aria-label", `More actions for ${label()}`);
 
     function buildActions() {
+      // A caller with its OWN verbs supplies them whole. The conversation
+      // vocabulary below (Pin / Rename / Archive / Delete) is this menu's
+      // original and still its main job, but it is not the only row in the
+      // product that needs a "⋮" — /agents/schedules has schedules, whose
+      // actions are Run now / Pause / Open agent. Giving that caller the same
+      // popover, focus handling and outside-click as everything else beats a
+      // second menu that drifts from this one.
+      //
+      // Each entry is `{id, label, run, danger?}` — the same shape the block
+      // below builds, so the renderer is untouched.
+      // A FUNCTION is read at open time, an array once at build time — the
+      // same distinction `state()` above draws for `opts.session`, and for the
+      // same reason: a caller whose actions depend on row state (a Dismiss
+      // that should disappear once dismissed) must not hand over a snapshot.
+      if (typeof opts.actions === "function") return (opts.actions() || []).filter(Boolean);
+      if (Array.isArray(opts.actions)) return opts.actions.filter(Boolean);
       const s = state();
       const actions = [];
       // No pin item on an archived row, in either direction — see the note at
@@ -229,23 +284,19 @@
       } else if (!s.archived && opts.onArchive) {
         actions.push({ id: "archive", label: "Archive", run: () => opts.onArchive() });
       }
-      actions.push({ id: "delete", label: "Delete", danger: true, run: () => opts.onDelete() });
+      if (opts.onDelete) {
+        actions.push({ id: "delete", label: "Delete", danger: true, run: () => opts.onDelete() });
+      }
       return actions;
     }
 
     btn.addEventListener("click", (e) => {
-      // The row itself is a button (opens/navigates to the conversation) —
-      // without this the menu would open and the row would fire too.
       e.preventDefault();
       e.stopPropagation();
       // Re-stamped from the live row: a renamed conversation must not keep
       // announcing its old name to a screen reader.
       btn.setAttribute("aria-label", `More actions for ${label()}`);
       open(btn, buildActions());
-    });
-    // Same reason, for the row's own Enter/Space keydown handler.
-    btn.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") e.stopPropagation();
     });
     return btn;
   }

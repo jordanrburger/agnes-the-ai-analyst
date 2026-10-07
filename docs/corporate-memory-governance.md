@@ -46,9 +46,10 @@ Two extraction paths feed the review queue:
   of each Claude Code session, every 15 minutes, for corrections,
   confirmations, and unprompted definitions
   (`services/verification_detector/prompts.py`).
-- **CLAUDE.local.md** — a nightly collector
-  (`services/corporate_memory/collector.py`) reads each analyst's local
-  memory file.
+- **CLAUDE.local.md** — a periodic collector
+  (`services/corporate_memory/collector.py`, the `corporate-memory` job —
+  every 17 minutes by default, `SCHEDULER_CORPORATE_MEMORY_INTERVAL`) reads
+  each analyst's local memory file.
 
 Confidence is **not** an AI-reported quality score — `confidence` is
 deliberately absent from the extraction schema. It's a fixed lookup by
@@ -133,7 +134,7 @@ than force-fit into the same sandwich.
 
 ### Detection run logs
 
-Every detection pass — a session-transcript scan, or the nightly
+Every detection pass — a session-transcript scan, or the periodic
 collector run — writes one row to `memory_detection_runs` (Postgres-only):
 started/finished timestamps, source, sessions scanned, items
 proposed/filtered/inserted/routed, a sha256 fingerprint of the policy text

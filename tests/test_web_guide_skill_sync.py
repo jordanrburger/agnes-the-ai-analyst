@@ -67,6 +67,34 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "(app/auth/providers/password.py), outside app/web/router.py's "
         "sweep; linked from the rail's user menu as 'Change password'"
     ),
+    "/notifications": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; linked from the rail's Notifications row with the unread badge"
+    ),
+    "/me/connections": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; where a person connects, tests and removes their own MCP credentials"
+    ),
+    "/me/memories": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; linked from the rail's account menu as 'What Agnes remembers'"
+    ),
+    "/agents/schedules": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; the Schedules list reached from the Agents area"
+    ),
+    "/artifacts/design-systems": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; the design systems list reached from the Artifacts area"
+    ),
+    "/me/issues": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; the reporter's own issue list"
+    ),
+    "/me/memory-mining": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; the memory mining review reached from the account area"
+    ),
 }
 
 _MENTION_RE = re.compile(r"`(/[a-z0-9/_=?&-]*)`")

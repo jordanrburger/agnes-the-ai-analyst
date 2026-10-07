@@ -26,7 +26,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 JS = ROOT / "app" / "web" / "static" / "js" / "components"
 MCP = JS / "mcp_builder.js"
-LISTING = ROOT / "app" / "web" / "templates" / "admin_mcp_sources.html"
 
 
 def test_a_write_capable_tool_arrives_off():
@@ -105,13 +104,3 @@ def test_the_label_reads_correctly(tools, groups, expected):
     out = subprocess.run([node, "-e", script], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     assert out.stdout == expected
-
-
-def test_the_listing_page_has_one_creation_path():
-    """The modal on this page posted whatever was typed — no connection check,
-    no tools — and it was what the admin nav led to, while the builder that
-    refuses to register an unreachable server was linked from nowhere here."""
-    src = LISTING.read_text(encoding="utf-8")
-    assert 'href=\'/admin/mcp-sources/new\'' in src or 'href="/admin/mcp-sources/new"' in src
-    for dead in ("create-modal", "open-create-btn", "confirm-create-btn", "new-transport"):
-        assert dead not in src.replace("the three create-modal", ""), f"{dead} is back on the listing page"

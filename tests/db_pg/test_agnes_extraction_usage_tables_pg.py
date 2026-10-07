@@ -3,7 +3,7 @@ real Postgres backend.
 
 Companion of ``tests/test_agnes_extraction_usage_tables.py`` (declaration +
 the whole DuckDB-backend story, which needs no PG server). Everything here
-needs rows in the actual ``extraction_runs`` / ``facts_ingest_runs`` tables,
+needs rows in the actual ``extraction_runs`` / ``graph_ingest_runs`` tables,
 so it lives beside the other backend-parametrized suites: ``seeded_app_both``
 builds the app AFTER the backend env is set, and runs each test once per
 backend.
@@ -39,7 +39,7 @@ from connectors.internal.registry import (
 from src.repositories import (
     data_packages_repo,
     extraction_runs_repo,
-    facts_ingest_runs_repo,
+    graph_ingest_runs_repo,
     resource_grants_repo,
     table_registry_repo,
     user_group_members_repo,
@@ -81,7 +81,7 @@ def _seed_extraction_run(*, usage: dict | None = None) -> str:
 
 
 def _seed_ingest_run(*, llm_usage: dict | None = None) -> str:
-    return facts_ingest_runs_repo().create(
+    return graph_ingest_runs_repo().create(
         corpus_ids=["corpus-a"],
         caller="admin@example.com",
         documents_seen=10,
@@ -128,7 +128,7 @@ def _query(app, token: str, sql: str):
 
 
 @pytest.mark.parametrize(
-    "registry_id,source_table", [(EXTRACTION_ID, "extraction_runs"), (INGEST_ID, "facts_ingest_runs")]
+    "registry_id,source_table", [(EXTRACTION_ID, "extraction_runs"), (INGEST_ID, "graph_ingest_runs")]
 )
 def test_registered_on_pg_only(seeded_app_both, state_backend, registry_id, source_table):
     _boot()
@@ -192,7 +192,7 @@ def test_non_admin_with_the_package_sees_zero_extraction_runs(seeded_app_both, s
 
 def test_non_admin_with_the_package_sees_zero_ingest_runs(seeded_app_both, state_backend):
     if state_backend != "pg":
-        pytest.skip("facts_ingest_runs exists on Postgres only")
+        pytest.skip("graph_ingest_runs exists on Postgres only")
     _boot()
     _seed_ingest_run()
     _grant_usage_package(ANALYST_ID)
@@ -231,7 +231,7 @@ def test_admin_sees_every_ingest_run_unscoped_including_llm_usage(seeded_app_bot
     spend ledger, sitting in ``llm_usage``, must be queryable directly —
     nobody has to trust one dashboard's arithmetic."""
     if state_backend != "pg":
-        pytest.skip("facts_ingest_runs exists on Postgres only")
+        pytest.skip("graph_ingest_runs exists on Postgres only")
     _boot()
     _seed_ingest_run(llm_usage={"models": ["haiku"], "input_tokens": 3_200_000_000, "output_tokens": 500_000})
 

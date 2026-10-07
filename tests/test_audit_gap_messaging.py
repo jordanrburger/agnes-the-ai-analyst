@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.db import get_system_db
+from tests._system_db import migrated_system_db
 
 
 def _params(row: dict) -> dict:
@@ -379,15 +380,12 @@ def test_send_user_message_audits_chat_user_message(tmp_path, monkeypatch):
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface
     from app.chat.workdir import WorkdirManager
-    import duckdb
-    from src.db import _ensure_schema
     from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
     from unittest.mock import AsyncMock as _AsyncMock, MagicMock
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "audit_state"))
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir()

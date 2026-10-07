@@ -11,14 +11,13 @@ import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 
-from src.db import _ensure_schema
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
 from app.chat.workdir import WorkdirManager
+from tests._system_db import migrated_system_db
 
 
 def test_marketplace_sha_debounced(tmp_path):
@@ -29,12 +28,9 @@ def test_marketplace_sha_debounced(tmp_path):
     to limit FS reads on hot paths; before this knob was wired every
     ``needs_reinit`` call re-read the SHA file unconditionally.
     """
-    import duckdb
-    from src.db import _ensure_schema
     from app.chat.persistence import ChatRepository
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
 
     bundled = tmp_path / "bundled"
@@ -81,12 +77,9 @@ def test_marketplace_sha_debounced(tmp_path):
 
 def test_marketplace_sha_no_debounce_when_zero(tmp_path):
     """debounce_seconds=0 disables caching; SHA is re-read on every call."""
-    import duckdb
-    from src.db import _ensure_schema
     from app.chat.persistence import ChatRepository
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir()
@@ -123,8 +116,7 @@ def test_marketplace_sha_no_debounce_when_zero(tmp_path):
 
 
 def _make_repo(tmp_path: Path) -> ChatRepository:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     return ChatRepository(conn)
 
 

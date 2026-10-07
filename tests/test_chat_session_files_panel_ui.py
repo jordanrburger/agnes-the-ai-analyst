@@ -1,6 +1,6 @@
 """Session-files drawer: instant tooltips and a durable save outcome (TCRD-212).
 
-Follows tests/test_chat_facts_rendering_ui.py: the pure geometry is sliced
+Follows tests/test_chat_graph_rendering_ui.py: the pure geometry is sliced
 out of the SHIPPED chat.js and node-executed (no copies, no jsdom), while the
 DOM-building and markup decisions are pinned structurally — the same
 trade-off the pre-existing chat UI suite already makes.

@@ -1,0 +1,70 @@
+{#
+  /documentation — the index of the user guide shipped with this instance
+  (app/user_docs/*.md, loaded by app/documentation.py). Pages whose feature
+  is off here are not listed. `?q=` searches with the same ranking as
+  GET /api/documentation and `agnes docs list TERM`.
+  Route: app/web/router.py::documentation_index.
+#}
+{% extends "base_page.html" %}
+
+{% block title %}Documentation — {{ instance_brand or 'Agnes' }}{% endblock %}
+
+{% set page_hero_eyebrow = "Help" %}
+{% set page_hero_title = "Documentation" %}
+{# A `set` BLOCK, not `~` concatenation: the hero renders the subtitle
+   `| safe`, and only the block form autoescapes the brand inside it
+   (tests/test_instance_leaf_escaping.py). #}
+{% set page_hero_subtitle %}How to get the most out of {{ instance_brand_short or 'Agnes' }} — guides, best practices and answers to common questions.{% endset %}
+{% set page_hero_plain = True %}
+
+{% block head_extra %}
+<link rel="stylesheet" href="{{ static_url('css/documentation.css') }}">
+{% endblock %}
+
+{% block toolbar %}
+<form class="docs-search" method="get" action="/documentation" role="search">
+  <input class="search-input" type="search" name="q" value="{{ query or '' }}"
+         placeholder="Search the documentation" aria-label="Search the documentation">
+  {{ ds.button('Search', variant='secondary', type='submit') }}
+</form>
+{% endblock %}
+
+{% block page %}
+<div class="docs-index">
+  {% if query %}
+    <section class="docs-section" aria-label="Search results">
+      <h2>{{ results | length }} result{{ '' if results | length == 1 else 's' }} for “{{ query }}”</h2>
+      {% if results %}
+      <ul class="docs-cards">
+        {% for r in results %}
+        <li><a class="docs-card" href="/documentation/{{ r.slug }}">
+          <span class="docs-card-title">{{ r.title }}</span>
+          <span class="docs-card-summary">{{ r.summary }}</span>
+          {% if r.snippet %}<span class="docs-card-snippet">{{ r.snippet }}</span>{% endif %}
+        </a></li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <div class="empty-state">
+        <p>Nothing matched. Try fewer or different words, or <a href="/documentation">browse every page</a>.</p>
+        <p>You can also just ask {{ instance_brand_short or 'Agnes' }} in <a href="/chat">chat</a> — it reads these same pages.</p>
+      </div>
+      {% endif %}
+    </section>
+  {% else %}
+    {% for section, pages in sections %}
+    <section class="docs-section" aria-labelledby="docs-sec-{{ loop.index }}">
+      <h2 id="docs-sec-{{ loop.index }}">{{ section }}</h2>
+      <ul class="docs-cards">
+        {% for p in pages %}
+        <li><a class="docs-card" href="/documentation/{{ p.slug }}">
+          <span class="docs-card-title">{{ p.title }}</span>
+          <span class="docs-card-summary">{{ p.summary }}</span>
+        </a></li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endfor %}
+  {% endif %}
+</div>
+{% endblock %}

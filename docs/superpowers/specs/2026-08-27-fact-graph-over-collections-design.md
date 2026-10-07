@@ -1,4 +1,4 @@
-# Fact graph over Collections — design & build specification
+# Node graph over Collections — design & build specification
 
 **Date:** 2026-08-27 (rev 3)
 **Status:** buildable draft — revision 3 after a six-way audit (spec internals,
@@ -23,7 +23,7 @@ constrains the design.
 1. **`attrs` had no provenance.** They sat on the fact, merged across every
    contributing document; a caller who could read one evidence document
    received values extracted from documents they could not read, and
-   `fact_search` filters made that an oracle to binary-search. Fixed
+   `graph_search` filters made that an oracle to binary-search. Fixed
    structurally: attributes live on the **claim** (§3), and everything a
    caller sees is projected from claims they can read (§4).
 2. **Edges had no evidence and therefore no visibility rule.** Fixed: an edge
@@ -63,7 +63,7 @@ constrains the design.
 9. **Security tests contradicted the Entra section**: S-tests presupposed
    source-ACL derivation that §13 says does not exist yet. The suite is now
    split into Phase 0 (grant-layer, runnable today) and Phase ACL (§15.1).
-10. **Schema defects**: `fact_aliases` UNIQUE referenced a column the table
+10. **Schema defects**: `node_aliases` UNIQUE referenced a column the table
     lacked; the claims cascade contradicted a "recovery" promise;
     `visibility_mode` looked like a column but is instance config. All fixed
     in §3.
@@ -125,6 +125,36 @@ itself pre-registers the uncomfortable answer as a legitimate outcome.
     `claims_purged` on the collections upload response (§8.3); consuming it
     producer-side is a separate, later change.
 
+**Rev 3.3 → 4 (vocabulary alignment, 2026-09-22):**
+
+15. **The entity table was called `facts`, and `facts` is not what the
+    knowledge-graph industry calls an entity.** `facts` held ENTITIES — its
+    columns were literally `(id, type)` — while the assertions ABOUT them
+    lived in `claims`, which is the inversion of RDF, Wikidata and
+    property-graph usage alike. Renamed to `nodes`, closing the
+    `nodes`/`edges` pair that §7.0's producer wire contract had used all
+    along; the schema was the side that disagreed, not the wire. `claim`,
+    `edges`, `corrections`, `attrs`, `quote`, `corpus_id` and `audience` all
+    map cleanly to standard concepts and are unchanged. The MCP family
+    became `graph_*` rather than `node_*` because three of the six tools are
+    not node-scoped. Full mapping, caller inventory and the internal /
+    wire-visible split:
+    [2026-09-22-fact-graph-vocabulary-alignment.md](2026-09-22-fact-graph-vocabulary-alignment.md).
+
+    Two parts of that alignment were deliberately NOT taken, and the reasons
+    constrain any later attempt. **`subject` -> `element`** cannot ship in
+    one release: `corrections.subject_kind` stores the literal `'fact'` and
+    §5's visibility predicate matches that literal directly, so renaming the
+    stored value while a rolling recreate still has replicas querying
+    `= 'fact'` would stop `restricted` corrections matching for the length of
+    the rollout — restricted content becoming visible. It needs a release
+    that accepts both values before flipping. **The `fact_id` columns** stay
+    for a smaller reason: `claims.fact_id` cannot move behind a compatibility
+    view (a view can only shadow a table whose NAME changes, and `claims`
+    keeps its name), so renaming the other two would leave the schema
+    disagreeing with itself about what the column holding a node id is
+    called. All three move together, later.
+
 ---
 
 ## 1. What this is
@@ -175,7 +205,7 @@ for one of them, which is how it leaked.
 
 - **App-state, not analytics** — because per-caller filtering is impossible on
   a distributed parquet. Per the A3 ratchet this means a **Postgres-only
-  repository** (`facts_pg.py`, factory-registered), **one Alembic revision**,
+  repository** (`graph_pg.py`, factory-registered), **one Alembic revision**,
   no DuckDB sibling, no `src/db.py` step (`SCHEMA_VERSION == FROZEN == 124`,
   [src/db.py:88](../../../src/db.py)). The sanctioned pattern is confirmed by
   `tests/test_repository_registry.py::test_registry_backends_are_symmetric`
@@ -192,9 +222,9 @@ for one of them, which is how it leaked.
 - **Table access policies cannot apply** — they attach to `table_registry`
   rows reachable via `/api/query`; facts are neither. Enforcement lives in
   the repository (§5).
-- **Feature flag**: `facts.enabled` (default **false**) via the canonical
+- **Feature flag**: `graph.enabled` (default **false**) via the canonical
   resolver `feature_enabled("facts", "enabled",
-  env_var="AGNES_FACTS_ENABLED", default=False)`
+  env_var="AGNES_GRAPH_ENABLED", default=False)`
   ([app/instance_config.py:384](../../../app/instance_config.py)), plus a
   `Switch` declaration in `app/switches.py` and a `docs/feature-flags.md`
   entry — the same trio recent flags used (`agent_profiles.enabled`,
@@ -212,13 +242,13 @@ models added per repo convention.
 facts        id TEXT PK                    -- 'f_' + token_hex(8); opaque, never derived
              type TEXT NOT NULL            -- ontology node type
 
-fact_aliases fact_id TEXT NOT NULL FK→facts ON DELETE CASCADE
+node_aliases fact_id TEXT NOT NULL FK→facts ON DELETE CASCADE
              type TEXT NOT NULL            -- denormalized from facts, like corpus_id on claims
              natural_key TEXT NOT NULL     -- producer slug, e.g. 'fabrikam-emergency-power-systems'
              UNIQUE (type, natural_key)
 
-fact_alias_sources                         -- NEW PG-only table (§4/§5, S9, 2026-08-29):
-             type TEXT NOT NULL FK→fact_aliases(type, natural_key)   -- per-corpus provenance
+node_alias_sources                         -- NEW PG-only table (§4/§5, S9, 2026-08-29):
+             type TEXT NOT NULL FK→node_aliases(type, natural_key)   -- per-corpus provenance
              natural_key TEXT NOT NULL         ON DELETE CASCADE     -- for the SAME alias string
              corpus_id TEXT NOT NULL
              PK (type, natural_key, corpus_id) -- insert-only; grows as more corpora
@@ -269,13 +299,13 @@ corrections  subject_kind TEXT NOT NULL    -- 'fact' | 'edge'
 
 Indexes: `claims(corpus_id)`, `claims(fact_id)`, `claims(edge_id)`,
 `claims(corpus_file_id)`, `facts(type)`, `edges(src)`, `edges(dst)`,
-`fact_aliases(fact_id)`, **GIN on `corrections.natural_keys`** (the
+`node_aliases(fact_id)`, **GIN on `corrections.natural_keys`** (the
 re-attach lookup runs on every ingest). All timestamps carry
 `server_default=now()`.
 
 Load-bearing details:
 
-- **`facts.id` is opaque; `fact_aliases` carries identity.** A producer node
+- **`nodes.id` is opaque; `node_aliases` carries identity.** A producer node
   id `<type>:<slug>` maps to an alias row; the surrogate is minted on first
   sight. A merge is *adding an alias* (repoint aliases + claims to the
   canonical subject, audit-logged); a split is the reverse. Hash-derived ids
@@ -297,7 +327,7 @@ Load-bearing details:
   write time** — a legal hold must not vanish because a document was briefly
   missing.
 - **`visibility_mode` is instance configuration, not a column**:
-  `facts.visibility_mode: any_evidence | all_evidence` in `instance.yaml`
+  `graph.visibility_mode: any_evidence | all_evidence` in `instance.yaml`
   (default `any_evidence`), resolved through `get_value`.
 
 ---
@@ -337,13 +367,13 @@ snapshot**; it is not a general monotonic guarantee (grant drift, §13).
 EXISTENCE gate is the union above — own claims OR an incident edge's claim
 — so a fact can be visible to a caller purely on the strength of ONE
 readable claim while carrying other, unrelated claims from collections the
-caller cannot read. `fact_aliases.natural_key` is a producer-minted string
+caller cannot read. `node_aliases.natural_key` is a producer-minted string
 — it can name the fact (client, person, engagement) using content the
 caller never sees. Showing it unconditionally once the fact is visible at
 all reopens exactly the oracle S2 closes for `attrs`, just for the display
 name instead of a key/value. Each alias therefore carries its OWN
 provenance — the corpus(es) whose evidence actually established that exact
-string (`fact_alias_sources`, distinct from "any corpus with a claim on
+string (`node_alias_sources`, distinct from "any corpus with a claim on
 the fact") — and is shown only when the caller can read at least one of
 them, or the fact carries an active `revealed` correction (same
 instance-wide bypass `attrs` already gets). A fact visible with zero
@@ -369,7 +399,7 @@ a restricted name's existence via hit count or rank position.
   (opaque ids only); readable claims keep full document identity.
 
   Corrections management is **API-only in v0** (admin PAT / scheduler token
-  on `PUT`/`DELETE /api/facts/corrections/*` + the export) — no web, CLI or
+  on `PUT`/`DELETE /api/graph/corrections/*` + the export) — no web, CLI or
   MCP surface yet, a conscious scope cut recorded here so the triple-surface
   exemption is a decision, not an accident.
 
@@ -408,7 +438,7 @@ Three implementation rules, each answering a found hole:
    documented this choice
    ([app/api/collections.py:27](../../../app/api/collections.py)); ids being
    opaque (§3) reduces but does not remove the probing surface.
-3. **Traversal re-evaluates at every hop.** `fact_neighbors` never walks from
+3. **Traversal re-evaluates at every hop.** `graph_neighbors` never walks from
    a visible subject into one that is not itself `visible(fact)` per §4's
    endpoint-evidence union, and never reveals that a path continues. Caps live in §12 (one home): ships with depth
    default 1 / max 2, per-node fanout 100, result 500, statement timeout. The hub-node walk is the query that
@@ -595,7 +625,7 @@ surfaced in the UI (§13.2).
 
 ### 7.2 Ingest API
 
-`POST /api/facts/ingest` — scheduler-token
+`POST /api/graph/ingest` — scheduler-token
 ([app/auth/scheduler_token.py](../../../app/auth/scheduler_token.py)) or
 admin PAT; CSRF n/a (bearer). Body:
 
@@ -658,7 +688,7 @@ Semantics:
 - **Verbatim gate at the door** (§8): quote not a substring of the referenced
   document's extracted text → claim rejected, never stored-and-flagged. The
   gate is mechanical.
-- **Aliases**: node id `<type>:<slug>` resolves via `fact_aliases`; unknown →
+- **Aliases**: node id `<type>:<slug>` resolves via `node_aliases`; unknown →
   new subject + alias. Type conflict on an existing alias → rejected row
   (the sandbox loader hard-exits; we itemize instead).
 - **Union is the default; replacement is explicit** (`full_documents`,
@@ -705,7 +735,7 @@ different dates are succession (§10).
 
 ### 7.4 Corrections export
 
-`GET /api/facts/corrections` (scheduler-token) — the producer prunes `wrong`
+`GET /api/graph/corrections` (scheduler-token) — the producer prunes `wrong`
 subjects from re-extraction. Server-side, corrections are also enforced at
 read time regardless (§4), so a producer that ignores the export cannot
 resurrect a withheld fact.
@@ -769,7 +799,7 @@ Validated at ingest — https-only, no `javascript:`/`data:`, length-capped —
 so a hostile producer value is dropped (stored `NULL`) rather than reaching
 a rendered link; the claim itself still ingests. A citation with no
 `source_url` names the document only, same as before. The drop is never
-silent: the ingest run report (and its persisted `facts_ingest_runs` copy)
+silent: the ingest run report (and its persisted `graph_ingest_runs` copy)
 itemizes it in `source_urls_rejected: [{doc_id, reason}]`, same shape as
 `claims_rejected`, surfaced as its own badge on the `/admin/data-sources`
 source card — a producer whose values Agnes keeps refusing shows up as a
@@ -1034,7 +1064,7 @@ task ("Anonymize collection…" over N documents), never a toggle.
 
 **Ingest-time enforcement (2026-08-29 hardening, closing a fail-open gap
 found post-#1715):** the producer's `anonymization` declaration on `POST
-/api/facts/ingest` (§7.2) is no longer merely recorded — Agnes now
+/api/graph/ingest` (§7.2) is no longer merely recorded — Agnes now
 **refuses** (`403 anonymization_not_declared`) any batch that documents a
 corpus whose SharePoint scope is anonymize-marked (`config.scopes[]
 .anonymize`) unless that same batch's `anonymization` block declares the
@@ -1049,7 +1079,7 @@ longer accept a claim for a marked corpus with zero declaration, and it
 fails **closed** — refuses, `503 anonymization_check_unavailable` — rather
 than accepts, whenever it cannot itself answer "is this corpus marked"
 (e.g. the connections table is unreadable). See
-`app/api/facts.py::_refuse_undeclared_anonymize_marked_corpora` and
+`app/api/graph.py::_refuse_undeclared_anonymize_marked_corpora` and
 `docs/anonymization.md`.
 
 ---
@@ -1111,17 +1141,17 @@ section, anti-volume grading, conflict-is-a-result.
 
 ## 12. Query surface
 
-Behind `facts.enabled`, REST × CLI × MCP per the command-UX standard (the
+Behind `graph.enabled`, REST × CLI × MCP per the command-UX standard (the
 CONTRIBUTING sync-map rows for the REST/CLI/MCP triple surface, the
 command-UX flag vocabulary, and foundation-tool registration — cite by
 content; row numbers drift):
 
 | REST | CLI | MCP foundation tool |
 |---|---|---|
-| `POST /api/facts/search` `{type, filters, limit≤100}` | `agnes facts search` | `fact_search` |
-| `POST /api/facts/neighbors` `{subject_id, edge_types?, depth≤1(max 2), fanout≤100, limit≤500}` | `agnes facts neighbors` | `fact_neighbors` |
-| `GET /api/facts/{subject_id}/claims?limit≤200` | `agnes facts claims [--limit]` | `fact_claims` |
-| `POST /api/facts/edges` `{edge_type, src_type?, dst_type?, src_id?, dst_id?, limit≤100, extend_edge_type?, extend_from, include_claims≤3}` (TCRD-295) | `agnes facts edges` | `fact_edges` |
+| `POST /api/graph/search` `{type, filters, limit≤100}` | `agnes graph search` | `graph_search` |
+| `POST /api/graph/neighbors` `{subject_id, edge_types?, depth≤1(max 2), fanout≤100, limit≤500}` | `agnes graph neighbors` | `graph_neighbors` |
+| `GET /api/graph/{subject_id}/claims?limit≤200` | `agnes graph claims [--limit]` | `graph_claims` |
+| `POST /api/graph/edges` `{edge_type, src_type?, dst_type?, src_id?, dst_id?, limit≤100, extend_edge_type?, extend_from, include_claims≤3}` (TCRD-295) | `agnes graph edges` | `graph_edges` |
 
 `include_claims≤3` is accepted by `search`, `neighbors` and `edges`
 (TCRD-295): the k newest readable claims per subject/edge, inline, after
@@ -1167,7 +1197,7 @@ values **before LIMIT**, or the short-page shortfall oracle (S6) returns
 through the back door.
 
 **Edges are stored from day one** (they are in the wire format and the graded
-relational prompts G1/G2 need them). `fact_neighbors` **ships with depth
+relational prompts G1/G2 need them). `graph_neighbors` **ships with depth
 default 1 / max 2** — enough for S3/S4 and the graded prompts; the **3/4
 ceiling, any graph engine, and any traversal-first UI unlock only with
 Decision #2** (§16 step 8). One rule, stated here; §5 references it. If A4 cannot beat A3 (§14 Decision #2), the
@@ -1482,11 +1512,11 @@ cover, Agnes will not tell me.* Fixtures uploaded by an account that is
   any form.
 - **S2** — the attribute oracle: one fact, two claims (one readable —
   existence; one not — carrying `attrs.price`). Alice sees the fact without
-  `price`, and `fact_search(filters={price: 412000})` returns **no match**.
+  `price`, and `graph_search(filters={price: 412000})` returns **no match**.
   *The test rev 1 would have failed; the one most likely to be quietly
   weakened in implementation.*
 - **S3** — an edge whose only claim is in an unreadable collection, between
-  two readable facts: `fact_neighbors` never returns it. *Fails if* edge
+  two readable facts: `graph_neighbors` never returns it. *Fails if* edge
   visibility is inferred from endpoints.
 - **S4** — traversal does not tunnel: A→B→C with C unreadable returns A,B
   and does not reveal continuation.
@@ -1505,10 +1535,10 @@ cover, Agnes will not tell me.* Fixtures uploaded by an account that is
   Alice's grant covers only the collection whose claim does not name the
   fact (e.g. "the lead consultant on the engagement"); the OTHER,
   unreadable collection's claim is what a producer minted the fact's
-  `fact_aliases.natural_key` from (e.g. the client's name). Alice sees the
+  `node_aliases.natural_key` from (e.g. the client's name). Alice sees the
   fact (existence via the readable claim) but its alias/display name must
-  NOT be the one minted from the collection she cannot read — `fact_search`
-  and `fact_neighbors` fall back to the opaque subject id, and `q` matching
+  NOT be the one minted from the collection she cannot read — `graph_search`
+  and `graph_neighbors` fall back to the opaque subject id, and `q` matching
   that restricted alias string returns no hit (no count-oracle). *Fails if*
   a subject's own claims being partly readable is treated as making every
   one of its aliases readable — the same distinction S2 draws for `attrs`,
@@ -1629,7 +1659,7 @@ bug).
    its content (+ taxonomies + ER rules) **is** the A3 seed pack (§11);
    packaging owner assigned (O4). First because it is the producer contract
    and because R0/A3 need it.
-2. **Schema + repository** — Alembic revision, `facts_pg.py` PG-only via the
+2. **Schema + repository** — Alembic revision, `graph_pg.py` PG-only via the
    factory, contract tests. *(Blocked-with: the Collections upsert
    prerequisite from §6 — its own PR, lands first.)*
 3. **Read path with RBAC** — the shared visibility helper; the test that

@@ -1,7 +1,7 @@
-"""Tests for `agnes connectors` — the on-demand connector setup surface.
+"""Tests for `agnes tools` — the on-demand connector setup surface.
 
-The install prompt references connectors by name (`agnes connectors list`
-/ `agnes connectors show <slug>`) instead of inlining every SKILL.md body;
+The install prompt references connectors by name (`agnes tools list`
+/ `agnes tools show <slug>`) instead of inlining every SKILL.md body;
 these tests pin the CLI half of that contract.
 """
 
@@ -9,9 +9,8 @@ from __future__ import annotations
 
 import re
 
-from typer.testing import CliRunner
-
 from cli.commands.connectors import connectors_app
+from tests._cli import CliRunner
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -108,7 +107,7 @@ def test_show_unknown_slug_hints_list(monkeypatch):
             {
                 "detail": {
                     "kind": "unknown_connector",
-                    "hint": "Run `agnes connectors list`.",
+                    "hint": "Run `agnes tools list`.",
                 }
             },
         )
@@ -116,7 +115,7 @@ def test_show_unknown_slug_hints_list(monkeypatch):
     monkeypatch.setattr("cli.commands.connectors.api_get_json", fake_get)
     result = runner.invoke(connectors_app, ["show", "connector-nope"])
     assert result.exit_code == 1
-    assert "agnes connectors list" in _clean(result.output)
+    assert "agnes tools list" in _clean(result.output)
 
 
 def test_registered_in_main_app():
@@ -126,4 +125,6 @@ def test_registered_in_main_app():
         getattr(g, "name", None) or (g.typer_instance.info.name if hasattr(g, "typer_instance") else None)
         for g in app.registered_groups
     }
-    assert "connectors" in {n for n in names if n}
+    registered = {n for n in names if n}
+    assert "tools" in registered
+    assert not {"connector", "connectors"} & registered

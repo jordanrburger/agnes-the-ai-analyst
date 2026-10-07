@@ -13,28 +13,31 @@ converts correctly.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi.encoders import ENCODERS_BY_TYPE, jsonable_encoder
 from fastapi.responses import JSONResponse
 
 
-def _encode_dt(dt: datetime) -> str:
+def encode_datetime(dt: datetime) -> str:
     """Serialize a `datetime` to ISO 8601 with an explicit UTC offset.
 
     Naive inputs are assumed to be UTC. Aware inputs preserve their offset.
     """
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
     return dt.isoformat()
+
+
+_encode_dt = encode_datetime
 
 
 # Override FastAPI's global datetime encoder so `serialize_response`
 # (which runs before any JSONResponse.render) produces offset-bearing
 # strings. The previous default (`datetime.isoformat()` on the raw
 # value) emitted offset-less strings for naive datetimes.
-ENCODERS_BY_TYPE[datetime] = _encode_dt
+ENCODERS_BY_TYPE[datetime] = encode_datetime
 
 
 class AgnesJSONResponse(JSONResponse):
@@ -47,9 +50,23 @@ class AgnesJSONResponse(JSONResponse):
     """
 
     def render(self, content: Any) -> bytes:
-        return json.dumps(
-            jsonable_encoder(content, custom_encoder={datetime: _encode_dt}),
-            ensure_ascii=False,
-            allow_nan=False,
-            separators=(",", ":"),
-        ).encode("utf-8")
+        try:
+            return _dumps(content, default=_encode_non_native)
+        except TypeError:
+            return _dumps(jsonable_encoder(content, custom_encoder={datetime: _encode_dt}))
+
+
+def _encode_non_native(value: Any) -> Any:
+    if isinstance(value, datetime):
+        return _encode_dt(value)
+    return jsonable_encoder(value, custom_encoder={datetime: _encode_dt})
+
+
+def _dumps(content: Any, default: Any = None) -> bytes:
+    return json.dumps(
+        content,
+        default=default,
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+    ).encode("utf-8")

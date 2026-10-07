@@ -40,10 +40,136 @@ logger = logging.getLogger(__name__)
 # HTML sanitization
 # ---------------------------------------------------------------------------
 
-_RE_SCRIPT = re.compile(r"<script[\s\S]*?</script>", re.IGNORECASE)
-_RE_IFRAME = re.compile(r"<iframe[\s\S]*?(?:</iframe>|/>)", re.IGNORECASE)
-_RE_ON_EVENT = re.compile(r"\s+on\w+\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s>]+)", re.IGNORECASE)
+#: `<script>`/`<iframe>` openers, matched separately from their closers
+#: (see `_strip_blocks`) instead of `<tag[\s\S]*?(closer)` (an unbounded
+#: lazy body): that shape is quadratic on a tag an admin's override never
+#: closes, because every occurrence of the opener triggers a fresh scan to
+#: the end of the document (searching for its own closer) before the whole
+#: match attempt fails, and `.sub()` then retries at the next occurrence.
+#: `render_agent_prompt_banner` runs this on every anonymous `GET /setup`
+#: request once an override is saved, and the override's only validation is
+#: a 200,000-character length cap (`app/api/prompts.py`), not a shape check.
+#: `re` holds the GIL for the whole match, so a worker thread does not help.
+#: Kept as regexes: both are plain literals (no quantifier, no
+#: backtracking), or -- for `_IFRAME_CLOSE_RE` -- a two-branch alternation of
+#: plain literals.
+_SCRIPT_OPEN_RE = re.compile(r"<script", re.IGNORECASE)
+_SCRIPT_CLOSE_RE = re.compile(r"</script>", re.IGNORECASE)
+_IFRAME_OPEN_RE = re.compile(r"<iframe", re.IGNORECASE)
+_IFRAME_CLOSE_RE = re.compile(r"</iframe>|/>", re.IGNORECASE)
+#: `_RE_JS_URI` measured safe at the system's own 200,000-character cap
+#: (many separate hostile units, not just one long run) and left unchanged:
+#: every `\s*`/`\s+` in it sits directly next to a required literal on both
+#: sides, the same bounded shape as the closer patterns in
+#: selectors.py/designs.py.
 _RE_JS_URI = re.compile(r"""(?:href|src|action)\s*=\s*(?:"|')(javascript:|data:)""", re.IGNORECASE)
+
+
+def _strip_blocks(html: str, open_re: re.Pattern[str], close_re: re.Pattern[str]) -> str:
+    """``html`` with every ``<tag ...>...(closer)`` span removed.
+
+    An opener with no closer anywhere after it is not a block; no LATER
+    opener can have one either (its search window for the closer is a
+    subset), so the scan stops there instead of retrying -- the old pattern
+    retried the same failed backtrack at every occurrence of the opener,
+    quadratic on a long run of unclosed ones.
+    """
+    out = []
+    pos = 0
+    while True:
+        opener = open_re.search(html, pos)
+        if not opener:
+            break
+        closer = close_re.search(html, opener.end())
+        if not closer:
+            break
+        out.append(html[pos : opener.start()])
+        pos = closer.end()
+    out.append(html[pos:])
+    return "".join(out)
+
+
+def _is_word_char(ch: str) -> bool:
+    return ch.isalnum() or ch == "_"
+
+
+def _on_event_match_end(text: str, after_ws: int) -> int | None:
+    """If ``on<word-chars><ws>=<ws>VALUE`` matches ``text`` starting at
+    ``after_ws`` (the position right after a whitespace run), the end
+    position of that match; else ``None``.
+
+    Mirrors ``on\\w+\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+)`` piece by piece,
+    each piece checked once at a fixed position rather than searched for --
+    see :func:`_strip_on_event_attrs` for why that is what keeps this
+    linear.
+    """
+    n = len(text)
+    if text[after_ws : after_ws + 2].lower() != "on":
+        return None
+    j = after_ws + 2
+    word_start = j
+    while j < n and _is_word_char(text[j]):
+        j += 1
+    if j == word_start:
+        return None  # \w+ needs at least one character
+    while j < n and text[j].isspace():
+        j += 1
+    if j >= n or text[j] != "=":
+        return None
+    j += 1
+    while j < n and text[j].isspace():
+        j += 1
+    if j >= n:
+        return None
+    if text[j] in "\"'":
+        quote = text[j]
+        closing = text.find(quote, j + 1)
+        if closing != -1:
+            return closing + 1
+        # No closing quote: the quoted alternatives both fail, but the
+        # alternation's third branch, `[^\s>]+`, does not exclude a quote
+        # character -- fall through to it from the same position, same as
+        # the original regex would.
+    value_start = j
+    while j < n and not text[j].isspace() and text[j] != ">":
+        j += 1
+    return j if j > value_start else None
+
+
+def _strip_on_event_attrs(text: str) -> str:
+    """``text`` with every ``\\s+on<word-chars><ws>=<ws>VALUE`` event-handler
+    attribute removed (``onclick=``, ``onload=``, ...) -- the whitespace
+    before "on" is part of the removed span, same as the old pattern's own
+    leading ``\\s+``.
+
+    A whitespace run not followed by "on" is not a match; no position
+    WITHIN that same run can be either (the characters there are still
+    whitespace, never "o"), so it is checked once, at the run's end,
+    instead of backtracked through one starting position at a time -- the
+    old pattern's `\\s+` retried that backtrack at every position of a long
+    run of whitespace that never led anywhere, quadratic on exactly the
+    admin-authored, no-event-handlers-at-all content this runs on by
+    default.
+    """
+    out = []
+    pos = 0
+    i = 0
+    n = len(text)
+    while i < n:
+        if not text[i].isspace():
+            i += 1
+            continue
+        ws_start = i
+        while i < n and text[i].isspace():
+            i += 1
+        match_end = _on_event_match_end(text, i)
+        if match_end is None:
+            continue
+        out.append(text[pos:ws_start])
+        pos = match_end
+        i = match_end
+    out.append(text[pos:])
+    return "".join(out)
 
 
 def _sanitize_banner_html(html: str) -> str:
@@ -58,9 +184,9 @@ def _sanitize_banner_html(html: str) -> str:
     - on*= event handler attributes (onclick=, onload=, etc.)
     - javascript: / data: URI schemes in href/src/action attributes
     """
-    html = _RE_SCRIPT.sub("", html)
-    html = _RE_IFRAME.sub("", html)
-    html = _RE_ON_EVENT.sub("", html)
+    html = _strip_blocks(html, _SCRIPT_OPEN_RE, _SCRIPT_CLOSE_RE)
+    html = _strip_blocks(html, _IFRAME_OPEN_RE, _IFRAME_CLOSE_RE)
+    html = _strip_on_event_attrs(html)
     html = _RE_JS_URI.sub(lambda m: m.group(0).replace(m.group(1), "#"), html)
     return html
 

@@ -7,22 +7,22 @@ aggregation, sync_state hash, and the disable-sentinel all behave
 correctly.
 """
 
+from contextlib import contextmanager
+from unittest.mock import MagicMock, patch
+
 import duckdb
 import pytest
-from contextlib import contextmanager
-from unittest.mock import patch, MagicMock
 
-from src.db import _ensure_schema
-from src.repositories.table_registry import TableRegistryRepository
-from src.repositories.sync_state import SyncStateRepository
 from connectors.bigquery.access import BqAccess, BqProjects
+from src.repositories.sync_state import SyncStateRepository
+from src.repositories.table_registry import TableRegistryRepository
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture
 def system_db(tmp_path, monkeypatch):
     db_path = tmp_path / "system.duckdb"
-    conn = duckdb.connect(str(db_path))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(db_path))
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
 
     # _run_materialized_pass reads through the module-level factories
@@ -214,7 +214,7 @@ def test_materialized_pass_skips_non_materialized_rows(system_db, stub_bq):
         summary = sync_mod._run_materialized_pass(system_db, stub_bq)
 
     mock_mat.assert_not_called()
-    assert summary == {"materialized": [], "skipped": [], "errors": []}
+    assert summary == {"materialized": [], "skipped": [], "errors": [], "skipped_unchanged": []}
 
 
 def test_materialized_pass_collects_errors_per_row(system_db, stub_bq, tmp_path):
@@ -243,7 +243,7 @@ def test_materialized_pass_collects_errors_per_row(system_db, stub_bq, tmp_path)
 
     from app.api import sync as sync_mod
 
-    def _fake(table_id, sql, bq, output_dir, max_bytes, fetch_timeout_s=None):
+    def _fake(table_id, sql, bq, output_dir, max_bytes, fetch_timeout_s=None, lineage=None):
         if table_id == "bad":
             raise RuntimeError("simulated COPY failure")
         return {"rows": 1, "size_bytes": 100, "query_mode": "materialized"}
@@ -300,13 +300,11 @@ def test_run_sync_keboola_timeout_does_not_skip_materialized(tmp_path, monkeypat
     a dual-source deployment a slow Keboola extractor would silently
     block all materialized parquets and the master-view rebuild until
     the next trigger."""
-    import duckdb
     import subprocess as _sp
-    from src.db import _ensure_schema
+
 
     db_path = tmp_path / "system.duckdb"
-    conn = duckdb.connect(str(db_path))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(db_path))
 
     repo = TableRegistryRepository(conn)
     # One Keboola row (drives the extractor subprocess) + one materialized
@@ -386,12 +384,10 @@ def test_run_sync_runs_materialized_pass_on_bq_only_deployment(
     that case → materialized pass + orchestrator rebuild were dead code.
     Post-fix: run_extractor_subprocess flag skips just the Keboola
     subprocess, and the materialized pass still fires."""
-    import duckdb
-    from src.db import _ensure_schema
+
 
     db_path = tmp_path / "system.duckdb"
-    conn = duckdb.connect(str(db_path))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(db_path))
 
     repo = TableRegistryRepository(conn)
     # Materialized BQ row — would be invisible to list_local('bigquery').
@@ -453,12 +449,10 @@ def test_run_sync_result_sink_captures_materialized_summary(tmp_path, monkeypatc
     materialized pass's skip/error detail (previously visible only in
     server logs) so `app.worker.kinds._run_data_refresh` can thread it
     into `GET /api/jobs/{id}`'s stored result."""
-    import duckdb
-    from src.db import _ensure_schema
+
 
     db_path = tmp_path / "system.duckdb"
-    conn = duckdb.connect(str(db_path))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(db_path))
     repo = TableRegistryRepository(conn)
     repo.register(
         id="m1",
@@ -544,7 +538,7 @@ def test_materialized_pass_max_bytes_yaml_coercion(
 
     captured = {}
 
-    def _spy(table_id, sql, bq, output_dir, max_bytes, fetch_timeout_s=None):
+    def _spy(table_id, sql, bq, output_dir, max_bytes, fetch_timeout_s=None, lineage=None):
         captured["max_bytes"] = max_bytes
         return {"rows": 1, "size_bytes": 100, "query_mode": "materialized"}
 
@@ -598,7 +592,7 @@ def test_materialized_pass_keys_sync_state_by_id_not_name(
 
     captured = {}
 
-    def _spy(table_id, sql, bq, output_dir, max_bytes, fetch_timeout_s=None):
+    def _spy(table_id, sql, bq, output_dir, max_bytes, fetch_timeout_s=None, lineage=None):
         captured["table_id"] = table_id
         return {"rows": 1, "size_bytes": 100, "query_mode": "materialized"}
 

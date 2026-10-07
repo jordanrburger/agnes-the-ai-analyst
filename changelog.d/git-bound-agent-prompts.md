@@ -1,3 +1,0 @@
-### Added
-
-- Agent system prompts can be bound to a file in the instance's Initial Workspace Template repo, so they are edited and reviewed in Git rather than only in the `/agents` builder. Admins bind and unbind from the new **Agent prompts** card on `/admin/prompts`, which lists every agent with its binding, drift and whether the bound file still resolves. While bound, the prompt is read from the repo on every spawn and the agent's owner sees it read-only; every other field stays editable. A bound file that disappears from the repo falls back to the stored prompt rather than leaving the agent without a persona. Requires the Postgres app-state backend.

@@ -8,7 +8,7 @@ short-option's INTEGER value. Now all four invocation orders parse.
 
 from unittest.mock import patch
 
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 
 
 _SCHEMA_PAYLOAD = {

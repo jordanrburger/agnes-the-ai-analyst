@@ -1,5 +1,5 @@
 """Repository for glossary_terms — Keboola semantic-glossary import
-destination (docs/superpowers/specs/2026-07-17-keboola-glossary-import-design.md)."""
+destination (docs/semantic-layer.md)."""
 
 from __future__ import annotations
 

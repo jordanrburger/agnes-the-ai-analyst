@@ -237,6 +237,30 @@ def test_notification_copy_strings():
     }
 
 
+def test_notification_copy_uses_the_brand_the_caller_passes():
+    """TEAG-215 follow-up: a white-labeled instance's own product name, not
+    the literal "Agnes" — this module is a classic, non-module script (see
+    the file header), so it cannot `import` chat_errors.js's `BRAND` and
+    instead takes it as the third argument from `notify()`, which reads
+    `window.AGNES_BRAND_SHORT`. Pinned here on the third argument directly,
+    since the pure region this harness runs has no `window` to read it
+    from."""
+    out = _run(
+        """
+        process.stdout.write(JSON.stringify({
+          branded: notificationCopy({ state: "awaiting_approval" }, "Q3 revenue", "Acme"),
+          blank_brand: notificationCopy({ state: "awaiting_answer" }, "Q3 revenue", "   "),
+          no_brand: notificationCopy({ state: "awaiting_answer" }, "Q3 revenue"),
+        }));
+        """
+    )
+    assert out == {
+        "branded": {"title": "Acme needs your input", "body": "Q3 revenue: approve a tool call"},
+        "blank_brand": {"title": "Agnes needs your input", "body": "Q3 revenue: answer a question"},
+        "no_brand": {"title": "Agnes needs your input", "body": "Q3 revenue: answer a question"},
+    }
+
+
 # --- attentionCount ---------------------------------------------------------
 
 

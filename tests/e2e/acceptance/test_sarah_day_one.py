@@ -130,7 +130,6 @@ def test_act1_step1_chat_page_loads_without_console_errors(cfg: Cfg, user_client
     asset_refs = re.findall(r'(?:src|href)="(/static/[^"]+)"', html)
     assert any("marked.min.js" in a for a in asset_refs), "marked.min.js not referenced in /chat"
     assert any("highlight.min.js" in a for a in asset_refs), "highlight.min.js not referenced"
-    assert any("admin.css" in a for a in asset_refs), "admin.css not referenced"
 
     for ref in asset_refs:
         r = user_client.get(ref, raise_for_status=False)

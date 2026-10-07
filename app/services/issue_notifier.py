@@ -81,10 +81,35 @@ def build_text(row: dict, *, public_base_url: str) -> str:
     # the person reading a mirrored report is almost never its reporter, so
     # without the `Admin` group the two ends are a 403 page and a 404. Saying
     # so before the click is cheaper than a wall after it.
-    lines.append(
-        f"Show: {base}/admin/issues?report={row['number']}  ·  agnes admin issue show {row['number']}  (admin)"
-    )
+    #
+    # The web link is dropped when `/admin/issues` itself would 302 home
+    # (TCRD-396: the issue_reports switch, off by default, gates the PAGE —
+    # never the API this notifier fires from, so a report can still land
+    # while the page that would show it redirects). Checked inline rather
+    # than importing `app.web.router._issue_reporting_available` — a service
+    # module reaching into the web layer for one predicate is the wrong
+    # direction; keep this in step with that gate if it ever changes shape.
+    # The CLI command needs neither switch nor Postgres UI — it stays either way.
+    if _issue_reporting_page_available():
+        lines.append(
+            f"Show: {base}/admin/issues?report={row['number']}  ·  agnes admin issue show {row['number']}  (admin)"
+        )
+    else:
+        lines.append(f"Show: agnes admin issue show {row['number']}  (admin)")
     return "\n".join(lines)
+
+
+def _issue_reporting_page_available() -> bool:
+    """Whether `/admin/issues` renders instead of redirecting home — same
+    predicate as `app.web.router._issue_reporting_available`, duplicated
+    rather than imported (see the call site's comment)."""
+    try:
+        from app.switches import switch_value
+        from src.repositories import use_pg
+
+        return bool(switch_value("issue_reports")) and bool(use_pg())
+    except Exception:  # noqa: BLE001 — decoration only: worst case, an extra dead link
+        return False
 
 
 def notify_issue_filed(row: dict, *, public_base_url: str) -> bool:

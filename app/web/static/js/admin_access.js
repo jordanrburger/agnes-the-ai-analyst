@@ -309,6 +309,60 @@
     return scope !== "everyone" || !SCOPE_WITHHELD_TYPES.has(typeKey);
   }
 
+  /* What the open group already holds of a candidate — `"direct"`,
+     `"inherited"` (through Everyone) or `""` — which decides whether the
+     picker offers it, withholds it, or explains it.
+
+     "Has" used to be one test (`grantOf`, which answers for inherited rows
+     too), and a candidate held either way was dropped from the list. For an
+     Everyone-wide grant that is the wrong answer in a way the reader cannot
+     see: chat is seeded to Everyone on first boot, so on every instance a
+     search for "chat" from any other group answered "Nothing left matches" —
+     which reads as "this cannot be granted here", not "everyone already
+     has it". The row is shown now, explained and unticked, with the way to
+     the grant that actually gives it (`pickerRowHtml`). A DIRECT holding is
+     still withheld: the subtitle promises "everything the group does not
+     have yet", and that row is on the page behind the drawer. */
+  function pickerHolding(groupId, typeKey, resourceId) {
+    const g = grantOf(groupId, typeKey, resourceId);
+    if (!g) return "";
+    return g.inherited ? "inherited" : "direct";
+  }
+
+  /* One row of the Add picker. `entry` is what `pickerCandidates` builds
+     (`{t, i, block, inherited}`); `on` is whether it is ticked.
+
+     An offered row is the button that toggles it. An INHERITED row is not a
+     candidate — nothing on it writes a grant — so it is a plain row with no
+     checkbox and no `data-pk-item`, saying who already gives it and linking
+     where that grant is edited: the same `?by=group&group=` the group's own
+     "and everything Everyone has → Everyone →" line uses, so a revoke that
+     narrows the thing to one group starts from the row that explained it. */
+  function pickerRowHtml(entry, on) {
+    const { t, i, block, inherited } = entry;
+    const key = `${t.type_key}:${i.resource_id}`;
+    const name = `${esc(itemName(i))}${block ? `<span class="ax-r__blk"> · ${esc(block)}</span>` : ""}`;
+    if (inherited) {
+      return `
+            <div class="ax-pk-r ax-pk-r--inherited" data-pk-inherited="${esc(key)}">
+              <span class="ax-pk-r__box ax-pk-r__box--off" aria-hidden="true"></span>
+              ${kindTag(t)}
+              <span class="ax-pk-r__nm">${name}
+                <span class="ax-r__d">Everyone already has this — every account, this group included.
+                  <a class="ax-inherit" href="?by=group&amp;group=${esc(everyoneGroupId() || "")}">Everyone →</a></span>
+              </span>
+            </div>`;
+    }
+    return `
+            <button type="button" class="ax-pk-r ${on ? "is-on" : ""}" data-pk-item="${esc(key)}" aria-pressed="${on}">
+              <span class="ax-pk-r__box" aria-hidden="true">${on ? "✓" : ""}</span>
+              ${kindTag(t)}
+              <span class="ax-pk-r__nm">${name}
+                ${i.description ? `<span class="ax-r__d">${esc(String(i.description).slice(0, 100))}</span>` : ""}
+              </span>
+            </button>`;
+  }
+
   /* Grants a group's members can actually use — DIRECT grants plus the ones
      inherited from Everyone.
 
@@ -540,15 +594,18 @@
   const tierSentence = (typeKey, tier) => {
     const m = READS[typeKey] || {};
     const reads = m.any || m[tier];
-    const head = tier === "required" ? "Required" : "Available";
+    // Same vocabulary as the column key's tier facet (WORDS.tier_automatic /
+    // WORDS.tier_optional) — this used to say "Required"/"Available" here
+    // while the column key said "Automatic"/"Optional" for the same tier.
+    const head = tier === "required" ? (WORDS.tier_automatic || "Automatic") : (WORDS.tier_optional || "Optional");
     if (!reads) {
       return tier === "required"
-        ? "Required — everyone in the group gets it, and cannot opt out"
-        : "Available — each person chooses whether to take it";
+        ? `${head} — everyone in the group gets it, and cannot opt out`
+        : `${head} — each person chooses whether to take it`;
     }
     return tier === "required"
-      ? `Required — their Library will read “${reads}”, and they cannot opt out`
-      : `Available — their Library will read “${reads}”, and it is their choice`;
+      ? `${head} — their Library will read “${reads}”, and they cannot opt out`
+      : `${head} — their Library will read “${reads}”, and it is their choice`;
   };
 
   //: The thing a Revoke confirm is about to take away, named. Falls back to
@@ -3316,6 +3373,7 @@
     }
     const rows = [];
     let filesTruncated = false;
+    let filesTotal = null;
     for (const t of (overview.resources || [])) {
       if (!BUNDLE_LEAD.has(t.type_key)) continue;
       if (facetOn("kind") && !facetHas("kind", t.type_key)) continue;
@@ -3325,7 +3383,17 @@
         // preview PLUS every file that already carries a grant, never the
         // whole collection — said once below rather than the reader
         // wondering why a file they remember uploading is not in the list.
-        if (t.type_key === "corpus_file" && b.items_truncated) filesTruncated = true;
+        // `items_total` (sent alongside) is the actual count, so the note
+        // can say "12 of 340 files shown" instead of just "not all files".
+        if (t.type_key === "corpus_file") {
+          // Sum every collection's total, truncated or not — the note
+          // describes the file count across the WHOLE overview once any
+          // one collection truncates, so a complete collection sitting
+          // beside a truncated one must still be counted in (Devin review,
+          // #2732).
+          if (typeof b.items_total === "number") filesTotal = (filesTotal || 0) + b.items_total;
+          if (b.items_truncated) filesTruncated = true;
+        }
         for (const i of (b.items || [])) {
           const hay = `${i.name || ""} ${i.slug || ""} ${i.resource_id || ""} ${i.owner_email || ""} ${b.name || ""} ${t.type_display || ""}`.toLowerCase();
           if (q && !hay.includes(q)) continue;
@@ -3336,7 +3404,9 @@
       }
     }
     const truncatedNote = filesTruncated
-      ? `<div class="ax-empty">Files: showing granted files plus a preview of the rest — not
+      ? `<div class="ax-empty">Files: showing granted files plus a preview of the rest${
+           filesTotal != null ? ` (${filesTotal} total)` : ""
+         } — not
            every file on the instance. Use a group's <b>+ Add</b> and search by name to find one
            that is not listed here.</div>`
       : "";
@@ -4597,7 +4667,11 @@
     for (const t of (overview.resources || [])) {
       for (const b of (t.blocks || [])) {
         for (const i of (b.items || [])) {
-          if (grantOf(pickerState.group, t.type_key, i.resource_id)) continue;
+          // Held directly: not a candidate, and already a row on the page
+          // behind this drawer. Held through Everyone: shown, explained,
+          // never offered — see `pickerHolding`.
+          const held = pickerHolding(pickerState.group, t.type_key, i.resource_id);
+          if (held === "direct") continue;
           if (!addableAtScope(t.type_key, pickerState.scope)) continue;
           const hay = `${i.name || ""} ${i.slug || ""} ${i.resource_id || ""} ${i.owner_email || ""} ${b.name || ""} ${t.type_display || ""}`.toLowerCase();
           if (q && !hay.includes(q)) continue;
@@ -4606,7 +4680,10 @@
           const fam = t.family || "knowledge";
           if (pickerState.fam && fam !== pickerState.fam) continue;
           if (!out.has(fam)) out.set(fam, []);
-          out.get(fam).push({ t, i, block: (b.name && b.name !== t.type_display) ? b.name : "" });
+          out.get(fam).push({
+            t, i, block: (b.name && b.name !== t.type_display) ? b.name : "",
+            inherited: held === "inherited",
+          });
         }
       }
     }
@@ -4617,9 +4694,10 @@
       if (!out.has(fam)) out.set(fam, []);
       for (const i of pickerRemoteFiles.items) {
         if (seenCorpusFileIds.has(i.resource_id)) continue;
-        if (grantOf(pickerState.group, "corpus_file", i.resource_id)) continue;
+        const held = pickerHolding(pickerState.group, "corpus_file", i.resource_id);
+        if (held === "direct") continue;
         seenCorpusFileIds.add(i.resource_id);
-        out.get(fam).push({ t: corpusFileType, i, block: i.block_name || "" });
+        out.get(fam).push({ t: corpusFileType, i, block: i.block_name || "", inherited: held === "inherited" });
       }
     }
     return out;
@@ -4713,18 +4791,9 @@
             <span class="fbar-group__title">${esc(f.display_name)}</span>
             <span class="fbar-group__n">${rows.length}</span>
           </button>
-          ${rows.map(({ t, i, block }) => {
-            const key = `${t.type_key}:${i.resource_id}`;
-            const on = pickerState.chosen.has(key);
-            return `
-            <button type="button" class="ax-pk-r ${on ? "is-on" : ""}" data-pk-item="${esc(key)}" aria-pressed="${on}">
-              <span class="ax-pk-r__box" aria-hidden="true">${on ? "✓" : ""}</span>
-              ${kindTag(t)}
-              <span class="ax-pk-r__nm">${esc(itemName(i))}${block ? `<span class="ax-r__blk"> · ${esc(block)}</span>` : ""}
-                ${i.description ? `<span class="ax-r__d">${esc(String(i.description).slice(0, 100))}</span>` : ""}
-              </span>
-            </button>`;
-          }).join("")}
+          ${rows.map((entry) =>
+            pickerRowHtml(entry, pickerState.chosen.has(`${entry.t.type_key}:${entry.i.resource_id}`))
+          ).join("")}
         </div>`;
       }).join("");
     }
@@ -4972,11 +5041,20 @@
     // not the whole list" — said once, here, rather than the reader
     // discovering it by counting rows against a total they cannot see. Only
     // files ever truncate; every other kind's projection is listed in full.
-    const filesTruncated = ((overview.resources || []).find((t) => t.type_key === "corpus_file")?.blocks || [])
-      .some((b) => b.items_truncated);
+    const fileBlocksForTotal = ((overview.resources || []).find((t) => t.type_key === "corpus_file")?.blocks || []);
+    const filesTruncated = fileBlocksForTotal.some((b) => b.items_truncated);
     if (filesTruncated) {
+      // Sum every collection's total, truncated or not — same fix as
+      // renderBundles' `filesTotal` above (Devin review, #2732): the note
+      // describes the file count across the whole overview once any ONE
+      // collection truncates, so a complete collection must still count.
+      const truncatedTotal = fileBlocksForTotal.reduce(
+        (sum, b) => (typeof b.items_total === "number" ? sum + b.items_total : sum),
+        0,
+      );
+      const totalNote = truncatedTotal > 0 ? ` (${truncatedTotal} total)` : "";
       els.sub.textContent += (els.sub.textContent ? " " : "")
-        + "Files: only a preview is listed — type 2+ characters to search every file by name.";
+        + `Files: only a preview is listed${totalNote} — type 2+ characters to search every file by name.`;
     }
     pickerRemoteFiles = { q: "", items: [], token: pickerRemoteFiles.token };
     paintPicker();

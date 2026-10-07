@@ -24,6 +24,8 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 
 def _event(
     *,
@@ -89,6 +91,8 @@ def _seed_summary(repo, session_file: str, username: str, **over) -> None:
         "mcp_calls": over.get("mcp_calls", 0),
         "subagent_dispatches": over.get("subagent_dispatches", 0),
         "primary_model": over.get("primary_model", "claude-x"),
+        "input_tokens": over.get("input_tokens", 0),
+        "output_tokens": over.get("output_tokens", 0),
     }
     repo.upsert_summary(summary, processor_version=1)
 
@@ -362,6 +366,71 @@ def test_sessions_kpis(seeded_app_both):
     assert round(body["tool_error_rate"], 4) == round(2 / 18, 4)
 
 
+def test_sessions_cost_is_priced_per_model_from_reconciled_turns(seeded_app_both):
+    from src.llm_pricing import cost_usd
+    from src.repositories import usage_repo
+
+    backend = seeded_app_both["backend"]
+    _seed_summary(
+        usage_repo(),
+        "alice@test.com/mixed.jsonl",
+        "alice@test.com",
+        primary_model="claude-opus-4-7",
+        input_tokens=300,
+        output_tokens=30,
+    )
+    if backend == "pg":
+        from src.repositories import usage_turns_repo
+
+        usage_turns_repo().insert_batch(
+            [
+                {
+                    "session_file": "alice@test.com/mixed.jsonl",
+                    "turn_uuid": "t1",
+                    "model": "claude-opus-4-7",
+                    "input_tokens": 100,
+                    "output_tokens": 10,
+                },
+                {
+                    "session_file": "alice@test.com/mixed.jsonl",
+                    "turn_uuid": "t2",
+                    "model": "claude-haiku-4-5",
+                    "input_tokens": 200,
+                    "output_tokens": 20,
+                },
+            ]
+        )
+
+    client, headers = seeded_app_both["client"], _h(seeded_app_both["admin_token"])
+    listing = client.get("/api/admin/sessions/list", headers=headers)
+    kpis = client.get("/api/admin/sessions/kpis", headers=headers)
+    assert listing.status_code == 200, listing.text
+    assert kpis.status_code == 200, kpis.text
+    (row,) = listing.json()["rows"]
+    body = kpis.json()
+
+    if backend == "pg":
+        expected = cost_usd(model="claude-opus-4-7", input_tokens=100, output_tokens=10) + cost_usd(
+            model="claude-haiku-4-5", input_tokens=200, output_tokens=20
+        )
+        assert row["cost_basis"] == "per_model"
+        assert [m["model"] for m in row["cost_models"]] == ["claude-haiku-4-5", "claude-opus-4-7"]
+        assert body["cost_basis"] == "per_model"
+        assert body["per_model_sessions"] == 1
+    else:
+        expected = cost_usd(model="claude-opus-4-7", input_tokens=300, output_tokens=30)
+        assert row["cost_basis"] == "primary_model"
+        assert row.get("cost_models") is None
+        assert body["cost_basis"] == "primary_model"
+        assert body["per_model_sessions"] == 0
+    assert row["cost_usd"] == pytest.approx(expected)
+    assert body["cost_usd_total"] == pytest.approx(expected)
+    assert body["tokens_total"] == 330
+    points = body["trend"]["points"]
+    assert sum(p["cost_usd"] or 0 for p in points) == pytest.approx(body["cost_usd_total"])
+    assert sum(p["tokens"] for p in points) == body["tokens_total"]
+
+
 def test_sessions_facets(seeded_app_both):
     from src.repositories import usage_repo
 
@@ -380,3 +449,32 @@ def test_sessions_facets(seeded_app_both):
     assert {"alice@test.com", "bob@test.com"} <= user_values
     model_values = {m["value"] for m in body["models"]}
     assert {"claude-sonnet", "claude-haiku"} <= model_values
+
+
+def test_telemetry_matches_nothing_and_upload_equals_cli_without_telemetry_rows(seeded_app_both):
+    from src.repositories import usage_repo
+
+    repo = usage_repo()
+    _seed_summary(repo, "alice@test.com/s1.jsonl", "alice@test.com")
+    repo.upsert_summary(
+        {
+            "session_file": "u-1/chat-c1.jsonl",
+            "session_id": "c1",
+            "username": "alice@test.com",
+            "started_at": datetime.now(timezone.utc),
+        },
+        processor_version=1,
+    )
+    client, headers = seeded_app_both["client"], _h(seeded_app_both["admin_token"])
+
+    def total(source):
+        r = client.get("/api/admin/sessions/list", headers=headers, params={"source": source})
+        assert r.status_code == 200, r.text
+        return r.json()["total"]
+
+    assert total("telemetry") == 0
+    assert total("upload") == total("cli") == 1
+    rows = client.get("/api/admin/sessions/list", headers=headers).json()["rows"]
+    assert {
+        (r["source"], r["identity"], r["subagent_tokens"]) for r in rows if r["session_file"].endswith("s1.jsonl")
+    } == {("upload", "verified", None)}

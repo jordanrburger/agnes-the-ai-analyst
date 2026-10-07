@@ -51,6 +51,13 @@ E2E gotchas learned the hard way:
   containers through the apps-runner sidecar
   (`test_docker_sandbox_smoke.py`); set it only with the sidecar up and
   the `agnes-chat-sandbox` image built.
+- `AGNES_E2E_PG=1` — layers `tests/e2e/docker-compose.e2e.pg.yml` on the
+  base stack: Postgres app-state (+ a one-shot `alembic upgrade head`), the
+  `mock-mcp` service (`tests/e2e/mock_github_mcp.py`, published on
+  `127.0.0.1:${AGNES_E2E_MOCK_MCP_PORT:-8765}`), agent profiles + inbound
+  triggers on, a test-only `AGNES_VAULT_KEY`. Required by every suite that
+  touches a Postgres-only feature (A3), today
+  `test_autonomous_agent_flow.py`.
 - Playwright tests additionally need `playwright install chromium`.
 
 CI equivalents: `ci.yml` (unit+parity, every PR), `e2e-nightly.yml`
@@ -62,9 +69,11 @@ CI equivalents: `ci.yml` (unit+parity, every PR), `e2e-nightly.yml`
 1. **Stale venv first.** A burst of `ModuleNotFoundError` / import-time
    failures (a `No module named …` for something in the project's
    dependencies) almost always means the venv predates a dependency
-   change — `.venv/bin/python -m pip install ".[dev]"`
-   and re-run before reading a single traceback.
-2. **Reproduce on clean `main`** (`git stash`) before blaming the diff.
+   change — with the venv activated, `uv pip install
+   ".[dev,server,extraction,session-analysis]"` and re-run before reading a
+   single traceback.
+2. **Reproduce on clean `main`** (a detached worktree at `origin/main` —
+   never a bare `git stash`) before blaming the diff.
 3. **One failing test ≠ one bug.** Group failures by first divergent frame;
    report clusters, not 18 copy-pasted tracebacks.
 4. Docker build failures: rebuild with
@@ -119,6 +128,35 @@ Live instance, manual:
       tool fires, result renders; as a non-granted user → tool absent.
 - [ ] Mutating tools respect the mutation gate / rate limits (`app/api/mcp_policy.py`).
 - [ ] Dev rehearsal without a real CRM: `scripts/dev/mock_crm_mcp_server.py`.
+
+### Autonomous agents (credentials, approvals, triggers, outcomes)
+
+Automated, unit: `.venv/bin/pytest tests/ -k "agent_credential or tool_approval
+or agent_trigger or run_outcome or fake_mcp_call" -q` (+ `tests/db_pg/` for the
+PG repos). End to end, free (fake agent, real sandbox, Postgres, mock MCP):
+
+    docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox
+    AGNES_E2E=1 AGNES_E2E_PG=1 AGNES_E2E_FAKE_AGENT=1 AGNES_E2E_DOCKER=1 \
+      ANTHROPIC_API_KEY=dummy \
+      .venv/bin/pytest tests/e2e/test_autonomous_agent_flow.py --timeout=1800 -v
+
+The fake agent is driven by `__mcp_call__:<sandbox tool name>:<json args>`
+(found anywhere in the prompt, so a trigger template can carry it); the
+sandbox name of a passthrough tool is `mcp__agnes__<source_name>.<exposed_name>`.
+What the suite asserts, and what to check by hand on a live instance:
+- [ ] A signed `agnes`-verifier delivery → `202 accepted` + `run_id`; the run
+      reaches `succeeded` with `trigger_kind: webhook`.
+- [ ] The upstream MCP server saw the **agent's** credential
+      (`PUT /api/v1/agents/{id}/credentials/mcp_source/{source}`), never the
+      owner's shared one — for an all-`'all'` agent (owner JWT +
+      `chat_session_id`) and a `'selected'` one (AgentPrincipal) alike; the
+      owner calling the tool directly still sends the shared one.
+- [ ] Replaying a delivery id → `202 duplicate` with the same `run_id` and no
+      second upstream call; a bad signature → `401`.
+- [ ] Removing the tool approval → the unattended call is denied
+      (`mcp_call denied: …`), nothing reaches the upstream.
+- [ ] `POST /api/v1/agents/{slug}/runs/{run_id}/outcome` `pr_merged` → the
+      run's `outcome.external_outcome` carries it.
 
 ### Onboarding tour
 

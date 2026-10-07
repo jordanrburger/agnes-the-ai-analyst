@@ -87,7 +87,7 @@
   /* The colour and initials are hydrated from AgnesIdentity (js/identity.js),
      the same derivation the /admin/users row uses — so the circle the admin
      clicked is the circle they land on. `--ds-surface-sunken` is the resting
-     state before that script has run, never a second colour scheme. */
+     state until renderAvatar() runs, never a second colour scheme. */
   .ud-ava {
     width: 52px; height: 52px; border-radius: 50%; flex-shrink: 0;
     display: grid; place-items: center;
@@ -98,6 +98,23 @@
   .ud-name-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .ud-head h1 { overflow-wrap: anywhere; }
   .ud-mail { font-size: 14px; color: var(--ds-text-secondary); margin: 4px 0 0; word-break: break-all; }
+  .ud-name-view { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .ud-name-edit { display: flex; align-items: center; gap: 8px; }
+  .ud-name-view[hidden], .ud-name-edit[hidden] { display: none; }
+  .ud-name-input { font: inherit; font-size: 20px; font-weight: 650; min-width: 0; width: min(320px, 60vw);
+                   padding: 4px 10px; border: 1px solid var(--ds-primary); border-radius: 9px;
+                   background: var(--ds-surface); color: var(--ds-text-primary); outline: none; }
+  .ud-name-input:focus { box-shadow: 0 0 0 3px var(--ds-primary-light); }
+  .ud-name-btn { font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; padding: 4px 11px;
+                 border-radius: var(--ds-radius-btn); border: 1px solid var(--ds-border);
+                 background: var(--ds-surface); color: var(--ds-text-secondary); }
+  .ud-name-btn:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
+  .ud-name-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+                  width: 28px; height: 28px; padding: 0; cursor: pointer;
+                  border-radius: var(--ds-radius-btn); border: 1px solid var(--ds-border);
+                  background: var(--ds-surface); color: var(--ds-text-muted); }
+  .ud-name-icon svg { width: 15px; height: 15px; }
+  .ud-name-icon:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
   /* The account's bookkeeping — when it started, when it last pulled data.
      One line of quiet facts under the address, not four rows of a card: each
      is a single value that needs no label to be read. */
@@ -315,7 +332,20 @@
           {# The name if there is one, the address if there is not — the same
              rule the people list applies to its name cell, so a row with no
              display name doesn't render an em dash as a title. #}
-          <h1 class="page-title">{{ target_user.name or target_user.email }}</h1>
+          <span class="ud-name-view" id="ud-name-view">
+            <h1 class="page-title" id="ud-name-text">{{ target_user.name or target_user.email }}</h1>
+            <button type="button" class="ud-name-icon" id="ud-name-edit-btn"
+                    aria-label="Edit display name" title="Edit display name">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            </button>
+          </span>
+          <span class="ud-name-edit" id="ud-name-edit" hidden>
+            <input type="text" id="ud-name-input" class="ud-name-input"
+                   value="{{ target_user.name or '' }}" maxlength="120"
+                   aria-label="Display name" autocomplete="off">
+            <button type="button" class="ud-name-btn" id="ud-name-save-btn">Save</button>
+            <button type="button" class="ud-name-btn" id="ud-name-cancel-btn">Cancel</button>
+          </span>
           {# Server-rendered from the stored row so the state is right on the
              first paint; `renderHeader()` keeps it in step after a toggle. #}
           <span class="ud-state {{ 'is-ok' if target_user.active else 'is-danger' }}"
@@ -324,7 +354,7 @@
              account is Workspace-managed. #}
           <span class="ud-state is-info" id="sso-pill" hidden>Google Workspace</span>
         </div>
-        {% if target_user.name %}<p class="ud-mail">{{ target_user.email }}</p>{% endif %}
+        <p class="ud-mail" id="ud-mail"{% if not target_user.name %} hidden{% endif %}>{{ target_user.email }}</p>
         <p class="ud-facts">
           {%- if target_user.created_at %}Member since {{ target_user.created_at | string | truncate(10, true, '') }}{% else %}Join date unknown{% endif -%}
           {% if target_user.last_pull_at %} · Last pulled data {{ target_user.last_pull_at | string | truncate(10, true, '') }}{% else %} · Never pulled data{% endif %}
@@ -679,11 +709,11 @@ function esc(s) {
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
-// datetime.js is loaded `defer`, so window.AgnesTime does not exist until
-// parsing finishes — but this script starts its fetches during parse. A fast
-// endpoint (the tokens list) can resolve first and would otherwise throw
-// here, aborting that section's render mid-loop with no visible error.
-// Fall back to the raw timestamp rather than taking the whole section down.
+// datetime.js loads from <head> precisely so this cannot race (a fast
+// endpoint used to resolve before a deferred script had run, throwing here and
+// aborting that section's render mid-loop with no visible error). The fallback
+// stays: a blocked or failed script asset should cost the pretty format, not
+// the section.
 function fmtDate(s) {
   if (!s) return "-";
   const T = window.AgnesTime;
@@ -728,11 +758,10 @@ let allGroups = [];       // for the add-to-group dropdown
 
 // ── Identity circle ───────────────────────────────────────────────────────
 // The SAME derivation /admin/users and /admin/adoption use (js/identity.js),
-// so the circle the admin clicked is the circle they land on. identity.js is
-// deferred, so this runs from loadAll() (post-DOMContentLoaded).
+// so the circle the admin clicked is the circle they land on.
 function renderAvatar() {
   const el = document.getElementById("ud-avatar");
-  if (!el || !window.AgnesIdentity) return;
+  if (!el) return;
   el.textContent = window.AgnesIdentity.initials(el.dataset.seedName);
   el.style.background = window.AgnesIdentity.avatarColor(el.dataset.seedColor);
 }
@@ -1065,6 +1094,71 @@ async function loadEffectiveAccess() {
   content.innerHTML = html + tablesBand;
 }
 
+const nameView = document.getElementById("ud-name-view");
+const nameEdit = document.getElementById("ud-name-edit");
+const nameInput = document.getElementById("ud-name-input");
+const nameSaveBtn = document.getElementById("ud-name-save-btn");
+let savedName = nameInput.value;
+
+function closeNameEditor() {
+  nameEdit.hidden = true;
+  nameView.hidden = false;
+}
+
+function renderName(saved) {
+  const shown = saved.name || saved.email;
+  document.getElementById("ud-name-text").textContent = shown;
+  document.getElementById("ud-mail").hidden = !saved.name;
+  document.getElementById("ud-avatar").dataset.seedName = shown || "?";
+  renderAvatar();
+}
+
+async function saveName() {
+  if (nameSaveBtn.disabled) return;
+  const name = nameInput.value;
+  nameSaveBtn.disabled = true;
+  try {
+    let r;
+    try {
+      r = await fetch(USER_API, {
+        method: "PATCH", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+    } catch (_e) {
+      toast("Rename failed: network error. Please try again.", "error");
+      return;
+    }
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      toast("Rename failed: " + (typeof err.detail === "string" ? err.detail : r.status), "error");
+      return;
+    }
+    const saved = await r.json();
+    savedName = saved.name || "";
+    if (userState) userState.name = saved.name;
+    renderName(saved);
+    closeNameEditor();
+    toast("Name updated", "success");
+  } finally {
+    nameSaveBtn.disabled = false;
+  }
+}
+
+document.getElementById("ud-name-edit-btn").addEventListener("click", () => {
+  nameInput.value = savedName;
+  nameView.hidden = true;
+  nameEdit.hidden = false;
+  nameInput.focus();
+  nameInput.select();
+});
+document.getElementById("ud-name-cancel-btn").addEventListener("click", closeNameEditor);
+nameSaveBtn.addEventListener("click", saveName);
+nameInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") saveName();
+  if (e.key === "Escape") closeNameEditor();
+});
+
 // ── Account actions ───────────────────────────────────────────────────────
 document.getElementById("reset-pw-btn").addEventListener("click", async () => {
   if (!(await confirmModal({ message: "Send password reset link to " + (userState && userState.email) + "?", danger: false }))) return;
@@ -1391,17 +1485,22 @@ function revealHash() {
 window.addEventListener("hashchange", revealHash);
 
 async function loadAll() {
-  renderAvatar();
+  // Contained on purpose: the avatar is one circle, and every section below
+  // is the actual page. identity.js is loaded from <head> so it is there on
+  // any normal load, but a blocked or failed asset must cost the circle —
+  // not leave the whole account stuck on loading placeholders, which is what
+  // an uncaught throw here would do before a single fetch had started.
+  try { renderAvatar(); } catch (e) { console.error("avatar:", e); }
   await Promise.all([loadUser(), loadMemberships(), loadGroups(), loadEffectiveAccess(), loadTokens(), loadSessions(), loadActivity()]);
   // The sections render after the fetches, so scroll once the content is
   // actually there.
   revealHash();
 }
 
-// Wait for DOMContentLoaded: deferred scripts (datetime.js → window.AgnesTime,
-// identity.js → window.AgnesIdentity) execute just before it fires, so every
-// section formats timestamps with the shared helper and the avatar gets its
-// shared derivation instead of racing them. fmtDate stays defensive regardless.
+// Wait for DOMContentLoaded so every section renders into a parsed document.
+// The shared helpers (window.AgnesTime, window.AgnesIdentity) are no longer
+// part of that wait — they load from <head>, see _shared_globals.html — but
+// fmtDate and the renderAvatar call above stay defensive.
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", loadAll, { once: true });
 } else {

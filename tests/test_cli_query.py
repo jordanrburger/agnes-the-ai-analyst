@@ -8,7 +8,7 @@ from unittest.mock import patch, MagicMock
 
 from click.testing import CliRunner as ClickCliRunner
 from typer.main import get_command
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 from cli.main import app
 
 runner = CliRunner()
@@ -128,6 +128,20 @@ class TestRemoteQuery:
         assert "dry-run estimate" in result.stderr
         # 4.5e9 bytes ~= 4.2 GB
         assert "GB" in result.stderr
+
+    def test_job_basis_bytes_are_not_labelled_dry_run(self):
+        payload = {
+            "columns": ["id"],
+            "rows": [[1]],
+            "truncated": False,
+            "bytes_scanned": 4_500_000_000,
+            "bytes_scanned_basis": "job",
+        }
+        with patch("cli.client.api_post", return_value=_resp(200, payload)):
+            result = split_runner.invoke(click_app, ["query", "SELECT id FROM web_sessions", "--remote"])
+        assert result.exit_code == 0
+        assert "dry-run" not in result.stderr
+        assert "BigQuery reported" in result.stderr
 
     def test_remote_query_no_bytes_scanned_notice_when_none(self):
         """#393: local-style payload (bytes_scanned None) emits no notice."""

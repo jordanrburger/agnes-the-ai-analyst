@@ -19,14 +19,14 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime, timezone
-from typing import List, Optional
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.api.tokens import CreateTokenRequest, CreateTokenResponse, mint_pat
 from app.auth.access import require_admin
+from app.auth.pat_resolver import TELEMETRY_SCOPE
 from app.auth.dependencies import require_session_token
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, use_pg, users_repo
@@ -63,14 +63,14 @@ class CreateServiceAccountRequest(BaseModel):
 
 class ServiceAccountResponse(BaseModel):
     id: str
-    name: Optional[str] = None
+    name: str | None = None
     email: str
     active: bool
     created_at: str
-    deactivated_at: Optional[str] = None
+    deactivated_at: str | None = None
     token_count: int = 0
-    last_used_at: Optional[str] = None
-    soonest_expiry: Optional[str] = None
+    last_used_at: str | None = None
+    soonest_expiry: str | None = None
 
 
 def _to_response(row: dict) -> ServiceAccountResponse:
@@ -129,7 +129,7 @@ async def create_service_account(
     return _to_response(repo.get_by_id(account_id))
 
 
-@router.get("", response_model=List[ServiceAccountResponse])
+@router.get("", response_model=list[ServiceAccountResponse])
 async def list_service_accounts(
     admin: dict = Depends(require_admin),
 ):
@@ -160,12 +160,19 @@ async def mint_service_account_token(
     treats any `users` row as a first-class PAT holder regardless of `kind`).
     """
     account = _get_service_account_or_404(service_account_id)
+    if payload.scope == TELEMETRY_SCOPE and payload.ttl_seconds is not None:
+        raise HTTPException(status_code=400, detail="A telemetry token never expires; ttl_seconds is not allowed")
     result = mint_pat(account["id"], account["email"], payload)
     log_safe(
         user_id=admin["id"],
         action="token.create",
         resource=f"token:{result.id}",
-        params={"name": payload.name, "surface": payload.surface, "for_user_id": account["id"]},
+        params={
+            "name": payload.name,
+            "surface": payload.surface,
+            "scope": payload.scope,
+            "for_user_id": account["id"],
+        },
     )
     return result
 
@@ -196,7 +203,7 @@ async def update_service_account(
         repo.update(
             id=account["id"],
             active=False,
-            deactivated_at=datetime.now(timezone.utc),
+            deactivated_at=datetime.now(UTC),
             deactivated_by=admin["id"],
         )
     log_safe(
@@ -206,3 +213,49 @@ async def update_service_account(
         params={"email": account["email"]},
     )
     return _to_response(repo.get_by_id(account["id"]))
+
+
+class ArtifactAudienceRequest(BaseModel):
+    """``None`` clears the account's authority to back a ``shared`` artifact
+    entirely; ``[]`` is a real, narrower value — "may serve no group" — see
+    ``src.repositories.users_pg.UsersPgRepository.set_artifact_audience``."""
+
+    group_ids: list[str] | None = None
+
+
+class ArtifactAudienceResponse(BaseModel):
+    service_account_id: str
+    group_ids: list[str] | None = None
+
+
+@router.put("/{service_account_id}/artifact-audience", response_model=ArtifactAudienceResponse)
+async def set_service_account_artifact_audience(
+    service_account_id: str,
+    payload: ArtifactAudienceRequest,
+    admin: dict = Depends(require_admin),
+):
+    """Name the groups this service account may serve artifact live data to
+    (Task 4, spec §2.1/§2.3) — what an artifact's ``shared`` data-mode
+    setting and the sharing API's audience rule both check against."""
+    account = _get_service_account_or_404(service_account_id)
+    users_repo().set_artifact_audience(account["id"], payload.group_ids)
+    log_safe(
+        user_id=admin["id"],
+        action="artifact.audience.update",
+        resource=f"user:{account['id']}",
+        params={"group_ids": payload.group_ids},
+    )
+    return ArtifactAudienceResponse(
+        service_account_id=account["id"], group_ids=users_repo().artifact_audience(account["id"])
+    )
+
+
+@router.get("/{service_account_id}/artifact-audience", response_model=ArtifactAudienceResponse)
+async def get_service_account_artifact_audience(
+    service_account_id: str,
+    admin: dict = Depends(require_admin),
+):
+    account = _get_service_account_or_404(service_account_id)
+    return ArtifactAudienceResponse(
+        service_account_id=account["id"], group_ids=users_repo().artifact_audience(account["id"])
+    )

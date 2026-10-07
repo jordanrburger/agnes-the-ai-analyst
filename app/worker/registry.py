@@ -29,8 +29,9 @@ LIGHT_LANE = "light"
 #: (``_EXTRACTION_CONCURRENCY``) lives in ``app/worker/runtime.py`` next to
 #: the other two lane-concurrency constants.
 EXTRACTION_LANE = "extraction"
+AGENT_LANE = "agent"
 
-_VALID_LANES = (HEAVY_LANE, LIGHT_LANE, EXTRACTION_LANE)
+_VALID_LANES = (HEAVY_LANE, LIGHT_LANE, EXTRACTION_LANE, AGENT_LANE)
 
 
 @dataclass
@@ -118,13 +119,15 @@ JOB_MAX_ATTEMPTS_BY_KIND: dict[str, int] = {
 }
 
 
-def job_max_attempts(kind: str) -> int:
+def job_max_attempts(kind: str, payload: dict | None = None) -> int:
     """The ``max_attempts`` an ``enqueue()`` call for ``kind`` should pass —
     :data:`JOB_MAX_ATTEMPTS_BY_KIND`'s override when one exists, otherwise
     :data:`DEFAULT_JOB_MAX_ATTEMPTS`. ONE shared helper so every enqueue
     call site reads the same number instead of repeating (and inevitably
     drifting) a per-call literal.
     """
+    if kind == "agent_response" and (payload or {}).get("mode") == "fresh":
+        return 1
     return JOB_MAX_ATTEMPTS_BY_KIND.get(kind, DEFAULT_JOB_MAX_ATTEMPTS)
 
 

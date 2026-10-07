@@ -36,6 +36,16 @@
       "port": 9000
     },
     {
+      "name": "agnes-web-dev",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--dir",
+        "web",
+        "dev"
+      ],
+      "port": 5173
+    },
+    {
       "name": "agnes-dev-kai",
       "runtimeExecutable": "env",
       "runtimeArgs": [
@@ -109,6 +119,16 @@
         ".env"
       ],
       "port": 8001
+    },
+    {
+      "name": "patterns-storybook",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--dir",
+        "web",
+        "storybook"
+      ],
+      "port": 6006
     }
   ]
 }

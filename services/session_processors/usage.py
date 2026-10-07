@@ -3,7 +3,6 @@ Claude Code session jsonls. See Phase A.3 of platform-telemetry epic."""
 
 from __future__ import annotations
 
-import hashlib
 import logging
 from pathlib import Path
 
@@ -11,20 +10,22 @@ import duckdb
 
 from services.session_pipeline.contract import ProcessorResult
 from services.session_pipeline.lib import parse_jsonl
+from services.session_processors.telemetry_merge import hand_off_to_store
 from services.session_processors.usage_lib import (
+    PROCESSOR_SURFACE,
+    TOKEN_COLUMNS,
     USAGE_PROCESSOR_VERSION,
     MarketplaceItemLookup,
     compute_summary,
     iter_events,
     iter_turn_usage,
+    usage_event_rows,
 )
-
 from src.repositories import (
     usage_repo,
     usage_turns_repo,
     use_pg,
 )
-
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,12 @@ _logged_turns_unavailable = False
 #: persist (with cache tokens the export itself does not carry), so emitting
 #: here would mint a second, differently-keyed copy of every one of them.
 _CHAT_SESSION_PREFIX = "chat-"
+
+
+def turn_surface(turns: list[dict]) -> str:
+    if any(isinstance(turn, dict) and turn.get("client") == "codex" for turn in turns):
+        return "codex"
+    return PROCESSOR_SURFACE
 
 
 class UsageProcessor:
@@ -60,6 +67,9 @@ class UsageProcessor:
         user_id: str | None = None,
     ) -> ProcessorResult:
         turns = parse_jsonl(session_path)
+        handed_off = hand_off_to_store(session_key, session_path.name, user_id, turns)
+        if handed_off:
+            return ProcessorResult(items_count=handed_off)
         events = list(iter_events(turns))
 
         # Derive session_id from first turn that carries one
@@ -70,47 +80,14 @@ class UsageProcessor:
                 session_id = sid
                 break
 
-        lookup = MarketplaceItemLookup()
-        rows = []
-        for e in events:
-            source, parent_plugin, _local, _type = lookup.resolve(e)
-            # `usage_events.ref_id` carries the parent plugin name (curated)
-            # or '' (flea standalone / builtin). Empty string normalised to
-            # NULL for backwards compat with admin telemetry endpoints that
-            # filter `ref_id IS NOT NULL`.
-            ref_id = parent_plugin or None
-            # Stable dedup key: session_id + event_uuid + tool_id + event_type + tool_name + command_name.
-            # tool_id (tu_xxx) disambiguates parallel tool_use items in the same assistant turn
-            # that share the same event_uuid, event_type, and tool_name.
-            id_input = (
-                f"{session_id}|{e.event_uuid or ''}|{e.tool_id or ''}"
-                f"|{e.event_type}|{e.tool_name or ''}"
-                f"|{e.command_name or ''}"
-            )
-            event_id = hashlib.sha256(id_input.encode()).hexdigest()
-            rows.append(
-                {
-                    "id": event_id,
-                    "session_id": session_id,
-                    "session_file": session_key,
-                    "username": username,
-                    "user_id": user_id,
-                    "event_uuid": e.event_uuid,
-                    "parent_uuid": e.parent_uuid,
-                    "event_type": e.event_type,
-                    "tool_name": e.tool_name,
-                    "skill_name": e.skill_name,
-                    "subagent_type": e.subagent_type,
-                    "command_name": e.command_name,
-                    "is_error": e.is_error,
-                    "source": source,
-                    "ref_id": ref_id,
-                    "model": e.model,
-                    "cwd": e.cwd,
-                    "occurred_at": e.occurred_at,
-                    "processor_version": USAGE_PROCESSOR_VERSION,
-                }
-            )
+        rows = usage_event_rows(
+            events,
+            session_id=session_id,
+            session_file=session_key,
+            username=username,
+            user_id=user_id,
+            lookup=MarketplaceItemLookup(),
+        )
 
         summary = compute_summary(turns, rows)
         summary["session_file"] = session_key
@@ -205,18 +182,43 @@ class UsageProcessor:
                     summary["cache_creation_tokens"] = totals["cache_creation_tokens"]
                 return 0
 
+            surface = turn_surface(turns)
             rows = [
                 {
                     **turn,
                     "session_file": session_key,
                     "session_id": session_id,
                     "user_id": user_id,
-                    "surface": "claude_code",
+                    "surface": surface,
                     "processor_version": USAGE_PROCESSOR_VERSION,
                 }
                 for turn in iter_turn_usage(turns)
             ]
-            return repo.insert_batch(rows)
+            written = repo.supersede_for_session_file(
+                session_key,
+                rows,
+                surface=surface,
+                processor_version=USAGE_PROCESSOR_VERSION,
+                user_id=user_id,
+            )
+            elsewhere = set(written["elsewhere"])
+            if elsewhere:
+                for row in rows:
+                    if row["turn_uuid"] in elsewhere:
+                        for column in TOKEN_COLUMNS:
+                            summary[column] -= row[column]
+                logger.info(
+                    "usage processor: %d turns of session %s are recorded under another session of the user",
+                    len(elsewhere),
+                    session_key,
+                )
+            if written["removed"]:
+                logger.info(
+                    "usage processor: removed %d turn rows an older processor version wrote for %s",
+                    written["removed"],
+                    session_key,
+                )
+            return written["inserted"]
         except Exception:
             logger.warning(
                 "usage processor: could not record per-turn tokens for %s (summary still written)",

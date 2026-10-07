@@ -58,11 +58,11 @@
       this base) so the page never links a popup of itself over itself.
     #}
     {% if request.url.path != '/privacy' %}
-    <div class="pre-auth-privacy-link" style="position: fixed; bottom: 0.5rem; left: 0.75rem; font-size: 0.7rem; z-index: 9999;">
+    <div class="pre-auth-privacy-link">
       {% if config.PRIVACY_POLICY_URL %}
-      <a href="{{ config.PRIVACY_POLICY_URL }}" target="_blank" rel="noopener" style="color: var(--text-muted, #888);">Privacy</a>
+      <a href="{{ config.PRIVACY_POLICY_URL }}" target="_blank" rel="noopener">Privacy</a>
       {% else %}
-      <a href="/privacy" data-open-modal="privacy-modal" style="color: var(--text-muted, #888);">Privacy</a>
+      <a href="/privacy" data-open-modal="privacy-modal">Privacy</a>
       {% endif %}
     </div>
     {# Outside the small-text wrapper above: its 0.7rem would otherwise be

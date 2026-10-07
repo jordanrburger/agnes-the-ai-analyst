@@ -1,0 +1,92 @@
+/* =====================================================================
+ * markdown.css — typography for rendered markdown (`.msg-body`).
+ *
+ * Companion to js/components/markdown_safe.js: every surface that renders an
+ * answer through `AgnesMarkdown.render` into a `.msg-body` — /chat and the
+ * builder previews — loads this sheet, so an answer reads the same in both.
+ * Moved out of chat.css (ADR-PV-1); chat-state rules (streaming caret,
+ * thinking dots, collapse clamp, code-block chrome) stay in chat.css.
+ *
+ * Load it BEFORE chat.css on /chat: chat.css's later rules of equal
+ * specificity (the shared `pre.code-block-wrap` margin) are meant to win.
+ * Tokens only (`--ds-*`, `--space-*`, `--text-*`, `--radius-*`, `--font-*`).
+ * ===================================================================== */
+
+.msg-body :first-child { margin-top: 0; }
+.msg-body :last-child  { margin-bottom: 0; }
+/* 6px against a 23px line box read as one continuous slab — paragraph breaks
+   were nearly invisible, so a multi-paragraph answer had no place for the eye
+   to rest. */
+.msg-body p { margin: 8px 0; }
+
+/* Markdown lists. The global reset zeroes list padding; with the default
+   list-style-position: outside that renders the markers in the negative
+   margin, where the bubble's padding clips them — multi-digit ordered
+   markers ("10.", "11.") visibly overflow the left edge. Restore an indent
+   wide enough for two-digit markers so they sit inside the bubble. */
+.msg-body ol,
+.msg-body ul { margin: 8px 0; padding-left: 1.8em; }
+.msg-body li { margin: 3px 0; }
+.msg-body li > ul,
+.msg-body li > ol { margin: 3px 0; }
+
+/* ---- Markdown typography inside an answer ------------------------------
+   An answer that arrives as a DOCUMENT — headings, steps, code, a table —
+   had no rules of its own here, so it fell through to the browser's
+   defaults: `h1` at 2em (30px against a 15px body) and `h2` at 1.5em, both
+   with the app reset's margin zeroed. Big enough to shout, with no space to
+   group anything, which is the specific way it was hard to scan — size
+   signal and no structure signal.
+
+   Two corrections. The SCALE comes down to reading sizes: this is a reply in
+   a conversation, not a page, and it is never competing with a page title
+   for the top of the screen. And every heading now carries far more space
+   ABOVE it than below — that asymmetry is what makes a heading read as
+   belonging to the block it introduces rather than floating between two. */
+.msg-body h1,
+.msg-body h2,
+.msg-body h3,
+.msg-body h4,
+.msg-body h5,
+.msg-body h6 {
+  font-weight: var(--font-semibold);
+  line-height: 1.35;
+  color: var(--ds-text-primary);
+}
+.msg-body h1 { margin: 20px 0 8px; font-size: var(--text-lg); }
+.msg-body h2 { margin: 20px 0 6px; font-size: var(--text-md); }
+.msg-body h3,
+.msg-body h4,
+.msg-body h5,
+.msg-body h6 { margin: 16px 0 4px; font-size: inherit; }
+/* Back-to-back headings are one unit — a section title over its subtitle —
+   so the lower one drops the gap it would otherwise open. */
+.msg-body h1 + h2,
+.msg-body h2 + h3,
+.msg-body h3 + h4 { margin-top: 8px; }
+
+/* Blocks that are not prose get more room than a paragraph: they are objects
+   in the flow, and reading resumes after them. */
+.msg-body table { margin: var(--space-3) 0; }
+
+.msg-body hr {
+  margin: 20px 0;
+  border: 0;
+  border-top: 1px solid var(--ds-border);
+}
+.msg-body blockquote {
+  margin: 10px 0;
+  padding: 2px 0 2px var(--space-3);
+  border-left: 2px solid var(--ds-border);
+  color: var(--ds-text-secondary);
+}
+
+/* Inline code (single backticks) stays mint-chip per system.md. */
+.msg-body :not(pre) > code {
+  background: var(--ds-primary-light);
+  color: var(--ds-primary-dark);
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}

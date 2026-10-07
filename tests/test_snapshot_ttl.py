@@ -136,7 +136,7 @@ class TestSweepExpired:
 
 class TestCreateTtl:
     def test_create_help_lists_ttl(self):
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
         from cli.commands.snapshot import snapshot_app
         import re as _re
 
@@ -335,7 +335,7 @@ class TestPullLazySweep:
     """`agnes pull` sweeps expired snapshots before refreshing (#407)."""
 
     def _drive_pull(self, tmp_path, monkeypatch, args):
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
         import cli.commands.pull as pull_mod
         from cli.lib.pull import PullResult
 
@@ -378,7 +378,7 @@ class TestPruneExpired:
     """`agnes snapshot prune --expired` reuses the sweep helper (#407)."""
 
     def test_prune_expired_drops_only_expired(self, tmp_path, monkeypatch):
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
         from cli.commands.snapshot import snapshot_app
 
         snaps = tmp_path / "user" / "snapshots"
@@ -396,7 +396,7 @@ class TestPruneExpired:
         assert (snaps / "forever.parquet").exists()
 
     def test_prune_expired_dry_run_keeps_files(self, tmp_path, monkeypatch):
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
         from cli.commands.snapshot import snapshot_app
 
         snaps = tmp_path / "user" / "snapshots"

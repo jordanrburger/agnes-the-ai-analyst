@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 #: /catalog would list it and every query against it would fail. The id is
 #: therefore not registered at all there, and an existing row is pruned.
 #: ``extraction_runs`` (Alembic ``0094_extraction_runs``) and
-#: ``facts_ingest_runs`` (Alembic ``0078_facts_ingest_runs``) are the same
+#: ``graph_ingest_runs`` (Alembic ``0078_facts_ingest_runs``) are the same
 #: story — both are PG-only app-state tables added after the freeze.
 #: ``agnes_issues`` / ``agnes_issue_comments`` (issue reporting, step 1;
 #: Alembic ``0119_issue_reports``) and ``agnes_llm_calls`` (Alembic

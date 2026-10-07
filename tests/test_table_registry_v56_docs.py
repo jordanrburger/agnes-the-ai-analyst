@@ -17,17 +17,15 @@ and ``[]`` for JSON lists.
 
 from __future__ import annotations
 
-import duckdb
 import pytest
 
-from src.db import _ensure_schema
 from src.repositories.table_registry import TableRegistryRepository
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture
 def repo():
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     return TableRegistryRepository(conn)
 
 

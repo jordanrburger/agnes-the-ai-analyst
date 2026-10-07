@@ -40,6 +40,72 @@ def _decode_json_column(value):
     return value
 
 
+def insert_message_on(
+    conn: sa.engine.Connection,
+    *,
+    msg_id: str,
+    now: datetime,
+    session_id: str,
+    role: str,
+    content: str,
+    tool_calls: Optional[list[dict]],
+    parts: Optional[list[dict]],
+    tokens_in: Optional[int],
+    tokens_out: Optional[int],
+    cache_read_tokens: Optional[int],
+    cache_creation_tokens: Optional[int],
+    llm_calls: Optional[int],
+    llm_duration_ms: Optional[int],
+    llm_ttfb_ms: Optional[int],
+    model: Optional[str],
+    sender_email: Optional[str],
+    turn_id: Optional[str],
+    client_msg_id: Optional[str],
+) -> None:
+    conn.execute(
+        sa.text(
+            "INSERT INTO chat_messages "
+            "(id, session_id, role, content, tool_calls, parts, tokens_in, "
+            "tokens_out, cache_read_tokens, cache_creation_tokens, "
+            "llm_calls, llm_duration_ms, llm_ttfb_ms, "
+            "model, sender_email, turn_id, client_msg_id, created_at) "
+            "VALUES (:id, :session_id, :role, :content, "
+            "CAST(:tool_calls AS JSONB), CAST(:parts AS JSONB), "
+            ":tokens_in, :tokens_out, :cache_read_tokens, :cache_creation_tokens, "
+            ":llm_calls, :llm_duration_ms, :llm_ttfb_ms, "
+            ":model, :sender_email, :turn_id, :client_msg_id, :created_at)"
+        ),
+        {
+            "id": msg_id,
+            "session_id": session_id,
+            "role": role,
+            "content": content,
+            "tool_calls": json.dumps(tool_calls) if tool_calls else None,
+            "parts": json.dumps(parts) if parts else None,
+            "tokens_in": tokens_in,
+            "tokens_out": tokens_out,
+            "cache_read_tokens": cache_read_tokens,
+            "cache_creation_tokens": cache_creation_tokens,
+            "llm_calls": llm_calls,
+            "llm_duration_ms": llm_duration_ms,
+            "llm_ttfb_ms": llm_ttfb_ms,
+            "model": model,
+            "sender_email": sender_email,
+            "turn_id": turn_id,
+            "client_msg_id": client_msg_id,
+            "created_at": now,
+        },
+    )
+    conn.execute(
+        sa.text(
+            "UPDATE chat_sessions "
+            "SET message_count = message_count + 1, last_message_at = :now "
+            "WHERE id = :session_id"
+        ),
+        {"now": now, "session_id": session_id},
+    )
+
+
 class ChatMessagePgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -138,48 +204,26 @@ class ChatMessagePgRepository:
         client_msg_id: Optional[str],
     ) -> None:
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    "INSERT INTO chat_messages "
-                    "(id, session_id, role, content, tool_calls, parts, tokens_in, "
-                    "tokens_out, cache_read_tokens, cache_creation_tokens, "
-                    "llm_calls, llm_duration_ms, llm_ttfb_ms, "
-                    "model, sender_email, turn_id, client_msg_id, created_at) "
-                    "VALUES (:id, :session_id, :role, :content, "
-                    "CAST(:tool_calls AS JSONB), CAST(:parts AS JSONB), "
-                    ":tokens_in, :tokens_out, :cache_read_tokens, :cache_creation_tokens, "
-                    ":llm_calls, :llm_duration_ms, :llm_ttfb_ms, "
-                    ":model, :sender_email, :turn_id, :client_msg_id, :created_at)"
-                ),
-                {
-                    "id": msg_id,
-                    "session_id": session_id,
-                    "role": role,
-                    "content": content,
-                    "tool_calls": json.dumps(tool_calls) if tool_calls else None,
-                    "parts": json.dumps(parts) if parts else None,
-                    "tokens_in": tokens_in,
-                    "tokens_out": tokens_out,
-                    "cache_read_tokens": cache_read_tokens,
-                    "cache_creation_tokens": cache_creation_tokens,
-                    "llm_calls": llm_calls,
-                    "llm_duration_ms": llm_duration_ms,
-                    "llm_ttfb_ms": llm_ttfb_ms,
-                    "model": model,
-                    "sender_email": sender_email,
-                    "turn_id": turn_id,
-                    "client_msg_id": client_msg_id,
-                    "created_at": now,
-                },
-            )
-            # PG can update parent rollup columns directly (no FK+index bug).
-            conn.execute(
-                sa.text(
-                    "UPDATE chat_sessions "
-                    "SET message_count = message_count + 1, last_message_at = :now "
-                    "WHERE id = :session_id"
-                ),
-                {"now": now, "session_id": session_id},
+            insert_message_on(
+                conn,
+                msg_id=msg_id,
+                now=now,
+                session_id=session_id,
+                role=role,
+                content=content,
+                tool_calls=tool_calls,
+                parts=parts,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                cache_read_tokens=cache_read_tokens,
+                cache_creation_tokens=cache_creation_tokens,
+                llm_calls=llm_calls,
+                llm_duration_ms=llm_duration_ms,
+                llm_ttfb_ms=llm_ttfb_ms,
+                model=model,
+                sender_email=sender_email,
+                turn_id=turn_id,
+                client_msg_id=client_msg_id,
             )
 
     def list_messages(self, session_id: str, *, after_id: Optional[str] = None, limit: int = 500) -> list[ChatMessage]:
@@ -510,6 +554,41 @@ class ChatMessagePgRepository:
                 {"session_id": session_id, "turn_id": turn_id},
             ).first()
         return row is not None
+
+    def latest_turn_id(
+        self,
+        session_id: str,
+        *,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        among: list[str] | None = None,
+    ) -> str | None:
+        """The newest ``turn_id`` among ``session_id``'s messages written in
+        ``[since, until]`` (either bound optional), restricted to ``among``
+        when given (an empty ``among`` matches nothing). One indexed query —
+        the external-outcome endpoint's lookup, which must resolve a run's
+        last turn however many later messages the session has since grown.
+        """
+        if not session_id or (among is not None and not among):
+            return None
+        clauses = ["session_id = :session_id", "turn_id IS NOT NULL"]
+        params: dict[str, object] = {"session_id": session_id}
+        if since is not None:
+            clauses.append("created_at >= :since")
+            params["since"] = since
+        if until is not None:
+            clauses.append("created_at <= :until")
+            params["until"] = until
+        stmt_text = f"SELECT turn_id FROM chat_messages WHERE {' AND '.join(clauses)}"
+        if among is not None:
+            stmt_text += " AND turn_id IN :among"
+            params["among"] = list(among)
+        stmt = sa.text(stmt_text + " ORDER BY created_at DESC, id DESC LIMIT 1")
+        if among is not None:
+            stmt = stmt.bindparams(sa.bindparam("among", expanding=True))
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt, params).first()
+        return str(row[0]) if row is not None else None
 
     def assistant_message_for_turn(self, session_id: str, turn_id: str) -> ChatMessage | None:
         """The assistant message of ``turn_id`` in ``session_id`` — the row the

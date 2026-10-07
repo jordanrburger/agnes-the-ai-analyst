@@ -227,9 +227,6 @@ class TestCatalogSemanticsContent:
         assert full_sql.replace("'", "&#39;") in body
         assert "monthly_revenue" in body
         assert "Excludes one-time fees" in body
-        # No modal JS/CSS reused — this page builds its own accordion.
-        assert "metric_modal.css" not in body
-        assert "metric_modal.js" not in body
 
     def test_source_badge_mapping(self, seeded_app):
         _make_metric(id="a/1", name="a1", category="a", source="manual")

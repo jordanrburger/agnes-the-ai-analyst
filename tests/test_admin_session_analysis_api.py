@@ -875,3 +875,21 @@ def test_reextract_runs_extraction_and_persists_the_row(seeded_app, monkeypatch)
     assert len(upserted) == 1
     assert upserted[0]["thread_id"] == "th-1"
     assert resp.json()["row"]["thread_id"] == "th-1"
+
+
+def test_the_signals_estimate_covers_the_longer_prompt_and_larger_output_cap(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+    from src.session_analysis.extract import SIGNALS_MAX_RESPONSE_TOKENS
+
+    assert mod._EST_SIGNALS_OUTPUT_TOKENS == SIGNALS_MAX_RESPONSE_TOKENS
+    assert mod._EST_SIGNALS_INPUT_TOKENS > mod._EST_INPUT_TOKENS
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    url = "/api/admin/session-analysis/backfill/estimate"
+    headers = _auth(seeded_app["admin_token"])
+    monkeypatch.setattr(mod, "get_memory_config", lambda: None)
+    base = seeded_app["client"].post(url, headers=headers).json()["per_conversation_usd"]
+    monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True})
+    signals = seeded_app["client"].post(url, headers=headers).json()["per_conversation_usd"]
+    assert signals > base

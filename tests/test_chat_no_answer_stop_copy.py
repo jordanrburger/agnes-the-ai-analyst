@@ -21,9 +21,15 @@ from pathlib import Path
 
 import pytest
 
-from app.chat.runner import TURN_STOPPED_NO_ANSWER
+from app.chat.runner import turn_stopped_no_answer_message
+
+# Default-brand copy, matched against the node-driven JS below where no
+# instance brand override is in play — see the dedicated white-label test
+# further down for the configurable case.
+TURN_STOPPED_NO_ANSWER = turn_stopped_no_answer_message()
 
 CHAT_ERRORS_JS = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "chat_errors.js"
+CHAT_JS = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "chat.js"
 
 
 def _node() -> str:
@@ -46,6 +52,22 @@ def _copy(cases):
 
 def _tone(cases):
     return _run_js(f"process.stdout.write(JSON.stringify({json.dumps(cases)}.map(([k, m]) => M.chatErrorTone(m, k))));")
+
+
+def _run_js_with_brand(brand: str, body: str):
+    """Like ``_run_js``, but with ``window.AGNES_BRAND_SHORT`` set before the
+    module loads — chat_errors.js reads it once, at module-scope, exactly
+    like a real page load with chat.html's inline global set before the
+    module script tag. A dynamic ``import()`` (rather than the static one
+    ``_run_js`` uses) is what lets the global land before the module body
+    runs."""
+    script = (
+        f"globalThis.window = {{ AGNES_BRAND_SHORT: {json.dumps(brand)} }};\n"
+        f"const M = await import({json.dumps(CHAT_ERRORS_JS.as_uri())});\n{body}\n"
+    )
+    out = subprocess.run([_node(), "--input-type=module", "-e", script], capture_output=True, text=True)
+    assert out.returncode == 0, f"node failed:\n{out.stderr}"
+    return json.loads(out.stdout)
 
 
 def _copy_with_action(cases):
@@ -90,6 +112,36 @@ class TestNoAnswerStopCopy:
         """Nothing broke: a person stepped away and Agnes waited, then stopped.
         The danger palette is for a crashed runner."""
         assert _tone([["human_input_timeout", TURN_STOPPED_NO_ANSWER]]) == ["warn"]
+
+
+class TestNoAnswerStopCopyIsWhiteLabelSafe:
+    """A white-labeled instance's OWN product name belongs in its own users'
+    transcripts, never the literal "Agnes" — the bug this ticket fixes.
+    chat.html sets `window.AGNES_BRAND_SHORT` before this module loads (see
+    the matching Python-side test in ``TestNoAnswerMessageIsWhiteLabelSafe``
+    below for the server-authored half of the same sentence)."""
+
+    def test_the_fallback_sentence_uses_the_configured_brand(self):
+        (copy,) = _run_js_with_brand(
+            "Acme",
+            'process.stdout.write(JSON.stringify([M.chatErrorCopy("", "human_input_timeout")]));',
+        )
+        assert "no answer provided, so acme stopped here" in copy.lower()
+        assert "agnes" not in copy.lower()
+
+    def test_the_with_action_sentence_uses_the_configured_brand(self):
+        (copy,) = _run_js_with_brand(
+            "Acme",
+            "process.stdout.write(JSON.stringify([M.chatErrorCopy('', 'human_input_timeout', { canResume: true })]));",
+        )
+        assert "no answer provided, so acme stopped here" in copy.lower()
+        assert "agnes" not in copy.lower()
+
+    def test_no_global_at_all_still_falls_back_to_agnes(self):
+        """The default page load, and every other node context in this file
+        (``_run_js``), never sets the global — must not blow up or go blank."""
+        (copy,) = _copy([["human_input_timeout", ""]])
+        assert "no answer provided, so agnes stopped here" in copy.lower()
 
 
 class TestResumingWithoutTyping:
@@ -163,3 +215,159 @@ class TestTheButtonIsWired:
         assert 'if (m.role === "user") _retireNoteAction();' in body, (
             "a user bubble no longer withdraws the resume offer"
         )
+
+
+def _run_chat_js_snippet(script: str):
+    """Execute a plain (non-module) script against `node`. Used for pure
+    helpers sliced out of chat.js — the whole module cannot be imported
+    outside a browser DOM (test_chat_facts_rendering_ui.py's precedent)."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available — the client-copy test needs a runtime")
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, f"node failed:\n{out.stderr}"
+    return out.stdout
+
+
+def _interrupted_reason_fn() -> str:
+    js = CHAT_JS.read_text()
+    start = js.index("function _isInterruptedRow(m) {")
+    end = js.index("/** A message from history.")
+    return js[start:end]
+
+
+class TestReloadInterruptedRowReadsTheReason:
+    """`_interruptedReason` is the pure lookup the reload note (below) keys
+    its copy on — extracted and run without a DOM, same precedent as
+    test_chat_facts_rendering_ui.py."""
+
+    def test_reads_the_reason_off_the_interrupted_marker(self):
+        script = (
+            _interrupted_reason_fn()
+            + """
+            process.stdout.write(JSON.stringify([
+              _interruptedReason({tool_calls: [{interrupted: true, reason: "human_input_timeout"}]}),
+              _interruptedReason({tool_calls: [{interrupted: true, reason: "idle_ttl"}]}),
+              _interruptedReason({tool_calls: [{tool: "Bash"}]}),
+              _interruptedReason({tool_calls: null}),
+              _interruptedReason({}),
+            ].map(v => v === undefined ? null : v)));
+            """
+        )
+        assert json.loads(_run_chat_js_snippet(script)) == ["human_input_timeout", "idle_ttl", None, None, None]
+
+
+class TestReloadRendersTheSameNoAnswerCopy:
+    """The bug (#2834 / TEAG-215): a question/approval nobody answered ends
+    the turn on the server's own `TURN_STOPPED_NO_ANSWER` sentence live, but
+    a RELOAD used to show the generic "this answer was interrupted" note
+    instead — the reload path never looked at *why* the row was interrupted,
+    only whether it was. Pinned structurally (the branch builds a DOM node,
+    which this repo has no jsdom to execute) — same trade-off
+    test_chat_facts_rendering_ui.py documents for DOM-building helpers.
+    """
+
+    def test_the_interrupted_note_branches_on_the_timeout_reason(self):
+        js = CHAT_JS.read_text()
+        start = js.index('if (m.role === "assistant" && _isInterruptedRow(m)) {')
+        body = js[start : js.index("nodes.push(note);", start) + len("nodes.push(note);")]
+        assert '_interruptedReason(m) === "human_input_timeout"' in body
+        assert 'chatErrorCopy(m.content, "human_input_timeout")' in body, (
+            "the reload note must reuse the server's own centralized copy, not author a third version of it"
+        )
+        # The generic note is still the fallback for every OTHER interrupted
+        # reason (idle_ttl, ws_disconnect, a server restart, ...).
+        assert "This answer was interrupted before it finished." in body
+
+
+class TestReloadDoesNotDoubleRenderTheInterruptedNotice:
+    """A tool-first turn (a question raised with no preceding prose) has NO
+    text part, so ``m.parts`` is all-tool — the "degenerate row" branch below
+    used to push ``m.content`` into its own bubble via ``pushTextBubble``
+    unconditionally, and ``m.content`` IS the interrupted-turn notice for a
+    row ``_isInterruptedRow`` flags. The SEPARATE branch above then renders
+    the SAME text again (via ``chatErrorCopy``) in the warning note under it
+    — a reload showed the identical sentence twice.
+
+    Pinned structurally like ``TestReloadRendersTheSameNoAnswerCopy`` above
+    (the branch builds a DOM node; this repo has no jsdom to execute it),
+    node-executed where the logic is a pure ternary that does not need one.
+    """
+
+    def _degenerate_row_branch(self) -> str:
+        js = CHAT_JS.read_text()
+        start = js.index("// Degenerate row: tools but no text at all.")
+        end = js.index("\n", js.index("if (primary === null) pushTextBubble("))
+        return js[start:end]
+
+    def test_the_degenerate_branch_suppresses_content_for_an_interrupted_row(self):
+        body = self._degenerate_row_branch()
+        assert 'if (primary === null) pushTextBubble(_isInterruptedRow(m) ? "" : m.content);' in body, (
+            "an interrupted degenerate row must not re-push m.content — the warning note below already renders it"
+        )
+
+    def test_pushtextbubble_still_runs_for_an_interrupted_row(self):
+        """`primary` is dereferenced unconditionally right after this whole
+        `if/else` block (`const bubble = primary.querySelector(...)`), so
+        skipping the call outright for an interrupted row would crash on a
+        null `primary` — only the CONTENT is suppressed, never the call."""
+        body = self._degenerate_row_branch()
+        assert "pushTextBubble(" in body
+        assert "if (_isInterruptedRow(m)) return;" not in body, (
+            "the fix must still call pushTextBubble, just with empty content"
+        )
+
+    def test_the_ternary_evaluates_correctly_under_node(self):
+        script = """
+            function _isInterruptedRow(m) {
+              return Array.isArray(m.tool_calls) && m.tool_calls.some(tc => tc && tc.interrupted === true);
+            }
+            const calls = [];
+            const pushTextBubble = (text) => { calls.push(text); };
+            function degenerateRowPush(m) {
+              if (true) pushTextBubble(_isInterruptedRow(m) ? "" : m.content);
+            }
+            const interrupted = {
+              content: "This answer was interrupted before it finished.",
+              tool_calls: [{ interrupted: true, reason: "human_input_timeout" }],
+            };
+            const ordinary = { content: "ran a tool, said nothing else", tool_calls: [{ tool: "Bash" }] };
+            degenerateRowPush(interrupted);
+            degenerateRowPush(ordinary);
+            process.stdout.write(JSON.stringify(calls));
+            """
+        assert json.loads(_run_chat_js_snippet(script)) == ["", "ran a tool, said nothing else"]
+
+
+class TestNoAnswerMessageIsWhiteLabelSafe:
+    """The server-authored half of the same bug: both sentences hardcoded
+    the literal "Agnes" instead of the instance's configurable product
+    brand, which leaks into a white-labeled deployment's own users' chat
+    transcripts. The matching client-side half is
+    ``TestNoAnswerStopCopyIsWhiteLabelSafe`` above."""
+
+    def test_turn_stopped_message_uses_the_configured_brand(self, monkeypatch):
+        monkeypatch.setenv("AGNES_INSTANCE_BRAND_SHORT", "Acme IQ")
+        from app.chat import runner
+
+        message = runner.turn_stopped_no_answer_message()
+        assert "Acme IQ stopped here" in message
+        assert "Agnes" not in message
+
+    def test_turn_stop_failed_message_uses_the_configured_brand(self, monkeypatch):
+        monkeypatch.setenv("AGNES_INSTANCE_BRAND_SHORT", "Acme IQ")
+        from app.chat import runner
+
+        message = runner.turn_stop_failed_no_answer_message()
+        assert "Acme IQ tried to stop this turn" in message
+        assert "Agnes" not in message
+
+    def test_default_local_config_still_says_agnes(self):
+        """No env/YAML override configured (this repo's own local test
+        config) resolves to the literal default — this is the case every
+        OTHER test in this file (and test_chat_manager.py,
+        test_chat_question_gate.py, test_kai_engine_provider.py) compares
+        against."""
+        from app.chat import runner
+
+        assert "Agnes stopped here" in runner.turn_stopped_no_answer_message()

@@ -29,13 +29,10 @@ def webhook_client(tmp_path, monkeypatch, shared_app):
     monkeypatch.setenv("JIRA_WEBHOOK_SECRET", "test-webhook-secret")
     monkeypatch.setenv("JIRA_DATA_DIR", str(data_dir))
 
-    # Re-read env into Config (class attrs read os.environ at import time)
     from connectors.jira import service as svc
 
-    monkeypatch.setattr(svc.Config, "JIRA_WEBHOOK_SECRET", "test-webhook-secret")
     monkeypatch.setattr(svc.Config, "JIRA_DATA_DIR", data_dir)
 
-    # Reset singleton so it picks up fresh Config values
     svc._jira_service = None
 
     from src.db import SYSTEM_ADMIN_GROUP, get_system_db
@@ -146,7 +143,6 @@ def test_unconfigured_secret_returns_503(tmp_path, monkeypatch):
 
     from connectors.jira import service as svc
 
-    monkeypatch.setattr(svc.Config, "JIRA_WEBHOOK_SECRET", "")
     monkeypatch.setattr(svc.Config, "JIRA_DATA_DIR", data_dir)
     svc._jira_service = None
 
@@ -162,6 +158,47 @@ def test_unconfigured_secret_returns_503(tmp_path, monkeypatch):
     )
     assert resp.status_code == 503
     assert "secret" in resp.json()["detail"].lower()
+
+
+def test_webhook_secret_from_the_vault_without_env(webhook_client, monkeypatch):
+    """An instance with no JIRA_* environment verifies webhooks against the vault secret."""
+    from unittest.mock import patch
+
+    from cryptography.fernet import Fernet
+
+    from app.secrets_vault import _reset_ephemeral_key_for_tests
+    from connectors.jira import config as jira_config
+    from src.repositories import system_secrets_repo
+
+    monkeypatch.delenv("JIRA_WEBHOOK_SECRET", raising=False)
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    _reset_ephemeral_key_for_tests()
+    try:
+        system_secrets_repo().upsert(jira_config.VAULT_KEYS["webhook_secret"], "vault-webhook-secret")
+        payload = json.dumps({"webhookEvent": "jira:issue_updated", "issue": {"key": "TEST-1"}}).encode()
+        with patch("app.api.jira_webhooks.get_jira_service") as mock_svc:
+            mock_svc.return_value.is_configured.return_value = True
+            mock_svc.return_value.process_webhook_event.return_value = True
+            ok = webhook_client["client"].post(
+                "/webhooks/jira",
+                content=payload,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Hub-Signature-256": _sign(payload, "vault-webhook-secret"),
+                },
+            )
+            stale = webhook_client["client"].post(
+                "/webhooks/jira",
+                content=payload,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Hub-Signature-256": _sign(payload, "test-webhook-secret"),
+                },
+            )
+        assert ok.status_code == 200, ok.text
+        assert stale.status_code == 401
+    finally:
+        _reset_ephemeral_key_for_tests()
 
 
 @pytest.mark.parametrize(
@@ -552,11 +589,11 @@ def test_process_webhook_event_runs_off_the_event_loop(webhook_client):
     captured: dict[str, int] = {}
     real_verify = wh._verify_signature
 
-    def spy_verify(payload, signature):
+    def spy_verify(payload, signature, secret):
         # `_verify_signature` runs directly inside the async handler, before
         # any dispatch — its thread ident is the event-loop baseline.
         captured["event_loop_thread"] = threading.get_ident()
-        return real_verify(payload, signature)
+        return real_verify(payload, signature, secret)
 
     def fake_process(event_data):
         captured["worker_thread"] = threading.get_ident()

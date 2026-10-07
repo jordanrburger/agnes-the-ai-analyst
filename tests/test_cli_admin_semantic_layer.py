@@ -21,8 +21,8 @@ def test_every_agnes_command_this_module_suggests_is_runnable():
     # Re-pointed by #1707 Block 6: this module's one command became
     # `agnes admin semantic keboola-import` and its body moved to
     # cli/commands/admin_semantic.py, which is now where every printed
-    # suggestion on this surface lives (admin_semantic_layer.py is a hidden
-    # alias shim that prints nothing but its deprecation line).
+    # suggestion on this surface lives (the old admin_semantic_layer.py alias
+    # shim has since been removed).
     src = (pathlib.Path(__file__).resolve().parents[1] / "cli" / "commands" / "admin_semantic.py").read_text(
         encoding="utf-8"
     )

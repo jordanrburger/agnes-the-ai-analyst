@@ -36,11 +36,6 @@ admin-authored draft. Every producer passes its own workload to
 it exports sizes only and warns. An unknown ``mode``/``placement`` is `off`
 for the same reason.
 
-**``AGNES_OTEL_CAPTURE_CONTENT`` is a deprecated alias.** It used to be the
-whole switch. It no longer enables anything on its own — set while no policy
-exists, it is ignored with a warning. This is a behaviour change for a
-deployment that relied on the variable.
-
 Every export path reads this module: the app's own spans
 (:mod:`src.observability.otel`) and the embedded engine's telemetry relay
 (``app/api/broker.py::otlp_proxy``, via :mod:`src.observability.otlp_scrub`).
@@ -51,7 +46,6 @@ returns the withheld placeholder, never the raw text.
 from __future__ import annotations
 
 import logging
-import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -65,7 +59,6 @@ logger = logging.getLogger(__name__)
 
 MODES = ("off", "pseudonymized", "full")
 PLACEMENTS = ("operator", "third_party")
-DEPRECATED_ENV_VAR = "AGNES_OTEL_CAPTURE_CONTENT"
 
 #: What an exported text becomes when the policy says `pseudonymized` but the
 #: anonymizer could not run. Never the raw text — a missing key is a reason to
@@ -76,7 +69,6 @@ NO_BASIS_WARNING = "content export requested without a recorded basis; exporting
 UNDATED_WARNING = (
     "content export requested without a valid observability.content_export.approved_at date; exporting sizes only"
 )
-DEPRECATED_ENV_WARNING = f"{DEPRECATED_ENV_VAR} is deprecated and no longer enables content export on its own"
 
 #: One announce per process (the lifespan can run more than once in a test
 #: run or a reload) — the audit row records a decision, not a startup count.
@@ -257,11 +249,6 @@ def load_content_export_policy(config: Mapping[str, Any] | None = None) -> Conte
     if workloads_disable_export:
         mode = "off"
 
-    if mode == "off" and os.environ.get(DEPRECATED_ENV_VAR, "").strip():
-        warnings.append(DEPRECATED_ENV_WARNING)
-        if requested == "off":
-            warnings.append(NO_BASIS_WARNING)
-
     return ContentExportPolicy(
         mode=mode,
         placement=placement,
@@ -285,9 +272,9 @@ def content_export_mode(workload: str | None = None) -> str:
     ``workloads`` is an allowlist (spec 3.6): a non-empty one that does not
     include ``workload`` makes THIS call `off`, even while the base mode is
     on — an operator can export ``builder`` content for quality work while
-    keeping ``chat`` at `off`. Called with no ``workload`` (the deprecated
-    env-var check, ``export_text`` once a caller already resolved its own
-    gate, the startup log) the allowlist is not applied and the base mode is
+    keeping ``chat`` at `off`. Called with no ``workload`` (``export_text``
+    once a caller already resolved its own gate, the startup log) the
+    allowlist is not applied and the base mode is
     returned unfiltered — there is nothing to exclude a workload nobody named.
     """
     policy = load_content_export_policy()
@@ -433,7 +420,6 @@ def announce_content_export_policy() -> None:
 
 
 __all__ = [
-    "DEPRECATED_ENV_VAR",
     "MODES",
     "PLACEMENTS",
     "WITHHELD",

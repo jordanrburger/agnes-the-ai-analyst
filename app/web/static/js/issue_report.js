@@ -101,13 +101,6 @@
     return "browser";
   }
 
-  function _closeUserMenu() {
-    var panel = document.getElementById("userMenuPanel");
-    var trigger = document.getElementById("userMenuTrigger");
-    if (panel) panel.setAttribute("hidden", "");
-    if (trigger) trigger.setAttribute("aria-expanded", "false");
-  }
-
   // ── Operator widget (Marker.io) ─────────────────────────────────────────
   // Marker's loader snippet installs window.Marker synchronously as a command
   // queue (setReporter/setCustomData/capture are all queued until the real
@@ -143,6 +136,26 @@
     } catch (e) {
       return false;
     }
+  }
+
+  // The rail's "Report a problem" is THE entry point once it hands off to the
+  // widget, so Marker's own floating launcher is hidden — two buttons for one
+  // form is one too many. `markerConfig.silent` does not do this (it only
+  // mutes Marker's console logging). Marker shows its launcher again after a
+  // capture closes, so the `show` event re-hides it; the deferral lets
+  // Marker finish the show it is in the middle of before it is undone.
+  // Registered through `on`, which the loader queues like every other call,
+  // so this works before the widget script has arrived.
+  function keepLauncherHidden(m) {
+    if (!m || typeof m.on !== "function" || typeof m.hide !== "function") return;
+    var hide = function () {
+      var cur = window.Marker || m;
+      if (typeof cur.hide === "function") cur.hide();
+    };
+    m.on("load", hide);
+    m.on("show", function () {
+      setTimeout(hide, 0);
+    });
   }
 
   var WIDGET_ERRORS_MAX = 5;
@@ -244,7 +257,6 @@
   }
 
   function open() {
-    _closeUserMenu();
     if (!widget()) {
       openDialog();
       return;
@@ -256,6 +268,8 @@
       openDialog();
     });
   }
+
+  keepLauncherHidden(widget());
 
   function openDialog() {
     version().then(function (v) {
@@ -422,6 +436,7 @@
           titleEl.value = "";
           bodyEl.value = "";
           _toast("ok", "Reported as #" + row.number + " — you'll hear back.");
+          window.dispatchEvent(new CustomEvent("agnes:issue-reported", { detail: { id: row.id, number: row.number } }));
         });
       })
       .catch(function () {
@@ -435,10 +450,11 @@
       });
   }
 
-  ["rail-report-issue", "rail-report-issue-menu"].forEach(function (id) {
-    var el = document.getElementById(id);
-    if (el) el.addEventListener("click", open);
-  });
+  // ONE id. There were two — a rail foot button and an account-menu item —
+  // and they were the same control rendered twice; #rail-report-issue is now
+  // the `?` menu's item and the only one.
+  var reportBtn = document.getElementById("rail-report-issue");
+  if (reportBtn) reportBtn.addEventListener("click", open);
   var cancelBtn = document.getElementById("issue-cancel");
   if (cancelBtn) cancelBtn.addEventListener("click", close);
   var submitBtn = document.getElementById("issue-submit");

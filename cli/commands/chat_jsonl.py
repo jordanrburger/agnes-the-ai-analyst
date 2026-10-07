@@ -1622,7 +1622,12 @@ class Coordinator:
             return self._finish_pool_op(
                 op_id, cli_error(op_id, "upload", "upload_failed", f"cannot read file {path!r}: {exc}")
             )
-        data: dict[str, str] = {"kind": kind}
+        # `chat_id` is required (TEAG-212 scopes every upload to one chat) —
+        # `self.session_id` IS the chat_sessions row this worker's own
+        # session lives in (`POST /api/v1/sessions` creates it via the same
+        # `chat_session_repo`, surface=API), so it is the right value, not a
+        # stand-in (#2869, round 7).
+        data: dict[str, str] = {"kind": kind, "chat_id": self.session_id}
         if as_table:
             data["register_as_table"] = "true"
             data["table_name"] = as_table

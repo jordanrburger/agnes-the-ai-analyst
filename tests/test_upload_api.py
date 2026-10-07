@@ -191,6 +191,23 @@ class TestSessionGzipCapability:
         assert "session-gzip" in [t.strip() for t in caps.split(",")]
 
 
+class TestFeatureCapabilities:
+    def _tokens(self, seeded_app):
+        caps = seeded_app["client"].get("/api/health").headers.get("X-Agnes-Accepts", "")
+        return [t.strip() for t in caps.split(",")]
+
+    def test_feature_tokens_absent_by_default(self, seeded_app):
+        tokens = self._tokens(seeded_app)
+        assert "claude-http-mcp" not in tokens
+        assert "mcp-fast-start-windows" not in tokens
+
+    def test_feature_tokens_follow_the_switches(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_CLAUDE_HTTP_MCP", "true")
+        monkeypatch.setenv("AGNES_MCP_FAST_START_WINDOWS", "true")
+        tokens = self._tokens(seeded_app)
+        assert {"session-gzip", "claude-http-mcp", "mcp-fast-start-windows"} <= set(tokens)
+
+
 class TestSessionGzipUpload:
     def _post(self, seeded_app, name, body):
         c = seeded_app["client"]

@@ -26,7 +26,7 @@ Design: docs/superpowers/specs/2026-08-23-support-bundle-doctor-design.md.
 import json
 import platform
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import typer
@@ -171,8 +171,6 @@ def _collect_local_delivery() -> dict:
 
 
 def _collect_error_log_tail() -> list[str] | None:
-    # Same file `cli/client.py:_log_traceback` writes (`_LOG_FILE`); resolved
-    # at call time so `$AGNES_CONFIG_DIR` overrides are honored.
     log_path = _config_dir() / "last-error.log"
     try:
         lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -200,11 +198,86 @@ def _fetch_server_section() -> dict:
     return {"unavailable": f"server returned HTTP {resp.status_code}"}
 
 
+def _collect_clients() -> list[dict]:
+    from cli import clients as client_registry
+
+    rows: list[dict] = []
+    try:
+        enabled = [c for c in client_registry.enabled_clients() if c != "claude-code"]
+    except Exception:  # noqa: BLE001 — diagnostics must not abort
+        return rows
+    for cid in enabled:
+        try:
+            states = client_registry.get(cid).status_global()
+        except Exception as exc:  # noqa: BLE001
+            rows.append({"client": cid, "capability": "adapter", "state": "unknown", "detail": str(exc), "hint": ""})
+            continue
+        rows.extend(
+            {"client": r.client, "capability": r.capability, "state": r.state, "detail": r.detail, "hint": r.hint}
+            for r in states
+        )
+    rows.extend(_collect_workspace_clients())
+    return rows
+
+
+def _collect_workspace_clients() -> list[dict]:
+    from cli import clients as client_registry
+    from cli.lib.workspace_resolve import resolve_data_workspace
+
+    rows: list[dict] = []
+    try:
+        root = resolve_data_workspace()
+        if root is None or not root.exists():
+            return rows
+        ids = [c for c in client_registry.workspace_clients(root) if c != "claude-code"]
+    except Exception:  # noqa: BLE001 — diagnostics must not abort
+        return rows
+    for cid in ids:
+        try:
+            states = client_registry.get(cid).status_workspace(root)
+        except Exception as exc:  # noqa: BLE001
+            rows.append({"client": cid, "capability": "workspace", "state": "unknown", "detail": str(exc), "hint": ""})
+            continue
+        rows.extend(
+            {"client": r.client, "capability": r.capability, "state": r.state, "detail": r.detail, "hint": r.hint}
+            for r in states
+        )
+    return rows
+
+
+def _collect_telemetry() -> dict:
+    try:
+        from cli.config import load_config, resolve_server_url
+        from cli.lib import telemetry_setup, telemetry_token
+
+        cfg = load_config()
+        granted = cfg.get("telemetry_grant")
+        grants = granted if isinstance(granted, dict) else {}
+        record = telemetry_token.load()
+        server = (resolve_server_url() or "").rstrip("/")
+        rows = []
+        for row in (
+            telemetry_setup.state_claude(grants.get("claude-code")),
+            telemetry_setup.state_codex(grants.get("codex"), record["token"] if record else None),
+        ):
+            rows.append({"client": row["stage"], "state": row["status"], "detail": row["detail"]})
+        return {
+            "enabled": bool(cfg.get("telemetry_enabled")),
+            "endpoint": f"{server}/api/otlp" if server else "no server configured",
+            "token_stored": record is not None,
+            "token_name": record.get("name") if record else None,
+            "token_minted_at": record.get("minted_at") if record else None,
+            "clients": rows,
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"unavailable": f"{type(exc).__name__}: {exc}"}
+
+
 def _build_bundle() -> dict:
     from cli.main import _cli_version
 
     return {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "client": {
             "cli_version": _cli_version(),
             "platform": platform.platform(),
@@ -213,6 +286,8 @@ def _build_bundle() -> dict:
             "auth": _collect_auth(),
             "workspace": _collect_workspace(),
             "local_data": _collect_local_delivery(),
+            "clients": _collect_clients(),
+            "telemetry": _collect_telemetry(),
             "recent_errors": _collect_error_log_tail(),
         },
         "server": _fetch_server_section(),
@@ -271,6 +346,24 @@ def _render_markdown(bundle: dict) -> str:
 
     local = c["local_data"]
     lines.append(f"- Local data delivery: [{_status_mark(local.get('status'))}] {local.get('detail', '')}")
+
+    for row in c.get("clients") or []:
+        hint = f" — {row['hint']}" if row.get("hint") else ""
+        lines.append(f"- {row['client']}/{row['capability']}: {row['state']} {row.get('detail', '')}{hint}".rstrip())
+
+    tel = c.get("telemetry") or {}
+    if "unavailable" in tel:
+        lines.append(f"- telemetry: unavailable ({tel['unavailable']})")
+    elif tel:
+        token = "stored" if tel.get("token_stored") else "not stored"
+        if tel.get("token_name"):
+            token += f" ({tel['token_name']}, minted {tel.get('token_minted_at') or 'unknown'})"
+        lines.append(
+            f"- telemetry: {'enabled' if tel.get('enabled') else 'disabled'}, endpoint {tel.get('endpoint')}, token {token}"
+        )
+        for row in tel.get("clients") or []:
+            detail = f" — {row['detail']}" if row.get("detail") else ""
+            lines.append(f"  - telemetry/{row['client']}: {row['state']}{detail}")
 
     if c["recent_errors"]:
         lines += [
@@ -391,7 +484,25 @@ def _render_markdown(bundle: dict) -> str:
             f"- [{_status_mark('ok' if inbound else 'info')}] inbound: "
             f"changes are {'accepted' if inbound else 'not accepted'}"
         )
+        # Where each shared secret resolves from (env wins over the vault).
+        # Absent on a server older than the vault fallback.
+        sources = mirror.get("secret_sources")
+        if isinstance(sources, dict) and sources:
+            lines.append("- secrets: " + ", ".join(f"{name} from {src}" for name, src in sorted(sources.items())))
     lines.append("")
+
+    sandboxes = server.get("kai_sandboxes")
+    if sandboxes:
+        lines += ["### Local chat sandboxes", ""]
+        if "running" in sandboxes:
+            limit = sandboxes.get("max_total") or "none"
+            lines.append(
+                f"- [{_status_mark(sandboxes.get('status'))}] {sandboxes.get('running')} running, "
+                f"{sandboxes.get('paused')} paused, {sandboxes.get('stopped', 0)} stopped (limit {limit})"
+            )
+        else:
+            lines.append(f"- [{_status_mark(sandboxes.get('status'))}] {sandboxes.get('detail', 'not reported')}")
+        lines.append("")
 
     secrets = server.get("secrets", {})
     lines += ["### Secrets (presence only — values are never collected)", ""]
@@ -424,7 +535,10 @@ def doctor(
     See also: `agnes diagnose` (live checks), `agnes admin doctor` (deploy gate).
     """
     bundle = _build_bundle()
-    literals = tuple(t for t in (get_token(),) if t)
+    from cli.lib import telemetry_token
+
+    stored_telemetry = telemetry_token.load()
+    literals = tuple(t for t in (get_token(), stored_telemetry["token"] if stored_telemetry else None) if t)
 
     if as_json:
         typer.echo(_scrub(json.dumps(bundle, indent=2, default=str), literals))
@@ -434,7 +548,7 @@ def doctor(
     if output:
         path = Path(output)
     else:
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%SZ")
+        stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%SZ")
         path = Path.cwd() / f"agnes-doctor-{stamp}.md"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

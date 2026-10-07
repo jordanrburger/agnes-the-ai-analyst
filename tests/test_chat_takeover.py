@@ -25,10 +25,8 @@ import contextvars
 import json
 from pathlib import Path
 
-import duckdb
 import pytest
 
-from src.db import _ensure_schema
 from tests.chat_fakes import FakeHandle, FakeProvider, FakeWS, _wait_until
 
 import app.chat.manager as manager_mod
@@ -40,6 +38,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture(autouse=True)
@@ -152,8 +151,7 @@ def two_gateways(tmp_path: Path) -> tuple[ChatManager, ChatManager, FakeProvider
     DuckDB connection and one FakeProvider — simulated gateway replicas A
     and B talking to the same shared sandbox account. Neither manager's
     ``_live`` dict is shared, matching two separate gateway PROCESSES."""
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     provider = FakeProvider()
     mgr_a = _make_manager(tmp_path / "gw-a", repo, provider)
@@ -622,8 +620,7 @@ def test_memory_mode_never_triggers_takeover_on_reconnect(tmp_path, monkeypatch)
     stale self-claim, e.g. the ``owner == this_gw`` edge case attach()'s
     docstring calls out) — must fall through to the normal resume-from-row/
     spawn story, NEVER the foreign-takeover path."""
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     provider = FakeProvider()
     mgr = _make_manager(tmp_path, repo, provider)

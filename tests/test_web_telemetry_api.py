@@ -1,0 +1,195 @@
+"""``POST /api/telemetry/web-journeys`` — client-side web-chat journey timing
+ingest (#2951 phase 1).
+
+``web_journey_samples`` is a PG-only table (A3 ratchet): the repo dependency
+(``app.api.web_telemetry._web_journeys_pg_gate``) resolves before the body is
+even validated, so a DuckDB-backed instance answers the typed
+``501 requires_postgres_backend`` before pydantic ever sees the payload. This
+file therefore proves the gate, the fail-clean 501 shape, body validation
+(422 on an unknown journey / extra key / out-of-range value / too many
+samples), the switch-off no-op, and the restricted-principal rejection —
+exactly ``tests/test_chat_feedback_api.py``'s split for another PG-only,
+``require_chat_access``-gated route. There is no Postgres-side sibling test
+file: the repository's own record()/summary() behaviour is already proven
+against real Postgres in ``tests/db_pg/test_web_journeys_pg.py``, and this
+route is a thin, storage-agnostic wrapper over it.
+
+Built exactly like ``tests/test_chat_feedback_api.py``: ``tests.test_chat_
+api._make_app`` (imported, not duplicated) plus the telemetry router, so this
+suite runs without a running DuckDB system.db.
+"""
+
+from __future__ import annotations
+
+import pytest
+from fastapi import Depends
+from fastapi.responses import JSONResponse
+from fastapi.testclient import TestClient
+
+from app.auth.dependencies import get_current_user
+from src.repositories import RequiresPostgresBackend
+from tests.test_chat_api import TEST_USER, _make_app
+
+ENDPOINT = "/api/telemetry/web-journeys"
+
+
+def _sample(**overrides) -> dict:
+    body = {
+        "journey": "chat_load",
+        "duration_ms": 123.4,
+        "long_tasks": 1,
+        "long_task_ms": 60.0,
+        "layout_shift": 0.01,
+    }
+    body.update(overrides)
+    return body
+
+
+def _client(**kwargs) -> TestClient:
+    """``_make_app`` plus the telemetry router, plus the ``RequiresPostgres
+    Backend`` -> 501 translation ``app/main.py`` normally registers globally
+    (the minimal test app never goes through ``create_app()``, same as
+    ``tests/test_chat_feedback_api.py::_feedback_client``)."""
+    from app.api.web_telemetry import router as web_telemetry_router
+
+    app = _make_app(**kwargs)
+    app.include_router(web_telemetry_router)
+
+    @app.exception_handler(RequiresPostgresBackend)
+    async def _pg_required(request, exc):
+        return JSONResponse(
+            status_code=501,
+            content={"detail": str(exc), "error": "requires_postgres_backend", "feature": exc.feature},
+        )
+
+    return TestClient(app)
+
+
+@pytest.fixture
+def client() -> TestClient:
+    return _client(chat_enabled=True)
+
+
+# ---------------------------------------------------------------------------
+# Fail-clean on the frozen DuckDB backend — resolved before body validation
+# ---------------------------------------------------------------------------
+
+
+def test_ingest_is_501_on_duckdb(client: TestClient):
+    r = client.post(ENDPOINT, json={"samples": [_sample()]})
+    assert r.status_code == 501, r.text
+    assert r.json()["error"] == "requires_postgres_backend"
+
+
+def test_501_precedes_body_validation(client: TestClient):
+    """A body pydantic would reject (unknown journey) still answers 501, not
+    422, on a DuckDB-backed instance — the caller learns the REAL reason it
+    cannot post telemetry rather than a red herring."""
+    r = client.post(ENDPOINT, json={"samples": [_sample(journey="not-a-real-journey")]})
+    assert r.status_code == 501, r.text
+
+
+# ---------------------------------------------------------------------------
+# Past the 501 gate: body validation, switch, restricted principal, storage
+# ---------------------------------------------------------------------------
+
+
+class _RecordingRepo:
+    """A fake ``web_journeys_repo()`` — records every ``record()`` call."""
+
+    def __init__(self) -> None:
+        self.calls: list[list[dict]] = []
+
+    def record(self, samples: list[dict]) -> int:
+        self.calls.append(samples)
+        return len(samples)
+
+
+@pytest.fixture
+def fake_repo(client: TestClient, monkeypatch) -> _RecordingRepo:
+    """Past the 501 gate (``use_pg`` faked True) with a fake repo standing in
+    for the real Postgres one — the repo is called directly inside the
+    handler (``web_journeys_repo().record(...)``), not injected as a FastAPI
+    dependency, so it is faked at the module level it is imported into."""
+    fake = _RecordingRepo()
+    monkeypatch.setattr("app.api.web_telemetry.use_pg", lambda: True)
+    monkeypatch.setattr("app.api.web_telemetry.web_journeys_repo", lambda: fake)
+    return fake
+
+
+def test_success_stores_the_batch_and_returns_204(client: TestClient, fake_repo: _RecordingRepo):
+    r = client.post(ENDPOINT, json={"samples": [_sample(), _sample(journey="chat_new")]})
+    assert r.status_code == 204, r.text
+    assert r.content == b""
+    assert len(fake_repo.calls) == 1
+    assert len(fake_repo.calls[0]) == 2
+    assert fake_repo.calls[0][0]["journey"] == "chat_load"
+
+
+@pytest.mark.parametrize(
+    "bad_sample",
+    [
+        _sample(journey="not_a_real_journey"),
+        _sample(duration_ms=-1),
+        _sample(duration_ms=600_001),
+        _sample(long_tasks=-1),
+        _sample(long_tasks=10_001),
+        _sample(long_task_ms=600_001),
+        _sample(layout_shift=-0.1),
+        _sample(layout_shift=100.1),
+    ],
+)
+def test_out_of_range_or_unknown_journey_is_422(client: TestClient, fake_repo: _RecordingRepo, bad_sample: dict):
+    r = client.post(ENDPOINT, json={"samples": [bad_sample]})
+    assert r.status_code == 422, r.text
+    assert fake_repo.calls == []
+
+
+def test_unknown_extra_key_is_422(client: TestClient, fake_repo: _RecordingRepo):
+    """``extra="forbid"`` on the pydantic model — a client cannot smuggle an
+    extra field (e.g. free-text content) through this endpoint."""
+    r = client.post(ENDPOINT, json={"samples": [_sample(message="hello")]})
+    assert r.status_code == 422, r.text
+    assert fake_repo.calls == []
+
+
+def test_more_than_twenty_samples_is_422(client: TestClient, fake_repo: _RecordingRepo):
+    r = client.post(ENDPOINT, json={"samples": [_sample() for _ in range(21)]})
+    assert r.status_code == 422, r.text
+    assert fake_repo.calls == []
+
+
+def test_zero_samples_is_422(client: TestClient, fake_repo: _RecordingRepo):
+    r = client.post(ENDPOINT, json={"samples": []})
+    assert r.status_code == 422, r.text
+    assert fake_repo.calls == []
+
+
+def test_switch_off_returns_204_and_stores_nothing(client: TestClient, fake_repo: _RecordingRepo, monkeypatch):
+    """A tab that loaded before an admin flipped the switch off may still
+    have an in-flight request; it must not error, just no-op."""
+    monkeypatch.setattr("app.api.web_telemetry.switch_value", lambda name: False)
+    r = client.post(ENDPOINT, json={"samples": [_sample()]})
+    assert r.status_code == 204, r.text
+    assert fake_repo.calls == []
+
+
+def test_rejects_a_restricted_principal(client: TestClient, fake_repo: _RecordingRepo):
+    """A co-session/agent-session caller has no single identity to record a
+    journey timing under — 403, matching the sibling chat routes' guard,
+    before the handler ever touches the repo."""
+    from app.api.chat import require_chat_access
+    from app.auth.session_principal import SessionPrincipal
+
+    async def _restricted(_user: dict = Depends(get_current_user)):
+        return SessionPrincipal(
+            session_id="co_1",
+            participant_user_ids=[TEST_USER["id"]],
+            participant_emails=[TEST_USER["email"]],
+            intersection={},
+        )
+
+    client.app.dependency_overrides[require_chat_access] = _restricted
+    r = client.post(ENDPOINT, json={"samples": [_sample()]})
+    assert r.status_code == 403, r.text
+    assert fake_repo.calls == []

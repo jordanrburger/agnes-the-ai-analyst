@@ -103,17 +103,40 @@ class TestEveryCardOpensTheBuilder:
         branch nothing emits is a trap for the next reader."""
         assert "data-ag-chatcard" not in markup
 
-    def test_every_card_offers_chat_in_its_footer(self, agent_card):
-        """The route the card click used to be. Every agent stays talk-to-able,
-        draft included — see the comment on `alt` in agentCard for why this is
-        not gated on surfaces.web."""
-        assert '\'<a class="ag-chat" href="/chat?agent=' in agent_card
-        assert ">Edit<" not in agent_card, "the card itself is the edit route now"
+    def test_a_ready_card_offers_chat_in_its_footer(self, agent_card):
+        """The route the card click used to be. Not gated on `surfaces.web` —
+        see the comment on `alt` in agentCard for why that field is descriptive
+        rather than enforced."""
+        assert '<a class="ag-chat" href="/chat?agent=' in agent_card
+        # The READY branch offers Chat and nothing else — the card itself is
+        # its edit route. (A draft's branch offers Edit; see the next test.)
+        ready_branch = agent_card.split("} else if (a.slug) {", 1)[1].split("}", 1)[0]
+        assert ">Chat<" in ready_branch
+        assert ">Edit<" not in ready_branch, "a ready card's card IS its edit route"
+
+    def test_a_draft_card_offers_edit_instead_of_chat(self, agent_card):
+        """`status` IS enforced, unlike `surfaces.web`: the composer's agent
+        picker withholds drafts and the sweep refuses to dispatch them. Sending
+        a draft card to /chat dropped someone into a conversation with an agent
+        the picker beside them denies exists. A draft's action is Edit — the
+        builder, where the unfinished work is; Preview is a tab inside it, not
+        the door."""
+        assert "a.status === 'draft'" in agent_card
+        assert "data-ag-open=\"' + esc(a.id) + '\">Edit<" in agent_card
+        assert "data-ag-preview=" not in agent_card, "Preview is a door named after the least likely next step"
+
+    def test_someone_elses_draft_offers_neither(self, agent_card):
+        """Not offered in chat, and not theirs to finish — the Draft pill and
+        the owner line already say why."""
+        assert re.search(r"a\.mine === false \?\s*''", agent_card)
 
     def test_an_agent_without_a_slug_offers_no_chat_action(self, agent_card):
         """There is no session to open without a slug, and a dead link is worse
-        than no link. The card still opens the builder."""
-        assert re.search(r"var alt = a\.slug\s*\n?\s*\?", agent_card)
+        than no link. The card still opens the builder. Both branches hang off
+        `a.slug`, so neither state can emit an action that cannot work."""
+        assert re.search(r"var alt = '';", agent_card)
+        assert re.search(r"if \(a\.status === 'draft'\)", agent_card)
+        assert re.search(r"\} else if \(a\.slug\) \{", agent_card)
 
     def test_the_card_is_keyboard_reachable(self, markup):
         assert re.search(r"closest\('\[data-ag-open\],\[data-ag-toggle-sec\]'\)", markup)

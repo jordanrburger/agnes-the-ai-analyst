@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _HEALTH = "/api/admin/semantic-layer/health"
@@ -23,17 +25,16 @@ def pg_state(pg_engine, tmp_path, monkeypatch):
     """Postgres app-state backend, migrated to head, repos routed to it."""
     import importlib
 
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -152,7 +153,7 @@ class TestOwnedModelCount:
         assert by_id["src-b"]["owned_model_count"] == 0
 
     def test_an_unresolvable_provenance_reports_null_not_zero(self, pg_state):
-        """"Cannot say" must not be rendered as "imported nothing" — the
+        """ "Cannot say" must not be rendered as "imported nothing" — the
         health page and CLI both key their finding on an integer 0."""
         from src.repositories import semantic_source_repo
         from src.semantic.coverage import compute_semantic_layer_health
@@ -540,6 +541,121 @@ class TestMetricsMissingRelationships:
 
         health = compute_semantic_layer_health()
         assert health["metrics_missing_relationships"] == []
+
+
+class TestMetricsFailToExecute:
+    """TEAG-218 / GitHub #2837: a metric's stored ``sql`` — exactly what
+    ``GET /api/metrics/{id}`` and the ``metric_get`` MCP tool hand an
+    agent — can look runnable and still fail. None of the other checks in
+    this file would ever catch that: they all read the document or a
+    metric's metadata, never execute the composed SQL a caller actually
+    runs.
+    """
+
+    def _seed_local_table(self, name: str, create_sql: str) -> None:
+        from src.db import close_analytics_db, get_analytics_db
+        from src.repositories import table_registry_repo
+
+        table_registry_repo().register(id=name, name=name, source_type="local", query_mode="local")
+        conn = get_analytics_db()
+        conn.execute(create_sql)
+        # `get_analytics_db_readonly()` refuses to open the file while a
+        # read-write handle to it is alive in this process — release the
+        # singleton before the check under test opens its own read-only one.
+        close_analytics_db()
+
+    def test_sql_referencing_the_wrong_alias_is_flagged(self, pg_state):
+        """The exact TEAG-218 shape: the SELECT qualifies a column with the
+        table's ORIGINAL name, but FROM aliases it to `t` — DuckDB's binder
+        rejects it."""
+        from src.semantic.coverage import compute_semantic_layer_health
+
+        self._seed_local_table("fct_revenue", "CREATE TABLE fct_revenue (amount INTEGER)")
+        _metric(
+            "met1",
+            name="revenue",
+            sql='SELECT SUM("FCT_REVENUE"."amount") FROM "fct_revenue" AS t',
+            description="d",
+            table_name="fct_revenue",
+        )
+
+        health = compute_semantic_layer_health()
+        assert len(health["metrics_fail_to_execute"]) == 1
+        finding = health["metrics_fail_to_execute"][0]
+        assert finding["metric_id"] == "met1"
+        assert finding["name"] == "revenue"
+        assert "FCT_REVENUE" in finding["error"]
+
+    def test_runnable_sql_is_not_flagged(self, pg_state):
+        from src.semantic.coverage import compute_semantic_layer_health
+
+        self._seed_local_table("fct_revenue", "CREATE TABLE fct_revenue (amount INTEGER)")
+        _metric(
+            "met1",
+            name="revenue",
+            sql='SELECT SUM(t."amount") FROM "fct_revenue" AS t',
+            description="d",
+            table_name="fct_revenue",
+        )
+
+        health = compute_semantic_layer_health()
+        assert health["metrics_fail_to_execute"] == []
+
+    def test_a_metric_with_no_table_binding_is_never_checked(self, pg_state):
+        """A metric with no declared table binding (a plain upstream
+        fragment) never claimed to be runnable — nothing to EXPLAIN."""
+        from src.semantic.coverage import compute_semantic_layer_health
+
+        _metric("met1", name="revenue", sql="SUM(amount)", description="d", table_name=None)
+
+        health = compute_semantic_layer_health()
+        assert health["metrics_fail_to_execute"] == []
+
+    def test_a_remote_table_bound_metric_is_never_checked(self, pg_state):
+        """A `query_mode='remote'` table's EXPLAIN would attach to and query
+        the live warehouse from a passive admin health-page load — this
+        check is scoped to local/materialized tables only, never remote."""
+        from src.repositories import table_registry_repo
+        from src.semantic.coverage import compute_semantic_layer_health
+
+        table_registry_repo().register(id="bq_orders", name="bq_orders", source_type="bigquery", query_mode="remote")
+        _metric(
+            "met1",
+            name="revenue",
+            sql='SELECT SUM("NOT_A_REAL_ALIAS"."amount") FROM "bq_orders" AS t',
+            description="d",
+            table_name="bq_orders",
+        )
+
+        health = compute_semantic_layer_health()
+        assert health["metrics_fail_to_execute"] == []
+
+    def test_a_join_metric_with_one_remote_table_is_never_checked(self, pg_state):
+        """An earlier version's query_mode gate ran only
+        against `table_name`, so a JOIN metric's `tables` list (one local,
+        one remote) still reached `get_analytics_db_readonly()` — which
+        unconditionally re-attaches every registered remote source's
+        credentials, the exact uncontrolled remote touch this check exists
+        to avoid. Resolving every referenced table's query_mode BEFORE
+        opening that connection closes it."""
+        from src.repositories import table_registry_repo
+        from src.semantic.coverage import compute_semantic_layer_health
+
+        self._seed_local_table("shop_orders", "CREATE TABLE shop_orders (id INTEGER)")
+        table_registry_repo().register(
+            id="bq_payments", name="bq_payments", source_type="bigquery", query_mode="remote"
+        )
+        _metric(
+            "met1",
+            name="revenue",
+            sql='SELECT SUM(t."amount") FROM "shop_orders" AS t LEFT JOIN "bq_payments" AS j ON t."id" = j."id"',
+            description="d",
+            table_name="shop_orders",
+            tables=["shop_orders", "bq_payments"],
+        )
+
+        health = compute_semantic_layer_health()
+        assert health["metrics_fail_to_execute"] == []
 
 
 class TestCoverageSummary:

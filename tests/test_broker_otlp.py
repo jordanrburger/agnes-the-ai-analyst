@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import logging
 
 import httpx
 import pytest
@@ -28,25 +29,17 @@ ENDPOINT = "https://collector.example/otlp/proj/source"
 
 
 class _FakeCollectorClient:
-    """``httpx.AsyncClient`` stand-in for the broker's outbound leg (built with
-    ``timeout=`` and no transport); the harness's own transport-backed client
-    is delegated to the real class."""
-
     status_code = 200
     body = b"\x0a\x00"
     response_headers: dict = {"content-type": "application/x-protobuf"}
     raise_exc: Exception | None = None
     captured: dict = {}
-    _real_cls = httpx.AsyncClient
-
-    def __init__(self, *a, **k):
-        self._real = self._real_cls(*a, **k) if "transport" in k else None
 
     async def __aenter__(self):
-        return await self._real.__aenter__() if self._real else self
+        return self
 
     async def __aexit__(self, *a):
-        return await self._real.__aexit__(*a) if self._real else False
+        return False
 
     async def post(self, url, *, content=None, headers=None, **k):
         cls = type(self)
@@ -61,17 +54,21 @@ class _FakeCollectorClient:
 
         return _R()
 
-    def __getattr__(self, name):
-        return getattr(self._real, name)
-
 
 @pytest.fixture
 def otlp_broker(e2e_env, shared_app, monkeypatch):
     import app.api.broker as broker_mod
+    from src.observability import otel
 
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", ENDPOINT + "/")  # trailing slash must not double up
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20s3cr3t, x-team=agnes,")
-    monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _FakeCollectorClient)
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: ENDPOINT + "/")  # trailing slash must not double up
+    monkeypatch.setattr(otel, "_vault_headers", lambda: "Authorization=Bearer%20s3cr3t, x-team=agnes,")
+    _FakeCollectorClient.guarded = []
+
+    def _guarded_client(**kwargs):
+        _FakeCollectorClient.guarded.append(kwargs)
+        return _FakeCollectorClient()
+
+    monkeypatch.setattr(broker_mod.ssrf_safe_client, "build_async_client", _guarded_client)
     _FakeCollectorClient.status_code = 200
     _FakeCollectorClient.body = b"\x0a\x00"
     _FakeCollectorClient.response_headers = {"content-type": "application/x-protobuf"}
@@ -154,12 +151,108 @@ def test_other_scopes_are_refused_with_the_scope_mismatch_audit(otlp_broker, sco
     assert _FakeCollectorClient.captured == {}
 
 
-def test_without_a_configured_export_the_route_says_so(otlp_broker, monkeypatch):
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
-    tok = ticket_repo().mint("chat_otlp_off", "kai_otlp", ttl_seconds=60)
+_EMPTY_RESPONSES = {
+    "traces": "opentelemetry.proto.collector.trace.v1.trace_service_pb2.ExportTraceServiceResponse",
+    "metrics": "opentelemetry.proto.collector.metrics.v1.metrics_service_pb2.ExportMetricsServiceResponse",
+    "logs": "opentelemetry.proto.collector.logs.v1.logs_service_pb2.ExportLogsServiceResponse",
+}
+
+
+def _response_class(signal):
+    import importlib
+
+    module, _, name = _EMPTY_RESPONSES[signal].rpartition(".")
+    return getattr(importlib.import_module(module), name)
+
+
+def _unreadable_vault():
+    raise RuntimeError("the vault row does not decrypt")
+
+
+_NO_COLLECTOR = {
+    "unset": {"_config_endpoint": lambda: ""},
+    "unreadable_endpoint": {"_config_endpoint": lambda: None},
+    "refused_endpoint": {"_config_endpoint": lambda: "http://collector.example"},
+    "unreadable_vault_row": {"_vault_headers": _unreadable_vault},
+    "invalid_vault_row": {"_vault_headers": lambda: "Authorization=secret%0D%0AX-Evil:%201"},
+}
+
+
+@pytest.mark.parametrize("cause", sorted(_NO_COLLECTOR))
+@pytest.mark.parametrize("signal", ["traces", "metrics", "logs"])
+def test_without_a_collector_a_batch_is_accepted_and_dropped(otlp_broker, monkeypatch, caplog, cause, signal):
+    from src.observability import otel
+
+    for name, replacement in _NO_COLLECTOR[cause].items():
+        monkeypatch.setattr(otel, name, replacement)
+    tok = ticket_repo().mint(f"chat_otlp_off_{cause}_{signal}", "kai_otlp", ttl_seconds=60)
+    _post(otlp_broker, tok, signal)
+    caplog.clear()
+
+    r = _post(otlp_broker, tok, signal)
+
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "application/x-protobuf"
+    response = _response_class(signal).FromString(r.content)
+    assert not response.HasField("partial_success")
+    assert _FakeCollectorClient.captured == {}
+    assert _FakeCollectorClient.guarded == []
+    assert [record for record in caplog.records if record.levelno >= logging.INFO] == []
+
+
+def test_the_retired_environment_variables_are_no_collector(otlp_broker, monkeypatch):
+    from src.observability import otel
+
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: "")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://env-collector.example/base")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20from-env")
+    tok = ticket_repo().mint("chat_otlp_env", "kai_otlp", ttl_seconds=60)
     r = _post(otlp_broker, tok, "traces")
-    assert r.status_code == 503
-    assert r.json()["detail"]["code"] == "otlp_export_not_configured"
+    assert r.status_code == 200
+    assert r.content == b""
+    assert _FakeCollectorClient.captured == {}
+
+
+def test_the_instance_collector_ignores_the_retired_environment_variables(otlp_broker, monkeypatch):
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://env-collector.example/base")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20from-env")
+    tok = ticket_repo().mint("chat_otlp_both", "kai_otlp", ttl_seconds=60)
+    assert _post(otlp_broker, tok, "traces").status_code == 200
+    assert _FakeCollectorClient.captured["url"] == ENDPOINT + "/v1/traces"
+    assert _FakeCollectorClient.captured["headers"]["Authorization"] == "Bearer s3cr3t"
+
+
+def test_the_instance_collector_is_reached_only_through_the_egress_guard(otlp_broker):
+    tok = ticket_repo().mint("chat_otlp_guard", "kai_otlp", ttl_seconds=60)
+    assert _post(otlp_broker, tok, "traces").status_code == 200
+    assert len(_FakeCollectorClient.guarded) == 1
+    assert _FakeCollectorClient.guarded[0]["https_only"] is True
+    assert _FakeCollectorClient.guarded[0]["private_networks"] == "refuse"
+    assert _FakeCollectorClient.guarded[0]["follow_redirects"] is False
+
+
+def test_a_pinned_private_collector_is_reached_with_the_widened_guard(otlp_broker, monkeypatch):
+    from src.observability import otel
+
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: "http://collector.internal:4318")
+    monkeypatch.setenv("AGNES_CONFIG_ENDPOINT_LOCKS", "observability.otlp.endpoint=http://collector.internal:4318")
+    tok = ticket_repo().mint("chat_otlp_pinned", "kai_otlp", ttl_seconds=60)
+    assert _post(otlp_broker, tok, "metrics", body=b"\x0a\x05hello").status_code == 200
+    assert _FakeCollectorClient.captured["url"] == "http://collector.internal:4318/v1/metrics"
+    assert _FakeCollectorClient.guarded[0]["https_only"] is False
+    assert _FakeCollectorClient.guarded[0]["private_networks"] == "require"
+    assert _FakeCollectorClient.guarded[0]["follow_redirects"] is False
+
+
+def test_a_collector_the_egress_guard_refuses_is_a_typed_502(otlp_broker):
+    from src.net.ssrf_safe_client import SSRFRejected
+
+    _FakeCollectorClient.raise_exc = SSRFRejected("address_in_blocked_range: 10.0.0.1")
+    tok = ticket_repo().mint("chat_otlp_refused", "kai_otlp", ttl_seconds=60)
+    r = _post(otlp_broker, tok, "traces")
+    assert r.status_code == 502
+    assert r.json()["detail"]["code"] == "otlp_collector_refused"
+    assert "s3cr3t" not in r.text
 
 
 def test_oversized_batch_is_refused(otlp_broker):

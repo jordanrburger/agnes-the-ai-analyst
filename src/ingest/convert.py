@@ -135,6 +135,7 @@ indexed-file's ``processing_detail``) without re-scanning the markdown.
 
 from __future__ import annotations
 
+import bisect
 import logging
 import os
 import re
@@ -334,6 +335,10 @@ ENGINE_PDF_FALLBACK = "libreoffice_pdf_fallback"
 #: directly with openpyxl in streaming mode, never through markitdown's full
 #: in-memory parse. See :func:`_read_xlsx_as_text`.
 ENGINE_XLSX_STREAMING = "openpyxl_streaming"
+#: Rendering an Office document for a visual preview (chat deck pane), not
+#: for text extraction — kept distinct so conversion telemetry can tell the
+#: two workloads apart.
+ENGINE_DECK_PREVIEW = "libreoffice_deck_preview"
 
 
 def conversion_budget_seconds(size_bytes: int, *, base_seconds: float = CONVERSION_BUDGET_BASE_SECONDS) -> float:
@@ -564,8 +569,8 @@ def docling_markdown(path: Path) -> str | None:
 #: Engines whose OUTPUT this module rewrites for embedded-picture disclosure
 #: (see the module docstring's "Embedded pictures" section). Every one of
 #: them is a markitdown call somewhere in its route — the base64/filename
-#: placeholder shapes :data:`_IMAGE_MARKER_RE` matches are markitdown's own,
-#: emitted the identical way regardless of which rung of the rescue chain
+#: placeholder shapes :func:`_image_link_markers` matches are markitdown's
+#: own, emitted the identical way regardless of which rung of the rescue chain
 #: reached it. Deliberately excludes: :data:`ENGINE_DOCLING` (a different,
 #: opt-in extra with its own picture-marker convention, not this slice's
 #: concern — see the module docstring); :data:`ENGINE_CSV_FALLBACK` /
@@ -575,48 +580,220 @@ def docling_markdown(path: Path) -> str | None:
 #: :data:`ENGINE_OCR` (never markitdown at all).
 _IMAGE_DISCLOSURE_ENGINES = frozenset({ENGINE_MARKITDOWN, ENGINE_LIBREOFFICE_MARKITDOWN, ENGINE_LIBREOFFICE_RESCUE})
 
-#: markitdown's two image-loss shapes, matched alongside the slide/heading
-#: markers that locate them — one linear pass, one compiled pattern. Every
-#: alternative starts on a distinct literal (``<!--``, a line-leading ``#``,
-#: or ``![``) and every repeated group is bounded by a delimiter the group
-#: itself excludes (``[^\]]*`` cannot consume the ``]`` that ends it; ``.+``
-#: is anchored to end-of-line by ``re.MULTILINE``'s ``$``) — no ambiguous
-#: overlap between branches and no nested quantifiers, so this stays
-#: linear-time over arbitrarily large converted text regardless of input
-#: shape (see ``.claude/skills/agnes-conventions/references/security.md``
-#: §5). The pptx branch (``jpgname``) matches only ``.jpg`` — not a
-#: speculative "any image extension" — because that suffix is hard-coded in
-#: markitdown's own ``_pptx_converter.py`` (``filename = re.sub(r"\W", "",
-#: shape.name) + ".jpg"``, verified against the installed version); matching
-#: what the pinned dependency actually emits, not what it theoretically
-#: could.
-#:
-#: ``b64`` and ``jpgname`` are separate named groups, not one alternative,
-#: because they carry a DIFFERENT trust level: the base64 shape only ever
-#: comes from mammoth's own truncation of a real embedded picture (never a
-#: real base64 payload — see the module docstring), so a match is always a
-#: genuine loss, while the bare ``name.jpg`` shape is ALSO exactly what
-#: markitdown emits for an ordinary, un-lost relative image reference inside
-#: an HTML document it converts (``<img src="logo.jpg">`` ->
-#: ``![Logo](logo.jpg)`` — ``ENGINE_MARKITDOWN`` covers HTML too). Nothing in
-#: the regex itself can tell those two apart; :func:`_disclose_image_
-#: placeholders` gates ``jpgname`` at runtime on the document actually being
-#: a PowerPoint conversion (live finding 2026-09-09 — see that function).
-_IMAGE_MARKER_RE = re.compile(
+_SLIDE_HEADING_RE = re.compile(
     r"<!--\s*Slide number:\s*(?P<slide>\d+)\s*-->"
-    r"|^#{1,6}[ \t]+(?P<heading>[^\n]+)$"
-    r"|!\[[^\]]*\]\((?P<b64>data:[\w./+-]*;base64\.\.\.)\)"
-    r"|!\[[^\]]*\]\((?P<jpgname>\w+\.jpg)\)",
+    r"|^#{1,6}[ \t]+(?P<heading>[^\n]+)$",
     re.MULTILINE,
 )
+#: The slide/heading half of markitdown's location markers, still one linear regex: every
+#: unbounded piece here (`\s*`, `\d+`, `[^\n]+`) is a run of a NARROW class — whitespace,
+#: digits, non-newline — and a repeated opener always terminates that run immediately, because
+#: the opener's own leading character (`<`, or a line's own `\n`) is never a member of the
+#: class it would be extending. No run can ever stretch across more than one attempt, so the
+#: work sums to the length of the document: a document of nothing but unclosed `<!--` (any mix
+#: of trailing whitespace) or unclosed `#` headings, up to 160,000 characters, measured under
+#: 2 ms either way. This half is NOT what made :func:`_disclose_image_placeholders` quadratic
+#: — see :func:`_image_link_markers` for the piece that was.
+
+#: markitdown's two image-loss shapes, matched against the text right after an image link's
+#: alt-text bracket closes (`![alt](` HERE onward) by :func:`_image_link_markers` below.
+#: Anchored with ``.match`` at a position already known to be correct, not ``.search`` — a
+#: single bounded attempt, never a scan. ``b64`` and ``jpgname`` stay separate patterns/kinds,
+#: not one alternative, because they carry a DIFFERENT trust level: the base64 shape only ever
+#: comes from mammoth's own truncation of a real embedded picture (never a real base64
+#: payload — see the module docstring), so a match is always a genuine loss, while the bare
+#: ``name.jpg`` shape is ALSO exactly what markitdown emits for an ordinary, un-lost relative
+#: image reference inside an HTML document it converts (``<img src="logo.jpg">`` ->
+#: ``![Logo](logo.jpg)`` — ``ENGINE_MARKITDOWN`` covers HTML too). Nothing here can tell those
+#: two apart; :func:`_disclose_image_placeholders` gates ``jpgname`` at runtime on the document
+#: actually being a PowerPoint conversion (live finding 2026-09-09 — see that function). The
+#: pptx shape (``jpgname``) matches only ``.jpg`` — not a speculative "any image extension" —
+#: because that suffix is hard-coded in markitdown's own ``_pptx_converter.py`` (``filename =
+#: re.sub(r"\W", "", shape.name) + ".jpg"``, verified against the installed version); matching
+#: what the pinned dependency actually emits, not what it theoretically could.
+_B64_TAIL_RE = re.compile(r"data:[\w./+-]*;base64\.\.\.\)")
+_JPGNAME_TAIL_RE = re.compile(r"\w+\.jpg\)")
 
 #: A section heading can be arbitrarily long; a disclosure line stays a
 #: one-line pointer, not a second copy of the document's outline.
 _MAX_LOCATION_HEADING_CHARS = 80
 
 
-def _match_is_the_whole_line(text: str, m: "re.Match[str]") -> bool:
-    """Is this match the entire line it sits on?
+@dataclass(frozen=True)
+class _Marker:
+    """One location or image-loss marker found in converted text — the role a ``re.Match``
+    played before matching stopped being one combined regex. ``kind`` is ``"slide"``,
+    ``"heading"``, ``"b64"``, or ``"jpgname"``; ``value`` is the slide number's digits or the
+    heading text, and ``""`` for an image link (``b64``/``jpgname`` carry no captured text of
+    their own — only their span matters)."""
+
+    start: int
+    end: int
+    kind: str
+    value: str
+
+
+def _bracket_close_positions(text: str) -> list[int]:
+    """Every index of ``]`` in ``text``, in order — listed once so each ``![`` in
+    :func:`_image_link_markers` can find its own closer by bisection instead of a fresh scan
+    (the same "list valid closers once, then bisect" idea PR #2929 used for the reply-emphasis
+    parser, ``_strip_emphasis`` in ``app/api/builder_core.py``)."""
+    positions: list[int] = []
+    at = text.find("]")
+    while at != -1:
+        positions.append(at)
+        at = text.find("]", at + 1)
+    return positions
+
+
+def _image_link_markers(text: str, claimed_spans: list[tuple[int, int]]) -> list[_Marker]:
+    """Every ``![...](...)`` occurrence whose parenthesized part is the base64-loss shape or
+    the bare ``name.jpg`` shape, as :class:`_Marker`\\ s in document order, none of them
+    STARTING inside one of ``claimed_spans`` (every slide/heading span,
+    :func:`_slide_heading_markers`, sorted and non-overlapping by construction — see
+    :func:`_all_markers`).
+
+    That exclusion is why this takes ``claimed_spans`` at all: an unfinished ``![`` on a
+    heading/slide LINE (``# ![x`` with no closing ``]`` before the newline) is not a match by
+    itself, but a candidate started there can still find a ``]`` further down and swallow a
+    REAL image link after it into one wrong, oversized span — the old combined regex never
+    had this problem, because once ``.finditer`` matched the heading it resumed scanning from
+    the heading's own end, so a ``![`` earlier than that was never tried fresh (live finding:
+    ``# ![x\\n![y](data:x;base64...)`` lost its real, later image entirely this way). A
+    candidate whose start falls inside a claimed span is skipped by jumping the
+    search straight to that span's end — not by re-deriving it position-by-position, which
+    would cost an `O(n)` `str.find` scan per skip and reintroduce the same quadratic risk the
+    bisection below exists to avoid.
+
+    This used to be two alternatives of one combined regex sharing ``[^\\]]*`` (any character
+    but ``]``) between the alt-text brackets. Every OTHER unbounded piece this module matches
+    is a run of a narrow class that a repeated opener always terminates (see
+    :data:`_SLIDE_HEADING_RE`'s comment) — but ``[^\\]]*``'s excluded set is a SINGLE
+    character, so it happily consumes the ``!`` and ``[`` of the NEXT ``![`` too: a document
+    made of many ``![`` with no ``]`` anywhere telescopes, each one's search re-scanning
+    everything the one before it had already ruled out (2,000 of them: 4.5 ms; 16,000:
+    284 ms — quadruples per doubling. The text is a caller's own converted upload, and `re`
+    holds the GIL for the whole match; security playbook, section 5). A single ``]`` shared by
+    many ``![`` is no better with a plain ``str.find`` standing in for the regex — the gap
+    between an early ``![`` and that one distant ``]`` would still be re-walked from every
+    earlier occurrence. Every ``]`` position is listed ONCE up front instead
+    (:func:`_bracket_close_positions`), and each ``![`` looks up its own closer by bisection:
+    O(log n) regardless of how far away it is, or whether it exists at all — and once one
+    ``![`` has no ``]`` anywhere after it, neither does any later one (a strict subset of
+    nothing is still nothing), so the search stops there for good.
+
+    ``[^\\]]*\\]`` never needed backtracking in the first place — the class excludes exactly
+    the character the literal after it requires, so there was only ever ONE place it could
+    stop (the first ``]``, or nowhere). That is what makes a bisected lookup exactly
+    equivalent: there was never a second candidate closer for it to fall back to.
+
+    Many ``![`` sharing one distant ``]`` is not the only way to reach that closer many times:
+    when it IS followed by ``(``, every one of those ``![`` also reaches the SAME position for
+    the tail check (``_B64_TAIL_RE``/``_JPGNAME_TAIL_RE``) — and unlike the bracket itself,
+    ``\\w+`` and ``[\\w./+-]*`` in those two patterns are ordinary greedy quantifiers that DO
+    backtrack, at a cost bounded by the run they matched, every time a run this long doesn't
+    end in ``.jpg)``/``;base64...)``: `n` of them sharing one non-matching tail of length `n`
+    is quadratic again (live finding: 16,000 — 0.54 s; 32,000 — 2.2 s).
+    ``_tail_matches`` below is keyed by ``tail_start`` and memoized for exactly this reason —
+    every distinct position pays for its own backtrack at most once, however many ``![`` reach
+    it, and distinct positions' backtrack runs never overlap (each is bounded by the next ``]``
+    /``(``-shaped character, which none of ``\\w``/``[\\w./+-]`` is), so the total stays
+    bounded by the length of ``text``.
+    """
+    close_positions = _bracket_close_positions(text)
+    tail_matches: dict[int, tuple[str, int] | None] = {}
+
+    def _tail_match(tail_start: int) -> tuple[str, int] | None:
+        if tail_start not in tail_matches:
+            m = _B64_TAIL_RE.match(text, tail_start)
+            kind = "b64"
+            if m is None:
+                m = _JPGNAME_TAIL_RE.match(text, tail_start)
+                kind = "jpgname"
+            tail_matches[tail_start] = (kind, m.end()) if m is not None else None
+        return tail_matches[tail_start]
+
+    out: list[_Marker] = []
+    pos = 0
+    n = len(text)
+    claimed_idx = 0
+    num_claimed = len(claimed_spans)
+    while True:
+        start = text.find("![", pos)
+        if start == -1:
+            return out
+        while claimed_idx < num_claimed and claimed_spans[claimed_idx][1] <= start:
+            claimed_idx += 1  # this span ended at or before `start`; it can't matter again
+        if claimed_idx < num_claimed and claimed_spans[claimed_idx][0] <= start:
+            pos = claimed_spans[claimed_idx][1]  # `start` is claimed: resume past it, like finditer would
+            continue
+        alt_start = start + 2
+        idx = bisect.bisect_left(close_positions, alt_start)
+        if idx == len(close_positions):
+            return out  # no ']' after this point, and therefore none after any later '![' either
+        close = close_positions[idx]
+        after_bracket = close + 1
+        if after_bracket < n and text[after_bracket] == "(":
+            found = _tail_match(after_bracket + 1)
+            if found is not None:
+                kind, end = found
+                out.append(_Marker(start, end, kind, ""))
+                pos = end
+                continue
+        pos = start + 2  # not a match: keep looking for the next '!['
+
+
+def _slide_heading_markers(text: str) -> list[_Marker]:
+    out: list[_Marker] = []
+    for m in _SLIDE_HEADING_RE.finditer(text):
+        if m.group("slide") is not None:
+            out.append(_Marker(m.start(), m.end(), "slide", m.group("slide")))
+        else:
+            out.append(_Marker(m.start(), m.end(), "heading", m.group("heading")))
+    return out
+
+
+def _all_markers(text: str) -> list[_Marker]:
+    """Every marker the old combined regex would have found with ``.finditer``, in the same
+    document order: slide/heading matches (:func:`_slide_heading_markers`, still one safe
+    regex) merged with image-link matches (:func:`_image_link_markers`) by position, earliest
+    start first. A candidate that starts inside the span the previous one just claimed is
+    dropped — exactly what ``finditer`` on one pattern always did too, by resuming the scan
+    from a match's own end and so never considering a position already inside it — regardless
+    of which of the two sources either match came from.
+
+    Slide/heading matches are computed first and their spans passed to
+    :func:`_image_link_markers` so it can apply that same rule to itself, not just have it
+    applied to its output afterward: an image candidate STARTING inside a slide/heading span
+    is a position the real scan would never try fresh either, and unlike a slide/heading
+    match's own span (fixed by where ``^``/``<!--`` occur in the text, independent of scan
+    history), an image candidate's span depends on where its search started — one starting
+    inside claimed territory can swallow a real, later image into itself and then get dropped
+    whole (live finding). A slide/heading match never has the reverse
+    problem: its span is the same match wherever the scan resumes, so being dropped when it
+    starts inside an earlier IMAGE match's span costs nothing but itself.
+    """
+    sh = _slide_heading_markers(text)
+    img = _image_link_markers(text, [(mk.start, mk.end) for mk in sh])
+    merged: list[_Marker] = []
+    i = j = 0
+    scan_pos = 0
+    while i < len(sh) or j < len(img):
+        if j >= len(img) or (i < len(sh) and sh[i].start < img[j].start):
+            chosen = sh[i]
+            i += 1
+        else:
+            chosen = img[j]
+            j += 1
+        if chosen.start < scan_pos:
+            continue
+        merged.append(chosen)
+        scan_pos = chosen.end
+    return merged
+
+
+def _marker_is_the_whole_line(text: str, marker: _Marker) -> bool:
+    """Is this marker's span the entire line it sits on?
 
     markitdown emits a pptx picture placeholder as a paragraph of its own
     (`<!-- Slide number: 1 -->\n\n![image.png](Picture1.jpg)`), while text
@@ -628,10 +805,10 @@ def _match_is_the_whole_line(text: str, m: "re.Match[str]") -> bool:
     has slide markers; the placeholder standing alone is what distinguishes
     markitdown's own output from the author's words.
     """
-    line_start = text.rfind("\n", 0, m.start()) + 1
-    line_end = text.find("\n", m.end())
+    line_start = text.rfind("\n", 0, marker.start) + 1
+    line_end = text.find("\n", marker.end)
     line_end = len(text) if line_end == -1 else line_end
-    return text[line_start:line_end].strip() == m.group(0).strip()
+    return text[line_start:line_end].strip() == text[marker.start : marker.end].strip()
 
 
 def _disclose_image_placeholders(text: str) -> tuple[str, int]:
@@ -640,7 +817,7 @@ def _disclose_image_placeholders(text: str) -> tuple[str, int]:
     the module docstring's "Embedded pictures" section for the two shapes
     replaced and why.
 
-    Walks :data:`_IMAGE_MARKER_RE`'s matches in document order exactly once,
+    Walks :func:`_all_markers`' matches in document order exactly once,
     tracking the most recently seen slide number (pptx) and heading (docx)
     as TWO SEPARATE pieces of state — never one "most recent wins" location,
     because a pptx slide's own title becomes a ``#`` heading in markitdown's
@@ -657,7 +834,7 @@ def _disclose_image_placeholders(text: str) -> tuple[str, int]:
     clause at all — still a stable, document-scoped ordinal, just without a
     "where" to add.
 
-    ``jpgname`` matches (see :data:`_IMAGE_MARKER_RE`) are additionally
+    ``jpgname`` matches (see :func:`_image_link_markers`) are additionally
     gated on the document having shown at least one slide-number marker
     ANYWHERE — the signal that this is genuinely a PowerPoint conversion,
     not an HTML (or other markitdown) document whose own ordinary,
@@ -671,20 +848,20 @@ def _disclose_image_placeholders(text: str) -> tuple[str, int]:
     rewrite — the common case, and every document with no embedded pictures
     (or, on an HTML document, no genuine picture loss to disclose).
     """
-    matches = list(_IMAGE_MARKER_RE.finditer(text))
-    saw_slide_marker = any(m.group("slide") is not None for m in matches)
+    markers = _all_markers(text)
+    saw_slide_marker = any(mk.kind == "slide" for mk in markers)
 
-    def _is_disclosable_image(m: re.Match[str]) -> bool:
-        if m.group("slide") is not None or m.group("heading") is not None:
+    def _is_disclosable_image(mk: _Marker) -> bool:
+        if mk.kind in ("slide", "heading"):
             return False
-        if m.group("jpgname") is not None:
+        if mk.kind == "jpgname":
             if not saw_slide_marker:
                 return False  # an ordinary HTML image link, not a lost picture
-            if not _match_is_the_whole_line(text, m):
+            if not _marker_is_the_whole_line(text, mk):
                 return False  # the deck author's own words, not a placeholder
         return True
 
-    total = sum(1 for m in matches if _is_disclosable_image(m))
+    total = sum(1 for mk in markers if _is_disclosable_image(mk))
     if total == 0:
         return text, 0
 
@@ -693,24 +870,24 @@ def _disclose_image_placeholders(text: str) -> tuple[str, int]:
     current_slide: str | None = None
     current_heading: str | None = None
     ordinal = 0
-    for m in matches:
-        out.append(text[last_end : m.start()])
-        last_end = m.end()
-        if m.group("slide") is not None:
-            current_slide = m.group("slide")
+    for mk in markers:
+        out.append(text[last_end : mk.start])
+        last_end = mk.end
+        if mk.kind == "slide":
+            current_slide = mk.value
             current_heading = None
-            out.append(m.group(0))
+            out.append(text[mk.start : mk.end])
             continue
-        if m.group("heading") is not None:
-            heading_text = m.group("heading").strip()[:_MAX_LOCATION_HEADING_CHARS].replace("[", "(").replace("]", ")")
+        if mk.kind == "heading":
+            heading_text = mk.value.strip()[:_MAX_LOCATION_HEADING_CHARS].replace("[", "(").replace("]", ")")
             current_heading = heading_text
-            out.append(m.group(0))
+            out.append(text[mk.start : mk.end])
             continue
-        if m.group("jpgname") is not None and not _is_disclosable_image(m):
+        if mk.kind == "jpgname" and not _is_disclosable_image(mk):
             # Not a lost picture: either the document has no slides at all
             # (an ordinary HTML image link) or this one sits inside a line of
             # slide text. Left exactly as markitdown emitted it.
-            out.append(m.group(0))
+            out.append(text[mk.start : mk.end])
             continue
         # An image marker: neither the slide nor the heading branch matched,
         # and it is not a filtered-out HTML jpg link.
@@ -1075,6 +1252,18 @@ def _run_libreoffice_convert(path: Path, filename: str, target_format: str, *, e
     except BaseException:
         shutil.rmtree(tmpdir, ignore_errors=True)
         raise
+
+
+def convert_office_to_pdf(path: Path, filename: str) -> Path:
+    """Convert one Office document to PDF with this process's LibreOffice.
+
+    The public face of ``_run_libreoffice_convert`` for callers that want the
+    rendered document rather than its text. Same guarantees: one conversion
+    at a time per process, a private profile, ``LIBREOFFICE_TIMEOUT_SECONDS``.
+    The returned PDF lives in a fresh temp directory the CALLER must remove
+    (``shutil.rmtree(result.parent)``).
+    """
+    return _run_libreoffice_convert(path, filename, "pdf", engine=ENGINE_DECK_PREVIEW)
 
 
 def _convert_legacy_office(path: Path, filename: str, suffix: str, *, max_chars: int) -> tuple[str, str, str]:

@@ -13,9 +13,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import typer
-from typer.testing import CliRunner
 
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -106,7 +106,8 @@ class TestList:
         ):
             result = runner.invoke(app, ["agent", "list"])
         assert result.exit_code == 0
-        assert "agnes agent create" in result.output
+        assert "agnes agent create" not in result.output
+        assert "/agents" in result.output
 
 
 class TestCreate:
@@ -406,6 +407,11 @@ class TestDelete:
 
 
 class TestAsk:
+    @pytest.fixture(autouse=True)
+    def _no_discovery(self):
+        with patch("cli.commands.agent._list_accessible_agents", return_value=None):
+            yield
+
     def test_ask_sync_answer(self):
         with patch(
             "cli.commands.agent.api_post",
@@ -433,7 +439,7 @@ class TestAsk:
             return_value=_resp(200, {"answer": "42", "session_id": "s1"}),
         ):
             result = runner.invoke(app, ["agent", "ask", "research", "q", "--json"])
-        data = json.loads(result.output)
+        data = json.loads(result.stdout)
         assert data["answer"] == "42"
 
     def test_ask_background_polls_until_completed(self):
@@ -875,6 +881,29 @@ class TestMemory:
         assert "mem_1" in result.output
         assert "approved" in result.output.lower()
 
+    def test_memory_approve_with_content_sends_it(self):
+        approved = dict(self._PENDING_ROW)
+        approved["status"] = "active"
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
+            patch("cli.commands.agent.api_patch", return_value=_resp(200, approved)) as m,
+        ):
+            result = runner.invoke(app, ["agent", "memory", "approve", "research", "mem_1", "--content", "Edited text"])
+        assert result.exit_code == 0
+        assert m.call_args.kwargs["json"] == {"action": "approve", "content": "Edited text"}
+
+    def test_memory_revert_sends_patch_with_action(self):
+        reverted = dict(self._PENDING_ROW)
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
+            patch("cli.commands.agent.api_patch", return_value=_resp(200, reverted)) as m,
+        ):
+            result = runner.invoke(app, ["agent", "memory", "revert", "research", "mem_1"])
+        assert result.exit_code == 0
+        assert m.call_args.args[0] == "/api/v1/agents/ag_1/memories/mem_1"
+        assert m.call_args.kwargs["json"] == {"action": "revert"}
+        assert "mem_1" in result.output
+
     def test_memory_approve_error_renders_detail_code(self):
         with (
             patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
@@ -886,6 +915,38 @@ class TestMemory:
             result = runner.invoke(app, ["agent", "memory", "approve", "research", "mem_nope"])
         assert result.exit_code == 1
         assert "memory_not_found" in result.output
+
+    def test_memory_add_posts_the_text(self):
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
+            patch("cli.commands.agent.api_post", return_value=_resp(201, {"id": "mem_9", "status": "active"})) as m,
+        ):
+            result = runner.invoke(app, ["agent", "memory", "add", "research", "Use hectolitres"])
+        assert result.exit_code == 0
+        assert m.call_args.args[0] == "/api/v1/agents/ag_1/memories"
+        assert m.call_args.kwargs["json"] == {"content": "Use hectolitres"}
+        assert "mem_9" in result.output
+
+    def test_memory_edit_sends_patch_with_content(self):
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
+            patch("cli.commands.agent.api_patch", return_value=_resp(200, {"id": "mem_2", "status": "active"})) as m,
+        ):
+            result = runner.invoke(app, ["agent", "memory", "edit", "research", "mem_2", "New text"])
+        assert result.exit_code == 0
+        assert m.call_args.args[0] == "/api/v1/agents/ag_1/memories/mem_2"
+        assert m.call_args.kwargs["json"] == {"action": "edit", "content": "New text"}
+        assert "edited" in result.output.lower()
+
+    def test_memory_restore_sends_patch_with_action(self):
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
+            patch("cli.commands.agent.api_patch", return_value=_resp(200, {"id": "mem_2", "status": "active"})) as m,
+        ):
+            result = runner.invoke(app, ["agent", "memory", "restore", "research", "mem_2"])
+        assert result.exit_code == 0
+        assert m.call_args.kwargs["json"] == {"action": "restore"}
+        assert "restored" in result.output.lower()
 
     # -- archive ---------------------------------------------------------
 
@@ -1271,3 +1332,677 @@ class TestTimeoutDriftGuard:
 
         assert agent_mod._DEFAULT_ASK_TIMEOUT_S == agent_runtime._DEFAULT_TIMEOUT_S
         assert agent_mod._MAX_ASK_TIMEOUT_S == agent_runtime._MAX_TIMEOUT_S
+
+
+_SHARED_ID = "11111111-2222-3333-4444-555555555555"
+
+
+class TestSlugResolution:
+    def _rows(self, *rows):
+        return _resp(200, {"data": list(rows), "has_more": False, "next_cursor": None})
+
+    def test_uuid_bypasses_discovery(self):
+        with (
+            patch("cli.commands.agent.api_get") as m_get,
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            result = runner.invoke(app, ["agent", "ask", _SHARED_ID, "q"])
+        assert result.exit_code == 0
+        m_get.assert_not_called()
+        assert m_post.call_args.args[0] == f"/api/v1/agents/{_SHARED_ID}/responses"
+
+    def test_shared_agent_resolves_to_its_id(self):
+        shared = {"id": _SHARED_ID, "slug": "reporter", "name": "Reporter", "mine": False, "owner_name": "Eve"}
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._rows(shared)),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            result = runner.invoke(app, ["agent", "ask", "reporter", "q"])
+        assert result.exit_code == 0
+        assert m_post.call_args.args[0] == f"/api/v1/agents/{_SHARED_ID}/responses"
+
+    def test_shared_agent_resolves_by_the_owners_slug(self):
+        shared = {
+            "id": _SHARED_ID,
+            "slug": _SHARED_ID,
+            "owner_slug": "senga-buyer",
+            "name": "Buyer",
+            "mine": False,
+            "owner_name": "Eve",
+        }
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._rows(shared)),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            result = runner.invoke(app, ["agent", "ask", "senga-buyer", "q"])
+        assert result.exit_code == 0
+        assert m_post.call_args.args[0] == f"/api/v1/agents/{_SHARED_ID}/responses"
+
+    def test_own_agent_keeps_slug(self):
+        own = {"id": "ag_1", "slug": "research", "name": "Research", "mine": True}
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._rows(own)),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            runner.invoke(app, ["agent", "ask", "research", "q"])
+        assert m_post.call_args.args[0] == "/api/v1/agents/research/responses"
+
+    def test_owned_slug_wins_over_a_shared_collision_with_a_note(self):
+        own = {"id": "ag_1", "slug": "reporter", "name": "Reporter", "mine": True}
+        shared = {"id": _SHARED_ID, "slug": "reporter", "name": "Reporter 2", "mine": False, "owner_name": "Eve"}
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._rows(own, shared)),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            result = runner.invoke(app, ["agent", "ask", "reporter", "q"])
+        assert result.exit_code == 0
+        assert m_post.call_args.args[0] == "/api/v1/agents/reporter/responses"
+        assert _SHARED_ID in result.output
+
+    def test_several_shared_matches_without_an_owned_one_are_ambiguous(self):
+        one = {"id": _SHARED_ID, "slug": "reporter", "name": "Reporter 2", "mine": False, "owner_name": "Eve"}
+        two = {"id": "ag_other", "slug": "reporter", "name": "Reporter 3", "mine": False, "owner_name": "Bob"}
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._rows(one, two)),
+            patch("cli.commands.agent.api_post") as m_post,
+        ):
+            result = runner.invoke(app, ["agent", "ask", "reporter", "q"])
+        assert result.exit_code == 2
+        m_post.assert_not_called()
+        assert _SHARED_ID in result.output and "ag_other" in result.output and "Eve" in result.output
+
+    def test_refused_listing_falls_back_to_raw_argument(self):
+        with (
+            patch("cli.commands.agent.api_get", return_value=_resp(403, {"detail": {"code": "agent_pat_not_allowed"}})),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            result = runner.invoke(app, ["agent", "ask", "reporter", "q"])
+        assert result.exit_code == 0
+        assert m_post.call_args.args[0] == "/api/v1/agents/reporter/responses"
+
+    def test_listing_follows_pagination(self):
+        from cli.commands.agent import _list_accessible_agents
+
+        page1 = _resp(200, {"data": [{"id": "a"}], "has_more": True, "next_cursor": "c1"})
+        page2 = _resp(200, {"data": [{"id": "b"}], "has_more": False, "next_cursor": None})
+        with patch("cli.commands.agent.api_get", side_effect=[page1, page2]) as m_get:
+            rows = _list_accessible_agents()
+        assert [r["id"] for r in rows] == ["a", "b"]
+        assert m_get.call_args.kwargs["params"] == {"cursor": "c1"}
+
+    def test_runs_and_run_show_use_the_resolved_id(self):
+        shared = {"id": _SHARED_ID, "slug": "reporter", "name": "Reporter", "mine": False, "owner_name": "Eve"}
+        calls = []
+
+        def fake_get(path, **kwargs):
+            calls.append(path)
+            if path == "/api/v1/agents":
+                return self._rows(shared)
+            return _resp(200, {"data": [], "id": "run_1", "status": "completed"})
+
+        with patch("cli.commands.agent.api_get", side_effect=fake_get):
+            runner.invoke(app, ["agent", "runs", "reporter"])
+            runner.invoke(app, ["agent", "run", "show", "reporter", "run_1"])
+        assert f"/api/v1/agents/{_SHARED_ID}/runs" in calls
+        assert f"/api/v1/agents/{_SHARED_ID}/runs/run_1" in calls
+
+
+class TestAskBackgroundAndJob:
+    @pytest.fixture(autouse=True)
+    def _no_discovery(self):
+        with patch("cli.commands.agent._list_accessible_agents", return_value=None):
+            yield
+
+    def test_ask_always_sends_and_prints_an_idempotency_key(self):
+        with patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m:
+            result = runner.invoke(app, ["agent", "ask", "research", "q"])
+        key = m.call_args.kwargs["headers"]["Idempotency-Key"]
+        assert key and key in result.output
+
+    def test_ask_reuses_a_given_idempotency_key(self):
+        with patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m:
+            runner.invoke(app, ["agent", "ask", "research", "q", "--idempotency-key", "k-1"])
+        assert m.call_args.kwargs["headers"]["Idempotency-Key"] == "k-1"
+
+    def test_background_prints_ids_and_does_not_poll(self):
+        with (
+            patch("cli.commands.agent.api_post", return_value=_resp(202, {"job_id": "job_9", "run_id": "run_9"})) as m,
+            patch("cli.commands.agent._poll_job") as m_poll,
+        ):
+            result = runner.invoke(app, ["agent", "ask", "research", "q", "--background"])
+        assert result.exit_code == 0
+        assert m.call_args.kwargs["json"]["background"] is True
+        m_poll.assert_not_called()
+        assert "job_9" in result.output and "run_9" in result.output
+        assert "agnes agent job job_9 --wait" in result.output
+
+    def test_background_json_is_machine_readable_on_stdout(self):
+        with patch("cli.commands.agent.api_post", return_value=_resp(202, {"job_id": "job_9", "run_id": "run_9"})):
+            result = runner.invoke(app, ["agent", "ask", "research", "q", "--background", "--json"])
+        out = result.stdout if hasattr(result, "stdout") else result.output
+        data = json.loads(out[out.index("{") :])
+        assert data["job_id"] == "job_9" and data["run_id"] == "run_9" and data["idempotency_key"]
+
+    def test_ids_are_printed_before_polling(self):
+        order = []
+
+        def poll(job_id, timeout):
+            order.append("poll")
+            return {"status": "completed", "result": {"answer": "ok"}}
+
+        with (
+            patch("cli.commands.agent.api_post", return_value=_resp(202, {"job_id": "job_9", "run_id": "run_9"})),
+            patch("cli.commands.agent._poll_job", side_effect=poll),
+            patch("cli.commands.agent.typer.echo", side_effect=lambda msg="", **kw: order.append(str(msg))),
+        ):
+            runner.invoke(app, ["agent", "ask", "research", "q"])
+        assert order.index("poll") > next(i for i, m in enumerate(order) if "job id: job_9" in m)
+
+    def test_job_without_wait_reads_once(self):
+        job = {"id": "job_9", "status": "running"}
+        with patch("cli.commands.agent.api_get", return_value=_resp(200, job)) as m:
+            result = runner.invoke(app, ["agent", "job", "job_9"])
+        assert result.exit_code == 0
+        assert m.call_count == 1
+        assert m.call_args.args[0] == "/api/v1/jobs/job_9"
+        assert "running" in result.output
+
+    def test_job_completed_prints_answer(self):
+        job = {"id": "job_9", "status": "completed", "result": {"answer": "done"}}
+        with patch("cli.commands.agent.api_get", return_value=_resp(200, job)):
+            result = runner.invoke(app, ["agent", "job", "job_9"])
+        assert "done" in result.output
+
+    def test_job_wait_uses_poll_with_timeout(self):
+        with patch(
+            "cli.commands.agent._poll_job", return_value={"status": "completed", "result": {"answer": "ok"}}
+        ) as m_poll:
+            result = runner.invoke(app, ["agent", "job", "job_9", "--wait", "--timeout", "30"])
+        assert result.exit_code == 0
+        assert m_poll.call_args.args == ("job_9", 30)
+
+    def test_wait_timeout_says_run_keeps_going(self):
+        job = {"id": "job_9", "status": "running"}
+        with (
+            patch("cli.commands.agent.api_get", return_value=_resp(200, job)),
+            patch("cli.commands.agent.time.sleep"),
+        ):
+            result = runner.invoke(app, ["agent", "job", "job_9", "--wait", "--timeout", "1"])
+        assert result.exit_code == 1
+        assert "not cancelled" in result.output
+
+
+class TestRetryAndCancelSafety:
+    @pytest.fixture(autouse=True)
+    def _no_discovery(self):
+        with patch("cli.commands.agent._list_accessible_agents", return_value=None):
+            yield
+
+    def test_retry_after_lost_response_sends_identical_body_and_key(self):
+        import httpx
+
+        sent = []
+
+        def post(path, **kwargs):
+            sent.append((path, kwargs["json"], kwargs["headers"]["Idempotency-Key"]))
+            if len(sent) == 1:
+                raise httpx.ReadTimeout("lost response")
+            return _resp(200, {"answer": "ok"})
+
+        with patch("cli.commands.agent.api_post", side_effect=post):
+            first = runner.invoke(app, ["agent", "ask", "research", "q", "--idempotency-key", "k-7", "--timeout", "30"])
+            second = runner.invoke(
+                app, ["agent", "ask", "research", "q", "--idempotency-key", "k-7", "--timeout", "30"]
+            )
+        assert first.exit_code != 0
+        assert second.exit_code == 0
+        assert len(sent) == 2
+        assert sent[0] == sent[1]
+        assert sent[0][2] == "k-7"
+
+    def test_job_wait_timeout_makes_no_cancel_call(self):
+        job = {"id": "job_9", "status": "running"}
+        with (
+            patch("cli.commands.agent.api_get", return_value=_resp(200, job)),
+            patch("cli.commands.agent.api_post") as m_post,
+            patch("cli.commands.agent.api_delete") as m_delete,
+            patch("cli.commands.agent.time.sleep"),
+        ):
+            result = runner.invoke(app, ["agent", "job", "job_9", "--wait", "--timeout", "1"])
+        assert result.exit_code == 1
+        assert "not cancelled" in result.output
+        m_post.assert_not_called()
+        m_delete.assert_not_called()
+
+    def test_ctrl_c_while_polling_makes_no_cancel_call_and_names_the_job(self):
+        with (
+            patch("cli.commands.agent.api_get", side_effect=KeyboardInterrupt),
+            patch("cli.commands.agent.api_post") as m_post,
+            patch("cli.commands.agent.api_delete") as m_delete,
+        ):
+            result = runner.invoke(app, ["agent", "job", "job_9", "--wait", "--timeout", "30"])
+        assert result.exit_code != 0
+        assert "job_9" in result.output
+        assert "not cancelled" in result.output
+        m_post.assert_not_called()
+        m_delete.assert_not_called()
+
+    def test_ctrl_c_during_ask_poll_names_the_job_and_does_not_cancel(self):
+        with (
+            patch("cli.commands.agent.api_post", return_value=_resp(202, {"job_id": "job_9", "run_id": "run_9"})),
+            patch("cli.commands.agent.api_get", side_effect=KeyboardInterrupt),
+            patch("cli.commands.agent.api_delete") as m_delete,
+        ):
+            result = runner.invoke(app, ["agent", "ask", "research", "q"])
+        assert result.exit_code != 0
+        assert "job_9" in result.output
+        assert "not cancelled" in result.output
+        m_delete.assert_not_called()
+
+    def test_ctrl_c_during_the_poll_sleep_names_the_job_and_does_not_cancel(self):
+        job = {"id": "job_9", "status": "running"}
+        with (
+            patch("cli.commands.agent.api_get", return_value=_resp(200, job)),
+            patch("cli.commands.agent.api_delete") as m_delete,
+            patch("cli.commands.agent.time.sleep", side_effect=KeyboardInterrupt),
+        ):
+            result = runner.invoke(app, ["agent", "job", "job_9", "--wait", "--timeout", "30"])
+        assert result.exit_code != 0
+        assert "job_9" in result.output
+        assert "not cancelled" in result.output
+        m_delete.assert_not_called()
+
+
+class TestSlugInputHygiene:
+    def _rows(self, *rows):
+        return _resp(200, {"data": list(rows), "has_more": False, "next_cursor": None})
+
+    def test_uppercase_uuid_bypasses_discovery(self):
+        upper = _SHARED_ID.replace("-", "-").upper()
+        with (
+            patch("cli.commands.agent.api_get") as m_get,
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            runner.invoke(app, ["agent", "ask", upper, "q"])
+        m_get.assert_not_called()
+        assert m_post.call_args.args[0] == f"/api/v1/agents/{upper}/responses"
+
+    def test_uuid_with_whitespace_is_stripped_and_bypasses_discovery(self):
+        with (
+            patch("cli.commands.agent.api_get") as m_get,
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            runner.invoke(app, ["agent", "ask", f"  {_SHARED_ID}\n", "q"])
+        m_get.assert_not_called()
+        assert m_post.call_args.args[0] == f"/api/v1/agents/{_SHARED_ID}/responses"
+
+    def test_slug_with_whitespace_matches_the_agent(self):
+        shared = {"id": _SHARED_ID, "slug": "reporter", "name": "Reporter", "mine": False, "owner_name": "Eve"}
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._rows(shared)),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            runner.invoke(app, ["agent", "ask", " reporter ", "q"])
+        assert m_post.call_args.args[0] == f"/api/v1/agents/{_SHARED_ID}/responses"
+
+    def test_slug_equal_to_another_agents_id_prefers_the_owned_agent(self):
+        mine = {"id": "ag_mine", "slug": "ag_theirs", "name": "Mine", "mine": True}
+        theirs = {"id": "ag_theirs", "slug": "other", "name": "Theirs", "mine": False, "owner_name": "Eve"}
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._rows(mine, theirs)),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            result = runner.invoke(app, ["agent", "ask", "ag_theirs", "q"])
+        assert result.exit_code == 0
+        assert m_post.call_args.args[0] == "/api/v1/agents/ag_theirs/responses"
+
+
+class TestPathSegmentSafety:
+    @pytest.mark.parametrize("ref", ["../x", "..", ".", "a/b", "x/../../admin"])
+    def test_hostile_agent_reference_makes_no_request(self, ref):
+        with (
+            patch("cli.commands.agent._list_accessible_agents", return_value=None),
+            patch("cli.commands.agent.api_post") as m_post,
+            patch("cli.commands.agent.api_get") as m_get,
+        ):
+            result = runner.invoke(app, ["agent", "ask", ref, "q"])
+            runner.invoke(app, ["agent", "runs", ref])
+            runner.invoke(app, ["agent", "run", "show", "research", ref])
+            runner.invoke(app, ["agent", "job", ref])
+        assert result.exit_code == 2
+        m_post.assert_not_called()
+        m_get.assert_not_called()
+
+    def test_reserved_characters_are_encoded(self):
+        with (
+            patch("cli.commands.agent._list_accessible_agents", return_value=None),
+            patch("cli.commands.agent.api_get", return_value=_resp(200, {"id": "r", "status": "running"})) as m_get,
+        ):
+            runner.invoke(app, ["agent", "run", "show", "research", "r?x=1#f"])
+        assert m_get.call_args.args[0] == "/api/v1/agents/research/runs/r%3Fx%3D1%23f"
+
+
+class TestJobPollingBounds:
+    def test_each_poll_get_is_bounded_by_the_remaining_budget(self):
+        from cli.commands import agent as agent_mod
+
+        running = {"id": "job_1", "status": "running"}
+        with (
+            patch.object(agent_mod, "api_get", return_value=_resp(200, running)) as m_get,
+            patch.object(agent_mod, "time") as m_time,
+        ):
+            m_time.monotonic.side_effect = [0.0, 0.0, 100.0, 100.0]
+            with pytest.raises(typer.Exit):
+                agent_mod._poll_job("job_1", 5.0)
+        assert m_get.call_args.kwargs["timeout"] == 5.0
+
+    def test_poll_get_timeout_never_exceeds_the_client_default(self):
+        from cli.commands import agent as agent_mod
+
+        done = {"id": "job_1", "status": "completed", "result": {}}
+        with patch.object(agent_mod, "api_get", return_value=_resp(200, done)) as m_get:
+            agent_mod._poll_job("job_1", 600.0)
+        assert m_get.call_args.kwargs["timeout"] == 30.0
+
+    def test_failed_job_json_goes_to_stdout_with_nonzero_exit(self):
+        job = {"id": "job_1", "status": "failed", "error": {"code": "boom", "message": "bad"}}
+        with patch("cli.commands.agent.api_get", return_value=_resp(200, job)):
+            result = runner.invoke(app, ["agent", "job", "job_1", "--json"])
+        assert result.exit_code == 1
+        out = result.stdout if hasattr(result, "stdout") else result.output
+        assert json.loads(out[out.index("{") :])["error"]["code"] == "boom"
+
+    def test_retry_hint_names_every_body_affecting_option(self):
+        with (
+            patch("cli.commands.agent._list_accessible_agents", return_value=None),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})),
+        ):
+            result = runner.invoke(
+                app,
+                [
+                    "agent",
+                    "ask",
+                    "research",
+                    "hello world",
+                    "--timeout",
+                    "90",
+                    "--background",
+                    "--idempotency-key",
+                    "k-7",
+                ],
+            )
+        assert (
+            "agnes agent ask research <the same message> --idempotency-key k-7 --timeout 90 --background"
+            in result.output
+        )
+
+    def test_retry_hint_never_echoes_the_message(self):
+        with (
+            patch("cli.commands.agent._list_accessible_agents", return_value=None),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})),
+        ):
+            result = runner.invoke(
+                app, ["agent", "ask", "research", "registry password is hunter2-secret", "--idempotency-key", "k-8"]
+            )
+        assert "hunter2-secret" not in result.output
+        assert "--idempotency-key k-8" in result.output
+
+
+def test_poll_job_keeps_its_deadline_during_maintenance():
+    import cli.commands.agent as agent_mod
+    from cli.client import AgnesMaintenanceError
+
+    maintenance = AgnesMaintenanceError.__new__(AgnesMaintenanceError)
+    done = _resp(200, {"status": "completed", "result": {"answer": "ok"}})
+    with (
+        patch("cli.commands.agent.api_get", side_effect=[maintenance, done]) as get,
+        patch("cli.commands.agent.time.sleep"),
+    ):
+        job = agent_mod._poll_job("job_1", 30.0)
+    assert job["status"] == "completed"
+    assert all(c.kwargs.get("on_client") is agent_mod._skip_maintenance_wait for c in get.call_args_list)
+
+
+def test_poll_job_survives_a_connection_failure_during_a_restart():
+    import cli.commands.agent as agent_mod
+    from cli.client import AgnesTransportError
+
+    done = _resp(200, {"status": "completed", "result": {"answer": "ok"}})
+    with (
+        patch("cli.commands.agent.api_get", side_effect=[AgnesTransportError("connection refused"), done]),
+        patch("cli.commands.agent.time.sleep"),
+    ):
+        assert agent_mod._poll_job("job_1", 30.0)["status"] == "completed"
+
+
+def test_poll_job_timeout_names_a_persistent_gateway_failure(capsys):
+    import typer as _typer
+
+    import cli.commands.agent as agent_mod
+    from cli.client import AgnesTransportError
+
+    with (
+        patch("cli.commands.agent.api_get", side_effect=AgnesTransportError("502 Bad Gateway from the proxy")),
+        patch("cli.commands.agent.time.sleep"),
+        pytest.raises(_typer.Exit),
+    ):
+        agent_mod._poll_job("job_1", 6.0)
+    err = capsys.readouterr().err
+    assert "502 Bad Gateway from the proxy" in err and "not cancelled" in err
+
+
+class TestUpdate:
+    @pytest.mark.parametrize(
+        ("options", "payload"),
+        [
+            (["--name", "Renamed"], {"name": "Renamed"}),
+            (["--description", ""], {"description": None}),
+            (["--description", "Helpful"], {"description": "Helpful"}),
+            (["--clear-model", "--clear-budget"], {"model": None, "token_budget_monthly": None}),
+            (["--model", "claude-y", "--budget", "0"], {"model": "claude-y", "token_budget_monthly": 0}),
+            (
+                ["--role", "Analyst", "--tone", "Friendly", "--greeting", "Hello"],
+                {"role": "Analyst", "tone": "Friendly", "greeting": "Hello"},
+            ),
+            (["--status", "draft", "--memory-write-mode", "auto"], {"status": "draft", "memory_write_mode": "auto"}),
+            (
+                [
+                    "--plugins-mode",
+                    "all",
+                    "--connections-mode",
+                    "selected",
+                    "--tables-mode",
+                    "all",
+                    "--memory-mode",
+                    "selected",
+                ],
+                {
+                    "plugins_mode": "all",
+                    "connections_mode": "selected",
+                    "tables_mode": "all",
+                    "memory_mode": "selected",
+                },
+            ),
+        ],
+    )
+    def test_sends_only_supplied_fields(self, options, payload):
+        with (
+            patch("cli.commands.agent.api_get", return_value=_resp(200, {"data": [_AGENT_ROW]})),
+            patch("cli.commands.agent.api_put", return_value=_resp(200, _AGENT_ROW)) as put,
+        ):
+            result = runner.invoke(app, ["agent", "update", "research", *options])
+        assert result.exit_code == 0, result.output
+        put.assert_called_once_with("/api/v1/agents/ag_1", json=payload)
+        assert "ag_1" in result.output
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            [],
+            ["--json"],
+            ["--model", "x", "--clear-model"],
+            ["--budget", "1", "--clear-budget"],
+            ["--status", "scratch"],
+            ["--memory-write-mode", "invalid"],
+            ["--plugins-mode", "invalid"],
+            ["--connections-mode", "invalid"],
+            ["--tables-mode", "invalid"],
+            ["--memory-mode", "invalid"],
+        ],
+    )
+    def test_invalid_options_exit_two_without_http(self, options):
+        with patch("cli.commands.agent.api_get") as get, patch("cli.commands.agent.api_put") as put:
+            result = runner.invoke(app, ["agent", "update", "research", *options])
+        assert result.exit_code == 2, result.output
+        assert result.stderr
+        if not options or options == ["--json"]:
+            for option in (
+                "--name",
+                "--description",
+                "--prompt-file",
+                "--clear-model",
+                "--clear-budget",
+                "--status",
+                "--memory-mode",
+            ):
+                assert option in result.stderr
+        get.assert_not_called()
+        put.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "code", ["source_owned", "agent_has_live_tokens", "invalid_mode", "stack_surface_credential"]
+    )
+    def test_server_errors_use_fail(self, code):
+        with (
+            patch("cli.commands.agent.api_get", return_value=_resp(200, {"data": [_AGENT_ROW]})),
+            patch(
+                "cli.commands.agent.api_put", return_value=_resp(409, {"detail": {"code": code, "message": "Refused"}})
+            ),
+        ):
+            result = runner.invoke(app, ["agent", "update", "research", "--name", "Renamed"])
+        assert result.exit_code == 1
+        assert code in result.stderr
+        assert "Refused" in result.stderr
+
+    def test_json(self):
+        with (
+            patch("cli.commands.agent.api_get", return_value=_resp(200, {"data": [_AGENT_ROW]})),
+            patch("cli.commands.agent.api_put", return_value=_resp(200, _AGENT_ROW)),
+        ):
+            result = runner.invoke(app, ["agent", "update", "research", "--name", "Research", "--json"])
+        assert result.exit_code == 0
+        assert json.loads(result.output) == _AGENT_ROW
+
+
+@pytest.mark.parametrize("command", ["create", "update"])
+@pytest.mark.parametrize("source", ["stdin", "file"])
+def test_agent_prompt_file(command, source, tmp_path):
+    path = tmp_path / "prompt.txt"
+    path.write_text("  First line\nSecond line  \n", encoding="utf-8")
+    with (
+        patch("cli.commands.agent.api_get", return_value=_resp(200, {"data": [_AGENT_ROW]})),
+        patch(
+            f"cli.commands.agent.api_{'post' if command == 'create' else 'put'}",
+            return_value=_resp(201 if command == "create" else 200, _AGENT_ROW),
+        ) as write,
+    ):
+        result = runner.invoke(
+            app,
+            ["agent", command, "research", "--prompt-file", "-" if source == "stdin" else str(path)],
+            input="  First line\nSecond line  \n",
+        )
+    assert result.exit_code == 0, result.output
+    assert write.call_args.kwargs["json"]["system_prompt"] == "First line\nSecond line"
+
+
+@pytest.mark.parametrize("command", ["create", "update"])
+def test_agent_missing_prompt_file(command, tmp_path):
+    with patch("cli.commands.agent.api_post") as post, patch("cli.commands.agent.api_put") as put:
+        result = runner.invoke(app, ["agent", command, "research", "--prompt-file", str(tmp_path / "missing.txt")])
+    assert result.exit_code == 2, result.output
+    assert "prompt file not found" in result.stderr
+    post.assert_not_called()
+    put.assert_not_called()
+
+
+def test_create_without_slug_sends_new_fields():
+    with patch("cli.commands.agent.api_post", return_value=_resp(201, _AGENT_ROW)) as post:
+        result = runner.invoke(
+            app,
+            [
+                "agent",
+                "create",
+                "Research",
+                "--description",
+                "Helpful",
+                "--role",
+                "Analyst",
+                "--tone",
+                "Friendly",
+                "--greeting",
+                "Hello",
+                "--status",
+                "draft",
+                "--template",
+                "template-1",
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    assert post.call_args.kwargs["json"] == {
+        "name": "Research",
+        "description": "Helpful",
+        "role": "Analyst",
+        "tone": "Friendly",
+        "greeting": "Hello",
+        "status": "draft",
+        "template_entity_id": "template-1",
+    }
+
+
+def test_create_rejects_invalid_status():
+    with patch("cli.commands.agent.api_post") as post:
+        result = runner.invoke(app, ["agent", "create", "Research", "--status", "scratch"])
+    assert result.exit_code == 2
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize("prompt_field", ["system_prompt", "instructions"])
+def test_show_settings_and_prompt_block(prompt_field):
+    row = {
+        **_AGENT_ROW,
+        "status": "draft",
+        "role": "Analyst",
+        "tone": "Friendly",
+        "greeting": "Hello",
+        prompt_field: "First line\nSecond line",
+    }
+    with patch("cli.commands.agent.api_get", return_value=_resp(200, {"data": [row]})) as get:
+        result = runner.invoke(app, ["agent", "show", "research"])
+    assert result.exit_code == 0
+    get.assert_called_once_with("/api/v1/agents")
+    for field in ("status:", "draft", "role:", "Analyst", "tone:", "Friendly", "greeting:", "Hello"):
+        assert field in result.output
+    assert "system_prompt:\n  First line\n  Second line" in result.output
+    assert "bound to the template repo" not in result.output
+
+
+def test_show_bound_prompt_names_the_repo_file_not_the_stored_fallback():
+    row = {
+        **_AGENT_ROW,
+        "system_prompt": "Stored fallback",
+        "prompt_binding": {"source_mode": "git", "git_path": "agents/research.md"},
+    }
+    with patch("cli.commands.agent.api_get", return_value=_resp(200, {"data": [row]})):
+        result = runner.invoke(app, ["agent", "show", "research"])
+    assert result.exit_code == 0
+    assert "Stored fallback" not in result.output
+    assert "bound to the template repo file agents/research.md" in result.output
+    assert "agnes agent update --prompt-file cannot change it" in result.output
+
+
+def test_show_empty_prompt():
+    with patch("cli.commands.agent.api_get", return_value=_resp(200, {"data": [_AGENT_ROW]})):
+        result = runner.invoke(app, ["agent", "show", "research"])
+    assert result.exit_code == 0
+    assert "system_prompt:\n  (none)" in result.output
+    assert "bound to the template repo" not in result.output

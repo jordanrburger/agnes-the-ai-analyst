@@ -25,7 +25,7 @@ migrations/                              ; revision chain
     0003_rbac.py                         ; users + user_groups + members + grants
     0004_ops_triad.py                    ; table_registry + sync_state + sync_history
     0005_config_and_pat.py               ; metric_definitions + instance_templates + PATs
-    0006_lookup.py                       ; view_ownership + column_metadata + bq_cache + sync_settings
+    0006_lookup.py                       ; view_ownership + column_metadata + bq_metadata_cache + user_sync_settings
 
 src/db_pg.py                             ; engine + session singleton
 src/models/                              ; SQLAlchemy 2.0 models (one file per cluster)
@@ -298,6 +298,27 @@ only moves the strand to whichever id gets reused. Register the repair in
 next operator) that hits the same stranded id self-heals on its next boot
 instead of needing this recipe again.
 
+**Branch builds that shipped other ids: the source-access revisions.** Images
+built from the BigQuery source-permissions branch carried its two revisions
+under several ids while `main` moved underneath it. The ids that ship are
+`0184_source_user_credentials` (on `0183_artifact_search_reindex`) and
+`0185_chat_session_origin`, the ones the last branch images used, so a
+database those images migrated needs no repair. Because that line never ran
+`main`'s `0184_chat_upload_storage`, the two lines are joined by an empty
+merge revision, `0186_merge_source_access` (down revisions
+`0184_chat_upload_storage` and `0185_chat_session_origin`), and
+`0187_table_enforcement_mode` (the per-table BigQuery enforcement override)
+follows the merge. A database at either `0184_chat_upload_storage` or
+`0185_chat_session_origin` upgrades to head the ordinary way.
+`RENUMBERED_REVISION_REPAIRS` carries one entry for each older id an earlier
+branch image stamped (`0179_source_user_credentials`,
+`0180_source_user_credentials`, `0181_source_user_credentials`,
+`0181_chat_session_origin`, `0182_source_user_credentials`,
+`0182_chat_session_origin`, `0183_chat_session_origin`): each applies the
+`main` revisions that branch never ran, up to `0183_artifact_search_reindex`,
+then re-stamps to `0184_source_user_credentials` or
+`0185_chat_session_origin`, and the merge brings in the rest.
+
 ## Adding a PG-only feature (post-A3)
 
 **This is the default path for any new app-state table or repository.** The
@@ -445,7 +466,7 @@ POPULATED from an existing, already-huge table, that backfill itself is the
 expensive part — and the same "don't run it inside the migration's own
 boot-time transaction" reasoning applies.
 
-`migrations/versions/0104_fact_collection_stats.py` (TCRD-296 synthesis
+`migrations/versions/0105_fact_collection_stats.py` (TCRD-296 synthesis
 E.21) is the worked example: `fact_collection_stats`/`fact_collection_
 membership`/`edge_collection_membership` are a maintained summary over
 `claims` (already at 2M+ rows on a live instance), and the migration

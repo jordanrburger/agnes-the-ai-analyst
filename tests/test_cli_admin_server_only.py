@@ -12,9 +12,8 @@ server-side validator gives.
 
 from unittest.mock import MagicMock
 
-from typer.testing import CliRunner
-
 from cli.main import app
+from tests._cli import CliRunner
 
 
 def _fake_resp(status_code=201, body=None):

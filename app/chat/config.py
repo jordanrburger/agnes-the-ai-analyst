@@ -106,6 +106,11 @@ class ChatConfig:
     # additionally enforces CHAT_SANDBOX_IMAGE_PREFIX, so a tag outside the
     # allowlisted prefix is refused at create time.
     docker_image: str = "agnes-chat-sandbox:latest"
+    # Per-template images for agent execution profiles (``sandbox_template``,
+    # ``agents.execution.allowed_templates``): template name -> image. A
+    # spawn naming a mapped template runs that image; anything else runs
+    # ``docker_image``. Same CHAT_SANDBOX_IMAGE_PREFIX enforcement applies.
+    docker_images: dict[str, str] = field(default_factory=dict)
     # Docker network the sandbox joins. Must be one the Agnes app is also
     # attached to, or AGNES_SERVER won't resolve from inside the container.
     docker_network: str = "agnes-apps"
@@ -140,6 +145,8 @@ class ChatConfig:
     # Host-wide ceiling on live sandboxes, checked at spawn on top of
     # ``concurrency_per_user``.
     docker_max_total_sandboxes: int = 10
+    kai_max_total_sandboxes: int = 20
+    kai_stop_paused_after_s: int = 3600
     # Lifecycle when the last sink detaches: "pause" (snapshot, resumable)
     # or "kill" (legacy cost-minimizing behavior).
     on_detach: str = "pause"
@@ -301,6 +308,24 @@ def _raw_int(raw: dict, key: str, default: int) -> int:
 
 def _raw_float(raw: dict, key: str, default: float) -> float:
     return _raw_number(raw, key, default, float)
+
+
+def _parse_docker_images(raw: dict) -> dict[str, str]:
+    """``chat.docker_images`` as ``{template: image}``. A non-mapping is
+    ignored with a warning; empty values are dropped (an empty image would
+    only fail later, at spawn, inside somebody's chat)."""
+    value = raw.get("docker_images")
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        logger.warning("chat.docker_images must be a mapping of template name -> image; ignoring it")
+        return {}
+    out: dict[str, str] = {}
+    for key, image in value.items():
+        image_s = str(image or "").strip()
+        if image_s:
+            out[str(key)] = image_s
+    return out
 
 
 def _parse_docker_egress_mode(raw: dict) -> str:
@@ -576,6 +601,7 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         approvals_enabled=_resolve_chat_approvals(raw),
         marketplace_sha_debounce_seconds=_raw_int(raw, "marketplace_sha_debounce_seconds", 5 * 60),
         docker_image=str(raw.get("docker_image") or "agnes-chat-sandbox:latest"),
+        docker_images=_parse_docker_images(raw),
         docker_network=str(raw.get("docker_network") or "agnes-apps"),
         docker_mem_limit=str(raw.get("docker_mem_limit") or "2g"),
         docker_cpus=_raw_float(raw, "docker_cpus", 1.0),
@@ -584,6 +610,8 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         docker_egress_allow_hosts=[str(h) for h in (raw.get("docker_egress_allow_hosts") or [])],
         docker_egress_proxy_url=_raw_str(raw, "docker_egress_proxy_url", "http://agnes-egress-proxy:3128"),
         docker_max_total_sandboxes=_raw_int(raw, "docker_max_total_sandboxes", 10),
+        kai_max_total_sandboxes=_raw_int(raw, "kai_max_total_sandboxes", 20),
+        kai_stop_paused_after_s=_raw_int(raw, "kai_stop_paused_after_s", 3600),
         on_detach=_parse_on_detach(raw),
         detach_linger_seconds=detach_linger_seconds,
         # Falls back to detach_linger_seconds's own resolved value when the
@@ -722,6 +750,12 @@ def resolved_host_scope(host: str, *, timeout: float = 2.0) -> str:
     # Mixed answers resolve toward "private": this feeds a refusal, so the
     # tie-break belongs on the side that keeps a working instance running.
     return "private" if "private" in scopes else "public"
+
+
+def foundation_mcp_enabled() -> bool:
+    from app.instance_config import feature_enabled
+
+    return feature_enabled("chat", "foundation_mcp_enabled", default=True)
 
 
 def sandbox_rails_url(provider: str = "") -> str:

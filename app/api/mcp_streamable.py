@@ -52,7 +52,7 @@ from collections.abc import AsyncIterator
 from mcp.server.auth.handlers.revoke import RevocationHandler, RevocationRequest
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
@@ -60,7 +60,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.api.mcp.foundation_tools import SERVER_INSTRUCTIONS, register_foundation_tools
+from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
 from app.auth.mcp_oauth import AgnesMCPOAuthProvider
 from app.auth.public_url import (
     alias_hosts,
@@ -70,6 +70,7 @@ from app.auth.public_url import (
     pinned_public_base_url,
     public_base_url,
 )
+from src.mcp_tooling import surface_tool_failure_reasons
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +123,25 @@ def _headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {access.token}"}
 
 
+def _transport_label() -> str:
+    from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID
+
+    access = get_access_token()
+    client_id = getattr(access, "client_id", None)
+    if client_id == KAI_BROKER_CLIENT_ID:
+        return "kai"
+    if client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID:
+        return "native"
+    return "mcp_streamable"
+
+
+def _admin_gate_closed() -> bool:
+    from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
+
+    access = get_access_token()
+    return getattr(access, "client_id", None) == NATIVE_SANDBOX_BROKER_CLIENT_ID
+
+
 def _current_caller_id() -> str | None:
     """Resolve the current request's caller user id from the verified access
     token, for passthrough tools to forward per-user identity into
@@ -147,6 +167,66 @@ def _current_caller_id() -> str | None:
         return None
     sub = payload.get("sub")
     return str(sub) if sub else None
+
+
+def _current_caller_agent_id() -> str | None:
+    """The agent the current tool call runs for, for the agent credential
+    vault — ``None`` for every ordinary MCP client.
+
+    Only a token minted server-side for a chat session carries a
+    ``chat_session_id`` claim: the kai engine bridge (``/api/kai/mcp``) mints
+    one for a passthrough agent's owner. Resolution goes through the one
+    shared helper (``app.api.mcp_policy.credential_agent_id``) the REST
+    passthrough uses, which also requires the token's subject to own the
+    session's agent.
+    """
+    access = get_access_token()
+    if access is None or not access.token:
+        return None
+    try:
+        from app.auth.jwt import verify_token
+
+        payload = verify_token(access.token) or {}
+    except Exception:
+        logger.exception("Streamable MCP: caller agent resolution failed")
+        return None
+    session_id = payload.get("chat_session_id")
+    sub = payload.get("sub")
+    if not session_id or not sub or payload.get("typ") == "agent_session":
+        return None
+    from app.api.mcp_policy import credential_agent_id
+
+    return credential_agent_id(str(sub), chat_session_id=str(session_id))
+
+
+def _current_passthrough_caller() -> object | None:
+    access = get_access_token()
+    if access is None or not access.token:
+        return None
+    try:
+        from app.auth.jwt import verify_token
+
+        payload = verify_token(access.token) or {}
+        if payload.get("typ") != "agent_session":
+            sub = payload.get("sub")
+            return str(sub) if sub else None
+        from app.auth.pat_resolver import resolve_token_to_user
+        from app.auth.session_principal import AgentPrincipal
+
+        principal, _ = resolve_token_to_user(None, access.token)
+    except Exception:
+        logger.exception("Streamable MCP: passthrough caller resolution failed")
+        return None
+    return principal if isinstance(principal, AgentPrincipal) else None
+
+
+def _caller_may_remember() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.chat import user_memory
+
+    return user_memory.caller_may_remember(f"Bearer {access.token}")
 
 
 def _oauth_client_registration_options() -> ClientRegistrationOptions:
@@ -596,44 +676,36 @@ def _make_streamable_app() -> ASGIApp:
 
     auth = AuthSettings(
         issuer_url=AnyHttpUrl(mcp_url),
-        # The RFC 8707 audience check lives in load_access_token (which maps
-        # every indicator this server serves onto this canonical URL and refuses
-        # the rest), not in the SDK: the locked SDK has none, and a newer one's
-        # exact-match check then holds for DOMAIN_ALIAS and indicator-less tokens.
         resource_server_url=AnyHttpUrl(mcp_url),
+        validate_token_resource=False,
         client_registration_options=_oauth_client_registration_options(),
         revocation_options=_oauth_revocation_options(),
         required_scopes=["read"],
     )
 
-    mcp = FastMCP(
+    mcp = MCPServer(
         "Agnes",
         instructions=SERVER_INSTRUCTIONS,
-        # DNS-rebinding/Host-header protection is disabled deliberately: this is
-        # a REMOTE connector reached through a TLS-terminating reverse proxy on a
-        # fixed FQDN (operators set AGNES_BASE_URL to that host), and the proxy
-        # rewrites Host. A configured DOMAIN_ALIAS adds a second, equally
-        # legitimate hostname (Caddy proxies the MCP surface from there too — see
-        # the repo-root Caddyfile's alias site block). The SDK's allowed-hosts
-        # check would otherwise reject either proxied Host. Every request is
-        # still OAuth-bearer-gated before reaching a tool, so a rebound origin
-        # gains nothing without a valid token. Mirrors the SSE server's stance in
-        # mcp_http.py.
-        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
         auth=auth,
         auth_server_provider=provider,
-        stateless_http=True,
     )
+    surface_tool_failure_reasons(mcp)
 
     # ── tools ─────────────────────────────────────────────────────────────
     # Shared with the SSE server (mcp_http.py) — see foundation_tools.py.
-    register_foundation_tools(mcp, base_url=_BASE, headers_fn=_headers)
+    register_foundation_tools(
+        mcp, base_url=_BASE, headers_fn=_headers, transport="mcp_streamable", transport_fn=_transport_label
+    )
 
     _register_dynamic_tools(mcp)
 
     # Stash the FastMCP instance on the returned app's state so create_app can
     # lift it onto the main app and run its session manager in the lifespan.
-    inner = mcp.streamable_http_app()
+    inner = mcp.streamable_http_app(
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+        stateless_http=True,
+        max_request_body_size=MCP_MAX_REQUEST_BODY_SIZE,
+    )
     inner.state.mcp_streamable_instance = mcp
     # Fix the SDK's /revoke for public clients (RFC 7009) before wrapping —
     # see _PublicClientRevocationHandler.
@@ -651,7 +723,7 @@ def _make_streamable_app() -> ASGIApp:
     return patched
 
 
-def _register_dynamic_tools(mcp: FastMCP) -> None:
+def _register_dynamic_tools(mcp: MCPServer) -> None:
     """Best-effort registration of passthrough tools from tool_registry."""
     try:
         from app.api.mcp.tools_generator import (
@@ -664,7 +736,9 @@ def _register_dynamic_tools(mcp: FastMCP) -> None:
         return
     names: list[str] = []
     try:
-        names = register_passthrough_tools(mcp, caller_id_fn=_current_caller_id)
+        names = register_passthrough_tools(
+            mcp, caller_id_fn=_current_passthrough_caller, caller_agent_fn=_current_caller_agent_id
+        )
         if names:
             logger.info("Streamable MCP: registered %d passthrough tools", len(names))
     except Exception:
@@ -674,12 +748,20 @@ def _register_dynamic_tools(mcp: FastMCP) -> None:
     # Pass the registered names so the filter's hide-set is fixed at install
     # time and a runtime grant-resolution error fails closed (see the helper).
     try:
-        install_grant_filtered_list_tools(mcp, caller_id_fn=_current_caller_id, passthrough_names=names)
+        install_grant_filtered_list_tools(
+            mcp,
+            caller_id_fn=_current_caller_id,
+            passthrough_names=names,
+            caller_agent_fn=_current_caller_agent_id,
+            caller_may_remember_fn=_caller_may_remember,
+            admin_closed_fn=_admin_gate_closed,
+            passthrough_caller_fn=_current_passthrough_caller,
+        )
     except Exception:
         logger.exception("Streamable MCP: grant-filtered tools/list install failed")
     # F2c (audit-full-coverage plan, Task 5): one audit row per tool call,
     # shared with the SSE transport via the same wrapper — see its docstring.
     try:
-        install_tool_call_audit(mcp, caller_id_fn=_current_caller_id)
+        install_tool_call_audit(mcp, caller_id_fn=_current_passthrough_caller)
     except Exception:
         logger.exception("Streamable MCP: tool-call audit install failed")

@@ -9,7 +9,7 @@ import logging
 import os
 import re
 from datetime import datetime
-from typing import Any, List, Optional
+from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -29,7 +29,6 @@ from src.marketplace import (
     sync_one,
     validate_clone_url,
 )
-
 from src.repositories import (
     audit_repo,
     marketplace_plugins_repo,
@@ -52,7 +51,7 @@ def _audit(
     actor_id: str,
     action: str,
     target_id: str,
-    params: Optional[dict] = None,
+    params: dict | None = None,
 ) -> None:
     try:
         safe_params = None
@@ -82,63 +81,63 @@ class CreateMarketplaceRequest(BaseModel):
     name: str
     slug: str
     url: str
-    branch: Optional[str] = None
+    branch: str | None = None
     # v87: pin to a fixed tag name or full 40-char commit SHA (#781).
     # Mutually exclusive with `branch` — validated in create_marketplace.
-    ref: Optional[str] = None
-    description: Optional[str] = None
-    token: Optional[str] = None
+    ref: str | None = None
+    description: str | None = None
+    token: str | None = None
     # v32: required at create time. Surfaced on /marketplace cards + plugin
     # detail in place of the historical owner_todo placeholder. The plan
     # decision was to validate at the application layer (no DB NOT NULL)
     # so existing rows survive the schema migration without forcing all
     # admins to refill before the next request lands.
-    curator_name: Optional[str] = None
-    curator_email: Optional[str] = None
+    curator_name: str | None = None
+    curator_email: str | None = None
 
 
 class UpdateMarketplaceRequest(BaseModel):
-    name: Optional[str] = None
-    url: Optional[str] = None
-    branch: Optional[str] = None
+    name: str | None = None
+    url: str | None = None
+    branch: str | None = None
     # None = leave untouched; empty string = clear the pin; non-empty = set.
     # Mutually exclusive with `branch` — validated in update_marketplace.
-    ref: Optional[str] = None
-    description: Optional[str] = None
+    ref: str | None = None
+    description: str | None = None
     # None = leave untouched; empty string = clear token; non-empty = rotate
-    token: Optional[str] = None
+    token: str | None = None
     # Either field None = leave untouched; non-empty string = update.
     # Empty string is treated the same as None on update so admins can't
     # accidentally null out a curator by submitting an empty form input.
-    curator_name: Optional[str] = None
-    curator_email: Optional[str] = None
+    curator_name: str | None = None
+    curator_email: str | None = None
 
 
 class MarketplaceResponse(BaseModel):
     id: str
     name: str
     url: str
-    branch: Optional[str] = None
+    branch: str | None = None
     # v87: currently-pinned tag/commit ref, if any (#781).
-    ref: Optional[str] = None
-    description: Optional[str] = None
-    registered_by: Optional[str] = None
-    registered_at: Optional[str] = None
-    last_synced_at: Optional[str] = None
-    last_commit_sha: Optional[str] = None
-    last_error: Optional[str] = None
+    ref: str | None = None
+    description: str | None = None
+    registered_by: str | None = None
+    registered_at: str | None = None
+    last_synced_at: str | None = None
+    last_commit_sha: str | None = None
+    last_error: str | None = None
     has_token: bool = False
     # TCRD-230: token provenance — the env var NAME (never the value) plus
     # who saved the PAT and when, projected from the audit trail
     # (marketplace.create carries has_token, marketplace.update carries
     # token: rotated/cleared). Rows older than the audit retention window
     # degrade to the env name alone.
-    token_env: Optional[str] = None
-    token_set_by: Optional[str] = None
-    token_set_at: Optional[str] = None
+    token_env: str | None = None
+    token_set_by: str | None = None
+    token_set_at: str | None = None
     plugin_count: int = 0
-    curator_name: Optional[str] = None
-    curator_email: Optional[str] = None
+    curator_name: str | None = None
+    curator_email: str | None = None
     # Built-in rows (agnes-builtin, agnes-contributed) have no git remote:
     # surfaced so the admin table can drop the "Sync now" button instead of
     # offering an action the API refuses with 409.
@@ -151,7 +150,7 @@ class MarketplaceResponse(BaseModel):
 _EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
 
-def _validate_branch_ref_pair(branch: Optional[str], ref: Optional[str]) -> None:
+def _validate_branch_ref_pair(branch: str | None, ref: str | None) -> None:
     """400 when `branch` and `ref` are both set, or `ref` is malformed.
 
     `ref` (tag name or full 40-char commit SHA) pins a marketplace to a
@@ -187,7 +186,7 @@ def _validate_clone_userinfo(url: str) -> None:
         raise HTTPException(status_code=400, detail=str(e)) from None
 
 
-def _token_provenance(marketplace_ids: List[str]) -> dict[str, dict]:
+def _token_provenance(marketplace_ids: list[str]) -> dict[str, dict]:
     """``{id: {"set_by": email|None, "set_at": iso|None}}`` from the audit
     trail, for rows that currently hold a token.
 
@@ -233,7 +232,7 @@ def _token_provenance(marketplace_ids: List[str]) -> dict[str, dict]:
     return out
 
 
-def _to_response(row: dict, plugin_count: int = 0, provenance: Optional[dict] = None) -> MarketplaceResponse:
+def _to_response(row: dict, plugin_count: int = 0, provenance: dict | None = None) -> MarketplaceResponse:
     token_env = row.get("token_env") or ""
     has_token = bool(token_env) and bool(os.environ.get(token_env, ""))
     prov = (provenance or {}) if has_token else {}
@@ -262,13 +261,13 @@ def _to_response(row: dict, plugin_count: int = 0, provenance: Optional[dict] = 
 
 class PluginResponse(BaseModel):
     name: str
-    description: Optional[str] = None
-    version: Optional[str] = None
-    author_name: Optional[str] = None
-    homepage: Optional[str] = None
-    category: Optional[str] = None
-    source_type: Optional[str] = None
-    source_spec: Optional[Any] = None
+    description: str | None = None
+    version: str | None = None
+    author_name: str | None = None
+    homepage: str | None = None
+    category: str | None = None
+    source_type: str | None = None
+    source_spec: Any | None = None
     # v78: surfaced so the admin Details modal renders the "Disable plugin"
     # toggle.
     #
@@ -282,8 +281,8 @@ class PluginResponse(BaseModel):
     # DEPRECATED pill + the curator's note. The sync pipeline is what acts on
     # the flag (auto-disable); this is display only.
     deprecated: bool = False
-    deprecation_note: Optional[str] = None
-    replacement: Optional[str] = None
+    deprecation_note: str | None = None
+    replacement: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -310,7 +309,7 @@ def _token_env_name(slug: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-@router.get("", response_model=List[MarketplaceResponse])
+@router.get("", response_model=list[MarketplaceResponse])
 async def list_marketplaces(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -322,7 +321,7 @@ async def list_marketplaces(
     return [_to_response(row, counts.get(row["id"], 0), provenance.get(row["id"])) for row in rows]
 
 
-@router.get("/{marketplace_id}/plugins", response_model=List[PluginResponse])
+@router.get("/{marketplace_id}/plugins", response_model=list[PluginResponse])
 async def list_plugins(
     marketplace_id: str,
     user: dict = Depends(require_admin),
@@ -425,7 +424,7 @@ async def create_marketplace(
     if repo.get(slug):
         raise HTTPException(status_code=409, detail=f"marketplace '{slug}' already exists")
 
-    token_env: Optional[str] = None
+    token_env: str | None = None
     if payload.token:
         token_env = _token_env_name(slug)
         persist_overlay_token(token_env, payload.token)
@@ -637,7 +636,18 @@ async def delete_marketplace(
     )
 
 
-@router.post("/{marketplace_id}/sync")
+class MarketplaceSyncResponse(BaseModel):
+    """Return shape of a single-marketplace on-demand sync."""
+
+    id: str
+    name: str
+    action: Literal["clone", "update"]
+    commit: str
+    path: str
+    plugin_count: int
+
+
+@router.post("/{marketplace_id}/sync", response_model=MarketplaceSyncResponse)
 def trigger_sync(
     marketplace_id: str,
     user: dict = Depends(require_admin),
@@ -662,7 +672,12 @@ def trigger_sync(
         # leaving the built-in row permanently red in the admin table and
         # "error" in the marketplace-health report).
         raise HTTPException(status_code=409, detail=str(e))
-    except (RuntimeError, ValueError) as e:
+    except ValueError as e:
+        # 400, not 500: a ValueError here is bad-input-shaped (e.g. a
+        # malformed config value), not a sync-time failure.
+        _audit(conn, user["id"], "marketplace.sync_failed", marketplace_id, {"error": str(e)})
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
         _audit(conn, user["id"], "marketplace.sync_failed", marketplace_id, {"error": str(e)})
         raise HTTPException(status_code=500, detail=str(e))
     _audit(
@@ -780,7 +795,7 @@ class AdminDisableResponse(BaseModel):
 async def disable_plugin(
     marketplace_id: str,
     plugin_name: str,
-    payload: Optional[DisablePluginRequest] = None,
+    payload: DisablePluginRequest | None = None,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):

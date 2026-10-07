@@ -154,3 +154,31 @@ def test_introspect_shared_scope_stays_callerless(seeded_app, monkeypatch):
     _seed_source("src_sh", scope="shared")
     per_user_secrets_repo().upsert("src_sh", "admin1", "irrelevant")
     assert _probe_caller_id(seeded_app, monkeypatch, "src_sh") is None
+
+
+# ── classify carries the upstream readOnlyHint ────────────────────────────
+
+
+def test_classify_proposals_carry_the_upstream_read_only_hint(seeded_app, monkeypatch):
+    """`register-suggested` maps this onto `tool_registry.mutating`; without
+    it every tool — writes included — was registered non-mutating."""
+    from connectors.mcp.client import ToolInfo
+
+    _seed_source()
+
+    async def fake_list_tools(source, *, caller_user_id=None):
+        schema = {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}
+        return [
+            ToolInfo(name="get_issue", description="Read", input_schema=schema, read_only=True),
+            ToolInfo(name="save_comment", description="Comment", input_schema=schema, read_only=False),
+            ToolInfo(name="search", description="Search", input_schema=schema),
+        ]
+
+    monkeypatch.setattr("connectors.mcp.client.list_tools_async", fake_list_tools)
+    r = seeded_app["client"].post(
+        "/api/admin/mcp-sources/src_probe/classify",
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+    assert r.status_code == 200, r.text
+    by_name = {p["name"]: p["read_only"] for p in r.json()["proposals"]}
+    assert by_name == {"get_issue": True, "save_comment": False, "search": None}

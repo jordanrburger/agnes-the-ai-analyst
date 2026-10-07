@@ -12,6 +12,9 @@
     wkRuntime -> wkCrawler "corpus-extraction"
     wkRuntime -> wkMirror "distribution-mirror, chained off every successful data-refresh"
     wkRuntime -> wkMaintenance "ducklake-maintenance, daily"
+    wkRuntime -> wkArtifactsGc "artifacts-blob-delete, artifacts-reserved-expire, artifacts-reconcile"
+    wkRuntime -> wkArtifactsRefresh "artifacts-refresh, deduplicated per artifact"
+    wkRuntime -> wkArtifactsWebhook "artifact-webhook-deliver, one job per active subscribed webhook"
 
     # --- the data path ---
     wkConnectors -> keboola "Batch pull to parquet" "DuckDB Keboola extension"
@@ -25,6 +28,16 @@
     wkMirror -> extracts "Reads the parquet the manifest already serves" "File"
     wkMirror -> objectStore "Uploads only what changed, md5-compared" "S3"
     wkMaintenance -> analytics "Compacts files, expires snapshots, vacuums the catalog" "SQL"
+
+    # --- artifacts GC ---
+    wkArtifactsGc -> objectStore "Drains the blob-deletion outbox; reconciles the bucket" "S3"
+    wkArtifactsGc -> appState "artifacts tables and the deletion outbox" "SQL"
+
+    # --- artifacts live data + webhooks (wave 2) ---
+    wkArtifactsRefresh -> analytics "Runs the artifact's queries.json under its backing service account" "SQL"
+    wkArtifactsRefresh -> objectStore "Stores one JSON object per query (shared mode only)" "S3"
+    wkArtifactsRefresh -> appState "Fenced write to artifact_data; reads table_registry for remote_allowed re-validation" "SQL"
+    wkArtifactsWebhook -> appState "Reads the artifact_webhooks row (secret_hash only)" "SQL"
 
     # --- the document path ---
     wkCrawler -> sharepoint "Per-drive delta; resumes from persisted links" "Microsoft Graph"

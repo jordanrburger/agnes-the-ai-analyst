@@ -434,7 +434,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 
 .hiw-toc-foot { display: flex; flex-direction: column; gap: 8px; width: 0; max-height: 0; opacity: 0; overflow: hidden; transition: max-height var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), opacity var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease), margin var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), padding var(--ds-motion-med, .24s) var(--ds-ease-standard, ease); }
 .hiw-toc:hover .hiw-toc-foot,
-.hiw-toc:focus-within .hiw-toc-foot { width: auto; max-height: 90px; opacity: 1; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--ds-border); }
+.hiw-toc:focus-within .hiw-toc-foot { width: auto; max-height: 120px; opacity: 1; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--ds-border); }
 .hiw-toc-foot a { justify-content: flex-end; font-size: 12.5px; color: var(--ds-text-muted); white-space: nowrap; }
 .hiw-toc-foot a:hover { color: var(--ds-text-primary); }
 
@@ -639,6 +639,9 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
         {% if can_agent_profiles %}
         <a href="/agents"><span class="hiw-toc-label">Your agents &rarr;</span></a>
         {% endif %}
+        {# The user guide (app/user_docs/): this page is the overview, the
+           guide is the "how do I…" detail behind it. Ungated, like the page. #}
+        <a href="/documentation"><span class="hiw-toc-label">Documentation &rarr;</span></a>
       </div>
     </div>
   </nav>
@@ -728,7 +731,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
                above: with chat off, "reachable in chat here" names the one
                route this instance does not have. What is "here" without chat
                is the Library — which is what this section is about. #}
-            <p class="hiw-lede">Four kinds of company knowledge, curated by your team. Everything you are granted is reachable {% if can_chat %}in chat here{% else %}in your Library here{% endif %} <em>and</em> by any tool you connect below &mdash; and nothing you aren't.</p>
+            <p class="hiw-lede">Four kinds of company knowledge, curated by your team. Everything you are granted is reachable {% if can_chat %}in chat here{% else %}{% if named_browse_destinations %}under Data packages here{% else %}in your Library here{% endif %}{% endif %} <em>and</em> by any tool you connect below &mdash; and nothing you aren't.</p>
           </div>
           <span class="aic-chev">{{ ico.icon('chevron', 20) }}</span>
         </summary>
@@ -752,7 +755,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
         </div>
       </div>
       <div class="hiw-next hiw-next--tight">
-        <a href="/library">Browse your Library &rarr;</a>
+        {% if named_browse_destinations %}<a href="/data-packages">Browse Data packages &rarr;</a><a href="/marketplace">Browse the Marketplace &rarr;</a>{% else %}<a href="/library">Browse your Library &rarr;</a>{% endif %}
         {% if can_agent_profiles %}<a href="/agents">Your agents &rarr;</a>{% endif %}
       </div>
         </div>
@@ -790,7 +793,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
              match what the instance actually has. With chat off it named web
              chat first and the reader had no way to open it — the gated link
              below removed the door but left the promise. #}
-          <p>{% if can_chat %}Ask in chat, browse{% else %}Browse{% endif %} your Library{% if can_agent_profiles %}, build agents{% endif %}. Everything below this card is optional.</p>
+          <p>{% if can_chat %}Ask in chat, browse{% else %}Browse{% endif %} {% if named_browse_destinations %}the Marketplace and your Data packages{% else %}your Library{% endif %}{% if can_agent_profiles %}, build agents{% endif %}. Everything below this card is optional.</p>
           {% if can_chat %}<a href="/chat">Start a chat &rarr;</a>{% endif %}
         </div>
         {% if can_mcp_connector_ui %}
@@ -1280,7 +1283,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
         </div>
         <div class="hiw-priv-row">
           <span class="hiw-priv-mark" aria-hidden="true">&check;</span>
-          <div><strong>See it on one page.</strong> <a href="/me/activity">My activity</a> shows your sessions, token totals by day and by model, and what that is worth in dollars &mdash; an estimate computed from the instance&rsquo;s model rates at read time, not a bill.</div>
+          <div><strong>See it on one page.</strong> <a href="/me/activity">Activity center</a> shows your sessions, token totals by day and by model, and what that is worth in dollars &mdash; an estimate computed from the instance&rsquo;s model rates at read time, not a bill.</div>
         </div>
         <div class="hiw-priv-row">
           <span class="hiw-priv-mark" aria-hidden="true">&check;</span>
@@ -1494,9 +1497,12 @@ FROM agnes_sessions GROUP BY 1"</pre>
            With chat off this was the FIRST thing in "Keep going", and it sent
            the reader back to the page they were already on. #}
         {% if can_chat %}<a href="/chat">Ask your first question</a>{% endif %}
-        <a href="/library">Browse your Library</a>
+        {% if named_browse_destinations %}<a href="/data-packages">Browse Data packages</a>{% else %}<a href="/library">Browse your Library</a>{% endif %}
         {% if can_agent_profiles %}<a href="/agents">Build an agent</a>{% endif %}
         <a href="#connect">Set up your tools</a>
+        {# Last: the reader who wants more than this overview — best
+           practices and step-by-step guides — goes on to the user guide. #}
+        <a href="/documentation">Read the user guide</a>
       </div>
     </section>
 

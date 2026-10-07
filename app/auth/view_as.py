@@ -194,6 +194,22 @@ def verify_ticket(raw: Optional[str]) -> Optional[ViewAsTicket]:
     )
 
 
+def ticket_expires_at(raw: str | None) -> float | None:
+    """Unix time at which this ticket stops verifying, or ``None`` if it
+    does not verify now.
+
+    Used by the artifacts reader-host handoff: a reader session minted
+    while view-as is active must not outlive the mode that produced it.
+    """
+    if verify_ticket(raw) is None:
+        return None
+    try:
+        _data, signed_at = _serializer().loads(raw, max_age=MAX_AGE_SECONDS, return_timestamp=True)
+    except (SignatureExpired, BadSignature, TypeError, ValueError):
+        return None
+    return signed_at.timestamp() + MAX_AGE_SECONDS
+
+
 # ---------------------------------------------------------------------------
 # Request-scoped state
 # ---------------------------------------------------------------------------
@@ -315,8 +331,15 @@ def session_matches_viewer(session_token: Optional[str], ticket: Optional["ViewA
     if session_token:
         from app.auth.jwt import verify_token
 
+        from app.auth.pat_resolver import GENERAL_AUTH_TOKEN_TYPES
+
         payload = verify_token(session_token) or {}
-        if str(payload.get("sub") or "") == ticket.viewer_user_id:
+        # A reader-host token (`pubview`/`artdata`, same signing key) names a
+        # user too, but it is not that user's session and binds nothing here.
+        if (
+            payload.get("typ") in GENERAL_AUTH_TOKEN_TYPES
+            and str(payload.get("sub") or "") == ticket.viewer_user_id
+        ):
             return True
 
     # The configured-identity fallback is reached whenever the session cookie

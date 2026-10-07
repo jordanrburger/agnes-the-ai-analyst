@@ -233,7 +233,7 @@ def test_token_totals_is_a_dash_for_a_missing_object():
 def test_row_cost_cell_renders_the_facts_ingest_attributed_figure():
     """The regression this fix closes: a row whose facts stage ran only
     through the standalone job carries no `run.usage` at all, yet the row
-    must still show its real, non-zero, facts_ingest_runs-attributed cost."""
+    must still show its real, non-zero, graph_ingest_runs-attributed cost."""
     row = json.loads(json.dumps(_ROW))
     row["run"]["usage"] = {}
     row["estimated_cost_usd"] = 4.5

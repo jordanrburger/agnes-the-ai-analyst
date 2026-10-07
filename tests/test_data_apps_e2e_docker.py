@@ -21,13 +21,11 @@ Flow: `up()` -> poll `status()` until the container is `"running"` (timeout
 200 -> `stop(mode="recreate")` -> `up()` again -> poll running + 200 again
 (the wake path).
 
-Note on `status()`'s own `ready` flag: the sidecar's readiness probe connects
-to the container by its Docker-network DNS name (`agnes-dataapp-<slug>:8888`)
-— that only resolves from *inside* the `agnes-apps` bridge network (which is
-how the sidecar itself runs in production, per `docker-compose.yml`). This
-test drives `api.py` in-process on the host instead (per the brief), so the
-host can never resolve that name; polling the published port directly is the
-equivalent, and stronger, signal for an end-to-end test — it proves the app
+Note on `status()`'s own `ready` flag: it is read from the container's OWN
+healthcheck through the Docker socket, so it works from the host exactly as it
+does in production — and this is the one place it runs against the real
+runtime image, which no other test covers. Polling the published port stays as
+the independent signal: it proves the app
 is actually reachable and serving, not just that a TCP handshake to a name
 only the runner itself can resolve succeeds.
 
@@ -146,6 +144,27 @@ def _poll_container_running(client: TestClient, headers: dict, slug: str, timeou
     pytest.fail(f"container never reached 'running' within {timeout}s; last status={last}")
 
 
+def _poll_ready(client: TestClient, headers: dict, slug: str, timeout: int) -> dict:
+    """Poll `status()` until it reports `ready`.
+
+    This is the only place the readiness path runs against the real runtime
+    image. It is read from the container's own healthcheck through the Docker
+    socket, so what this exercises is exactly what production does — including
+    whether the probe command the spec emits can run inside the shipped image
+    at all.
+    """
+    deadline = time.time() + timeout
+    last: dict = {}
+    while time.time() < deadline:
+        r = client.get(f"/apps/{slug}/status", headers=headers)
+        assert r.status_code == 200, r.text
+        last = r.json()
+        if last.get("ready"):
+            return last
+        time.sleep(2)
+    pytest.fail(f"container never reported ready within {timeout}s; last status={last}")
+
+
 def _poll_http_200(port: int, timeout: int) -> httpx.Response:
     """Poll the published port until it answers 200 — the app itself (uv
     sync + supervisord + nginx + flask) needs a few seconds to come up even
@@ -176,32 +195,46 @@ def test_flask_fixture_app_boots_and_wakes(tmp_path, monkeypatch, docker_availab
 
     cfg_dir = _build_fixture_repo(tmp_path)
 
-    spec = {
-        "name": CONTAINER_NAME,
-        "image": RUNTIME_IMAGE,
-        "labels": {"agnes.data-app": SLUG},
-        "network": NETWORK,
-        "config_dir": str(cfg_dir),
-        "cache_volume": f"agnes-dataapp-cache-{SLUG}-e2e",
-        "mem_limit": "1g",
-        "cpus": 1.0,
-        "env": {},
-        # Same hardening `src/data_apps/spec.py::build_container_spec` emits in
-        # production — this is the one place with a real Docker daemon and the
-        # real runtime image, so it is also the live proof that cap_drop/
-        # no-new-privileges/pids_limit still boot the upstream entrypoint's
-        # clone-and-install sequence. `read_only` stays False, matching the
-        # shipped default: the tmpfs list a read-only rootfs would need is
-        # unverified against this image's nginx + supervisord. Flip it here
-        # first (with an extended tmpfs list) when verifying that knob.
-        "cap_drop": ["ALL"],
-        "security_opt": ["no-new-privileges:true"],
-        "pids_limit": 512,
-        "read_only": False,
-        "tmpfs": {},
-        # test-only escape hatch — see up()'s docstring in services/apps_runner/api.py
-        "ports": {"8888/tcp": MAPPED_PORT},
-    }
+    # Built by the production function, not restated here: a hand-written copy
+    # drifted from it once already and stopped covering the hardening and the
+    # healthcheck it was meant to prove against the real image.
+    from src.data_apps.spec import build_container_spec
+
+    spec = build_container_spec(
+        {"id": "e2e", "slug": SLUG, "repo_mode": "internal", "env": "{}", "owner_user_id": "e2e"},
+        defaults={
+            "runtime_image": RUNTIME_IMAGE,
+            "default_cpus": "1",
+            "default_mem_limit": "1g",
+            "container_pids_limit": 512,
+        },
+        data_dir=str(cfg_dir.parent.parent),
+    )
+    spec.update(
+        {
+            "name": CONTAINER_NAME,
+            "config_dir": str(cfg_dir),
+            "cache_volume": f"agnes-dataapp-cache-{SLUG}-e2e",
+            # Test-only overrides. The production bridge is `internal`, which has
+            # no route out and does not carry a published port; this test drives
+            # the sidecar in-process on the host and reaches the app through one.
+            # Everything else — the hardening and the healthcheck — is what
+            # production emits.
+            "network": NETWORK,
+            "internal_network": False,
+            "env": {},
+            # Same hardening `src/data_apps/spec.py::build_container_spec` emits in
+            # production — this is the one place with a real Docker daemon and the
+            # real runtime image, so it is also the live proof that cap_drop/
+            # no-new-privileges/pids_limit still boot the upstream entrypoint's
+            # clone-and-install sequence. `read_only` stays False, matching the
+            # shipped default: the tmpfs list a read-only rootfs would need is
+            # unverified against this image's nginx + supervisord. Flip it here
+            # first (with an extended tmpfs list) when verifying that knob.
+            # test-only escape hatch — see up()'s docstring in services/apps_runner/api.py
+            "ports": {"8888/tcp": MAPPED_PORT},
+        }
+    )
     config_json = {"dataApp": {"git": {"repository": "file:///data/repo.git", "branch": "main"}, "secrets": {}}}
 
     client = TestClient(api.app)
@@ -212,6 +245,7 @@ def test_flask_fixture_app_boots_and_wakes(tmp_path, monkeypatch, docker_availab
         assert r.status_code == 200, r.text
 
         _poll_container_running(client, headers, SLUG, READY_TIMEOUT_S)
+        _poll_ready(client, headers, SLUG, READY_TIMEOUT_S)
         resp = _poll_http_200(MAPPED_PORT, READY_TIMEOUT_S)
         assert resp.status_code == 200
 
@@ -224,6 +258,7 @@ def test_flask_fixture_app_boots_and_wakes(tmp_path, monkeypatch, docker_availab
         assert r.status_code == 200, r.text
 
         _poll_container_running(client, headers, SLUG, READY_TIMEOUT_S)
+        _poll_ready(client, headers, SLUG, READY_TIMEOUT_S)
         resp = _poll_http_200(MAPPED_PORT, READY_TIMEOUT_S)
         assert resp.status_code == 200
     finally:

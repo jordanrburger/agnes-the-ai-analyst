@@ -11,9 +11,9 @@ import re
 from unittest.mock import MagicMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -309,6 +309,14 @@ class TestSupportMirrorSection:
         assert "[OK] inbound: changes are accepted" in self._render(tmp_env, _mirror())
         assert "[INFO] inbound: changes are not accepted" in self._render(tmp_env, _mirror(inbound_configured=False))
 
+    def test_where_each_secret_resolves_from_is_rendered(self, tmp_env):
+        sources = {"AGNES_SUPPORT_INTAKE_SECRET": "vault", "AGNES_SUPPORT_PUSH_SECRET": "env"}
+        out = self._render(tmp_env, _mirror(secret_sources=sources))
+        assert "secrets: AGNES_SUPPORT_INTAKE_SECRET from vault, AGNES_SUPPORT_PUSH_SECRET from env" in out
+
+    def test_a_server_without_secret_sources_renders_no_sources_line(self, tmp_env):
+        assert "secrets: AGNES_SUPPORT" not in self._render(tmp_env, _mirror())
+
     def test_an_unrecognized_verdict_renders_rather_than_crashing(self, tmp_env):
         """A newer server could grade a state this CLI has no wording for.
         The bundle must still be produced - that is the whole contract."""
@@ -330,3 +338,99 @@ class TestSupportMirrorSection:
         text = _bundle_file(tmp_env).read_text()
         assert "not reported by this server" in text
         assert "crashed" not in text
+
+
+class TestLocalChatSandboxesSection:
+    def _render(self, tmp_path, section):
+        payload = {**SUPPORT_PAYLOAD, "kai_sandboxes": section}
+        with patch("cli.commands.doctor.api_get", side_effect=_route_with(payload)):
+            result = runner.invoke(app, ["doctor"])
+        assert result.exit_code == 0, result.output
+        return _bundle_file(tmp_path).read_text()
+
+    def test_counts_and_limit_are_listed_with_the_server_verdict(self, tmp_env):
+        text = self._render(tmp_env, {"status": "warning", "running": 3, "paused": 17, "max_total": 20})
+        assert "### Local chat sandboxes" in text
+        assert "[WARN] 3 running, 17 paused, 0 stopped (limit 20)" in text
+
+    def test_a_disabled_limit_is_named(self, tmp_env):
+        text = self._render(tmp_env, {"status": "ok", "running": 1, "paused": 2, "max_total": 0})
+        assert "[OK] 1 running, 2 paused, 0 stopped (limit none)" in text
+
+    def test_stopped_sandboxes_are_listed(self, tmp_env):
+        text = self._render(tmp_env, {"status": "ok", "running": 1, "paused": 2, "stopped": 9, "max_total": 20})
+        assert "[OK] 1 running, 2 paused, 9 stopped (limit 20)" in text
+
+    def test_a_gateway_that_is_not_there_says_why(self, tmp_env):
+        text = self._render(tmp_env, {"status": "info", "detail": "the local sandbox gateway is not configured"})
+        assert "the local sandbox gateway is not configured" in text
+
+    def test_a_server_without_the_section_prints_no_heading(self, tmp_env):
+        with patch("cli.commands.doctor.api_get", side_effect=_route_with(SUPPORT_PAYLOAD)):
+            result = runner.invoke(app, ["doctor"])
+        assert result.exit_code == 0, result.output
+        assert "Local chat sandboxes" not in _bundle_file(tmp_env).read_text()
+
+
+class TestTelemetrySection:
+    def test_section_shows_state_endpoint_and_token_presence_without_token(self, tmp_env, monkeypatch):
+        config_dir = tmp_env / "config"
+        monkeypatch.setenv("HOME", str(tmp_env))
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_env / "claude"))
+        monkeypatch.setenv("CODEX_HOME", str(tmp_env / "codex"))
+        (config_dir / "config.yaml").write_text("server: https://a.example.com\ntelemetry_enabled: true\n")
+        (config_dir / "telemetry.json").write_text(
+            json.dumps(
+                {
+                    "token": "TELEMETRY_SECRET_VALUE",
+                    "name": "telemetry laptop",
+                    "server": "https://a.example.com",
+                    "minted_at": "2026-10-04T00:00:00Z",
+                }
+            )
+        )
+        with patch("cli.client.api_get", side_effect=_route()):
+            result = runner.invoke(app, ["doctor"])
+        assert result.exit_code == 0, result.output
+        text = _bundle_file(tmp_env).read_text()
+        assert "telemetry: enabled, endpoint https://a.example.com/api/otlp, token stored" in text
+        assert "telemetry laptop" in text
+        assert "2026-10-04T00:00:00Z" in text
+        assert "telemetry/claude-code:" in text
+        assert "TELEMETRY_SECRET_VALUE" not in text
+        assert SENTINEL_TOKEN not in text
+
+    def test_no_server_configured_has_no_localhost_fallback(self, tmp_env, monkeypatch):
+        config_dir = tmp_env / "config"
+        monkeypatch.setenv("HOME", str(tmp_env))
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_env / "claude"))
+        monkeypatch.setenv("CODEX_HOME", str(tmp_env / "codex"))
+        monkeypatch.delenv("AGNES_SERVER", raising=False)
+        (config_dir / "config.yaml").write_text("telemetry_enabled: true\n")
+        with patch("cli.client.api_get", side_effect=_route()):
+            result = runner.invoke(app, ["doctor", "--json"])
+        assert result.exit_code == 0, result.output
+        text = result.output
+        assert "no server configured" in text
+        assert "localhost:8000/api/otlp" not in text
+
+    def test_the_telemetry_token_is_scrubbed_wherever_it_lands(self, tmp_env, monkeypatch):
+        config_dir = tmp_env / "config"
+        monkeypatch.setenv("HOME", str(tmp_env))
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_env / "claude"))
+        monkeypatch.setenv("CODEX_HOME", str(tmp_env / "codex"))
+        (config_dir / "config.yaml").write_text("server: https://a.example.com\ntelemetry_enabled: true\n")
+        (config_dir / "telemetry.json").write_text(
+            json.dumps(
+                {
+                    "token": "opaque-telemetry-value-9",
+                    "name": "device opaque-telemetry-value-9",
+                    "server": "https://a.example.com",
+                    "minted_at": "2026-10-04T00:00:00Z",
+                }
+            )
+        )
+        with patch("cli.client.api_get", side_effect=_route()):
+            result = runner.invoke(app, ["doctor"])
+        assert result.exit_code == 0, result.output
+        assert "opaque-telemetry-value-9" not in _bundle_file(tmp_env).read_text()

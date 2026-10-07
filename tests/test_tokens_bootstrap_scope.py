@@ -5,7 +5,7 @@ Behaviors covered:
 - ttl_seconds wins over expires_in_days when both are set
 - ttl_seconds beats expires_in_days even when both passed in same request
 - expires_in_days remains the fallback when ttl_seconds is omitted
-- ttl_seconds upper bound (10y in seconds) rejects with 400
+- ttl_seconds upper bound (1y in seconds) rejects with 400
 - ttl_seconds <= 0 rejects with 400
 - scope defaults to "general" when omitted (strict: claim must be present)
 - audit log row for token.create records the scope param
@@ -107,10 +107,10 @@ def test_general_pat_falls_back_to_expires_in_days(web_session):
 
 
 def test_ttl_seconds_upper_bound(web_session):
-    # 3650 days * 86400 = 315_360_000 seconds. One past this must reject.
+    # 365 days * 86400 = 31_536_000 seconds. One past this must reject.
     resp = web_session.post(
         "/auth/tokens",
-        json={"name": "test", "ttl_seconds": 315_360_001},
+        json={"name": "test", "ttl_seconds": 31_536_001},
     )
     assert resp.status_code == 400, resp.text
 

@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agnes brand file",
+  "description": "A per-instance brand: colours as \"R G B\" triplets, the chrome shell, logos, and Agnes-only design tokens under extensions.agnes. Mirrors the brandSchema of @keboola/brand-registry 1.9.4 so the same file can feed the React design system; Agnes reads it through app/branding.py. Customer brand files live outside this repository and are pointed at with AGNES_BRAND_FILE or instance.brand_file (docs/branding.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "theme"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+      "description": "Stable slug; surfaces as data-brand on the SPA mount."
+    },
+    "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "theme": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["colors"],
+      "properties": {
+        "colors": { "$ref": "#/$defs/colorSet" },
+        "colorsDark": {
+          "$ref": "#/$defs/colorSetPartial",
+          "$comment": "Dark-palette overrides. Accepted and preserved; Agnes consumes it from Phase 6 (AppShell) on."
+        },
+        "typography": {
+          "type": "object",
+          "$comment": "Registry shape; passed through to the SPA as scoped CSS custom properties (app/branding.py::spa_theme_css_vars), so every value is a cssValue like extensions.agnes.tokens, not free-form.",
+          "additionalProperties": { "$ref": "#/$defs/cssValue" }
+        },
+        "radii": {
+          "type": "object",
+          "$comment": "Registry shape; passed through to the SPA as scoped CSS custom properties.",
+          "additionalProperties": { "$ref": "#/$defs/cssValue" }
+        },
+        "shadows": {
+          "type": "object",
+          "$comment": "Registry shape; passed through to the SPA as scoped CSS custom properties.",
+          "additionalProperties": { "$ref": "#/$defs/cssValue" }
+        },
+        "spacing": { "type": "object", "$comment": "Registry shape; passed through." },
+        "motion": { "type": "object", "$comment": "Registry shape; passed through." },
+        "gradient": { "type": "object", "$comment": "Registry shape; passed through." }
+      }
+    },
+    "shell": {
+      "enum": ["sidebar", "topnav"],
+      "default": "sidebar",
+      "description": "Chrome placement. Maps to Agnes nav_style: sidebar→rail, topnav→topbar. An explicit AGNES_NAV_STYLE / instance.nav_style always wins."
+    },
+    "logo": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "light": { "$ref": "#/$defs/assetPath" },
+        "dark": { "$ref": "#/$defs/assetPath" },
+        "alt": { "type": "string", "maxLength": 120 }
+      }
+    },
+    "extensions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "agnes": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tokens": {
+              "type": "object",
+              "description": "Verbatim --ds-* custom properties for the Jinja chrome. Overlaid after the colours derived from theme.colors, so a token here always wins.",
+              "propertyNames": { "pattern": "^--ds-[a-z0-9-]+$" },
+              "additionalProperties": { "$ref": "#/$defs/cssValue" }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "rgbTriplet": {
+      "type": "string",
+      "pattern": "^(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9]) (?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9]) (?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$",
+      "description": "Three decimal channels separated by single spaces, e.g. \"2 132 199\" — the form rgb(var(--x)) consumes."
+    },
+    "cssValue": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9#(),.%'/ _-]+$",
+      "description": "A CSS value that cannot close the declaration block: no ; { } < > or double quotes."
+    },
+    "assetPath": {
+      "type": "string",
+      "$comment": "Two separate branches on purpose: one character class after `https://` also accepted `https:///logo.svg`, a hostless URL no image loader can resolve.",
+      "pattern": "^(?:/static/[A-Za-z0-9._~/-]+|https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~/-]*)?)$"
+    },
+    "colorSet": {
+      "$comment": "The full palette: the names colorSetPartial allows, with the nine every Agnes surface resolves made required. One property list, so a name added here is accepted in colorsDark too.",
+      "type": "object",
+      "allOf": [{ "$ref": "#/$defs/colorSetPartial" }],
+      "required": ["foreground", "background", "muted", "mutedForeground", "border", "primary", "primaryForeground", "destructive", "destructiveForeground"]
+    },
+    "colorSetPartial": {
+      "type": "object",
+      "description": "The same vocabulary as colorSet with nothing required — what theme.colorsDark overrides. Closed like colorSet: a misspelled name here would validate and then never be applied, leaving the light value in place with no error anywhere.",
+      "properties": {
+        "foreground": { "$ref": "#/$defs/rgbTriplet" },
+        "background": { "$ref": "#/$defs/rgbTriplet" },
+        "muted": { "$ref": "#/$defs/rgbTriplet" },
+        "mutedForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "border": { "$ref": "#/$defs/rgbTriplet" },
+        "primary": { "$ref": "#/$defs/rgbTriplet" },
+        "primaryForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "destructive": { "$ref": "#/$defs/rgbTriplet" },
+        "destructiveForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "card": { "$ref": "#/$defs/rgbTriplet" },
+        "cardForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "popover": { "$ref": "#/$defs/rgbTriplet" },
+        "popoverForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "secondary": { "$ref": "#/$defs/rgbTriplet" },
+        "secondaryForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "accent": { "$ref": "#/$defs/rgbTriplet" },
+        "accentForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "input": { "$ref": "#/$defs/rgbTriplet" },
+        "inputBackground": { "$ref": "#/$defs/rgbTriplet" },
+        "ring": { "$ref": "#/$defs/rgbTriplet" },
+        "ringOffset": { "$ref": "#/$defs/rgbTriplet" },
+        "success": { "$ref": "#/$defs/rgbTriplet" },
+        "successForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "warning": { "$ref": "#/$defs/rgbTriplet" },
+        "warningForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "info": { "$ref": "#/$defs/rgbTriplet" },
+        "infoForeground": { "$ref": "#/$defs/rgbTriplet" },
+        "chart": { "type": "object", "additionalProperties": { "$ref": "#/$defs/rgbTriplet" } },
+        "sidebar": { "type": "object", "additionalProperties": { "$ref": "#/$defs/rgbTriplet" } }
+      },
+      "additionalProperties": false
+    }
+  }
+}

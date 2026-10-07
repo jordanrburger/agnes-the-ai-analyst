@@ -35,17 +35,17 @@ from pathlib import Path
 # from this same reload. See ``tests/_backend_pin.py`` for the full docstring
 # and the regression test this mechanism backs.
 from tests._backend_pin import reregister_requires_pg_handler as _reregister_requires_pg_handler
+from tests.db_pg._schema_replay import migrate_to_head
 
 
 def _alembic_upgrade(pg_engine) -> None:
-    from alembic import command
     from alembic.config import Config
 
     repo_root = Path(__file__).resolve().parents[2]
     cfg = Config(str(repo_root / "alembic.ini"))
     cfg.set_main_option("script_location", str(repo_root / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
 
 def _seed_pg_system_groups(pg_engine) -> None:

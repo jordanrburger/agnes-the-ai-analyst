@@ -237,13 +237,42 @@ admin UI but never block on their own.
 
 ---
 
+### 5. Content systems (inline, deterministic, blocks)
+
+A skill that carries a `content-system.json` (see
+[`artifacts.md`](artifacts.md#content-systems)) is checked by
+`src/store_guardrails/content_system_check.py` on every upload, update,
+restore and admin bundle import:
+
+- the baked tree is exactly one skill with `SKILL.md` and
+  `content-system.json` (plus the synthesised `.claude-plugin/plugin.json`) —
+  any other file is `content_system_extra_file`, another layout
+  `content_system_layout`, and a non-skill type `content_system_wrong_type`;
+- the payload validates against the schema (`content_system_invalid`) and
+  both files are at most 8 KB (`content_system_too_large`);
+- `SKILL.md` is byte for byte the text Agnes renders from the payload, with
+  only the frontmatter `name:` line normalised for the `-by-<owner>` suffix
+  (`content_system_skill_md_mismatch`).
+
+Its issues join the content check, so `_reject_inline_or_continue` rejects
+the upload with the usual 422. The same layout and byte-equality are checked
+on the extracted upload before it is baked (422 `content_system_invalid`
+with the issues), and on every tree of a bundle import.
+
+Two rules beside the checks: publishing, editing or restoring a Store Item
+that carries a content system in any version is refused from an agent
+session (`deny_non_human` — `403 not_available_to_agent_session`, or the
+plain-string principal/view-as refusal), and a content system keeps its name
+(`409 content_system_rename_refused`). Because the generated `SKILL.md`
+renders every payload field, the LLM review reads the whole instruction text.
+
 ## Verdict vs. lifecycle — two axes
 
 The pipeline writes to two columns and they mean different things:
 
 | Axis        | Column                              | Values                                                                                                | Mutability |
 |-------------|-------------------------------------|-------------------------------------------------------------------------------------------------------|------------|
-| **Verdict** | `store_submissions.status`          | `pending_inline`, `blocked_inline`, `pending_llm`, `approved`, `blocked_llm`, `review_error`, `overridden`, `deleted` | Immutable forensic record of what was decided at review time. Set once, never re-flipped to track later lifecycle changes. |
+| **Verdict** | `store_submissions.status`          | `pending_inline`, `blocked_inline`, `pending_llm`, `unpublished`, `approved`, `blocked_llm`, `review_error`, `overridden`, `deleted` | Immutable forensic record of what was decided at review time. Set once, never re-flipped to track later lifecycle changes. |
 | **Lifecycle** | `store_entities.visibility_status` | `pending`, `approved`, `hidden`, `archived`                                                           | Live state. Flipped by Archive (owner soft-delete), admin override (un-archive), rescan, future bulk ops. |
 
 `'deleted'` is the one verdict value that does double duty —
@@ -282,10 +311,30 @@ Action buttons:
 - **Rescan** (any submission with a live bundle) — Re-runs all checks
   (inline + LLM) against the current bundle. Use after check rules
   change to re-evaluate prior verdicts.
-- **Retry LLM** (on `review_error` / `blocked_llm`) — Re-queues the
-  LLM review only. Useful when the model timed out or the verdict
-  looks like a false negative under a different model tier (bump
-  `guardrails.review_model` and retry).
+- **Retry LLM** (on `review_error` / `blocked_llm`, and on a
+  `pending_llm` row that is *held*) — Re-queues the LLM review only.
+  Useful when the model timed out or the verdict looks like a false
+  negative under a different model tier (bump `guardrails.review_model`
+  and retry). A `pending_llm` row is either **held** (no review was
+  scheduled because no LLM provider was ready) or **in flight** (a
+  review is running); the detail page and
+  `GET /api/admin/store/submissions/{id}/detail` report which as
+  `review_state`. Retry and Override are offered only for a held row,
+  and `POST …/retry` (or `…/rescan`) on an in-flight one answers `409`
+  `review_in_flight`. The in-flight marker lives on the coordination
+  backend and expires after `guardrails.stuck_review_grace_seconds`
+  (1800 when that is 0), the same moment the reaper gives the row up.
+  Every attempt holds the marker under its own token: a late attempt can
+  release only its own marker, and it writes a verdict only while the row
+  is still `pending_llm` and no newer attempt holds the marker, so a
+  review that finishes late cannot overwrite a newer one. The row itself
+  carries the same guarantee: every attempt reads the row's `updated_at`
+  when it starts and writes its verdict only while that value is
+  unchanged, and a newer claim rewrites it, so a late verdict is refused
+  even when the coordination backend is unreachable at the moment it
+  lands. While that backend is unreachable no new attempt can be claimed,
+  and a finishing review writes its verdict on the row's own
+  compare-and-set rather than being dropped.
 - **Download bundle** (any submission with a live, un-purged bundle) —
   Streams the on-disk bundle as a fresh ZIP for forensic inspection.
   Audit-logged.
@@ -434,14 +483,17 @@ endpoint carries the triple-surface contract).
 
 ## Disabling the pipeline
 
-Three ways:
+Two ways:
 
 1. `guardrails.enabled: false` in `instance.yaml` — explicit operator
    choice. Inline checks still run; LLM step + pending hold are skipped.
-2. Don't set `ANTHROPIC_API_KEY` / `LLM_API_KEY` — auto-falls back to
-   disabled with a startup warning.
-3. Per-submission admin override — for known-good uploads that trip a
+2. Per-submission admin override — for known-good uploads that trip a
    false positive.
+
+Not a way to disable it: leaving `ANTHROPIC_API_KEY` / `LLM_API_KEY` unset.
+With `guardrails.enabled: true` and no provider key, submissions are held at
+`pending_llm` for an admin retry (fail-CLOSED, see the matrix above) and a
+boot-time warning is logged. Use option 1.
 
 There is no per-uploader bypass and no bypass for admins on their own
 uploads. Admins do see their own pending submissions in the flea browse

@@ -24,12 +24,19 @@
    no page carries per-page notice CSS. #}
 {% import "macros/_icon.html" as _pn_ico %}
 
-{% macro page_notice(title, copy, badge=None, label=None) %}
-<div class="pnote" role="note"{% if label %} aria-label="{{ label }}"{% endif %}>
+{#- `cta_label` + `cta_href` add ONE action at the notice's right edge, as a
+    small secondary button — for the rare notice whose caveat has a fix the
+    reader can apply right now (an expired sign-in with a Reconnect). The
+    button is the design system's own `.btn`, never a bare link: an anchor
+    with no button class fell back to the browser's underlined purple.
+    `id` lets a page address the notice (a script that updates it, a test). -#}
+{% macro page_notice(title, copy, badge=None, label=None, cta_label=None, cta_href=None, id=None) %}
+<div class="pnote{% if cta_label %} pnote--acts{% endif %}" role="note"{% if label %} aria-label="{{ label }}"{% endif %}{% if id %} id="{{ id }}"{% endif %}>
   <span class="pnote-icon" aria-hidden="true">{{ _pn_ico.icon('warning', 15) }}</span>
   <div class="pnote-body">
     <p class="pnote-title">{{ title }}{% if badge %} <span class="pnote-badge">{{ badge }}</span>{% endif %}</p>
     <p class="pnote-text">{{ copy }}</p>
   </div>
+  {% if cta_label and cta_href %}<a class="btn btn-secondary btn-sm pnote-cta" href="{{ cta_href }}">{{ cta_label }}</a>{% endif %}
 </div>
 {% endmacro %}

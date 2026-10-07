@@ -6,6 +6,8 @@
 **Scope:** Linux server security, user isolation, CI/CD pipeline, notification system, desktop app attack surface
 **Status:** Read-only audit -- no changes were made to the server
 
+> **Status note (2026-09):** point-in-time report; paths and findings describe the repo at audit time. Since then: `services/ws_gateway/` was absorbed into `app/api/notifications_ws.py` + `app/notifications.py` (M8, appendix); `.github/workflows/deploy.yml` and the `server/`/`webapp/` trees no longer exist in this repo (C1, M1, M3, appendix); the bot socket is created with mode `0660` (`services/telegram_bot/bot.py`) and `runner.py` validates the `sudo -u` username against `^[a-z_][a-z0-9._-]{0,31}$` before use (C3, H1/H2). See also `docs/archive/security-audit-2026-04.md`.
+
 ---
 
 ## Table of Contents

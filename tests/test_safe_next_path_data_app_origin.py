@@ -64,6 +64,20 @@ def test_classic_open_redirects_still_refused(apps_on, hostile):
     assert safe_next_path(hostile, default=D) == D
 
 
+@pytest.mark.parametrize(
+    "hostile",
+    ["/\\evil.example.com/x", "\\\\evil.example.com/x", "\\/evil.example.com/x"],
+)
+def test_backslash_protocol_relative_spellings_refused(apps_on, hostile):
+    """#2664: before the shared ``src.url_safety`` mechanics, this guard only
+    tested a literal ``//`` prefix — a backslash spelling of the same
+    protocol-relative trick (``/\\evil``, ``\\\\evil``; a browser's URL
+    parser treats ``\\`` exactly like ``/`` in the relative-slash state for a
+    special scheme) started with a single ``/`` and sailed through as if it
+    were a same-origin path. This pins the fix."""
+    assert safe_next_path(hostile, default=D) == D
+
+
 # --- the one new shape ------------------------------------------------------
 
 
@@ -96,17 +110,17 @@ def test_data_app_origin_refused_when_feature_disabled(monkeypatch):
 @pytest.mark.parametrize(
     "hostile",
     [
-        f"https://{BASE}/",                      # the bare base is not an app
-        f"https://a.s.{BASE}/",                  # multi-label: unroutable, no cert
-        f"https://s.{BASE}.evil.test/",          # suffix-extension trick
-        f"https://evil.test/?x=s.{BASE}",        # base only in the query
-        f"https://evil.test/#s.{BASE}",          # base only in the fragment
-        f"https://evil.com@s.{BASE}/",           # userinfo: phishing display
-        f"https://s.{BASE}@evil.test/",          # real host is evil.test
-        f"https:\\\\s.{BASE}/",                  # backslashes: browsers normalize
-        f"ftp://s.{BASE}/",                      # non-web scheme
-        f"//s.{BASE}/",                          # protocol-relative
-        f"s.{BASE}/",                            # schemeless, not a path
+        f"https://{BASE}/",  # the bare base is not an app
+        f"https://a.s.{BASE}/",  # multi-label: unroutable, no cert
+        f"https://s.{BASE}.evil.test/",  # suffix-extension trick
+        f"https://evil.test/?x=s.{BASE}",  # base only in the query
+        f"https://evil.test/#s.{BASE}",  # base only in the fragment
+        f"https://evil.com@s.{BASE}/",  # userinfo: phishing display
+        f"https://s.{BASE}@evil.test/",  # real host is evil.test
+        f"https:\\\\s.{BASE}/",  # backslashes: browsers normalize
+        f"ftp://s.{BASE}/",  # non-web scheme
+        f"//s.{BASE}/",  # protocol-relative
+        f"s.{BASE}/",  # schemeless, not a path
     ],
 )
 def test_lookalikes_refused(apps_on, hostile):
@@ -131,10 +145,10 @@ def test_lookalikes_refused(apps_on, hostile):
 @pytest.mark.parametrize(
     "bad_base",
     [
-        "com",           # a bare TLD: every https://<anything>.com/ would pass
-        "run.app",       # a public suffix: every tenant of that platform
-        "example",       # single label
-        "",              # unset
+        "com",  # a bare TLD: every https://<anything>.com/ would pass
+        "run.app",  # a public suffix: every tenant of that platform
+        "example",  # single label
+        "",  # unset
     ],
 )
 def test_implausible_base_is_refused(monkeypatch, bad_base):

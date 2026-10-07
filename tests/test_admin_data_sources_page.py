@@ -9,12 +9,13 @@ Covers:
 
 from __future__ import annotations
 
-from tests import _ds_page_source
+from datetime import UTC
 
 import pytest
 from cryptography.fernet import Fernet
 
 from app.secrets_vault import _reset_ephemeral_key_for_tests
+from tests import _ds_page_source
 from tests._admin_data_sources_source import (
     fetch_admin_data_sources_page,
     read_admin_data_sources_source,
@@ -583,7 +584,8 @@ class TestAddDataConnectorPicker:
         """`csv` is an alias with no connector (docs/DATA_SOURCES.md); the
         card must send people to Library Collections, not fake a form."""
         body = self._page(seeded_app)
-        assert "collections-vs-data-packages" in body
+        assert 'href="/library"' in body
+        assert "who updates it here?" in " ".join(body.split())
 
     def test_existing_connection_shortcut_is_offered(self, seeded_app):
         """The wizard is also how MORE tables are added from a project that
@@ -608,8 +610,8 @@ class TestSourcePipelineStrip:
     def test_strip_is_computed_per_connection(self, seeded_app):
         import uuid
 
-        from src.repositories import source_connections_repo
         from app.web.router import _source_pipelines
+        from src.repositories import source_connections_repo
 
         conn_id = f"probe-{uuid.uuid4().hex[:8]}"
         source_connections_repo().create(
@@ -636,10 +638,10 @@ class TestSourcePipelineStrip:
         """The strip is per-connector: the Metastore is a Keboola API, so a
         BigQuery source must not render a semantic cell at all (rather than
         an empty or misleading one)."""
-        from src.repositories import source_connections_repo
-        from app.web.router import _source_pipelines
-
         import uuid
+
+        from app.web.router import _source_pipelines
+        from src.repositories import source_connections_repo
 
         conn_id = f"bqprobe-{uuid.uuid4().hex[:8]}"
         source_connections_repo().create(
@@ -658,8 +660,8 @@ class TestSourcePipelineStrip:
     def test_a_registered_table_is_attributed_to_its_connection(self, seeded_app):
         import uuid
 
-        from src.repositories import source_connections_repo, table_registry_repo
         from app.web.router import _source_pipelines
+        from src.repositories import source_connections_repo, table_registry_repo
 
         conn_id = f"attrprobe-{uuid.uuid4().hex[:8]}"
         source_connections_repo().create(
@@ -697,8 +699,8 @@ class TestSourcePipelineStrip:
         has already synced."""
         import uuid
 
-        from src.repositories import glossary_repo, metric_repo, source_connections_repo
         from app.web.router import _source_pipelines
+        from src.repositories import glossary_repo, metric_repo, source_connections_repo
 
         conn_id = f"semprobe-{uuid.uuid4().hex[:8]}"
         source_connections_repo().create(
@@ -1732,11 +1734,11 @@ function _registerErrorText(b) {{ return (b && b.detail) || "error"; }}
 class TestSharePointSourceCard:
     """The file-source source card (`_sharepoint_pipeline_cell`, spec §13.2
     "Source card") — DuckDB-side coverage: graceful degrade when
-    `facts_ingest_runs_repo()`/`facts_repo()` raise `RequiresPostgresBackend`
+    `graph_ingest_runs_repo()`/`graph_repo()` raise `RequiresPostgresBackend`
     (A3 ratchet — every fact-graph repo is PG-only), the certificate row
     (which needs no Postgres at all), and the "no connection yet" state.
     Counts/badges that genuinely need a live Postgres backend are covered in
-    `tests/db_pg/test_facts_source_card_pg.py`.
+    `tests/db_pg/test_graph_source_card_pg.py`.
     """
 
     def test_no_sharepoint_connection_means_no_file_source_cell(self, seeded_app):
@@ -1896,7 +1898,7 @@ class TestSharePointSourceCard:
         (`POST .../extraction/run-due`) and the manual trigger
         (`POST .../extract`) read and write."""
         import uuid
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         from app.web.router import _source_inventory
         from src.repositories import source_connections_repo
@@ -1911,7 +1913,7 @@ class TestSharePointSourceCard:
         monkeypatch.setattr("app.instance_config.get_value", _fake_get_value)
 
         conn_id = f"sp-{uuid.uuid4().hex[:8]}"
-        last_run_at = datetime(2026, 8, 29, 8, 0, 0, tzinfo=timezone.utc).isoformat()
+        last_run_at = datetime(2026, 8, 29, 8, 0, 0, tzinfo=UTC).isoformat()
         source_connections_repo().create(
             id=conn_id,
             name="Corp SharePoint",
@@ -2018,7 +2020,7 @@ class TestSharePointSourceCard:
             configured["extraction"] = {"facts": {"enabled": True}}
             g = _gate()
             assert g["facts_extraction_ready"] is False
-            assert g["facts_extraction_unready_switch"] == "facts.enabled"
+            assert g["facts_extraction_unready_switch"] == "graph.enabled"
 
             configured["facts"] = {"enabled": True}
             g = _gate()
@@ -2142,8 +2144,8 @@ class TestSharePointSourceCard:
             .issuer_name(issuer)
             .public_key(key.public_key())
             .serial_number(x509.random_serial_number())
-            .not_valid_before(datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1))
-            .not_valid_after(datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=90))
+            .not_valid_before(datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=1))
+            .not_valid_after(datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=90))
             .sign(key, hashes.SHA256())
         )
         cert_pem = cert.public_bytes(serialization.Encoding.PEM).decode()
@@ -2779,12 +2781,12 @@ console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dump
             "anonymize": False,
         }
         return [
-            {**base, "source_scope_id": f"s{i}", "display_path": f"{prefix}/Customer {i}", **over}
-            for i in range(n)
+            {**base, "source_scope_id": f"s{i}", "display_path": f"{prefix}/Customer {i}", **over} for i in range(n)
         ]
 
     def _scopes_table(self, scopes, body_extra=""):
         import json
+
         return self._run(
             f"const scopes = {json.dumps(scopes)};\n{body_extra}"
             'console.log(JSON.stringify({ html: _spScopesTableHtml("sp-conn-1", scopes) }));'
@@ -2832,8 +2834,8 @@ console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dump
         scopes = self._scopes(30) + self._scopes(12, prefix="Clients")
         html = self._scopes_table(scopes)
         assert "Clients/Region One" in html
-        assert ">30<" in html and ">12<" in html          # the counts
-        assert "<tr>" not in html                          # collapsed: no rows yet
+        assert ">30<" in html and ">12<" in html  # the counts
+        assert "<tr>" not in html  # collapsed: no rows yet
         assert 'aria-expanded="false"' in html
 
     def test_a_short_list_stays_one_flat_table(self):
@@ -2848,17 +2850,13 @@ console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dump
         the reader must then open would undo the search, and the full path
         is what tells two same-named folders apart."""
         scopes = self._scopes(30)
-        html = self._scopes_table(
-            scopes, body_extra='_spScopesViewState("sp-conn-1").q = "Customer 7";\n'
-        )
+        html = self._scopes_table(scopes, body_extra='_spScopesViewState("sp-conn-1").q = "Customer 7";\n')
         assert "sp-scopes__group-head" not in html
         assert "Clients/Region One/Customer 7" in html
         assert html.count('class="ds-sp-scope-row"') == 1
 
     def test_a_filter_matching_nothing_says_so(self):
-        html = self._scopes_table(
-            self._scopes(30), body_extra='_spScopesViewState("sp-conn-1").q = "zzzz";\n'
-        )
+        html = self._scopes_table(self._scopes(30), body_extra='_spScopesViewState("sp-conn-1").q = "zzzz";\n')
         assert "No folder matches" in html
 
     def test_scopes_table_renders_since_with_default_marker(self):
@@ -3062,14 +3060,14 @@ console.log(JSON.stringify({{ html: _spAclSnapshotScopeRowHtml({json.dumps(scope
         assert 'data-facts-ready="0"' in html
         assert "extraction.facts.enabled" in html
         # The reason is a visible badge, not only a tooltip.
-        assert "Fact extraction is off" in html
+        assert "Node extraction is off" in html
 
     def test_extract_facts_now_is_disabled_with_the_surface_switch_named(self):
-        fs = self._in_agnes(facts_extraction_ready=False, facts_extraction_unready_switch="facts.enabled")
+        fs = self._in_agnes(facts_extraction_ready=False, facts_extraction_unready_switch="graph.enabled")
         html = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)["html"]
         assert 'data-facts-ready="0"' in html
         assert "fact graph is off" in html.lower()
-        assert "facts.enabled" in html
+        assert "graph.enabled" in html
 
     def test_extract_facts_now_is_disabled_when_the_connector_is_off(self):
         fs = self._in_agnes(
@@ -3236,7 +3234,7 @@ console.log(_sourceMenuItems({json.dumps(row)}));
         # not be wired — the SharePoint-specific `testSpConn` is.
         assert "testSpConn('sp-conn-1')" in html
         assert "testConn('sp-conn-1')" not in html
-        assert "openSpSettingsRename('sp-conn-1')" in html
+        assert "openSettingsRename('sp-conn-1')" in html
         assert 'href="/admin/extraction"' in html
         assert "deleteConn('sp-conn-1')" in html
 
@@ -3249,6 +3247,7 @@ console.log(_sourceMenuItems({json.dumps(row)}));
                 "is_default": False,
                 "has_master_secret": False,
                 "has_chat_tools": False,
+                "has_secret": True,
             }
         )
         for item in self._KEBOOLA_ONLY_ITEMS:
@@ -3257,6 +3256,66 @@ console.log(_sourceMenuItems({json.dumps(row)}));
         assert "Manage scopes…" not in html
         assert "Update certificate…" not in html
         assert "testConn('kbc-conn-1')" in html
+
+    def test_keboola_only_items_are_pruned_for_other_source_types(self):
+        """TCRD-347 item 3: Rotate storage token / Semantic-layer token /
+        Make default project / chat tools are Keboola concepts (a Storage
+        API token, a Metastore master token, a multi-project default, and
+        chat tools derived from a Keboola MCP token per
+        `_chatToolsFactHtml`) — a Snowflake row must not offer any of them,
+        the same way the SharePoint branch above prunes its own menu.
+
+        Chat tools was the one item the first cut missed (Devin review on
+        #2732): its button sat right after the `isKeboola ? ... : ""`
+        ternary instead of inside it, so every non-Keboola row still showed
+        "Turn on chat tools" and could POST
+        /api/admin/source-connections/<id>/chat-tools for a connection with
+        no Keboola token to derive tools from."""
+        html = self._run(
+            {
+                "id": "sf-conn-1",
+                "source_type": "snowflake",
+                "name": "Corp Snowflake",
+                "is_default": False,
+                "has_master_secret": False,
+                "has_chat_tools": False,
+            }
+        )
+        for item in (
+            "Rotate storage token",
+            "Set token",
+            "Semantic-layer token",
+            "Make default project",
+            "Turn on chat tools",
+            "Turn off chat tools",
+        ):
+            assert item not in html, f"Keboola-only item {item!r} leaked into the Snowflake menu"
+        assert "toggleChatTools('sf-conn-1'" not in html
+        assert "Add tables…" in html
+        assert "testConn('sf-conn-1')" in html
+        assert "deleteConn('sf-conn-1')" in html
+
+    def test_non_sharepoint_menu_offers_a_generic_rename(self):
+        """TCRD-347 item 2: a half-finished Keboola connection left at its
+        generated "Untitled project <epoch>" name — or any other non-
+        SharePoint connection — must be reachable through Rename, not just
+        Delete. Generalizes the SharePoint-only rename UI rather than
+        duplicating it per source type."""
+        for source_type, conn_id in (("keboola", "kbc-conn-2"), ("snowflake", "sf-conn-2")):
+            html = self._run({"id": conn_id, "source_type": source_type, "name": "Untitled project 1700000000"})
+            assert f"toggleRenameRow('{conn_id}')" in html, f"no generic Rename in the {source_type} menu"
+
+    def test_rotate_storage_token_reads_set_token_when_unset(self):
+        """TCRD-347 item 7: matches the Semantic-layer token row's own
+        set/rotate distinction (hasMaster ? 'Rotate' : 'Set token')."""
+        unset_html = self._run(
+            {"id": "kbc-conn-1", "source_type": "keboola", "name": "Corp Keboola", "has_secret": False}
+        )
+        assert "Set token" in unset_html
+        assert "Rotate storage token" not in unset_html
+
+        set_html = self._run({"id": "kbc-conn-1", "source_type": "keboola", "name": "Corp Keboola", "has_secret": True})
+        assert "Rotate storage token" in set_html
 
 
 class TestMapSpSiteGroup:
@@ -3461,6 +3520,35 @@ console.log(_connectionCardHtml({json.dumps(row)}));
         html = self._run({"id": "kbc-conn-1", "source_type": "keboola", "name": "Corp Keboola"})
         assert "Run now" not in html
         assert 'id="sp-runnow-btn-kbc-conn-1"' not in html
+
+
+class TestGenericRenameOnTheCard(TestManageScopesButtonOnTheCard):
+    """TCRD-347 item 2: a half-finished Keboola connection named e.g.
+    "Untitled project 1700000000" used to be reachable only through
+    Delete — the inline rename row + Save/Cancel pair SharePoint's own
+    Settings panel already had, generalized onto the generic (non-
+    SharePoint, non-derived) card's own Name fact rather than duplicated."""
+
+    def test_a_non_sharepoint_card_has_a_name_fact_with_rename(self):
+        html = self._run({"id": "kbc-conn-3", "source_type": "keboola", "name": "Untitled project 1700000000"})
+        assert "Untitled project 1700000000" in html
+        assert "toggleRenameRow('kbc-conn-3')" in html
+        assert 'id="rename-row-kbc-conn-3"' in html
+        assert 'id="rename-input-kbc-conn-3"' in html
+        assert "saveRename('kbc-conn-3')" in html
+
+    def test_the_sharepoint_card_uses_the_same_generic_functions(self):
+        """Not a parallel implementation: SharePoint's own rename row was
+        renamed onto the same toggleRenameRow/saveRename pair, not kept as
+        a second, SharePoint-only copy."""
+        from tests._admin_data_sources_source import read_admin_data_sources_source
+
+        source = read_admin_data_sources_source()
+        assert "toggleSpRenameRow" not in source
+        assert "openSpSettingsRename" not in source
+        assert "saveSpRename" not in source
+        assert "sp-rename-row-" not in source
+        assert "sp-rename-input-" not in source
 
 
 class TestOpenSpWizardForConnection:
@@ -4530,6 +4618,25 @@ class TestSharePointShardPlanControl:
         assert "Split into N connections (deprecated)" in script
         assert "toggleSpSplitRow" in script
 
+    def test_the_shard_plan_preview_renders_per_scope_errors_in_both_modes(self):
+        from pathlib import Path
+
+        script = Path("app/web/static/js/admin/data_sources_page.js").read_text(encoding="utf-8")
+        render = script[script.index("function _renderShardPlan") : script.index('/* "Split this site"')]
+
+        assert render.count("scopeErrorsHtml") >= 3
+        assert "plan.scope_errors" in render
+
+    def test_every_function_using_scope_errors_html_defines_it(self):
+        import re
+        from pathlib import Path
+
+        script = Path("app/web/static/js/admin/data_sources_page.js").read_text(encoding="utf-8")
+        chunks = re.split(r"(?m)^(?:async )?function ", script)
+        for chunk in chunks:
+            if "${scopeErrorsHtml}" in chunk:
+                assert "const scopeErrorsHtml" in chunk, chunk.split("(")[0]
+
 
 class TestSharePointSplitControl:
     """The "Split this site" control on the SharePoint connection card (see
@@ -4948,3 +5055,270 @@ console.log(JSON.stringify(_spLastRunTile({json.dumps(last_crawl)})));
 
     def test_an_unparseable_timestamp_says_unknown_rather_than_guessing(self):
         assert self._tile({"status": "done", "finished_at": "not-a-date"})["text"] == "unknown"
+
+
+class TestTheLedeNamesEveryConnectorType:
+    """TCRD-347 item 17: the page's lede only named two of the seven
+    connector types the picker actually offers (keboola, bigquery,
+    snowflake, databricks, jira, local/csv, sharepoint — see CONNECTOR in
+    admin/data_sources_page.js)."""
+
+    def test_every_connector_type_is_named(self, seeded_app):
+        body = fetch_admin_data_sources_page(seeded_app)
+        for name in ("Keboola", "BigQuery", "Snowflake", "Databricks", "Jira", "SharePoint"):
+            assert name in body, f"lede missing {name}"
+        assert "CSV" in body or "csv" in body
+
+
+class TestFinishWizardStripsTheAddParam:
+    """TCRD-347 item 4: `finishWizard()` reloaded the Snowflake wizard with
+    `window.location.reload()`, which keeps the current query string — so
+    re-entering via `?add=1` (the deep link honoured further down this
+    file) reopened an empty wizard on top of the page the admin had just
+    finished adding a source to."""
+
+    @staticmethod
+    def _extract_function(tpl: str, signature: str) -> str:
+        start = tpl.index(signature)
+        depth = 0
+        started = False
+        for i in range(start, len(tpl)):
+            ch = tpl[i]
+            if ch == "{":
+                depth += 1
+                started = True
+            elif ch == "}":
+                depth -= 1
+                if started and depth == 0:
+                    return tpl[start : i + 1]
+        raise AssertionError(f"unbalanced braces extracting {signature!r}")
+
+    def _run(self, href: str, wizard_source: str) -> dict:
+        import json
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        tpl = _ds_page_source.page_source()
+        fn = self._extract_function(tpl, "async function finishWizard() {")
+        script = f"""
+const calls = {{ replace: [], reload: 0 }};
+async function closeWizard() {{}}
+let _wizardSource = {json.dumps(wizard_source)};
+const window = {{
+  location: {{
+    href: {json.dumps(href)},
+    replace: (url) => {{ calls.replace.push(url); }},
+    reload: () => {{ calls.reload += 1; }},
+  }},
+}};
+{fn}
+finishWizard().then(() => {{ console.log(JSON.stringify(calls)); }});
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
+            f.write(script)
+            path = f.name
+        try:
+            proc = subprocess.run(["node", path], capture_output=True, text=True)
+        finally:
+            Path(path).unlink(missing_ok=True)
+        if proc.returncode == 127:
+            pytest.skip("node unavailable")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return json.loads(proc.stdout)
+
+    def test_add_param_is_stripped_before_reload(self):
+        calls = self._run("https://example.com/admin/data-sources?add=1", "snowflake")
+        assert calls["reload"] == 0
+        assert len(calls["replace"]) == 1
+        assert "add=1" not in calls["replace"][0]
+        assert calls["replace"][0] == "https://example.com/admin/data-sources"
+
+    def test_no_add_param_still_reloads_plainly(self):
+        calls = self._run("https://example.com/admin/data-sources", "snowflake")
+        assert calls["reload"] == 1
+        assert calls["replace"] == []
+
+    def test_other_wizard_sources_do_not_reload_at_all(self):
+        calls = self._run("https://example.com/admin/data-sources?add=1", "keboola")
+        assert calls["reload"] == 0
+        assert calls["replace"] == []
+
+
+class TestSharePointTestConnectionSitesSelected:
+    """#2952: "Test connection" on a SharePoint connection whose app
+    registration holds only `Sites.Selected` showed a red failure — Graph
+    403s every site enumeration for that permission, and `testSpConn` read
+    the unscoped tree's `sharepoint_discovery_forbidden` as a broken
+    connection although the token exchange (what the test proves) had
+    succeeded. Executed for real via `node` with a stubbed `fetch`."""
+
+    @staticmethod
+    def _extract_function(tpl: str, signature: str) -> str:
+        start = tpl.index(signature)
+        depth = 0
+        started = False
+        for i in range(start, len(tpl)):
+            ch = tpl[i]
+            if ch == "{":
+                depth += 1
+                started = True
+            elif ch == "}":
+                depth -= 1
+                if started and depth == 0:
+                    return tpl[start : i + 1]
+        raise AssertionError(f"unbalanced braces extracting {signature!r}")
+
+    _FORBIDDEN = {
+        "detail": {
+            "error": "sharepoint_discovery_forbidden",
+            "message": "Graph refused to list sites (HTTP 403).",
+        }
+    }
+
+    def _run(self, *, manual_sites: list, responses: dict) -> dict:
+        """`responses` maps a URL suffix (after the connection base) to
+        `[status, json]`; returns the result element and the URLs fetched."""
+        import json
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        tpl = _ds_page_source.page_source()
+        fns = "\n".join(
+            self._extract_function(tpl, sig)
+            for sig in (
+                "async function testSpConn(id) {",
+                "async function _testSpSitesSelected(id, base, resultEl) {",
+            )
+        )
+        script = f"""
+{fns}
+
+const resultEl = {{ className: "", textContent: "" }};
+global.document = {{ getElementById: () => resultEl }};
+function setSourceOpen() {{}}
+let _connections = [{{ id: "sp-1", config: {{ manual_sites: {json.dumps(manual_sites)} }} }}];
+const responses = {json.dumps(responses)};
+const base = "/api/admin/sharepoint/connections/sp-1";
+const fetched = [];
+global.fetch = async (url) => {{
+  fetched.push(url);
+  const [status, body] = responses[url.slice(base.length)] || [500, {{}}];
+  return {{ ok: status < 400, status, json: async () => body }};
+}};
+
+(async () => {{
+  await testSpConn("sp-1");
+  console.log(JSON.stringify({{ cls: resultEl.className, text: resultEl.textContent, fetched }}));
+}})();
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
+            f.write(script)
+            path = f.name
+        try:
+            proc = subprocess.run(["node", path], capture_output=True, text=True)
+        finally:
+            Path(path).unlink(missing_ok=True)
+        if proc.returncode == 127:
+            pytest.skip("node unavailable")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return json.loads(proc.stdout)
+
+    _CERT_OK = [200, {"certificate": {"thumbprint": "abc"}}]
+    _NO_SCOPES = [200, {"items": []}]
+    _DRIVES_OK = [200, {"level": "drives", "items": []}]
+    _NOT_GRANTED = [502, {"detail": {"error": "sharepoint_site_not_granted", "message": "no grant"}}]
+
+    def _base(self, **extra):
+        return {"/certificate": self._CERT_OK, "/tree": [502, self._FORBIDDEN], "/scopes": self._NO_SCOPES, **extra}
+
+    def test_discovery_forbidden_without_saved_sites_is_a_success(self):
+        out = self._run(manual_sites=[], responses=self._base())
+        assert out["cls"] == "ds-conn-test-result show ok"
+        assert out["text"].startswith("✓ Connected — token authenticated")
+        assert "Sites.Selected" in out["text"]
+
+    def test_discovery_forbidden_probes_each_saved_site(self):
+        out = self._run(
+            manual_sites=[{"id": "host,a,b", "name": "Finance"}, {"id": "host,c,d", "name": "HR"}],
+            responses=self._base(**{
+                "/tree?site_id=host%2Ca%2Cb": self._DRIVES_OK,
+                "/tree?site_id=host%2Cc%2Cd": self._DRIVES_OK,
+            }),
+        )
+        assert out["cls"] == "ds-conn-test-result show ok"
+        assert "2 of 2 saved sites reachable" in out["text"]
+        assert len(out["fetched"]) == 5
+
+    def test_site_scopes_are_probed_too_and_deduplicated(self):
+        """Devin on #2955: a site confirmed as a scope while discovery still
+        worked is in `config.scopes`, not `manual_sites` — a revoked grant on
+        it must not pass as green. Folder/library scopes carry no site id and
+        are reported as not checked, never silently counted."""
+        out = self._run(
+            manual_sites=[{"id": "host,a,b", "name": "Finance"}],
+            responses=self._base(**{
+                "/scopes": [200, {"items": [
+                    {"source_scope_id": "host,a,b", "display_path": "Finance"},
+                    {"source_scope_id": "host,e,f", "display_path": "Legal"},
+                    {"source_scope_id": "01ABCFOLDER", "display_path": "Legal/Contracts"},
+                ]}],
+                "/tree?site_id=host%2Ca%2Cb": self._DRIVES_OK,
+                "/tree?site_id=host%2Ce%2Cf": self._NOT_GRANTED,
+            }),
+        )
+        assert out["cls"] == "ds-conn-test-result show warn"
+        assert "1 of 2 saved sites reachable" in out["text"]
+        assert "No grant on: Legal." in out["text"]
+        assert "1 folder/library scope not checked" in out["text"]
+        assert sum("site_id=host%2Ca%2Cb" in u for u in out["fetched"]) == 1
+
+    def test_an_ungranted_saved_site_is_a_warning_naming_it(self):
+        out = self._run(
+            manual_sites=[{"id": "host,a,b", "name": "Finance"}, {"id": "host,c,d", "name": "HR"}],
+            responses=self._base(**{
+                "/tree?site_id=host%2Ca%2Cb": self._DRIVES_OK,
+                "/tree?site_id=host%2Cc%2Cd": self._NOT_GRANTED,
+            }),
+        )
+        assert out["cls"] == "ds-conn-test-result show warn"
+        assert "1 of 2 saved sites reachable" in out["text"]
+        assert "HR" in out["text"] and "Finance" not in out["text"]
+
+    def test_an_outage_on_a_saved_site_fails_rather_than_warning(self):
+        """Devin on #2955: only a typed missing grant is a warning — a 429 or
+        an outage while listing a site's drives must fail the test."""
+        out = self._run(
+            manual_sites=[{"id": "host,a,b", "name": "Finance"}],
+            responses=self._base(**{
+                "/tree?site_id=host%2Ca%2Cb": [502, {"detail": {
+                    "error": "sharepoint_graph_error", "message": "HTTP 429 throttled"}}],
+            }),
+        )
+        assert out["cls"] == "ds-conn-test-result show fail"
+        assert out["text"] == "✗ Checking Finance failed: HTTP 429 throttled"
+
+    def test_unreadable_scopes_fail(self):
+        out = self._run(manual_sites=[], responses=self._base(**{"/scopes": [500, {}]}))
+        assert out["cls"] == "ds-conn-test-result show fail"
+        assert "Could not read saved scopes" in out["text"]
+
+    def test_other_tree_errors_still_fail(self):
+        out = self._run(
+            manual_sites=[],
+            responses={
+                "/certificate": self._CERT_OK,
+                "/tree": [502, {"detail": {"error": "sharepoint_graph_error", "message": "token rejected"}}],
+            },
+        )
+        assert out["cls"] == "ds-conn-test-result show fail"
+        assert out["text"] == "✗ token rejected"
+
+    def test_enumerable_tenant_is_unchanged(self):
+        out = self._run(
+            manual_sites=[],
+            responses={"/certificate": self._CERT_OK, "/tree": [200, {"level": "sites", "items": [{}, {}]}]},
+        )
+        assert out["cls"] == "ds-conn-test-result show ok"
+        assert out["text"] == "✓ Connected — 2 sites reachable"

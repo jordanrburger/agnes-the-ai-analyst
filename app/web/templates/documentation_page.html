@@ -1,0 +1,39 @@
+{#
+  /documentation/{slug} — one page of the user guide shipped with this
+  instance (app/user_docs/<slug>.md). `rendered_html` is produced by
+  app/documentation.py::render_html (markdown-it, html off, nh3 allowlist).
+  Route: app/web/router.py::documentation_page.
+#}
+{% extends "base_ds.html" %}
+
+{% block title %}{{ doc_title }} — {{ instance_brand or 'Agnes' }} documentation{% endblock %}
+
+{% block head_extra %}
+<link rel="stylesheet" href="{{ static_url('css/documentation.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="docs-shell">
+  <article class="docs-article">
+    <p class="page-eyebrow"><a href="/documentation">Documentation</a> · {{ doc_section }}</p>
+    <h1>{{ doc_title }}</h1>
+    <p class="docs-summary">{{ doc_summary }}</p>
+    {{ rendered_html | safe }}
+    <p class="docs-footer">
+      Can't find what you need? Ask {{ instance_brand_short or 'Agnes' }} in <a href="/chat">chat</a> — it reads this documentation too —
+      or <a href="/documentation">search all pages</a>.
+    </p>
+  </article>
+  <nav class="docs-nav" aria-label="Documentation pages">
+    <ul class="docs-nav-home"><li><a href="/documentation">All documentation</a></li></ul>
+    {% for section, pages in sections %}
+    <h2>{{ section }}</h2>
+    <ul>
+      {% for p in pages %}
+      <li><a href="/documentation/{{ p.slug }}"{% if p.slug == doc_slug %} aria-current="page"{% endif %}>{{ p.title }}</a></li>
+      {% endfor %}
+    </ul>
+    {% endfor %}
+  </nav>
+</div>
+{% endblock %}

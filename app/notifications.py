@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Any
+from urllib.parse import urlsplit
 
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
@@ -33,27 +35,152 @@ logger = logging.getLogger(__name__)
 
 _CHANNEL_PREFIX = "notify:"
 
+INBOX_TITLE_MAX = 200
+INBOX_BODY_MAX = 500
+INBOX_KEY_MAX = 200
+
+_REASONS: dict[str, str] = {
+    "artifact_access_request": "You own this artifact",
+    "artifact_access_request_declined": "You asked for access to an artifact",
+    "artifact_share": "Someone shared an artifact with you",
+    "artifact_mention": "You were mentioned",
+    "artifact_watch": "You watch this artifact",
+    "artifact_expiry": "You own or edit this artifact",
+    "artifact_code_review": "You own this artifact",
+    "agent_schedule_attention": "You own this schedule",
+    "store_verification": "You published this item",
+    "store_submission": "You submitted this item",
+    "corporate_memory_pending": "You review Corporate Memory as an admin",
+    "issue_support_reply": "You reported this issue",
+}
+_WALLET_KIND_PREFIXES = ("access.", "purchase.", "wallet.", "allowance.", "merchant.")
+_DEFAULT_REASON = "Agnes sent this to you"
+
 
 def notify_channel(user: str) -> str:
     """Return the coordination pub/sub channel name for ``user``."""
     return f"{_CHANNEL_PREFIX}{user}"
 
 
-def publish_notification(user: str, payload: dict) -> None:
-    """Publish a desktop/browser notification for ``user``.
+def inbox_reason(kind: str) -> str:
+    if kind in _REASONS:
+        return _REASONS[kind]
+    if kind.startswith(_WALLET_KIND_PREFIXES):
+        return "You receive Agent Wallet notices"
+    return _DEFAULT_REASON
+
+
+def _agnes_https_origins() -> set[str]:
+    origins: set[str] = set()
+    try:
+        from app.artifacts.headers import main_origin
+
+        origin = main_origin()
+        if origin.startswith("https://"):
+            origins.add(origin.lower())
+    except Exception:
+        logger.debug("inbox: main origin unavailable", exc_info=True)
+    try:
+        from app.instance_config import artifacts_config
+
+        host = str(artifacts_config().get("host") or "").strip().lower()
+        if host:
+            origins.add(f"https://{host}")
+    except Exception:
+        logger.debug("inbox: artifacts host unavailable", exc_info=True)
+    return origins
+
+
+def safe_inbox_url(url: Any) -> str | None:
+    if not isinstance(url, str) or not url:
+        return None
+    if "\\" in url or any(ord(ch) < 0x21 or ord(ch) == 0x7F for ch in url):
+        return None
+    if url.startswith("/"):
+        return None if url.startswith("//") else url
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.password is not None:
+        return None
+    origin = f"https://{parts.hostname.lower()}" + (f":{port}" if port else "")
+    return url if origin in _agnes_https_origins() else None
+
+
+def clip_text(value: Any, limit: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = " ".join(value.split())
+    if not text:
+        return None
+    return text if len(text) <= limit else text[: limit - 1] + "\u2026"
+
+
+def _optional_str(value: Any) -> str | None:
+    if not isinstance(value, (str, int)) or isinstance(value, bool):
+        return None
+    text = str(value)
+    return text if text and len(text) <= INBOX_KEY_MAX else None
+
+
+def inbox_envelope(payload: dict) -> dict[str, Any] | None:
+    kind = payload.get("kind")
+    event_key = payload.get("event_key")
+    title = clip_text(payload.get("title"), INBOX_TITLE_MAX)
+    if not isinstance(kind, str) or not kind or len(kind) > INBOX_KEY_MAX or not title:
+        return None
+    if not isinstance(event_key, str) or not event_key or len(event_key) > INBOX_KEY_MAX:
+        return None
+    return {
+        "kind": kind,
+        "title": title,
+        "event_key": event_key,
+        "body": clip_text(payload.get("body"), INBOX_BODY_MAX),
+        "url": safe_inbox_url(payload.get("url")),
+        "target_type": _optional_str(payload.get("target_type")),
+        "target_id": _optional_str(payload.get("target_id")),
+    }
+
+
+def record_in_inbox(user: str, payload: dict) -> None:
+    envelope = inbox_envelope(payload)
+    if envelope is None:
+        return
+    try:
+        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+        try:
+            repo = notifications_inbox_repo()
+        except RequiresPostgresBackend:
+            return
+        repo.add(user_id=user, **envelope)
+    except Exception:
+        logger.warning("notification inbox write failed for %s (%s)", user, envelope["kind"], exc_info=True)
+        from app.observability.metrics import record_notification_inbox_failure
+
+        record_notification_inbox_failure(envelope["kind"])
+
+
+def publish_notification(user: str, payload: dict, *, inbox: bool = True) -> None:
+    """Publish a desktop/browser notification for ``user`` and keep it in their inbox.
 
     ``payload`` is an arbitrary JSON-serializable dict — the WS consumer
     wraps it as ``{"type": "notification", **payload}`` before sending to
     the client (see ``app/api/notifications_ws.py::_deliver``).
 
-    Log-and-continue on :class:`CoordinationUnavailable` (e.g. Redis
-    unreachable): a lost desktop notification is an acceptable degradation
-    — the analyst still has the underlying data (Telegram message, script
-    output, app history) — so this must never raise into a producer's
-    request/response cycle or background dispatch thread.
+    When ``payload`` carries the inbox envelope (``kind``, ``title`` and
+    ``event_key``; optionally ``body``, ``url``, ``target_type`` and
+    ``target_id``) and ``inbox`` is true, the item is also stored in the
+    user's notification inbox. Storing is best-effort and independent of
+    the live publish: neither failing stops the other, and neither raises
+    into the producer.
     """
-    message = json.dumps(payload)
+    if inbox:
+        record_in_inbox(user, payload)
     try:
+        message = json.dumps(payload)
         coordination().publish(notify_channel(user), message)
     except CoordinationUnavailable:
         logger.warning(

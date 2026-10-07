@@ -1,4 +1,4 @@
-"""Ratchet for the one thing the session-shared ``seeded_app`` cannot give you.
+"""Ratchet for the one thing the session-shared ``seeded_app`` / ``seeded_app_both`` cannot give you.
 
 ``_shared_seeded_app`` is session-scoped and does not depend on ``e2e_env``, so
 ``create_app()`` runs before any test's DATA_DIR monkeypatch. Almost nothing
@@ -9,7 +9,8 @@ DATA_DIR and then GETs it back would read a different directory and miss.
 
 That is invisible today because no such test exists. This guard is what makes
 it stay visible: the moment one is written, this fails and points at
-``seeded_app_fresh``, which builds the app after ``e2e_env`` has run.
+``seeded_app_fresh`` / ``seeded_app_both_fresh``, which build their own app
+after the test's DATA_DIR is set.
 """
 
 from __future__ import annotations
@@ -22,24 +23,23 @@ TESTS = Path(__file__).parent
 
 def test_no_seeded_app_test_fetches_from_the_uploads_mount():
     offenders = []
-    for path in sorted(TESTS.glob("test_*.py")):
+    for path in sorted(TESTS.rglob("test_*.py")):
         if path.name == Path(__file__).name:
             continue
         src = path.read_text(encoding="utf-8", errors="replace")
-        # Negative lookahead excludes `seeded_app_fresh` -- the sanctioned
-        # alternative this assertion itself recommends below -- so a file
-        # that uses only the fresh fixture doesn't trip its own fix.
-        if not re.search(r"seeded_app(?!_fresh)", src):
+        # The shared fixtures only; `seeded_app_fresh` / `seeded_app_both_fresh`
+        # are the sanctioned alternatives this assertion recommends below.
+        if not re.search(r"\bseeded_app(?:_both)?\b", src):
             continue
         # A GET/HEAD against the mount, however the client is spelled.
         if re.search(r"""\.(get|head)\(\s*f?["']/uploads/""", src):
             offenders.append(path.name)
 
     assert not offenders, (
-        "these tests use the session-shared `seeded_app` and fetch from the "
+        "these tests use a session-shared app (`seeded_app` / `seeded_app_both`) and fetch from the "
         f"/uploads mount: {offenders}. That mount is frozen to whatever "
         "DATA_DIR was active when pytest first built the shared app, not to "
-        "the test's own tmp_path, so the read misses. Use `seeded_app_fresh`."
+        "the test's own tmp_path, so the read misses. Use `seeded_app_fresh` / `seeded_app_both_fresh`."
     )
 
 

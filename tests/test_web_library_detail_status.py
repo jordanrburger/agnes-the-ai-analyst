@@ -368,3 +368,38 @@ def test_library_pages_still_render_when_the_connections_table_is_unreadable(see
     assert "SharePoint ·" not in page.text
     file_page = seeded_app["client"].get(f"/library/unreadable-conns-ui/f/{file_id}", headers=headers)
     assert file_page.status_code == 200, file_page.text
+
+
+def test_library_detail_offers_a_download_link_per_stored_file(seeded_app, tmp_path):
+    from src.repositories import corpus_files_repo
+
+    doc = tmp_path / "policy.docx"
+    doc.write_bytes(b"PK\x03\x04 docx")
+    corpus_id = _new_corpus("download-ui")
+    file_id = _add_file(corpus_id, "policy.docx", "docx", str(doc))
+    corpus_files_repo().add(
+        corpus_id=corpus_id,
+        filename="no-bytes.docx",
+        sha256="sha_none",
+        file_type="docx",
+        size_bytes=0,
+        storage_path=None,
+    )
+
+    r = seeded_app["client"].get("/library/download-ui", headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 200
+    assert f'href="/api/collections/{corpus_id}/files/{file_id}/raw?download=true"' in r.text
+    assert 'aria-label="Download policy.docx"' in r.text
+    assert 'aria-label="Download no-bytes.docx"' not in r.text
+
+
+def test_library_file_page_offers_a_download_button(seeded_app, tmp_path):
+    doc = tmp_path / "policy.docx"
+    doc.write_bytes(b"PK\x03\x04 docx")
+    corpus_id = _new_corpus("download-file-ui")
+    file_id = _add_file(corpus_id, "policy.docx", "docx", str(doc))
+
+    r = seeded_app["client"].get(f"/library/download-file-ui/f/{file_id}", headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 200
+    assert f"/api/collections/{corpus_id}/files/{file_id}/raw?download=true" in r.text
+    assert 'id="lfd-download-btn"' in r.text

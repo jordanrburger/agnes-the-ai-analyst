@@ -261,10 +261,30 @@ def _host_header(parsed) -> str:
 
 
 def _post_to_pinned_ip(url: str, secret: str, pinned_ip: str, payload: dict) -> bool:
+    """Whether :func:`_post_status_to_pinned_ip` got a 2xx answer — the
+    boolean every queued delivery needs."""
+    status = _post_status_to_pinned_ip(url, secret, pinned_ip, payload)
+    return 200 <= status < 300
+
+
+def post_signed_once(url: str, secret: str, payload: dict) -> int:
+    """Validate, pin and POST one signed payload; return the HTTP status.
+
+    The synchronous, single-shot form of a delivery — for an owner's "send a
+    test" button, which wants the receiver's actual status code rather than
+    a retrying job. Same SSRF re-validation and transport as :func:`deliver`;
+    raises ``ValueError`` when the URL is refused and lets a transport error
+    propagate, so the caller can say which of the two happened.
+    """
+    pinned_ip = validate_and_resolve(url)
+    return _post_status_to_pinned_ip(url, secret, pinned_ip, payload)
+
+
+def _post_status_to_pinned_ip(url: str, secret: str, pinned_ip: str, payload: dict) -> int:
     """Connect to ``pinned_ip`` directly (never the hostname — see the
     module docstring's C10) with the original ``Host`` header and TLS SNI,
-    HMAC-signed body, no redirect following, short timeout. Returns whether
-    the response was 2xx.
+    HMAC-signed body, no redirect following, short timeout. Returns the
+    response's status code.
 
     Streams the response (``httpx.Client.stream``, not ``.post``) instead
     of eagerly buffering the whole body, and reads at most
@@ -307,7 +327,7 @@ def _post_to_pinned_ip(url: str, secret: str, pinned_ip: str, payload: dict) -> 
             extensions={"sni_hostname": parsed.hostname},
             follow_redirects=False,
         ) as resp:
-            ok = 200 <= resp.status_code < 300
+            status = resp.status_code
             read = 0
             for chunk in resp.iter_bytes():
                 read += len(chunk)
@@ -315,7 +335,7 @@ def _post_to_pinned_ip(url: str, secret: str, pinned_ip: str, payload: dict) -> 
                     break
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f"webhook response body exceeded the {timeout_s:.1f}s delivery deadline")
-    return ok
+    return status
 
 
 def deliver(webhook_row: dict, payload: dict) -> bool:

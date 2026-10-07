@@ -16,8 +16,9 @@ Design notes:
 - SessionStart gets ONE entry: a detached `agnes update --quiet`. That single
   command is the unified convergence — it self-upgrades the CLI, applies the
   workspace template, re-asserts the Agnes-owned hooks/statusLine/commands,
-  refreshes marketplace plugins, runs the `agnes push` catch-up for whatever
-  the last SessionEnd missed, and pulls data — then writes a run report.
+  refreshes marketplace plugins, records the content-export policy for an
+  older workspace, and pulls data — then writes a run report. It never uploads
+  session content.
   It runs detached (`( nohup ... & )`, like the SessionEnd push) so it never
   blocks session start, sets `AGNES_NO_UPDATE_CHECK` internally so it doesn't
   recurse, and holds a single-instance lock so only one runs at a time. It
@@ -32,6 +33,13 @@ Design notes:
   capture-session markers below stay in `_OUR_COMMAND_MARKERS` only so the
   old entries are stripped from a pre-existing settings.json on the next
   `agnes init` / self-upgrade refresh.
+
+- SessionStart gets a second, SYNCHRONOUS entry: `agnes statusline
+  --session-start`. Because the update above discards its output, a failing
+  sync (an expired PAT 401ing every step for days) was invisible. This entry
+  reads the last `update.log` report and, only when it carries a problem,
+  prints the hook JSON whose `additionalContext` asks Claude to tell the
+  user. Local file read, no network; prints nothing when all is well.
 
 - SessionEnd gets one entry: `agnes push --quiet` wrapped to detach into
   the background.
@@ -52,20 +60,17 @@ Design notes:
 
   SessionEnd is also not guaranteed to fire at all: a closed terminal
   window (or a crash / kill) can take Claude Code down before it reaches
-  the hook. Any transcript a push missed that way is picked up by the NEXT
-  session's SessionStart `agnes update`, which runs the same push as a
-  catch-up step (`cli/commands/update.py::_step_push`) — SessionStart
-  cannot be missed, because the session is being created. Both triggers
-  re-scan the whole folder and the upload ledger dedups what already
-  landed, so the recovery costs nothing when there is nothing to recover.
+  the hook. Any transcript a push missed that way is uploaded by the NEXT
+  SessionEnd push, which re-scans the whole folder; the upload ledger dedups
+  what already landed. SessionStart uploads nothing.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
-
 
 # Substrings that identify "our" hook commands. Includes legacy `da sync`
 # so a workspace bootstrapped by an older CLI gets cleanly upgraded on the
@@ -80,6 +85,13 @@ from pathlib import Path
 # carries those SessionStart/SessionEnd entries — matching them here lets the
 # next install / refresh strip them instead of leaving a dead entry that
 # shells out to a deleted script.
+# Synchronous SessionStart entry that tells the model about a failing
+# background update. Matched by the "agnes statusline" marker below.
+SESSION_START_CONTEXT_HOOK_CMD = 'bash -c "agnes statusline --session-start 2>/dev/null ; true"'
+SESSION_END_PUSH_HOOK_CMD = (
+    'bash -c "( nohup agnes push --quiet --client claude-code --workspace . </dev/null >/dev/null 2>&1 & ) ; true"'
+)
+
 _OUR_COMMAND_MARKERS = (
     "agnes self-upgrade",
     "agnes update",
@@ -94,6 +106,18 @@ _OUR_COMMAND_MARKERS = (
     "agnes init",
     "da sync",
 )
+
+PROFILE_PREFIX_RE = re.compile(r"\bagnes --profile(?:=|\s+)([a-z0-9][a-z0-9-]{0,31})(?=[\s\"']|$)")
+
+
+def command_is_ours(command: str) -> bool:
+    normalized = PROFILE_PREFIX_RE.sub("agnes", command)
+    return any(marker in normalized for marker in _OUR_COMMAND_MARKERS)
+
+
+def command_profile(command: str) -> str:
+    match = PROFILE_PREFIX_RE.search(command)
+    return match.group(1) if match else "default"
 
 
 # Workspace permission allow-rules for the Agnes CLI. Claude Code resolves an
@@ -176,7 +200,7 @@ def install_claude_hooks(workspace: Path) -> None:
         # through unchanged.
         for entry in list(existing):
             entry_cmds = [h.get("command", "") for h in entry.get("hooks", [])]
-            if entry_cmds and all(any(marker in c for marker in _OUR_COMMAND_MARKERS) for c in entry_cmds):
+            if entry_cmds and all(command_is_ours(c) for c in entry_cmds):
                 existing.remove(entry)
         # Append fresh entries — one per command. Independent entries mean
         # a failure in one (e.g. refresh-marketplace on a workspace that
@@ -196,10 +220,6 @@ def install_claude_hooks(workspace: Path) -> None:
     # leftover capture entry from a CLI- or template-seeded settings.json is
     # stripped because its command matches a `_OUR_COMMAND_MARKERS` substring
     # ("agnes capture-session" or "capture-session/capture.sh").
-    # SessionStart kicks off ONE detached `agnes update --quiet`: the unified
-    # convergence (CLI self-upgrade -> workspace template -> Agnes-owned
-    # hooks/statusLine/commands -> marketplace plugins -> session push
-    # catch-up -> data pull -> report).
     # Detached via `( nohup ... & )` (like the SessionEnd push) so it NEVER
     # blocks session start; a freshly-installed CLI binary, if any, activates
     # next session. `agnes update` sets AGNES_NO_UPDATE_CHECK internally so it
@@ -210,10 +230,18 @@ def install_claude_hooks(workspace: Path) -> None:
     # auto-migrate here: `_replace_or_add` strips entries whose commands match
     # `_OUR_COMMAND_MARKERS` (which covers `agnes self-upgrade` / `agnes pull` /
     # `agnes refresh-marketplace` / `agnes update`) and re-adds just this one.
+    #
+    # The second entry is synchronous on purpose — its stdout IS the product:
+    # Claude Code reads the hook JSON and adds `additionalContext` to the
+    # session. It reports problems from the most recent finished update run
+    # (usually the previous session's — the one above is normally still in
+    # flight) and prints nothing when there are none.
+    # stdin is left attached: it carries the SessionStart payload.
     _replace_or_add(
         "SessionStart",
         [
             'bash -c "( nohup agnes update --quiet </dev/null >/dev/null 2>&1 & ) ; true"',
+            SESSION_START_CONTEXT_HOOK_CMD,
         ],
     )
     # SessionEnd runs the detached push. Claude Code in `-p` (headless) mode
@@ -229,9 +257,7 @@ def install_claude_hooks(workspace: Path) -> None:
     # the folder every SessionEnd never re-uploads an unchanged transcript.
     _replace_or_add(
         "SessionEnd",
-        [
-            'bash -c "( nohup agnes push --quiet </dev/null >/dev/null 2>&1 & ) ; true"',
-        ],
+        [SESSION_END_PUSH_HOOK_CMD],
     )
 
     _install_statusline(cfg)
@@ -331,7 +357,7 @@ def workspace_has_agnes_hooks(workspace: Path) -> bool:
                 continue
             for h in entry.get("hooks", []) or []:
                 cmd = h.get("command", "") if isinstance(h, dict) else ""
-                if any(marker in cmd for marker in _OUR_COMMAND_MARKERS):
+                if command_is_ours(cmd):
                     return True
     return False
 

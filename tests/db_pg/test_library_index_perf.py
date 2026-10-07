@@ -75,7 +75,7 @@ def _timed_get(client, token: str, *, samples: int = 3):
     embedded Postgres, on a 2-logical-CPU box — see the ``runner:`` line at
     the top of every CI test step). Measured 2026-09-04: the analyst request
     below is ~50 ms steady-state locally and was clocked at 1.43 s by one
-    CI sample, on a day the pre- and post-`fact_collection_stats` query
+    CI sample, on a day the pre- and post-`graph_collection_stats` query
     implementations benchmarked within 2 ms of each other on identical
     data. Measured 2026-09-07, the first run with two workers per shard: the
     best of three admin samples was 1.05 s. The regressions this file guards (rounds 1-3: a per-collection
@@ -410,11 +410,11 @@ def test_library_index_admin_sees_every_collection_including_admin_only(tmp_path
 def test_library_index_admin_fact_counts_use_the_flat_aggregate(tmp_path, monkeypatch, pg_engine):
     """An admin caller's "N facts" numbers must come from
     `approximate_counts_for_collections` (one flat statement) — never the
-    per-collection `count_visible_facts_for_collections` loop, which is a
+    per-collection `count_visible_nodes_for_collections` loop, which is a
     correct behavior for a non-admin's much smaller visible set but was the
     other half of the 2026-09-03 incident on an admin's ~390-collection
     Library."""
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "true")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
 
     from src.repositories import file_corpora_repo
@@ -423,11 +423,11 @@ def test_library_index_admin_fact_counts_use_the_flat_aggregate(tmp_path, monkey
     for i in range(3):
         fc.create(name=f"Facty {i}", slug=f"facty-{i}", description=None, created_by="admin1")
 
-    from src.repositories.facts_pg import FactsPgRepository
+    from src.repositories.graph_pg import GraphPgRepository
 
     calls = {"approx": 0, "exact": 0}
-    orig_approx = FactsPgRepository.approximate_counts_for_collections
-    orig_exact = FactsPgRepository.count_visible_facts_for_collections
+    orig_approx = GraphPgRepository.approximate_counts_for_collections
+    orig_exact = GraphPgRepository.count_visible_nodes_for_collections
 
     def _approx(self, corpus_ids):
         calls["approx"] += 1
@@ -437,8 +437,8 @@ def test_library_index_admin_fact_counts_use_the_flat_aggregate(tmp_path, monkey
         calls["exact"] += 1
         return orig_exact(self, caller, corpus_ids)
 
-    monkeypatch.setattr(FactsPgRepository, "approximate_counts_for_collections", _approx)
-    monkeypatch.setattr(FactsPgRepository, "count_visible_facts_for_collections", _exact)
+    monkeypatch.setattr(GraphPgRepository, "approximate_counts_for_collections", _approx)
+    monkeypatch.setattr(GraphPgRepository, "count_visible_nodes_for_collections", _exact)
 
     resp = client.get("/library", headers={"Authorization": f"Bearer {admin_token}"})
     assert resp.status_code == 200, resp.text
@@ -450,7 +450,7 @@ def test_library_index_admin_fact_counts_use_the_flat_aggregate(tmp_path, monkey
 #
 # Rounds 1-2 bounded a collection's own files and the collection CARDS
 # themselves. Deployed live, `/library` was still 8-13s / 18 MB for an
-# admin: `facet_values_for_collections` (src/repositories/facts_pg.py,
+# admin: `facet_values_for_collections` (src/repositories/graph_pg.py,
 # used from app/web/router.py's `library_page`) has no cap of its own — it
 # is the per-ROW entity-facet source, and the Library then tallies EVERY
 # row's own unbounded value list into the Filter menu (`_present_multi` in
@@ -574,9 +574,9 @@ def _seed_facet_graph(pg_engine) -> None:
             ),
             files,
         )
-        conn.execute(sa.text("INSERT INTO facts (id, type) VALUES (:id, :type)"), facts)
+        conn.execute(sa.text("INSERT INTO nodes (id, type) VALUES (:id, :type)"), facts)
         conn.execute(
-            sa.text("INSERT INTO fact_aliases (fact_id, type, natural_key) VALUES (:fact_id, :type, :natural_key)"),
+            sa.text("INSERT INTO node_aliases (fact_id, type, natural_key) VALUES (:fact_id, :type, :natural_key)"),
             aliases,
         )
         conn.execute(
@@ -609,7 +609,7 @@ def test_library_index_facet_menu_is_bounded_and_html_stays_small(tmp_path, monk
     test_library_index_renders_every_visible_collection_with_no_more_control),
     so the page's size is ~395 collections x a bounded per-card cost, never
     the 60 000-distinct-facet-value graph this fixture seeds."""
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "true")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed_facet_graph(pg_engine)
 
@@ -637,7 +637,7 @@ def test_library_index_facet_menu_is_bounded_and_html_stays_small(tmp_path, monk
 
 
 def test_library_index_facet_query_statement_count_is_bounded(tmp_path, monkeypatch, pg_engine):
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "true")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed_facet_graph(pg_engine)
 
@@ -672,7 +672,7 @@ def test_library_index_renders_fast_for_a_large_admin_and_a_small_user(tmp_path,
     within ``RENDER_BUDGET_S`` on the identical (60k-fact) graph."""
     from app.auth.jwt import create_access_token
 
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "true")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed_facet_graph(pg_engine)
     analyst_token = create_access_token("analyst1", "analyst@test.com")
@@ -694,7 +694,7 @@ def test_library_index_renders_fast_for_a_large_admin_and_a_small_user(tmp_path,
 def test_library_facets_typeahead_is_bounded_and_rbac_scoped(tmp_path, monkeypatch, pg_engine):
     from app.auth.jwt import create_access_token
 
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "true")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed_facet_graph(pg_engine)
     analyst_token = create_access_token("analyst1", "analyst@test.com")

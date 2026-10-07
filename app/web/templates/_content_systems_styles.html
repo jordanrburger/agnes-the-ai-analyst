@@ -1,0 +1,65 @@
+<style>
+  .pub-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; width: 100%; }
+  .pub-toolbar__tabs { flex: 1 1 auto; min-width: 0; }
+  .pub-toolbar__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .csg-starter { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; padding: 14px 16px; border: 1px solid var(--ds-border); border-radius: var(--radius-xl); background: var(--ds-surface); }
+  .csg-starter__title { margin: 0 0 3px; font-size: 14px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .csg-starter p { margin: 0; color: var(--ds-text-secondary); }
+  .csg-group { margin-bottom: 28px; }
+  .csg-group__title { margin: 0 0 12px; font-size: 16px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .csg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+  .csg-card {
+    display: flex; flex-direction: column; gap: 10px;
+    padding: 16px; background: var(--ds-surface);
+    border: 1px solid var(--ds-border); border-radius: var(--radius-xl);
+    transition: border-color var(--ds-motion-fast) var(--ds-ease-standard), box-shadow var(--ds-motion-fast) var(--ds-ease-standard);
+  }
+  .csg-card:hover { border-color: color-mix(in srgb, var(--ds-primary) 35%, var(--ds-border)); box-shadow: var(--ds-shadow-sm); }
+  .csg-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .csg-card__name { margin: 0; font-size: 15px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .csg-card__ref { display: inline-block; margin-top: 3px; font-size: 12px; color: var(--ds-text-muted); word-break: break-all; }
+  .csg-card__text { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ds-text-secondary); }
+  .csg-card__label { font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .csg-outline { margin: 0; padding-left: 18px; font-size: 13px; color: var(--ds-text-secondary); }
+  .csg-outline li { margin: 2px 0; }
+  .csg-outline li.is-conditional { color: var(--ds-text-muted); font-style: italic; }
+  .csg-card__foot { display: flex; gap: 14px; flex-wrap: wrap; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--ds-border); font-size: 13px; }
+
+  .csg-section { margin-bottom: 28px; }
+  .csg-section h2 { margin: 0 0 10px; font-size: 16px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .csg-section h3 { margin: 16px 0 6px; font-size: 14px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .csg-section ol, .csg-section ul { padding-left: 24px; margin: 0 0 12px; }
+  .csg-section p, .csg-section li { font-size: 14px; line-height: 1.55; color: var(--ds-text-secondary); }
+  .csg-note { padding: 10px 14px; margin: 0 0 14px; font-size: 13px; color: var(--ds-text-secondary); background: var(--ds-accent-info-bg); border: 1px solid var(--ds-accent-info-line); border-radius: var(--radius-lg); }
+  .csg-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .csg-table th, .csg-table td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--ds-border); color: var(--ds-text-secondary); }
+  .csg-table th { color: var(--ds-text-primary); font-weight: var(--font-semibold); }
+  .csg-example { padding: 28px 32px; overflow-x: auto; font-size: 15px; line-height: 1.65; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--radius-xl); }
+  .csg-example img { max-width: 100%; }
+  .csg-example h1 { margin: 0 0 14px; font-size: 24px; line-height: 1.25; }
+  .csg-example h2 { margin: 32px 0 10px; font-size: 19px; }
+  .csg-example h3 { margin: 24px 0 8px; font-size: 16px; }
+  .csg-example p, .csg-example ul, .csg-example ol, .csg-example blockquote, .csg-example pre { margin: 0 0 14px; }
+  .csg-example ul, .csg-example ol { padding-left: 24px; }
+  .csg-example li { margin: 3px 0; }
+  .csg-example table { display: block; width: 100%; max-width: 100%; overflow-x: auto; margin: 0 0 16px; border-collapse: collapse; }
+  .csg-example.is-plain .csg-mark { display: none; }
+  .csg-example:not(.is-plain) .csg-mark + h2, .csg-example:not(.is-plain) .csg-mark + h3 { margin-top: 4px; }
+  .csg-mark { margin: 30px 0 0; font-size: 11.5px; font-weight: var(--font-semibold); letter-spacing: 0.02em; color: var(--ds-text-muted); }
+  .csg-struct { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; color: var(--ds-text-secondary); }
+  .artifacts-content-system-page .tab-strip { margin-bottom: 16px; }
+  .csg-tabpanel[hidden] { display: none; }
+  .csg-example th, .csg-example td { padding: 6px 10px; border: 1px solid var(--ds-border); }
+  .csg-raw summary { cursor: pointer; font-size: 13px; color: var(--ds-text-primary); }
+  .csg-raw pre { margin: 10px 0; padding: 12px; overflow: auto; max-height: 420px; font-size: 12px; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--radius-lg); white-space: pre-wrap; }
+  .csg-use code, .csg-card code { font-size: 12px; }
+
+  .pub-dialog .modal-card { width: min(560px, 94vw); max-height: 90vh; overflow-y: auto; }
+  .pub-dialog__err { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); border-radius: var(--ds-radius-btn); padding: 8px 10px; margin: 0 0 12px; font-size: 13px; }
+  .pub-dialog .ds-drawer__field { margin-bottom: 14px; }
+  .csg-prompt { width: 100%; font-family: inherit; font-size: 13px; line-height: 1.5; padding: 10px; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--radius-lg); resize: vertical; }
+  .csg-steps { margin: 0 0 14px; padding-left: 20px; font-size: 13px; line-height: 1.55; color: var(--ds-text-secondary); }
+  .csg-or { margin: 18px 0 10px; padding-top: 14px; border-top: 1px solid var(--ds-border); font-size: 14px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  @media (prefers-reduced-motion: reduce) { .csg-card { transition: none; } }
+</style>

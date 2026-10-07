@@ -347,10 +347,12 @@ def diagnose(
     actions = []
     for c in checks:
         if c["status"] == "error" and c["name"] == "api":
-            actions.append("Server unreachable. Check: docker compose ps, agnes server logs")
+            actions.append("Server unreachable. Check on the server host: docker compose ps, docker compose logs app")
         if c.get("stale_tables"):
             for t in c["stale_tables"]:
-                actions.append(f"Table '{t}' is stale. Run: agnes server logs scheduler | grep {t}")
+                actions.append(
+                    f"Table '{t}' is stale. On the server host, run: docker compose logs scheduler | grep {t}"
+                )
         if c["name"] == "session-upload" and c["status"] == "warning":
             actions.append(
                 "Session upload may be failing. Run `agnes push --dry-run` to see "

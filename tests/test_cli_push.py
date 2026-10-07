@@ -13,9 +13,8 @@ import json
 import re
 from contextlib import contextmanager
 
-from typer.testing import CliRunner
-
 from cli.commands.push import push_app
+from cli.lib.content_export import write_policy
 from cli.lib.private_list import add_private
 from cli.lib.upload_log import (
     failed_log_path,
@@ -24,6 +23,7 @@ from cli.lib.upload_log import (
     read_uploaded,
     uploaded_log_path,
 )
+from tests._cli import CliRunner
 
 # CI-safety: Typer/rich emits ANSI escapes in --help output. Strip before asserts.
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
@@ -57,6 +57,7 @@ def _stub_config(monkeypatch, workspace) -> None:
     monkeypatch.setattr("cli.commands.push.get_token", lambda: "test-pat")
     monkeypatch.setattr("cli.commands.push.get_workspace_root", lambda: str(workspace))
     monkeypatch.setattr("cli.commands.push.api_get", lambda p, **kw: _FakeProbeResp(None))
+    write_policy(workspace, enabled=True, recorded_by="test")
 
 
 def _stub_sessions(monkeypatch, files) -> None:
@@ -235,7 +236,7 @@ def test_push_uploads_local_md_from_workspace_root(tmp_path, monkeypatch):
     calls = _record_uploads(monkeypatch)
 
     claude = tmp_path / ".claude"
-    claude.mkdir()
+    claude.mkdir(exist_ok=True)
     (claude / "CLAUDE.local.md").write_text("notes")
 
     result = runner.invoke(push_app, ["--quiet"])
@@ -294,7 +295,7 @@ def test_push_redacts_jwt_in_local_md(tmp_path, monkeypatch):
     calls = _record_uploads(monkeypatch)
 
     claude = tmp_path / ".claude"
-    claude.mkdir()
+    claude.mkdir(exist_ok=True)
     (claude / "CLAUDE.local.md").write_text(f"my token is {_JWT}", encoding="utf-8")
 
     result = runner.invoke(push_app, ["--quiet"])
@@ -542,6 +543,7 @@ def test_push_real_scan_uses_workspace_root_folder(tmp_path, monkeypatch):
     monkeypatch.setattr("cli.commands.push.get_server_url", lambda: "http://x")
     monkeypatch.setattr("cli.commands.push.get_token", lambda: "test-pat")
     monkeypatch.setattr("cli.commands.push.get_workspace_root", lambda: str(workspace))
+    write_policy(workspace, enabled=True, recorded_by="test")
     # Sandbox the gzip-capability probe (see `_stub_config`'s docstring) —
     # this test hand-rolls its config stubs instead of calling `_stub_config`
     # so it can leave `list_session_files` real; still needs this patch.
@@ -711,3 +713,34 @@ def test_gzip_probe_never_builds_a_real_client(tmp_path, monkeypatch):
         "to build a real httpx client — _stub_config no longer sandboxes "
         "_server_accepts_gzip()"
     )
+
+
+def _workspace_with_manifest(root):
+    root.mkdir(parents=True, exist_ok=True)
+    (root / ".agnes").mkdir(exist_ok=True)
+    (root / ".agnes" / "workspace.json").write_text("{}")
+    return root
+
+
+def test_push_uses_the_workspace_containing_the_given_folder(tmp_path, monkeypatch):
+    anchored = _workspace_with_manifest(tmp_path / "second")
+    first = _workspace_with_manifest(tmp_path / "first")
+    _stub_config(monkeypatch, anchored)
+    write_policy(first, enabled=True, recorded_by="test")
+    _record_uploads(monkeypatch)
+    nested = first / "projects" / "demo"
+    nested.mkdir(parents=True)
+    result = runner.invoke(push_app, ["--json", "--workspace", str(nested)])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["workspace_root"] == str(first.resolve())
+
+
+def test_push_falls_back_to_the_anchor_when_the_folder_is_no_workspace(tmp_path, monkeypatch):
+    anchored = _workspace_with_manifest(tmp_path / "anchored")
+    _stub_config(monkeypatch, anchored)
+    _record_uploads(monkeypatch)
+    stray = tmp_path / "stray"
+    stray.mkdir()
+    result = runner.invoke(push_app, ["--json", "--workspace", str(stray)])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["workspace_root"] == str(anchored)

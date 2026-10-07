@@ -6,9 +6,9 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from typer.testing import CliRunner
 
 from cli.commands.search import search_app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

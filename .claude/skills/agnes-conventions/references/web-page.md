@@ -7,7 +7,7 @@
 - Extend `base_ds.html` directly only for bespoke full-width layout (override
   `{% block layout %}`).
 - **Never `base.html`** — legacy. `ds.*` macros are auto-imported
-  (`app/web/templates/base_ds.html:78`) — no `{% import %}` needed.
+  (the `{% import '_components.html' as ds %}` line in `app/web/templates/base_ds.html`) — no `{% import %}` needed.
 
 ## Files
 
@@ -40,7 +40,7 @@ async def my_page(request: Request, user: dict = Depends(require_admin),
     return templates.TemplateResponse(request, "my_page.html", ctx)
 ```
 
-Real pattern: `app/web/router.py` `admin_users_page` (~`:2409`).
+Real pattern: `app/web/router.py` `admin_users_page` (~`:11649`).
 
 ## Visual standard
 
@@ -81,7 +81,50 @@ Use canonical classes (`.btn`, `.btn-primary`, `.search-input`, `.data-table`,
 
 ## Anchors
 
-- bases: `app/web/templates/base_ds.html:78`, `app/web/templates/base_page.html:33`
+- bases: `app/web/templates/base_ds.html` (the `ds` import), `app/web/templates/base_page.html:33`
 - real page: `app/web/templates/admin_users.html:1`
-- route: `app/web/router.py:2409`
-- contract: `tests/test_design_system_contract.py:397`
+- route: `app/web/router.py::admin_users_page`
+- contract: `tests/test_design_system_contract.py`
+
+## SPA page (React, web/)
+
+Use this branch ONLY when the page's `web/spa-routes.json` entry exists (or you
+are adding one). Otherwise the Jinja recipe above applies unchanged.
+
+- The shell (`app/web/spa.py`) owns auth, flags, chrome, CSRF and the bootstrap
+  JSON. The React route owns everything inside `#agnes-spa`.
+- What must survive the move is the page's behaviour, not its pixels: every
+  record and field, action, permission, URL and keyboard path of the legacy
+  page. The look is meant to change where pages of one kind converge.
+- A route file is data hooks plus exactly one archetype from
+  `web/src/patterns/` (`IndexPage`, `DetailPage`), never hand-built layout and
+  never a `@keboola/design` component imported directly
+  (`.claude/rules/frontend-patterns.md`, enforced by
+  `web/src/patterns/archetype-guard.test.ts`). A missing element is added to
+  the patterns in its own PR, never as a one-off component next to the route.
+  `FormPage` and the other missing patterns are tracked in #3131; a page that
+  needs one of them is not migrated until it exists. The pages that compose
+  from today's patterns are listed in #3132.
+- Page-specific parts (columns, API calls) live under
+  `web/src/features/<page>/`; `web/src/features/knowledge-digests/` is the
+  worked example of the composition, but it predates the design-system
+  guard: its native `<button>`/`<select>` and its `stylesheets` are frozen in
+  `web/design-system-baseline.json`, not the pattern to copy. A new feature
+  uses `@keboola/design` components and adds no `stylesheets` entry (ESLint +
+  `web/src/design-system-baseline.test.ts`).
+- Data goes through `web/src/api/client.ts` (typed by `schema.d.ts`). A route
+  without a `response_model` types as `unknown`: add the model server-side
+  first, never cast around it.
+- A flipped page keeps its Jinja twin at `/_legacy<path>` until its template
+  is deleted, and the structure, a11y and pixel gates diff the two — land a
+  flip only with `frontend-gates` green. The flip also adds a
+  `web/mirrors.json` entry (both heads and every shared file);
+  `tests/test_frontend_mirrors.py` fails without it, and a `PostToolUse` hook
+  names the twin whenever you edit one of those files.
+- A brand-new page (no Jinja rendering ever) is React with
+  `"spa": true, "legacy": false`: no twin, no mirror entry. A feature on a page
+  still on Jinja stays in Jinja. Rules: `docs/frontend-spa.md` → *Building a
+  new feature while the migration is running*.
+- Anchors: `app/web/spa.py`, `web/spa-routes.json`,
+  `web/src/routes/__root.tsx`, `web/src/patterns/`, `web/mirrors.json`,
+  `docs/frontend-spa.md`.

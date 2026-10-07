@@ -69,7 +69,7 @@ def _stub(monkeypatch, *, file_result=None, comment_result=None):
         calls["file"] += 1
         return file_result if file_result is not None else sender.SendResult(external_id="SUP-7")
 
-    def _c(comment):
+    def _c(comment, **_kw):
         calls["comment"] += 1
         return comment_result if comment_result is not None else sender.SendResult(external_id="120388")
 
@@ -565,7 +565,7 @@ def test_the_backoff_never_lets_a_comment_jump_its_thread(state_backend, seeded_
 
     sent: list[str] = []
     monkeypatch.setattr(
-        sender, "post_comment", lambda cm: sent.append(cm["id"]) or sender.SendResult(external_id="120388")
+        sender, "post_comment", lambda cm, **_kw: sent.append(cm["id"]) or sender.SendResult(external_id="120388")
     )
     assert sender.deliver_comment(second) is False, "the second overtook a backed-off first"
     assert sent == []
