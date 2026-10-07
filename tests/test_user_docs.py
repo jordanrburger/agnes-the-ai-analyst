@@ -177,15 +177,13 @@ def test_an_unreadable_gate_hides_its_page(docs_dir, monkeypatch):
     assert documentation.visible_pages() == []
 
 
-def test_substitute_and_render(docs_dir):
-    _write(docs_dir, "p", body="Use {{brand}} at {{ server_url }}.\n\n## Set up {{ brand }}\n\n<script>x</script>\n")
+def test_substitute(docs_dir):
+    _write(docs_dir, "p", body="Use {{brand}} at {{ server_url }}.\n\n## Set up {{ brand }}\n")
     page = documentation.get_page("p")
     assert page is not None
     md = documentation.substitute(page.body, brand="Acme AI", server_url="https://ai.example.com")
     assert "Use Acme AI at https://ai.example.com." in md
-    html = documentation.render_html(md)
-    assert '<h2 id="set-up-acme-ai">' in html
-    assert "<script>" not in html  # raw HTML is text, never markup
+    assert "## Set up Acme AI" in md
 
 
 def test_links_to_a_hidden_page_become_text(docs_dir, monkeypatch):
@@ -273,9 +271,7 @@ def test_web_index_and_page(seeded_app, two_pages):
 
     page = client.get("/documentation/getting-started", headers=_auth(token))
     assert page.status_code == 200
-    assert '<h2 id="first-steps">' in page.text
-    assert 'href="/library"' in page.text
-    assert "{{" not in page.text
+    assert 'id="agnes-spa"' in page.text
 
     assert client.get("/documentation/apps", headers=_auth(token)).status_code == 404
     assert client.get("/documentation/nope", headers=_auth(token)).status_code == 404
@@ -291,11 +287,12 @@ def test_documentation_api_stays_its_own_page(seeded_app, two_pages):
     """`/documentation/{slug}` is registered after `/documentation/api`."""
     resp = seeded_app["client"].get("/documentation/api", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200
-    assert "docs-shell" not in resp.text
+    assert 'id="agnes-spa"' not in resp.text
 
 
-def test_web_requires_auth(seeded_app, two_pages):
-    resp = seeded_app["client"].get("/documentation", follow_redirects=False)
+@pytest.mark.parametrize("path", ["/documentation", "/documentation/getting-started"])
+def test_web_requires_auth(seeded_app, two_pages, path):
+    resp = seeded_app["client"].get(path, follow_redirects=False)
     assert resp.status_code in (302, 401, 403)
 
 

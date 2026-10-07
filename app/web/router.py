@@ -8093,42 +8093,6 @@ async def documentation_index(
     return templates.TemplateResponse(request, "documentation.html", ctx)
 
 
-@router.get("/documentation/{slug}", response_class=HTMLResponse)
-async def documentation_page(
-    slug: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """One page of the user guide, rendered. 404 for an unknown slug or a
-    page whose feature is switched off on this instance."""
-    from app import documentation
-
-    page = documentation.get_page(slug)
-    if page is None:
-        raise HTTPException(status_code=404, detail="Documentation page not found")
-    brand = get_instance_brand_short()
-    server_url = str(request.base_url).rstrip("/")
-
-    def _sub(text: str) -> str:
-        return documentation.substitute(text, brand=brand, server_url=server_url)
-
-    sections = [
-        (name, [{"slug": p.slug, "title": _sub(p.title)} for p in pages])
-        for name, pages in documentation.sections(documentation.visible_pages())
-    ]
-    ctx = _build_context(
-        request,
-        user=user,
-        doc_slug=page.slug,
-        doc_title=_sub(page.title),
-        doc_summary=_sub(page.summary),
-        doc_section=page.section,
-        rendered_html=documentation.render_html(documentation.page_markdown(page, brand=brand, server_url=server_url)),
-        sections=sections,
-    )
-    return templates.TemplateResponse(request, "documentation_page.html", ctx)
-
-
 @router.get("/admin", response_class=HTMLResponse)
 async def admin_hub(
     request: Request,

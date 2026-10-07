@@ -213,7 +213,8 @@
     },
     {
       "path": "/documentation/{slug}",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Documentation",
       "chrome": "app",
       "admin": false,

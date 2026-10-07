@@ -667,6 +667,12 @@
       "maxDiffRatio": 0.001,
       "masks": [],
       "seed": "mcp-connection"
+    },
+    {
+      "path": "/documentation/{slug}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "doc-page"
     }
   ]
 }
