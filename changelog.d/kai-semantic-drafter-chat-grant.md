@@ -6,5 +6,5 @@
   "everyone" grant deliberately reaches only people. The sweep then reported
   each table as `no_apply_call` and no draft was ever filed. Seeded system
   identities, which never sign in and whose engine sessions only Agnes itself
-  starts, are now exempt from that re-check. A person, or a service account,
-  still needs the grant.
+  starts, are now exempt from that re-check while they are active. A person,
+  or a service account, still needs the grant.

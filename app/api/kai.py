@@ -540,7 +540,8 @@ def _require_session_credential(request: Request) -> dict[str, Any]:
 
     owner = users_repo().get_by_email(session.user_email)
     if owner is None or not (
-        is_system_identity(owner) or can_access(str(owner["id"]), ResourceType.CHAT.value, "chat")
+        (is_system_identity(owner) and owner.get("active", True) is not False)
+        or can_access(str(owner["id"]), ResourceType.CHAT.value, "chat")
     ):
         raise HTTPException(status_code=403, detail="chat_access_revoked")
     # Carried on the row so `/workspace` renders this caller's prompt without a
