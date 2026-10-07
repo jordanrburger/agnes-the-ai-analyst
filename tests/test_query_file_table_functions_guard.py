@@ -134,3 +134,55 @@ def test_access_policy_body_refuses_the_spaced_call():
             mapping_table_names=set(),
             for_remote=False,
         )
+
+
+LONG_PADDING = " AND " + " AND ".join(f"c{i} = {i}" for i in range(2500))
+
+FALLBACK_OPERATOR_USES = [
+    "SELECT * FROM t WHERE filename GLOB ('*.csv')" + LONG_PADDING,
+    "SELECT * FROM t WHERE \"filename\" GLOB ('*.csv')" + LONG_PADDING,
+    "SELECT * FROM t WHERE (filename) GLOB ('*.csv')" + LONG_PADDING,
+    "SELECT * FROM t WHERE filename /* c */ GLOB ('*.csv')" + LONG_PADDING,
+]
+
+FALLBACK_CALLS = [
+    "SELECT * FROM glob ('*') WHERE TRUE" + LONG_PADDING,
+    "SELECT * FROM t, glob ('*') WHERE TRUE" + LONG_PADDING,
+    "SELECT * FROM t JOIN LATERAL glob ('*') ON TRUE WHERE TRUE" + LONG_PADDING,
+    "SELECT * FROM t WHERE x IN (FROM glob ('*'))" + LONG_PADDING,
+    "SELECT * FROM t WHERE x IN (SELECT * FROM/**/glob\u200b('*'))" + LONG_PADDING,
+    "SELECT * FROM t AS \"glob\" ('*')" + LONG_PADDING,
+    "SELECT * FROM t WHERE x = 'a' AND y IN (SELECT file FROM \"glob\"('*'))" + LONG_PADDING,
+    "SELECT * FROM t WHERE x = glob ('*')" + LONG_PADDING,
+]
+
+
+@pytest.mark.parametrize("sql", FALLBACK_OPERATOR_USES)
+def test_long_statement_with_a_parenthesised_glob_operand_is_accepted(sql):
+    from app.api.query import _MAX_ORACLE_SQL_CHARS
+
+    assert len(sql) > _MAX_ORACLE_SQL_CHARS
+    assert _refused_function_call(sql.lower()) is None
+
+
+@pytest.mark.parametrize("sql", FALLBACK_CALLS)
+def test_long_statement_calling_glob_is_still_refused(sql):
+    from app.api.query import _MAX_ORACLE_SQL_CHARS
+
+    assert len(sql) > _MAX_ORACLE_SQL_CHARS
+    assert _refused_function_call(sql.lower()) == "glob"
+
+
+def test_oracle_that_stops_naming_scalar_calls_hands_over_to_the_text_scan(monkeypatch):
+    import app.api.query as query_module
+
+    unguarded = query_module._sql_called_function_names_unguarded
+
+    def drops_scalar_names(sql):
+        names = unguarded(sql)
+        return None if names is None else names - {"json_execute_serialized_sql"}
+
+    monkeypatch.setattr(query_module, "_sql_called_function_names_unguarded", drops_scalar_names)
+    monkeypatch.setattr(query_module, "_FUNCTION_ORACLE_HEALTHY", None)
+
+    assert _refused_function_call("select json_execute_serialized_sql('{}')") == "json_execute_serialized_sql"

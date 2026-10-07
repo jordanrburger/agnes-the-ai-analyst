@@ -1772,8 +1772,14 @@ _REFUSED_FUNCTION_MESSAGE = (
 
 _FUNCTION_CALL_FALLBACK_RE = re.compile(r"""(?<![\w$])["`\[]?(?P<name>[a-z_][\w$]*)["`\]]?[^\w('"`;,.]*\(""")
 
-_FUNCTION_ORACLE_PROBE_SQL = "SELECT * FROM glob('__agnes_function_probe__')"
+_FUNCTION_ORACLE_PROBE_SQL = "SELECT json_execute_serialized_sql('') FROM glob('__agnes_function_probe__')"
+_FUNCTION_ORACLE_PROBE_NAMES = frozenset({"glob", "json_execute_serialized_sql"})
 _FUNCTION_ORACLE_HEALTHY: bool | None = None
+
+_INFIX_OPERATOR_FUNCTION_NAMES = frozenset({"glob"})
+_PRECEDING_OPERAND_RE = re.compile(r"""(?:(?P<word>[\w$]+)|(?P<closer>[)\]"`]))[\s\u200b]*\Z""")
+_PRECEDING_OPERAND_WINDOW = 256
+_SQL_KEYWORDS: frozenset[str] | None = None
 
 
 def _is_refused_function(name: str) -> bool:
@@ -1817,7 +1823,7 @@ def _function_oracle_answers_as_expected() -> bool:
         probe = _sql_called_function_names_unguarded(_FUNCTION_ORACLE_PROBE_SQL)
         if probe is None:
             return False
-        _FUNCTION_ORACLE_HEALTHY = "glob" in probe
+        _FUNCTION_ORACLE_HEALTHY = _FUNCTION_ORACLE_PROBE_NAMES <= probe
         if not _FUNCTION_ORACLE_HEALTHY:
             logger.error(
                 "DuckDB parse oracle no longer reports function names (got %r); the function "
@@ -1839,12 +1845,43 @@ def _refused_function_call(sql: str) -> str | None:
         return next((name for name in sorted(names) if _is_refused_function(name)), None)
     try:
         scanned = _mask_sql_for_guard(sql.lower(), mask_comments=True)
+        masked = True
     except HTTPException:
         scanned = sql.lower()
+        masked = False
     for match in _FUNCTION_CALL_FALLBACK_RE.finditer(scanned):
-        if _is_refused_function(match.group("name")):
-            return match.group("name")
+        name = match.group("name")
+        if _is_refused_function(name) and not (masked and _is_infix_operator_use(scanned, match)):
+            return name
     return None
+
+
+def _sql_keywords() -> frozenset[str] | None:
+    global _SQL_KEYWORDS
+    if _SQL_KEYWORDS is None:
+        try:
+            cursor = _parse_connection().cursor()
+            try:
+                rows = cursor.execute("SELECT keyword_name FROM duckdb_keywords()").fetchall()
+            finally:
+                cursor.close()
+        except (duckdb.Error, OSError):
+            return None
+        _SQL_KEYWORDS = frozenset(str(row[0]).lower() for row in rows)
+    return _SQL_KEYWORDS
+
+
+def _is_infix_operator_use(scanned: str, match: re.Match[str]) -> bool:
+    if match.group("name") not in _INFIX_OPERATOR_FUNCTION_NAMES or match.group(0)[0] in '"`[':
+        return False
+    window = scanned[max(0, match.start() - _PRECEDING_OPERAND_WINDOW) : match.start()]
+    operand = _PRECEDING_OPERAND_RE.search(window)
+    if operand is None:
+        return False
+    if operand.group("closer"):
+        return True
+    keywords = _sql_keywords()
+    return keywords is not None and operand.group("word") not in keywords
 
 
 def _strip_trailing_semicolon_outside_comments(sql: str) -> str:
