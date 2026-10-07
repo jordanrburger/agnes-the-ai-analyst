@@ -118,6 +118,48 @@ def test_a_quote_from_outside_the_excerpt_window_is_rejected():
     assert run_signal_pass(_record(messages), ref, 0, Fake(payload)) is None
 
 
+def test_a_user_lesson_quoted_from_an_assistant_turn_is_dropped():
+    ref = KnowledgeSignalRef("user_taught", "definition of bench", (1,))
+    payload = dict(GOOD, evidence_quote="counted everyone with zero billable hours")
+    assert run_signal_pass(_record(), ref, 0, Fake(payload)) is None
+
+
+def test_a_source_gap_may_quote_the_assistant():
+    ref = KnowledgeSignalRef("source_gap", "how bench is recorded", (1,))
+    payload = dict(GOOD, evidence_quote="counted everyone with zero billable hours")
+    draft = run_signal_pass(_record(), ref, 0, Fake(payload))
+    assert draft is not None and draft.signal_kind == "source_gap"
+
+
+def test_a_number_the_excerpt_does_not_contain_drops_the_signal():
+    payload = dict(GOOD, statement="Bench is the is_bench flag; the standard bench is 120 to 150 people.")
+    assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
+
+
+def test_a_thousands_suffix_in_the_excerpt_supports_the_spelled_out_amount():
+    messages = (
+        Message("assistant", "The draft uses a fee of $50,000."),
+        Message("user", "No, for the four-week offering the fee should be 110k."),
+    )
+    ref = KnowledgeSignalRef("user_corrected", "fee of the four-week offering", (1,))
+    payload = dict(
+        GOOD,
+        statement="The four-week offering's fee is $110,000.",
+        evidence_quote="the fee should be 110k",
+    )
+    assert run_signal_pass(_record(messages), ref, 0, Fake(payload)) is not None
+
+
+def test_numbers_below_ten_are_not_checked():
+    payload = dict(GOOD, statement="Bench means the is_bench flag in the staffing assignments table, set by 2 jobs.")
+    assert run_signal_pass(_record(), REF, 0, Fake(payload)) is not None
+
+
+def test_an_over_long_statement_is_dropped_rather_than_cut_short():
+    payload = dict(GOOD, statement="Bench means the is_bench flag. " + "It matters. " * 60)
+    assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
+
+
 def test_an_empty_statement_means_no_knowledge():
     assert run_signal_pass(_record(), REF, 0, Fake(dict(GOOD, statement="  "))) is None
 

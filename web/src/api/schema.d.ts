@@ -19841,7 +19841,7 @@ export interface paths {
         };
         /**
          * List Memory Signals
-         * @description Memory signals recorded by session analysis: what users taught, corrected or found missing. Admin only.
+         * @description Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing. Admin only.
          */
         get: operations["list_memory_signals_api_memory_signals_get"];
         put?: never;

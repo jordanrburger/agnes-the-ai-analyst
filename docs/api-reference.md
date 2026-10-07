@@ -6630,8 +6630,9 @@ Postgres-only: supplying `follow_ups` on a DuckDB-backed instance is the typed
 `GET /api/memory/signals` lists the memory signals session analysis records
 when `corporate_memory_v2.enabled` is on — admin only. Query params: `limit` (1-200,
 default 50) and `kind` (one of `user_taught`, `user_corrected`,
-`agent_discovered`, `knowledge_missing`; an unknown value is a `422`).
-Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
+`source_gap`, `knowledge_missing`; an unknown value is a `422`).
+Response: `{signals: [...], counts: {kind: n}}`, both limited to signals from
+the current signals prompt version. Postgres-only: the typed
 `501` on the DuckDB app-state backend.
 
 ### `/api/metrics` — Metric catalog (user-facing)

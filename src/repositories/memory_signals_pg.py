@@ -101,7 +101,7 @@ class MemorySignalsPgRepository:
         same_conversation = sa.and_(
             table.c.source == source,
             table.c.thread_id == thread_id,
-            table.c.prompt_version == prompt_version,
+            table.c.prompt_version <= prompt_version,
         )
         with self._engine.begin() as conn:
             self._lock(conn, source, thread_id)
@@ -205,16 +205,22 @@ class MemorySignalsPgRepository:
                 deleted += result.rowcount or 0
         return deleted
 
-    def list_signals(self, *, limit: int = 50, kind: str | None = None) -> list[dict[str, Any]]:
+    def list_signals(
+        self, *, limit: int = 50, kind: str | None = None, prompt_version: int | None = None
+    ) -> list[dict[str, Any]]:
         table = self._table
         stmt = sa.select(table).order_by(table.c.created_at.desc(), table.c.id).limit(limit)
         if kind is not None:
             stmt = stmt.where(table.c.signal_kind == kind)
+        if prompt_version is not None:
+            stmt = stmt.where(table.c.prompt_version == prompt_version)
         with self._engine.connect() as conn:
             return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
 
-    def counts_by_kind(self) -> dict[str, int]:
+    def counts_by_kind(self, *, prompt_version: int | None = None) -> dict[str, int]:
         table = self._table
         stmt = sa.select(table.c.signal_kind, sa.func.count()).group_by(table.c.signal_kind)
+        if prompt_version is not None:
+            stmt = stmt.where(table.c.prompt_version == prompt_version)
         with self._engine.connect() as conn:
             return {kind: int(count) for kind, count in conn.execute(stmt)}

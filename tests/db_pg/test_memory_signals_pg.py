@@ -66,6 +66,33 @@ def test_a_newer_state_replaces_the_set_and_drops_a_vanished_lesson(pg_engine, m
     assert [r["subject"] for r in repo.list_signals(limit=10)] == ["active customer v2"]
 
 
+def test_a_newer_prompt_version_supersedes_the_older_versions_signals(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    _replace(repo, [_row(0, "from version 2")], version=2)
+    _replace(repo, [_row(0, "other conversation")], version=2, thread="c2")
+    assert _replace(repo, [_row(0, "from version 3")], version=3) is True
+    assert {(r["thread_id"], r["subject"]) for r in repo.list_signals(limit=10)} == {
+        ("c1", "from version 3"),
+        ("c2", "other conversation"),
+    }
+
+
+def test_an_older_prompt_version_never_removes_a_newer_versions_signals(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    _replace(repo, [_row(0, "from version 3")], version=3)
+    assert _replace(repo, [_row(0, "from version 2")], version=2) is True
+    assert {r["subject"] for r in repo.list_signals(limit=10)} == {"from version 3", "from version 2"}
+
+
+def test_listing_and_counts_can_be_limited_to_one_prompt_version(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    _replace(repo, [_row(0, "old", kind="knowledge_missing")], version=2, thread="c2")
+    _replace(repo, [_row(0, "new", kind="source_gap")], version=3)
+    assert [r["subject"] for r in repo.list_signals(limit=10, prompt_version=3)] == ["new"]
+    assert repo.counts_by_kind(prompt_version=3) == {"source_gap": 1}
+    assert repo.counts_by_kind() == {"source_gap": 1, "knowledge_missing": 1}
+
+
 def test_an_older_state_arriving_late_never_overwrites(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     _replace(repo, [_row(0, "newer")], end=T0 + timedelta(minutes=5))

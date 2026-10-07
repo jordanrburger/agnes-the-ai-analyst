@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from connectors.llm.base import StructuredExtractor
@@ -10,7 +12,7 @@ from src.corporate_memory.excerpt import build_excerpt, excerpt_indices
 from src.corporate_memory.signal_prompt import AUDIENCE_HINTS, SIGNAL_SCHEMA, build_signal_prompt, system_prompt
 from src.observability.llm_context import llm_context
 from src.session_analysis.record import ConversationRecord
-from src.session_analysis.signals import KnowledgeSignalRef
+from src.session_analysis.signals import USER_EVIDENCE_KINDS, KnowledgeSignalRef
 
 MAX_SIGNAL_RESPONSE_TOKENS = 600
 
@@ -21,6 +23,12 @@ MAX_ENTITIES = 12
 FALLBACK_AUDIENCE = "team"
 
 MIN_EVIDENCE_WORDS = 3
+
+MIN_CHECKED_NUMBER = 10
+
+_NUMBER = re.compile(r"(\d+(?:[.,]\d+)*)(\s?[kKmM]\b)?")
+
+_SCALE = {"k": 1_000, "m": 1_000_000}
 
 
 class SignalPassError(RuntimeError):
@@ -57,6 +65,24 @@ class MemorySignalDraft:
 
 def _collapse(text: str) -> str:
     return " ".join(text.split())
+
+
+def _numbers(text: str) -> set[Decimal]:
+    found: set[Decimal] = set()
+    for digits, suffix in _NUMBER.findall(text):
+        try:
+            value = Decimal(digits.replace(",", ""))
+        except InvalidOperation:
+            continue
+        found.add(value)
+        if suffix:
+            found.add(value * _SCALE[suffix.strip().lower()])
+    return found
+
+
+def unsupported_numbers(statement: str, excerpt: str) -> set[Decimal]:
+    claimed = {value for value in _numbers(statement) if value >= MIN_CHECKED_NUMBER}
+    return claimed - _numbers(excerpt)
 
 
 def _entities(raw: Any) -> tuple[str, ...]:
@@ -114,8 +140,10 @@ def run_signal_pass(
         )
 
     statement = payload.get("statement")
-    statement = statement.strip()[:MAX_STATEMENT_CHARS] if isinstance(statement, str) else ""
-    if not statement:
+    statement = statement.strip() if isinstance(statement, str) else ""
+    if not statement or len(statement) > MAX_STATEMENT_CHARS:
+        return None
+    if unsupported_numbers(statement, excerpt):
         return None
     quote = payload.get("evidence_quote")
     quote = quote.strip() if isinstance(quote, str) else ""
@@ -123,7 +151,10 @@ def run_signal_pass(
         return None
     collapsed_quote = _collapse(quote)
     indices = excerpt_indices(ref.turn_ids, len(record.messages))
-    if not any(collapsed_quote in _collapse(record.messages[i].content) for i in indices):
+    quoted = [i for i in indices if collapsed_quote in _collapse(record.messages[i].content)]
+    if not quoted:
+        return None
+    if ref.kind in USER_EVIDENCE_KINDS and not any(record.messages[i].role == "user" for i in quoted):
         return None
     audience = payload.get("audience_hint")
     return MemorySignalDraft(
