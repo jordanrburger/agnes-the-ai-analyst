@@ -125,7 +125,6 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
   const narrow = useNarrow(SPLIT_QUERY)
   const openedHere = useRef(false)
   const refocus = useRef<string | null>(null)
-  const now = useMemo(() => new Date(), [])
   const seen = useRef<Set<string>>(new Set())
   const rows = useRef<Map<string, HTMLAnchorElement>>(new Map())
   const split = useRef<HTMLDivElement>(null)
@@ -157,6 +156,8 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
     refetchInterval: REFRESH_MS,
   })
   const refetchCounts = counts.refetch
+  const refreshedAt = Math.max(needsYou.dataUpdatedAt, updates.dataUpdatedAt)
+  const now = useMemo(() => (refreshedAt ? new Date(refreshedAt) : new Date()), [refreshedAt])
 
   const fail = (e: Error) => toast(failureText(e), 'error')
 
