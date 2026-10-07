@@ -10,6 +10,7 @@ from ``src.db_pg`` and adds it to the ``__all__`` re-export below.
 from __future__ import annotations
 
 from src.models.access_policy_revisions import AccessPolicyRevision
+from src.models.admin_queue_notification_state import AdminQueueNotificationState
 from src.models.agent_credentials import AgentCredential
 from src.models.agent_execution_profiles import AgentExecutionProfile
 from src.models.agent_job_protocol import AgentJobBinding, AgentJobDelivery, AgentTurnOutcome
@@ -328,6 +329,7 @@ __all__ = [
     "MetricDefinition",
     "NewsTemplate",
     "Notification",
+    "AdminQueueNotificationState",
     "OAuthAccessToken",
     "OAuthAuthCode",
     "OAuthClient",

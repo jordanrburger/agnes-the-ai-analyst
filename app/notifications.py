@@ -52,6 +52,7 @@ _REASONS: dict[str, str] = {
     "store_submission": "You submitted this item",
     "corporate_memory_pending": "You review Corporate Memory as an admin",
     "issue_support_reply": "You reported this issue",
+    "admin_queue": "You are an admin on this instance",
 }
 _WALLET_KIND_PREFIXES = ("access.", "purchase.", "wallet.", "allowance.", "merchant.")
 _DEFAULT_REASON = "Agnes sent this to you"
@@ -161,6 +162,34 @@ def record_in_inbox(user: str, payload: dict) -> None:
         from app.observability.metrics import record_notification_inbox_failure
 
         record_notification_inbox_failure(envelope["kind"])
+
+
+def admin_recipients() -> list[dict[str, Any]]:
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo
+    from src.service_accounts import is_person
+
+    group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+    if not group:
+        return []
+    return [
+        {"id": member["id"], "email": member.get("email")}
+        for member in user_group_members_repo().list_members_for_group(group["id"])
+        if member.get("active", True) is not False and is_person(member)
+    ]
+
+
+def resolve_notifications(event_key: str) -> None:
+    try:
+        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+        try:
+            repo = notifications_inbox_repo()
+        except RequiresPostgresBackend:
+            return
+        repo.resolve(event_key)
+    except Exception:
+        logger.warning("notification resolve failed for %s", event_key, exc_info=True)
 
 
 def publish_notification(user: str, payload: dict, *, inbox: bool = True) -> None:
