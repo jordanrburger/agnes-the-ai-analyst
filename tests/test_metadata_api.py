@@ -326,6 +326,37 @@ class TestPushMetadata:
         assert response.status_code == 200
         assert response.json()["errors"] == ["order_id: 400"]
 
+    def test_push_skips_an_invalid_column_with_nothing_to_push_without_an_error(self, seeded_app, monkeypatch):
+        import app.api.metadata as metadata_api
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        table_id = _register_table(c, token, "metadata_push_empty_invalid")
+        c.post(
+            f"/api/admin/metadata/{table_id}",
+            json={"columns": [{"column_name": "a/b", "description": ""}]},
+            headers=_auth(token),
+        )
+        monkeypatch.setenv("KBC_STACK_URL", "https://kbc.example")
+        monkeypatch.setenv("KBC_STORAGE_TOKEN", "TOKEN123")
+
+        class FakeAsyncClient:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, traceback):
+                return None
+
+            async def post(self, *args, **kwargs):
+                raise AssertionError("no request expected")
+
+        monkeypatch.setattr(metadata_api.httpx, "AsyncClient", FakeAsyncClient)
+        response = c.post(f"/api/admin/metadata/{table_id}/push", headers=_auth(token))
+
+        assert response.status_code == 200
+        assert response.json()["pushed"] == 0
+        assert "errors" not in response.json()
+
     def test_push_error_never_echoes_an_identifier_carrying_the_token(self, seeded_app, monkeypatch):
         import app.api.metadata as metadata_api
 

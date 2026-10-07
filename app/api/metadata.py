@@ -124,11 +124,6 @@ async def push_metadata_to_source(
     async with httpx.AsyncClient() as client:
         for col in columns:
             column_name = col["column_name"]
-            try:
-                column_segment = storage_path_segment(validate_storage_id(column_name))
-            except ValueError:
-                errors.append(f"{column_name!r}: not a valid Keboola column name")
-                continue
             metadata_payload = []
 
             if col.get("basetype"):
@@ -137,6 +132,12 @@ async def push_metadata_to_source(
                 metadata_payload.append({"key": "KBC.description", "value": col["description"]})
 
             if not metadata_payload:
+                continue
+
+            try:
+                column_segment = storage_path_segment(validate_storage_id(column_name))
+            except ValueError:
+                errors.append(f"{column_name!r}: not a valid Keboola column name")
                 continue
 
             endpoint = f"{stack_url}/v2/storage/tables/{encode_segment(source_table)}/columns/{column_segment}/metadata"
