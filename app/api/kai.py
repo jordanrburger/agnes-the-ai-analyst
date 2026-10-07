@@ -98,6 +98,7 @@ from app.resource_types import ResourceType
 from src.agent_credentials import agent_has_git_credential
 from src.audit_helpers import log_safe
 from src.repositories import audit_repo, chat_session_repo, ticket_repo
+from src.service_accounts import is_system_identity
 from src.source_access.session_origin import origin_for_request
 
 if TYPE_CHECKING:
@@ -538,7 +539,9 @@ def _require_session_credential(request: Request) -> dict[str, Any]:
     from src.repositories import users_repo
 
     owner = users_repo().get_by_email(session.user_email)
-    if owner is None or not can_access(str(owner["id"]), ResourceType.CHAT.value, "chat"):
+    if owner is None or not (
+        is_system_identity(owner) or can_access(str(owner["id"]), ResourceType.CHAT.value, "chat")
+    ):
         raise HTTPException(status_code=403, detail="chat_access_revoked")
     # Carried on the row so `/workspace` renders this caller's prompt without a
     # second read of the session it just proved exists — and, more to the

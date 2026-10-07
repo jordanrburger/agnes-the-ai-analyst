@@ -297,6 +297,24 @@ def test_revoking_chat_access_stops_the_credential_within_one_turn(seeded_app, k
     assert client.get("/api/kai/workspace", headers=auth).status_code == 403
 
 
+def test_a_system_identity_session_keeps_its_tickets_without_a_chat_grant(seeded_app, kai_env):
+    from app.api.kai import _create_session_and_credential
+    from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
+    from src.repositories import resource_grants_repo
+
+    ensure_semantic_drafter_user()
+    _, token, _ = _create_session_and_credential(SEMANTIC_DRAFTER_USER_EMAIL)
+    drafter = {"Authorization": f"Bearer {_claims(token)['downstream_credential']}"}
+    person = {"Authorization": f"Bearer {_claims(_mint_session(seeded_app)['token'])['downstream_credential']}"}
+    client = seeded_app["client"]
+    resource_grants_repo().delete_by_resource("chat", "chat")
+
+    assert client.post("/api/kai/tickets", headers=person).status_code == 403
+    resp = client.post("/api/kai/tickets", headers=drafter)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["llm"]
+
+
 def test_llm_ticket_authenticates_the_main_scoped_broker_route(seeded_app, kai_env):
     """The engine's ``llm`` scope must land on a ticket the existing LLM broker
     route accepts — that route is the whole reason no new LLM route is needed."""
