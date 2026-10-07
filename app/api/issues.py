@@ -82,14 +82,19 @@ _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _INLINE_MEDIA_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp"})
 
 
-#: The largest file that crosses to the support tracker as an attachment.
-#:
 #: The number is the SUPPORT TRANSPORT's, not this instance's and not the
 #: browser's: the outbound push carries a file base64-encoded inside a JSON
 #: envelope behind a 5 MiB request cap, and base64 inflates by four thirds.
 _MAX_UPLOAD_BYTES = WIRE_UPLOAD_MAX_BYTES
 
 _MAX_LINKED_UPLOAD_BYTES = 50_000_000
+
+
+def _upload_cap() -> int:
+    from app.services.issue_file_links import links_available
+
+    return _MAX_LINKED_UPLOAD_BYTES if links_available() else _MAX_UPLOAD_BYTES
+
 
 #: How many files may hang off one comment. A person clicking, not a tracker
 #: enumerating — which is why it is nothing like the inbound ``_MAX_ATTACHMENTS``
@@ -269,6 +274,7 @@ class IssueDetail(IssueQueueRow):
     model_config = ConfigDict(extra="allow")
 
     comments: list[IssueComment]
+    max_upload_bytes: int
 
 
 class IssueQueueTruncated(BaseModel):
@@ -545,7 +551,9 @@ def attachment_rel_path(issue_id: str, attachment_id: str) -> str:
     return f"issues/{issue_id}/attachments/{attachment_id}"
 
 
-def _serve_stored_file(directory: Path, file_id: str, *, filename: Any, media_type: Any) -> FileResponse:
+def _serve_stored_file(
+    directory: Path, file_id: str, *, filename: Any, media_type: Any, download_only: bool = False
+) -> FileResponse:
     """Stream one stored file on an issue, or refuse with a 404.
 
     **One security contract, one copy.** The id re-validation, the path
@@ -584,7 +592,20 @@ def _serve_stored_file(directory: Path, file_id: str, *, filename: Any, media_ty
     # generic one. A media type is a browser instruction, and this one was
     # chosen by whoever uploaded the file.
     resolved = _declared_media_type(media_type)
-    inline = resolved in _INLINE_MEDIA_TYPES
+    inline = resolved in _INLINE_MEDIA_TYPES and not download_only
+    if download_only:
+        return DisconnectAwareFileResponse(
+            path,
+            media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": _content_disposition(filename, inline=False),
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "DENY",
+                "Cache-Control": "private, no-store",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+                "Referrer-Policy": "no-referrer",
+            },
+        )
     return FileResponse(
         path,
         media_type=resolved if inline else "application/octet-stream",
@@ -1144,9 +1165,7 @@ async def post_comment_upload(
     # by construction, which is what lets the serve route re-validate the
     # string a URL supplied and mean something by it.
     upload_id = uuid4().hex
-    from app.services.issue_file_links import links_available
-
-    cap = _MAX_LINKED_UPLOAD_BYTES if links_available() else _MAX_UPLOAD_BYTES
+    cap = _upload_cap()
     # **Streamed to disk, never buffered whole.** `await request.body()`
     # accumulates every chunk in a list and then joins them, so an upload at
     # the cap held about twice its own size in memory, per concurrent request,
@@ -1381,9 +1400,7 @@ def _link_not_found() -> HTTPException:
     response_class=DisconnectAwareFileResponse,
     responses={200: {"content": {"application/octet-stream": {}}}},
 )
-async def download_linked_upload(
-    issue_id: str, upload_id: str, expires: str, signature: str
-) -> DisconnectAwareFileResponse:
+def download_linked_upload(issue_id: str, upload_id: str, expires: str, signature: str) -> FileResponse:
     """Download a reporter's file through the signed link its comment carried to support.
 
     **No login, on purpose.** A file over the support transport's attachment
@@ -1416,10 +1433,7 @@ async def download_linked_upload(
         raise _link_not_found()
     repo = _issues_repo()
     upload = repo.get_upload(issue_id, upload_id)
-    if not upload or upload.get("removed_at"):
-        raise _link_not_found()
-    path = upload_dir(issue_id) / upload_id
-    if not path.is_file():
+    if not upload or upload.get("removed_at") or not (upload_dir(issue_id) / upload_id).is_file():
         raise _link_not_found()
 
     from src.audit_helpers import log_safe
@@ -1430,17 +1444,12 @@ async def download_linked_upload(
         resource=issue_id,
         params={"upload_id": upload_id, "comment_id": str(upload["comment_id"])},
     )
-    return DisconnectAwareFileResponse(
-        path,
-        media_type="application/octet-stream",
-        headers={
-            "Content-Disposition": _content_disposition(upload["filename"], inline=False),
-            "X-Content-Type-Options": "nosniff",
-            "X-Frame-Options": "DENY",
-            "Cache-Control": "private, no-store",
-            "Content-Security-Policy": "default-src 'none'; sandbox",
-            "Referrer-Policy": "no-referrer",
-        },
+    return _serve_stored_file(
+        upload_dir(issue_id),
+        upload_id,
+        filename=upload["filename"],
+        media_type=upload["media_type"],
+        download_only=True,
     )
 
 
@@ -1482,7 +1491,7 @@ async def get_issue(
             # A removed upload that is still listed was sent (support removed
             # it), so `sent` alone decides.
             upload["deletable"] = own and not upload["sent"]
-    return {**row, "comments": comments}
+    return {**row, "comments": comments, "max_upload_bytes": _upload_cap()}
 
 
 @router.post("/api/issues/{issue_id}/comments", status_code=201, response_model=IssueComment)

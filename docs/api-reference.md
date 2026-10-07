@@ -4210,7 +4210,8 @@ cross-origin HTML form cannot set that type or send a raw binary body, so the
 request is preflighted rather than simple. The file's own type travels as the
 `media_type` query parameter, where it is data rather than a transport
 instruction. Caps: 50,000,000 bytes per file when the instance has an
-`https` public URL to build download links from, 3,500,000 bytes otherwise,
+`https` public URL to build download links from, 3,500,000 bytes otherwise
+(`GET /api/issues/{issue_id}` reports the current one as `max_upload_bytes`),
 and 5 files per comment; no type allowlist on the way in (a log or a zip is
 the commonest attachment after a screenshot). `413 upload_too_large` for
 anything over, naming the limit (`that file is over 50 MB, too large to

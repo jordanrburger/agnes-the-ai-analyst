@@ -23423,6 +23423,10 @@
             "title": "Last Activity At",
             "type": "string"
           },
+          "max_upload_bytes": {
+            "title": "Max Upload Bytes",
+            "type": "integer"
+          },
           "next_attempt_at": {
             "format": "date-time",
             "title": "Next Attempt At",
@@ -23551,7 +23555,8 @@
           "external_attempts",
           "screenshot_expected",
           "comment_count",
-          "comments"
+          "comments",
+          "max_upload_bytes"
         ],
         "title": "IssueDetail",
         "type": "object"

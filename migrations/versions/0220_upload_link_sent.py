@@ -1,7 +1,7 @@
 """``issue_comment_uploads.link_sent_at``: a file that reached the ticket as a link.
 
-Revision ID: 0218_upload_link_sent
-Revises: 0217_admin_queue_notify_state
+Revision ID: 0220_upload_link_sent
+Revises: 0219_sso_preset
 Create Date: 2026-10-07
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0218_upload_link_sent"
-down_revision: str | Sequence[str] | None = "0217_admin_queue_notify_state"
+revision: str = "0220_upload_link_sent"
+down_revision: str | Sequence[str] | None = "0219_sso_preset"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

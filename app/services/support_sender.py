@@ -1115,18 +1115,17 @@ def _send_comment_files(
     return _CommentFiles(named=sent[:_MAX_COMMENT_ATTACHMENTS], linked=linked)
 
 
-_NO_LINK_ERROR = "not in the thread: this instance has no https public URL to link it from"
-
-
-def _mint_links(linked: list[dict[str, Any]], repo: Any) -> list[tuple[str, str]]:
+def _mint_links(linked: list[dict[str, Any]]) -> list[tuple[str, str]]:
     from app.services.issue_file_links import link_line, mint
 
     minted: list[tuple[str, str]] = []
     for upload in linked:
         link = mint(str(upload["issue_id"]), str(upload["id"]))
         if link is None:
-            logger.warning("upload %s is too large to attach and no link can be minted; stamping it", upload["id"])
-            repo.mark_upload_external_error(str(upload["id"]), error=_NO_LINK_ERROR)
+            logger.warning(
+                "upload %s is too large to attach and this instance has no https public URL to link it from",
+                upload["id"],
+            )
             continue
         minted.append((str(upload["id"]), link_line(str(upload.get("filename") or ""), upload["size_bytes"], link)))
     return minted
@@ -1281,7 +1280,7 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
         logger.info("comment %s: its files are not all on the tracker yet; not sending", comment["id"])
         return False
     named = files.named
-    links = _mint_links(files.linked, repo)
+    links = _mint_links(files.linked)
     if not named and not links and not _has_words(comment):
         _refuse_wordless_comment(repo, str(comment["id"]), issue_key=issue_key)
         return False
@@ -1333,6 +1332,7 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
             stamp = f"reached {issue_key} after the report was unlinked from it; not re-sent"
             logger.warning("comment %s %s", comment["id"], stamp)
             repo.mark_comment_external_error(str(comment["id"]), error=stamp)
+            repo.mark_uploads_linked(str(comment["id"]), [upload_id for upload_id, _ in links])
             _stamp_refused_comment_files(
                 repo, str(comment["id"]), error="not in the thread: its comment reached a ticket since unlinked"
             )

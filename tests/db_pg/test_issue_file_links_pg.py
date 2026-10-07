@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from tests.db_pg._issue_helpers import auth as _auth
 from tests.db_pg._issue_helpers import backdate_comment as _backdate_comment
 from tests.db_pg._issue_helpers import file_report as _file
+from tests.db_pg._issue_helpers import make_due as _make_due
 from tests.db_pg._issue_helpers import repo as _repo
 
 WIRE = 3_500_000
@@ -25,6 +26,7 @@ class _Wire:
         import app.services.support_sender as sender
 
         self.payloads: list[dict] = []
+        self.before_comment = None
         self._next = 26872
 
         def _post(payload, *, op):
@@ -33,6 +35,8 @@ class _Wire:
                 self._next += 1
                 return {"external_attachment_id": str(self._next)}
             if op == "comment":
+                if self.before_comment:
+                    self.before_comment()
                 return {"external_comment_id": "120388"}
             if op == "file":
                 return {"issue_key": "SUP-7"}
@@ -226,8 +230,53 @@ class TestTheLinkedFileStaysAccountedFor:
         assert wired.comment_body() == "here is what I see"
         assert wired.ops("comment")[0]["comment"]["attachment_ids"] == [_row(small["id"])["external_attachment_id"]]
         stamped = _row(big["id"])
-        assert stamped["external_error"] == "not in the thread: this instance has no https public URL to link it from"
+        assert stamped["external_error"] == "not in the thread: the comment was sent without it"
         assert stamped["link_sent_at"] is None
+
+    def test_a_transient_failure_with_no_public_url_stamps_nothing_and_the_retry_links_it(
+        self, state_backend, seeded_app_both, wired, monkeypatch
+    ):
+        _pg_only(state_backend)
+        import app.services.support_sender as sender
+
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        comment = _comment(c, tok, row["id"], expect=2)
+        big = _upload(c, tok, row["id"], comment["id"], name="big.bin", size=WIRE + 1)
+        real_post_comment = sender.post_comment
+        monkeypatch.setattr("app.instance_config.get_public_url", lambda: "")
+        monkeypatch.setattr(sender, "post_comment", lambda cm, **_kw: sender.SendResult())
+        _upload(c, tok, row["id"], comment["id"], name="small.png", size=10)
+        assert _row(big["id"])["external_error"] is None
+
+        monkeypatch.setattr(sender, "post_comment", real_post_comment)
+        monkeypatch.setattr("app.instance_config.get_public_url", lambda: BASE)
+        _make_due(row["id"])
+        assert sender.deliver_comment(_repo().get_comment(comment["id"])) is True
+        assert wired.comment_body().startswith("[big.bin (")
+        assert _row(big["id"])["link_sent_at"] is not None
+
+    def test_a_comment_that_reached_a_ticket_since_unlinked_still_records_its_link(
+        self, state_backend, seeded_app_both, wired
+    ):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+
+        def _unlink_during():
+            _repo().clear_external_link(row["id"])
+            _repo().mark_external_filed(row["id"], external_key="SUP-8")
+
+        wired.before_comment = _unlink_during
+        comment = _comment(c, tok, row["id"], expect=1)
+        big = _upload(c, tok, row["id"], comment["id"], name="big.bin", size=WIRE + 1)
+
+        assert "SUP-7" in (_repo().get_comment(comment["id"])["external_error"] or "")
+        linked = _row(big["id"])
+        assert linked["link_sent_at"] is not None
+        assert linked["external_error"] is None
+        r = c.delete(f"/api/issues/{row['id']}/uploads/{big['id']}", headers=_auth(tok))
+        assert r.status_code == 409
 
     def test_a_wordless_reply_whose_only_file_cannot_be_linked_is_not_sent(
         self, state_backend, seeded_app_both, wired, monkeypatch
@@ -245,7 +294,17 @@ class TestTheLinkedFileStaysAccountedFor:
         sender.deliver_comment_after_upload(comment["id"])
         assert wired.ops("comment") == []
         assert "no text" in (_repo().get_comment(comment["id"])["external_error"] or "")
-        assert "no https public URL" in (_row(big["id"])["external_error"] or "")
+        assert _row(big["id"])["external_error"] == "not in the thread: its comment had no text and was never sent"
+
+    def test_the_thread_reports_the_upload_limit_this_instance_takes(
+        self, state_backend, seeded_app_both, wired, monkeypatch
+    ):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        assert c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()["max_upload_bytes"] == 50_000_000
+        monkeypatch.setattr("app.instance_config.get_public_url", lambda: "")
+        assert c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()["max_upload_bytes"] == WIRE
 
     def test_deleting_a_linked_file_is_refused_with_its_own_reason(self, state_backend, seeded_app_both, wired):
         _pg_only(state_backend)

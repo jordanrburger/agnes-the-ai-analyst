@@ -193,13 +193,15 @@ until it expires. The guards that bound it:
 - no session is read or written, and every download is audit-logged as
   `issue.file_link_download` with the upload id, never the bytes.
 
-The link is built from the instance's public URL (`server.public_url`, or the
-`PUBLIC_URL` it already honours) and only when that is `https`. Without one
-the reply box still takes up to 50 MB but the API refuses anything over
-3.5 MB with `413 upload_too_large` naming 3.5 MB, rather than sending a
-relative or cleartext link. If the URL disappears between the upload and the
-send, the file is stamped "not in the thread: this instance has no https
-public URL to link it from" and the comment goes without it. Over 50 MB the
+The link is built from the instance's public URL, resolved the way every
+absolute link Agnes mints is (`PUBLIC_URL`, then `server.public_url`, then the
+base URL the instance was deployed with), and only when that is `https`.
+Without one the limit is 3.5 MB: `GET /api/issues/{id}` reports it as
+`max_upload_bytes`, the reply box refuses a larger file when it is picked, and
+the API answers `413 upload_too_large` naming 3.5 MB, rather than ever sending
+a relative or cleartext link. If the URL disappears between the upload and the
+send, the comment goes without that file, which is then stamped "not in the
+thread: the comment was sent without it". Over 50 MB the
 file is refused outright: "that file is over 50 MB, too large to attach
 here", with no alternative offered. Rotating the server's signing secret
 (`JWT_SECRET_KEY`) invalidates every link already sent.

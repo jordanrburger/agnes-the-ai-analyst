@@ -36207,6 +36207,8 @@ export interface components {
              * Format: date-time
              */
             last_activity_at: string;
+            /** Max Upload Bytes */
+            max_upload_bytes: number;
             /**
              * Next Attempt At
              * Format: date-time

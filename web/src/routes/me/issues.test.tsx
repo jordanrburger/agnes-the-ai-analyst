@@ -584,6 +584,16 @@ describe('MyIssuesPage attachments', () => {
     expect(postsAndUploads()).toEqual([])
   })
 
+  it('refuses a file over the limit the server reports for this instance', async () => {
+    await openPanel({
+      'GET /api/issues/i1': () => json({ ...DETAIL, max_upload_bytes: 3_500_000 }),
+    })
+    const big = new File(['x'], 'trace.zip')
+    Object.defineProperty(big, 'size', { value: 3_500_001 })
+    await userEvent.upload(picker(), big)
+    expect(toasts.at(-1)?.msg).toBe('"trace.zip" is over 3.5 MB, too large to attach.')
+  })
+
   it('accepts a file at the 50 MB cap, past the old 3.5 MB one', async () => {
     const panel = await openPanel()
     const atCap = new File(['x'], 'capture.mp4')

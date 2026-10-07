@@ -1603,6 +1603,18 @@ class IssueReportsPgRepository:
                 or 0
             )
 
+    def mark_uploads_linked(self, comment_id: str, upload_ids: Sequence[str]) -> None:
+        if not upload_ids:
+            return
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_comment_uploads SET link_sent_at = COALESCE(link_sent_at, current_timestamp) "
+                    "WHERE comment_id = :comment_id AND id = ANY(:ids)"
+                ),
+                {"comment_id": comment_id, "ids": list(upload_ids)},
+            )
+
     def record_dropped_uploads(self, comment_id: str, external_attachment_ids: list[str], *, error: str) -> None:
         """Stamp the files the receiver named in ``dropped_attachment_ids``.
 
