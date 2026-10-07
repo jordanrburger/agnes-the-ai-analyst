@@ -48,7 +48,7 @@ import os
 
 # Initialise structured logging BEFORE any module that emits logs at import
 # time. setup_logging is idempotent and safe to call once at process start.
-from app.logging_config import setup_logging
+from app.logging_config import redact_secret_path, setup_logging
 
 setup_logging("app")
 
@@ -4166,7 +4166,7 @@ def create_app() -> FastAPI:
         import os as _os
         import traceback as _tb
 
-        logger.exception("Unhandled exception on %s %s", request.method, request.url.path)
+        logger.exception("Unhandled exception on %s %s", request.method, redact_secret_path(request.url.path))
 
         path_is_api = request.url.path.startswith(_API_PATH_PREFIXES)
         debug_on = _os.environ.get("DEBUG", "").lower() in ("1", "true", "yes")

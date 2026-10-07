@@ -2195,3 +2195,58 @@ def test_open_outputs_file_closes_the_descriptor_it_refuses(env):
     if before is not None:
         assert len(os.listdir("/proc/self/fd")) == before
     assert session_dir_for(OWNER_EMAIL, session_id).exists()
+
+
+def test_redact_secret_path_hides_only_the_shared_link_token():
+    from app.logging_config import redact_secret_path
+
+    assert redact_secret_path("/api/v1/files/shared/abc.def.ghi") == "/api/v1/files/shared/{token}"
+    assert redact_secret_path("/api/v1/files/shared/abc.def.ghi?x=1") == "/api/v1/files/shared/{token}?x=1"
+    assert redact_secret_path("/api/v1/sessions/s1/files") == "/api/v1/sessions/s1/files"
+    assert redact_secret_path("/x/api/v1/files/shared/abc") == "/x/api/v1/files/shared/abc"
+
+
+def test_access_log_filter_redacts_the_shared_link_token():
+    import logging
+
+    from app.logging_config import _OAuthCallbackQueryRedactFilter
+
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("1.2.3.4:5", "GET", "/api/v1/files/shared/secret.jwt.value", "1.1", 200),
+        None,
+    )
+
+    _OAuthCallbackQueryRedactFilter().filter(record)
+
+    assert "secret.jwt.value" not in record.getMessage()
+    assert "/api/v1/files/shared/{token}" in record.getMessage()
+
+
+def test_an_unexpected_error_on_the_shared_route_never_logs_the_token(env, caplog):
+    import logging
+
+    from app.api import agent_runtime
+    from app.auth.agent_file_link import mint_file_link_token
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    token, _ = mint_file_link_token(
+        user_id="owner1", email=OWNER_EMAIL, session_id=session_id, path="outputs/deck.pptx"
+    )
+
+    async def boom(*_args, **_kwargs):
+        raise RuntimeError("engine exploded")
+
+    env["monkeypatch"].setattr(agent_runtime, "_serve_session_file", boom)
+    caplog.set_level(logging.ERROR)
+
+    response = TestClient(env["app"], raise_server_exceptions=False).get(f"/api/v1/files/shared/{token}")
+
+    assert response.status_code == 500
+    assert token not in caplog.text
+    assert "/api/v1/files/shared/{token}" in caplog.text

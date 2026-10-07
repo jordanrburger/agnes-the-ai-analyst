@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -7,6 +8,7 @@ import httpx
 import typer
 
 OUTPUTS_PREFIX = "outputs/"
+HELPER_SCRIPT_SUFFIXES = frozenset({".py", ".sh", ".bash", ".js", ".mjs", ".ts", ".rb", ".pl", ".ps1", ".bat"})
 LIVE_LISTING_TIMEOUT_S = 40.0
 ENGINE_OUTAGE_STATUSES = frozenset({502, 503, 504})
 
@@ -40,7 +42,19 @@ def session_files(session_id: str, fetch: Callable[..., Any]) -> list[dict]:
         files = resp.json().get("files") or []
     except Exception:  # noqa: BLE001
         return []
-    return [f for f in files if isinstance(f, dict) and str(f.get("path") or "").startswith(OUTPUTS_PREFIX)]
+    return deliverables(
+        [f for f in files if isinstance(f, dict) and str(f.get("path") or "").startswith(OUTPUTS_PREFIX)]
+    )
+
+
+def _is_helper_script(entry: dict) -> bool:
+    name = str(entry.get("name") or entry.get("path") or "").lower()
+    return os.path.splitext(name)[1] in HELPER_SCRIPT_SUFFIXES
+
+
+def deliverables(outputs: list[dict]) -> list[dict]:
+    kept = [f for f in outputs if not _is_helper_script(f)]
+    return kept or outputs
 
 
 def announce_session(session_id: str | None, fetch: Callable[..., Any]) -> list[dict]:
