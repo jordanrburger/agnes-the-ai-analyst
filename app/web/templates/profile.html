@@ -536,7 +536,7 @@
           <div class="pf-pv-row"><span class="pf-pv-k">Administrator</span><span class="pf-pv-v">{{ "Yes" if is_admin else "No" }}</span></div>
           <div class="pf-pv-row"><span class="pf-pv-k">Linked identity</span><span class="pf-pv-v">
             {%- if external_identity -%}
-            <span title="Entra tenant {{ external_identity.tenant_id }}, linked {{ external_identity.linked_at | string | truncate(10, true, '') }}">{{ external_identity.subject }}</span>
+            <span title="{{ 'Entra tenant' if external_identity.provider_type == 'entra_oidc' else 'Issuer' }} {{ external_identity.tenant_id }}, linked {{ external_identity.linked_at | string | truncate(10, true, '') }}">{{ external_identity.subject }}</span>
             {%- else -%}
             —
             {%- endif -%}

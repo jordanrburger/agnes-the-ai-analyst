@@ -19,6 +19,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -50,6 +51,11 @@ def tmp_config(tmp_path, monkeypatch):
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "config"))
     (tmp_path / "config").mkdir()
     yield tmp_path
+
+
+@pytest.fixture(autouse=True)
+def stdin_typed_by_a_person(monkeypatch):
+    monkeypatch.setattr(chat_mod, "_stdin_is_piped", lambda: False)
 
 
 def _ok202():
@@ -3442,3 +3448,71 @@ class TestPlanApprovalPrompt:
         assert "wants to run" in out and "rm -rf /tmp/x" in out
         assert "[a]llow / [s]ession / [d]eny" in out
         assert "plan mode" not in out
+
+
+class TestPipedStdin:
+    _RESUMED: ClassVar[dict] = {"session_id": "s1", "agent_id": "a1", "state": "active", "messages": []}
+
+    def test_piped_multiline_stdin_is_one_message_on_a_resumed_session(self, monkeypatch):
+        monkeypatch.setattr(chat_mod, "_stdin_is_piped", lambda: True)
+        with (
+            patch("cli.commands.chat.api_get", return_value=_resp(200, self._RESUMED)),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)) as mock_sse,
+            patch("cli.commands.chat._sandbox_api_delete") as mock_delete,
+        ):
+            result = runner.invoke(app, ["chat", "--session", "s1"], input="Questions:\n1. first\n2. second\n")
+        assert result.exit_code == 0, result.output
+        mock_sse.assert_called_once()
+        assert mock_sse.call_args.kwargs["json"] == {"input": "Questions:\n1. first\n2. second"}
+        assert "Hello world" in result.output
+        mock_delete.assert_not_called()
+
+    def test_piped_stdin_to_an_agent_slug_sends_one_message_and_frees_the_session(self, monkeypatch):
+        monkeypatch.setattr(chat_mod, "_stdin_is_piped", lambda: True)
+        with (
+            patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)) as mock_sse,
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)) as mock_delete,
+        ):
+            result = runner.invoke(app, ["chat", "myagent"], input="first\nsecond\n/exit\n")
+        assert result.exit_code == 0, result.output
+        mock_sse.assert_called_once()
+        assert mock_sse.call_args.kwargs["json"] == {"input": "first\nsecond\n/exit"}
+        assert mock_delete.call_args.args[0] == "/api/v1/sessions/sess-1"
+
+    def test_piped_stdin_keeps_indentation_and_leading_blank_lines(self, monkeypatch):
+        monkeypatch.setattr(chat_mod, "_stdin_is_piped", lambda: True)
+        text = "\n  def f():\n      return 1\n\n"
+        with (
+            patch("cli.commands.chat.api_get", return_value=_resp(200, self._RESUMED)),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)) as mock_sse,
+        ):
+            result = runner.invoke(app, ["chat", "--session", "s1"], input=text)
+        assert result.exit_code == 0, result.output
+        assert mock_sse.call_args.kwargs["json"] == {"input": "\n  def f():\n      return 1\n"}
+
+    def test_empty_piped_stdin_sends_nothing(self, monkeypatch):
+        monkeypatch.setattr(chat_mod, "_stdin_is_piped", lambda: True)
+        with (
+            patch("cli.commands.chat.api_get", return_value=_resp(200, self._RESUMED)),
+            patch("cli.commands.chat.api_post_sse") as mock_sse,
+        ):
+            result = runner.invoke(app, ["chat", "--session", "s1"], input="  \n\n")
+        assert result.exit_code == 2
+        mock_sse.assert_not_called()
+
+    def test_piped_turn_error_exits_non_zero(self, monkeypatch):
+        monkeypatch.setattr(chat_mod, "_stdin_is_piped", lambda: True)
+        with (
+            patch("cli.commands.chat.api_get", return_value=_resp(200, self._RESUMED)),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_ERROR)),
+        ):
+            result = runner.invoke(app, ["chat", "--session", "s1"], input="hello\n")
+        assert result.exit_code == 1
+
+    def test_chat_help_documents_jsonl_and_piped_stdin(self):
+        result = runner.invoke(app, ["chat", "--help"])
+        assert result.exit_code == 0
+        out = " ".join(_clean(result.output).replace("│", " ").split())
+        assert "--jsonl" in out
+        assert "ONE message" in out

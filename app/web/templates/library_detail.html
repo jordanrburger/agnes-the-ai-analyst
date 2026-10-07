@@ -84,6 +84,11 @@
   .file:nth-child(4){animation-delay:.11s}.file:nth-child(5){animation-delay:.14s}.file:nth-child(n+6){animation-delay:.17s}
   @keyframes file-rise { from { opacity:0; transform: translateY(6px);} to {opacity:1; transform:none;} }
   @media (prefers-reduced-motion: reduce){ .file{animation:none;opacity:1;} }
+  @media (max-width: 560px) {
+    .file { flex-wrap: wrap; row-gap: 6px; }
+    .file__body { flex-basis: calc(100% - 34px - var(--space-3)); }
+    .file__body + .status-pill { margin-left: calc(34px + var(--space-3)); }
+  }
   {# The "no files yet" line is the shared `detail.empty(…)` component now —
      one empty state for every resource type — so this page's own rule for it
      is gone. #}

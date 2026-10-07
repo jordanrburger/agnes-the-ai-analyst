@@ -88,11 +88,6 @@
      type_label='Memory', menu=_menu|trim,
      description=domain.description, meta=_meta,
      back_href=_back, back_label=_back_label) %}
-  {# Auto-membership: this domain is already in the caller's stack (any
-     grant, required or available); the toggle only controls the local-
-     download state — see catalog_package_detail.html for the same note, and
-     for why the editorial header carries only the Download action while the
-     other two states live in the rail and the overflow menu. #}
   {% if detail.redesign %}
     {% if not in_stack %}
       {# Same words as the data-package header, because it is the identical

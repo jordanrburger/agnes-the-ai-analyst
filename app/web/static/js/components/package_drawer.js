@@ -205,12 +205,6 @@
       '          <p class="ds-drawer__hint">The eyebrow line above the card title in the Library.</p>' +
       '        </div>' +
       '      </div>' +
-      // Icon, Colour and Cover image are GONE. Under the paper/rail redesign
-      // the resource hero draws a kind glyph (`cards.kind_glyph`), so a
-      // package's presentation is decided by its KIND rather than by three
-      // fields an admin had to fill in for every package they made. The
-      // detail page no longer paints a cover either — see
-      // catalog_package_detail.html.
       // Composition, in BOTH modes. It was edit-only on the reasoning that a
       // package being created has no id to attach a table to — but the group
       // picks below are collected the same way and applied after the POST
