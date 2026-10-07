@@ -10,20 +10,6 @@ export interface DeliveryLine {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-/**
- * Ports the six branches of admin_package_detail.html's inline `renderDelivery()`
- * script (lines ~395–456) to pure data — same words, same priority order, same
- * one link (`/admin/sync`) — instead of the legacy `innerHTML` string, which
- * this codebase's security playbook forbids reproducing in React
- * (CLAUDE.md: "no innerHTML anywhere"). `kind` is the dot color the legacy
- * script drew via `.apd-d-line`/`.apd-dot--${kind}`; that CSS shipped
- * unchanged in the Step 1 extraction, so keeping it here (the plan's own
- * `deliveryLines` sketch elided it) is what keeps the read-out visually
- * equivalent rather than dropping the color to match a shorter type. The
- * legacy `<b>…</b>` emphasis around each number is likewise dropped — a
- * cosmetic loss the structural parity gate (not a pixel gate) does not
- * require ported.
- */
 export function deliveryLines(
   sharing: OverviewShare[],
   delivery: OverviewDelivery,

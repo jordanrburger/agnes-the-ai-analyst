@@ -311,29 +311,36 @@ def test_library_page_renders_the_connections_band(seeded_app):
     assert "tracker_create_task" in search_text
 
 
-def test_connection_page_lists_the_tools(seeded_app):
-    _seed()
-    r = seeded_app["client"].get(f"/_legacy/connections/{SHARED}", headers=_auth(seeded_app["analyst_token"]))
-    assert r.status_code == 200, r.text
-    body = r.text
-    assert "Tracker" in body
-    assert "tracker_create_task" in body
-    assert "Create a task." in body
-    assert "Writes not allowed" in body
-    assert "Read-only" in body
-    assert body.count("<div") == body.count("</div>")
-    as_admin = seeded_app["client"].get(f"/_legacy/connections/{SHARED}", headers=_auth(seeded_app["admin_token"]))
-    assert "Can change data" in as_admin.text
-    assert "Writes not allowed" not in as_admin.text
-    assert 'href="/library?section=mcp_source"' in body
+def _source_api(seeded_app, source_id: str, token_key: str):
+    return seeded_app["client"].get(
+        f"/api/mcp/passthrough/sources/{source_id}", headers=_auth(seeded_app[token_key])
+    )
 
 
-def test_connection_page_links_to_sign_in_for_a_personal_source(seeded_app):
+def test_connection_detail_lists_the_tools(seeded_app):
     _seed()
-    r = seeded_app["client"].get(f"/_legacy/connections/{PERSONAL}", headers=_auth(seeded_app["analyst_token"]))
+    r = _source_api(seeded_app, SHARED, "analyst_token")
     assert r.status_code == 200, r.text
-    assert "Sign in needed" in r.text
-    assert 'href="/me/connections"' in r.text
+    body = r.json()
+    assert body["name"] == "Tracker"
+    tools = {t["name"]: t for t in body["tools"]}
+    assert set(tools) == {"tracker_list_tasks", "tracker_create_task"}
+    assert tools["tracker_create_task"]["description"] == "Create a task."
+    assert tools["tracker_create_task"]["mutating"] is True
+    assert tools["tracker_list_tasks"]["mutating"] is False
+    assert tools["tracker_create_task"]["allowed"] is False
+    assert tools["tracker_list_tasks"]["allowed"] is True
+    as_admin = _source_api(seeded_app, SHARED, "admin_token").json()
+    assert all(t["allowed"] for t in as_admin["tools"])
+
+
+def test_connection_detail_reports_sign_in_state_for_a_personal_source(seeded_app):
+    _seed()
+    r = _source_api(seeded_app, PERSONAL, "analyst_token")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["scope"] == "per_user"
+    assert body["state"] == "sign_in_needed"
 
 
 def test_connection_page_is_not_found_for_an_unreachable_source(seeded_app):
@@ -342,16 +349,13 @@ def test_connection_page_is_not_found_for_an_unreachable_source(seeded_app):
     assert r.status_code == 404
 
 
-def test_the_canonical_path_serves_the_spa_shell_and_legacy_keeps_the_jinja_page(seeded_app):
+def test_the_canonical_path_serves_the_spa_shell(seeded_app):
     _seed()
     h = {**_auth(seeded_app["analyst_token"]), "Accept": "text/html"}
-    spa = seeded_app["client"].get(f"/connections/{SHARED}", headers=h)
-    legacy = seeded_app["client"].get(f"/_legacy/connections/{SHARED}", headers=h)
-    assert spa.status_code == legacy.status_code == 200
-    assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
-    assert "tracker_create_task" not in spa.text
-    assert "tracker_create_task" in legacy.text
-    assert 'id="agnes-spa"' not in legacy.text
+    resp = seeded_app["client"].get(f"/connections/{SHARED}", headers=h)
+    assert resp.status_code == 200
+    assert 'id="agnes-spa"' in resp.text and 'id="agnes-bootstrap"' in resp.text
+    assert "tracker_create_task" not in resp.text
 
 
 def test_the_spa_shell_is_not_found_for_an_unreachable_source(seeded_app):
@@ -385,5 +389,3 @@ def test_named_destinations_put_connections_on_the_marketplace_verified_tab(seed
     assert 'data-tab="verified"' in row[1].split(">", 1)[0]
     library = client.get("/library", headers=_auth(seeded_app["analyst_token"]))
     assert f'data-href="/connections/{SHARED}"' not in library.text
-    detail = client.get(f"/_legacy/connections/{SHARED}", headers=_auth(seeded_app["analyst_token"]))
-    assert 'href="/marketplace"' in detail.text

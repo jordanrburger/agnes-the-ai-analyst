@@ -27,6 +27,7 @@ What these pin:
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from pathlib import Path
@@ -229,9 +230,6 @@ class TestEveryStepCarriesTheHonestCheck:
             assert s["verify_cta"]
 
     def test_the_verify_link_is_the_preview_not_the_analyst_page(self, seeded_app, source):
-        """Two different questions, deliberately kept apart (see the comment
-        on admin_package_detail.html's "Open analyst page"): arriving as
-        YOURSELF is not previewing someone else's access."""
         step = _next_step(source["conn_id"])
         assert "lens=simulate" in step["verify_href"]
         assert not step["verify_href"].startswith("/catalog")
@@ -247,6 +245,8 @@ class TestEveryStepCarriesTheHonestCheck:
         ]
         router_src = (_ROOT / "app" / "web" / "router.py").read_text(encoding="utf-8")
         routes = set(re.findall(r'@router\.get\("(/admin[^"]*)"', router_src))
+        spa_manifest = json.loads((_ROOT / "web" / "spa-routes.json").read_text(encoding="utf-8"))
+        routes |= {r["path"] for r in spa_manifest["routes"] if r["spa"] and r["path"].startswith("/admin")}
         seen = []
         for tables, feeds in states:
             step = _source_next_step("keboola", tables, feeds)

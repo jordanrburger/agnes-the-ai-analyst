@@ -133,6 +133,7 @@ class PullResult:
     rules_count: int = 0
     knowledge_updated: int = 0
     knowledge_removed: int = 0
+    knowledge_skipped: int = 0
     digests_updated: int = 0
     digests_removed: int = 0
     access_policy_tables: int = 0
@@ -249,6 +250,7 @@ def _safe_manifest_tables(raw: dict) -> tuple[dict, list[str]]:
 # even a persistent mismatch never leaves the table missing from disk.
 _DOWNLOAD_RETRIES = 2
 _DOWNLOAD_RETRY_BACKOFFS_S = (0.5, 1.0)
+_MAX_KNOWLEDGE_ARTIFACT_BYTES = 2 * 1024**3
 
 
 def _retry_backoff(attempt: int) -> float:
@@ -2007,6 +2009,13 @@ def _file_md5(path: Path) -> str:
     return h.hexdigest()
 
 
+def _artifact_size_bytes(entry: dict) -> int:
+    try:
+        return int(entry.get("size_bytes") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _sync_knowledge_artifacts(manifest: dict, workspace: Path, local_state: dict, result: PullResult) -> None:
     """K3 (#798): download/verify/promote/prune per-collection knowledge.duckdb.
 
@@ -2039,6 +2048,9 @@ def _sync_knowledge_artifacts(manifest: dict, workspace: Path, local_state: dict
         cid = entry.get("corpus_id") or ""
         md5 = entry.get("md5") or ""
         if not _SAFE_ID_RE.match(cid):
+            continue
+        if _artifact_size_bytes(entry) > _MAX_KNOWLEDGE_ARTIFACT_BYTES:
+            result.knowledge_skipped += 1
             continue
         listed.add(cid)
         target = kdir / f"{cid}.duckdb"

@@ -56,7 +56,6 @@ from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
 from app.api.chat_session_files import (
@@ -83,6 +82,7 @@ from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
+from app.file_response import DisconnectAwareFileResponse
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
@@ -1867,7 +1867,7 @@ async def download_agent_job_file(
 
     upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
     if upload is not None:
-        return FileResponse(
+        return DisconnectAwareFileResponse(
             path=str(upload),
             media_type=_download_media_type(upload.name),
             headers=_attachment_headers(upload.name),

@@ -155,8 +155,7 @@
     {
       "path": "/admin/mcp-sources",
       "maxDiffRatio": 0.001,
-      "masks": [".index-toolbar__end", ".mcp-toolbar .btn", ".state-panel button", "#mcp-empty .btn"],
-      "reason": "The React page's connect button opens the server catalog in a side panel; the Jinja twin has no panel and its button links to the guided builder. Same label and same place, a button against a link, so the two connect controls (toolbar and empty state) are masked. The instance-wide seed registers one MCP source, so a row is compared: both twins derive its status through the same rules (McpStatus.sourceStatus in the Jinja twin) and lay the name out in a flex cell; the React logo is aria-hidden."
+      "masks": []
     },
     {
       "path": "/admin/mcp-sources/new",
@@ -211,10 +210,7 @@
     {
       "path": "/admin/store/lint",
       "maxDiffRatio": 0.001,
-      "masks": [
-        ".data-table thead"
-      ],
-      "reason": "The React page flattens the legacy per-entity cards into one table and prints its column captions (Entity / Severity / Finding / Actions); the card layout had no caption row, so `thead` is the one record the twins differ on by design."
+      "masks": []
     },
     {
       "path": "/admin/store/submissions",
@@ -663,15 +659,13 @@
     {
       "path": "/admin/mcp-tools/{tool_id}/grants",
       "maxDiffRatio": 0.001,
-      "masks": [".gr-back", ".page-header__back", ".gr-card:has(#tool-meta-line)", "#tool-summary", ".gr-origin-chip", "[data-slot=\"badge\"]", "thead"],
-      "reason": "The React page redesigns the tool card: name, mode and mutating badges and a linked source replace the legacy one-line `upstream · mode · source` read-out, so the two cards are masked and asserted by the page's unit tests. The legacy back link spells its arrow as text; React hides it from readers. The System/origin chips are inline text in the legacy list and a design-system Badge on their own line in React. React adds a table header the legacy list has none of.",
+      "masks": [],
       "seed": "mcp-tool"
     },
     {
       "path": "/connections/{source_id}",
       "maxDiffRatio": 0.001,
-      "masks": [".detail-hero__meta", ".detail-side__title", ".detail-page__aside .pattern-section__heading", "thead"],
-      "reason": "The page header pattern has no meta slot, so the legacy hero meta line (tool count and Shared connection) has no React counterpart; the same facts are in the Facts section. Legacy side titles are uppercased by CSS and the Facts box is untitled there, while React titles every section card. React adds a table header to the tools list.",
+      "masks": [],
       "seed": "mcp-connection"
     }
   ]
