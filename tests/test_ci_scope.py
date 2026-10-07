@@ -1,11 +1,24 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from scripts.ci.ci_scope import ALWAYS_RUN, DOCS, FULL, decide, is_markdown_only_path, main, string_literals
+from scripts.ci.ci_scope import (
+    ALWAYS_RUN,
+    DOCS,
+    FULL,
+    IMPACTED,
+    REPO_WIDE_GATES,
+    decide,
+    is_markdown_only_path,
+    main,
+    plan,
+    string_literals,
+    suite_groups,
+)
 
 
 def _git(repo_dir: Path, *args: str) -> str:
@@ -162,15 +175,32 @@ def test_main_prints_outputs(
 ) -> None:
     head = _commit(repo, {"README.md": "# r\n"}, "readme")
     monkeypatch.chdir(repo)
-    assert main([base, head]) == 0
+    assert main(["--main-shards", "12", "--pg-shards", "22", base, head]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == "scope=docs"
     assert lines[1].startswith("tests=") and "tests/test_readme.py" in lines[1]
-    assert lines[2].startswith("# reason: ")
+    assert lines[2:5] == ["main_groups=[]", "pg_groups=[]", "web=false"]
+    assert lines[5].startswith("# reason: ")
 
 
-def test_main_requires_two_arguments(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main([]) == 2
+def test_main_without_shas_plans_the_full_suite(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--main-shards", "3", "--pg-shards", "2"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:5] == ["scope=full", "tests=", "main_groups=[1,2,3]", "pg_groups=[1,2]", "web=true"]
+
+
+def test_main_rejects_a_single_sha(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--main-shards", "3", "--pg-shards", "2", "abc1234"]) == 2
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [[], ["--pg-shards", "2"], ["--main-shards", "0", "--pg-shards", "2"], ["--main-shards", "x", "--pg-shards", "2"]],
+)
+def test_main_requires_positive_shard_counts(argv: list[str]) -> None:
+    with pytest.raises(SystemExit) as raised:
+        main(argv)
+    assert raised.value.code == 2
 
 
 def test_markdown_read_by_runtime_code_runs_full_suite(repo: Path, base: str) -> None:
@@ -225,3 +255,163 @@ def test_generic_basename_beside_its_tree_root_escalates_conservatively(repo: Pa
     start = _commit(repo, {"app/news.py": 'DIR = "changelog.d"\nSKIP = {"README.md"}\n'}, "news")
     head = _commit(repo, {"changelog.d/README.md": "# fragments\n"}, "fragment docs")
     assert decide(repo, start, head)[0] == FULL
+
+
+def _durations(entries: dict[str, float]) -> str:
+    return json.dumps(entries)
+
+
+@pytest.fixture
+def impacted_base(repo: Path) -> str:
+    gates = {path: "" for path in (*ALWAYS_RUN, *REPO_WIDE_GATES)}
+    return _commit(
+        repo,
+        {
+            **gates,
+            "src/db.py": "SCHEMA = 1\n",
+            "src/orders.py": "def total():\n    return 1\n",
+            "src/lonely.py": "VALUE = 1\n",
+            "tests/test_orders.py": "from src.orders import total\n",
+            "tests/test_unrelated.py": 'NAME = "other"\n',
+            "tests/db_pg/test_orders_pg.py": "from src.orders import total\n",
+            "tests/db_pg/test_other_pg.py": 'NAME = "other"\n',
+            "tests/snapshots/openapi.json": "{}\n",
+            "web/src/app.tsx": "export {}\n",
+            "config/settings.yaml": "a: 1\n",
+            ".test_durations": _durations(
+                {
+                    **{f"{path}::test_gate": 0.1 for path in gates},
+                    "tests/test_orders.py::test_total": 1.0,
+                    "tests/test_unrelated.py::test_other": 9.0,
+                    "tests/db_pg/test_orders_pg.py::test_total": 1.0,
+                    "tests/db_pg/test_other_pg.py::test_other": 9.0,
+                }
+            ),
+        },
+        "init",
+    )
+
+
+def _plan(repo: Path, base: str, head: str, *, impacted: bool = True, main_shards: int = 4, pg_shards: int = 4):
+    return plan(repo, base, head, impacted=impacted, main_shards=main_shards, pg_shards=pg_shards)
+
+
+def test_code_change_on_a_pull_request_runs_only_the_impacted_tests(repo: Path, impacted_base: str) -> None:
+    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
+    result = _plan(repo, impacted_base, head)
+    assert result.scope == IMPACTED
+    assert {"tests/test_orders.py", "tests/db_pg/test_orders_pg.py"} <= set(result.tests)
+    assert "tests/test_unrelated.py" not in result.tests
+    assert set(ALWAYS_RUN) | set(REPO_WIDE_GATES) <= set(result.tests)
+    assert (result.main_groups, result.pg_groups, result.web) == ([1], [1], False)
+
+
+def test_code_change_without_the_impacted_flag_still_runs_the_full_suite(repo: Path, impacted_base: str) -> None:
+    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
+    result = _plan(repo, impacted_base, head, impacted=False, main_shards=3, pg_shards=2)
+    assert (result.scope, result.main_groups, result.pg_groups, result.web) == (FULL, [1, 2, 3], [1, 2], True)
+
+
+def test_merge_magnet_falls_back_to_the_full_suite(repo: Path, impacted_base: str) -> None:
+    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n", "src/db.py": "SCHEMA = 2\n"}, "db")
+    scope, tests, reason = decide(repo, impacted_base, head, impacted=True)
+    assert (scope, tests) == (FULL, [])
+    assert "src/db.py is a merge magnet" in reason
+
+
+def test_path_outside_the_mapped_trees_falls_back_to_the_full_suite(repo: Path, impacted_base: str) -> None:
+    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n", "config/settings.yaml": "a: 2\n"}, "cfg")
+    scope, _, reason = decide(repo, impacted_base, head, impacted=True)
+    assert scope == FULL
+    assert reason == "config/settings.yaml is outside the trees the impacted selector maps to tests"
+
+
+def test_code_no_test_names_falls_back_to_the_full_suite(repo: Path, impacted_base: str) -> None:
+    head = _commit(repo, {"src/lonely.py": "VALUE = 2\n"}, "lonely")
+    scope, _, reason = decide(repo, impacted_base, head, impacted=True)
+    assert scope == FULL
+    assert "no test file names" in reason
+
+
+def test_selection_over_the_runtime_cap_falls_back_to_the_full_suite(repo: Path, impacted_base: str) -> None:
+    head = _commit(repo, {"tests/test_unrelated.py": 'NAME = "changed"\n'}, "heavy test")
+    scope, _, reason = decide(repo, impacted_base, head, impacted=True)
+    assert scope == FULL
+    assert "cap" in reason
+
+
+def test_web_only_change_runs_the_web_job_and_the_repo_wide_gates(repo: Path, impacted_base: str) -> None:
+    head = _commit(repo, {"web/src/app.tsx": "export const x = 1\n"}, "web")
+    result = _plan(repo, impacted_base, head)
+    assert result.scope == IMPACTED
+    assert set(result.tests) == {path for path in (*ALWAYS_RUN, *REPO_WIDE_GATES)}
+    assert (result.main_groups, result.pg_groups, result.web) == ([1], [], True)
+
+
+def test_openapi_snapshot_change_runs_the_web_job(repo: Path, impacted_base: str) -> None:
+    head = _commit(
+        repo, {"src/orders.py": "def total():\n    return 2\n", "tests/snapshots/openapi.json": "{}\n\n"}, "api"
+    )
+    result = _plan(repo, impacted_base, head)
+    assert (result.scope, result.web) == (IMPACTED, True)
+
+
+def test_markdown_only_diff_keeps_the_docs_lane_on_a_pull_request(repo: Path, impacted_base: str) -> None:
+    head = _commit(repo, {"docs/guide.md": "# g\n"}, "docs")
+    assert _plan(repo, impacted_base, head).scope == DOCS
+
+
+def test_changelog_fragment_beside_code_stays_impacted(repo: Path, impacted_base: str) -> None:
+    head = _commit(
+        repo, {"src/orders.py": "def total():\n    return 2\n", "changelog.d/orders.md": "### Fixed\n- x\n"}, "frag"
+    )
+    assert _plan(repo, impacted_base, head).scope == IMPACTED
+
+
+def test_impacted_shards_scale_with_the_selected_runtime(repo: Path, impacted_base: str) -> None:
+    heavy = {f"tests/test_heavy_{i}.py": "from src.orders import total\n" for i in range(6)}
+    zero_cost = (*ALWAYS_RUN, *REPO_WIDE_GATES, "tests/test_orders.py", "tests/test_unrelated.py")
+    durations = {f"{path}::test_t": 0.0 for path in zero_cost}
+    durations.update({f"tests/test_heavy_{i}.py::test_t": 1.0 for i in range(6)})
+    durations.update({f"tests/test_light_{i}.py::test_t": 1.0 for i in range(30)})
+    light = {f"tests/test_light_{i}.py": "" for i in range(30)}
+    start = _commit(repo, {**heavy, **light, ".test_durations": _durations(durations)}, "suite")
+    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
+    result = _plan(repo, start, head, main_shards=12)
+    assert result.scope == IMPACTED
+    assert result.main_groups == [1, 2]
+
+
+def test_impacted_shards_never_exceed_the_selected_files(repo: Path, impacted_base: str) -> None:
+    start = _commit(
+        repo,
+        {
+            ".test_durations": _durations(
+                {
+                    "tests/test_unrelated.py::test_other": 1000.0,
+                    "tests/db_pg/test_orders_pg.py::test_total": 50.0,
+                    "tests/db_pg/test_other_pg.py::test_other": 1.0,
+                }
+            )
+        },
+        "pg heavy",
+    )
+    head = _commit(repo, {"tests/db_pg/test_orders_pg.py": "from src.orders import total\n\n"}, "pg")
+    result = _plan(repo, start, head, pg_shards=8)
+    assert result.scope == IMPACTED
+    assert result.pg_groups == [1]
+
+
+def test_unreadable_durations_fall_back_to_the_full_suite(repo: Path, impacted_base: str) -> None:
+    start = _commit(repo, {".test_durations": "not json"}, "broken durations")
+    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
+    result = _plan(repo, start, head, main_shards=2, pg_shards=2)
+    assert (result.scope, result.main_groups, result.pg_groups) == (FULL, [1, 2], [1, 2])
+    assert result.reason.startswith("impacted shard sizing failed")
+
+
+def test_a_suite_with_no_recorded_time_still_gets_one_shard(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("")
+    groups = suite_groups(tmp_path, (["tests"], []), ["tests/test_a.py"], {"tests/test_a.py::t": 0.0}, 4)
+    assert groups == [1]

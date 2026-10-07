@@ -86,9 +86,10 @@ earlier `uv run`) blocks the link: `rm -rf .venv` in the worktree first. The pos
 runs `ruff --fix` and format over the whole edited file, so check `git diff` for
 changes you did not make before committing.
 
-Two lanes, in order. **Neither of them is the full suite** — CI runs that on the
-push, across 16 parallel jobs, and running it locally as well is what turns a
-two-line fix into a two-hour merge.
+Two lanes, in order. **Neither of them is the full suite** — CI runs that in the
+merge queue (and on a PR that is too broad to target or carries the `full-ci`
+label), and running it locally as well is what turns a two-line fix into a
+two-hour merge.
 
 ```bash
 .venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q

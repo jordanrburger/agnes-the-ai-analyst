@@ -209,7 +209,7 @@ Key entry points:
 ## Contributing
 
 1. Fork the repository and create a feature branch.
-2. Run `pytest tests/ connectors/ --lane fast -n auto -q` before opening a pull request — CI runs the full suite on the push. See [CONTRIBUTING.md](CONTRIBUTING.md) for the lanes.
+2. Run `pytest tests/ connectors/ --lane fast -n auto -q` before opening a pull request — CI runs the impacted tests on the PR and the full suite in the merge queue. See [CONTRIBUTING.md](CONTRIBUTING.md) for the lanes.
 3. Keep commits focused and messages concise.
 4. Open a pull request against `main` with a clear description of the change.
 

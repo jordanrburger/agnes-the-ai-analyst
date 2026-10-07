@@ -1,15 +1,23 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import argparse
 import ast
+import json
+import math
 import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import NamedTuple
+
+from scripts.ci.shard_files import restrict, weights_for
+from scripts.dev.impacted_tests import select_for_paths
 
 FULL = "full"
 DOCS = "docs"
+IMPACTED = "impacted"
 
 _SHA_PATTERN = re.compile(r"^[0-9a-f]{7,40}$")
 _TEST_FILE = re.compile(r"^(tests|connectors)/(?:[A-Za-z0-9_.-]+/)*test_[A-Za-z0-9_]+\.py$")
@@ -29,6 +37,18 @@ ALWAYS_RUN = (
     "tests/test_document_links.py",
     "tests/test_verify_syncmap.py",
 )
+REPO_WIDE_GATES = (
+    "tests/test_openapi_snapshot.py",
+    "tests/test_api_design_rules.py",
+    "tests/test_api_response_typing_ratchet.py",
+    "tests/test_exhaustiveness_gate.py",
+)
+IMPACTABLE_ROOTS = ("src/", "app/", "cli/", "connectors/", "services/", "scripts/", "tests/", "web/")
+WEB_ROOT = "web/"
+WEB_INPUTS = (WEB_ROOT, "tests/snapshots/openapi.json")
+MAIN_SUITE = (["tests", "connectors"], ["tests/db_pg"])
+PG_SUITE = (["tests/db_pg"], [])
+DURATIONS = ".test_durations"
 
 Matcher = Callable[[str], bool]
 
@@ -158,7 +178,21 @@ def changed_paths(repo_dir: Path, base_sha: str, head_sha: str) -> list[str]:
     return [line for line in diff.stdout.splitlines() if line.strip()]
 
 
-def decide(repo_dir: Path, base_sha: str, head_sha: str) -> tuple[str, list[str], str]:
+def impacted_scope(repo_dir: Path, changed: list[str], code: list[str]) -> tuple[str, list[str], str]:
+    outside = next((path for path in code if not path.startswith(IMPACTABLE_ROOTS)), None)
+    if outside:
+        return FULL, [], f"{outside} is outside the trees the impacted selector maps to tests"
+    try:
+        selected, reason = select_for_paths(repo_dir, changed)
+    except RuntimeError as error:
+        return FULL, [], f"impacted selection failed: {error}"
+    if not selected and not all(path.startswith(WEB_ROOT) for path in code):
+        return FULL, [], f"impacted selector found no honest subset: {reason}"
+    gates = [path for path in (*ALWAYS_RUN, *REPO_WIDE_GATES) if (repo_dir / path).is_file()]
+    return IMPACTED, sorted({*selected, *gates}), f"impacted selector: {reason}"
+
+
+def decide(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool = False) -> tuple[str, list[str], str]:
     for sha in (base_sha, head_sha):
         if not _SHA_PATTERN.match(sha):
             return FULL, [], f"{sha!r} does not look like a git SHA"
@@ -169,6 +203,8 @@ def decide(repo_dir: Path, base_sha: str, head_sha: str) -> tuple[str, list[str]
     if not changed:
         return FULL, [], "empty diff"
     code = [path for path in changed if not is_markdown_only_path(path)]
+    if code and impacted:
+        return impacted_scope(repo_dir, changed, code)
     if code:
         return FULL, [], f"non-markdown path changed: {code[0]}"
     try:
@@ -181,15 +217,82 @@ def decide(repo_dir: Path, base_sha: str, head_sha: str) -> tuple[str, list[str]
     return DOCS, tests, f"markdown-only diff ({len(changed)} files), {len(tests)} test files reference it"
 
 
+class Plan(NamedTuple):
+    scope: str
+    tests: list[str]
+    main_groups: list[int]
+    pg_groups: list[int]
+    web: bool
+    reason: str
+
+
+def suite_groups(
+    repo_dir: Path, suite: tuple[list[str], list[str]], tests: list[str], durations: dict[str, float], shards: int
+) -> list[int]:
+    roots, ignore = suite
+    weights = weights_for(roots, ignore, durations, repo_dir)
+    selected = restrict(weights, tests)
+    if not selected:
+        return []
+    per_shard = sum(weights.values()) / shards
+    needed = math.ceil(sum(selected.values()) / per_shard) if per_shard else 1
+    return list(range(1, min(shards, len(selected), max(1, needed)) + 1))
+
+
+def full_plan(main_shards: int, pg_shards: int, reason: str) -> Plan:
+    return Plan(FULL, [], list(range(1, main_shards + 1)), list(range(1, pg_shards + 1)), True, reason)
+
+
+def plan(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool, main_shards: int, pg_shards: int) -> Plan:
+    scope, tests, reason = decide(repo_dir, base_sha, head_sha, impacted=impacted)
+    if scope == FULL:
+        return full_plan(main_shards, pg_shards, reason)
+    if scope == DOCS:
+        return Plan(DOCS, tests, [], [], False, reason)
+    try:
+        durations = json.loads((repo_dir / DURATIONS).read_text())
+        main_groups = suite_groups(repo_dir, MAIN_SUITE, tests, durations, main_shards)
+        pg_groups = suite_groups(repo_dir, PG_SUITE, tests, durations, pg_shards)
+        changed = changed_paths(repo_dir, base_sha, head_sha)
+    except (OSError, ValueError, RuntimeError) as error:
+        return full_plan(main_shards, pg_shards, f"impacted shard sizing failed: {error}")
+    web = any(path.startswith(WEB_INPUTS) for path in changed)
+    return Plan(IMPACTED, tests, main_groups, pg_groups, web, reason)
+
+
+def _positive(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"{value} is not a positive shard count")
+    return number
+
+
 def main(argv: list[str] | None = None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
-    if len(argv) != 2:
-        print("usage: ci_scope.py <base_sha> <head_sha>", file=sys.stderr)
+    parser = argparse.ArgumentParser(description="Classify a diff into the CI scope it needs.")
+    parser.add_argument("--main-shards", type=_positive, required=True)
+    parser.add_argument("--pg-shards", type=_positive, required=True)
+    parser.add_argument("--impacted", action="store_true", help="allow the impacted lane (pull requests only)")
+    parser.add_argument("shas", nargs="*", metavar="SHA", help="<base_sha> <head_sha>; none runs the full suite")
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    if len(args.shas) not in (0, 2):
+        print("usage: ci_scope.py --main-shards N --pg-shards N [--impacted] [<base_sha> <head_sha>]", file=sys.stderr)
         return 2
-    scope, tests, reason = decide(Path.cwd(), *argv)
-    print(f"scope={scope}")
-    print(f"tests={' '.join(tests)}")
-    print(f"# reason: {reason}")
+    if args.shas:
+        result = plan(
+            Path.cwd(),
+            *args.shas,
+            impacted=args.impacted,
+            main_shards=args.main_shards,
+            pg_shards=args.pg_shards,
+        )
+    else:
+        result = full_plan(args.main_shards, args.pg_shards, "no diff to classify for this event")
+    print(f"scope={result.scope}")
+    print(f"tests={' '.join(result.tests)}")
+    print(f"main_groups={json.dumps(result.main_groups, separators=(',', ':'))}")
+    print(f"pg_groups={json.dumps(result.pg_groups, separators=(',', ':'))}")
+    print(f"web={'true' if result.web else 'false'}")
+    print(f"# reason: {result.reason}")
     return 0
 
 
