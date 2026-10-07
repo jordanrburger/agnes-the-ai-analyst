@@ -1,23 +1,20 @@
+import type { ReactNode } from 'react'
 import { render } from '@testing-library/react'
 import { Markdown, TooltipProvider, getChatInlineIconName } from '@keboola/design'
 import { describe, expect, it } from 'vitest'
 import { IssueMarkdown } from './IssueMarkdown'
 import { useRemovedAttachmentComponents } from './removedAttachments'
 
+function mount(ui: ReactNode) {
+  return render(<TooltipProvider>{ui}</TooltipProvider>).container
+}
+
 function renderIssue(body: string) {
-  return render(
-    <TooltipProvider>
-      <IssueMarkdown>{body}</IssueMarkdown>
-    </TooltipProvider>,
-  ).container
+  return mount(<IssueMarkdown>{body}</IssueMarkdown>)
 }
 
 function renderDesign(body: string) {
-  return render(
-    <TooltipProvider>
-      <Markdown>{body}</Markdown>
-    </TooltipProvider>,
-  ).container
+  return mount(<Markdown>{body}</Markdown>)
 }
 
 function paragraphs(container: HTMLElement) {
@@ -41,9 +38,8 @@ describe('IssueMarkdown line breaks', () => {
     expect(container.querySelector('br')).toBeNull()
   })
 
-  it('does not double a CommonMark hard break', () => {
-    expect(renderIssue('one  \ntwo').querySelectorAll('br')).toHaveLength(1)
-    expect(renderIssue('one\\\ntwo').querySelectorAll('br')).toHaveLength(1)
+  it.each(['one  \ntwo', 'one\\\ntwo'])('does not double the CommonMark hard break %j', (body) => {
+    expect(renderIssue(body).querySelectorAll('br')).toHaveLength(1)
   })
 
   it('breaks the lines of a quote and keeps the quote whole', () => {
@@ -157,15 +153,13 @@ function ThreadComment({ body }: { body: string }) {
 
 describe('IssueMarkdown with removed attachments', () => {
   it('keeps both the removed placeholder and the line break', () => {
-    const container = render(
-      <TooltipProvider>
-        <ThreadComment
-          body={
-            'before\n![old.png](/api/issues/i1/attachments/gone)\n![new.png](/api/issues/i1/attachments/kept)\n```mermaid\ngraph TD\n```'
-          }
-        />
-      </TooltipProvider>,
-    ).container
+    const container = mount(
+      <ThreadComment
+        body={
+          'before\n![old.png](/api/issues/i1/attachments/gone)\n![new.png](/api/issues/i1/attachments/kept)\n```mermaid\ngraph TD\n```'
+        }
+      />,
+    )
     expect(container.querySelector('.iss-file-removed-inline')?.textContent).toContain('old.png')
     expect(container.querySelector('img')?.getAttribute('src')).toBe(
       '/api/issues/i1/attachments/kept',
