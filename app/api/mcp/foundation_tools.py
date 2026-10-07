@@ -2489,9 +2489,9 @@ def register_foundation_tools(
     @_with_paid_fetch_guidance
     async def wallet_paid_fetch(
         url: str,
-        max_amount_usd: str,
         purpose: str,
         expected_deliverable: str,
+        max_amount_usd: str = "",
         method: str = "GET",
         body: str = "",
         headers: dict[str, str] | None = None,
@@ -2518,7 +2518,7 @@ def register_foundation_tools(
 
         Args:
             url: HTTPS URL to fetch.
-            max_amount_usd: Most you will pay for this request, e.g. "0.25".
+            max_amount_usd: Most you will pay for this request, e.g. "0.25". Required to buy; a quote_only call may omit it.
             purpose: An honest explanation of how this purchase contributes to the mandate's task; call wallet_status first to read the task.
             expected_deliverable: What the response should contain.
             method: HTTP method, default GET.

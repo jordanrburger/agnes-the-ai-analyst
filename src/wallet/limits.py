@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 from src.wallet.refusals import Refusal
 
@@ -25,6 +26,16 @@ class ReservationSettings:
     duplicate_window_s: int
     max_purchase_atomic: int
     reserved_lease_s: int
+
+
+def per_purchase_checks(
+    mandate: Mapping[str, Any], merchant: Mapping[str, Any] | None, max_purchase_atomic: int
+) -> list[LimitCheck]:
+    caps = [mandate.get("per_purchase_cap_atomic"), merchant.get("published_max_atomic") if merchant else None]
+    bounded = [c for c in caps if c is not None]
+    checks = [LimitCheck(Refusal.over_purchase_cap, min(bounded), Usage(0, 0))] if bounded else []
+    checks.append(LimitCheck(Refusal.over_instance_ceiling, max_purchase_atomic, Usage(0, 0)))
+    return checks
 
 
 def first_violation(amount: int, checks: Iterable[LimitCheck]) -> Refusal | None:
