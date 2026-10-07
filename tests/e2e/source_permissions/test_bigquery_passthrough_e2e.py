@@ -43,8 +43,10 @@ QUERIES = {
     "src_hr.employees (přímo)": ("SELECT COUNT(*) FROM hr_employees", "scalar"),
 }
 
+IAM_PROBE = "testIamPermissions(getData)"
+
 NOT_RUN_AS_MATRIX_QUERIES = {
-    "testIamPermissions(getData)": "an IAM permission probe, not a query through run_catalog_query",
+    IAM_PROBE: "an IAM permission probe, checked by test_every_persona_holds_exactly_the_recorded_get_data_permissions",
     "v_employees SELECT * (real)": "prose cell; exercised by SELECT_STAR_REAL",
 }
 
@@ -185,41 +187,30 @@ class _NoRowsAnalytics:
 
 
 def _register_tables(tables: dict[str, tuple[str, str]] | None = None, pins: dict[str, str] | None = None) -> None:
-    from src.db import get_system_db
-    from src.repositories.table_registry import TableRegistryRepository
+    from src.repositories import table_registry_repo
 
-    conn = get_system_db()
-    try:
-        repo = TableRegistryRepository(conn)
-        for name, (dataset, table) in (tables or TABLES).items():
-            repo.register(
-                id=f"bq.{dataset}.{table}",
-                name=name,
-                source_type="bigquery",
-                bucket=dataset,
-                source_table=table,
-                query_mode="remote",
-                connection_id=(pins or {}).get(name),
-            )
-    finally:
-        conn.close()
+    repo = table_registry_repo()
+    for name, (dataset, table) in (tables or TABLES).items():
+        repo.register(
+            id=f"bq.{dataset}.{table}",
+            name=name,
+            source_type="bigquery",
+            bucket=dataset,
+            source_table=table,
+            query_mode="remote",
+            connection_id=(pins or {}).get(name),
+        )
 
 
 def _seed_personas() -> dict[str, dict]:
-    from src.db import SYSTEM_ADMIN_GROUP, get_system_db
-    from src.repositories import users_repo
-    from src.repositories.user_group_members import UserGroupMembersRepository
-    from src.repositories.users import UserRepository
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
 
-    conn = get_system_db()
-    try:
-        admin_gid = conn.execute("SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]).fetchone()[0]
-        for persona in PERSONAS:
-            user_id = f"e2e_{persona}"
-            UserRepository(conn).create(id=user_id, email=f"{persona}@personas.example.com", name=persona)
-            UserGroupMembersRepository(conn).add_member(user_id, admin_gid, source="system_seed")
-    finally:
-        conn.close()
+    admin_gid = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)["id"]
+    for persona in PERSONAS:
+        user_id = f"e2e_{persona}"
+        users_repo().create(id=user_id, email=f"{persona}@personas.example.com", name=persona)
+        user_group_members_repo().add_member(user_id, admin_gid, source="system_seed")
     return {persona: users_repo().get_by_id(f"e2e_{persona}") for persona in PERSONAS}
 
 
@@ -349,6 +340,27 @@ def test_expectation_matches_the_measured_sandbox():
     for persona in PERSONAS:
         for label in QUERIES:
             assert EXPECTED[persona][label] == MEASURED[persona]["queries"][label], (persona, label)
+        assert EXPECTED[persona][IAM_PROBE] == MEASURED[persona][IAM_PROBE], persona
+
+
+@requires_sandbox
+@pytest.mark.parametrize("persona", PERSONAS)
+def test_every_persona_holds_exactly_the_recorded_get_data_permissions(persona_tokens, persona):
+    import httpx
+
+    project = os.environ[PROJECT_ENV]
+    held = {}
+    for path in EXPECTED[persona][IAM_PROBE]:
+        dataset, table = path.split("/")
+        response = httpx.post(
+            f"https://bigquery.googleapis.com/bigquery/v2/projects/{project}/datasets/{dataset}/tables/{table}:testIamPermissions",
+            headers={"Authorization": f"Bearer {persona_tokens[persona]}"},
+            json={"permissions": ["bigquery.tables.getData"]},
+            timeout=60,
+        )
+        assert response.status_code == 200, (persona, path, response.status_code, response.text[:300])
+        held[path] = "yes" if response.json().get("permissions") else "no"
+    assert held == EXPECTED[persona][IAM_PROBE]
 
 
 def test_every_matrix_row_is_run_or_deliberately_not():
@@ -886,12 +898,11 @@ def test_a_backticked_path_shadowed_by_an_alias_is_still_read_as_a_table(split_s
 def _non_admin_reader_of(table_id: str) -> dict:
     from src.db import get_system_db
     from src.repositories import users_repo
-    from src.repositories.users import UserRepository
     from tests.conftest import grant_table_via_package
 
+    users_repo().create(id="e2e_reader", email="reader@personas.example.com", name="reader")
     conn = get_system_db()
     try:
-        UserRepository(conn).create(id="e2e_reader", email="reader@personas.example.com", name="reader")
         grant_table_via_package(conn, table_id, "e2e_reader", group_name="e2e-readers")
     finally:
         conn.close()
