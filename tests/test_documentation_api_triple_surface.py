@@ -3337,6 +3337,14 @@ _EXEMPT: dict[str, str] = {
     # Artifacts: every web-UI action is on CLI and MCP too (wave 3, item 3)
     # and sits in _COHORT above. What stays here is not an action a user
     # takes: the compare modal's frame credential and link resolution.
+    "/api/users/summary": (
+        "browser-only admin UI support for the /admin/users page's headline strip "
+        "(total accounts, allowed sign-in domains, Google-synced group count): the "
+        "same three numbers the page used to render server-side. Each is already "
+        "reachable on the other surfaces through `agnes admin list-users`, the "
+        "instance config and the group listing, so a CLI or MCP wrapper would only "
+        "restate them"
+    ),
     "/api/chat/sessions/{chat_id}/open-in-full-chat": (
         "legacy-only UI helper: copies an `artifact-companion` conversation (the retired "
         "Ask Agnes page's chat; no new one is created) into a new full-policy chat "

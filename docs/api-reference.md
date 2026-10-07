@@ -7188,6 +7188,7 @@ fanned out into group members' installs and cannot be uninstalled
 ### `/api/users` — User administration
 
 - /api/users
+- /api/users/summary
 - /api/users/{user_id}
 - /api/users/{user_id}/activate
 - /api/users/{user_id}/deactivate

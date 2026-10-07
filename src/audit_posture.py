@@ -1831,6 +1831,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/service-accounts/{service_account_id}/artifact-audience": "exempt:ui_support",
     # -- app.api.users --
     "GET /api/users": "exempt:ui_support",
+    "GET /api/users/summary": "exempt:ui_support",
     "GET /api/users/{user_id}": "exempt:ui_support",
     # -- app.api.v2_catalog --
     "GET /api/v2/catalog": "catalog.list",

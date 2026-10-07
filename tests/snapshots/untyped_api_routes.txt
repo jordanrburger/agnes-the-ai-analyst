@@ -431,7 +431,6 @@ POST /api/upload/audit-events
 POST /api/upload/local-md
 POST /api/upload/sessions
 POST /api/user/cowork-bundle
-POST /api/users/{user_id}/reset-password
 POST /api/v1/agents
 POST /api/v1/agents/run-due
 POST /api/v1/agents/{agent_id}/tokens

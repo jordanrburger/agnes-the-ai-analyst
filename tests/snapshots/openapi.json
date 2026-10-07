@@ -21675,6 +21675,10 @@
       },
       "GroupBrief": {
         "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -21696,7 +21700,8 @@
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "display_name"
         ],
         "title": "GroupBrief",
         "type": "object"
@@ -34432,6 +34437,24 @@
         "title": "RescopeSurfaceResponse",
         "type": "object"
       },
+      "ResetPasswordResponse": {
+        "properties": {
+          "email_sent": {
+            "title": "Email Sent",
+            "type": "boolean"
+          },
+          "reset_url": {
+            "title": "Reset Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reset_url",
+          "email_sent"
+        ],
+        "title": "ResetPasswordResponse",
+        "type": "object"
+      },
       "ResolveBody": {
         "properties": {
           "note": {
@@ -44446,6 +44469,32 @@
           "created_at"
         ],
         "title": "UserResponse",
+        "type": "object"
+      },
+      "UsersSummaryResponse": {
+        "properties": {
+          "allowed_domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Domains",
+            "type": "array"
+          },
+          "google_synced_group_count": {
+            "title": "Google Synced Group Count",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "allowed_domains",
+          "google_synced_group_count"
+        ],
+        "title": "UsersSummaryResponse",
         "type": "object"
       },
       "ValidateGwsBody": {
@@ -109946,6 +109995,62 @@
         ]
       }
     },
+    "/api/users/summary": {
+      "get": {
+        "description": "Headline numbers for the /admin/users page: total accounts, the\nsign-in domains the instance allows, and how many groups the Google\nWorkspace sync owns.",
+        "operationId": "users_summary_api_users_summary_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsersSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Users Summary",
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/api/users/{user_id}": {
       "delete": {
         "operationId": "delete_user_api_users__user_id__delete",
@@ -110311,7 +110416,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ResetPasswordResponse"
+                }
               }
             },
             "description": "Successful Response"
