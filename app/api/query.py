@@ -81,7 +81,7 @@ from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
 from src.sql_ident import quote_ident
 from src.sql_length import SqlTooLongError, check_sql_length
 from src.sql_masking import strip_trailing_statement_separator, terminate_subquery_body
-from src.sql_safe import SQL_INTROSPECTION_RE
+from src.sql_safe import SQL_EMBEDDED_CATALOG_STATEMENT_RE, SQL_INTROSPECTION_RE
 
 logger = logging.getLogger(__name__)
 
@@ -1649,6 +1649,28 @@ def _has_file_table_source(sql: str) -> bool:
     return False
 
 
+def _has_embedded_catalog_statement(sql: str) -> bool:
+    return SQL_EMBEDDED_CATALOG_STATEMENT_RE.search(_mask_sql_for_guard(sql.lower(), mask_comments=True)) is not None
+
+
+def _has_introspection_table_source(sql: str) -> bool:
+    try:
+        import sqlglot
+        from sqlglot import exp
+
+        statements = sqlglot.parse(sql, read="duckdb")
+    except Exception:
+        return False
+    for statement in statements:
+        if statement is None:
+            continue
+        for table in statement.find_all(exp.Table):
+            parts = (table.name, table.db, table.catalog)
+            if any(part and SQL_INTROSPECTION_RE.search(part.lower()) for part in parts):
+                return True
+    return False
+
+
 # Table functions whose target is SQL (or a table name) passed as a STRING.
 # They are invisible to every name-matching gate in this module: the non-admin
 # RBAC denylist below decides access by regex-matching view names in the SQL
@@ -1945,6 +1967,8 @@ def _assert_select_only(sql_lower: str) -> None:
             status_code=400,
             detail="File-path table sources are not allowed; query registered views by name",
         )
+    if _has_introspection_table_source(body) or _has_embedded_catalog_statement(body):
+        raise HTTPException(status_code=400, detail=_CATALOG_METADATA_MESSAGE)
     # Agnes's own access-policy functions (`agnes_hmac`) are registered on the
     # very connection this statement runs on, so a caller could otherwise call
     # them directly — and `agnes_hmac('alice@example.com')` next to a column
