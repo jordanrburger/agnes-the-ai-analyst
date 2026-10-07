@@ -9,12 +9,13 @@ with either a session token or an agent PAT scoped to that agent). READ-only
 management routes (`list`, `show`, `schedule list`, `memory list`) accept a
 user PAT as well as a session token (`require_session_or_user_pat`) so a
 normally-logged-in analyst can discover their own agents without a fresh
-interactive session; every mutating route stays session-token only.
+interactive session. ``update`` also accepts a full-surface user PAT.
 
 Each subcommand maps 1:1 to one HTTP endpoint:
 
   - ``list``      -> ``GET  /api/v1/agents``
   - ``create``     -> ``POST /api/v1/agents``
+  - ``update``     -> ``PUT  /api/v1/agents/{id}``
   - ``show``       -> ``GET  /api/v1/agents`` (list + filter by slug — the
                        management API only supports lookup by id, and an
                        extra id-lookup round trip buys nothing the list
@@ -55,8 +56,10 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from typing import Optional
 from urllib.parse import quote
 
+import click
 import typer
 from typer.core import TyperGroup
 
@@ -229,6 +232,19 @@ def _print_agent(row: dict) -> None:
     typer.echo(f"name:              {row.get('name')}")
     if row.get("description"):
         typer.echo(f"description:       {row['description']}")
+    for field in ("status", "role", "tone", "greeting"):
+        if row.get(field):
+            typer.echo(f"{field + ':':<19}{row[field]}")
+    binding = row.get("prompt_binding")
+    typer.echo("system_prompt:")
+    if binding:
+        git_path = binding.get("git_path") if isinstance(binding, dict) else None
+        typer.echo(f"  bound to the template repo file {git_path or '(unknown path)'}; the agent runs that file")
+        typer.echo("  Edit it in the template repo; agnes agent update --prompt-file cannot change it.")
+    else:
+        prompt = row.get("system_prompt") or row.get("instructions") or "(none)"
+        for line in prompt.splitlines():
+            typer.echo(f"  {line}")
     typer.echo(f"model:             {row.get('model') or 'server default (no model policy)'}")
     typer.echo(
         f"token_budget:      {row.get('token_budget_monthly') if row.get('token_budget_monthly') is not None else '(unbounded)'}"
@@ -302,15 +318,31 @@ def list_agents(as_json: bool = typer.Option(False, "--json")):
         )
 
 
+def _read_prompt_file(prompt_file: str) -> str:
+    if prompt_file == "-":
+        return sys.stdin.read().strip()
+    path = Path(prompt_file)
+    if not path.exists():
+        typer.echo(f"Error: prompt file not found: {path}", err=True)
+        raise typer.Exit(2)
+    return path.read_text(encoding="utf-8").strip()
+
+
 @agent_app.command("create")
 def create_agent(
     name: str = typer.Argument(..., help="Display name"),
-    slug: str = typer.Option(..., "--slug", help="Lowercase kebab-case unique id (immutable after creation)"),
-    prompt_file: str | None = typer.Option(None, "--prompt-file", help="Path to a file containing the system prompt"),
+    slug: str | None = typer.Option(None, "--slug", help="Lowercase kebab-case unique id (auto-derived when omitted)"),
+    description: str | None = typer.Option(None, "--description", help="Agent description"),
+    prompt_file: str | None = typer.Option(None, "--prompt-file", help="System prompt file (- reads stdin)"),
     model: str | None = typer.Option(
         None, "--model", help="Model override (omit for server default — no model policy)"
     ),
     budget: int | None = typer.Option(None, "--budget", help="Monthly token budget"),
+    role: str | None = typer.Option(None, "--role", help="Agent role"),
+    tone: str | None = typer.Option(None, "--tone", help="Response tone"),
+    greeting: str | None = typer.Option(None, "--greeting", help="Agent greeting"),
+    status: str | None = typer.Option(None, "--status", click_type=click.Choice(["draft", "ready"])),
+    template: str | None = typer.Option(None, "--template", help="Library Agent Template entity id"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a new agent.
@@ -319,17 +351,21 @@ def create_agent(
     memory) to `selected` server-side — use `agnes agent scope set` to grant
     specific resources.
     """
-    payload: dict = {"name": name, "slug": slug}
-    if prompt_file:
-        path = Path(prompt_file)
-        if not path.exists():
-            typer.echo(f"Error: prompt file not found: {path}", err=True)
-            raise typer.Exit(2)
-        payload["system_prompt"] = path.read_text(encoding="utf-8").strip()
-    if model is not None:
-        payload["model"] = model
-    if budget is not None:
-        payload["token_budget_monthly"] = budget
+    payload: dict = {"name": name}
+    fields = {
+        "slug": slug,
+        "description": description,
+        "model": model,
+        "token_budget_monthly": budget,
+        "role": role,
+        "tone": tone,
+        "greeting": greeting,
+        "status": status,
+        "template_entity_id": template,
+    }
+    payload.update({key: value for key, value in fields.items() if value is not None})
+    if prompt_file is not None:
+        payload["system_prompt"] = _read_prompt_file(prompt_file)
 
     resp = api_post("/api/v1/agents", json=payload)
     if resp.status_code != 201:
@@ -339,6 +375,79 @@ def create_agent(
         typer.echo(json.dumps(row, indent=2))
         return
     typer.echo(f"Created agent id={row.get('id')} slug={row.get('slug')} name={row.get('name')}")
+
+
+@agent_app.command("update")
+def update_agent(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    name: str | None = typer.Option(None, "--name", help="Display name"),
+    description: str | None = typer.Option(None, "--description", help="Agent description (empty clears it)"),
+    prompt_file: str | None = typer.Option(None, "--prompt-file", help="System prompt file (- reads stdin)"),
+    model: str | None = typer.Option(None, "--model", help="Model override"),
+    clear_model: bool = typer.Option(False, "--clear-model", help="Use the server default model"),
+    budget: int | None = typer.Option(None, "--budget", help="Monthly token budget"),
+    clear_budget: bool = typer.Option(False, "--clear-budget", help="Remove the monthly token budget"),
+    role: str | None = typer.Option(None, "--role", help="Agent role"),
+    tone: str | None = typer.Option(None, "--tone", help="Response tone"),
+    greeting: str | None = typer.Option(None, "--greeting", help="Agent greeting"),
+    status: str | None = typer.Option(None, "--status", click_type=click.Choice(["draft", "ready"])),
+    memory_write_mode: str | None = typer.Option(
+        None, "--memory-write-mode", click_type=click.Choice(["off", "propose", "auto"])
+    ),
+    plugins_mode: str | None = typer.Option(None, "--plugins-mode", click_type=click.Choice(["all", "selected"])),
+    connections_mode: str | None = typer.Option(
+        None, "--connections-mode", click_type=click.Choice(["all", "selected"])
+    ),
+    tables_mode: str | None = typer.Option(None, "--tables-mode", click_type=click.Choice(["all", "selected"])),
+    memory_mode: str | None = typer.Option(None, "--memory-mode", click_type=click.Choice(["all", "selected"])),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Update an agent's settings using an interactive session or your own full-surface personal token."""
+    for value, clear, option in ((model, clear_model, "model"), (budget, clear_budget, "budget")):
+        if value is not None and clear:
+            typer.echo(f"Error: --{option} and --clear-{option} cannot be used together.", err=True)
+            raise typer.Exit(2)
+    fields = {
+        "name": name,
+        "description": description,
+        "model": model,
+        "token_budget_monthly": budget,
+        "role": role,
+        "tone": tone,
+        "greeting": greeting,
+        "status": status,
+        "memory_write_mode": memory_write_mode,
+        "plugins_mode": plugins_mode,
+        "connections_mode": connections_mode,
+        "tables_mode": tables_mode,
+        "memory_mode": memory_mode,
+    }
+    payload = {key: value for key, value in fields.items() if value is not None}
+    if description == "":
+        payload["description"] = None
+    if clear_model:
+        payload["model"] = None
+    if clear_budget:
+        payload["token_budget_monthly"] = None
+    if prompt_file is not None:
+        payload["system_prompt"] = _read_prompt_file(prompt_file)
+    if not payload:
+        typer.echo(
+            "Error: supply at least one change: --name, --description, --prompt-file, --model, --clear-model, "
+            "--budget, --clear-budget, --role, --tone, --greeting, --status, --memory-write-mode, "
+            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode.",
+            err=True,
+        )
+        raise typer.Exit(2)
+    agent = _resolve_agent(slug)
+    resp = api_put(f"/api/v1/agents/{agent['id']}", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2))
+        return
+    _print_agent(row)
 
 
 @agent_app.command("show")
@@ -970,12 +1079,12 @@ def ask(
     payload: dict = {"input": prompt, "timeout_s": server_timeout}
     if background:
         payload["background"] = True
-    retry = f"agnes agent ask {shlex.quote(slug)} {shlex.quote(prompt)} --idempotency-key {key}"
+    retry = f"agnes agent ask {shlex.quote(slug)} <the same message> --idempotency-key {key}"
     if timeout is not None:
         retry += f" --timeout {timeout}"
     if background:
         retry += " --background"
-    typer.echo(f"idempotency key: {key}. If the connection drops, rerun exactly: {retry}", err=True)
+    typer.echo(f"idempotency key: {key}. If the connection drops, rerun with the same message: {retry}", err=True)
     resp = api_post(
         f"/api/v1/agents/{target}/responses",
         json=payload,

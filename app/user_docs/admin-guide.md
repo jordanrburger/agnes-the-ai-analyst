@@ -49,7 +49,7 @@ The flow offers:
 | BigQuery | Live queries, no copy |
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
-| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config) |
+| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Server config](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector; people upload files through the [Library](/library) |
 

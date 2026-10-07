@@ -414,9 +414,25 @@ def wallet_buy(
         raise typer.Exit(1)
 
 
+_FUNDS_TEXT = {
+    "real": "REAL USDC, purchases spend real money",
+    "test": "testnet, test USDC with no monetary value",
+}
+
+
+def _network_line(status: dict) -> str:
+    label = status.get("network_label")
+    if not label:
+        return "Network: unknown"
+    caip2 = status.get("network_caip2")
+    where = f"{label} ({caip2})" if caip2 else label
+    funds = _FUNDS_TEXT.get(str(status.get("funds")))
+    return f"Network: {where}, {funds}" if funds else f"Network: {where}"
+
+
 @wallet_app.command("status")
 def wallet_status(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
-    """This agent's Spending Mandate: task, remaining and outstanding USD, recent purchases (agent PAT)."""
+    """This agent's Spending Mandate: task, remaining and outstanding USD, recent purchases, and the wallet's network with whether it spends real money (agent PAT)."""
     resp = api_get(f"{_API}/status")
     if resp.status_code != 200:
         _fail(resp)
@@ -424,6 +440,7 @@ def wallet_status(as_json: bool = typer.Option(False, "--json", help="Machine-re
     if as_json:
         typer.echo(json.dumps(status, indent=2))
         return
+    typer.echo(_network_line(status))
     if not status.get("mandate_id"):
         typer.echo("No active Spending Mandate.")
     else:

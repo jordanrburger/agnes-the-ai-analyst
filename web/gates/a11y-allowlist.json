@@ -111,13 +111,6 @@
         "reason": "third-party CodeMirror widget internals: the library injects this element itself, so the fix belongs upstream or in how the editor is mounted — not in the page template."
       }
     ],
-    "/admin/studio/suggestions": [
-      {
-        "id": "aria-required-children",
-        "target": ".sug-toolbar",
-        "reason": "the status filter is a role=\"tablist\" whose children are plain <button>s rather than role=\"tab\". Either the children take the role or the container drops it — a decision about this toolbar's semantics, not a one-line attribute edit."
-      }
-    ],
     "/documentation/api": [
       {
         "id": "scrollable-region-focusable",

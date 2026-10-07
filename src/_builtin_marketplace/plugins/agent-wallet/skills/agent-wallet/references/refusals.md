@@ -24,7 +24,7 @@ call; fix the cause, pick another path or ask the person. Who fixes a wallet, al
 | `over_max_amount` | The price is above your `max_amount_usd` | Re-quote; raise `max_amount_usd` only if the answer is worth it |
 | `over_purchase_cap` | The price is above the mandate's per-purchase cap or the merchant's own published maximum, whichever is lower | Find which one binds: the person can raise the mandate cap, but not the merchant's maximum; then choose a cheaper request or another service |
 | `over_instance_ceiling` | The price is above the instance's per-purchase ceiling | Choose a cheaper service; an admin owns the ceiling |
-| `unsupported_terms`, `payee_mismatch` | The merchant asked for something the wallet does not do (only the exact scheme, USDC, on the wallet's network), or the payee changed | Do not retry; choose another service |
+| `unsupported_terms`, `payee_mismatch` | The merchant asked for something the wallet does not do (only the exact scheme, USDC, on the wallet's network), or the payee changed. The detail names the wallet's network and what the merchant offered | Do not retry; choose another service, ideally one on the wallet's network (`wallet_status` names it) |
 | `purchase_in_flight` | Another purchase on this mandate is being reserved, or this key's own purchase is still reserved | Wait a moment, then retry with the same idempotency key; do not start another purchase meanwhile |
 | `duplicate_intent` | The same request ran moments ago under another idempotency key | Use that earlier call's result (retry with its key) instead of buying again; a person can check `agnes wallet purchases` |
 | `purchase_released` | This key's purchase was released before payment | Retry with a new idempotency key |

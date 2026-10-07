@@ -55,7 +55,7 @@ from src.access_policy import (
 )
 from src.access_policy_udf import POLICY_UDF_NAMES
 from src.audit_helpers import client_kind_from_user
-from src.db import _open_duckdb, get_analytics_db_readonly
+from src.db import _open_duckdb, discard_local_views_snapshot, get_analytics_db_readonly, local_view_names
 from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.googlesql_lexer import googlesql_hidden_spans
 from src.query_deadline import arm_query_deadline
@@ -837,12 +837,8 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed) -> None:
     # (resource_grants.resource_id); DuckDB master views are named by registry
     # display `name`, so map name->id to compare apples to apples (avoids the
     # over-deny when id != name — Devin Review iter #5 on PR #168).
-    all_views = {
-        row[0]
-        for row in analytics.execute(
-            "SELECT table_name FROM information_schema.tables WHERE table_type='VIEW'"
-        ).fetchall()
-    }
+    all_views = local_view_names(analytics)
+    discard_local_views_snapshot(analytics)
     allowed_ids = set(allowed)
     registry_rows = table_registry_repo().list_all()
     allowed_view_names = {
@@ -3680,12 +3676,10 @@ def _databricks_attach_views_available(sql_lower: str, rows: list[dict] | None =
         if not referenced:
             return False
         analytics = get_analytics_db_readonly()
-        views = {
-            row[0].lower()
-            for row in analytics.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_type='VIEW'"
-            ).fetchall()
-        }
+        try:
+            views = {name.lower() for name in local_view_names(analytics)}
+        finally:
+            analytics.close()
         return all(n.lower() in views for n in referenced)
     except Exception:
         # No catalog, no ATTACH — the caller's refusal branch is the safe answer.

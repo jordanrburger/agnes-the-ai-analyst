@@ -104,8 +104,9 @@ two-hour merge.
   shows the selection and the reason without running anything.
 - **`--lane fast`** (2:57 for 12 989 tests; 1:59 with `AGNES_TEST_MAX_WORKERS=10`) is everything under the ~150 ms floor
   a test pays the moment it builds a `system.duckdb`, **plus every test with no
-  recorded duration** — so the test you just wrote is always in the lane, even
-  if it is slow.
+  recorded duration in a file your branch changed** — so the test you just wrote
+  is always in the lane, even if it is slow. An unrecorded test in a file you did
+  not touch is judged by its file's (or directory's) recorded tests.
 
 Both print the lane in the pytest header and a kept/deselected line in the
 summary. Quote that line, not just "green": a lane passing is a different claim

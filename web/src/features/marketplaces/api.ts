@@ -3,6 +3,7 @@ import { unwrap } from '../../api/errors'
 import type {
   AdminDisableResponse,
   CreateMarketplaceRequest,
+  GrantResponse,
   Marketplace,
   MarketplaceSyncResult,
   Plugin,
@@ -16,6 +17,12 @@ export function marketplacesApi(api: ApiClient) {
       unwrap(
         api.GET('/api/marketplaces/{marketplace_id}/plugins', {
           params: { path: { marketplace_id } },
+        }),
+      ),
+    pluginGrants: (): Promise<GrantResponse[]> =>
+      unwrap(
+        api.GET('/api/admin/grants', {
+          params: { query: { resource_type: 'marketplace_plugin' } },
         }),
       ),
     create: (body: CreateMarketplaceRequest): Promise<Marketplace> =>

@@ -813,10 +813,10 @@ _BROKER_REASON = (
 )
 _AGENT_DETAIL_REASON = (
     "single-agent detail/update/delete (agent-api V1a) — DELETE is reachable "
-    "via `agnes agent delete`; GET/PUT have no dedicated CLI verb (`agnes "
-    "agent show` reads from the list response, `/api/v1/agents` in _COHORT, "
-    "rather than this id route, and there is no `agent update` subcommand "
-    "yet). No MCP analogue by design: `agent_list` already covers read, and "
+    "via `agnes agent delete`; PUT is reachable via `agnes agent update`. "
+    "GET has no dedicated CLI verb (`agnes agent show` reads from the list "
+    "response, `/api/v1/agents` in _COHORT, rather than this id route). "
+    "No MCP analogue by design: `agent_list` already covers read, and "
     "updating/deleting one's own agent profile is a deliberate, low-frequency "
     "admin action better done interactively (CLI/web) than via an "
     "agent-callable tool."

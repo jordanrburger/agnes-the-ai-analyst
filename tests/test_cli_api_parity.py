@@ -2396,3 +2396,66 @@ class TestSourceCredentialDisconnectParity:
         assert delta_api[2] == [
             ("source_connection:bigquery", {"connection": "bigquery", "deleted": True, "revoked": True})
         ]
+
+
+class TestAgentUpdateParity:
+    @pytest.mark.parametrize(
+        ("payload", "options"),
+        [
+            (
+                {"name": "Renamed", "tone": "Friendly", "status": "draft"},
+                ["--name", "Renamed", "--tone", "Friendly", "--status", "draft"],
+            ),
+            (
+                {"description": None, "model": None, "token_budget_monthly": None},
+                ["--description", "", "--clear-model", "--clear-budget"],
+            ),
+        ],
+    )
+    def test_update_parity(self, parity_env, monkeypatch, payload, options):
+        from src.repositories import agents_repo
+
+        client = parity_env["client"]
+        token = parity_env["admin_token"]
+        _patch_cli_to_testclient(monkeypatch, ["cli.commands.agent"], client, token)
+        response = client.post(
+            "/api/v1/agents",
+            json={
+                "name": "Original",
+                "slug": "settings-parity",
+                "description": "Original description",
+                "model": "claude-x",
+                "token_budget_monthly": 1000,
+            },
+            headers=_auth(token),
+        )
+        assert response.status_code == 201, response.text
+        agent_id = response.json()["id"]
+        before = agents_repo().get_by_id(agent_id)
+        fields = ["name", "slug", "description", "model", "token_budget_monthly", "tone", "status"]
+
+        def snapshot():
+            conn = get_system_db()
+            try:
+                row = conn.execute(
+                    "SELECT name, slug, description, model, token_budget_monthly, tone, status "
+                    "FROM agents WHERE id = ?",
+                    [agent_id],
+                ).fetchone()
+                return tuple(row), _snapshot_audit_actions(conn, prefix="agent.update")
+            finally:
+                conn.close()
+
+        response = client.put(f"/api/v1/agents/{agent_id}", json=payload, headers=_auth(token))
+        assert response.status_code == 200, response.text
+        delta_api = snapshot()
+        agents_repo().update(agent_id, **{key: before[key] for key in fields})
+        conn = get_system_db()
+        _reset_audit_log(conn)
+        conn.close()
+        parity_env["run_cli"](["agent", "update", "settings-parity", *options])
+        delta_cli = snapshot()
+        assert delta_api == delta_cli
+        assert delta_api[1] == ["agent.update|agent:<id>"]
+        for field, value in payload.items():
+            assert delta_api[0][fields.index(field)] == value
