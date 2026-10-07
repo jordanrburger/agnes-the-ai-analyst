@@ -15,6 +15,7 @@ const ROW = {
   owner_state: 'active',
   reach: { kind: 'all', knowledge: 0, plugins: 0 },
   shares: [],
+  pending_shares: [],
   shares_known: true,
   live_tokens: 0,
   tokens_known: true,
@@ -35,6 +36,12 @@ describe('AGENT_FACETS', () => {
 
   it('buckets unreadable sharing as Unknown, not owner only', () => {
     expect(facetValues('shared', { ...ROW, shares_known: false })).toEqual(['Unknown'])
+  })
+
+  it('buckets agents with waiting requests under Waiting for approval', () => {
+    expect(facetValues('waiting', ROW)).toEqual([])
+    const waiting = { ...ROW, pending_shares: [{ request_id: 'r1' }] } as unknown as AdminAgentRow
+    expect(facetValues('waiting', waiting)).toEqual(['Waiting for approval'])
   })
 
   it('buckets unreadable tokens as Unknown, not no live tokens', () => {

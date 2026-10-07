@@ -1,5 +1,6 @@
-import { Badge } from '@keboola/design'
+import { Badge, ButtonInline } from '@keboola/design'
 import { RowActions, type Column, type Facet, type RowAction } from '../../patterns'
+import { PendingBlock, type PendingActions } from './PendingBlock'
 import type { AdminAgentRow } from './types'
 
 const OWNER_FACET: Record<AdminAgentRow['owner_state'], string> = {
@@ -12,6 +13,8 @@ const OWNER_FACET: Record<AdminAgentRow['owner_state'], string> = {
 
 export const LEAVER_FACET_KEY = 'leaver'
 export const LEAVER_FACET_VALUE = 'Left behind only'
+export const WAITING_FACET_KEY = 'waiting'
+export const WAITING_FACET_VALUE = 'Waiting for approval'
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
@@ -55,6 +58,11 @@ export const AGENT_FACETS: Facet<AdminAgentRow>[] = [
     key: LEAVER_FACET_KEY,
     label: 'Left behind',
     values: (r) => (isLeftBehind(r) ? [LEAVER_FACET_VALUE] : []),
+  },
+  {
+    key: WAITING_FACET_KEY,
+    label: 'Waiting for approval',
+    values: (r) => (r.pending_shares.length > 0 ? [WAITING_FACET_VALUE] : []),
   },
 ]
 
@@ -104,11 +112,19 @@ function RoleLine({ row }: { row: AdminAgentRow }) {
   )
 }
 
-function AgentCell({ row }: { row: AdminAgentRow }) {
+function AgentCell({ row, onOpen }: { row: AdminAgentRow; onOpen: (row: AdminAgentRow) => void }) {
   return (
     <>
       <div>
-        <strong>{row.name}</strong> <StatusPill row={row} />
+        <ButtonInline
+          type="button"
+          className="tw:font-semibold"
+          aria-label={`Open “${row.name}”`}
+          onClick={() => onOpen(row)}
+        >
+          {row.name}
+        </ButtonInline>{' '}
+        <StatusPill row={row} />
       </div>
       <RoleLine row={row} />
     </>
@@ -207,11 +223,28 @@ function ReachCell({ row }: { row: AdminAgentRow }) {
   )
 }
 
-function WhoCell({ row }: { row: AdminAgentRow }) {
+function WhoCell({ row, pending }: { row: AdminAgentRow; pending: PendingActions }) {
+  const requests = row.pending_shares.map((request) => (
+    <PendingBlock key={request.request_id} row={row} request={request} actions={pending} />
+  ))
+  const blocks = requests.length > 0 && (
+    <div className="tw:mt-2 tw:flex tw:flex-col tw:gap-2">{requests}</div>
+  )
   if (!row.shares_known) {
-    return <small title="The grants table could not be read">Unknown</small>
+    return (
+      <>
+        <small title="The grants table could not be read">Unknown</small>
+        {blocks}
+      </>
+    )
   }
-  if (row.shares.length === 0) return <small>Owner only</small>
+  if (row.shares.length === 0)
+    return (
+      <>
+        <small>Owner only</small>
+        {blocks}
+      </>
+    )
   const names = row.shares.map((s) => s.group ?? '')
   return (
     <>
@@ -223,6 +256,7 @@ function WhoCell({ row }: { row: AdminAgentRow }) {
           {' · paused while the owner is deactivated'}
         </small>
       )}
+      {blocks}
     </>
   )
 }
@@ -245,37 +279,44 @@ function TokensCell({ row }: { row: AdminAgentRow }) {
   return <small>0</small>
 }
 
-export const AGENT_COLUMNS: Column<AdminAgentRow>[] = [
-  {
-    id: 'agent',
-    header: 'Agent',
-    cell: (r) => <AgentCell row={r} />,
-  },
-  {
-    id: 'owner',
-    header: 'Owner',
-    headTitle: 'The person whose access this agent runs on',
-    cell: (r) => <OwnerCell row={r} />,
-  },
-  {
-    id: 'reach',
-    header: 'Reach',
-    headTitle: "How much of the owner's access the agent can reach",
-    cell: (r) => <ReachCell row={r} />,
-  },
-  {
-    id: 'who',
-    header: 'Who can use it',
-    headTitle: "Groups granted this agent — they use it on the owner's access",
-    cell: (r) => <WhoCell row={r} />,
-  },
-  {
-    id: 'tokens',
-    header: 'Tokens',
-    headTitle: 'Agent tokens still live for this agent',
-    cell: (r) => <TokensCell row={r} />,
-  },
-]
+export interface AgentColumnHandlers {
+  onOpen: (row: AdminAgentRow) => void
+  pending: PendingActions
+}
+
+export function agentColumns(h: AgentColumnHandlers): Column<AdminAgentRow>[] {
+  return [
+    {
+      id: 'agent',
+      header: 'Agent',
+      cell: (r) => <AgentCell row={r} onOpen={h.onOpen} />,
+    },
+    {
+      id: 'owner',
+      header: 'Owner',
+      headTitle: 'The person whose access this agent runs on',
+      cell: (r) => <OwnerCell row={r} />,
+    },
+    {
+      id: 'reach',
+      header: 'Reach',
+      headTitle: "How much of the owner's access the agent can reach",
+      cell: (r) => <ReachCell row={r} />,
+    },
+    {
+      id: 'who',
+      header: 'Who can use it',
+      headTitle: "Groups granted this agent — they use it on the owner's access",
+      cell: (r) => <WhoCell row={r} pending={h.pending} />,
+    },
+    {
+      id: 'tokens',
+      header: 'Tokens',
+      headTitle: 'Agent tokens still live for this agent',
+      cell: (r) => <TokensCell row={r} />,
+    },
+  ]
+}
 
 export interface AgentActionHandlers {
   onRevoke: (row: AdminAgentRow) => void
@@ -338,3 +379,12 @@ export function leaverText(count: number, tokens: number) {
     </>
   )
 }
+
+export function pendingText(count: number): string {
+  return count === 1
+    ? '1 request to share an agent is waiting for you.'
+    : `${count} requests to share an agent are waiting for you.`
+}
+
+export const PENDING_UNREADABLE_TEXT =
+  "Share requests couldn't be loaded, so waiting requests aren't shown. Reload to try again."
