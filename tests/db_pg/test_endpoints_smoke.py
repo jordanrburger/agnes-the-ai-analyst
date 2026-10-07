@@ -4596,7 +4596,6 @@ KNOWN_UNTESTED = {
     # tests/test_web_ask_landing.py.
     "GET /ask",
     "GET /catalog",
-    "GET /catalog/p/{slug}",
     # Semantic-layer browser (#853 + glossary) — covered by
     # tests/test_catalog_semantics_page.py.
     "GET /catalog/semantics",

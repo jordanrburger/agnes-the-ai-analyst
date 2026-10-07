@@ -330,7 +330,8 @@
     },
     {
       "path": "/catalog/p/{slug}",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Data package",
       "chrome": "app",
       "admin": false,

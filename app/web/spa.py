@@ -234,10 +234,19 @@ def _doc_page_exists(slug: str, user: dict[str, Any]) -> bool:
     return documentation.get_page(slug) is not None
 
 
-def _data_package_slug_exists(slug: str, user: dict[str, Any]) -> bool:
+def _data_package_slug_readable(slug: str, user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.api.stack_views import require_readable_package
+    from app.auth.dependencies import _get_db
     from src.repositories import data_packages_repo
 
-    return data_packages_repo().get_by_slug(slug) is not None
+    pkg = data_packages_repo().get_by_slug(slug)
+    if pkg is None:
+        return False
+    with contextmanager(_get_db)() as conn:
+        require_readable_package(user, pkg, conn)
+    return True
 
 
 def _store_submission_exists(submission_id: str, user: dict[str, Any]) -> bool:
@@ -315,7 +324,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "mcp_source": EntityLookup(exists=_mcp_source_exists, not_found="connection_not_found"),
     "mcp_tool": EntityLookup(exists=_mcp_tool_exists, not_found="mcp_tool_not_found"),
     "table": EntityLookup(exists=_table_exists, not_found="table_not_found"),
-    "data_package_by_slug": EntityLookup(exists=_data_package_slug_exists, not_found="data_package_not_found"),
+    "data_package_by_slug": EntityLookup(exists=_data_package_slug_readable, not_found="data_package_not_found"),
     "store_submission": EntityLookup(exists=_store_submission_exists, not_found="submission_not_found"),
     "wallet_purchase": EntityLookup(exists=_wallet_purchase_exists, not_found="purchase_not_found"),
     "wallet_person": EntityLookup(exists=_wallet_person_exists, not_found="user_not_found"),

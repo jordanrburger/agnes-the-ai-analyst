@@ -26403,31 +26403,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/catalog/p/{slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Catalog Package Detail
-         * @description Per-package drill-down — header + table list (Task 8.3 of v49 plan).
-         *
-         *     RBAC: admin god-mode or grant on this package. The page mirrors the
-         *     surface of ``GET /api/data-packages/{slug}`` (which carries the
-         *     telemetry emit + audit-log path) — the JS side also issues GET on
-         *     that endpoint so behavior is identical regardless of entry point.
-         */
-        get: operations["catalog_package_detail_catalog_p__slug__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/catalog/r/{slug}": {
         parameters: {
             query?: never;
@@ -95175,39 +95150,6 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    catalog_package_detail_catalog_p__slug__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
             cookie?: never;
         };
         requestBody?: never;
