@@ -213,6 +213,51 @@ class TestChainShape:
         assert self._delivers_after_adding("analyst1", status="draft") is False
         assert self._verify_detail() == "No package has reached anyone besides admins yet."
 
+    def test_an_unsubscribed_everyone_grant_does_not_hide_later_recipients(self, seeded_app, monkeypatch):
+        import app.instance_config as instance_config
+        from src.repositories import data_packages_repo, user_group_members_repo, users_repo
+
+        monkeypatch.setattr(instance_config, "get_stack_auto_membership", lambda: False)
+        group_id = self._granted_group()
+        user_group_members_repo().add_member("analyst1", group_id, source="admin")
+        packages = data_packages_repo()
+        optional_id = packages.create(
+            name="journey-optional",
+            slug="journey-optional",
+            description=None,
+            icon=None,
+            color=None,
+            created_by="admin1",
+        )
+        packages.add_table(optional_id, "journey_t", added_by="admin1")
+        required_id = next(p["id"] for p in packages.list() if p["slug"] == "journey-pkg")
+        grants = [
+            {"group_id": "everyone", "resource_id": optional_id, "requirement": "available", "scope": "everyone"},
+            {"group_id": group_id, "resource_id": required_id, "requirement": "required", "scope": "group"},
+        ]
+        active = [u for u in users_repo().list_all() if u.get("active", True)]
+        assert admin_dashboard._delivery(active, grants, {"admin1"})["delivers_to_person"] is True
+
+    def test_a_duckdb_grant_on_the_everyone_group_reaches_only_its_members(self, seeded_app):
+        from src.repositories import (
+            resource_grants_repo,
+            user_group_members_repo,
+            user_groups_repo,
+            users_repo,
+        )
+
+        everyone = next(g for g in user_groups_repo().list_all() if g.get("is_system") and g["name"] == "Everyone")
+        group_id = self._granted_group()
+        pkg_id = next(g["resource_id"] for g in resource_grants_repo().list_all() if g["group_id"] == group_id)
+        resource_grants_repo().create(everyone["id"], "data_package", pkg_id, requirement="required")
+        member_ids = {m["id"] for m in user_group_members_repo().list_members_for_group(everyone["id"])}
+        for uid in ("aaa1", "aaa2", "aaa3"):
+            users_repo().create(id=uid, email=f"{uid}@example.com", name=uid)
+            assert uid not in member_ids
+        users_repo().create(id="zzz9", email="zzz9@example.com", name="Member")
+        user_group_members_repo().add_member("zzz9", everyone["id"], source="admin")
+        assert admin_dashboard._area_people()["delivers_to_person"] is True
+
     def test_stack_resolution_is_bounded_however_many_people_are_granted(self, seeded_app, monkeypatch):
         from app.services import stack_resolver
         from src.repositories import user_group_members_repo, users_repo

@@ -540,7 +540,7 @@ def _area_people() -> dict:
         "groups": len(groups),
         "covered": covered_count,
         "uncovered": len(active_users) - covered_count,
-        **_delivery(active_users, grants, everyone_ids, admin_members),
+        **_delivery(active_users, grants, admin_members),
     }
 
 
@@ -550,7 +550,6 @@ _DELIVERY_CONFIRMATIONS = 3
 def _delivery(
     active_users: list[dict],
     grants: list[dict],
-    everyone_ids: set[str],
     admin_members: set[str],
 ) -> dict:
     from app.instance_config import get_stack_auto_membership
@@ -577,8 +576,8 @@ def _delivery(
     for grant in grants:
         if grant["resource_id"] not in deliverable:
             continue
-        if grant.get("scope") == EVERYONE or ("scope" not in grant and grant["group_id"] in everyone_ids):
-            audience = people
+        if grant.get("scope") == EVERYONE:
+            audience = set(people)
         else:
             audience = {m["id"] for m in members.list_members_for_group(grant["group_id"])} & people
         if grant.get("requirement") != "required" and not auto_membership:
