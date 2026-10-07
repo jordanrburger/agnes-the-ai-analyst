@@ -13,6 +13,25 @@ exactly one row: an image renders when this instance minted its URL, and
 every other image URL still renders as its own source text, which is what the
 renderer does with everything it declines.
 
+**Since 2026-10-07 the thread is React** (#3600), and this document's
+renderer half describes `issue_markdown.js`, which now renders session
+transcripts and artifact pages only. Bodies on `/me/issues` and
+`/admin/issues` render through `IssueMarkdown`
+(`web/src/features/issues/IssueMarkdown.tsx`): the design system's `Markdown`
+(react-markdown with GFM) plus two issue-only rules. A single newline is a
+line break and a blank line a paragraph, which keeps the reporter's Enter and
+a support reply's hard break visible; and a `mermaid`, `flint` or
+`flint-chart` fence and an inline `icon:<name>` stay code. The tier 1 table
+still holds, with CommonMark's own answers where the list under "What the
+renderer does that CommonMark does not" differs: a heading renders at its
+level, backslash escapes work, a quote takes lazy continuation lines, a task
+item is a disabled checkbox, a bare URL is a link, an unsafe link destination
+becomes an anchor with an empty `href`, and an image renders for any URL, not
+only a minted attachment. `web/src/features/issues/IssueMarkdown.test.tsx` is
+the renderer's half of the contract for the thread;
+`tests/test_issue_markdown_rendering.py` stays the check for
+`issue_markdown.js`.
+
 ## Why a table rather than a feature list
 
 The dialect was defined **twice, implicitly** — once by this renderer's
