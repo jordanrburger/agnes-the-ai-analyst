@@ -13945,13 +13945,6 @@ def artifacts_handoff(
     artifact = artifacts_repo().get_by_share_id(share)
     if artifact is None or artifact.get("status") == "trashed":
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
-    if reader_level(user, artifact) is None:
-        from src.artifacts import access_requests as _access_requests
-
-        if _access_requests.request_eligible(artifact, user):
-            return RedirectResponse(url=f"/artifacts-access?share={quote(share, safe='')}", status_code=302)
-        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
-
     # The view-as ticket cookie is `SameSite=Strict`, so it never rides the
     # cross-site redirect from the reader host: an admin who is viewing as
     # someone would silently be handed a session as THEMSELVES. Only an
@@ -13975,6 +13968,13 @@ def artifacts_handoff(
         )
         bounce.headers["cache-control"] = "no-store"
         return bounce
+
+    if reader_level(user, artifact) is None:
+        from src.artifacts import access_requests as _access_requests
+
+        if _access_requests.request_eligible(artifact, user):
+            return RedirectResponse(url=f"/artifacts-access?share={quote(share, safe='')}", status_code=302)
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
 
     ticket_payload = {
         "user_id": str(user["id"]),
