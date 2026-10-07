@@ -551,6 +551,27 @@ def get_value(*keys, default=None) -> Any:
     return current
 
 
+def get_mcp_oauth_redirect_uri_allowlist() -> list[str]:
+    defaults = [
+        "https://claude.ai/api/mcp/auth_callback",
+        "https://claude.com/api/mcp/auth_callback",
+        "claude://claude.ai/mcp-auth-callback/",
+        "https://vscode.dev/redirect",
+        "https://insiders.vscode.dev/redirect",
+        "https://chatgpt.com/connector_platform_oauth_redirect",
+        "https://chatgpt.com/connector/oauth/",
+        "https://www.cursor.com/agents/mcp/oauth/callback",
+        "cursor://anysphere.cursor-mcp/oauth/",
+    ]
+    value = get_value("mcp", "oauth_redirect_uri_allowlist", default=None)
+    if value is None:
+        return defaults
+    if not isinstance(value, list):
+        logger.warning("mcp.oauth_redirect_uri_allowlist must be a list; using the built-in list")
+        return defaults
+    return [item.strip() for item in value if isinstance(item, str) and item.strip()]
+
+
 def coerce_flag_value(raw: Any, default: bool = False) -> bool:
     """Shared truthy-parsing convention for every boolean config/env value in
     Agnes (mirrors the inline checks in :func:`get_studio_enabled`,

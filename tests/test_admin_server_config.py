@@ -2320,3 +2320,53 @@ class TestServerConfigCopyMatchesReality:
         assert len(_EDITABLE_SECTIONS) > 10
         assert "currently <strong>guardrails</strong> and <strong>library</strong>" not in body
         assert "_EDITABLE_SECTIONS" in body
+
+
+def test_mcp_redirect_allowlist_is_live_editable(seeded_app):
+    from app.instance_config import get_mcp_oauth_redirect_uri_allowlist
+
+    client = seeded_app["client"]
+    auth = _auth(seeded_app["admin_token"])
+    response = client.get("/api/admin/server-config", headers=auth)
+    field = response.json()["known_fields"]["mcp"]["oauth_redirect_uri_allowlist"]
+    assert field["kind"] == "array"
+    assert field["item_kind"] == "string"
+    assert "https://vscode.dev/redirect" in field["default"]
+    for allowlist in (["https://client.example/cb"], []):
+        response = client.post(
+            "/api/admin/server-config",
+            json={"sections": {"mcp": {"oauth_redirect_uri_allowlist": allowlist}}},
+            headers=auth,
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["restart_required"] is False
+        assert get_mcp_oauth_redirect_uri_allowlist() == allowlist
+        response = client.get("/api/admin/server-config", headers=auth)
+        assert response.json()["sections"]["mcp"]["oauth_redirect_uri_allowlist"] == allowlist
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, None),
+        ("https://client.example/cb", None),
+        ({"uri": "https://client.example/cb"}, None),
+        (["https://client.example/cb", 1, None, "", "  "], ["https://client.example/cb"]),
+        ([], []),
+    ],
+)
+def test_mcp_redirect_allowlist_config_values(seeded_app, value, expected, caplog):
+    from app.instance_config import get_mcp_oauth_redirect_uri_allowlist
+
+    state = seeded_app["env"]["data_dir"] / "state"
+    state.mkdir(exist_ok=True)
+    (state / "instance.yaml").write_text(yaml.safe_dump({"mcp": {"oauth_redirect_uri_allowlist": value}}))
+    result = get_mcp_oauth_redirect_uri_allowlist()
+    if expected is None:
+        assert len(result) == 9
+        assert "https://vscode.dev/redirect" in result
+    else:
+        assert result == expected
+    if value is not None and not isinstance(value, list):
+        assert "mcp.oauth_redirect_uri_allowlist" in caplog.text
+        assert "WARNING" in caplog.text
