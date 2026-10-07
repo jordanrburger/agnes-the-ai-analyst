@@ -8,7 +8,12 @@
 - **A signed file link stops working when its owner loses access to chat.**
   Deactivation and a session revocation already ended a link; losing the chat
   grant now does too.
-- **A chat sandbox credential bound to one session can no longer list or mint
-  links for the owner's other sessions** through the session file routes.
+- **A chat sandbox credential bound to one session can no longer mint a signed
+  link for the owner's other sessions.** Its own session and the sessions it
+  delegated to are still allowed, listing and downloading are unchanged, and
+  `agent_session_file_download` then answers with an authenticated path instead
+  of failing.
+- **A signed link serves only what is inside `outputs/` at the moment it serves
+  it,** so a file swapped for an outward symlink after the check is refused.
 - **`cli/commands/agent.py` keeps its `noqa: E402` markers,** so the lint check
   passes again.

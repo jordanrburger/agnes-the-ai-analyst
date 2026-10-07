@@ -3437,9 +3437,7 @@ def artifacts_object_store_config() -> dict | None:
         )
 
     backend = artifacts_object_store_backend()
-    prefix = (
-        _v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or ""
-    ).strip() or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX
+    prefix = (_v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or "").strip() or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX
     if backend == "local":
         return {"backend": backend, "root": artifacts_local_store_root(), "prefix": prefix}
     bucket = (_v("bucket") or "").strip()

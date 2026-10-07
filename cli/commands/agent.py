@@ -55,6 +55,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from typing import Optional
 from urllib.parse import quote
 
 import typer
@@ -776,8 +777,8 @@ def agent_run_outcome(
     run_id: str = typer.Argument(..., help="Run id (from `agnes agent runs`)"),
     result: str = typer.Option(..., "--result", help="success | failure"),
     kind: str = typer.Option(..., "--kind", help=" | ".join(_RUN_OUTCOME_KINDS)),
-    url: str | None = typer.Option(None, "--url", help="http(s) reference, e.g. the pull request URL"),
-    note: str | None = typer.Option(None, "--note", help="Short explanation (at most 2000 characters)"),
+    url: Optional[str] = typer.Option(None, "--url", help="http(s) reference, e.g. the pull request URL"),
+    note: Optional[str] = typer.Option(None, "--note", help="Short explanation (at most 2000 characters)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Report what became of a run's work — its PR merged, closed, reverted.
@@ -799,9 +800,7 @@ def agent_run_outcome(
         payload["url"] = url
     if note:
         payload["note"] = note
-    resp = api_post(
-        f"/api/v1/agents/{_segment(slug, 'agent reference')}/runs/{_segment(run_id, 'run id')}/outcome", json=payload
-    )
+    resp = api_post(f"/api/v1/agents/{_segment(slug, 'agent reference')}/runs/{_segment(run_id, 'run id')}/outcome", json=payload)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -1415,7 +1414,9 @@ def memory_edit(
 ):
     """Change the text of an active memory."""
     row = _resolve_agent(slug)
-    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "edit", "content": content})
+    resp = api_patch(
+        f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "edit", "content": content}
+    )
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -1471,7 +1472,7 @@ def memory_delete(
 # ---------------------------------------------------------------------------
 
 
-def _credential_target(mcp_source: str | None, git_host: str | None) -> tuple[str, str]:
+def _credential_target(mcp_source: Optional[str], git_host: Optional[str]) -> tuple[str, str]:
     """``(kind, ref)`` from the two mutually exclusive target flags; exits 2
     unless exactly one is given."""
     if bool(mcp_source) == bool(git_host):
@@ -1525,12 +1526,12 @@ def credential_list(
 @credential_app.command("set")
 def credential_set(
     slug: str = typer.Argument(..., help="Agent slug"),
-    mcp_source: str | None = typer.Option(None, "--mcp-source", help="MCP source id to bind the credential to"),
-    git_host: str | None = typer.Option(None, "--git-host", help="Git host alias (github.com)"),
-    allow_repo: list[str] | None = typer.Option(
+    mcp_source: Optional[str] = typer.Option(None, "--mcp-source", help="MCP source id to bind the credential to"),
+    git_host: Optional[str] = typer.Option(None, "--git-host", help="Git host alias (github.com)"),
+    allow_repo: Optional[list[str]] = typer.Option(
         None, "--allow-repo", help="owner/repo or owner/* the git credential may reach (repeatable)"
     ),
-    value: str | None = typer.Option(
+    value: Optional[str] = typer.Option(
         None,
         "--value",
         help="Credential value. Omit to read it from stdin or a hidden prompt (keeps it out of shell history).",
@@ -1567,8 +1568,8 @@ def credential_set(
 @credential_app.command("remove")
 def credential_remove(
     slug: str = typer.Argument(..., help="Agent slug"),
-    mcp_source: str | None = typer.Option(None, "--mcp-source", help="MCP source id"),
-    git_host: str | None = typer.Option(None, "--git-host", help="Git host alias (github.com)"),
+    mcp_source: Optional[str] = typer.Option(None, "--mcp-source", help="MCP source id"),
+    git_host: Optional[str] = typer.Option(None, "--git-host", help="Git host alias (github.com)"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
     """Remove one of the agent's credentials; its calls fall back to yours."""
@@ -1987,7 +1988,7 @@ def approvals_list(
 @approvals_app.command("set")
 def approvals_set(
     slug: str = typer.Argument(..., help="Agent slug"),
-    keys: list[str] | None = typer.Argument(None, help="Grant keys; none clears every approval"),
+    keys: Optional[list[str]] = typer.Argument(None, help="Grant keys; none clears every approval"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Replace the agent's unattended approvals with exactly KEYS."""

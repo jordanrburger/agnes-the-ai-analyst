@@ -640,7 +640,20 @@ def test_signed_link_dies_when_the_owner_loses_chat_access(env):
     assert TestClient(env["app"]).get(f"/api/v1/files/shared/{token}").status_code == 404
 
 
-def test_session_bound_credential_cannot_list_or_mint_for_another_session(env):
+def test_session_bound_credential_cannot_mint_a_link_for_another_session(env):
+    from app.auth.access import mint_session_jwt
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    bound_elsewhere = mint_session_jwt(OWNER_EMAIL, "some-other-session")
+
+    minted = _mint(env, session_id, "outputs/deck.pptx", token=bound_elsewhere)
+
+    assert minted.status_code == 403
+    assert minted.json()["detail"]["code"] == "session_credential_mismatch"
+
+
+def test_session_bound_credential_can_still_list_and_download_another_session(env):
     from app.auth.access import mint_session_jwt
 
     _install_producing_turn(env)
@@ -648,21 +661,44 @@ def test_session_bound_credential_cannot_list_or_mint_for_another_session(env):
     bound_elsewhere = mint_session_jwt(OWNER_EMAIL, "some-other-session")
 
     listing = env["client"].get(f"/api/v1/sessions/{session_id}/files", headers=_auth(bound_elsewhere))
-    minted = _mint(env, session_id, "outputs/deck.pptx", token=bound_elsewhere)
+    download = env["client"].get(
+        f"/api/v1/sessions/{session_id}/files/download",
+        params={"path": "outputs/notes.csv"},
+        headers=_auth(bound_elsewhere),
+    )
 
-    assert listing.status_code == 403
-    assert minted.status_code == 403
-    assert listing.json()["detail"]["code"] == "session_credential_mismatch"
+    assert listing.status_code == 200
+    assert download.status_code == 200
 
 
-def test_session_bound_credential_still_reaches_its_own_session(env):
+def test_session_bound_credential_can_mint_for_its_own_session_and_its_delegated_child(env):
     from app.auth.access import mint_session_jwt
 
     _install_producing_turn(env)
     session_id = _ask_sync(env)["session_id"]
-    bound_here = mint_session_jwt(OWNER_EMAIL, session_id)
 
-    assert env["client"].get(f"/api/v1/sessions/{session_id}/files", headers=_auth(bound_here)).status_code == 200
+    own = _mint(env, session_id, "outputs/deck.pptx", token=mint_session_jwt(OWNER_EMAIL, session_id))
+    assert own.status_code == 200, own.text
+
+    env["repo"].sessions[session_id].delegated_from = "parent-session"
+    child = _mint(env, session_id, "outputs/deck.pptx", token=mint_session_jwt(OWNER_EMAIL, "parent-session"))
+    assert child.status_code == 200, child.text
+
+
+def test_large_file_download_tool_falls_back_to_the_authenticated_path_for_a_foreign_bound_credential(env):
+    from app.auth.access import mint_session_jwt
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    bound_elsewhere = mint_session_jwt(OWNER_EMAIL, "some-other-session")
+
+    result = env["call_tool"](
+        "agent_session_file_download", as_token=bound_elsewhere, session_id=session_id, path="outputs/deck.pptx"
+    )
+
+    assert result["download_url"] is None
+    assert result["authenticated_path"].startswith(f"/api/v1/sessions/{session_id}/files/download?path=")
+    assert "bound to another session" in result["note"]
 
 
 def test_agent_ask_files_list_only_deliverables(env):

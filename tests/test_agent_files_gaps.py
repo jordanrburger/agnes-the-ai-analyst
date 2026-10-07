@@ -2115,3 +2115,40 @@ def test_cli_file_refuses_a_dangling_symlink_without_force(env, tmp_path):
     assert out.is_symlink()
     assert not (tmp_path / "nowhere").exists()
     assert "--force" in res.stderr
+
+
+def test_shared_link_still_refuses_an_outward_symlink_swapped_in_after_the_existence_check(env):
+    from app.api import agent_runtime
+    from app.auth.agent_file_link import mint_file_link_token
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    _symlink_in_session(env, session_id, "outputs/swapped.bin", _owner_workspace_file(session_id))
+
+    async def _check_passed_before_the_swap(*_args, **_kwargs):
+        return True
+
+    env["monkeypatch"].setattr(agent_runtime, "file_exists_for_chat", _check_passed_before_the_swap)
+    token, _ = mint_file_link_token(
+        user_id="owner1", email=OWNER_EMAIL, session_id=session_id, path="outputs/swapped.bin"
+    )
+
+    shared = TestClient(env["app"]).get(f"/api/v1/files/shared/{token}")
+
+    assert shared.status_code == 404
+    assert b"private notes" not in shared.content
+
+
+def test_shared_link_still_serves_a_regular_outputs_file(env):
+    from app.auth.agent_file_link import mint_file_link_token
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    token, _ = mint_file_link_token(
+        user_id="owner1", email=OWNER_EMAIL, session_id=session_id, path="outputs/deck.pptx"
+    )
+
+    shared = TestClient(env["app"]).get(f"/api/v1/files/shared/{token}")
+
+    assert shared.status_code == 200
+    assert shared.content == LARGE_BYTES

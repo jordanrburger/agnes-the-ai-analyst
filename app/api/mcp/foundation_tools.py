@@ -204,14 +204,18 @@ async def _signed_link_result(base_url: str, headers: dict, session_id: str, pat
             "Ask an admin to set one, or fetch the file from the web chat UI."
         )
         return result
-    if r.status_code == 404:
+    if r.status_code in (403, 404):
         result["download_url"] = None
         result["authenticated_path"] = (
             f"/api/v1/sessions/{_path_segment(session_id)}/files/download?path={quote(path, safe='')}"
         )
+        reason = (
+            "this credential is bound to another session"
+            if r.status_code == 403
+            else "signed links cover files under outputs/ that the server can serve"
+        )
         result["note"] = (
-            "File exceeds the inline size cap and a signed link could not be made for this path "
-            "(signed links cover files under outputs/ that the server can serve). "
+            f"File exceeds the inline size cap and a signed link could not be made for this path ({reason}). "
             "Prefix authenticated_path with the Agnes server URL you are connected to and fetch it "
             "with your Authorization header."
         )
@@ -243,9 +247,9 @@ async def _session_files_for_ask(base_url: str, headers: dict, session_id: str) 
             return {}
         from app.chat.session_files import deliverables
 
-        entries = [e for e in (r.json().get("files") or []) if isinstance(e, dict) and "path" in e]
+        entries = [e for e in (r.json().get("files") or []) if isinstance(e, dict) and isinstance(e.get("path"), str)]
         files = []
-        for e in deliverables(entries, path_of=lambda x: x["path"], name_of=lambda x: x["name"]):
+        for e in deliverables(entries, path_of=lambda x: x["path"], name_of=lambda x: x.get("name") or x["path"]):
             item = {"path": e["path"], "name": e["name"], "size_bytes": e["size_bytes"]}
             if e.get("session_id"):
                 item["session_id"] = e["session_id"]
@@ -2753,13 +2757,7 @@ def register_foundation_tools(
         from app.chat import runner as chat_runner
 
         params: dict[str, Any] = {"limit": max(1, min(200, int(limit)))}
-        for name, value in (
-            ("agent", agent),
-            ("status", status),
-            ("since", since),
-            ("until", until),
-            ("cursor", cursor),
-        ):
+        for name, value in (("agent", agent), ("status", status), ("since", since), ("until", until), ("cursor", cursor)):
             if value.strip():
                 params[name] = value.strip()
         status_code, data = await _wallet_call("GET", "/api/v1/wallet/my/purchases", params=params)
@@ -7597,9 +7595,7 @@ def register_foundation_tools(
         """
         if all == bool(notification_id):
             raise ValueError("give either notification_id or all=true")
-        path = (
-            "/api/notifications/read-all" if all else f"/api/notifications/{_path_segment(notification_id or '')}/read"
-        )
+        path = "/api/notifications/read-all" if all else f"/api/notifications/{_path_segment(notification_id or '')}/read"
         async with httpx.AsyncClient() as c:
             r = await c.post(f"{base_url}{path}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)

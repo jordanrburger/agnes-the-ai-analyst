@@ -197,7 +197,9 @@ def test_empty_session_gc_spares_every_excluded_id(repo):
     open_elsewhere = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
     abandoned = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
 
-    n = repo.archive_empty_user_sessions("u@x.com", surface=Surface.WEB, exclude_ids={created.id, open_elsewhere.id})
+    n = repo.archive_empty_user_sessions(
+        "u@x.com", surface=Surface.WEB, exclude_ids={created.id, open_elsewhere.id}
+    )
     assert n == 1
     assert repo.get_session(created.id).archived is False
     assert repo.get_session(open_elsewhere.id).archived is False
