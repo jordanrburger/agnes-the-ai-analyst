@@ -110,5 +110,5 @@
        layout host from `/api/admin/registry`. Exposed rather than watched
        globally, so a page that injects one can say so; the DOM-ready scan
        covers every server-rendered wrap. */
-    window.AgnesTableScrollCue = { scan: scan, update: update };
+    window.AgnesTableScrollCue = { scan: scan, update: update, watch: watch };
 })();

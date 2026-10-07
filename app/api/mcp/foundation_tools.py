@@ -2553,7 +2553,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def wallet_status() -> dict:
-        """Show this agent run's Spending Mandate: its task, remaining and outstanding USD, and recent Wallet Purchases with their states. Free; call it before buying to check what you can still spend.
+        """Show this agent run's Spending Mandate: its task, remaining and outstanding USD, recent Wallet Purchases with their states, and the wallet's network with `funds` real (mainnet, real money) or test. Free; call it before buying to check what you can still spend.
 
         Works only inside an agent run; any other caller is refused with
         `wallet_requires_agent`.
