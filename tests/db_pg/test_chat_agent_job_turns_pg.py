@@ -256,12 +256,36 @@ def test_shutdown_waits_for_cancelled_outcome_tasks(env):
         task = asyncio.ensure_future(stuck())
         env.mgr._agent_job_turns.tasks[("job", 1)] = task
         await asyncio.sleep(0)
-        await env.mgr._settle_bound_outcomes(0.01)
+        await env.mgr._settle_bound_outcomes(0.5)
         return task.done(), settled
 
     done, settled = asyncio.run(run())
     assert done is True
     assert settled == ["cleaned-up"]
+
+
+def test_shutdown_never_waits_past_its_drain_budget(env):
+    async def run():
+        release = asyncio.Event()
+
+        async def slow_to_stop() -> None:
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                await asyncio.sleep(2)
+                raise
+
+        task = asyncio.ensure_future(slow_to_stop())
+        env.mgr._agent_job_turns.tasks[("job", 1)] = task
+        await asyncio.sleep(0)
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await env.mgr._settle_bound_outcomes(0.05)
+        elapsed = loop.time() - started
+        task.cancel()
+        return elapsed
+
+    assert asyncio.run(run()) < 0.5
 
 
 def test_a_pause_records_the_bound_turn_interrupted(env):

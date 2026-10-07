@@ -2232,12 +2232,18 @@ class ChatManager:
         tasks = [t for t in self._agent_job_turns.tasks.values() if not t.done()]
         if not tasks:
             return
-        _done, pending = await asyncio.wait(tasks, timeout=None if remaining is None else max(remaining, 0.0))
+        budget = None if remaining is None else max(remaining, 0.0)
+        grace = (
+            agent_job_turns.OUTCOME_CANCEL_GRACE_S
+            if budget is None
+            else min(agent_job_turns.OUTCOME_CANCEL_GRACE_S, budget / 2)
+        )
+        _done, pending = await asyncio.wait(tasks, timeout=None if budget is None else budget - grace)
         for task in pending:
             task.cancel()
         if pending:
             logger.warning("chat shutdown: %d agent job outcome(s) not processed within the drain budget", len(pending))
-            _settled, stuck = await asyncio.wait(pending, timeout=agent_job_turns.OUTCOME_CANCEL_GRACE_S)
+            _settled, stuck = await asyncio.wait(pending, timeout=grace) if grace > 0 else (set(), pending)
             if stuck:
                 logger.warning("chat shutdown: %d agent job outcome task(s) did not stop after cancel", len(stuck))
 
