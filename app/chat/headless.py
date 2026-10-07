@@ -242,6 +242,7 @@ async def run_one_shot(
     timeout_s: int,
     owner_user_id: Optional[str] = None,
     profile: Optional[str] = None,
+    origin: Optional[str] = None,
     mandate: MandateSpec | None = None,
     mandate_id: str | None = None,
 ) -> dict[str, Any]:
@@ -281,6 +282,7 @@ async def run_one_shot(
         surface=Surface.API,
         agent_id=agent_id,
         profile=profile,
+        origin=origin,
     )
     chat_id = session.id
     if mandate is not None:
@@ -334,6 +336,15 @@ def _last_assistant_message(manager, chat_id: str) -> Optional[str]:
     return None
 
 
+def _turn_already_ended(sink: HeadlessSink, live: Any) -> bool:
+    if any(frame.get("type") == "done" for frame in sink.frames):
+        return False
+    if live is not None:
+        return not live.turn_in_flight
+    ready = next((frame for frame in reversed(sink.frames) if frame.get("type") == "ready"), None)
+    return ready is not None and not ready.get("turn_in_flight", True)
+
+
 async def await_completion(
     manager,
     *,
@@ -352,19 +363,6 @@ async def await_completion(
     ``ChatManager.attach``) and waits again, this time with the job's own
     (typically much longer) timeout.
 
-    **Race the sink can't see (documented adaptation):** the turn may have
-    already finished — ``"done"`` frame broadcast, ``turn_buffer`` cleared
-    — in the gap between the sync call's timeout and the worker picking up
-    the job. A sink attached AFTER that point replays an empty
-    ``turn_buffer`` (see ``ChatManager._seat_sink``) and would otherwise
-    wait out the full job timeout for a frame that already happened. Right
-    after attaching, this checks ``LiveSession.turn_in_flight`` (via
-    ``manager.list_live()``); if the turn is not in flight and the sink
-    collected nothing, the answer is read straight from persisted storage
-    (:func:`_last_assistant_message`) instead of waiting. The same fallback
-    also covers the (rarer) case where the wait genuinely timed out but the
-    turn actually completed in the interim.
-
     Returns the same shape as :func:`run_one_shot` minus the answer having
     necessarily come from a prompt sent in THIS call.
     """
@@ -372,7 +370,7 @@ async def await_completion(
     await manager.attach(chat_id, sink, is_primary=False)
 
     live = next((entry for entry in manager.list_live() if entry.chat_id == chat_id), None)
-    if live is not None and not live.turn_in_flight and not sink.frames:
+    if _turn_already_ended(sink, live):
         answer = _last_assistant_message(manager, chat_id)
         error_kind = getattr(live, "turn_error_kind", None)
         if isinstance(error_kind, str) and error_kind and not answer:
@@ -410,7 +408,13 @@ async def await_completion(
     if timed_out and not sink.answer:
         fallback = _last_assistant_message(manager, chat_id)
         if fallback:
-            return {"chat_id": chat_id, "answer": fallback, "timed_out": False, **_unattended_fields(live)}
+            return {
+                "chat_id": chat_id,
+                "answer": fallback,
+                "timed_out": False,
+                "error": sink.error,
+                **_unattended_fields(live),
+            }
     return {
         "chat_id": chat_id,
         "answer": sink.answer,

@@ -92,7 +92,37 @@
       {% if connect_error_admin_fix_source %}<a href="/admin/mcp-sources/{{ connect_error_admin_fix_source }}">Register the OAuth client</a>{% endif %}
     </div>
   {% endif %}
-  {% if not connect_sources %}
+  {% for c in source_cards %}
+  <div class="connx-card source-cred-card" id="source-cred-{{ c.connection }}" data-connection="{{ c.connection }}">
+    <div class="connx-card__head">
+      <div>
+        <div class="connx-card__name">{{ c.label }}</div>
+        <div class="connx-card__meta">Sign in with your own Google account — {{ instance_brand_short }} reads BigQuery as you, with your own permissions</div>
+      </div>
+      {% if c.connected %}
+        <span class="connx-pill connx-pill--on">Connected</span>
+      {% elif c.stored %}
+        <span class="connx-pill connx-pill--off">Expired</span>
+      {% else %}
+        <span class="connx-pill connx-pill--off">Not connected</span>
+      {% endif %}
+    </div>
+    {% if c.required and not c.connected %}
+    <div class="connx-hint">BigQuery queries are refused until you connect: each person reads only the data their own Google account may see.</div>
+    {% endif %}
+    {% if c.display_key %}<div class="connx-hint">Account: {{ c.display_key }}</div>{% endif %}
+    <div class="connx-row">
+      <a class="cc-btn cc-btn--primary" href="/api/source-credentials/{{ c.connection }}/connect" data-action="source-connect">{% if c.stored %}Reconnect{% else %}Connect Google account{% endif %}</a>
+      {% if c.stored %}
+      <button type="button" class="cc-btn cc-btn--danger" data-action="source-disconnect">Disconnect</button>
+      {% endif %}
+    </div>
+    {% if c.updated_at %}<div class="connx-updated">Updated {{ c.updated_at | utc_minute }}</div>{% endif %}
+    <div class="connx-status conn-status" data-status></div>
+  </div>
+  {% endfor %}
+
+  {% if not connect_sources and not source_cards %}
     <p class="connx-empty">You have no per-user MCP sources to connect. When an admin grants you a source that authenticates per person, it appears here.</p>
   {% endif %}
 
@@ -167,7 +197,7 @@
       {% endif %}
     </div>
     {% endif %}
-    {% if s.updated_at %}<div class="connx-updated">Updated {{ s.updated_at }}</div>{% endif %}
+    {% if s.updated_at %}<div class="connx-updated">Updated {{ s.updated_at | utc_minute }}</div>{% endif %}
     <div class="connx-status conn-status" data-status></div>
   </div>
   {% endfor %}
@@ -233,6 +263,21 @@
           if (od.status === 204) { location.reload(); }
           else { say(card, "Disconnect failed (" + od.status + ").", "error"); }
         }
+      } catch (e) { say(card, "Network error.", "error"); }
+    });
+  });
+
+  document.querySelectorAll(".source-cred-card").forEach(function (card) {
+    var connection = card.getAttribute("data-connection");
+    card.addEventListener("click", async function (ev) {
+      var btn = ev.target.closest("button[data-action='source-disconnect']");
+      if (!btn) return;
+      if (!confirm("Disconnect your account? Queries that need it will be refused until you connect again.")) return;
+      say(card, "Disconnecting…");
+      try {
+        var r = await api("DELETE", "/api/source-credentials/" + encodeURIComponent(connection));
+        if (r.status === 204) { location.reload(); }
+        else { say(card, "Disconnect failed (" + r.status + ").", "error"); }
       } catch (e) { say(card, "Network error.", "error"); }
     });
   });

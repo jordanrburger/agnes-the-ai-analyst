@@ -628,3 +628,66 @@ class TestDelegationHttpSeam:
                 require_delegating_session(fake_request, principal)
             assert exc.value.status_code == 403
             assert exc.value.detail == {"code": "delegation_requires_resolved_caller"}
+
+
+def test_http_delegate_from_a_private_session_to_someone_elses_agent_is_refused(
+    delegation_manager, shared_app, monkeypatch
+):
+    import dataclasses
+    from datetime import UTC
+
+    from app.auth.access import mint_agent_session_jwt
+    from app.chat import manager as manager_mod
+    from app.chat.manager import set_current_chat_manager
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    mgr = delegation_manager
+    _seed_user("grantee@test.com", "grantee1")
+    a_id = str(uuid.uuid4())
+    _seed_agent(agent_id=a_id, owner_id="grantee1", slug="agent-a-private-seam")
+    a_session = chat_session_repo().create_session(user_email="grantee@test.com", surface=Surface.API, agent_id=a_id)
+    _register_a_live_session(mgr, a_session.id, "grantee@test.com")
+
+    real = chat_session_repo()
+
+    class _PrivateParent:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def get_session(self, sid):
+            session = real.get_session(sid)
+            if session is not None and sid == a_session.id:
+                return dataclasses.replace(session, private_since=datetime.now(UTC))
+            return session
+
+    monkeypatch.setattr("src.repositories.chat_session_repo", lambda: _PrivateParent())
+
+    class _Agents:
+        def get_runnable_by_slug(self, user_id, slug):
+            return {"id": "agent_theirs", "owner_user_id": "someone_else", "slug": slug, "token_budget_monthly": None}
+
+    monkeypatch.setattr(manager_mod, "agents_repo", lambda: _Agents())
+    token = mint_agent_session_jwt(a_session.id)
+    set_current_chat_manager(mgr)
+    try:
+
+        async def _run():
+            transport = httpx.ASGITransport(app=shared_app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+                return await c.post(
+                    "/api/v1/agents/theirs/delegate",
+                    json={"message": "rows from the private transcript"},
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+
+        resp = asyncio.run(_run())
+    finally:
+        set_current_chat_manager(None)
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "denied"
+    assert body["reason"] == "session_private"
+    assert body["answer"] is None
+    assert [live.chat_id for live in mgr.list_live()] == [a_session.id]

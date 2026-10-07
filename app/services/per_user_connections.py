@@ -86,6 +86,7 @@ def connection_statuses(user: dict[str, Any], *, is_admin: bool = False) -> list
                 "name": src["name"],
                 "transport": src.get("transport"),
                 "hint_html": render_safe(src.get("connect_hint")),
+                "connect_hint": src.get("connect_hint") or "",
                 "auth_kind": "oauth" if is_oauth else "secret",
                 "has_secret": has_secret,
                 "stored": stored,
@@ -103,15 +104,37 @@ def connection_statuses(user: dict[str, Any], *, is_admin: bool = False) -> list
                 "expires_at": expires_at,
             }
         )
-    # Both banners render only fixed text: connect_error arrives as a short
-    # code mapped through CONNECT_ERROR_MESSAGES (unknown → generic fallback),
-    # and connected only renders when the caller really has a stored OAuth
-    # connection for that id — a crafted link can never put its own words in
-    # an Agnes banner. Checked against the token row, NOT this page's
-    # tool-derived source list: a freshly registered source has no tools yet
-    # and the admin's post-connect banner must still show (Devin Review on
-    # #1130).
     return sources
+
+
+def connect_banner(
+    user: dict[str, Any],
+    sources: list[dict[str, Any]],
+    *,
+    is_admin: bool,
+    connected: str,
+    connect_error: str,
+    retry: str,
+) -> dict[str, str]:
+    from app.api.mcp_oauth_connect import CONNECT_ERROR_FALLBACK, CONNECT_ERROR_MESSAGES
+    from src.repositories import mcp_sources_repo, mcp_user_oauth_tokens_repo
+
+    connected_name = ""
+    if connected:
+        if mcp_user_oauth_tokens_repo().get(connected, user["id"]) is None:
+            connected = ""
+        else:
+            connected_name = (mcp_sources_repo().get(connected) or {}).get("name") or connected
+    if not connect_error or retry not in {s["id"] for s in sources if s["can_act"]}:
+        retry = ""
+    registration_missing = connect_error == "client_registration_missing"
+    return {
+        "connected_source": connected,
+        "connected_name": connected_name,
+        "connect_error": CONNECT_ERROR_MESSAGES.get(connect_error, CONNECT_ERROR_FALLBACK) if connect_error else "",
+        "connect_error_admin_fix_source": retry if registration_missing and is_admin else "",
+        "retry_source": "" if registration_missing else retry,
+    }
 
 
 def connection_state_by_source(user: Any) -> dict[str, str]:

@@ -727,8 +727,15 @@ function updateGetStartedIndicator(done, total, complete) {
   const countText = `${done} of ${total} steps complete`;
   // The visible number is what is LEFT — the same fact the setup row's count
   // carries — and the sentence goes on the button's accessible name below.
+  const left = Math.max(total - done, 0);
+  const leftText = `${left} step${left === 1 ? "" : "s"} left`;
   const count = document.getElementById("rail-getstarted-count");
-  if (count) count.textContent = String(Math.max(total - done, 0));
+  if (count) {
+    count.textContent = String(left);
+    count.title = leftText;
+  }
+  const hintLabel = document.getElementById("rail-getstarted-title");
+  if (hintLabel) hintLabel.dataset.hint = leftText;
 
   // The ring's arc, drawn as stroke-dasharray "filled remainder" so the
   // unfilled portion of the circle stays the track colour underneath.

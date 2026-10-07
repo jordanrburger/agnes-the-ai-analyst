@@ -215,7 +215,7 @@ describe('MCPSourcesPage', () => {
     await screen.findByText('No MCP sources registered')
     expect(screen.getByRole('link', { name: 'add one by its URL' })).toHaveAttribute(
       'href',
-      '/admin/mcp-sources/new',
+      '/admin/mcp-sources/new?from=admin',
     )
   })
 
