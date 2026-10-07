@@ -153,27 +153,12 @@ def test_rail_has_a_collapse_toggle():
     assert 'aria-controls="rail-collapsible"' in html
 
 
-def test_rail_admin_is_one_plain_link_to_the_hub():
-    """Admin is a single link to /admin. It does not expand, in the rail or
-    anywhere else.
-
-    It used to be a native <details> that opened into one row per admin area,
-    each area's links in a flyout beside the column. The mechanics were sound
-    (an absolutely-positioned flyout contributes no height, so the rail's
-    geometry stayed put); the CONTENT was the problem. Those areas were a
-    second, hand-written copy of the admin inventory in
-    `app/web/admin_nav.py`, already drifted from it — different labels,
-    different grouping, and three `/documentation` links that are not admin
-    pages at all. One inventory now, in admin_nav.py, rendered by the admin
-    sidebar; the rail just points at the hub. The `rail-admin` wrapper class
-    stays either way (collapsible-order contract).
-    """
+def test_admin_is_a_rail_row_and_an_account_menu_entry():
     html = _rail_template()
     assert 'class="rail-admin"' in html
     assert '<a class="rail-i {% if _admin_page %}on{% endif %}" href="/admin"' in html
-    # None of the flyout anatomy, and no second inventory to drift. Matched on
-    # real markup, not on bare words — the template's own comment explains what
-    # was removed and names `<details>` while doing so.
+    assert 'href="/admin" id="rail-admin-link"' in html
+    assert html.index('id="userMenuPanel"') < html.index('id="rail-admin-link"')
     for gone in (
         '<details class="rail-admin"',
         "rail-admin-summary",
@@ -184,7 +169,6 @@ def test_rail_admin_is_one_plain_link_to_the_hub():
         'aria-haspopup="true"',
     ):
         assert gone not in html, gone
-
 
 def test_collapsible_wrapper_spans_nav_history_and_admin_only():
     """The wrapper must open right after the logo/toggle and close before
@@ -227,9 +211,10 @@ def test_collapsible_wrapper_is_transparent_above_the_breakpoint():
 
 
 def test_javascript_toggles_nav_open_state():
-    js = _rail_history_js()
+    js = Path("app/web/static/js/rail_menu.js").read_text(encoding="utf-8")
     assert 'getElementById("rail-collapse-toggle")' in js
     assert 'classList.toggle("is-nav-open"' in js
+    assert "rail-collapse-toggle" not in _rail_history_js(), "the menu must open without the chat-only script"
 
 
 # --- "Start over onboarding" (profile menu) ---------------------------------

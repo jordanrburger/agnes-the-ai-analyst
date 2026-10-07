@@ -2,7 +2,7 @@
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Optional, List, Dict, Union
+from typing import Any, Optional, List, Dict, Tuple, Union
 
 import duckdb
 
@@ -673,6 +673,10 @@ class TableRegistryRepository:
             return []
         columns = [desc[0] for desc in self.conn.description]
         return [self._decode_row(dict(zip(columns, row))) for row in results]
+
+    def list_name_index(self) -> List[Tuple[str, Optional[str]]]:
+        rows = self.conn.execute("SELECT id, name FROM table_registry ORDER BY name").fetchall()
+        return [(r[0], r[1]) for r in rows]
 
     def count_non_internal(self) -> int:
         """Count registered business tables, excluding internal source rows.

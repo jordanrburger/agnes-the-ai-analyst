@@ -143,3 +143,15 @@ def test_cli_renders_mixed_enforcement_with_its_next_step():
     assert "mixed_enforcement_unsupported" in out
     assert "ue" in out and "svc" in out
     assert "same enforcement mode" in out
+
+
+@pytest.mark.parametrize(
+    ("reason", "phrase"), [("session_not_private", "Start your own conversation"), ("session_private", "only they")]
+)
+def test_cli_renders_the_session_audience_refusals_with_their_next_step(reason, phrase):
+    from cli.error_render import render_error
+
+    detail = SourceAccessRefusal(reason, session_id="chat_1").to_detail()
+    out = render_error(403, {"detail": detail})
+    assert reason in out
+    assert phrase in out

@@ -99,6 +99,19 @@ class TestGetByName:
         assert repos["registry"].get_by_name("tbl_id") is None
 
 
+class TestListNameIndex:
+    def test_empty_registry(self, repos):
+        assert repos["registry"].list_name_index() == []
+
+    def test_pairs_every_row_id_with_its_name(self, repos):
+        _seed(repos, "t-b", "Beta", source_type="keboola")
+        _seed(repos, "t-a", "alpha", source_type="bigquery")
+        _seed(repos, "t-i", "Agnes Internal", source_type="internal")
+        index = repos["registry"].list_name_index()
+        assert sorted(index) == [("t-a", "alpha"), ("t-b", "Beta"), ("t-i", "Agnes Internal")]
+        assert {row_id for row_id, _ in index} == {r["id"] for r in repos["registry"].list_all()}
+
+
 class TestCountNonInternal:
     def test_empty_registry_is_zero(self, repos):
         assert repos["registry"].count_non_internal() == 0

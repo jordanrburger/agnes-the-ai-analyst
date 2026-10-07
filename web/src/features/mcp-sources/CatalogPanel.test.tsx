@@ -190,7 +190,7 @@ describe('browsing the catalog', () => {
     await screen.findByText('Linear')
     expect(screen.getByRole('link', { name: 'Add a custom MCP server' })).toHaveAttribute(
       'href',
-      '/admin/mcp-sources/new',
+      '/admin/mcp-sources/new?from=admin',
     )
   })
 

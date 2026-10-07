@@ -524,6 +524,7 @@ def test_run_due_dispatches_a_due_schedule(env, admin_client, owner_client):
     job = jobs_repo().get(row["last_job_id"])
     assert job is not None
     assert job["kind"] == "agent_response"
+    assert job["max_attempts"] == 1
     payload = job["payload_json"]
     assert payload["mode"] == "fresh"
     assert payload["owner_user_id"] == "owner1"
@@ -1013,6 +1014,7 @@ def test_the_sweep_s_job_is_exactly_this(env, admin_client, owner_client):
         "prompt": "invoke the briefing skill",
         "metadata": {"trigger": "agent_schedule", "schedule_id": created["id"], "schedule_name": "morning-briefing"},
         "response_format": None,
+        "origin": "schedule",
     }
 
 

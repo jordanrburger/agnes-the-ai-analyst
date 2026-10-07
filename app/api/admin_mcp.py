@@ -603,6 +603,7 @@ class MCPSourceSummary(BaseModel):
     scope: str = "shared"
     connect_hint: str | None = None
     has_vault_secret: bool = False
+    has_env_secret: bool = False
     vault_secret_updated_at: str | None = None
     url_policy_verdict: UrlPolicyVerdict | None = None
     tool_count: int = 0
@@ -617,11 +618,15 @@ class MCPSourceSummary(BaseModel):
     catalog_icon_name: str | None = None
 
 
+def _env_secret_present(row: dict[str, Any]) -> bool:
+    secret_env = row.get("auth_secret_env")
+    return bool(secret_env) and bool(os.environ.get(secret_env))
+
+
 def _has_credential(row: dict[str, Any], *, vault_secret_usable: bool) -> bool:
     if vault_secret_usable:
         return True
-    env_name = row.get("auth_secret_env")
-    return bool(env_name) and bool(os.environ.get(env_name))
+    return _env_secret_present(row)
 
 
 def _vault_flags(secrets: Any, source_id: str) -> dict[str, bool]:
@@ -671,6 +676,7 @@ def _serialize_source(
         "scope": row.get("scope") or "shared",
         "connect_hint": row.get("connect_hint"),
         "has_vault_secret": has_vault_secret,
+        "has_env_secret": _env_secret_present(row),
         "vault_secret_updated_at": vault_secret_updated_at,
         "tool_count": tool_count,
         "enabled_tool_count": enabled_tool_count,

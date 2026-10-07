@@ -15,7 +15,15 @@ export interface Facet<T> {
   values: (row: T) => string[]
   /** Informational: the row carries a set. Matching is the same either way. */
   multi?: boolean
+  order?: readonly string[]
+  options?: readonly string[]
+  single?: boolean
+  match?: FacetMatch
+  onMatchChange?: (match: FacetMatch) => void
+  matchLabel?: string
 }
+
+export type FacetMatch = 'any' | 'all'
 
 export type FacetSelection = Readonly<Record<string, readonly string[]>>
 
@@ -31,9 +39,20 @@ export function facetOptions<T>(
   facet: Facet<T>,
   keep: readonly string[] = [],
 ): string[] {
-  const seen = new Set<string>(keep)
+  const seen = new Set<string>([...(facet.options ?? []), ...keep])
   for (const row of rows) for (const v of facet.values(row)) if (v !== '') seen.add(v)
-  return [...seen].sort((a, b) => a.localeCompare(b))
+  const rank = (v: string) => {
+    const i = facet.order?.indexOf(v) ?? -1
+    return i === -1 ? Number.MAX_SAFE_INTEGER : i
+  }
+  return [...seen].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+}
+
+export function facetCounts<T>(rows: T[], facet: Facet<T>): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const row of rows)
+    for (const v of new Set(facet.values(row))) counts.set(v, (counts.get(v) ?? 0) + 1)
+  return counts
 }
 
 export function applyFacets<T>(rows: T[], facets: Facet<T>[], sel: FacetSelection): T[] {
@@ -42,13 +61,24 @@ export function applyFacets<T>(rows: T[], facets: Facet<T>[], sel: FacetSelectio
   return rows.filter((row) =>
     active.every((f) => {
       const wanted = sel[f.key]!
-      return f.values(row).some((v) => wanted.includes(v))
+      const have = f.values(row)
+      return f.match === 'all'
+        ? wanted.every((v) => have.includes(v))
+        : have.some((v) => wanted.includes(v))
     }),
   )
 }
 
 export function appliedCount(sel: FacetSelection): number {
   return Object.values(sel).reduce((n, vs) => n + vs.length, 0)
+}
+
+export function chipLabel(
+  facet: Pick<Facet<unknown>, 'label' | 'match' | 'onMatchChange'>,
+  count: number,
+): string {
+  if (!facet.onMatchChange || count < 2) return facet.label
+  return `${facet.label}, ${facet.match === 'all' ? 'all' : 'any'} of`
 }
 
 export function chipValues(values: readonly string[]): string {

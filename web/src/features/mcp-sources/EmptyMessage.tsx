@@ -6,7 +6,7 @@ export function EmptyMessage({ onConnect }: { onConnect: () => void }) {
       <div className="big">No MCP sources registered</div>
       <div>
         Connect your first server from the catalog, or{' '}
-        <a className="mcp-empty-link" href="/admin/mcp-sources/new">
+        <a className="mcp-empty-link" href="/admin/mcp-sources/new?from=admin">
           add one by its URL
         </a>
         .
