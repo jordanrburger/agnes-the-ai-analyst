@@ -76,12 +76,15 @@ from app.auth.access import (
     require_wallet_spending_enabled,
 )
 from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
+from app.auth.agent_file_link import mint_file_link_token, verify_file_link_token
 from app.auth.pat_resolver import agent_id_from_request
+from app.auth.public_url import pinned_public_base_url
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
 from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
+from app.chat.types import validate_chat_session_id
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
@@ -108,6 +111,7 @@ from src.repositories import (
     idempotency_repo,
     jobs_repo,
     llm_usage_repo,
+    users_repo,
 )
 from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
 from src.source_access import session_audience
@@ -1809,10 +1813,7 @@ async def list_agent_job_files(
     chat_id = _job_session_id(job)
     if chat_id is None:
         return SessionFilesResponse(files=[], truncated=False)
-
-    cfg = _chat_config(request)
-    sandbox_id = _job_chat_sandbox_id(request, chat_id)
-    return await list_files_for_chat(user, chat_id, cfg, sandbox_id=sandbox_id)
+    return await _list_session_files(request, user, chat_id)
 
 
 @router.get(
@@ -1865,6 +1866,25 @@ async def download_agent_job_file(
         params={"path": rel},
     )
 
+    return await _serve_session_file(request, user, chat_id, rel)
+
+
+class SessionFileLinkRequest(BaseModel):
+    path: str = Field(..., description="Session-relative file path, as returned by the files listing.")
+
+
+class SessionFileLinkResponse(BaseModel):
+    url: str
+    expires_at: str
+
+
+async def _list_session_files(request: Request, user: dict, chat_id: str) -> SessionFilesResponse:
+    cfg = _chat_config(request)
+    sandbox_id = _job_chat_sandbox_id(request, chat_id)
+    return await list_files_for_chat(user, chat_id, cfg, sandbox_id=sandbox_id)
+
+
+async def _serve_session_file(request: Request, user: dict, chat_id: str, rel: str) -> Response:
     upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
     if upload is not None:
         return FileResponse(
@@ -1874,3 +1894,173 @@ async def download_agent_job_file(
         )
     cfg = _chat_config(request)
     return await download_file_for_chat(user, chat_id, rel, cfg)
+
+
+def _session_not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail={"code": "session_not_found"})
+
+
+def _owned_chat_session_or_404(session_id: str, request: Request, user: dict) -> Any:
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not user.get("email"):
+        raise _session_not_found()
+    try:
+        validate_chat_session_id(session_id)
+    except ValueError:
+        raise _session_not_found() from None
+    repo = getattr(request.app.state, "chat_repo", None)
+    if repo is None:
+        raise _session_not_found()
+    session = repo.get_session(session_id)
+    if session is None or session.user_email != user["email"]:
+        raise _session_not_found()
+    if session_audience.hidden_under_view_as(session, user):
+        raise _session_not_found()
+    pat_agent_id = agent_id_from_request(request)
+    if pat_agent_id is not None and pat_agent_id != getattr(session, "agent_id", None):
+        raise _session_not_found()
+    return session
+
+
+@router.get("/sessions/{session_id}/files", response_model=SessionFilesResponse)
+async def list_agent_session_files(
+    session_id: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+) -> SessionFilesResponse:
+    """List the files an agent session produced.
+
+    The key a SYNCHRONOUS `agent_ask` / `POST /api/v1/agents/{slug}/responses`
+    answer hands back is its `session_id` (a `200` carries no `job_id`), so
+    this is the route that reaches a quick answer's files; the job-keyed
+    `GET /api/v1/jobs/{job_id}/files` serves the same listing for a
+    background run. Same two sources and the same `SessionFilesResponse` shape.
+    Owner-only: 404 uniformly for an unknown session, someone else's session,
+    and (agent-PAT caller) a session of a different agent. Exempt from audit
+    (`exempt:self`) like the job listing: filenames and sizes only.
+    """
+    _owned_chat_session_or_404(session_id, request, user)
+    return await _list_session_files(request, user, session_id)
+
+
+@router.get(
+    "/sessions/{session_id}/files/download",
+    responses={200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}},
+)
+async def download_agent_session_file(
+    session_id: str,
+    request: Request,
+    path: str = Query(..., description="Session-relative file path, as returned by GET /api/v1/sessions/{session_id}/files."),
+    user: dict = Depends(get_current_user),
+) -> Response:
+    """Download one file an agent session produced.
+
+    Same owner scoping as `list_agent_session_files` and the same serving
+    posture as the job download: attachment + nosniff, from the live sandbox
+    when it still has the file, from the harvested copy otherwise; 404 for
+    anything that does not resolve. Self-audited (`agent.session_file_download`)
+    because the MCP tool self-calls it over a PAT, where a same-request
+    `token.first_use_new_ip` row would make the middleware skip the declared
+    action.
+    """
+    _owned_chat_session_or_404(session_id, request, user)
+    rel = _validate_rel_path(path)
+    log_safe(
+        user_id=user.get("id"),
+        action="agent.session_file_download",
+        resource=f"/api/v1/sessions/{{session_id}}/files/download session_id={session_id}",
+        params={"path": rel},
+    )
+    return await _serve_session_file(request, user, session_id, rel)
+
+
+async def _file_exists(request: Request, user: dict, chat_id: str, rel: str) -> bool:
+    listing = await _list_session_files(request, user, chat_id)
+    return any(entry.path == rel for entry in listing.files)
+
+
+@router.post("/sessions/{session_id}/files/link", response_model=SessionFileLinkResponse)
+async def create_agent_session_file_link(
+    session_id: str,
+    body: SessionFileLinkRequest,
+    request: Request,
+    user: dict = Depends(get_current_user),
+) -> SessionFileLinkResponse:
+    """Mint a short-lived signed link a browser can open without a token.
+
+    Owner-only, same scoping as the files listing; the file must exist.
+    The link is `GET /api/v1/files/shared/{token}` on the pinned public base
+    URL (`409 public_url_not_pinned` when the instance has none, since a
+    localhost link is useless to a remote client). The token is signed with
+    the server key, carries only the owner, session and path, expires after
+    `agent_runtime.file_link_ttl_s` seconds (default 600, clamped 60-86400),
+    and is re-checked against the live session on every use. The audit row
+    records the path, never the token.
+    """
+    _owned_chat_session_or_404(session_id, request, user)
+    rel = _validate_rel_path(body.path)
+    if not await _file_exists(request, user, session_id, rel):
+        raise HTTPException(status_code=404, detail={"code": "file_not_found"})
+    origin = pinned_public_base_url()
+    if origin is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "public_url_not_pinned",
+                "message": "This instance has no public URL pinned, so a link a remote client can open cannot be built.",
+                "hint": "Ask an admin to set AGNES_BASE_URL or SERVER_URL.",
+            },
+        )
+    token, expires_at = mint_file_link_token(
+        user_id=user["id"], email=user["email"], session_id=session_id, path=rel
+    )
+    log_safe(
+        user_id=user.get("id"),
+        action="agent.session_file_link",
+        resource=f"/api/v1/sessions/{{session_id}}/files/link session_id={session_id}",
+        params={"path": rel},
+    )
+    return SessionFileLinkResponse(
+        url=f"{origin}/api/v1/files/shared/{token}",
+        expires_at=expires_at.isoformat(),
+    )
+
+
+@router.get(
+    "/files/shared/{token}",
+    responses={200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}},
+)
+async def download_shared_agent_file(token: str, request: Request) -> Response:
+    """Serve a file through a signed link from `POST /api/v1/sessions/{session_id}/files/link`.
+
+    Carries no credential header by design: the link itself is the
+    credential. A wrong, expired, tampered or other-typed token, a session
+    that is no longer the minting user's, and a path that no longer resolves
+    all answer the same uniform 404. Read-only: nothing is mutated, so no
+    CSRF token applies. Self-audited (`agent.session_file_shared_download`)
+    as the minting user; the token never enters the audit row.
+    """
+    claims = verify_file_link_token(token)
+    if claims is None:
+        raise HTTPException(status_code=404, detail={"code": "link_not_found"})
+    try:
+        rel = _validate_rel_path(claims["path"])
+        validate_chat_session_id(claims["sid"])
+    except (HTTPException, ValueError):
+        raise HTTPException(status_code=404, detail={"code": "link_not_found"}) from None
+    owner = users_repo().get_by_id(claims["sub"])
+    if owner is None or not bool(owner.get("active", True)) or owner.get("email") != claims["email"]:
+        raise HTTPException(status_code=404, detail={"code": "link_not_found"})
+    repo = getattr(request.app.state, "chat_repo", None)
+    session = repo.get_session(claims["sid"]) if repo is not None else None
+    if session is None or session.user_email != owner["email"]:
+        raise HTTPException(status_code=404, detail={"code": "link_not_found"})
+    log_safe(
+        user_id=owner["id"],
+        action="agent.session_file_shared_download",
+        resource=f"/api/v1/files/shared session_id={claims['sid']}",
+        params={"path": rel},
+    )
+    try:
+        return await _serve_session_file(request, owner, claims["sid"], rel)
+    except HTTPException:
+        raise HTTPException(status_code=404, detail={"code": "link_not_found"}) from None

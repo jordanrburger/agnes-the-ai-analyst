@@ -2507,6 +2507,24 @@ CATALOG: dict[str, AuditEvent] = {
         "A file produced by a background agent-response job's run was downloaded by its owner "
         "(GET /api/v1/jobs/{job_id}/files/download).",
     ),
+    "agent.session_file_download": AuditEvent(
+        "agent.session_file_download",
+        "read",
+        "A file an agent session produced was downloaded by its owner "
+        "(GET /api/v1/sessions/{session_id}/files/download).",
+    ),
+    "agent.session_file_link": AuditEvent(
+        "agent.session_file_link",
+        "mutation",
+        "The owner minted a short-lived signed link to a file an agent session produced "
+        "(POST /api/v1/sessions/{session_id}/files/link); the token itself is never recorded.",
+    ),
+    "agent.session_file_shared_download": AuditEvent(
+        "agent.session_file_shared_download",
+        "read",
+        "A file an agent session produced was downloaded through a signed link, "
+        "without a credential header (GET /api/v1/files/shared/{token}).",
+    ),
     "observability.otlp_headers.set": AuditEvent(
         "observability.otlp_headers.set",
         "mutation",

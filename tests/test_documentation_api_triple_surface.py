@@ -77,6 +77,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/wallet/access": ("wallet access list", "wallet_access_list"),
     "/api/v1/wallet/access/{access_id}/sharing": ("wallet access share", "wallet_access_share"),
     "/api/v1/wallet/access/{access_id}/usage": ("wallet access usage", "wallet_access_usage"),
+    "/api/v1/sessions/{session_id}/files": ("agent files", "agent_session_files"),
+    "/api/v1/sessions/{session_id}/files/download": ("agent file", "agent_session_file_download"),
+    "/api/v1/sessions/{session_id}/files/link": ("agent file", "agent_session_file_download"),
     "/api/graph/type-map": ("facts type-map", "graph_type_map"),
     # Entity facets for the Library's filter menu (TCRD-250 piece 4). Same
     # three surfaces as its type-map sibling above.
@@ -862,6 +865,13 @@ _AGENT_JOB_FILES_REASON = (
     "inlined base64 under a small size cap, else a `download_url` + "
     "metadata pointing back at it) — a JSON-shaped tool result, never the "
     "raw byte-stream the REST route itself serves."
+)
+_AGENT_SHARED_FILE_REASON = (
+    "unauthenticated signed-link download of an agent-produced file — the URL "
+    "is minted by `POST /api/v1/sessions/{session_id}/files/link` (CLI: `agnes "
+    "agent file --link`, MCP: the signed `download_url` of "
+    "`agent_session_file_download`) and is meant to be opened in a browser, so "
+    "it has no CLI verb or tool of its own"
 )
 _AGENT_SESSION_REASON = (
     "agent-as-API multi-turn sessions (agent-api V1b Task 4) — session "
@@ -2081,6 +2091,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/jobs/{job_id}": _AGENT_JOBS_REASON,
     "/api/v1/jobs/{job_id}/files": _AGENT_JOB_FILES_REASON,
     "/api/v1/jobs/{job_id}/files/download": _AGENT_JOB_FILES_REASON,
+    "/api/v1/files/shared/{token}": _AGENT_SHARED_FILE_REASON,
     "/api/v1/agents/{slug}/sessions": _AGENT_SESSION_REASON,
     "/api/v1/agents/{slug}/webhooks": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/webhooks/{webhook_id}": _AGENT_WEBHOOKS_REASON,

@@ -267,13 +267,20 @@ stack — and the token is shown once. The full reference is at
 
 **Fetching a run's generated files.** A one-shot run (`agent_ask` /
 `POST /responses`) that writes a file — a report, a spreadsheet, a generated
-deck — used to leave it reachable only from the web chat UI. From Desktop or
-an MCP client, list a job's files with the `agent_job_files` tool and fetch
-one with `agent_job_file_download`, both keyed on the job id `agent_ask`
-returned. A small file (under 256 KB) comes back inline in the tool's
-response; a larger one comes back as a `download_url` you fetch yourself with
-the same bearer token. Same REST routes: `GET /api/v1/jobs/<job_id>/files` and
-`GET /api/v1/jobs/<job_id>/files/download`.
+deck — hands you its files two ways, depending on how the answer came back.
+A normal answer carries a `session_id`: list its files with the
+`agent_session_files` tool and fetch one with `agent_session_file_download`
+(`agent_ask` also lists the files it produced right in its result). A run that
+outlasted the wait and became a background job carries a `job_id` instead:
+use `agent_job_files` and `agent_job_file_download`. A small file (under
+256 KB) comes back inline in the tool's response; a larger one comes back as a
+signed `download_url` you can open in a browser with no sign-in, valid for ten
+minutes by default (an admin can change this with `agent_runtime.file_link_ttl_s`
+in server config). The same from a terminal: `agnes agent files <session_id>`,
+`agnes agent file <session_id> <path> --out <file>`, and `--link` to print
+the signed link instead of downloading (add `--job` when you have a job id).
+REST: `GET /api/v1/sessions/<session_id>/files`, `.../files/download` and
+`POST .../files/link`, or the `/api/v1/jobs/<job_id>/files` equivalents.
 
 ## Handing a request to another agent
 

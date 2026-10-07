@@ -133,6 +133,93 @@ def _raise_for_status_with_detail(r: httpx.Response) -> None:
 _MCP_INLINE_MAX_BYTES = 256 * 1024
 
 
+def _download_name(path: str) -> str:
+    return path.rsplit("/", 1)[-1] or path
+
+
+async def _fetch_inline_or_size(download_path: str, path: str, headers: dict) -> tuple[bytes | None, int]:
+    async with (
+        httpx.AsyncClient() as c,
+        c.stream("GET", download_path, params={"path": path}, headers=headers, timeout=60) as r,
+    ):
+        if r.status_code >= 400:
+            await r.aread()
+            _raise_for_status_with_detail(r)
+        content_length = r.headers.get("content-length")
+        if content_length is not None and int(content_length) > _MCP_INLINE_MAX_BYTES:
+            return None, int(content_length)
+        data = await r.aread()
+    if len(data) > _MCP_INLINE_MAX_BYTES:
+        return None, len(data)
+    return data, len(data)
+
+
+def _inline_result(path: str, data: bytes) -> dict:
+    return {
+        "name": _download_name(path),
+        "size_bytes": len(data),
+        "inline": True,
+        "content_base64": base64.b64encode(data).decode("ascii"),
+    }
+
+
+async def _signed_link_result(base_url: str, headers: dict, session_id: str, path: str, size_bytes: int) -> dict:
+    result = {"name": _download_name(path), "size_bytes": size_bytes, "inline": False}
+    async with httpx.AsyncClient() as c:
+        r = await c.post(
+            f"{base_url}/api/v1/sessions/{_path_segment(session_id)}/files/link",
+            json={"path": path},
+            headers=headers,
+            timeout=30,
+        )
+    if r.status_code == 409:
+        result["download_url"] = None
+        result["note"] = (
+            "File exceeds the inline size cap and this instance has no public URL pinned "
+            "(AGNES_BASE_URL or SERVER_URL), so a link a remote client can open cannot be built. "
+            "Ask an admin to set one, or fetch the file from the web chat UI."
+        )
+        return result
+    _raise_for_status_with_detail(r)
+    body = r.json()
+    result["download_url"] = body["url"]
+    result["expires_at"] = body["expires_at"]
+    result["note"] = (
+        "File exceeds the inline size cap. Open download_url in a browser or fetch it with no "
+        "credentials; it is a signed link that expires at expires_at."
+    )
+    return result
+
+
+async def _session_files_for_ask(base_url: str, headers: dict, session_id: str) -> dict:
+    try:
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/sessions/{_path_segment(session_id)}/files",
+                headers=headers,
+                timeout=15,
+            )
+        if r.status_code != 200:
+            return {}
+        entries = r.json().get("files") or []
+        files = [
+            {"path": e["path"], "name": e["name"], "size_bytes": e["size_bytes"]}
+            for e in entries
+            if isinstance(e, dict) and "path" in e
+        ]
+    except Exception:
+        return {}
+    if not files:
+        return {}
+    return {
+        "files": files,
+        "files_hint": (
+            "The agent produced files. Fetch one with agent_session_file_download(session_id, path); "
+            "a file over the inline cap comes back as a signed download_url you can open in a browser."
+        ),
+    }
+
+
 def _split_marketplace_id(item_id: str) -> tuple[str, str, str]:
     """Split a marketplace item id into ``(source, part1, part2)``.
 
@@ -856,6 +943,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # a secret in the URL) for anything over the inline size cap.
     "agent_job_files",
     "agent_job_file_download",
+    "agent_session_files",
+    "agent_session_file_download",
     # Agent-as-API monthly usage (agent-api V1b, Task 8) — triple-surface
     # with GET /api/v1/agents/{slug}/usage + `agnes agent usage`.
     "agent_usage",
@@ -1186,6 +1275,8 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_job_get",
         "agent_job_files",
         "agent_job_file_download",
+        "agent_session_files",
+        "agent_session_file_download",
         # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
         "agent_builder_propose",
     }
@@ -6913,6 +7004,13 @@ def register_foundation_tools(
         cost and attention state, and keeps the answer only as a capped
         ``summary`` — its ``outcome`` stays null for this run kind.
 
+        FILES the run produced: after a synchronous ``200`` use its
+        ``session_id`` with ``agent_session_files`` / ``agent_session_file_download``
+        (the ``200`` carries no ``job_id``); for a background/degraded run use
+        its ``job_id`` with ``agent_job_files`` / ``agent_job_file_download``.
+        When the run already produced files the ``200`` result also carries
+        ``files`` (``[{path, name, size_bytes}]``) and a ``files_hint``.
+
         Args:
             slug:      Agent slug (from ``agent_list``).
             prompt:    The input to send to the agent.
@@ -6920,7 +7018,8 @@ def register_foundation_tools(
                        (default 120, clamped to [1, 600] server-side).
 
         Returns the ``200`` body — ``{"answer", "session_id", "response_id",
-        "usage", "agent_config_hash", "request_id"}`` — or, on a ``202``
+        "usage", "agent_config_hash", "request_id"}`` plus ``files`` and
+        ``files_hint`` when files exist — or, on a ``202``
         degrade, ``{"job_id": ..., "run_id": ...}`` with no ``answer`` yet
         (``run_id`` omitted on a DuckDB-backed instance — ``agent_runs`` is
         Postgres-only). Mirrors ``POST /api/v1/agents/{slug}/responses`` and
@@ -6934,7 +7033,11 @@ def register_foundation_tools(
                 timeout=timeout_s + 10,
             )
             _raise_for_status_with_detail(r)
-            return r.json()
+            body = r.json()
+        session_id = body.get("session_id") if r.status_code == 200 else None
+        if isinstance(session_id, str) and session_id:
+            body.update(await _session_files_for_ask(base_url, headers_fn(), session_id))
+        return body
 
     @tool(read_only=True)
     async def agent_job_get(job_id: str) -> dict:
@@ -6970,7 +7073,11 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def agent_job_files(job_id: str) -> dict:
-        """List the files a background `agent_ask` job's run produced.
+        """List the files a BACKGROUND `agent_ask` job's run produced.
+
+        Use this with the ``job_id`` a ``202`` degrade handed back. A
+        synchronous ``agent_ask`` answer has no ``job_id`` — use its
+        ``session_id`` with ``agent_session_files`` instead.
 
         Files an agent writes under `outputs/` in its sandbox are harvested
         into a durable store at turn-end, so they are listed here whether or
@@ -6997,16 +7104,18 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def agent_job_file_download(job_id: str, path: str) -> dict:
-        """Fetch one file a background `agent_ask` job's run produced.
+        """Fetch one file a BACKGROUND `agent_ask` job's run produced.
+
+        Use this with the ``job_id`` a ``202`` degrade handed back; for a
+        synchronous ``agent_ask`` answer use its ``session_id`` with
+        ``agent_session_file_download``.
 
         Small files come back inline so a single call is enough: bytes are
         base64-encoded under ``_MCP_INLINE_MAX_BYTES`` (256 KiB, chosen to
-        keep a base64 blob from bloating the calling model's context — over
-        it every time, base64 grows content by roughly a third). A file over
-        that cap comes back as metadata plus a ``download_url`` pointing at
-        the underlying REST route instead — no secret rides in that URL; it
-        is authenticated by the SAME PAT/agent-PAT bearer token this tool
-        call used, sent as an ``Authorization`` header when you fetch it.
+        keep a base64 blob from bloating the calling model's context). A file
+        over that cap comes back as metadata plus a signed ``download_url``
+        a human can open in a browser with no token, valid until
+        ``expires_at``.
 
         Args:
             job_id: The job id from a prior ``agent_ask`` / ``POST
@@ -7016,68 +7125,81 @@ def register_foundation_tools(
 
         Returns ``{"name", "size_bytes", "inline"}`` plus either
         ``"content_base64"`` (when ``inline`` is ``true``) or
-        ``"download_url"`` + ``"note"`` (when it is ``false``). ``download_url``
-        is ``null`` (with an explanatory ``note``) if this instance has no
-        ``AGNES_BASE_URL``/``SERVER_URL`` pinned — there is no way to build a
-        URL a remote client could actually reach. 404 if the job doesn't
-        exist, belongs to someone else, has no session yet, or ``path``
-        doesn't resolve inside it.
+        ``"download_url"`` + ``"expires_at"`` + ``"note"`` (when it is
+        ``false``). ``download_url`` is ``null`` (with an explanatory
+        ``note``) if this instance has no ``AGNES_BASE_URL``/``SERVER_URL``
+        pinned. 404 if the job doesn't exist, belongs to someone else, has no
+        session yet, or ``path`` doesn't resolve inside it.
         """
-        name = path.rsplit("/", 1)[-1] or path
-        download_path = f"{base_url}/api/v1/jobs/{_path_segment(job_id)}/files/download"
+        data, size_bytes = await _fetch_inline_or_size(
+            f"{base_url}/api/v1/jobs/{_path_segment(job_id)}/files/download", path, headers_fn()
+        )
+        if data is not None:
+            return _inline_result(path, data)
+        async with httpx.AsyncClient() as c:
+            job_response = await c.get(f"{base_url}/api/v1/jobs/{_path_segment(job_id)}", headers=headers_fn(), timeout=30)
+        _raise_for_status_with_detail(job_response)
+        job = job_response.json()
+        holder = job.get("result") if isinstance(job.get("result"), dict) else job.get("error")
+        session_id = holder.get("session_id") if isinstance(holder, dict) else None
+        if not session_id:
+            raise LookupError("job_session_unavailable: the job has not reached a session a link can be minted for")
+        return await _signed_link_result(base_url, headers_fn(), str(session_id), path, size_bytes)
 
-        def _too_large(size_bytes: int) -> dict:
-            query = urlencode({"path": path})
-            origin = pinned_public_base_url()
-            if origin is None:
-                # No AGNES_BASE_URL / SERVER_URL pinned: `public_base_url()`
-                # would silently fall back to `http://localhost:8000`, which
-                # a remote Desktop/MCP client can never reach (Devin Review
-                # on #3082) — an honest "we don't know the public URL" beats
-                # a download_url that looks valid and always fails.
-                return {
-                    "name": name,
-                    "size_bytes": size_bytes,
-                    "inline": False,
-                    "download_url": None,
-                    "note": (
-                        "File exceeds the inline size cap and this instance has no public URL pinned "
-                        "(AGNES_BASE_URL or SERVER_URL), so a working download_url cannot be built for "
-                        "a remote client. Ask an admin to set one, or fetch the file from the web chat UI."
-                    ),
-                }
-            return {
-                "name": name,
-                "size_bytes": size_bytes,
-                "inline": False,
-                "download_url": f"{origin}/api/v1/jobs/{_path_segment(job_id)}/files/download?{query}",
-                "note": (
-                    "File exceeds the inline size cap — fetch download_url yourself, authenticated with "
-                    "the same PAT/agent-PAT bearer token you used for this tool call "
-                    "(Authorization: Bearer <token>). Never share that token in the URL itself."
-                ),
-            }
+    @tool(read_only=True)
+    async def agent_session_files(session_id: str) -> dict:
+        """List the files an agent session produced — the key a SYNCHRONOUS answer gives you.
 
-        async with (
-            httpx.AsyncClient() as c,
-            c.stream("GET", download_path, params={"path": path}, headers=headers_fn(), timeout=60) as r,
-        ):
-            if r.status_code >= 400:
-                await r.aread()
-                _raise_for_status_with_detail(r)
-            content_length = r.headers.get("content-length")
-            if content_length is not None and int(content_length) > _MCP_INLINE_MAX_BYTES:
-                return _too_large(int(content_length))
-            data = await r.aread()
+        ``agent_ask`` returns a ``session_id`` on a synchronous ``200`` (and
+        no ``job_id``); pass it here. Files an agent writes under ``outputs/``
+        are harvested at turn-end, so they are listed whether or not the
+        sandbox still exists. 404 if the session doesn't exist, belongs to
+        another user, or (agent PAT) to a different agent than your own
+        scope — never distinguished in the response.
 
-        if len(data) > _MCP_INLINE_MAX_BYTES:
-            return _too_large(len(data))
-        return {
-            "name": name,
-            "size_bytes": len(data),
-            "inline": True,
-            "content_base64": base64.b64encode(data).decode("ascii"),
-        }
+        Args:
+            session_id: The ``session_id`` from a prior ``agent_ask`` ``200``.
+
+        Returns ``{"files": [{"path", "name", "size_bytes", "modified_at"}],
+        "truncated", "source", "supported"}``. Use an entry's ``path`` as the
+        ``path`` argument to ``agent_session_file_download``. Mirrors ``GET
+        /api/v1/sessions/{session_id}/files`` and ``agnes agent files``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/sessions/{_path_segment(session_id)}/files", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_session_file_download(session_id: str, path: str) -> dict:
+        """Fetch one file an agent session produced — the key a SYNCHRONOUS answer gives you.
+
+        Files under 256 KiB come back inline, base64-encoded. A larger file
+        comes back as metadata plus a signed ``download_url`` that a human can
+        open in a browser (or any client can fetch) with no token, valid until
+        ``expires_at`` (``agent_runtime.file_link_ttl_s``, default 10
+        minutes). Give the user that link rather than the bytes.
+
+        Args:
+            session_id: The ``session_id`` from a prior ``agent_ask`` ``200``.
+            path:       A session-relative path from ``agent_session_files``
+                        (e.g. ``outputs/deck.pptx``).
+
+        Returns ``{"name", "size_bytes", "inline"}`` plus either
+        ``"content_base64"`` or ``"download_url"`` + ``"expires_at"`` +
+        ``"note"``. ``download_url`` is ``null`` (with a ``note``) when the
+        instance has no public URL pinned. 404 if the session isn't yours or
+        ``path`` doesn't resolve. Mirrors ``GET /api/v1/sessions/{session_id}/
+        files/download``, ``POST .../files/link`` and ``agnes agent file``.
+        """
+        data, size_bytes = await _fetch_inline_or_size(
+            f"{base_url}/api/v1/sessions/{_path_segment(session_id)}/files/download", path, headers_fn()
+        )
+        if data is not None:
+            return _inline_result(path, data)
+        return await _signed_link_result(base_url, headers_fn(), session_id, path, size_bytes)
 
     @tool(read_only=True)
     async def agent_usage(slug: str, period: str = "") -> dict:

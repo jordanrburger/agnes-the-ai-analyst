@@ -23891,6 +23891,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/files/shared/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Shared Agent File
+         * @description Serve a file through a signed link from `POST /api/v1/sessions/{session_id}/files/link`.
+         *
+         *     Carries no credential header by design: the link itself is the
+         *     credential. A wrong, expired, tampered or other-typed token, a session
+         *     that is no longer the minting user's, and a path that no longer resolves
+         *     all answer the same uniform 404. Read-only: nothing is mutated, so no
+         *     CSRF token applies. Self-audited (`agent.session_file_shared_download`)
+         *     as the minting user; the token never enters the audit row.
+         */
+        get: operations["download_shared_agent_file_api_v1_files_shared__token__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jobs/{job_id}": {
         parameters: {
             query?: never;
@@ -24115,6 +24142,92 @@ export interface paths {
         put?: never;
         /** Cancel Session */
         post: operations["cancel_session_api_v1_sessions__session_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agent Session Files
+         * @description List the files an agent session produced.
+         *
+         *     The key a SYNCHRONOUS `agent_ask` / `POST /api/v1/agents/{slug}/responses`
+         *     answer hands back is its `session_id` (a `200` carries no `job_id`), so
+         *     this is the route that reaches a quick answer's files; the job-keyed
+         *     `GET /api/v1/jobs/{job_id}/files` serves the same listing for a
+         *     background run. Same two sources and the same `SessionFilesResponse` shape.
+         *     Owner-only: 404 uniformly for an unknown session, someone else's session,
+         *     and (agent-PAT caller) a session of a different agent. Exempt from audit
+         *     (`exempt:self`) like the job listing: filenames and sizes only.
+         */
+        get: operations["list_agent_session_files_api_v1_sessions__session_id__files_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/files/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Agent Session File
+         * @description Download one file an agent session produced.
+         *
+         *     Same owner scoping as `list_agent_session_files` and the same serving
+         *     posture as the job download: attachment + nosniff, from the live sandbox
+         *     when it still has the file, from the harvested copy otherwise; 404 for
+         *     anything that does not resolve. Self-audited (`agent.session_file_download`)
+         *     because the MCP tool self-calls it over a PAT, where a same-request
+         *     `token.first_use_new_ip` row would make the middleware skip the declared
+         *     action.
+         */
+        get: operations["download_agent_session_file_api_v1_sessions__session_id__files_download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/files/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Agent Session File Link
+         * @description Mint a short-lived signed link a browser can open without a token.
+         *
+         *     Owner-only, same scoping as the files listing; the file must exist.
+         *     The link is `GET /api/v1/files/shared/{token}` on the pinned public base
+         *     URL (`409 public_url_not_pinned` when the instance has none, since a
+         *     localhost link is useless to a remote client). The token is signed with
+         *     the server key, carries only the owner, session and path, expires after
+         *     `agent_runtime.file_link_ttl_s` seconds (default 600, clamped 60-86400),
+         *     and is re-checked against the live session on every use. The audit row
+         *     records the path, never the token.
+         */
+        post: operations["create_agent_session_file_link_api_v1_sessions__session_id__files_link_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -41492,6 +41605,21 @@ export interface components {
             path: string;
             /** Size Bytes */
             size_bytes: number;
+        };
+        /** SessionFileLinkRequest */
+        SessionFileLinkRequest: {
+            /**
+             * Path
+             * @description Session-relative file path, as returned by the files listing.
+             */
+            path: string;
+        };
+        /** SessionFileLinkResponse */
+        SessionFileLinkResponse: {
+            /** Expires At */
+            expires_at: string;
+            /** Url */
+            url: string;
         };
         /**
          * SessionFilePreview
@@ -90330,6 +90458,52 @@ export interface operations {
             };
         };
     };
+    download_shared_agent_file_api_v1_files_shared__token__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_agent_job_api_v1_jobs__job_id__get: {
         parameters: {
             query?: never;
@@ -90751,6 +90925,155 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_agent_session_files_api_v1_sessions__session_id__files_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFilesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_agent_session_file_api_v1_sessions__session_id__files_download_get: {
+        parameters: {
+            query: {
+                /** @description Session-relative file path, as returned by GET /api/v1/sessions/{session_id}/files. */
+                path: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_agent_session_file_link_api_v1_sessions__session_id__files_link_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionFileLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFileLinkResponse"];
                 };
             };
             /** @description Not authenticated */

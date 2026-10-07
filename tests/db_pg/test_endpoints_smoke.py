@@ -5389,6 +5389,10 @@ KNOWN_UNTESTED = {
     # in this PG smoke sweep.
     "GET /api/v1/jobs/{job_id}/files",
     "GET /api/v1/jobs/{job_id}/files/download",
+    "GET /api/v1/sessions/{session_id}/files",
+    "GET /api/v1/sessions/{session_id}/files/download",
+    "POST /api/v1/sessions/{session_id}/files/link",
+    "GET /api/v1/files/shared/{token}",
     # @delegation between shared agents (Track C7 MVP) — sandbox-internal
     # RPC, reachable only through the secret broker under a live turn's own
     # session-scoped ticket (see app/api/agent_delegation.py's module

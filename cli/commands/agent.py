@@ -1007,6 +1007,92 @@ def agent_job(
     typer.echo(f"job {job_id}: {job.get('status')}. Wait for it with: agnes agent job {job_id} --wait")
 
 
+def _files_session_id(ref: str, job: bool) -> str:
+    if not job:
+        return _segment(ref, "session id")
+    resp = api_get(f"/api/v1/jobs/{_segment(ref, 'job id')}")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    holder = body.get("result") if isinstance(body.get("result"), dict) else body.get("error")
+    session_id = holder.get("session_id") if isinstance(holder, dict) else None
+    if not session_id:
+        typer.echo(
+            f"Job {ref} has not reached a session yet. Wait for it with: agnes agent job {ref} --wait",
+            err=True,
+        )
+        raise typer.Exit(1)
+    return str(session_id)
+
+
+@agent_app.command("files")
+def agent_files(
+    ref: str = typer.Argument(..., help="Session id from `agnes agent ask` (or a job id with --job)"),
+    job: bool = typer.Option(False, "--job", help="Treat REF as a background job id"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List the files an agent run produced (`GET /api/v1/sessions/{id}/files`).
+
+    A synchronous answer prints a session id; a background run prints a job id
+    (use `--job`).
+    """
+    session_id = _files_session_id(ref, job)
+    resp = api_get(f"/api/v1/sessions/{session_id}/files")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    files = body.get("files", [])
+    if as_json:
+        typer.echo(json.dumps(files, indent=2))
+        return
+    if not files:
+        typer.echo("No files produced yet.")
+        return
+    for entry in files:
+        typer.echo(f"{entry.get('size_bytes', 0):>10}  {entry.get('path')}")
+    typer.echo(f"Fetch one with: agnes agent file {ref}{' --job' if job else ''} <path>")
+
+
+@agent_app.command("file")
+def agent_file(
+    ref: str = typer.Argument(..., help="Session id from `agnes agent ask` (or a job id with --job)"),
+    path: str = typer.Argument(..., help="File path from `agnes agent files`"),
+    out: Optional[Path] = typer.Option(None, "--out", help="Where to write the file (default: its name, here)"),
+    link: bool = typer.Option(False, "--link", help="Print a signed link a browser can open instead of downloading"),
+    job: bool = typer.Option(False, "--job", help="Treat REF as a background job id"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Download one file an agent run produced, or mint a shareable signed link.
+
+    `--link` prints a short-lived URL that opens in a browser with no token
+    (`POST /api/v1/sessions/{id}/files/link`).
+    """
+    session_id = _files_session_id(ref, job)
+    if link:
+        resp = api_post(f"/api/v1/sessions/{session_id}/files/link", json={"path": path})
+        if resp.status_code != 200:
+            _fail(resp)
+        body = resp.json()
+        if as_json:
+            typer.echo(json.dumps(body, indent=2))
+        else:
+            typer.echo(body["url"])
+            typer.echo(f"expires: {body['expires_at']}", err=True)
+        return
+    resp = api_get(f"/api/v1/sessions/{session_id}/files/download", params={"path": path}, timeout=120)
+    if resp.status_code != 200:
+        _fail(resp)
+    name = Path(path).name or "download"
+    target = Path(out) if out is not None else Path(name)
+    if target.is_dir():
+        target = target / name
+    target.write_bytes(resp.content)
+    if as_json:
+        typer.echo(json.dumps({"path": str(target), "size_bytes": len(resp.content)}, indent=2))
+    else:
+        typer.echo(f"Saved {len(resp.content)} bytes to {target}")
+
+
 # ---------------------------------------------------------------------------
 # webhooks — outbound job-completion notifications (V1b Task 6/8)
 # ---------------------------------------------------------------------------

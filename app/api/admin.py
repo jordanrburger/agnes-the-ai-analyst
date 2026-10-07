@@ -2372,6 +2372,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "observability",
     "data_apps",
     "query",
+    "agent_runtime",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -2596,6 +2597,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "jira": "live",
     "group_sources": "live",
     "query": "live",
+    "agent_runtime": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
     # --- restart: something under the section is built once at boot and
@@ -3195,6 +3197,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "with 413 sql_too_long before any parsing, so one oversized statement cannot tie up "
                 "the server. Default 1048576 (1 MiB). Read on every request; a save applies without "
                 "a restart."
+            ),
+        },
+    },
+    "agent_runtime": {
+        "file_link_ttl_s": {
+            "kind": "int",
+            "default": 600,
+            "hint": (
+                "Seconds a signed link to an agent-produced file stays valid "
+                "(POST /api/v1/sessions/{session_id}/files/link and the agent_session_file_download "
+                "MCP tool). Clamped to 60-86400; default 600. Read on every mint, so a save applies "
+                "to the next link without a restart."
             ),
         },
     },

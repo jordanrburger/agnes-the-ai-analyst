@@ -292,6 +292,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_run_get",
         "agent_runs",
         "agent_schedules",
+        "agent_session_file_download",
+        "agent_session_files",
         "agent_usage",
         "agnes_data_app_close",
         "agnes_data_app_credentials",

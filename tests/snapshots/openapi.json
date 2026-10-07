@@ -36710,6 +36710,38 @@
         "title": "SessionFileEntry",
         "type": "object"
       },
+      "SessionFileLinkRequest": {
+        "properties": {
+          "path": {
+            "description": "Session-relative file path, as returned by the files listing.",
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "SessionFileLinkRequest",
+        "type": "object"
+      },
+      "SessionFileLinkResponse": {
+        "properties": {
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "expires_at"
+        ],
+        "title": "SessionFileLinkResponse",
+        "type": "object"
+      },
       "SessionFilePreview": {
         "description": "What to show for one session file, and how \u2014 the modal's single fetch.\n\n``kind`` is the client's only switch, exactly as on the Library's sibling\nendpoint (``GET /api/collections/{id}/files/{fid}/preview``):\n\n* ``image`` / ``pdf`` \u2014 fetch ``raw_url``, let the browser draw it.\n* ``slides`` \u2014 ``slides`` holds the deck's text, slide by slide.\n* ``sheets`` \u2014 ``sheets`` holds the workbook's cells, sheet by sheet.\n* ``text`` \u2014 ``text`` holds it; ``truncated`` says a glance is all this is.\n* ``none`` \u2014 ``reason`` says why, in the words the modal shows.",
         "properties": {
@@ -46661,7 +46693,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.4.0"
+    "version": "1.5.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -113804,6 +113836,59 @@
         ]
       }
     },
+    "/api/v1/files/shared/{token}": {
+      "get": {
+        "description": "Serve a file through a signed link from `POST /api/v1/sessions/{session_id}/files/link`.\n\nCarries no credential header by design: the link itself is the\ncredential. A wrong, expired, tampered or other-typed token, a session\nthat is no longer the minting user's, and a path that no longer resolves\nall answer the same uniform 404. Read-only: nothing is mutated, so no\nCSRF token applies. Self-audited (`agent.session_file_shared_download`)\nas the minting user; the token never enters the audit row.",
+        "operationId": "download_shared_agent_file_api_v1_files_shared__token__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Shared Agent File",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
     "/api/v1/jobs/{job_id}": {
       "get": {
         "description": "Owner-scoped job read. 404 (not 403) when the job exists but belongs\nto someone else \u2014 existence is not leaked to a non-owner, matching the\nposture `app/api/agents_admin.py` documents for `{id}` routes.\n\nDefense-in-depth (mirrors `require_agent_runtime_principal`'s binding\non the responses endpoint): when the presented credential is an agent\nPAT, ALSO 404 unless the job's own payload `agent_id` matches the PAT's\n`agent_id` claim \u2014 an owner's agent-A PAT must not be able to read a job\nthat was created against agent B, even though both jobs belong to the\nsame owner user.",
@@ -114467,6 +114552,226 @@
         "summary": "Cancel Session",
         "tags": [
           "agent-sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/files": {
+      "get": {
+        "description": "List the files an agent session produced.\n\nThe key a SYNCHRONOUS `agent_ask` / `POST /api/v1/agents/{slug}/responses`\nanswer hands back is its `session_id` (a `200` carries no `job_id`), so\nthis is the route that reaches a quick answer's files; the job-keyed\n`GET /api/v1/jobs/{job_id}/files` serves the same listing for a\nbackground run. Same two sources and the same `SessionFilesResponse` shape.\nOwner-only: 404 uniformly for an unknown session, someone else's session,\nand (agent-PAT caller) a session of a different agent. Exempt from audit\n(`exempt:self`) like the job listing: filenames and sizes only.",
+        "operationId": "list_agent_session_files_api_v1_sessions__session_id__files_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFilesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Session Files",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/files/download": {
+      "get": {
+        "description": "Download one file an agent session produced.\n\nSame owner scoping as `list_agent_session_files` and the same serving\nposture as the job download: attachment + nosniff, from the live sandbox\nwhen it still has the file, from the harvested copy otherwise; 404 for\nanything that does not resolve. Self-audited (`agent.session_file_download`)\nbecause the MCP tool self-calls it over a PAT, where a same-request\n`token.first_use_new_ip` row would make the middleware skip the declared\naction.",
+        "operationId": "download_agent_session_file_api_v1_sessions__session_id__files_download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Session-relative file path, as returned by GET /api/v1/sessions/{session_id}/files.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "Session-relative file path, as returned by GET /api/v1/sessions/{session_id}/files.",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Agent Session File",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/files/link": {
+      "post": {
+        "description": "Mint a short-lived signed link a browser can open without a token.\n\nOwner-only, same scoping as the files listing; the file must exist.\nThe link is `GET /api/v1/files/shared/{token}` on the pinned public base\nURL (`409 public_url_not_pinned` when the instance has none, since a\nlocalhost link is useless to a remote client). The token is signed with\nthe server key, carries only the owner, session and path, expires after\n`agent_runtime.file_link_ttl_s` seconds (default 600, clamped 60-86400),\nand is re-checked against the live session on every use. The audit row\nrecords the path, never the token.",
+        "operationId": "create_agent_session_file_link_api_v1_sessions__session_id__files_link_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionFileLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFileLinkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Agent Session File Link",
+        "tags": [
+          "agent-runtime"
         ]
       }
     },

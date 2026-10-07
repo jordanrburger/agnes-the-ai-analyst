@@ -7268,6 +7268,23 @@ A one-shot run can write deliverables under `outputs/` in its sandbox; the turn-
 - /api/v1/jobs/{job_id}/files
 - /api/v1/jobs/{job_id}/files/download
 
+### `/api/v1/sessions/{session_id}/files` — an agent session's generated files, by session id (TEAG-234)
+
+A synchronous `POST /api/v1/agents/{slug}/responses` `200` (and the `agent_ask` MCP tool) returns `session_id` and no `job_id`; the job-keyed routes above only serve background runs. These session-keyed routes serve the same files for a synchronous answer, and share one implementation with the job routes.
+
+`GET /api/v1/sessions/{session_id}/files` — same `SessionFilesResponse` as the job listing. Owner-only: `404` for an unknown session, someone else's session, and (agent-PAT caller) a session of a different agent than the PAT's own. Mirrors the `agent_session_files` MCP tool and `agnes agent files`.
+
+`GET /api/v1/sessions/{session_id}/files/download?path=...` — downloads one file (`Content-Disposition: attachment`, `nosniff`), same scoping and serving rules as the job download. Mirrors the `agent_session_file_download` MCP tool and `agnes agent file`.
+
+`POST /api/v1/sessions/{session_id}/files/link` — body `{path}` → `200 {url, expires_at}`. Mints a short-lived signed link a browser can open with no `Authorization` header. Same ownership as the listing; the file must exist (`404 file_not_found`), `path` is validated like the download (`400`). The `url` is built on the pinned public base URL (`AGNES_BASE_URL`/`SERVER_URL`); with none pinned the answer is `409 {code: "public_url_not_pinned", message, hint}` rather than a localhost link. The lifetime is the `agent_runtime.file_link_ttl_s` instance setting (default 600 seconds, clamped to 60-86400, editable in `/admin/server-config`). Audited as `agent.session_file_link` with the path, never the token.
+
+`GET /api/v1/files/shared/{token}` — serves the file named by a link minted above, with NO authentication header: the signed token (server-key JWT, `typ` `agent_file_link`, carrying the owner, session and path) is the credential. Every failure — unknown, expired, tampered or other-typed token, a session that is no longer the minting user's, a file that no longer resolves — is the same `404 {code: "link_not_found"}`. Read-only. Audited as `agent.session_file_shared_download` (never the token). The `agent_session_file_download` and `agent_job_file_download` MCP tools return such a link as `download_url` (with `expires_at`) for a file over the 256 KiB inline cap.
+
+- /api/v1/sessions/{session_id}/files
+- /api/v1/sessions/{session_id}/files/download
+- /api/v1/sessions/{session_id}/files/link
+- /api/v1/files/shared/{token}
+
 ### `/api/v1/agents/{slug}/usage` — Agent-as-API monthly token usage (V1b Task 8)
 
 `GET /api/v1/agents/{slug}/usage?period=YYYY-MM` — per-agent monthly token usage against its budget, plus a per-caller breakdown for a SHARED agent (C2.3) run by multiple users (remediation Track C, C2.4). Auth (`require_agent_usage_principal`) is owner/runnable-grantee/agent-PAT like `/responses`, PLUS an admin inspection fallback the other runtime routes deliberately lack. `period` defaults to the current UTC month; an explicitly passed value that isn't `YYYY-MM` is `400 {"code": "invalid_period"}`. Returns `{period, agent_slug, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_tokens, budget_limit, budget_remaining, by_caller}` — the usage-shaped fields mirror Anthropic's own usage object. `total_tokens` is `input + output + cache_creation`, deliberately EXCLUDING `cache_read_tokens` (informational only) — the same quantity the broker's `check_budget` compares against `token_budget_monthly`, so `budget_remaining` (floored at `0`) lines up with when a call against this agent would actually start 429ing with `budget_exhausted`. `budget_limit`/`budget_remaining` are `null` for an agent with no configured budget. `by_caller` is a list of `{caller_user_id, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_tokens}`, one row per distinct caller who ran the agent that month (`caller_user_id` is `null` for an unattributed row — pre-C2.4 usage, or the DuckDB backend, which has no column to distinguish callers) — visible ONLY to the agent's owner or an admin; a plain runnable grantee gets `by_caller: null` (aggregate totals only, never other callers' usage). Mirrors `agnes agent usage` and the `agent_usage` MCP tool.
