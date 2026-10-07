@@ -2416,6 +2416,9 @@ def transcript(
                 ) from exc
             raise
         session_dir = username
+    else:
+        if chat_id is None:
+            stored_turns = _stored_session_turns(session_dir, session_file)
     if stored_turns is None:
         raw = path.read_text(encoding="utf-8")
         turns = parse_jsonl_text(raw, source=path)
