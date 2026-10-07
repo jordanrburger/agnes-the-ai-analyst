@@ -8,6 +8,7 @@ import {
   Eye,
   KeyRound,
   LayoutList,
+  LifeBuoy,
   Share2,
   ShieldAlert,
   Wallet,
@@ -33,6 +34,7 @@ const KINDS: Record<string, KindStyle> = {
   store_verification: { label: 'Store', Icon: BadgeCheck, verb: 'View' },
   store_submission: { label: 'Store', Icon: BadgeCheck, verb: 'View' },
   corporate_memory_pending: { label: 'Corporate Memory', Icon: BookOpen, verb: 'View' },
+  issue_support_reply: { label: 'Support reply', Icon: LifeBuoy, verb: 'View' },
 }
 
 const WALLET: KindStyle = { label: 'Agent Wallet', Icon: Wallet, verb: 'View' }
