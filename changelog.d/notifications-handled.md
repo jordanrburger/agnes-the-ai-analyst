@@ -9,3 +9,10 @@
   `notifications_list` MCP tool return the new `resolved_at` field, and
   `unread=true` leaves handled items out. Postgres app-state only, like the
   rest of the inbox.
+
+### Fixed
+- **Admin notifications reach people only.** Corporate Memory review and Agent
+  Wallet notices no longer go to the accounts Agnes runs on its own behalf,
+  such as the scheduler, which sits in the Admin group but has nobody behind it.
+  Service accounts an admin deliberately gave wallet access keep receiving
+  wallet notices.

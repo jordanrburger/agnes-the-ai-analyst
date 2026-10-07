@@ -31,10 +31,10 @@ import string
 import sys
 import tempfile
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from app.logging_config import setup_logging
 from app.utils import local_md_filename, uploaded_local_md_dir
@@ -68,7 +68,7 @@ DEDUP_NEAR_DUPLICATE_THRESHOLD = 0.9
 _DEDUP_MIN_TEXT_LENGTH = 20
 
 
-def _normalize_dedup_text(text: Optional[str]) -> str:
+def _normalize_dedup_text(text: str | None) -> str:
     """Casefold, collapse internal whitespace, strip edge punctuation.
 
     Deliberately loose — no stemming, no stopword removal — so it stays
@@ -109,9 +109,9 @@ def _is_duplicate_content(candidate: str, existing: str) -> bool:
 
 def _find_duplicate_in_category(
     content: str,
-    category: Optional[str],
+    category: str | None,
     catalog_items: dict[str, dict],
-) -> Optional[str]:
+) -> str | None:
     """Return the id of a same-category catalog item that ``content``
     duplicates, or ``None``.
 
@@ -640,7 +640,7 @@ def _process_catalog_response(
     """
     existing_items = existing.get("items", {})
     existing_ids = set(existing_items.keys())
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
 
     result: dict[str, dict] = {}
 
@@ -767,23 +767,16 @@ def _notify_admins_of_pending_items(new_pending_count: int) -> None:
     if new_pending_count <= 0:
         return
     try:
-        from app.notifications import publish_notification
-        from src.db import SYSTEM_ADMIN_GROUP
-        from src.repositories import user_group_members_repo, user_groups_repo
+        from app.notifications import admin_recipients, publish_notification
 
-        admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
-        if not admin_group:
-            return
-        members = user_group_members_repo().list_members_for_group(admin_group["id"])
-        event_key = f"corporate_memory_pending:{datetime.now(timezone.utc).isoformat()}"
+        members = admin_recipients()
+        event_key = f"corporate_memory_pending:{datetime.now(UTC).isoformat()}"
         message = (
             "1 new knowledge item awaiting review"
             if new_pending_count == 1
             else f"{new_pending_count} new knowledge items awaiting review"
         )
         for member in members:
-            if not member.get("active", True):
-                continue
             try:
                 publish_notification(
                     member["id"],
@@ -1040,7 +1033,7 @@ def collect_all(dry_run: bool = False) -> dict:
     updated = {
         "items": final_items,
         "metadata": {
-            "last_collection": datetime.now(timezone.utc).isoformat(),
+            "last_collection": datetime.now(UTC).isoformat(),
             "total_users": stats["users_scanned"],
         },
     }
@@ -1141,7 +1134,7 @@ def collect_all(dry_run: bool = False) -> dict:
                 USER_HASHES_FILE,
                 {
                     "hashes": current_hashes,
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                    "updated_at": datetime.now(UTC).isoformat(),
                 },
             )
             logger.info("User hashes updated")

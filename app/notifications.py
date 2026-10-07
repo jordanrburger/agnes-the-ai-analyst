@@ -163,6 +163,21 @@ def record_in_inbox(user: str, payload: dict) -> None:
         record_notification_inbox_failure(envelope["kind"])
 
 
+def admin_recipients() -> list[dict[str, Any]]:
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo
+    from src.service_accounts import is_person
+
+    group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+    if not group:
+        return []
+    return [
+        {"id": member["id"], "email": member.get("email")}
+        for member in user_group_members_repo().list_members_for_group(group["id"])
+        if member.get("active", True) is not False and is_person(member)
+    ]
+
+
 def resolve_notifications(event_key: str) -> None:
     try:
         from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
