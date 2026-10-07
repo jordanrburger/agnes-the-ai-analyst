@@ -467,6 +467,8 @@ def test_the_unreadable_note_says_why_and_what_to_do(uploads):
 
     assert "scan.pdf" in note
     assert "no text could be extracted" in note
+    assert "too large or complex" in note
+    assert "PDF" in note
     assert "Do not claim to have read it" in note
     assert "new conversation" not in note
 

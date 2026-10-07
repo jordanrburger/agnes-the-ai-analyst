@@ -641,8 +641,9 @@ def _listed_names(names: list[str]) -> str:
 def unreadable_note(names: list[str]) -> str:
     return (
         f"[Agnes: no text could be extracted from {_listed_names(names)} — the file is empty, "
-        "damaged, password-protected or too complex to read. Do not claim to have read it. "
-        "Ask the user to re-export it as PDF or plain text and upload that instead.]"
+        "damaged, password-protected, or too large or complex to read. Do not claim to have read it. "
+        "Ask the user to export it as a PDF (in Word or PowerPoint: File, Save as, PDF) or as plain "
+        "text and upload that instead.]"
     )
 
 

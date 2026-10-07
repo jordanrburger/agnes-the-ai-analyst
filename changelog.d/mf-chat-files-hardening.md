@@ -5,8 +5,9 @@
   runs for chat uploads. `.xlsx` keeps its own large-workbook route and is not
   subject to the limit.
 - **An upload with no extractable text is now reported as unreadable, not as too large.**
-  The agent is told no text could be read and to ask for a PDF or plain-text
-  export. An upload still being extracted is announced as arriving with a
+  The agent is told no text could be read, that the file may be too large or
+  complex, and to ask for a PDF or plain-text export. A refused `.docx`/`.pptx`
+  carries the same PDF hint in its error message. An upload still being extracted is announced as arriving with a
   following message instead of being described as undeliverable.
 - **The rendered `semantic/` files no longer appear in the Files drawer of a sandbox chat.**
   They are materialized for the agent to read, not produced by the conversation.
