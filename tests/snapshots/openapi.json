@@ -25543,6 +25543,11 @@
             "title": "Env",
             "type": "object"
           },
+          "has_env_secret": {
+            "default": false,
+            "title": "Has Env Secret",
+            "type": "boolean"
+          },
           "has_vault_secret": {
             "default": false,
             "title": "Has Vault Secret",

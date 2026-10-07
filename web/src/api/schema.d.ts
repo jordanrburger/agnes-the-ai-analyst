@@ -37432,6 +37432,11 @@ export interface components {
                 [key: string]: string;
             };
             /**
+             * Has Env Secret
+             * @default false
+             */
+            has_env_secret: boolean;
+            /**
              * Has Vault Secret
              * @default false
              */
