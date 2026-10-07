@@ -175,13 +175,14 @@
         e.stopPropagation();
         const from = openTrigger;
         const inRail = !!(from && from.closest(".rail"));
+        const list = from ? from.closest('[role="list"], ul, ol') : null;
         // Close BEFORE running: the action re-renders the list (and may open a
         // modal), and a menu still anchored to a row that no longer exists
         // would hang over the new one.
         close(false);
         Promise.resolve(action.run()).catch(() => {
           /* callers surface their own errors (toast on /chat, silent on the rail) */
-        }).then(() => returnFocus(from, inRail));
+        }).then(() => returnFocus(from, inRail, list));
       });
       el.appendChild(item);
     }
@@ -205,23 +206,21 @@
     if (first) first.focus();
   }
 
-  function returnFocus(from, inRail) {
+  function isShown(el) {
+    return !!el && el.isConnected && el.getClientRects().length > 0;
+  }
+
+  function returnFocus(from, inRail, list) {
     const active = document.activeElement;
     if (active && active !== document.body) return;
-    if (from && from.isConnected) {
-      from.focus();
-      return;
-    }
     const sid = from && from.dataset.sessionId;
     const twin = sid
-      ? Array.from(document.querySelectorAll(".chat-rowmenu-btn")).find((b) => b.dataset.sessionId === sid)
+      ? Array.from(document.querySelectorAll(".chat-rowmenu-btn")).find((b) => b.dataset.sessionId === sid && isShown(b))
       : null;
-    if (twin) {
-      twin.focus();
-      return;
-    }
     const heading = inRail ? document.getElementById("rail-chats-toggle") : null;
-    if (heading && heading.tabIndex >= 0) heading.focus();
+    const neighbour = list && list.isConnected ? Array.from(list.querySelectorAll(".chat-rowmenu-btn")).find(isShown) : null;
+    const target = [isShown(from) ? from : null, twin, heading && heading.tabIndex >= 0 && isShown(heading) ? heading : null, neighbour].find(Boolean);
+    if (target) target.focus();
   }
 
   /** Build the ⋮ button for one row. `session` is the row's session object

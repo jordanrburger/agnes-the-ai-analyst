@@ -1929,10 +1929,12 @@ def test_a_row_menu_action_hands_focus_back():
     from pathlib import Path
 
     menu = (Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js" / "components" / "chat_row_menu.js").read_text()
-    assert "}).then(() => returnFocus(from, inRail));" in menu
-    ret = menu.split("function returnFocus(from, inRail) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "}).then(() => returnFocus(from, inRail, list));" in menu
+    ret = menu.split("function returnFocus(from, inRail, list) {", 1)[1].split("\n  }\n", 1)[0]
     assert "active !== document.body) return;" in ret, "never steal focus the user already moved"
-    assert "from.isConnected" in ret
-    assert "b.dataset.sessionId === sid" in ret, "a re-rendered row is found again by its conversation"
-    assert 'getElementById("rail-chats-toggle")' in ret, "an archived row hands focus to the Chats heading"
+    assert "isShown(from) ? from : null" in ret, "a row a filter just hid cannot take focus"
+    assert "b.dataset.sessionId === sid && isShown(b)" in ret, "a re-rendered row is found again by its conversation"
+    assert 'getElementById("rail-chats-toggle")' in ret, "an archived rail row hands focus to the Chats heading"
+    assert 'list.querySelectorAll(".chat-rowmenu-btn")).find(isShown)' in ret, "elsewhere the nearest visible row takes it"
+    assert "el.getClientRects().length > 0" in menu
     assert "btn.dataset.sessionId = String(opts.session.id)" in menu

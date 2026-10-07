@@ -2492,6 +2492,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         width: 26px;
     }
 
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-account > .rail-bell,
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-account > .rail-bell {
         order: 1;
         position: relative;
@@ -2505,11 +2506,13 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         border-radius: var(--ds-radius-pill, 999px);
     }
 
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell svg,
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell svg {
         width: 17px;
         height: 17px;
     }
 
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell .rail-i-label,
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell .rail-i-label {
         position: absolute;
         width: 1px;
@@ -2519,6 +2522,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         white-space: nowrap;
     }
 
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell .rail-i-attn,
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell .rail-i-attn {
         position: absolute;
         top: -5px;
@@ -3463,6 +3467,7 @@ html[data-ui-layout="rail"] .rail-overflow {
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-user-chev {
         display: none;
     }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-account > .rail-bell,
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-help {
         order: -1;
         flex: 0 0 auto;
