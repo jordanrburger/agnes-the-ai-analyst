@@ -317,7 +317,7 @@ async def run_one_shot(
         "chat_id": chat_id,
         "answer": sink.answer,
         "timed_out": timed_out,
-        "turn_ended": not timed_out or _turn_already_ended(sink, live),
+        "turn_ended": any(frame.get("type") == "done" for frame in sink.frames),
         "error": sink.error,
         **_unattended_fields(live),
     }

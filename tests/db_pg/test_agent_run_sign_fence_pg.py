@@ -486,3 +486,18 @@ def test_a_deleted_persons_wallet_authority_is_revoked_before_the_delete(env, mo
             ).all()
         )
     assert actions == ["wallet.allowance.freeze", "wallet.mandate.revoke", "wallet.mandate.revoke"]
+
+
+def test_a_delegate_of_a_deleted_conversation_cannot_pay(env):
+    parent = _session(env, "chat_parent")
+    child = _session(env, "chat_child", delegated_from=parent)
+    _run(env, "run_chat", parent, trigger_kind="chat")
+    mandate = _mandate(env)
+    pending = _reserve(env, mandate, child)
+    with env.engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM chat_sessions WHERE id = :i"), {"i": parent})
+    assert _sign(env, pending) is False
+    assert _state(env, pending["id"]) == ("released", Refusal.run_cancelled.value)
+    with pytest.raises(WalletRefused) as refused:
+        _reserve(env, mandate, child)
+    assert refused.value.code is Refusal.run_cancelled

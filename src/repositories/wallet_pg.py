@@ -306,9 +306,16 @@ def _seen_by_sibling(conn: Connection, siblings: dict[str, Any], wallet_id: str,
 def _run_fence(conn: Connection, session_id: str | None) -> Refusal | None:
     if not session_id:
         return None
-    root = conn.execute(
-        sa.text("SELECT COALESCE((SELECT delegated_from FROM chat_sessions WHERE id = :s), :s)"), {"s": session_id}
-    ).scalar()
+    parent = conn.execute(
+        sa.text(
+            "SELECT c.delegated_from, EXISTS (SELECT 1 FROM chat_sessions p WHERE p.id = c.delegated_from) AS alive"
+            " FROM chat_sessions c WHERE c.id = :s"
+        ),
+        {"s": session_id},
+    ).first()
+    if parent is not None and parent.delegated_from is not None and not parent.alive:
+        return Refusal.run_cancelled
+    root = parent.delegated_from if parent is not None else None
     rows = conn.execute(
         sa.text(
             "SELECT id, cancel_requested_at FROM agent_runs WHERE session_id IN (:s, :root)"

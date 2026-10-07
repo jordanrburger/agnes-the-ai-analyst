@@ -309,3 +309,22 @@ def test_a_schedule_tick_records_its_run_with_its_job_in_both_switch_states(env,
         assert binding["run_id"] == run["id"]
     else:
         assert binding is None and job["payload_json"]["run_id"] == run["id"]
+
+
+class _TimedOutAfterAnAnswer(_Manager):
+    async def send_user_message(self, chat_id, prompt, sender_email=None, turn_id=None):
+        self.sent.append({"chat_id": chat_id, "turn_id": turn_id})
+        await self.sink.send_json({"type": "assistant_message", "content": "Draft"})
+
+    def list_live(self):
+        return [SimpleNamespace(chat_id="chat_1", turn_in_flight=False, handle=None, turn_id=None)]
+
+
+def test_a_wait_that_ends_between_the_answer_and_done_is_not_a_finished_turn():
+    from app.chat.headless import run_one_shot
+
+    result = asyncio.run(
+        run_one_shot(_TimedOutAfterAnAnswer(), user_email="u@x", agent_id="ag_1", prompt="p", timeout_s=1)
+    )
+    assert result["timed_out"] is True and result["answer"] == "Draft"
+    assert result["turn_ended"] is False

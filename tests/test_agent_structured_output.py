@@ -1338,6 +1338,28 @@ def test_responses_timed_out_after_the_turn_ended_serves_it_without_an_outcome(e
     assert fake_repo.closed[0]["outcome"] is None
 
 
+def test_an_origin_lookup_that_fails_closes_the_opened_run(env, monkeypatch):
+    import app.api.agent_runtime as runtime
+
+    fake_repo = _FakeAgentRunsRepo()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    calls: list[dict] = []
+    _patch_run_one_shot(monkeypatch, calls=calls)
+
+    def _boom(request, user):
+        raise RuntimeError("session store unavailable")
+
+    monkeypatch.setattr(runtime, "origin_for_request", _boom)
+    with pytest.raises(RuntimeError, match="session store unavailable"):
+        env["client"].post(
+            "/api/v1/agents/support-bot/responses",
+            json={"input": "hi"},
+            headers=_auth(env["owner_token"]),
+        )
+    assert calls == []
+    assert [(c["status"], c["error_code"]) for c in fake_repo.closed] == [("cancelled", "dispatch_failed")]
+
+
 @pytest.mark.parametrize("background", [False, True])
 def test_a_run_that_cannot_be_recorded_starts_nothing(env, monkeypatch, background):
     import app.api.agent_runtime as runtime
