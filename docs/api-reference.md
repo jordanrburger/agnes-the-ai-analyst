@@ -1593,6 +1593,23 @@ as the scheduled pass and honours the same batch caps, so it cannot
 double-spend against a tick already in flight. It costs one LLM call per
 conversation processed.
 
+`prompt-disclosure` (TEAG-37) returns the current extraction system prompt
+and the four closed vocabularies (task categories, outcome types, failure
+types, sentiments), read straight from in-process constants and
+version-stamped with `prompt_version` — what the Audit view's "Prompt &
+vocabularies" panel renders.
+
+`facets/{source}/{thread_id}/extraction` (TEAG-37) reconstructs what
+produced one row's facets: the clipped transcript exactly as extraction
+would clip it today, alongside the stored facet values. It answers with one
+of three states — `faithful` (transcript locatable and `prompt_version`
+still current), `stale` (transcript locatable but the prompt has moved on
+since this row was extracted — no prompt is rendered, since this row never
+saw today's version), or `gone` (transcript no longer locatable, facets only).
+`facets/{source}/{thread_id}/reextract` re-runs extraction for that one row
+and upserts its `session_facets` row — the per-row counterpart to `run`
+above, for a single `stale` row rather than a batch. It costs one LLM call.
+
 The `topics` routes (design 2026-09-16) read/drive the clustering tier built
 on top of `session_facets`. `GET topics` reports the active run, its topic
 mix, drift, and the pending-embedding backlog with `available: false` and
@@ -1611,6 +1628,9 @@ rather than racing a second one.
 - /api/admin/session-analysis/tools
 - /api/admin/session-analysis/backfill/estimate
 - /api/admin/session-analysis/run
+- /api/admin/session-analysis/prompt-disclosure
+- /api/admin/session-analysis/facets/{source}/{thread_id}/extraction
+- /api/admin/session-analysis/facets/{source}/{thread_id}/reextract
 - /api/admin/session-analysis/topics
 - /api/admin/session-analysis/topics/{topic_id}
 - /api/admin/session-analysis/topics/refit
@@ -3430,14 +3450,18 @@ only while the `wallet` switch is on; `wallet_paid_fetch` mints the
 idempotency key when the caller sends none and returns it, decodes a UTF-8
 body to text capped at 200 KB, and runs without an approval card on both
 engines because the mandate is the approval.
-`POST /purchases` takes `{url, method, body_base64?, headers?, max_amount_usd,
-purpose, expected_deliverable, idempotency_key, quote_only?}`; the server fetches the HTTPS
+`POST /purchases` takes `{url, method, body_base64?, headers?, max_amount_usd?,
+purpose, expected_deliverable, idempotency_key, quote_only?}`; `max_amount_usd`
+is required and positive for a purchase, and a `quote_only` call may omit it or
+send `0`. The server fetches the HTTPS
 URL and, when the merchant answers 402 with x402 terms, pays it from the Agent
 Wallet within the agent's Spending Mandate, then returns `{paid, delivered,
 state, purchase_id, amount_usd, merchant, status, headers, body_base64,
 truncated, response_available}`. With `quote_only: true` it stops after
-checking the terms against the wallet, the mandate, `max_amount_usd` and the
-merchant, and returns `{quoted: true, amount_usd, merchant, pay_to, network,
+checking the terms against the wallet, the mandate, `max_amount_usd` (when
+given) and the merchant, including the per-purchase limits the purchase would
+hit (`over_purchase_cap` for the mandate's per-purchase cap or the merchant's
+published maximum, `over_instance_ceiling`), and returns `{quoted: true, amount_usd, merchant, pay_to, network,
 asset, resource}` with nothing reserved, signed or paid (audited as
 `wallet.quote`, not `wallet.purchase`); a resource that is not behind a paywall
 comes back unpaid as usual. Repeating an `idempotency_key` with the same
@@ -3445,7 +3469,9 @@ request returns the stored result instead of paying again. Every refusal is
 `402 {error, detail}` with `error` naming the reason (`wallet_disabled`,
 `no_active_mandate`, `mandate_exhausted`, `over_max_amount`, `mandate_changed`,
 `mandate_task_not_actionable` (the intent check found the mandate's task describes
-nothing to buy; its funding person edits the task), ...); malformed
+nothing to buy; its funding person edits the task), `intent_rejected` (its
+`detail` gives the check's reason, flattened to one line and length-capped, and
+quotes the mandate task it was judged against), ...); malformed
 input is `422 invalid_request`, an unreachable merchant `502
 merchant_unreachable`, an unreachable chain `503 chain_unavailable`, and any
 other failure `503 purchase_failed` with no detail. `GET
@@ -3759,15 +3785,25 @@ section of `/api/admin/server-config`; a patch carrying `api_token` or
 - /api/admin/jira-secrets
 - /api/admin/jira-secrets/{name}
 
-### `/api/admin/sso` — External SSO login (runtime-configured Entra ID OIDC)
+### `/api/admin/sso` — External SSO login (runtime-configured OIDC: Entra ID, Okta, generic)
 
 Singleton runtime config for the optional external-identity login (`sso`
-provider slot): tenant/client IDs, a write-only Fernet-encrypted client
-secret, the mandatory email-domain allowlist, button label and enable flag,
-plus the captured external-identity bindings. `PUT`/`DELETE` on the config
-and secret are guarded by the last-login-door rule (422 `last_login_door`
-when the operation would leave no usable sign-in method). Postgres app-state
-backend required (typed 501 on DuckDB). See `docs/auth-sso-entra.md`.
+provider slot): the `preset` (`entra`, located by `tenant_id`; `okta` or
+`generic`, located by `issuer`, an absolute https URL with no query or
+fragment whose host resolves to a public address — 422 otherwise), client ID, a write-only Fernet-encrypted client
+secret, the mandatory email-domain allowlist, the provider name (`display_name`,
+shown as "Sign in with <name>") and enable flag,
+plus the captured external-identity bindings. `GET /config` also returns
+`idp_registration` — per preset, what the identity provider's admin must
+register for this instance (redirect URI, app type, scopes, claims).
+`POST /test-config` fetches the discovery document through the guarded HTTP
+client and, for an issuer-located preset, refuses an issuer that resolves to
+a private address, a document whose published `issuer` differs from the
+configured one, and a document whose `authorization_endpoint`,
+`token_endpoint` or `jwks_uri` is not `https://` on the issuer host. `PUT`/`DELETE` on the config and secret are guarded by the
+last-login-door rule (422 `last_login_door` when the operation would leave
+no usable sign-in method). Postgres app-state backend required (typed 501 on
+DuckDB). See `docs/auth-sso-entra.md` and `docs/auth-sso-okta.md`.
 
 - /api/admin/sso/config
 - /api/admin/sso/client-secret
@@ -4175,7 +4211,8 @@ request is preflighted rather than simple. The file's own type travels as the
 `media_type` query parameter, where it is data rather than a transport
 instruction. Caps: 3,500,000 bytes per file and 5 files per comment, no type
 allowlist on the way in (a log or a zip is the commonest attachment after a
-screenshot), `413 upload_too_large` pointing at email for anything over.
+screenshot), `413 upload_too_large` for anything over, naming the limit and
+suggesting a link to the file in the reply instead.
 `GET /api/issues/{issue_id}/uploads/{upload_id}` (reporter or admin) streams
 one back with the same allowlist, headers and 404 posture as the inbound
 attachment route above. **A separate route segment from `/attachments/` on
@@ -6490,6 +6527,7 @@ credential, never the agent's.
 - /api/marketplace/flea/{entity_id}/agent/{agent_name}
 - /api/marketplace/flea/{entity_id}/detail
 - /api/marketplace/flea/{entity_id}/skill/{skill_name}
+- /api/marketplace/format-guide
 - /api/marketplace/items
 - /api/marketplaces
 - /api/marketplaces/sync-all
@@ -6687,10 +6725,14 @@ Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
   (`403`), because an inbox reaches beyond any agent's scope. Postgres-only:
   typed `501 requires_postgres_backend` on the DuckDB app-state backend.
 
-  `GET /api/notifications?unread=true&limit=50&before=<cursor>` — `200
-  {items: [{id, kind, title, body, url, reason, target_type, target_id,
-  created_at, read_at}], next_cursor}`, newest first (`created_at desc, id
-  desc`). `limit` is 1-200; pass the previous page's `next_cursor` as
+  `GET /api/notifications?unread=true&limit=50&before=<cursor>&section=needs_you|updates`
+  — `200 {items: [{id, kind, title, body, url, reason, target_type, target_id,
+  created_at, read_at, resolved_at, resolution, needs_you}], next_cursor}`,
+  most recent activity first (`coalesce(resolved_at, created_at) desc, id
+  desc`, so a handled item sorts by when it was handled). `needs_you` is
+  true while the item asks the caller to do something not done yet;
+  `section=needs_you` lists only those, `section=updates` everything else.
+  `resolved_at`/`resolution` say when and how the work was handled. `limit` is 1-200; pass the previous page's `next_cursor` as
   `before` (null on the last page; a malformed cursor is `400
   invalid_cursor`). `reason` is derived from `kind` ("You own this
   artifact", "You were mentioned", …). `url` is an in-app path or an
@@ -6698,21 +6740,27 @@ Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
   any other link is dropped when the item is stored. `target_type`/`target_id`
   name the record the item is about (e.g. `artifact_access_request`) so an
   agent can act through that domain's own tools. Reading an item resolves
-  nothing.
+  nothing; `unread=true` leaves handled items out.
 
-  `GET /api/notifications/unread-count` — `200 {count}`.
+  `GET /api/notifications/unread-count` — `200 {count, needs_you,
+  needs_you_new, updates_unread}`: the bell's numbers. `needs_you` counts
+  open to-dos, `needs_you_new` the unread ones among them, `updates_unread`
+  unread updates; `count` is every unread, unhandled item.
 
   `POST /api/notifications/{notification_id}/read` — `200 {id, read: true}`;
   idempotent; `404 notification_not_found` for an id that is not the
   caller's. Audited as `notification.read`.
 
-  `POST /api/notifications/read-all` — `200 {marked}`: marks the caller's
-  unread items created up to the moment of the request; items arriving
-  meanwhile stay unread. Audited as `notification.read_all`.
+  `POST /api/notifications/read-all?section=needs_you|updates` — `200
+  {marked}`: marks the caller's unread items created up to the moment of the
+  request, only in `section` when given; items arriving meanwhile stay
+  unread. Audited as `notification.read_all`.
 
   Items are kept 90 days. CLI: `agnes notifications list [--unread]
-  [--limit N] [--before CURSOR] [--json]`, `agnes notifications read <id>|--all`. MCP:
-  `notifications_list` (with `before` for older pages), `notification_mark_read`.
+  [--needs-you|--updates] [--limit N] [--before CURSOR] [--json]`,
+  `agnes notifications read <id>|--all [--needs-you|--updates]`. MCP:
+  `notifications_list` (with `before` and `section`), `notification_mark_read`
+  (with `section` alongside `all`).
 
 ### `/api/query` — Data queries
 

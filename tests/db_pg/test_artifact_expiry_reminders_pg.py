@@ -715,3 +715,41 @@ def test_each_recipient_gets_an_inbox_notice_even_when_email_fails(repo, svc, se
             },
         )
     ]
+
+
+@pytest.fixture
+def inbox(repo, monkeypatch):
+    from src.repositories.notifications_inbox_pg import NotificationsInboxPgRepository
+
+    box = NotificationsInboxPgRepository(repo.engine)
+    monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: box)
+    return box
+
+
+def _reminders(inbox) -> list[tuple[str, str | None]]:
+    return [
+        (row["title"], row["resolution"])
+        for row in reversed(inbox.list_for_user("owner"))
+        if row["kind"] == "artifact_expiry"
+    ]
+
+
+def test_the_expired_reminder_replaces_the_expiring_one_in_needs_you(repo, svc, sent, inbox):
+    _run(repo, svc, DEADLINE - timedelta(days=2))
+    _run(repo, svc, DEADLINE + timedelta(minutes=1))
+    assert _reminders(inbox) == [
+        ("“Q3 <plan>” expires on 2026-10-09", "Replaced by a newer reminder"),
+        ("“Q3 <plan>” expired on 2026-10-09", None),
+    ]
+
+
+def test_changing_the_expiry_date_marks_the_reminder_handled(repo, svc, sent, inbox):
+    _run(repo, svc, DEADLINE - timedelta(days=2))
+    svc._write_settings("p1", {"expires_at": DEADLINE + timedelta(days=30)}, bump=False)
+    assert _reminders(inbox) == [("“Q3 <plan>” expires on 2026-10-09", "Expiry date changed")]
+
+
+def test_moving_the_artifact_to_the_bin_marks_the_reminder_handled(repo, svc, sent, inbox):
+    _run(repo, svc, DEADLINE - timedelta(days=2))
+    svc._write_settings("p1", {"status": "trashed"}, bump=False)
+    assert _reminders(inbox) == [("“Q3 <plan>” expires on 2026-10-09", "Moved to the bin")]

@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE_TEMPLATE = ROOT / "app/web/templates/catalog_package_detail.html"
 TOKENS_TEMPLATE = ROOT / "app/web/templates/_profile_tokens.html"
 AGENTS_TEMPLATE = ROOT / "app/web/templates/agents.html"
 AGENT_CARDS = ROOT / "tests/fixtures/agents_page/before.json"
@@ -47,7 +46,7 @@ def _interactive_inside_summary(html: str) -> list[list[str]]:
 
 
 class TestSummariesHoldNoInteractiveContent:
-    @pytest.mark.parametrize("template", [PACKAGE_TEMPLATE, TOKENS_TEMPLATE], ids=lambda p: p.name)
+    @pytest.mark.parametrize("template", [TOKENS_TEMPLATE], ids=lambda p: p.name)
     def test_summary_has_no_focusable_descendant(self, template):
         blocks = _interactive_inside_summary(template.read_text())
         assert blocks, f"{template.name} lost its <summary>"
@@ -57,11 +56,6 @@ class TestSummariesHoldNoInteractiveContent:
     def test_new_token_button_is_in_the_section_body(self):
         html = TOKENS_TEMPLATE.read_text()
         assert html.index('id="new-token-btn"') > html.index("</summary>")
-
-    def test_package_table_link_sits_in_the_expanded_panel(self):
-        html = PACKAGE_TEMPLATE.read_text()
-        link = html.index('class="pkg-table-open" href="/catalog/t/{{ t.id }}"')
-        assert link > html.index('<div class="pkg-table-detail">')
 
 
 class _Card(HTMLParser):

@@ -394,6 +394,9 @@ async def delete_schedule(
         raise _err(404, "schedule_not_found", "Schedule not found")
     repo.delete(schedule_id)
     _audit(user["id"], "agent_schedule.delete", schedule_id, {"agent_id": agent["id"]})
+    from app.services.agent_attention_notify import resolve_schedule_attention
+
+    resolve_schedule_attention(schedule_id, "Schedule deleted")
 
 
 #: A run of the schedule already in flight: Run now waits for it instead of

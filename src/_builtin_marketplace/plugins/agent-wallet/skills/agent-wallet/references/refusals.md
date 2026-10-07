@@ -22,7 +22,7 @@ call; fix the cause, pick another path or ask the person. Who fixes a wallet, al
 | `allowance_missing`, `allowance_daily_exhausted`, `allowance_monthly_exhausted`, `user_frozen` | The person's allowance does not allow it (daily and monthly windows are UTC) | Wait for the window to reset or ask finance |
 | `merchant_blocked`, `merchant_budget_exhausted` | Finance blocked the merchant or its ceiling is reached | Pick another merchant or ask finance |
 | `over_max_amount` | The price is above your `max_amount_usd` | Re-quote; raise `max_amount_usd` only if the answer is worth it |
-| `over_purchase_cap` | The price is above the mandate's per-purchase cap or the merchant's own published maximum, whichever is lower | Find which one binds: the person can raise the mandate cap, but not the merchant's maximum; then choose a cheaper request or another service |
+| `over_purchase_cap` | The price is above the mandate's per-purchase cap or the merchant's own published maximum, whichever is lower. A quote reports it before you buy | Find which one binds: the person can raise the mandate cap, but not the merchant's maximum; then choose a cheaper request or another service |
 | `over_instance_ceiling` | The price is above the instance's per-purchase ceiling | Choose a cheaper service; an admin owns the ceiling |
 | `unsupported_terms`, `payee_mismatch` | The merchant asked for something the wallet does not do (only the exact scheme, USDC, on the wallet's network), or the payee changed. The detail names the wallet's network and what the merchant offered | Do not retry; choose another service, ideally one on the wallet's network (`wallet_status` names it) |
 | `purchase_in_flight` | Another purchase on this mandate is being reserved, or this key's own purchase is still reserved | Wait a moment, then retry with the same idempotency key; do not start another purchase meanwhile |
@@ -30,7 +30,7 @@ call; fix the cause, pick another path or ask the person. Who fixes a wallet, al
 | `purchase_released` | This key's purchase was released before payment | Retry with a new idempotency key |
 | `idempotency_conflict` | The key was reused with a different request | Use a new key for a new request |
 | `request_too_large` | The request body is over 1 MB | Send less |
-| `intent_rejected` | The purchase check (when the instance has it on) found the purchase does not fit the mandate's task | Say what the task covers; ask the person to edit the task or buy something it covers |
+| `intent_rejected` | The purchase check (when the instance has it on) found the purchase does not fit the mandate's task. The detail gives the check's reason and quotes the task it was judged against | Show the person the reason and the quoted task; ask them to edit the task if it is too vague, or buy something it covers |
 | `intent_check_unavailable` | The purchase check could not run, so it fails closed | Retry later |
 | `mandate_task_not_actionable` | The mandate's task authorizes nothing (a label or a question) | Ask the person to rewrite the task |
 | `mandate_changed` | The mandate was edited while this purchase was being checked | Nothing was paid; read `wallet_status` again and repeat the purchase |

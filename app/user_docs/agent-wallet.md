@@ -616,10 +616,15 @@ fetch and pay for a service.
    If you do not know a service yet, search with `wallet_discover` (see
    [Find services](#find-services)).
 2. Ask for a quote with `wallet_paid_fetch` and `quote_only`. The merchant's price,
-   payee and network come back and nothing is paid. A quote does not reserve any
-   money and does not promise the later purchase will go through: the purchase is
-   checked again against the budget and the task when you buy. If the merchant
-   offers a free preview, try it first.
+   payee and network come back and nothing is paid. A quote needs no
+   `max_amount_usd`: leave it out or send 0. A quote already checks the
+   per-purchase limits a purchase would hit: a price above the mandate's
+   per-purchase cap or the merchant's published maximum is refused as
+   `over_purchase_cap`, and a price above the instance ceiling as
+   `over_instance_ceiling`. A quote does not reserve any money and does not
+   promise the later purchase will go through: the purchase is checked again
+   against the budget and the task when you buy. If the merchant offers a free
+   preview, try it first.
 3. Buy: call `wallet_paid_fetch` again without `quote_only`, with `max_amount_usd` set
    to the most the answer is worth, a purpose and what you expect to receive.
    Read the mandate's task with `wallet_status` first; the purpose is an honest
@@ -658,7 +663,7 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 | `unsupported_terms`, `payee_mismatch` | The merchant asked for something the wallet does not do, or the payee changed. A network mismatch names both sides, for example `wallet pays exact USDC on Base mainnet (eip155:8453); merchant offered: exact USDC on Base Sepolia testnet (eip155:84532)`. |
 | `purchase_in_flight`, `duplicate_intent` | Another purchase is being reserved, or the same request just ran. |
 | `purchase_released` | This idempotency key's purchase was released before anything was paid. Nothing was spent; retry with a new idempotency key. |
-| `intent_rejected`, `intent_check_unavailable` | The check found the purchase does not fit the task, or could not run. |
+| `intent_rejected`, `intent_check_unavailable` | The check found the purchase does not fit the task, or could not run. An `intent_rejected` detail gives the check's reason and quotes the mandate task it was judged against, so the person who funds the mandate can see whether the task is too vague. |
 | `mandate_task_not_actionable` | The mandate's task does not describe anything to buy. The person who funds it should edit the task. |
 | `mandate_changed` | The mandate was edited while this purchase was being checked. Nothing was paid; retry the call. |
 | `run_cancelled` | The agent run making the purchase was stopped, for example because its conversation was deleted. Nothing was paid. |

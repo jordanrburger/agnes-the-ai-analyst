@@ -621,6 +621,18 @@ def _wallet_reconcile_schedule() -> "str | None":
     return "every 1m"
 
 
+def _admin_queue_notifications_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no admin-queue-notifications row")
+        return None
+    return "every 5m"
+
+
 def _agent_job_deliveries_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -956,6 +968,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "wallet-reconcile": {
         "kind": "wallet-reconcile",
         "idempotency_key": "wallet-reconcile",
+    },
+    "admin-queue-notifications": {
+        "kind": "admin-queue-notifications",
+        "idempotency_key": "admin-queue-notifications",
     },
     "wallet-catalog-sync": {
         "kind": "wallet-catalog-sync",
@@ -1512,6 +1528,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["wallet-reconcile"],
+            )
+        )
+
+    admin_queue_sched = _admin_queue_notifications_schedule()
+    if admin_queue_sched is not None:
+        jobs.append(
+            (
+                "admin-queue-notifications",
+                admin_queue_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["admin-queue-notifications"],
             )
         )
 
