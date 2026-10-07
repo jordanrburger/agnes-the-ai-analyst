@@ -35,14 +35,10 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
-from app.worker.registry import job_max_attempts
 from src.artifacts import watches as w
 
 logger = logging.getLogger(__name__)
 
-#: The job kind an agent run rides — the same one schedules and
-#: ``POST /agents/{slug}/responses`` enqueue.
-AGENT_JOB_KIND = "agent_response"
 #: The ``metadata.trigger`` an agent run carries so the worker's completion
 #: seam knows to relay its answer.
 TRIGGER = "artifact_watch"
@@ -136,63 +132,21 @@ def dispatch_agent_run(
     }
     from app.chat import agent_jobs
 
+    run = {
+        "id": f"run_{uuid.uuid4().hex[:16]}",
+        "agent_id": agent["id"],
+        "owner_user_id": agent["owner_user_id"],
+        "trigger_kind": "webhook",
+        "prompt": prompt,
+        "trigger_ref": channel["id"],
+        "triggered_by_user_id": user["id"],
+        "started_at": datetime.now(UTC),
+    }
     if agent_jobs.durable_runs_enabled():
-        durable = agent_jobs.create_job(
-            payload,
-            run={
-                "id": f"run_{uuid.uuid4().hex[:16]}",
-                "agent_id": agent["id"],
-                "owner_user_id": agent["owner_user_id"],
-                "trigger_kind": "webhook",
-                "prompt": prompt,
-                "trigger_ref": channel["id"],
-                "triggered_by_user_id": user["id"],
-                "started_at": datetime.now(UTC),
-            },
-            idempotency_key=idempotency_key,
-        )
-        return {"job_id": durable["id"], "run_id": None if durable.get("deduped") else durable.get("run_id")}
-    job = jobs.enqueue(
-        AGENT_JOB_KIND,
-        payload,
-        idempotency_key=idempotency_key,
-        max_attempts=job_max_attempts(AGENT_JOB_KIND, {"mode": "fresh"}),
-    )
-    if job.get("deduped"):
-        return {"job_id": job["id"], "run_id": None}  # its run row was opened with it
-    run_id = _open_run(agent, user, channel, prompt, job["id"])
-    return {"job_id": job["id"], "run_id": run_id}
-
-
-def _open_run(agent: dict, user: dict, channel: dict, prompt: str, job_id: str) -> str | None:
-    """Record the run, opened at dispatch — best-effort, exactly like
-    ``app.api.agent_schedules._open_run_for_schedule``: bookkeeping must
-    never stop a run that is already queued."""
-    run_id = f"run_{uuid.uuid4().hex[:16]}"
-    try:
-        from src.repositories import agent_runs_repo
-
-        agent_runs_repo().open_run(
-            id=run_id,
-            agent_id=agent["id"],
-            owner_user_id=agent["owner_user_id"],
-            trigger_kind="webhook",
-            prompt=prompt,
-            trigger_ref=channel["id"],
-            triggered_by_user_id=user["id"],
-            job_id=job_id,
-            started_at=datetime.now(UTC),
-        )
-    except Exception:
-        logger.warning("artifact-watch channel %s: could not open an agent_runs row", channel.get("id"), exc_info=True)
-        return None
-    try:
-        from app.chat.agent_run_close import reconcile_run_with_job
-
-        reconcile_run_with_job(job_id)
-    except Exception:
-        logger.warning("artifact-watch: run reconcile failed for job %s", job_id, exc_info=True)
-    return run_id
+        job = agent_jobs.create_job(payload, run=run, idempotency_key=idempotency_key)
+    else:
+        job = agent_jobs.create_legacy_job(payload, run=run, idempotency_key=idempotency_key)
+    return {"job_id": job["id"], "run_id": None if job.get("deduped") else job.get("run_id")}
 
 
 # ---------------------------------------------------------------------------

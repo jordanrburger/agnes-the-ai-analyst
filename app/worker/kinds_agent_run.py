@@ -10,6 +10,7 @@ from typing import Any
 from app.chat import agent_job_turns, agent_jobs
 from app.worker.registry import ClaimContext, Deferred, HandedOff
 from src.repositories.agent_job_protocol_pg import DISPATCHING, NOT_STARTED, TERMINAL, TURN_ERROR
+from src.repositories.agent_runs_pg import RunDispatchRefused
 
 logger = logging.getLogger(__name__)
 
@@ -165,7 +166,20 @@ def _dispatch(manager: Any, loop: asyncio.AbstractEventLoop, payload: dict, clai
 
     turn_id = str(uuid.uuid4())
     owner = routing.this_gateway_id()
-    generation = repo.begin_dispatch(claim.job_id, claim.lease_token, chat_id, turn_id, owner)
+    try:
+        generation = repo.begin_dispatch(
+            claim.job_id,
+            claim.lease_token,
+            chat_id,
+            turn_id,
+            owner,
+            deliveries_for=lambda status: agent_jobs.deliveries_for(job, status),
+        )
+    except RunDispatchRefused as exc:
+        logger.warning("agent_run %s: %s; the prompt was not sent", claim.job_id, exc)
+        _kill_quietly(manager, loop, chat_id)
+        agent_jobs.after_terminal(claim.job_id)
+        return False
     if generation is None:
         _kill_quietly(manager, loop, chat_id)
         return False

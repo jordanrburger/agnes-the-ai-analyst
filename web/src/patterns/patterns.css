@@ -532,7 +532,7 @@ tr.is-expired,
   flex-shrink: 0;
 }
 
-.page-header--plain .page-header__actions a.page-header__action-button {
+.page-header--plain .page-header__actions a[data-variant] {
   color: revert-layer;
   text-decoration: none;
 }
