@@ -155,6 +155,14 @@ function MyIssuesRoute() {
           loading={detail.isPending}
           error={detail.isError ? detail.error.message : null}
           composer={composer}
+          onReportNew={
+            window.AgnesIssueReport
+              ? () => {
+                  openReport(null)
+                  window.AgnesIssueReport?.open()
+                }
+              : undefined
+          }
         />
       </SidePanel>
     </IndexPage>

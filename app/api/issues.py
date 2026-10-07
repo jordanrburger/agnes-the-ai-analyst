@@ -225,6 +225,7 @@ class IssueQueueRow(BaseModel):
     external_error: str | None = None
     external_category: str | None = None
     external_updated_at: datetime | None = None
+    external_replies_closed: bool = False
     next_attempt_at: datetime
     external_attempts: int
     screenshot_expected: bool
@@ -303,6 +304,14 @@ def _err(status: int, code: str, message: str, hint: str | None = None) -> HTTPE
     if hint:
         detail["hint"] = hint
     return HTTPException(status_code=status, detail=detail)
+
+
+_REPLIES_CLOSED_MESSAGE = "This report is closed. If you still need help, report a new problem."
+
+
+def _refuse_if_replies_closed(row: dict) -> None:
+    if row.get("external_replies_closed"):
+        raise _err(409, "replies_closed", _REPLIES_CLOSED_MESSAGE)
 
 
 def _clean(value: str | None) -> str | None:
@@ -1077,6 +1086,9 @@ async def post_comment_upload(
     comment would attribute it to them. Nothing legitimate does it — a client
     uploads onto the comment it has just been handed a 201 for — and the
     answer is 404 rather than 403, like every other ownership refusal here.
+
+    ``409 replies_closed`` once the support tracker has closed the report,
+    the same refusal ``add_comment`` gives.
     """
     # **The free guards first, before a single database round trip.** The
     # content type and the filename are a string compare each, and they are
@@ -1105,6 +1117,7 @@ async def post_comment_upload(
         raise _err(400, "filename_too_long", "filename must be under 256 characters")
 
     row = _owned_or_admin(repo, issue_id, user)
+    _refuse_if_replies_closed(row)
     author_id, _ = _reporter(user)
     comment = repo.get_comment(comment_id)
     if not comment or str(comment["issue_id"]) != str(row["id"]) or not _is_comment_author(comment, user):
@@ -1387,8 +1400,12 @@ async def add_comment(
     taken from the caller: ``reporter`` when the author filed the report,
     ``admin`` otherwise. The third kind, ``support``, is written only by the
     inbound push and is never one of these.
+
+    ``409 replies_closed`` once the support tracker has closed the report:
+    neither the reporter nor an admin can reply on it any more.
     """
     row = _owned_or_admin(repo, issue_id, user)
+    _refuse_if_replies_closed(row)
     # **The text may be empty when files are announced.** A reply that is only
     # a PDF is a message: the file is the answer. `attachment_count` is all
     # this route sees of the files, since they arrive on later requests, and it

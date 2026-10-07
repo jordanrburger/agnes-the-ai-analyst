@@ -35,6 +35,14 @@ export function detailMessage(body: unknown, fallback: string): string {
   return typeof detail === 'string' && detail ? detail : fallback
 }
 
+export function refusedAsClosed(detail: unknown): boolean {
+  return (
+    typeof detail === 'object' &&
+    detail !== null &&
+    (detail as { error?: unknown }).error === 'replies_closed'
+  )
+}
+
 export function refusalMessage(body: unknown, fallback: string): string {
   const message = detailMessage(body, fallback)
   const detail = (body as { detail?: unknown } | null)?.detail

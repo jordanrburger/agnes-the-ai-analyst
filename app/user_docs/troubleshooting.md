@@ -182,6 +182,8 @@ any replies and the full comment thread, where you can add more details and atta
 files to a comment (browse, drop them, or paste a screenshot).
 When support replies, you also get a [notification](/notifications) that
 opens the report.
+Once support closes a report for good, it takes no more comments: report a
+new problem instead, from the link on that report.
 
 From the CLI:
 

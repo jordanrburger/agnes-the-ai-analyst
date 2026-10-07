@@ -96,3 +96,14 @@ def make_due(issue_id: str | None = None) -> None:
     with get_engine().begin() as conn:
         conn.execute(sa.text(reports), params)
         conn.execute(sa.text(comments), params)
+
+
+SUPPORT_PUSH_SECRET = "push-secret-for-tests-" + "x" * 16
+
+
+def push_changes(client, changes: list[dict], *, token: str = SUPPORT_PUSH_SECRET):
+    return client.post(
+        "/api/support/changes",
+        json={"contract_version": 1, "changes": changes},
+        headers=auth(token),
+    )

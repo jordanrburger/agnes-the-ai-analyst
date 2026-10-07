@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { ApiError } from '../../api/errors'
 import type { ToastKind } from '../../components/Toaster'
 import type { IssueComment, IssueCommentUpload } from './types'
 import {
@@ -7,6 +8,7 @@ import {
   isInlineImage,
   MAX_UPLOADS,
   refusalMessage,
+  refusedAsClosed,
   uploadCommentFile,
   validatePick,
 } from './uploads'
@@ -145,6 +147,8 @@ export function useCommentComposer({
             void Promise.resolve(onChanged()).catch(() => undefined)
           } else {
             patch(key, { state: 'error', error: detailMessage(result.body, 'upload failed') })
+            if (refusedAsClosed((result.body as { detail?: unknown } | null)?.detail))
+              void Promise.resolve(onChanged()).catch(() => undefined)
           }
         } catch {
           if (!entriesRef.current.some((e) => e.key === key)) continue
@@ -219,10 +223,11 @@ export function useCommentComposer({
       } catch (error) {
         commit(entriesRef.current.map((e) => (keys.includes(e.key) ? { ...e, posting: false } : e)))
         setPosting(false)
-        toast(
-          'Comment failed: ' + (error instanceof Error ? error.message : String(error)),
-          'error',
-        )
+        const detail = error instanceof ApiError ? error.detail : undefined
+        const message =
+          error instanceof Error ? detailMessage({ detail }, error.message) : String(error)
+        toast('Comment failed: ' + message, 'error')
+        if (refusedAsClosed(detail)) void Promise.resolve(onChanged()).catch(() => undefined)
         return
       }
       setPosting(false)
