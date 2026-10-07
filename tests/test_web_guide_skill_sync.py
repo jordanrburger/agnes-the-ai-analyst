@@ -95,6 +95,10 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
         "app/web/router.py; the memory mining review reached from the account area"
     ),
+    "/marketplace/format-guide": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; the Curated Marketplace format guide linked from /admin/marketplaces"
+    ),
 }
 
 _MENTION_RE = re.compile(r"`(/[a-z0-9/_=?&-]*)`")
