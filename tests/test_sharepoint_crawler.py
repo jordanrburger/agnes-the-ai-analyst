@@ -10205,7 +10205,7 @@ class TestShardStopBeforeClaim:
         # even though the job itself re-raises and fails.
         assert runs.shards["er_parent1"]["shards_done"] == 1
 
-    def test_a_failed_root_lookup_shuts_the_pool_down_and_closes_the_shard(self, crawl_env, monkeypatch):
+    def test_a_failed_root_lookup_never_starts_the_pool_and_closes_the_shard(self, crawl_env, monkeypatch):
         monkeypatch.setattr("src.repositories.use_pg", lambda: False)
         _install_fake_state_store(monkeypatch, FakeStateStore())
         runs = _install_runs_repo(monkeypatch)
@@ -10252,7 +10252,7 @@ class TestShardStopBeforeClaim:
         with pytest.raises(crawler.CrawlError):
             crawler.run_shard_crawl(payload)
 
-        assert events == ["start", "shutdown"]
+        assert events == []
         shard_row = next(f for f in runs.finished if f["run_id"] != "er_parent1")
         assert shard_row["status"] == "failed"
         assert "could not resolve the drive-relative root" in shard_row["error"]
