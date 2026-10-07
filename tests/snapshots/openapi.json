@@ -48377,56 +48377,6 @@
         ]
       }
     },
-    "/admin/datasource-credentials": {
-      "get": {
-        "description": "Instance-level secrets (Google Workspace, BigQuery) via the server\nvault. Keboola project connect/browse/rotate lives on\n/admin/data-sources \u2014 this page carries a callout linking there.\n\nPasses ``vault_key_configured`` so the template can render a blocking\nbanner when ``AGNES_VAULT_KEY`` is absent. Secret values are never read\nhere \u2014 the JS loads presence/source status from\n``GET /api/admin/datasource-secrets`` and writes via PUT/DELETE.",
-        "operationId": "admin_datasource_credentials_page_admin_datasource_credentials_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Datasource Credentials Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/extraction": {
       "get": {
         "description": "The SharePoint extraction fleet dashboard (2026-09-02): one screen for\nan operator running several connections' crawl + facts passes at once \u2014\nis it on pace, is anything stuck, what is it costing.\n\nOff-nav (see ``ADMIN_NAV_OFFNAV`` in ``app/web/admin_nav.py``), reached\nfrom a source card's extraction status on ``/admin/data-sources`` \u2014 the\nsame posture ``/admin/sync`` and ``/admin/semantic-layer`` already take.\nShell-only: the table is fetched client-side from\n``GET /api/admin/sharepoint/extraction/runs`` (PG-only \u2014 a DuckDB-backed\ninstance gets the typed ``501`` explained inline rather than a page that\nsilently renders empty, the same posture ``/admin/semantic-layer`` takes\nfor its own PG-only report).",
