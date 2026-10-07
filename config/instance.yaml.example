@@ -2770,7 +2770,6 @@ studio:
 #   duplicate_window_seconds: 600
 #   max_purchase_usd: "5"
 #   request_timeout_seconds: 30
-#   manifest_refetch_seconds: 60
 #   low_balance_usd: "10"
 #   unresolved_alert_minutes: 15
 #   reconciliation_stale_minutes: 30

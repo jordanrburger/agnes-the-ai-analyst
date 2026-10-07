@@ -623,14 +623,17 @@ class WalletService:
         fetched_at = merchant.get("manifest_fetched_at")
         if fetched_at is not None and fetched_at > now - timedelta(seconds=interval_s):
             return merchant
-        if not _claim_manifest_refetch(merchant["id"], interval_s):
-            return merchant
+        if not await asyncio.to_thread(_claim_manifest_refetch, merchant["id"], interval_s):
+            current = await asyncio.to_thread(repo.get_merchant, merchant["id"])
+            return current or merchant
         manifest = await asyncio.to_thread(self._fetch_manifest, merchant["origin"])
         if manifest is None:
             return merchant
         facts = manifest_facts(manifest, network)
-        await asyncio.to_thread(repo.record_manifest, merchant["id"], manifest, facts, now)
+        if facts.max_per_call_atomic is None:
+            return merchant
         check_payee(requirement, facts)
+        await asyncio.to_thread(repo.record_manifest, merchant["id"], manifest, facts, now)
         return {
             **merchant,
             "manifest": manifest,

@@ -1247,3 +1247,78 @@ def test_price_within_the_published_max_never_refetches(repo, world, account, fr
     _age_manifest(repo, 3600)
     _purchase(service, _request())
     assert merchant.manifest_fetches == 1
+
+
+def _merchant_row(repo):
+    with repo._engine.connect() as conn:
+        return dict(conn.execute(sa.text("SELECT * FROM merchants")).one()._mapping)
+
+
+def test_refetched_manifest_without_a_maximum_keeps_the_stored_one(repo, world, account, fresh_coordination):
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    merchant.manifest = {"service": "Data Co", "payment": {"payTo": MERCHANT_PAY_TO}}
+    _age_manifest(repo, 120)
+    before = _merchant_row(repo)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 2
+    after = _merchant_row(repo)
+    assert after["published_max_atomic"] == 100_000
+    assert after["manifest"] == before["manifest"]
+    assert after["manifest_fetched_at"] == before["manifest_fetched_at"]
+
+
+def test_refetched_manifest_naming_another_payee_is_refused_and_not_stored(repo, world, account, fresh_coordination):
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    merchant.manifest = {"service": "Other", "payment": {"payTo": "0x" + "33" * 20, "max_per_call_usd": "1"}}
+    _age_manifest(repo, 120)
+    before = _merchant_row(repo)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.payee_mismatch
+    assert merchant.manifest_fetches == 2
+    after = _merchant_row(repo)
+    assert after["published_max_atomic"] == 100_000
+    assert after["display_name"] == before["display_name"]
+    assert after["manifest"] == before["manifest"]
+    assert after["manifest_fetched_at"] == before["manifest_fetched_at"]
+    assert _count(repo, "wallet_purchases") == 0
+
+
+def test_lost_refetch_claim_rereads_the_merchant_row(repo, world, account, fresh_coordination):
+    from app.coordination import coordination
+
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    row = _merchant_row(repo)
+    coordination().incr(f"wallet:manifest_refetch:{row['id']}", ttl_s=60)
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE merchants SET published_max_atomic = :m,"
+                " manifest_fetched_at = now() - make_interval(secs => 120)"
+            ),
+            {"m": 1 * USD},
+        )
+    assert _purchase(service, _request()).paid is True
+    assert merchant.manifest_fetches == 1
+
+
+def test_coordination_outage_skips_the_refetch_and_refuses(repo, world, account, fresh_coordination, monkeypatch):
+    import src.wallet.service as service_module
+    from app.coordination import CoordinationUnavailable
+
+    class Down:
+        def incr(self, *args, **kwargs):
+            raise CoordinationUnavailable("down")
+
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    monkeypatch.setattr(service_module, "coordination", lambda: Down())
+    merchant.manifest = _manifest("1")
+    _age_manifest(repo, 120)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 1

@@ -904,6 +904,11 @@ class WalletPgRepository:
                 },
             )
 
+    def get_merchant(self, merchant_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.text("SELECT * FROM merchants WHERE id = :id"), {"id": merchant_id}).first()
+        return dict(row._mapping) if row is not None else None
+
     def list_merchants(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text("SELECT * FROM merchants ORDER BY created_at DESC, id")).all()
