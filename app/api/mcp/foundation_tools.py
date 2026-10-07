@@ -8922,7 +8922,7 @@ def register_foundation_tools(
         ``/export/markdown``), discuss it, then send ONE document comment —
         Markdown, up to 200 KB, and it may carry the complete suggested
         text. The author folds comments into a new version and marks them
-        addressed. Refused (409) once the artifact is ``status == "final"``.
+        addressed. Refused once the artifact is in the trash.
 
         Without ``quote`` this is a DOCUMENT comment. With ``quote`` it is a
         PASSAGE comment anchored W3C-``TextQuoteSelector`` style: ``quote``
@@ -10322,7 +10322,7 @@ def register_foundation_tools(
         """Reply to an existing comment thread (passage or document).
 
         Read the thread first (``artifact_comments``). Refused once the
-        artifact is ``status == "final"``.
+        artifact is in the trash.
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.
