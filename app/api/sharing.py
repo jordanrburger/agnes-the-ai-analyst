@@ -401,7 +401,7 @@ async def get_share_state(
     }
 
 
-def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirmed: bool) -> None:
+def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirmed: bool, actor_id: str) -> None:
     """Refuse an unconfirmed BROAD share on a data app in either of two
     independent risky states (issue #2554):
 
@@ -434,14 +434,13 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
     confirmed a broad share does not need a second confirmation prompt for a
     second reason.
     """
-    if confirmed:
-        return
     from src.data_apps.identity import data_identity_of
     from src.data_apps.packages import (
         broad_share_confirmation_detail,
         broad_share_risk,
         declared_package_ids_of,
         missing_package_grants,
+        packages_with_row_policy,
     )
     from src.grant_scopes import EVERYONE_TARGET_ID
     from src.repositories import data_apps_repo
@@ -474,19 +473,41 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
         newly_added_group_ids: list[str] = []
     else:
         newly_added_group_ids = [g for g in group_ids if g not in current_group_ids]
-    if newly_added_group_ids and broad_share_risk(package_ids, data_identity_of(row), newly_added_group_ids):
-        raise HTTPException(
-            status_code=409,
-            detail=broad_share_confirmation_detail(
-                package_ids,
+    linked = row.get("repo_mode") == "linked"
+    owner_risk = bool(newly_added_group_ids) and broad_share_risk(
+        package_ids, data_identity_of(row), newly_added_group_ids
+    )
+    missing = missing_package_grants(package_ids, newly_added_group_ids)
+    if confirmed:
+        if owner_risk or missing:
+            log_safe(
+                user_id=actor_id,
+                action="data_app.broad_share_confirmed",
+                resource=f"data_app:{resource_id}",
+                params={
+                    "group_ids": newly_added_group_ids,
+                    "data_package_ids": package_ids,
+                    "rls_package_ids": packages_with_row_policy(package_ids) if owner_risk else [],
+                    "missing_package_grants": sorted(missing),
+                },
+            )
+        return
+    if owner_risk:
+        if linked:
+            lead = f"This app declares data package(s) {', '.join(package_ids)} and is being shared broadly."
+            tail = " Resend with confirm_broad_share=true to share anyway."
+        else:
+            lead = (
                 "This app is shared broadly while still in 'owner' data identity: every "
                 f"viewer will see the OWNER's own row-level slice of {', '.join(package_ids)}, "
-                "not their own.",
-                " Resend with confirm_broad_share=true to share anyway, or switch to data_identity='viewer' first.",
-            ),
+                "not their own."
+            )
+            tail = " Resend with confirm_broad_share=true to share anyway, or switch to data_identity='viewer' first."
+        raise HTTPException(
+            status_code=409,
+            detail=broad_share_confirmation_detail(package_ids, lead, tail, linked=linked),
         )
 
-    missing = missing_package_grants(package_ids, newly_added_group_ids)
     if missing:
         raise HTTPException(
             status_code=409,
@@ -1024,7 +1045,7 @@ async def put_share_state(
         forbidden = {g for g in payload.group_ids if g} - shareable_group_ids(user["id"], is_admin=admin)
         if forbidden:
             raise HTTPException(status_code=403, detail="group_not_shareable")
-        _guard_data_app_broad_share(resource_id, payload.group_ids, payload.confirm_broad_share)
+        _guard_data_app_broad_share(resource_id, payload.group_ids, payload.confirm_broad_share, user["id"])
     artifact_levels: dict[str, str] | None = None
     read_groups: list[str] = []
     if resource_type == "artifact" and payload.levels is not None:

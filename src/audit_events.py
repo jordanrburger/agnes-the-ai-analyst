@@ -1746,6 +1746,16 @@ CATALOG: dict[str, AuditEvent] = {
         "it's built on) were set by its owner or an Admin, via PATCH/CLI/MCP. "
         "IDs only, never expanded package contents — see issue #2554.",
     ),
+    "data_app.broad_share_confirmed": AuditEvent(
+        "data_app.broad_share_confirmed",
+        "mutation",
+        "An owner or Admin confirmed past the broad-share guard on a data app "
+        "(confirm_broad_share=true) while it was in the risky state: declared "
+        "data_package_ids in 'owner' data identity, and/or an audience with no "
+        "grant on a declared package. Params carry the group ids, the declared "
+        "package ids, which of them carry access policies (rls_package_ids) "
+        "and the packages lacking a grant. See issue #2554.",
+    ),
     "data_app.broad_share_risk_on_deploy": AuditEvent(
         "data_app.broad_share_risk_on_deploy",
         "mutation",

@@ -963,7 +963,7 @@ def test_broad_share_confirmation_names_packages_with_row_policy(tmp_path, monke
     assert detail["error"] == "broad_share_needs_confirmation"
     assert detail["rls_package_ids"] == [detail_pkg]
     assert detail_pkg in detail["hint"]
-    assert "Row-level access policies" in detail["hint"]
+    assert "Access policies (row filters or column masks)" in detail["hint"]
 
 
 def test_broad_share_confirmation_without_row_policy_keeps_the_generic_hint(tmp_path, monkeypatch, pg_engine):
@@ -980,7 +980,7 @@ def test_broad_share_confirmation_without_row_policy_keeps_the_generic_hint(tmp_
     assert r.status_code == 409, r.text
     detail = r.json()["detail"]
     assert detail["rls_package_ids"] == []
-    assert "Row-level access policies" not in detail["hint"]
+    assert "Access policies (row filters or column masks)" not in detail["hint"]
 
 
 def test_patch_confirmation_names_packages_with_row_policy(tmp_path, monkeypatch, pg_engine):
@@ -1003,3 +1003,73 @@ def test_patch_confirmation_names_packages_with_row_policy(tmp_path, monkeypatch
     detail = r.json()["detail"]
     assert detail["error"] == "broad_share_needs_confirmation"
     assert detail["rls_package_ids"] == [detail_pkg]
+
+
+def test_linked_app_share_hint_does_not_recommend_viewer_identity(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    detail_pkg = _package_with_table("rls-linked-pkg", "rls_linked_tbl", "SELECT * FROM rls_linked_tbl")
+    data_apps_repo().create(slug="rls-linked", name="Rls Linked", owner_user_id="owner1", repo_mode="linked")
+    data_apps_repo().set_data_package_ids("rls-linked", [detail_pkg])
+    gid = _group_with_member("owner1", "rls-linked-grp")
+
+    r = client.put("/api/sharing/data_app/rls-linked", json={"group_ids": [gid]}, headers=_auth(owner_token))
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["rls_package_ids"] == [detail_pkg]
+    assert "data_identity='viewer'" not in detail["hint"]
+    assert "Agnes does not run this app" in detail["hint"]
+
+
+def _confirmation_audits(resource: str) -> list[dict]:
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="data_app.broad_share_confirmed", resource=resource, limit=50)
+    return rows
+
+
+def test_confirmed_broad_share_is_audited_with_the_policy_packages(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    detail_pkg = _package_with_table("rls-audit-pkg", "rls_audit_tbl", "SELECT * FROM rls_audit_tbl")
+    data_apps_repo().create(slug="rls-audit", name="Rls Audit", owner_user_id="owner1")
+    data_apps_repo().set_data_package_ids("rls-audit", [detail_pkg])
+    gid = _group_with_member("owner1", "rls-audit-grp")
+
+    r = client.put(
+        "/api/sharing/data_app/rls-audit",
+        json={"group_ids": [gid], "confirm_broad_share": True},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 200, r.text
+
+    confirmed = _confirmation_audits("data_app:rls-audit")
+    assert len(confirmed) == 1
+    params = confirmed[0]["params"]
+    if isinstance(params, str):
+        import json
+
+        params = json.loads(params)
+    assert params["rls_package_ids"] == [detail_pkg]
+    assert params["group_ids"] == [gid]
+
+
+def test_confirmed_share_without_any_risk_writes_no_confirmation_audit(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    data_apps_repo().create(slug="calm-audit", name="Calm Audit", owner_user_id="owner1")
+    gid = _group_with_member("owner1", "calm-audit-grp")
+
+    r = client.put(
+        "/api/sharing/data_app/calm-audit",
+        json={"group_ids": [gid], "confirm_broad_share": True},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 200, r.text
+    assert _confirmation_audits("data_app:calm-audit") == []
