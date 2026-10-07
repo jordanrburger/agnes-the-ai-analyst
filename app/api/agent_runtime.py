@@ -1944,12 +1944,15 @@ async def list_agent_session_files(
 
 @router.get(
     "/sessions/{session_id}/files/download",
+    response_class=Response,
     responses={200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}},
 )
 async def download_agent_session_file(
     session_id: str,
     request: Request,
-    path: str = Query(..., description="Session-relative file path, as returned by GET /api/v1/sessions/{session_id}/files."),
+    path: str = Query(
+        ..., description="Session-relative file path, as returned by GET /api/v1/sessions/{session_id}/files."
+    ),
     user: dict = Depends(get_current_user),
 ) -> Response:
     """Download one file an agent session produced.
@@ -2010,9 +2013,7 @@ async def create_agent_session_file_link(
                 "hint": "Ask an admin to set AGNES_BASE_URL or SERVER_URL.",
             },
         )
-    token, expires_at = mint_file_link_token(
-        user_id=user["id"], email=user["email"], session_id=session_id, path=rel
-    )
+    token, expires_at = mint_file_link_token(user_id=user["id"], email=user["email"], session_id=session_id, path=rel)
     log_safe(
         user_id=user.get("id"),
         action="agent.session_file_link",
@@ -2027,6 +2028,7 @@ async def create_agent_session_file_link(
 
 @router.get(
     "/files/shared/{token}",
+    response_class=Response,
     responses={200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}},
 )
 async def download_shared_agent_file(token: str, request: Request) -> Response:
