@@ -627,7 +627,7 @@ class TestALongPasteBecomesNotes:
             pytest.skip("node not available")
         src = (
             "var toasts = []; function toast(m) { toasts.push(m); }\n"
-            "var BuilderShell = { MAX_MSG_CHARS: 4000 };\n"
+            "var BuilderShell = { MAX_MSG_CHARS: 20000 };\n"
             f"var convFile = {json.dumps(conv_file)};\n"
             + _page_const("MAX_ATTACH_CHARS")
             + _page_const("MAX_CHAT_FILE_BYTES")

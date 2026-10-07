@@ -1,7 +1,7 @@
 """sso_config presets: an issuer-located OIDC provider next to Entra
 
-Revision ID: 0218_sso_preset
-Revises: 0217_admin_queue_notify_state
+Revision ID: 0219_sso_preset
+Revises: 0218_notifications_resolution
 Create Date: 2026-10-07
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0218_sso_preset"
-down_revision: str | None = "0217_admin_queue_notify_state"
+revision: str = "0219_sso_preset"
+down_revision: str | None = "0218_notifications_resolution"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
