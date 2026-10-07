@@ -88,6 +88,10 @@ from pathlib import Path
 # Synchronous SessionStart entry that tells the model about a failing
 # background update. Matched by the "agnes statusline" marker below.
 SESSION_START_CONTEXT_HOOK_CMD = 'bash -c "agnes statusline --session-start 2>/dev/null ; true"'
+SESSION_END_PUSH_HOOK_CMD = (
+    'bash -c "( nohup agnes push --quiet --client claude-code --workspace \\"${CLAUDE_PROJECT_DIR:-.}\\" '
+    '</dev/null >/dev/null 2>&1 & ) ; true"'
+)
 
 _OUR_COMMAND_MARKERS = (
     "agnes self-upgrade",
@@ -254,9 +258,7 @@ def install_claude_hooks(workspace: Path) -> None:
     # the folder every SessionEnd never re-uploads an unchanged transcript.
     _replace_or_add(
         "SessionEnd",
-        [
-            'bash -c "( nohup agnes push --quiet --client claude-code </dev/null >/dev/null 2>&1 & ) ; true"',
-        ],
+        [SESSION_END_PUSH_HOOK_CMD],
     )
 
     _install_statusline(cfg)
