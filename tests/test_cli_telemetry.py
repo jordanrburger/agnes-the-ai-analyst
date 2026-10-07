@@ -61,7 +61,13 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr("cli.commands.telemetry._probe_token", probe)
     monkeypatch.setattr("cli.client.api_post", api.post)
     monkeypatch.setattr("cli.client.api_delete", api.delete)
-    monkeypatch.setattr("cli.client.api_get", lambda *a, **k: SimpleNamespace(status_code=200))
+    api.gets = []
+
+    def get(*a, **k):
+        api.gets.append(a)
+        return SimpleNamespace(status_code=200)
+
+    monkeypatch.setattr("cli.client.api_get", get)
     api.home = tmp_path
     return api
 
@@ -470,6 +476,8 @@ def test_enable_keeps_the_stored_token_when_the_check_fails(env, probe):
         ("http://agnes.example.com", True),
         ("http://10.0.0.5:8000", True),
         ("http://127.0.0.1:8000", False),
+        ("http://127.0.0.2:8000", False),
+        ("http://[::1]:8000", False),
         ("http://localhost:8000", False),
         ("http://agnes.localhost", False),
         ("https://agnes.example.com", False),
@@ -483,6 +491,7 @@ def test_enable_sends_a_token_only_over_https_or_to_this_machine(env, server, re
         assert "not HTTPS" in result.stdout
         assert env.posts == []
         assert not (env.home / "claude" / "settings.json").exists()
+        assert env.gets == []
     else:
         assert "not HTTPS" not in result.stdout
 

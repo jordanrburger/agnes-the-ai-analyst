@@ -126,15 +126,22 @@ def _mint(server: str, *, as_json: bool) -> dict:
     }
 
 
-_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+def _is_this_machine(host: str) -> bool:
+    import ipaddress
+
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def _plain_http_off_host(server: str) -> bool:
     from urllib.parse import urlsplit
 
     parts = urlsplit(server)
-    host = (parts.hostname or "").lower()
-    return parts.scheme == "http" and host not in _LOOPBACK_HOSTS and not host.endswith(".localhost")
+    return parts.scheme == "http" and not _is_this_machine((parts.hostname or "").lower())
 
 
 def _probe_token(server: str, token: str) -> int | None:
@@ -173,6 +180,13 @@ def enable(
 
     targets = _clients(client)
     server = resolve_server_url()
+    if server and _plain_http_off_host(server.rstrip("/")):
+        _fail(
+            f"{server.rstrip('/')} is not HTTPS. A telemetry token never expires, so it is only sent over HTTPS "
+            "(or to this machine). Point agnes at the server's https:// address and run enable again.",
+            as_json=as_json,
+            stage="server",
+        )
     verified = False
     if server and get_token():
         try:
@@ -194,13 +208,6 @@ def enable(
             stage="auth",
         )
     server = server.rstrip("/")
-    if _plain_http_off_host(server):
-        _fail(
-            f"{server} is not HTTPS. A telemetry token never expires, so it is only sent over HTTPS "
-            "(or to this machine). Point agnes at the server's https:// address and run enable again.",
-            as_json=as_json,
-            stage="server",
-        )
 
     record = telemetry_token.load()
     stored_here = record is not None and str(record.get("server") or "").rstrip("/") == server
