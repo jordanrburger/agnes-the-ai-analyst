@@ -38,14 +38,14 @@
    toolbar placement. See admin_page.css. #}
 <link rel="stylesheet" href="{{ static_url('css/admin_page.css') }}">
 <div class="admin-split{% if nav_style != 'topbar' %} admin-split--single{% endif %}">
-    {% if nav_style == 'topbar' %}{% include "_admin_nav.html" %}{% endif %}
+    {% if nav_style == 'topbar' and not embedded_view(request) %}{% include "_admin_nav.html" %}{% endif %}
     <div class="admin-main">
         {{ super() }}
         {# Inside the content column, not below the split — same reason as
            base_admin.html, whose `page_footer` comment carries the full
            explanation: a footer outside the sticky column's containing block
            is scroll the column cannot stick through. #}
-        {% include '_footer.html' %}
+        {% if not embedded_view(request) %}{% include '_footer.html' %}{% endif %}
     </div>
 </div>
 {% endblock %}

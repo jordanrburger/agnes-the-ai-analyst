@@ -874,6 +874,19 @@ from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path, i
 templates.env.globals["chrome_path"] = canonical_chrome_path
 
 
+def _embedded_view(request: Any) -> dict[str, Any] | None:
+    from app.middleware.frame_embedding import embedded_page, pane_patterns
+
+    scope = getattr(request, "scope", None)
+    page = embedded_page(scope) if isinstance(scope, dict) else None
+    if page is None:
+        return None
+    return {"section": page.section, "pane": pane_patterns(page)}
+
+
+templates.env.globals["embedded_view"] = _embedded_view
+
+
 # The ONE default behind `library.show_unverified_trust`, read off the registry
 # rather than restated at each read site. Three callsites resolve this flag (the
 # Jinja global below plus /library and the store-item detail route), and each

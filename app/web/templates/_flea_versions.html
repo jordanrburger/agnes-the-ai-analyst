@@ -206,7 +206,7 @@ async function restoreVersion(versionNo) {
         // Legacy server response (pre-cutover). Land on the detail
         // page so the existing quarantine banner UX still works.
         const eid = j.detail.entity_id || '{{ entity.id }}';
-        window.location = `/marketplace/flea/${eid}`;
+        if (window.AgnesNav) window.AgnesNav.go(`/marketplace/flea/${eid}`); else window.location = `/marketplace/flea/${eid}`;
         return;
       } else if (code === 'prior_version_pending') {
         msg = 'A previous edit is still under review. Wait for the verdict before restoring.';
