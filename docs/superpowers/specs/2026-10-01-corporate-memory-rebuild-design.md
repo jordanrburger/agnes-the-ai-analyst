@@ -1,6 +1,6 @@
 # Corporate memory, rebuilt on session analysis
 
-**Status:** Approved for phase 1. Milestone M1 (signals, §5.1–5.2) shipped in #3367; the rest is unbuilt.
+**Status:** Approved for phase 1. Milestone M1 (signals, §5.1–5.2) shipped in #3367 and was tightened after its first pilot run (signals prompt version 3, `claude/memory-signal-quality`); the rest is unbuilt.
 **Date:** 2026-10-01
 **Author:** Jordan Burger
 **Tracking:** #3258 / TEAG-293; in-chat capture and Kai's knowledge base, #3326. Related: #2522 / TEAG-23 (session analysis), TEAG-283 (memory switched on for a pilot instance).
@@ -212,7 +212,7 @@ proposal.
 ```
 knowledge_signals: [            -- empty when the conversation carries none
   {
-    kind: user_taught | user_corrected | agent_discovered | knowledge_missing,
+    kind: user_taught | user_corrected | source_gap | knowledge_missing,
     subject: short PII-free noun phrase, e.g. "definition of bench",
     turn_ids: the turns the signal is located in,
   },
@@ -227,16 +227,36 @@ Each entry's position in the list is its `signal_ordinal` (§6). The located
   the agent did not have.
 - `user_corrected` — the user said the agent's answer or assumption was wrong
   and said what is right.
-- `agent_discovered` — the agent found an authoritative answer only after
-  substantial search (tool count or errors above the conversation's category
-  norm). The next user should not pay that cost again.
-- `knowledge_missing` — the conversation failed (`failure_type` in
-  `capability_gap`, `misunderstanding`, `incomplete_response`) for a reason that
-  reads as missing organisational knowledge. No content is proposed from this
-  kind; it raises the priority of the subject and feeds phase 2.
+- `source_gap` — the agent found that what is written down about the data (a
+  semantic model, metric definition, glossary entry, skill or table
+  description) is wrong, out of date, or silent about something the answer
+  depended on: a column that holds a placeholder instead of null, a field that
+  does not tag records the way its name suggests, two tables that name the same
+  thing differently, a glossary figure the data contradicts. Its fix belongs in
+  that source, not in a memory item (§5.10).
+- `knowledge_missing` — the agent could not answer well because the
+  organisation has not decided or written down something it needed. Its
+  subject is the open question ("do trainee hours count toward
+  utilization?"). No content is proposed from this kind; it raises the priority
+  of the subject, becomes a decision request for whoever owns the subject, and
+  feeds phase 2.
 
-The field lives in a second facet prompt version (`SIGNALS_PROMPT_VERSION = 2`,
-shipped in #3367), which also adds `[tN]` turn markers and a larger output cap.
+M1 shipped a fourth kind, `agent_discovered` ("found an authoritative answer
+only after a long search"), in place of `source_gap`. Scored by hand on the
+pilot instance's first 90 signals, about one in five was usable: a third
+described the instance's own state (what was registered or permitted, how the
+CLI authenticates), a fifth restated the semantic model the agent had just
+read, and three were factually wrong (an inverted fee rule, an invented price
+range, a wrong acronym). Every good one was a gap in a written-down source.
+Signals prompt version 3 therefore replaces the kind, and the detector lists
+what is **not** knowledge: what the agent read from a written source and used
+as written; the state of the workspace and of the agent's tools; the results of
+one analysis; one-off details of a deal; the agent's unconfirmed assumptions;
+refused requests and missing permissions; formatting preferences.
+
+The field lives in its own facet prompt version (`SIGNALS_PROMPT_VERSION`, 2 in
+#3367 and 3 since the tightening above), which also adds `[tN]` turn markers and
+a larger output cap.
 Extraction uses it only while `corporate_memory_v2.enabled` is on; with the switch
 off, the version 1 prompt runs unchanged. The version is part of the facet cache
 key, so turning memory on re-extracts an instance's corpus once (which is how
@@ -258,7 +278,7 @@ Other signal sources write the same `memory_signals` row shape directly:
 ### 5.2 The signal pass
 
 For each `knowledge_signals` entry whose `kind ∈ {user_taught, user_corrected,
-agent_discovered}`, the session-analysis driver that already holds the record
+source_gap}`, the session-analysis driver that already holds the record
 runs one more structured LLM call over a **targeted excerpt**: the turns around
 that entry's `turn_ids`, not the whole transcript. A conversation with two
 lessons gets two excerpt calls and two signals. Each produces:
@@ -283,6 +303,14 @@ in phase 1, is not stored at all (#3367 drops it). Later it becomes a
 session-analysis origin for the person's own notebook: a pending note in
 "Waiting for you" on `/me/memories`, with the conversation as evidence, behind
 the "Remember things about me" setting (§8.3).
+
+Three checks run in code rather than in the prompt, because the pilot run showed
+the prompt alone does not hold them: a `user_taught` or `user_corrected` signal
+must quote a user turn; a statement may not carry a number of 10 or more that
+its excerpt lacks (so a fee or range cannot be invented); and a statement over
+the length cap is dropped rather than cut short. Signals are read and consumed
+at the current prompt version only; re-analyzing a conversation at a newer
+version replaces its older signals.
 
 The excerpt pass follows the existing safety-sandwich prompt pattern
 (`services/verification_detector/prompts.py`): fixed trust preamble, editable
@@ -564,6 +592,43 @@ items back as `kai-memory` objects would be Agnes's first write to Keboola, and
 it needs a source-of-truth decision across two review queues. It is out of
 scope for phase 1 (§13).
 
+### 5.10 Source gaps: fixing what is written down
+
+A `source_gap` signal says the organisation's written-down description of its
+data is wrong or incomplete. Turning it into a memory item would leave two
+sources disagreeing, so its default destination is the source itself.
+
+1. **Grouping.** The improvement agent (§5.3) groups `source_gap` signals by
+   the entity they name (a table, column, metric, glossary term or skill), not
+   only by subject, and counts distinct users the same way.
+2. **Proposal.** Each group becomes an improvement proposal with a target other
+   than memory: `semantic_model` (a drafted change to a dataset's or field's
+   description or `ai_context`), `metric`, `glossary` or, in phase 2, `skill`.
+   The proposal carries the exact field, the drafted text, the evidence and the
+   support count, and goes through the same review and policy as a memory
+   proposal (§5.5). Auto-approval never applies to it in phase 1.
+3. **Apply.** For a model Agnes owns, approving writes a new revision of the
+   Ossie document through the semantic layer API, validated like any other
+   edit. A model owned by a source (git, upload or connection; the API answers
+   `409 source_owned`) cannot be written: approving opens a pull request
+   against a git-bound source, or otherwise files a `semantic_feedback` row
+   carrying the drafted text for the source's owner. A reviewer may instead
+   apply it as a memory item, as a stopgap, when the source cannot be changed
+   soon; the item records which source it compensates for, so it is proposed
+   for retirement once the source is fixed.
+4. **Notification.** When a run opens new source-gap proposals, each reviewer
+   of the affected domain (admins and its curators) gets one in-app
+   notification through the existing inbox (`app/notifications.py`), naming how
+   many gaps were found and linking to the improvement page (§7). It is one
+   notification per reviewer per run, never one per signal, and at most one a
+   day. Open source-gap proposals also appear as findings in the semantic layer
+   health report (`/admin/semantic-layer`), so whoever maintains the model sees
+   them where they already look.
+
+`knowledge_missing` signals follow the same route with no drafted text: grouped
+by question, shown on the same page as open questions, and offered to a
+reviewer as a decision request.
+
 ## 6. Data model
 
 All new tables are Postgres-only Alembic revisions under the A3 ratchet, reached
@@ -603,10 +668,17 @@ The new surfaces follow the sync-map in `CONTRIBUTING.md`: every new route has
 an audit posture, a catalogued audit action, a CLI command and an MCP
 classification.
 
-- **Admin web:** one React page at `/admin/memory` (new pages are React per
-  `docs/frontend-spa.md`) with tabs: *Proposals* (the review queue), *Items*
-  (with revisions, evidence, checks and usage), *Conflicts*, *Pipeline* (runs per
-  stage, cost, signal volume) and *Impact* (§10 metrics). It replaces the
+- **Admin web:** one React page for the whole improvement loop, not for memory
+  alone (new pages are React per `docs/frontend-spa.md`), at `/admin/improvement`
+  (name to be settled against `GLOSSARY.md`). Memory is its first target and
+  source gaps (§5.10) its second; skills and prompts join it in phases 2 and 3.
+  Sections: *Review* (every open proposal, filterable by target), *Memory items*
+  (with revisions, evidence, checks and usage), *Source gaps* (open gaps by
+  model and entity, with their apply state), *Open questions*
+  (`knowledge_missing`), *Conflicts*, *Loop health* (runs per stage, cost,
+  signal volume, and how reviewers judge each signal kind: the share of
+  proposals approved, edited and rejected, which turns the hand-scoring of the
+  pilot run into a standing measure) and *Impact* (§10 metrics). It replaces the
   4,658-line `admin_corporate_memory.html`.
 - **User web:** the existing `/memory` Library destination lists the items a
   user receives, with their evidence count and a way to dismiss or flag one.
@@ -830,7 +902,7 @@ can regress anything.
 1. **Build behind a switch.** `corporate_memory_v2` (`corporate_memory_v2.enabled`)
    in `app/switches.py`, off by default, shipped in #3367. While off, the legacy
    pipeline runs unchanged and session analysis keeps its version 1 prompt.
-2. **Switching on** an instance moves session analysis to the version 2 prompt
+2. **Switching on** an instance moves session analysis to the signals prompt
    (one re-extraction of its corpus, §5.1), stops the legacy jobs
    (`corporate-memory` collector, `session-processor:verification`, memory
    mining) and runs the one-time import (§6). Switching off again resumes them; the import is
@@ -844,7 +916,7 @@ can regress anything.
 
 ## 13. Decisions
 
-Settled on 2026-10-02, before planning. Each row records the decision; rows 1–4 were chosen explicitly, rows 5–11 adopt the recommendation. Rows 12–14 were settled with #3113 on 2026-10-04, and row 1 was revised then.
+Settled on 2026-10-02, before planning. Each row records the decision; rows 1–4 were chosen explicitly, rows 5–11 adopt the recommendation. Rows 12–14 were settled with #3113 on 2026-10-04, and row 1 was revised then. Rows 15–16 were settled on 2026-10-07 after scoring the pilot instance's first signals.
 
 | # | Question | Decision |
 |---|---|---|
@@ -862,3 +934,5 @@ Settled on 2026-10-02, before planning. Each row records the decision; rows 1–
 | 12 | One capture tool or two? | One: `remember` with `scope: personal \| organization`, the person choosing on the line (settled with #3113, 2026-10-04). `memory_suggest` is not built. |
 | 13 | What happens to a `personal` signal? | Dropped in phase 1; later a pending note in the person's notebook behind "Remember things about me" (§5.2, §8.3). |
 | 14 | Are legacy `is_personal` items imported? | No, whatever their status; they go to the archive file (§6). |
+| 15 | Where does a signal that a written-down source is wrong or silent go? | To that source, not to memory: a reviewed proposal to change the semantic model, metric, glossary entry or skill; reviewers get an in-app notification and the gap shows in semantic layer health. A memory item only as a recorded stopgap (§5.10; decided 2026-10-07 after scoring the pilot run). |
+| 16 | One admin page for memory, or for the whole loop? | For the whole loop: memory and source gaps now, skills and prompts later (§7; 2026-10-07). |
