@@ -55,7 +55,9 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
+from starlette.requests import ClientDisconnect
 
+from app.api import broker_count_tokens_cache
 from app.api.broker_agent_policy import (
     cached_month_total,
     check_budget,
@@ -81,6 +83,7 @@ from app.auth.access import mint_agent_session_jwt, mint_co_session_jwt, require
 from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+from app.chat.config import foundation_mcp_enabled
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
 from src.net import ssrf_safe_client
@@ -890,6 +893,8 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
     ``require_admin`` route closed to it.
     """
     _require_scope(row, "foundation_mcp")
+    if not foundation_mcp_enabled():
+        raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
     from app.api import kai as kai_host
 
     token = await asyncio.to_thread(kai_host._mint_mcp_access_token, row["session_id"], native_sandbox=True)
@@ -1631,7 +1636,10 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         llm_scope_session = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
         if llm_scope_session is None:
             raise HTTPException(status_code=401, detail="ticket_session_gone")
-    raw_body = await request.body()
+    try:
+        raw_body = await request.body()
+    except ClientDisconnect:
+        return Response(status_code=499)
     headers = {
         k: v
         for k, v in request.headers.items()
@@ -1926,6 +1934,14 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         if use_dispatcher
         else (vertex_upstream_base(getattr(chat_cfg, "vertex_region", "")) if vertex_mode else _ANTHROPIC_BASE_URL)
     )
+    count_tokens_key: Optional[str] = None
+    if is_count_tokens_post:
+        count_tokens_key = broker_count_tokens_cache.cache_key(
+            upstream_base, outbound_path, request.url.query, outbound_body, headers
+        )
+        cached_count = broker_count_tokens_cache.get(count_tokens_key)
+        if cached_count is not None:
+            return Response(content=cached_count.content, status_code=200, media_type=cached_count.media_type)
     # Stream-open the upstream call: status + headers arrive immediately, the
     # body stays unread. A 2xx SSE completion is then forwarded chunk-by-chunk
     # (StreamingResponse below) instead of buffered whole — buffering here
@@ -2483,6 +2499,11 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             cost_usd=record.cost_usd if record is not None else None,
             workload=completion_context.workload if completion_context is not None else None,
             upstream_error_type=refusal,
+        )
+
+    if count_tokens_key is not None:
+        broker_count_tokens_cache.put(
+            count_tokens_key, resp.status_code, resp.content, resp.headers.get("content-type")
         )
 
     return _to_response(resp, budget_headers)

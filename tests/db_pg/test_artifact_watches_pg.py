@@ -607,6 +607,7 @@ def test_agent_digest_runs_once_as_the_watching_user(env, monkeypatch, pg_engine
     # The subscriber's identity — never the artifact owner's.
     assert payload["owner_user_id"] == READER and payload["owner_email"] == f"{READER}@example.com"
     assert payload["agent_id"] == agent_id
+    assert payload["origin"] == "artifact_watch"
     assert payload["metadata"]["trigger"] == "artifact_watch" and payload["metadata"]["channel_id"] == ch["id"]
     prompt = payload["prompt"]
     assert prompt.startswith("When an artifact changes, assess the change")
@@ -799,13 +800,33 @@ def test_relay_to_agnes_notifies_in_app(env, monkeypatch, pg_engine):
     _agent(pg_engine)
     ch = w.create_channel(READER, name="policy", target_kind="agent", agent="policy-bot", instruction="Assess.")
     sent = []
-    monkeypatch.setattr(d, "notify_in_app", lambda uid, payload: sent.append((uid, payload)))
+    monkeypatch.setattr(d, "notify_in_app", lambda uid, payload: sent.append((uid, payload)) or True)
     job = _finished_run(pg_engine, ch["id"])
 
     d.relay_agent_result({"channel_id": ch["id"], "job_id": job["id"], "status": "completed"})
 
     assert sent[0][0] == READER and sent[0][1]["kind"] == "artifact_watch"
     assert "business class" in sent[0][1]["summary"] and "type" not in sent[0][1]
+
+
+def test_relay_to_agnes_keeps_an_inbox_item_without_the_answer(env, pg_engine):
+    import app.artifacts.watch_delivery as d
+    import src.artifacts.watches as w
+    from src.repositories import notifications_inbox_repo
+
+    _agent(pg_engine)
+    ch = w.create_channel(READER, name="policy", target_kind="agent", agent="policy-bot", instruction="Assess.")
+    job = _finished_run(pg_engine, ch["id"])
+
+    d.relay_agent_result({"channel_id": ch["id"], "job_id": job["id"], "status": "completed"})
+    d.relay_agent_result({"channel_id": ch["id"], "job_id": job["id"], "status": "completed"})
+
+    [item] = notifications_inbox_repo().list_for_user(READER)
+    assert item["kind"] == "artifact_watch"
+    assert item["title"] == "Watch “policy”: your agent answered"
+    assert item["body"] is None and "business" not in item["title"].lower()
+    assert item["url"] == "/chat?session=chat_1"
+    assert item["target_type"] == "artifact_watch_channel" and item["target_id"] == ch["id"]
 
 
 def test_relay_to_telegram_and_a_failed_send_is_recorded(env, monkeypatch, pg_engine):

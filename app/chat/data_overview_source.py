@@ -47,6 +47,20 @@ def _columns_for(conn: Any, user: dict, table_id: str) -> list[dict]:
     return build_schema(conn, user, table_id, bq=get_bq_access())["columns"]
 
 
+def _schema_withheld(row: dict) -> bool:
+    from src.source_access.modes import ModeResolver, is_bigquery_row
+    from src.source_access.refusals import EnforcementUnresolvable
+    from src.source_access.stored_results import materialized_withheld
+
+    if not is_bigquery_row(row):
+        return False
+    try:
+        resolver = ModeResolver()
+        return resolver.is_protected(row) or materialized_withheld(row, resolver=resolver)
+    except EnforcementUnresolvable:
+        return True
+
+
 def _metrics_for(user: dict, conn: Any) -> list[dict]:
     from app.api.metrics import _first_inaccessible_table
     from src.rbac import get_accessible_tables
@@ -94,6 +108,8 @@ def _table(row: dict, *, columns: tuple[OverviewColumn, ...] | None) -> Overview
 def _detailed(row: dict, user: dict, conn: Any) -> OverviewTable:
     mode = row.get("query_mode") or "local"
     if mode not in _LOCAL_SCHEMA_MODES and (row.get("source_type") or "") != "internal":
+        return _table(row, columns=None)
+    if _schema_withheld(row):
         return _table(row, columns=None)
     try:
         columns = tuple(

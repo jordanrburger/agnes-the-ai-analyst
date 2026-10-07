@@ -156,6 +156,20 @@ def test_register_kind_accepts_extraction_lane():
     assert JOB_KINDS["extraction_sanity"].lane == EXTRACTION_LANE
 
 
+def test_register_kind_accepts_agent_lane():
+    from app.worker.registry import AGENT_LANE, JOB_KINDS, JobKind, register_kind
+
+    register_kind(JobKind(name="agent_sanity", handler=lambda payload: None, lane=AGENT_LANE))
+    assert JOB_KINDS["agent_sanity"].lane == AGENT_LANE == "agent"
+
+
+def test_lane_slot_counts():
+    from app.worker.registry import AGENT_LANE, EXTRACTION_LANE, HEAVY_LANE, LIGHT_LANE
+    from app.worker.runtime import _LANE_CONCURRENCY
+
+    assert _LANE_CONCURRENCY == {HEAVY_LANE: 1, LIGHT_LANE: 2, EXTRACTION_LANE: 1, AGENT_LANE: 4}
+
+
 def test_kinds_for_lane_returns_extraction_kinds():
     from app.worker.registry import EXTRACTION_LANE, HEAVY_LANE, JobKind, register_kind
     from app.worker.runtime import _kinds_for_lane
@@ -173,21 +187,26 @@ def test_kinds_for_lane_returns_extraction_kinds():
 
 
 class TestSelectedLanes:
-    def test_unset_returns_heavy_and_light_only_not_extraction(self, monkeypatch):
-        """Backward compatibility: unset is the exact set worker_loop always
-        spawned before the extraction lane existed — extraction is opt-in."""
+    def test_unset_returns_heavy_light_and_agent_not_extraction(self, monkeypatch):
         monkeypatch.delenv("AGNES_WORKER_LANES", raising=False)
-        from app.worker.registry import HEAVY_LANE, LIGHT_LANE
+        from app.worker.registry import AGENT_LANE, HEAVY_LANE, LIGHT_LANE
         from app.worker.runtime import selected_lanes
 
-        assert selected_lanes() == (HEAVY_LANE, LIGHT_LANE)
+        assert selected_lanes() == (HEAVY_LANE, LIGHT_LANE, AGENT_LANE)
 
     def test_empty_string_is_treated_as_unset(self, monkeypatch):
         monkeypatch.setenv("AGNES_WORKER_LANES", "  ")
-        from app.worker.registry import HEAVY_LANE, LIGHT_LANE
+        from app.worker.registry import AGENT_LANE, HEAVY_LANE, LIGHT_LANE
         from app.worker.runtime import selected_lanes
 
-        assert selected_lanes() == (HEAVY_LANE, LIGHT_LANE)
+        assert selected_lanes() == (HEAVY_LANE, LIGHT_LANE, AGENT_LANE)
+
+    def test_agent_only(self, monkeypatch):
+        monkeypatch.setenv("AGNES_WORKER_LANES", "agent")
+        from app.worker.registry import AGENT_LANE
+        from app.worker.runtime import selected_lanes
+
+        assert selected_lanes() == (AGENT_LANE,)
 
     def test_extraction_only(self, monkeypatch):
         monkeypatch.setenv("AGNES_WORKER_LANES", "extraction")
@@ -221,7 +240,7 @@ class TestSelectedLanes:
         monkeypatch.setenv("AGNES_WORKER_LANES", "medium")
         from app.worker.runtime import selected_lanes
 
-        with pytest.raises(ValueError, match=r"heavy.*light.*extraction"):
+        with pytest.raises(ValueError, match=r"heavy.*light.*extraction.*agent"):
             selected_lanes()
 
 
@@ -333,10 +352,7 @@ def test_default_worker_id_is_hostname_colon_pid():
     assert default_worker_id() == f"{socket.gethostname()}:{os.getpid()}"
 
 
-def test_worker_loop_default_spawns_heavy_and_light_but_not_extraction(worker_db, monkeypatch):
-    """Backward compatibility: unset ``AGNES_WORKER_LANES`` must reproduce
-    the pre-extraction-lane spawn set exactly — one heavy slot, two light
-    slots, no extraction slot."""
+def test_worker_loop_default_spawns_heavy_light_and_agent_but_not_extraction(worker_db, monkeypatch):
     monkeypatch.delenv("AGNES_WORKER_LANES", raising=False)
     from app.worker.runtime import worker_loop
 
@@ -344,7 +360,71 @@ def test_worker_loop_default_spawns_heavy_and_light_but_not_extraction(worker_db
 
     assert sum(n.startswith("worker-heavy-") for n in names) == 1
     assert sum(n.startswith("worker-light-") for n in names) == 2
+    assert sum(n.startswith("worker-agent-") for n in names) == 4
     assert sum(n.startswith("worker-extraction-") for n in names) == 0
+
+
+def test_worker_handlers_run_on_the_worker_executor_with_the_callers_context(worker_db, monkeypatch):
+    import contextvars
+    import threading
+
+    monkeypatch.setenv("AGNES_WORKER_LANES", "light")
+    from app.worker.registry import LIGHT_LANE, JobKind, register_kind
+    from app.worker.runtime import worker_loop
+    from src.repositories import jobs_repo
+
+    marker: contextvars.ContextVar[str] = contextvars.ContextVar("worker_executor_marker", default="unset")
+    seen: list[tuple[str, str]] = []
+
+    def handler(payload: dict) -> None:
+        seen.append((threading.current_thread().name, marker.get()))
+
+    register_kind(JobKind(name="executor_probe", handler=handler, lane=LIGHT_LANE, lease_seconds=30))
+    repo = jobs_repo()
+    job = repo.enqueue("executor_probe", {})
+
+    async def _run():
+        marker.set("from-the-loop")
+        default_threads: list[str] = []
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, lambda: default_threads.append(threading.current_thread().name))
+        await _run_and_cancel(
+            worker_loop(worker_id="test-worker", poll_interval_s=0.05),
+            0.1,
+            until=_job_reached(repo, job["id"], status="done"),
+        )
+        return default_threads
+
+    default_threads = asyncio.run(_run())
+
+    assert seen, "the handler never ran"
+    thread_name, marker_value = seen[0]
+    assert thread_name.startswith("agnes-worker")
+    assert thread_name not in default_threads
+    assert marker_value == "from-the-loop"
+
+
+def test_worker_executor_is_shut_down_when_the_loop_exits(worker_db, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setenv("AGNES_WORKER_LANES", "light")
+    import app.worker.runtime as runtime
+
+    created: list[ThreadPoolExecutor] = []
+    real = ThreadPoolExecutor
+
+    def _capture(*args, **kwargs):
+        ex = real(*args, **kwargs)
+        created.append(ex)
+        return ex
+
+    monkeypatch.setattr(runtime, "ThreadPoolExecutor", _capture)
+
+    asyncio.run(_run_and_cancel(runtime.worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.2))
+
+    assert len(created) == 1
+    assert created[0]._max_workers == 2
+    assert created[0]._shutdown
 
 
 def test_worker_loop_spawns_extraction_only_lane_selected(worker_db, monkeypatch):

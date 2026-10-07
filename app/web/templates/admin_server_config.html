@@ -1039,7 +1039,10 @@ const SECTION_META = {
   email: { title: "Email (SMTP)", help: "SMTP relay for magic-link login. Leave blank to disable." },
   telegram: { title: "Telegram", help: "Bot credentials for notifications." },
   theme: { title: "Theme", help: "Brand colors and typography." },
-  server: { title: "Server", help: "Hostname and host. Changing these can break OAuth callbacks." },
+  server: {
+    title: "Server",
+    help: "Hostname and host can break OAuth login callbacks if changed carelessly. public_url is lower-stakes — it only affects the MCP catalog's OAuth connect flow and a few outbound links.",
+  },
   auth: { title: "Authentication", help: "Allowed sign-in domain and Google OAuth keys. Misconfiguration can lock everyone out." },
   ai: { title: "AI / LLM", help: "Provider + API key for the corporate-memory extractor. provider=anthropic|openai_compat; api_key uses ${ENV_VAR} so the secret stays in .env." },
   corporate_memory: {
@@ -1137,6 +1140,10 @@ const SECTION_META = {
   data_apps: {
     title: "Hosted apps",
     help: "deploy_wait_seconds: how long a hosted-app deploy waits for the new container's health check before answering (0-120; 0 = do not wait). Serving in time answers running, still starting answers 202 deploying, and a container that stays down answers 502. Read fresh on every deploy, so a save applies without a restart. The hosted-apps switches stay locked in the feature-flags table.",
+  },
+  query: {
+    title: "Queries",
+    help: "max_sql_bytes: the largest SQL text, in bytes, that /api/query, /api/query/hybrid, /api/v2/scan and an access-policy body accept. Longer text is refused with 413 sql_too_long before it is parsed. Default 1048576 (1 MiB). Read on every request, so a save applies without a restart.",
   },
   retention: {
     title: "Retention",
@@ -1736,7 +1743,7 @@ function renderSection(section, payload, knownForSection) {
 }
 
 const SECTION_GROUPS = [
-  { label: "General",      sections: ["instance", "data_source", "email", "theme", "features"] },
+  { label: "General",      sections: ["instance", "data_source", "email", "theme", "features", "query"] },
   { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "corporate_memory_v2", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability", "data_apps"], bespoke: [
     { id: "otlp-export-section", title: "Trace export — headers, test & policy" },
   ]},

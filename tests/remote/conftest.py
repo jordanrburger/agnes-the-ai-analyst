@@ -7,11 +7,14 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.remote._artifacts import artifacts_flag_effective
 from tests.remote._client import RemoteClient
 from tests.remote._config import (
+    DISPOSABLE_DISABLED_REASON,
     HEAVY_DISABLED_REASON,
     LLM_DISABLED_REASON,
     MISSING_ENV_REASON,
+    SADPATH_DISABLED_REASON,
     RemoteConfig,
     get_config,
 )
@@ -64,6 +67,10 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             item.add_marker(pytest.mark.skip(reason=LLM_DISABLED_REASON))
         if item.get_closest_marker("heavy") and not cfg.heavy:
             item.add_marker(pytest.mark.skip(reason=HEAVY_DISABLED_REASON))
+        if item.get_closest_marker("sadpath") and not cfg.sadpath_enabled:
+            item.add_marker(pytest.mark.skip(reason=SADPATH_DISABLED_REASON))
+        if item.get_closest_marker("disposable") and not cfg.disposable:
+            item.add_marker(pytest.mark.skip(reason=DISPOSABLE_DISABLED_REASON))
         entry = known.get(node_id)
         if entry:
             reason = f"known: {entry['finding']} {entry['issue']}".strip()
@@ -180,6 +187,16 @@ def analyst_a(seeder: Seeder, personas) -> RemoteClient:
 @pytest.fixture(scope="session")
 def analyst_a_session(seeder: Seeder, personas) -> RemoteClient:
     return seeder.client("analyst_a", "session")
+
+
+@pytest.fixture(scope="session")
+def analyst_b(seeder: Seeder, personas) -> RemoteClient:
+    return seeder.client("analyst_b")
+
+
+@pytest.fixture(scope="session")
+def artifacts_on(admin: RemoteClient) -> bool:
+    return artifacts_flag_effective(admin)
 
 
 @pytest.fixture(scope="session")

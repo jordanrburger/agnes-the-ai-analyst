@@ -19,6 +19,10 @@ class ChainUnavailable(Exception):
     pass
 
 
+class ChainRangeRefused(ChainUnavailable):
+    pass
+
+
 @dataclass(frozen=True)
 class Block:
     number: int
@@ -84,6 +88,41 @@ def _text(value: Any) -> str:
     return value
 
 
+_RANGE_PHRASES = (
+    "block range",
+    "limited to a",
+    "range too large",
+    "range is too large",
+    "query returned more than",
+    "more than 10000 results",
+    "exceed max results",
+)
+_NOT_RANGE_PHRASES = ("rate limit", "rate-limit", "rate limited", "quota", "capacity", "too many requests")
+_MESSAGE_SCAN_CHARS = 300
+
+
+def _range_refused(status: int, body: Any) -> bool:
+    if status == 413:
+        return True
+    if status not in (200, 400):
+        return False
+    error = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(error, dict):
+        return False
+    raw = error.get("message")
+    message = raw[:_MESSAGE_SCAN_CHARS].lower() if isinstance(raw, str) else ""
+    if any(phrase in message for phrase in _NOT_RANGE_PHRASES):
+        return False
+    return any(phrase in message for phrase in _RANGE_PHRASES)
+
+
+def _json_body(response: httpx.Response) -> Any:
+    try:
+        return response.json()
+    except ValueError:
+        return None
+
+
 def _block(raw: dict[str, Any]) -> Block:
     try:
         return Block(
@@ -106,7 +145,7 @@ class ChainClient:
     def __repr__(self) -> str:
         return "ChainClient()"
 
-    def _call(self, method: str, params: list[Any]) -> Any:
+    def _call(self, method: str, params: list[Any], *, ranged: bool = False) -> Any:
         payload = {"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": params}
         client = (
             httpx.Client(transport=self._transport, timeout=15.0)
@@ -116,12 +155,17 @@ class ChainClient:
         try:
             with client:
                 response = client.post(self._rpc_url, json=payload)
-            response.raise_for_status()
-            body = response.json()
-        except (httpx.HTTPError, ValueError) as exc:
+        except httpx.HTTPError as exc:
             raise ChainUnavailable(f"{method}: {type(exc).__name__}") from None
+        body = _json_body(response)
+        if ranged and _range_refused(response.status_code, body):
+            raise ChainRangeRefused(f"{method}: range refused") from None
+        if response.is_error:
+            raise ChainUnavailable(f"{method}: HTTPStatusError") from None
+        if body is None:
+            raise ChainUnavailable(f"{method}: JSONDecodeError") from None
         if not isinstance(body, dict) or body.get("error") is not None:
-            raise ChainUnavailable(f"{method}: rpc error")
+            raise ChainUnavailable(f"{method}: rpc error") from None
         return body.get("result")
 
     def _eth_call(self, to: str, data: str) -> bytes:
@@ -172,6 +216,7 @@ class ChainClient:
         result = self._call(
             "eth_getLogs",
             [{"address": asset, "topics": topics, "fromBlock": hex(from_block), "toBlock": hex(to_block)}],
+            ranged=True,
         )
         if not isinstance(result, list):
             raise ChainUnavailable("eth_getLogs: bad result")

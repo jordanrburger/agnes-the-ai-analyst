@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+import threading
+
+import pytest
+import sqlalchemy as sa
+
+from src.db_pg import _apply_statement_bound, bounded_statements, install_statement_bounds
+
+
+@pytest.fixture
+def bounded_engine(pg_engine):
+    install_statement_bounds(pg_engine)
+    return pg_engine
+
+
+def test_a_bounded_statement_is_cancelled_at_the_bound(bounded_engine):
+    with bounded_statements(200), pytest.raises(sa.exc.OperationalError) as caught:
+        with bounded_engine.begin() as conn:
+            conn.execute(sa.text("SELECT pg_sleep(5)"))
+    assert caught.value.orig.sqlstate == "57014"
+
+
+def test_a_bounded_lock_wait_gives_up_at_the_bound(bounded_engine):
+    with bounded_engine.begin() as conn:
+        conn.execute(sa.text("CREATE TABLE bounded_lock_probe (id int primary key, v int)"))
+        conn.execute(sa.text("INSERT INTO bounded_lock_probe VALUES (1, 0)"))
+    held = threading.Event()
+    release = threading.Event()
+
+    def _hold_row_lock() -> None:
+        with bounded_engine.begin() as conn:
+            conn.execute(sa.text("SELECT v FROM bounded_lock_probe WHERE id = 1 FOR UPDATE"))
+            held.set()
+            release.wait(10)
+
+    holder = threading.Thread(target=_hold_row_lock)
+    holder.start()
+    try:
+        assert held.wait(10)
+        with bounded_statements(200), pytest.raises(sa.exc.OperationalError) as caught:
+            with bounded_engine.begin() as conn:
+                conn.execute(sa.text("UPDATE bounded_lock_probe SET v = 1 WHERE id = 1"))
+        assert caught.value.orig.sqlstate in {"55P03", "57014"}
+    finally:
+        release.set()
+        holder.join(10)
+
+
+def test_statements_outside_the_block_are_not_bounded(bounded_engine):
+    with bounded_statements(200):
+        pass
+    with bounded_engine.begin() as conn:
+        assert conn.execute(sa.text("SELECT current_setting('statement_timeout')")).scalar() == "0"
+        conn.execute(sa.text("SELECT pg_sleep(0.4)"))
+
+
+def test_the_bound_is_local_to_its_transaction(bounded_engine):
+    with bounded_statements(1500):
+        with bounded_engine.begin() as conn:
+            assert conn.execute(sa.text("SELECT current_setting('lock_timeout')")).scalar() == "1500ms"
+    with bounded_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT current_setting('lock_timeout')")).scalar() == "0"
+
+
+def test_installing_twice_registers_one_listener(bounded_engine):
+    install_statement_bounds(bounded_engine)
+    assert sa.event.contains(bounded_engine, "begin", _apply_statement_bound)

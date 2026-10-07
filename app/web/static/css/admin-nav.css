@@ -156,6 +156,13 @@ html[data-ui-layout="rail"] .admin-split {
     width: calc(100% + var(--space-4));
 }
 
+.admin-split.admin-split--single,
+html[data-ui-layout="rail"] .admin-split.admin-split--single {
+    grid-template-columns: minmax(0, 1fr);
+    margin-left: 0;
+    width: auto;
+}
+
 .admin-nav {
     /* The text inset inside a TOP-LEVEL pill (the hub row) and under the
        title / section labels — one optical left edge for everything that is

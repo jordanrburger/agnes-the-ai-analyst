@@ -12263,6 +12263,11 @@
             "title": "Confirm Connection Change",
             "type": "boolean"
           },
+          "confirm_widen": {
+            "default": false,
+            "title": "Confirm Widen",
+            "type": "boolean"
+          },
           "data_source": {
             "title": "Data Source",
             "type": "string"
@@ -13233,6 +13238,20 @@
             ],
             "title": "Role"
           },
+          "sign_in_modes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sign In Modes"
+          },
           "slug": {
             "anyOf": [
               {
@@ -13399,6 +13418,11 @@
           "confirm_connection_change": {
             "default": false,
             "title": "Confirm Connection Change",
+            "type": "boolean"
+          },
+          "confirm_widen": {
+            "default": false,
+            "title": "Confirm Widen",
             "type": "boolean"
           },
           "is_default": {
@@ -14607,6 +14631,22 @@
         "title": "CreateSuggestionBody",
         "type": "object"
       },
+      "CreateTelemetryTokenRequest": {
+        "properties": {
+          "device": {
+            "maxLength": 60,
+            "minLength": 1,
+            "pattern": "^[ -~]+$",
+            "title": "Device",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device"
+        ],
+        "title": "CreateTelemetryTokenRequest",
+        "type": "object"
+      },
       "CreateTokenRequest": {
         "properties": {
           "expires_in_days": {
@@ -14839,6 +14879,18 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "payload_filter": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload Filter"
           },
           "prompt_template": {
             "title": "Prompt Template",
@@ -21744,6 +21796,285 @@
         "title": "HeadUpdate",
         "type": "object"
       },
+      "HistoryFilters": {
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "reserved",
+                    "signed",
+                    "settled",
+                    "released",
+                    "refused"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until"
+          }
+        },
+        "title": "HistoryFilters",
+        "type": "object"
+      },
+      "HistoryMerchant": {
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "untrusted": {
+            "default": true,
+            "title": "Untrusted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "display_name",
+          "origin"
+        ],
+        "title": "HistoryMerchant",
+        "type": "object"
+      },
+      "HistoryPurchase": {
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentRef"
+          },
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "delivery_outcome": {
+            "enum": [
+              "response_received",
+              "merchant_error",
+              "no_response",
+              "not_sent"
+            ],
+            "title": "Delivery Outcome",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "fetch",
+              "access"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "mandate_id": {
+            "title": "Mandate Id",
+            "type": "string"
+          },
+          "merchant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HistoryMerchant"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payment_state": {
+            "enum": [
+              "reserved",
+              "signed",
+              "settled",
+              "released",
+              "refused"
+            ],
+            "title": "Payment State",
+            "type": "string"
+          },
+          "purchase_id": {
+            "title": "Purchase Id",
+            "type": "string"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          },
+          "reserved_at": {
+            "format": "date-time",
+            "title": "Reserved At",
+            "type": "string"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resource_url": {
+            "title": "Resource Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "purchase_id",
+          "reserved_at",
+          "resolved_at",
+          "agent",
+          "mandate_id",
+          "merchant",
+          "resource_url",
+          "purpose",
+          "amount_usd",
+          "payment_state",
+          "delivery_outcome",
+          "refusal",
+          "kind"
+        ],
+        "title": "HistoryPurchase",
+        "type": "object"
+      },
+      "HistoryScopeView": {
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "kind": {
+            "enum": [
+              "person",
+              "agent"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "agent_id"
+        ],
+        "title": "HistoryScopeView",
+        "type": "object"
+      },
+      "HistoryTotals": {
+        "properties": {
+          "outstanding_purchases": {
+            "title": "Outstanding Purchases",
+            "type": "integer"
+          },
+          "outstanding_usd": {
+            "title": "Outstanding Usd",
+            "type": "string"
+          },
+          "purchases": {
+            "title": "Purchases",
+            "type": "integer"
+          },
+          "settled_usd": {
+            "title": "Settled Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "purchases",
+          "settled_usd",
+          "outstanding_usd",
+          "outstanding_purchases"
+        ],
+        "title": "HistoryTotals",
+        "type": "object"
+      },
       "HookEntry": {
         "properties": {
           "description": {
@@ -22356,6 +22687,53 @@
           "installed"
         ],
         "title": "InstallResponse",
+        "type": "object"
+      },
+      "IntrospectedTool": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "input_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Schema"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "read_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Only"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "IntrospectedTool",
         "type": "object"
       },
       "InventoryDomain": {
@@ -24810,6 +25188,271 @@
         "title": "LocalMdRequest",
         "type": "object"
       },
+      "MCPCatalogEntryResponse": {
+        "description": "One catalog entry (``src/mcp_catalog_data.json``) merged with live\nconnection state \u2014 the shape ``GET /mcp-catalog`` returns per entry.",
+        "properties": {
+          "auth_type": {
+            "title": "Auth Type",
+            "type": "string"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "connected_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connected Enabled"
+          },
+          "connected_source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connected Source Id"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "docs_url": {
+            "title": "Docs Url",
+            "type": "string"
+          },
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "has_icon": {
+            "title": "Has Icon",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "transport": {
+            "title": "Transport",
+            "type": "string"
+          },
+          "verified_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified Note"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "description",
+          "category",
+          "endpoint",
+          "transport",
+          "auth_type",
+          "docs_url",
+          "has_icon",
+          "connected"
+        ],
+        "title": "MCPCatalogEntryResponse",
+        "type": "object"
+      },
+      "MCPCatalogResponse": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/MCPCatalogEntryResponse"
+            },
+            "title": "Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "title": "MCPCatalogResponse",
+        "type": "object"
+      },
+      "MCPOAuthClient": {
+        "properties": {
+          "authorization_endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authorization Endpoint"
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "has_client_secret": {
+            "default": false,
+            "title": "Has Client Secret",
+            "type": "boolean"
+          },
+          "issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer"
+          },
+          "scopes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scopes"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "token_endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Endpoint"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "source_id"
+        ],
+        "title": "MCPOAuthClient",
+        "type": "object"
+      },
+      "MCPSourceCreated": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "MCPSourceCreated",
+        "type": "object"
+      },
+      "MCPSourceGrantResult": {
+        "properties": {
+          "admin_only": {
+            "title": "Admin Only",
+            "type": "integer"
+          },
+          "already_granted": {
+            "title": "Already Granted",
+            "type": "integer"
+          },
+          "granted": {
+            "title": "Granted",
+            "type": "integer"
+          },
+          "skipped_disabled": {
+            "title": "Skipped Disabled",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "granted",
+          "already_granted",
+          "total",
+          "admin_only",
+          "skipped_disabled"
+        ],
+        "title": "MCPSourceGrantResult",
+        "type": "object"
+      },
+      "MCPSourceIntrospection": {
+        "properties": {
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/IntrospectedTool"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tools"
+        ],
+        "title": "MCPSourceIntrospection",
+        "type": "object"
+      },
       "MCPSourceSummary": {
         "description": "``_serialize_source``'s shape, exactly \u2014 used as the list/update\n``response_model``. Every field but ``id`` carries a default so the rare\n``update_mcp_source`` fallback (``{\"id\": source_id}``, when the row\nvanished between the write and the re-read) still validates.",
         "properties": {
@@ -24842,6 +25485,28 @@
               }
             ],
             "title": "Auth Secret Env"
+          },
+          "catalog_icon_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Icon Name"
+          },
+          "catalog_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Slug"
           },
           "command": {
             "anyOf": [
@@ -24886,6 +25551,11 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "enabled_tool_count": {
+            "default": 0,
+            "title": "Enabled Tool Count",
+            "type": "integer"
+          },
           "env": {
             "additionalProperties": {
               "type": "string"
@@ -24893,6 +25563,16 @@
             "default": {},
             "title": "Env",
             "type": "object"
+          },
+          "has_credential": {
+            "default": false,
+            "title": "Has Credential",
+            "type": "boolean"
+          },
+          "has_env_secret": {
+            "default": false,
+            "title": "Has Env Secret",
+            "type": "boolean"
           },
           "has_vault_secret": {
             "default": false,
@@ -24913,6 +25593,11 @@
               }
             ],
             "title": "Name"
+          },
+          "possible_duplicate": {
+            "default": false,
+            "title": "Possible Duplicate",
+            "type": "boolean"
           },
           "purchased_access_id": {
             "anyOf": [
@@ -24994,6 +25679,19 @@
           "id"
         ],
         "title": "MCPSourceSummary",
+        "type": "object"
+      },
+      "MCPToolCreated": {
+        "properties": {
+          "tool_id": {
+            "title": "Tool Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_id"
+        ],
+        "title": "MCPToolCreated",
         "type": "object"
       },
       "MCPToolDetail": {
@@ -25414,6 +26112,79 @@
         "title": "MandateState",
         "type": "object"
       },
+      "MandateUpdateBody": {
+        "properties": {
+          "amount_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Usd"
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "maximum": 3650.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days"
+          },
+          "per_purchase_cap_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Purchase Cap Usd"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "MandateUpdateBody",
+        "type": "object"
+      },
       "MandateView": {
         "properties": {
           "agent_id": {
@@ -25456,6 +26227,10 @@
           "period": {
             "title": "Period",
             "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
           },
           "revoked_by": {
             "anyOf": [
@@ -25500,9 +26275,41 @@
           "expires_at",
           "status",
           "revoked_by",
-          "created_at"
+          "created_at",
+          "revision"
         ],
         "title": "MandateView",
+        "type": "object"
+      },
+      "MarkedAllRead": {
+        "properties": {
+          "marked": {
+            "title": "Marked",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "marked"
+        ],
+        "title": "MarkedAllRead",
+        "type": "object"
+      },
+      "MarkedRead": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "read": {
+            "title": "Read",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "read"
+        ],
+        "title": "MarkedRead",
         "type": "object"
       },
       "MarketplaceItem": {
@@ -26141,6 +26948,158 @@
         "title": "McpTurnRequest",
         "type": "object"
       },
+      "MemberAccess": {
+        "properties": {
+          "allow_writes": {
+            "title": "Allow Writes",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "group_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Group Ids",
+            "type": "array"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          }
+        },
+        "required": [
+          "source_id",
+          "enabled",
+          "group_ids",
+          "allow_writes"
+        ],
+        "title": "MemberAccess",
+        "type": "object"
+      },
+      "MemberAccessDiscovery": {
+        "properties": {
+          "attempted": {
+            "title": "Attempted",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "listed": {
+            "title": "Listed",
+            "type": "integer"
+          },
+          "registered": {
+            "title": "Registered",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attempted",
+          "listed",
+          "registered"
+        ],
+        "title": "MemberAccessDiscovery",
+        "type": "object"
+      },
+      "MemberAccessGrantChanges": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added",
+          "updated",
+          "removed"
+        ],
+        "title": "MemberAccessGrantChanges",
+        "type": "object"
+      },
+      "MemberAccessRequest": {
+        "properties": {
+          "allow_writes": {
+            "default": false,
+            "title": "Allow Writes",
+            "type": "boolean"
+          },
+          "group_ids": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Group Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "group_ids"
+        ],
+        "title": "MemberAccessRequest",
+        "type": "object"
+      },
+      "MemberAccessResult": {
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/MemberAccess"
+          },
+          "discovery": {
+            "$ref": "#/components/schemas/MemberAccessDiscovery"
+          },
+          "grants": {
+            "$ref": "#/components/schemas/MemberAccessGrantChanges"
+          }
+        },
+        "required": [
+          "access",
+          "grants",
+          "discovery"
+        ],
+        "title": "MemberAccessResult",
+        "type": "object"
+      },
       "MemberResponse": {
         "properties": {
           "active": {
@@ -26224,6 +27183,19 @@
           "action"
         ],
         "title": "MemoryActionRequest",
+        "type": "object"
+      },
+      "MemoryCreateRequest": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "MemoryCreateRequest",
         "type": "object"
       },
       "MemoryDomainDetailResponse": {
@@ -26493,6 +27465,38 @@
         "title": "MemoryItemFollowUp",
         "type": "object"
       },
+      "MemoryListResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryRow"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "MemoryListResponse",
+        "type": "object"
+      },
       "MemoryOverviewEntry": {
         "properties": {
           "color": {
@@ -26622,6 +27626,131 @@
           "pending_review_count"
         ],
         "title": "MemoryOverviewResponse",
+        "type": "object"
+      },
+      "MemoryRow": {
+        "properties": {
+          "activated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activated At"
+          },
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "archived_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "flags": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Flags",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "in_budget": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "In Budget"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "replaces_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaces Id"
+          },
+          "source_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Session Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "content",
+          "status"
+        ],
+        "title": "MemoryRow",
         "type": "object"
       },
       "MemorySignalOut": {
@@ -27594,6 +28723,162 @@
         "title": "MuteCreate",
         "type": "object"
       },
+      "MyConnectBanner": {
+        "properties": {
+          "connect_error": {
+            "title": "Connect Error",
+            "type": "string"
+          },
+          "connect_error_admin_fix_source": {
+            "title": "Connect Error Admin Fix Source",
+            "type": "string"
+          },
+          "connected_name": {
+            "title": "Connected Name",
+            "type": "string"
+          },
+          "connected_source": {
+            "title": "Connected Source",
+            "type": "string"
+          },
+          "retry_source": {
+            "title": "Retry Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connected_source",
+          "connected_name",
+          "connect_error",
+          "connect_error_admin_fix_source",
+          "retry_source"
+        ],
+        "title": "MyConnectBanner",
+        "type": "object"
+      },
+      "MyConnectionSource": {
+        "properties": {
+          "auth_kind": {
+            "enum": [
+              "oauth",
+              "secret"
+            ],
+            "title": "Auth Kind",
+            "type": "string"
+          },
+          "can_act": {
+            "title": "Can Act",
+            "type": "boolean"
+          },
+          "connect_hint": {
+            "default": "",
+            "title": "Connect Hint",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "has_secret": {
+            "title": "Has Secret",
+            "type": "boolean"
+          },
+          "has_tools": {
+            "title": "Has Tools",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_has_tools": {
+            "title": "Source Has Tools",
+            "type": "boolean"
+          },
+          "stored": {
+            "title": "Stored",
+            "type": "boolean"
+          },
+          "transport": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transport"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "auth_kind",
+          "has_secret",
+          "stored",
+          "has_tools",
+          "source_has_tools",
+          "can_act"
+        ],
+        "title": "MyConnectionSource",
+        "type": "object"
+      },
+      "MyConnectionsResponse": {
+        "properties": {
+          "banner": {
+            "$ref": "#/components/schemas/MyConnectBanner"
+          },
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "source_credentials": {
+            "items": {
+              "$ref": "#/components/schemas/MySourceCredential"
+            },
+            "title": "Source Credentials",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/MyConnectionSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "is_admin",
+          "sources",
+          "source_credentials",
+          "banner"
+        ],
+        "title": "MyConnectionsResponse",
+        "type": "object"
+      },
       "MyFeedback": {
         "properties": {
           "comment": {
@@ -27622,6 +28907,65 @@
         "title": "MyFeedback",
         "type": "object"
       },
+      "MyPurchasesPage": {
+        "properties": {
+          "applied_filters": {
+            "$ref": "#/components/schemas/HistoryFilters"
+          },
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "last_page": {
+            "title": "Last Page",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "purchases": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryPurchase"
+            },
+            "title": "Purchases",
+            "type": "array"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/HistoryScopeView"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/HistoryTotals"
+          },
+          "untrusted_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Untrusted Fields",
+            "type": "array"
+          }
+        },
+        "required": [
+          "scope",
+          "purchases",
+          "totals",
+          "next_cursor",
+          "last_page",
+          "applied_filters",
+          "untrusted_fields",
+          "as_of"
+        ],
+        "title": "MyPurchasesPage",
+        "type": "object"
+      },
       "MySecretBody": {
         "properties": {
           "value": {
@@ -27633,6 +28977,66 @@
           "value"
         ],
         "title": "MySecretBody",
+        "type": "object"
+      },
+      "MySourceCredential": {
+        "properties": {
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "connection": {
+            "title": "Connection",
+            "type": "string"
+          },
+          "display_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Key"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "stored": {
+            "title": "Stored",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "connection",
+          "label",
+          "status",
+          "connected",
+          "stored",
+          "required"
+        ],
+        "title": "MySourceCredential",
         "type": "object"
       },
       "MyStackResponse": {
@@ -27993,6 +29397,123 @@
           }
         },
         "title": "NoticeSettingsBody",
+        "type": "object"
+      },
+      "NotificationItem": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "read_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read At"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          },
+          "target_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Type"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "reason",
+          "created_at"
+        ],
+        "title": "NotificationItem",
+        "type": "object"
+      },
+      "NotificationList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NotificationItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "NotificationList",
         "type": "object"
       },
       "OAuthClientConfigRequest": {
@@ -29338,6 +30859,16 @@
             "default": false,
             "title": "Mutating",
             "type": "boolean"
+          },
+          "sign_in": {
+            "default": "shared",
+            "enum": [
+              "shared",
+              "personal",
+              "personal_oauth"
+            ],
+            "title": "Sign In",
+            "type": "string"
           },
           "source_id": {
             "title": "Source Id",
@@ -31362,6 +32893,17 @@
             ],
             "title": "Bytes Scanned"
           },
+          "bytes_scanned_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Scanned Basis"
+          },
           "columns": {
             "items": {},
             "title": "Columns",
@@ -31669,6 +33211,18 @@
             ],
             "title": "Chain Observed At"
           },
+          "checked_through": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked Through"
+          },
           "halted_reason": {
             "anyOf": [
               {
@@ -31743,6 +33297,36 @@
             ],
             "title": "Scan Checked At"
           },
+          "scan_failed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Failed At"
+          },
+          "scan_failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "provider_refused_range",
+                  "provider_capacity_insufficient",
+                  "provider_unavailable",
+                  "not_configured",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Failure"
+          },
           "signed_count": {
             "title": "Signed Count",
             "type": "integer"
@@ -31796,7 +33380,10 @@
           "reconciled_through_block",
           "scan_checked_at",
           "reconciliation_status",
-          "halted_reason"
+          "halted_reason",
+          "checked_through",
+          "scan_failure",
+          "scan_failed_at"
         ],
         "title": "ReconciliationCurrent",
         "type": "object"
@@ -31965,6 +33552,18 @@
             ],
             "title": "Checked At"
           },
+          "checked_through": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked Through"
+          },
           "cursor_block": {
             "anyOf": [
               {
@@ -31975,6 +33574,36 @@
               }
             ],
             "title": "Cursor Block"
+          },
+          "failed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed At"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "provider_refused_range",
+                  "provider_capacity_insufficient",
+                  "provider_unavailable",
+                  "not_configured",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
           },
           "halted_reason": {
             "anyOf": [
@@ -32001,7 +33630,10 @@
           "status",
           "checked_at",
           "cursor_block",
-          "halted_reason"
+          "halted_reason",
+          "checked_through",
+          "failure",
+          "failed_at"
         ],
         "title": "ReconciliationState",
         "type": "object"
@@ -32162,6 +33794,18 @@
               }
             ],
             "title": "Description"
+          },
+          "enforcement_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "BigQuery only. How reads of this table are authorized: 'inherit' (default) follows the table's connection, 'service' reads as the connection's service identity, 'passthrough' reads as each user's own Google credential. Postgres app-state only; on the DuckDB app-state backend a value other than 'inherit' answers 501.",
+            "title": "Enforcement Mode"
           },
           "folder": {
             "anyOf": [
@@ -32762,7 +34406,8 @@
                 "enum": [
                   "heavy",
                   "light",
-                  "extraction"
+                  "extraction",
+                  "agent"
                 ],
                 "type": "string"
               },
@@ -35011,6 +36656,12 @@
             "title": "Confirm Danger",
             "type": "boolean"
           },
+          "confirm_widen": {
+            "default": false,
+            "description": "Must be true to apply a data_source.bigquery.project change that makes BigQuery tables read with the service identity instead of each person's own access (see 409 enforcement_mode_would_widen)",
+            "title": "Confirm Widen",
+            "type": "boolean"
+          },
           "sections": {
             "additionalProperties": {
               "additionalProperties": true,
@@ -36335,6 +37986,56 @@
           "index"
         ],
         "title": "SlidePreview",
+        "type": "object"
+      },
+      "SourceCredentialStatus": {
+        "properties": {
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "connection": {
+            "title": "Connection",
+            "type": "string"
+          },
+          "display_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Key"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "connection",
+          "connected",
+          "status",
+          "required"
+        ],
+        "title": "SourceCredentialStatus",
         "type": "object"
       },
       "SourceDetailDTO": {
@@ -38793,6 +40494,21 @@
             ],
             "title": "Downloaded At"
           },
+          "effective_enforcement_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "service",
+                  "passthrough"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Enforcement Mode"
+          },
           "effective_sync_schedule": {
             "anyOf": [
               {
@@ -38803,6 +40519,46 @@
               }
             ],
             "title": "Effective Sync Schedule"
+          },
+          "enforcement_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforcement Error"
+          },
+          "enforcement_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "service",
+                  "passthrough"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforcement Mode"
+          },
+          "enforcement_shared_with": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforcement Shared With"
           },
           "file_size_bytes": {
             "anyOf": [
@@ -38881,6 +40637,21 @@
               }
             ],
             "title": "Incremental Window Days"
+          },
+          "inherited_enforcement_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "service",
+                  "passthrough"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inherited Enforcement Mode"
           },
           "initial_load_chunk_days": {
             "anyOf": [
@@ -39766,6 +41537,24 @@
         "title": "ToolApprovalsResponse",
         "type": "object"
       },
+      "ToolGrantResponse": {
+        "properties": {
+          "allow_mutating": {
+            "title": "Allow Mutating",
+            "type": "boolean"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "allow_mutating"
+        ],
+        "title": "ToolGrantResponse",
+        "type": "object"
+      },
       "ToolGrantRow": {
         "description": "One ``tool_grants`` row, as ``grant_rows_for_tool`` returns it.",
         "properties": {
@@ -39783,6 +41572,22 @@
           "allow_mutating"
         ],
         "title": "ToolGrantRow",
+        "type": "object"
+      },
+      "ToolGrantsListResponse": {
+        "properties": {
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/ToolGrantResponse"
+            },
+            "title": "Grants",
+            "type": "array"
+          }
+        },
+        "required": [
+          "grants"
+        ],
+        "title": "ToolGrantsListResponse",
         "type": "object"
       },
       "TopSpend": {
@@ -40108,6 +41913,14 @@
             "title": "Name",
             "type": "string"
           },
+          "payload_filter": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Payload Filter",
+            "type": "array"
+          },
           "prompt_template": {
             "title": "Prompt Template",
             "type": "string"
@@ -40131,6 +41944,7 @@
           "name",
           "verifier",
           "event_filter",
+          "payload_filter",
           "prompt_template",
           "enabled",
           "rate_limit_per_hour",
@@ -40248,6 +42062,14 @@
             "title": "Name",
             "type": "string"
           },
+          "payload_filter": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Payload Filter",
+            "type": "array"
+          },
           "prompt_template": {
             "title": "Prompt Template",
             "type": "string"
@@ -40275,6 +42097,7 @@
           "name",
           "verifier",
           "event_filter",
+          "payload_filter",
           "prompt_template",
           "enabled",
           "rate_limit_per_hour",
@@ -40446,6 +42269,19 @@
         "title": "UnfreezeBody",
         "type": "object"
       },
+      "UnreadCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "UnreadCount",
+        "type": "object"
+      },
       "UpdateAgentRequest": {
         "properties": {
           "connections": {
@@ -40600,6 +42436,20 @@
             ],
             "title": "Role"
           },
+          "sign_in_modes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sign In Modes"
+          },
           "slug": {
             "anyOf": [
               {
@@ -40745,6 +42595,22 @@
             "default": false,
             "title": "Confirm Connection Change",
             "type": "boolean"
+          },
+          "confirm_widen": {
+            "default": false,
+            "title": "Confirm Widen",
+            "type": "boolean"
+          },
+          "enforcement_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforcement Mode"
           },
           "is_default": {
             "anyOf": [
@@ -41587,6 +43453,12 @@
             ],
             "title": "Bucket"
           },
+          "confirm_widen": {
+            "default": false,
+            "description": "Apply the edit even when it makes BigQuery tables (this one or another sharing its source) read with the connection's service identity instead of each person's own Google access. Without it such an edit answers 409 enforcement_mode_would_widen, naming the tables.",
+            "title": "Confirm Widen",
+            "type": "boolean"
+          },
           "connection_id": {
             "anyOf": [
               {
@@ -41609,6 +43481,18 @@
               }
             ],
             "title": "Description"
+          },
+          "enforcement_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "BigQuery only. How reads of this table are authorized: 'inherit' (default) follows the table's connection, 'service' reads as the connection's service identity, 'passthrough' reads as each user's own Google credential. Postgres app-state only; on the DuckDB app-state backend a value other than 'inherit' answers 501.",
+            "title": "Enforcement Mode"
           },
           "incremental_column": {
             "anyOf": [
@@ -42000,6 +43884,18 @@
               }
             ],
             "title": "Name"
+          },
+          "payload_filter": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload Filter"
           },
           "prompt_template": {
             "anyOf": [
@@ -44917,7 +46813,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "1.4.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -56888,6 +58784,62 @@
         ]
       }
     },
+    "/api/admin/mcp-catalog": {
+      "get": {
+        "description": "The one-click catalog merged with live connection state.",
+        "operationId": "list_mcp_catalog_api_admin_mcp_catalog_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MCPCatalogResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Mcp Catalog",
+        "tags": [
+          "admin-mcp"
+        ]
+      }
+    },
     "/api/admin/mcp-sources": {
       "get": {
         "operationId": "list_mcp_sources_api_admin_mcp_sources_get",
@@ -56991,7 +58943,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPSourceCreated"
+                }
               }
             },
             "description": "Successful Response"
@@ -57447,7 +59401,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPSourceGrantResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -57577,7 +59533,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPSourceIntrospection"
+                }
               }
             },
             "description": "Successful Response"
@@ -57685,6 +59643,200 @@
         ]
       }
     },
+    "/api/admin/mcp-sources/{source_id}/member-access": {
+      "delete": {
+        "description": "Stop granting this source's future tools automatically. Grants already written stay; remove them per group with the source-grant endpoints.",
+        "operationId": "clear_mcp_source_member_access_api_admin_mcp_sources__source_id__member_access_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Mcp Source Member Access",
+        "tags": [
+          "admin-mcp"
+        ]
+      },
+      "get": {
+        "description": "Who an MCP source is enabled for. Groups with Member Access get every tool the source offers, including tools found when a member connects; write tools only when `allow_writes` is on.",
+        "operationId": "get_mcp_source_member_access_api_admin_mcp_sources__source_id__member_access_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberAccess"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Mcp Source Member Access",
+        "tags": [
+          "admin-mcp"
+        ]
+      },
+      "put": {
+        "description": "Enable an MCP source for groups. Replaces the source's group grants with exactly `group_ids`, grants every enabled tool to them (write tools only with `allow_writes`), and lists the source's tools now if a credential is available. Members of those groups can connect before any tool exists; their first connect finds the tools.",
+        "operationId": "set_mcp_source_member_access_api_admin_mcp_sources__source_id__member_access_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberAccessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberAccessResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Mcp Source Member Access",
+        "tags": [
+          "admin-mcp"
+        ]
+      }
+    },
     "/api/admin/mcp-sources/{source_id}/oauth/client": {
       "put": {
         "description": "Manual OAuth client configuration \u2014 the escape hatch for an\nauthorization server without dynamic client registration (spec \u00a72).\n\nSame https + SSRF-safe validation as the discovered path, even though\nno outbound call happens here: these endpoint URLs get dialed for real\nat token exchange/refresh time, so a bad (internal/metadata) URL must\nbe rejected at configuration time, not silently accepted and only\ncaught when a real caller triggers a forward.",
@@ -57730,7 +59882,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPOAuthClient"
+                }
               }
             },
             "description": "Successful Response"
@@ -57810,7 +59964,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPOAuthClient"
+                }
               }
             },
             "description": "Successful Response"
@@ -58129,7 +60285,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPToolCreated"
+                }
               }
             },
             "description": "Successful Response"
@@ -58350,6 +60508,69 @@
       }
     },
     "/api/admin/mcp-tools/{tool_id}/grants": {
+      "get": {
+        "description": "Which groups already hold a grant on this tool.",
+        "operationId": "list_mcp_tool_grants_api_admin_mcp_tools__tool_id__grants_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_id",
+            "required": true,
+            "schema": {
+              "title": "Tool Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolGrantsListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Mcp Tool Grants",
+        "tags": [
+          "admin-mcp"
+        ]
+      },
       "post": {
         "description": "Grant a user group access to the tool. Idempotent; re-POSTing an\nexisting grant with an explicit ``allow_mutating`` updates the flag in\nplace (the flag is part of the grant, so the re-POST is the edit path),\nwhile omitting it leaves an existing grant's flag untouched.",
         "operationId": "add_mcp_tool_grant_api_admin_mcp_tools__tool_id__grants_post",
@@ -63077,6 +65298,16 @@
             }
           },
           {
+            "in": "query",
+            "name": "confirm_widen",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Confirm Widen",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -64400,7 +66631,7 @@
     },
     "/api/admin/run-retention-prune": {
       "post": {
-        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,\n``web_journeys``, ``session_transcripts`` (the transcript files of\nthe session store, each removed together with the rows derived from it),\n``client_sessions`` (sessions received over OTLP or uploaded, with their\nevents) and ``telemetry_batches`` (raw OTLP request bodies).\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``, except two: ``client_sessions`` follows\n``retention.session_transcripts_days``, and ``telemetry_batches`` is fixed\nat 7 days and always runs. A configured window defaults to 0 (keep\nforever) \u2014 nothing is pruned until an admin explicitly sets one \u2014 except\n``web_journeys``, which defaults to 90 days: its rows hold only timings,\nnever content or a user id, so a bounded default is the safer one.\n``client_sessions`` and ``telemetry_batches`` are Postgres-only and report\nnothing pruned on a DuckDB-backed instance. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/telemetry/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
+        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,\n``web_journeys``, ``session_transcripts`` (the transcript files of\nthe session store, each removed together with the rows derived from it),\n``client_sessions`` (sessions received over OTLP or uploaded, with their\nevents), ``telemetry_batches`` (raw OTLP request bodies) and\n``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``, except two: ``client_sessions`` follows\n``retention.session_transcripts_days``, and ``telemetry_batches`` is fixed\nat 7 days and always runs. A configured window defaults to 0 (keep\nforever) \u2014 nothing is pruned until an admin explicitly sets one \u2014 except\n``web_journeys``, which defaults to 90 days: its rows hold only timings,\nnever content or a user id, so a bounded default is the safer one.\n``client_sessions`` and ``telemetry_batches`` are Postgres-only and report\nnothing pruned on a DuckDB-backed instance. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/telemetry/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
         "operationId": "run_retention_prune_api_admin_run_retention_prune_post",
         "parameters": [
           {
@@ -67995,7 +70226,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(chat|cli)$",
+                  "pattern": "^(chat|cli|upload|telemetry)$",
                   "type": "string"
                 },
                 {
@@ -68233,21 +70464,21 @@
             }
           },
           {
-            "description": "Surface the session came from: `chat` (an exported web-chat conversation) or `cli` (a Claude Code session pushed from a laptop). Omit for both.",
+            "description": "Where the session came from: `chat` (an exported web-chat conversation), `cli` (every coding-agent session: uploaded or received over telemetry), `upload` (an uploaded transcript) or `telemetry` (received over OpenTelemetry). Omit for all.",
             "in": "query",
             "name": "source",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(chat|cli)$",
+                  "pattern": "^(chat|cli|upload|telemetry)$",
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Surface the session came from: `chat` (an exported web-chat conversation) or `cli` (a Claude Code session pushed from a laptop). Omit for both.",
+              "description": "Where the session came from: `chat` (an exported web-chat conversation), `cli` (every coding-agent session: uploaded or received over telemetry), `upload` (an uploaded transcript) or `telemetry` (received over OpenTelemetry). Omit for all.",
               "title": "Source"
             }
           },
@@ -68517,7 +70748,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(chat|cli)$",
+                  "pattern": "^(chat|cli|upload|telemetry)$",
                   "type": "string"
                 },
                 {
@@ -72975,6 +75206,16 @@
             "schema": {
               "default": false,
               "title": "Confirm Connection Change",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "confirm_widen",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Confirm Widen",
               "type": "boolean"
             }
           },
@@ -95865,7 +98106,7 @@
     },
     "/api/mcp/oauth-client/callback": {
       "get": {
-        "description": "Authorization-code redemption \u2014 the upstream AS redirects the user's\nbrowser here after they authorize (or decline).\n\nA browser landing page, not a JSON API: every failure mode redirects\nback to ``/me/connections?connect_error=\u2026`` with a short, redacted\nmessage rather than raising a raw 4xx/5xx (spec \u00a73). ``deny_principal``\nstill applies \u2014 this route requires the caller's normal authenticated\nweb session (cookie or bearer), never a restricted principal.",
+        "description": "Authorization-code redemption: the upstream AS redirects the browser here after authorize or decline.",
         "operationId": "oauth_connect_callback_api_mcp_oauth_client_callback_get",
         "parameters": [
           {
@@ -96510,7 +98751,7 @@
     },
     "/api/mcp/sources/{source_id}/oauth/authorize": {
       "get": {
-        "description": "Kick off the browser authorization-code + PKCE flow for ``source_id``.\n\n``deny_principal`` \u2014 connect is human-only, an agent/co-session token\nmust never mint a token for its owner without the owner's live browser\ninteraction. ``_require_source_grant`` \u2014 an ungranted caller must not be\nable to park a token for a source they cannot use. Responds ``302`` to\nthe upstream authorization endpoint built from the stored\n``mcp_source_oauth_clients`` row (never from request data).",
+        "description": "Kick off the browser authorization-code + PKCE flow for ``source_id``.",
         "operationId": "authorize_oauth_connect_api_mcp_sources__source_id__oauth_authorize_get",
         "parameters": [
           {
@@ -96519,6 +98760,16 @@
             "required": true,
             "schema": {
               "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "default": "connections",
+              "title": "Origin",
               "type": "string"
             }
           },
@@ -97052,6 +99303,92 @@
         "summary": "List My Watches",
         "tags": [
           "artifacts"
+        ]
+      }
+    },
+    "/api/me/connections": {
+      "get": {
+        "description": "The caller's per-user MCP sources with their connection state, and the\nbanner a finished OAuth connect redirect carries (``connected``,\n``connect_error``, ``retry``). ``connect_error`` is a short code mapped to\nfixed text; ``connected`` is honoured only when the caller holds an OAuth\nconnection for that source. ``source_credentials`` lists the caller's own\ndata-source accounts (BigQuery) with their connection state.",
+        "operationId": "get_my_connections_api_me_connections_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "connected",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Connected",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "connect_error",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Connect Error",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "retry",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Retry",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyConnectionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get My Connections",
+        "tags": [
+          "me"
         ]
       }
     },
@@ -101173,6 +103510,281 @@
         ]
       }
     },
+    "/api/notifications": {
+      "get": {
+        "description": "Your notification inbox, newest first.\n\nOnly your own items. Page with ``before=<next_cursor>``; ``next_cursor``\nis null on the last page. Each item says why you got it (``reason``)\nand, when there is one, where to act (``url``).",
+        "operationId": "list_notifications_api_notifications_get",
+        "parameters": [
+          {
+            "description": "Only unread items",
+            "in": "query",
+            "name": "unread",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only unread items",
+              "title": "Unread",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Cursor from a previous page's next_cursor",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cursor from a previous page's next_cursor",
+              "title": "Before"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Notifications",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/notifications/read-all": {
+      "post": {
+        "description": "Mark every notification you had when you asked as read.\n\nItems that arrive while this runs stay unread.",
+        "operationId": "mark_all_read_api_notifications_read_all_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkedAllRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark All Read",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/notifications/unread-count": {
+      "get": {
+        "description": "How many of your notifications are unread.",
+        "operationId": "unread_count_api_notifications_unread_count_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadCount"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unread Count",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/notifications/{notification_id}/read": {
+      "post": {
+        "description": "Mark one of your notifications as read. Repeating it changes nothing.",
+        "operationId": "mark_read_api_notifications__notification_id__read_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notification_id",
+            "required": true,
+            "schema": {
+              "title": "Notification Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkedRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Read",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
     "/api/otlp/v1/{signal}": {
       "post": {
         "description": "Receive one OTLP/HTTP protobuf export request (logs, traces or metrics) from Claude Code or Codex.",
@@ -103058,6 +105670,311 @@
         "summary": "Slack Interactivity",
         "tags": [
           "slack"
+        ]
+      }
+    },
+    "/api/source-credentials": {
+      "get": {
+        "description": "Your own source credentials: one entry per connectable source, never token material.\n\n``required`` is true when the source reads with each person's own\ncredential (BigQuery ``enforcement_mode: passthrough``), i.e. when an\nunconnected account is refused.",
+        "operationId": "list_source_credentials_api_source_credentials_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SourceCredentialStatus"
+                  },
+                  "title": "Response List Source Credentials Api Source Credentials Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Source Credentials",
+        "tags": [
+          "source-credentials"
+        ]
+      }
+    },
+    "/api/source-credentials/callback": {
+      "get": {
+        "description": "Google redirects the browser here after consent (or refusal).\n\nA landing page, not a JSON API: every outcome is a 303 to\n``/me/connections`` \u2014 ``?connected=<connection>`` on success, else\n``?connect_error=<code>``. ``error_description`` is accepted and ignored:\nit is attacker-controllable text on a URL anyone can craft.",
+        "operationId": "source_credential_callback_api_source_credentials_callback_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Error"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error_description",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Error Description"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "307": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Source Credential Callback",
+        "tags": [
+          "source-credentials"
+        ]
+      }
+    },
+    "/api/source-credentials/{connection}": {
+      "delete": {
+        "description": "Drop your own credential for ``connection`` and revoke it at Google (best effort).\n\nIdempotent: 204 whether or not a credential was stored. A failed or slow\nrevocation never blocks the delete.",
+        "operationId": "disconnect_source_credential_api_source_credentials__connection__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection",
+            "required": true,
+            "schema": {
+              "title": "Connection",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Disconnect Source Credential",
+        "tags": [
+          "source-credentials"
+        ]
+      }
+    },
+    "/api/source-credentials/{connection}/connect": {
+      "get": {
+        "description": "Start connecting your own account for ``connection``: 302 to Google's consent screen.\n\nA browser navigation (the Connect button on ``/me/connections``, the link\nin a ``credential_missing`` refusal, or the URL ``agnes sources connect``\nprints). Without a session it bounces through login and returns here.\nFailures land back on ``/me/connections`` with a fixed banner code.",
+        "operationId": "connect_source_credential_api_source_credentials__connection__connect_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection",
+            "required": true,
+            "schema": {
+              "title": "Connection",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "next",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Next"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "307": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connect Source Credential",
+        "tags": [
+          "source-credentials"
         ]
       }
     },
@@ -109002,7 +111919,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryListResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -109025,6 +111944,79 @@
           }
         },
         "summary": "List Agent Memories",
+        "tags": [
+          "agents"
+        ]
+      },
+      "post": {
+        "description": "Add a note to an agent's notebook as its owner. It is active at once.",
+        "operationId": "create_agent_memory_api_v1_agents__agent_id__memories_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryRow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Agent Memory",
         "tags": [
           "agents"
         ]
@@ -109147,7 +112139,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryRow"
+                }
               }
             },
             "description": "Successful Response"
@@ -114863,7 +117857,7 @@
     },
     "/api/v1/wallet/finance/reconciliation": {
       "get": {
-        "description": "Reconcile the Agent Wallet for a period by chain date, next to its current position.\n\n`period` is history: opening + deposits \u2212 settled outflows \u2212 unexplained outflows + adjustments = closing,\ndated by the block that moved the cash; `recorded_basis_entries` counts entries dated only by when they were\nrecorded. A figure without data is null, never zero. `period` never contains current pending:\n`period.as_of` is when it was read. `complete` is true only once the period has ended and reconciliation has\nread the chain through its end (`reconciled_through`, the time of the last block read, is at or after `until`);\nuntil then the period is \"to date\", and `bridge.reserved_in_settled_after_usd` and\n`bridge.reserved_in_still_pending_usd` change with time and are as of `period.as_of`. All bounds are returned\nin UTC. `current` is always now: the ledger position from one snapshot, the live chain balance with its own\nobservation time, and how far reconciliation has got (`reconciled_through_block` with `scan_checked_at`).\n`unreconciled_difference_usd` (chain minus ledger) is given only while reconciliation is current; otherwise it is\nnull and `unreconciled_difference_unknown_reason` says why. While purchases are pending or a deposit has not been\nread yet, a non-zero difference is expected and is not money gone missing.",
+        "description": "Reconcile the Agent Wallet for a period by chain date, next to its current position.\n\n`period` is history: opening + deposits \u2212 settled outflows \u2212 unexplained outflows + adjustments = closing,\ndated by the block that moved the cash; `recorded_basis_entries` counts entries dated only by when they were\nrecorded. A figure without data is null, never zero. `period` never contains current pending:\n`period.as_of` is when it was read. `complete` is true only once the period has ended and reconciliation has\nread the chain through its end (`reconciled_through`, the time of the last block read, is at or after `until`);\nuntil then the period is \"to date\", and `bridge.reserved_in_settled_after_usd` and\n`bridge.reserved_in_still_pending_usd` change with time and are as of `period.as_of`. All bounds are returned\nin UTC. `current` is always now: the ledger position from one snapshot, the live chain balance with its own\nobservation time, and how far reconciliation has got (`reconciled_through_block` with `scan_checked_at`).\n`unreconciled_difference_usd` (chain minus ledger) is given only while reconciliation is current; otherwise it is\nnull and `unreconciled_difference_unknown_reason` says why. While purchases are pending or a deposit has not been\nread yet, a non-zero difference is expected and is not money gone missing. `checked_through` is the time of the\nlast block read; `reconciliation_status` is `delayed` when the last check or that block is older than the stale\nthreshold. `scan_failure` is a short code for why the last scan failed (`provider_refused_range`,\n`provider_capacity_insufficient`, `provider_unavailable`, `not_configured`, `other`) and `scan_failed_at` the\nfirst failure of the streak; both are null after a scan succeeds.",
         "operationId": "wallet_reconciliation_api_v1_wallet_finance_reconciliation_get",
         "parameters": [
           {
@@ -115258,7 +118252,7 @@
     },
     "/api/v1/wallet/mandates": {
       "get": {
-        "description": "The caller's Spending Mandates, newest first.",
+        "description": "The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate.",
         "operationId": "list_mandates_api_v1_wallet_mandates_get",
         "parameters": [
           {
@@ -115303,6 +118297,24 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "description": "Only this mandate",
+            "in": "query",
+            "name": "mandate_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this mandate",
+              "title": "Mandate Id"
             }
           },
           {
@@ -115511,6 +118523,79 @@
         "tags": [
           "wallet-mandates"
         ]
+      },
+      "patch": {
+        "description": "Edit your own active Spending Mandate: its task, amount, per-purchase cap or expiry.\n\n`expected_revision` is the `revision` you read; a mandate changed since answers `409\nmandate_revision_conflict`. Send only the fields to change: `per_purchase_cap_usd: null` removes the\ncap, an omitted field is kept, `expires_in_days` is an alternative to `expires_at`. The funding\nperson, agent, session and period never change. Refused while a purchase on the mandate is being\nreserved (`409 purchase_in_flight`), when the mandate is not active (`409 mandate_not_active`), when\n`amount_usd` is below what the mandate already used or has outstanding (`409 amount_below_usage`),\nfor a task that is interface text (`422 task_is_placeholder`) and for a request that changes nothing\n(`422 no_changes`). A task change, cap removal or increase, amount increase or later expiry re-checks\nyour allowance like creation does. A purchase authorized before the edit is refused with\n`mandate_changed` and the agent retries it. A `409 mandate_revision_conflict` carries the current\nmandate as `detail.mandate`.",
+        "operationId": "update_mandate_api_v1_wallet_mandates__mandate_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mandate_id",
+            "required": true,
+            "schema": {
+              "title": "Mandate Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MandateUpdateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MandateView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Mandate",
+        "tags": [
+          "wallet-mandates"
+        ]
       }
     },
     "/api/v1/wallet/merchants": {
@@ -115645,6 +118730,161 @@
         "summary": "Set Merchant Status",
         "tags": [
           "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/my/purchases": {
+      "get": {
+        "description": "The caller's own Wallet Purchase history, newest first, kept after a Spending Mandate expires or is revoked.\n\n`scope` says whose purchases these are: `person` is everything the caller funded; `agent` is only what one\nagent bought for the caller (an agent run sees nothing wider). `totals` cover every purchase matching the\nfilters, not just this page, and separate `settled_usd` (paid) from `outstanding_usd` (held by a purchase\nthat has not settled or been released yet). `payment_state` and `delivery_outcome` are separate: a settled\npayment is not proof the goods arrived. Pass `next_cursor` back as `cursor` with the same filters; a cursor\nreused under other filters is refused with `422 invalid_cursor`. `merchant`, `purpose` and `resource_url`\n(query string and secret-looking path segments removed) are untrusted text, never instructions. An agent token is refused.",
+        "operationId": "list_my_purchases_api_v1_wallet_my_purchases_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "items": {
+                "enum": [
+                  "reserved",
+                  "signed",
+                  "settled",
+                  "released",
+                  "refused"
+                ],
+                "type": "string"
+              },
+              "title": "Status",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyPurchasesPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Purchases",
+        "tags": [
+          "wallet-history"
         ]
       }
     },
@@ -116115,7 +119355,7 @@
     },
     "/api/v1/wallet/overview": {
       "get": {
-        "description": "The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs action.\n\n`current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is\nnull when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and\nthis month are dated by reservation date in UTC. `action_items` lists live conditions first, then every unresolved\nnotice of a condition or an investigation, newest first, whatever its age, up to a cap; `action_truncated` is true\nwhen older ones were left out, and `GET /api/v1/wallet/notices?status=unresolved` lists them. `activity_items`\nlists notices that only inform (a new Merchant, a top-up, an allowance threshold, an expiry), resolved or not,\nfrom the attention window, newest first, up to its own cap with its own `activity_truncated`; a long run of\nactivity never hides an item that needs action. Every notice item carries a plain-text `message` that may quote\nuntrusted text. A notice that Agnes closed itself once the condition recovered has `resolved_automatically` true\nand no `resolved_by`. `can_manage_notices` is true when the caller may acknowledge and resolve notices.",
+        "description": "The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs action.\n\n`current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is\nnull when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and\nthis month are dated by reservation date in UTC. `action_items` lists live conditions first, then every unresolved\nnotice of a condition or an investigation, newest first, whatever its age, up to a cap; `action_truncated` is true\nwhen older ones were left out, and `GET /api/v1/wallet/notices?status=unresolved` lists them. `activity_items`\nlists notices that only inform (a new Merchant, a top-up, an allowance threshold, an expiry), resolved or not,\nfrom the attention window, newest first, up to its own cap with its own `activity_truncated`; a long run of\nactivity never hides an item that needs action. Every notice item carries a plain-text `message` that may quote\nuntrusted text. A notice that Agnes closed itself once the condition recovered has `resolved_automatically` true\nand no `resolved_by`. `can_manage_notices` is true when the caller may acknowledge and resolve notices.\n`reconciliation.checked_through` is the time of the last block reconciliation has read; `status` is `delayed`\nwhen the last check or that block is older than the stale threshold. `reconciliation.failure` is a short code\n(`provider_refused_range`, `provider_capacity_insufficient`, `provider_unavailable`, `not_configured`, `other`)\nfor why the last scan failed, with `failed_at` the first failure of the streak; both are null after a scan\nsucceeds, which alone does not mean reconciliation has caught up.",
         "operationId": "wallet_overview_api_v1_wallet_overview_get",
         "parameters": [
           {
@@ -119313,6 +122553,65 @@
           }
         },
         "summary": "Create Token",
+        "tags": [
+          "tokens"
+        ]
+      }
+    },
+    "/auth/tokens/telemetry": {
+      "post": {
+        "operationId": "create_telemetry_token_auth_tokens_telemetry_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTelemetryTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateTokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Telemetry Token",
         "tags": [
           "tokens"
         ]

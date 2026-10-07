@@ -46,7 +46,7 @@ distribution mirror, and the api-role write conversions) map onto:
   enqueued by collection/file delete endpoints when the process lacks the
   worker role. Single-box ``all`` deployments never enqueue either kind —
   the original synchronous/BackgroundTask paths are unchanged there.
-- ``agent_response``     (LIGHT) — Task 9's background/sync-timeout-degrade
+- ``agent_response``     (AGENT) — Task 9's background/sync-timeout-degrade
   path for ``POST /api/v1/agents/{slug}/responses``. Enqueued by
   ``app/api/agent_runtime.py``, and since v120 also by the agent-schedules
   sweep (``app/api/agent_schedules.py`` — scheduler-driven, always
@@ -283,8 +283,9 @@ import logging
 import os
 import time
 from datetime import UTC
+from typing import Any
 
-from app.worker.registry import EXTRACTION_LANE, HEAVY_LANE, JOB_KINDS, LIGHT_LANE, JobKind, register_kind
+from app.worker.registry import AGENT_LANE, EXTRACTION_LANE, HEAVY_LANE, JOB_KINDS, LIGHT_LANE, JobKind, register_kind
 from src.anonymization_key import ANONYMIZATION_HMAC_KEY_ENV_DEFAULT
 from src.anonymization_key import AnonymizationKeyError as _AnonymizationKeyError
 from src.audit_helpers import log_safe
@@ -982,16 +983,19 @@ def _run_distribution_mirror(payload: dict) -> None:
     from src.distribution import write_mirror_index
     from src.object_store import hash_file_md5
     from src.repositories import sync_state_repo, table_registry_repo
+    from src.source_access.stored_results import distribution_withheld_ids
     from src.sync_state_key import is_orphan_sync_state_row, registry_row_for_sync_state_row
 
     all_tables = table_registry_repo().list_all()
     registry_by_id = {t["id"]: t for t in all_tables}
     registry_by_name = {t["name"]: t for t in all_tables}
+    withheld_ids = distribution_withheld_ids(all_tables)
 
     uploaded = 0
     skipped = 0
     raced = 0
     failed = 0
+    withdrawn = 0
     mirrored: dict[str, str] = {}
 
     for state in sync_state_repo().get_all_states():
@@ -1027,6 +1031,12 @@ def _run_distribution_mirror(payload: dict) -> None:
         if query_mode not in ("local", "materialized"):
             continue
         if reg.get("server_only"):
+            continue
+        if (reg.get("source_type") or "") == "bigquery" and (
+            withheld_ids is None or str(reg.get("id")) in withheld_ids
+        ):
+            if withheld_ids is not None and _withdraw_mirrored_parquet(store, f"{stem}.parquet"):
+                withdrawn += 1
             continue
         current_md5 = state.get("hash") or ""
         if not current_md5:
@@ -1110,13 +1120,25 @@ def _run_distribution_mirror(payload: dict) -> None:
     write_mirror_index(store, mirrored)
 
     logger.info(
-        "distribution mirror: uploaded=%d skipped=%d raced=%d failed=%d mirrored_total=%d",
+        "distribution mirror: uploaded=%d skipped=%d raced=%d failed=%d withdrawn=%d mirrored_total=%d",
         uploaded,
         skipped,
         raced,
         failed,
+        withdrawn,
         len(mirrored),
     )
+
+
+def _withdraw_mirrored_parquet(store: Any, key: str) -> bool:
+    try:
+        if store.head_md5(key) is None:
+            return False
+        store.delete_object(key)
+    except Exception:
+        logger.exception("distribution mirror: could not withdraw %s", key)
+        return False
+    return True
 
 
 _DEFAULT_AGENT_RESPONSE_JOB_TIMEOUT_S = 1800
@@ -1181,6 +1203,12 @@ def _carry_unattended_denials(out: dict, run_result: dict) -> None:
         out["unattended_denied_tool"] = run_result.get("unattended_denied_tool")
 
 
+def _agent_response_origin(payload: dict) -> str | None:
+    from src.source_access.session_origin import stored_origin
+
+    return stored_origin(payload.get("origin"))
+
+
 def _run_agent_response(payload: dict) -> dict:
     """Task 9's ``agent_response`` handler — see the module docstring's
     ``agent_response`` entry for the ``"fresh"``/``"continue"`` mode split
@@ -1236,6 +1264,7 @@ def _run_agent_response(payload: dict) -> dict:
             prompt=payload["prompt"],
             timeout_s=timeout_s,
             owner_user_id=payload.get("owner_user_id"),
+            origin=_agent_response_origin(payload),
             **mandate_kwargs,
         )
     # `run_coroutine_threadsafe` schedules onto the loop the live
@@ -2049,6 +2078,12 @@ def _run_conversation_export(payload: dict) -> dict:
     return run_conversation_export(payload)
 
 
+def _run_client_session_projection(payload: dict) -> dict:
+    from app.worker.kinds_client_session_projection import run_client_session_projection
+
+    return run_client_session_projection(payload)
+
+
 def _run_session_facets(payload: dict) -> dict:
     """``session-facets`` — extract conversation facets for the chat corpus
     (design 2026-09-14). All logic lives in
@@ -2196,6 +2231,12 @@ def _run_wallet_reconcile(payload: dict) -> dict:
     from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
 
     return run_wallet_reconcile(payload)
+
+
+def _run_agent_job_deliveries(payload: dict) -> dict:
+    from app.worker.kinds_agent_job_deliveries import run_agent_job_deliveries
+
+    return run_agent_job_deliveries(payload)
 
 
 def _run_wallet_catalog_sync(payload: dict) -> dict:
@@ -2549,6 +2590,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="agent-job-deliveries",
+            handler=_run_agent_job_deliveries,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="wallet-catalog-sync",
             handler=_run_wallet_catalog_sync,
             lane=LIGHT_LANE,
@@ -2736,6 +2786,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="client-session-projection",
+            handler=_run_client_session_projection,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
             # spec 2026-09-16 §3: deterministic, no LLM; the handler no-ops on
             # a DuckDB-backed instance, so registering unconditionally is safe.
             name="next-action-mining",
@@ -2753,15 +2812,6 @@ def register_all_kinds() -> None:
             # app/worker/kinds_session_topics.py) return a clean "skipped"
             # result when the feature is off, the embeddings extra is absent,
             # or the instance is DuckDB-backed.
-            #
-            # LIGHT, not EXTRACTION: app/worker/runtime.py's _DEFAULT_LANES is
-            # (heavy, light) — a process only polls the extraction lane when
-            # AGNES_WORKER_LANES names it, which in practice means one
-            # profile-gated compose service built for a different connector,
-            # and no published image is both extraction-lane-capable and
-            # embeddings-capable. A fit enqueued onto EXTRACTION would sit
-            # 'queued' forever on every default deployment, producing no
-            # topics and no error.
             #
             # retry_in_seconds=300 (matches session-facets above): a raised
             # EmbedderDegraded is a real failure and should surface loudly
@@ -2803,7 +2853,7 @@ def register_all_kinds() -> None:
             JobKind(
                 name="agent_response",
                 handler=_run_agent_response,
-                lane=LIGHT_LANE,
+                lane=AGENT_LANE,
                 # Lease covers the job's own internal wait (default 1800s,
                 # AGNES_AGENT_RESPONSE_JOB_TIMEOUT_S) plus this margin — the
                 # heartbeat renews well before either expires, so this is a

@@ -291,6 +291,208 @@ def event_matches(event: str, event_filter: list[str]) -> bool:
     return False
 
 
+PAYLOAD_FILTER_OPS: tuple[str, ...] = ("eq", "ne", "in", "contains", "not_contains", "exists", "missing")
+_VALUELESS_OPS = frozenset({"exists", "missing"})
+MAX_PAYLOAD_CONDITIONS = 10
+MAX_PAYLOAD_PATH_LEN = 200
+MAX_PAYLOAD_PATH_SEGMENTS = 16
+MAX_CONDITION_VALUE_BYTES = 2048
+MAX_CONDITION_VALUE_DEPTH = 8
+
+_SEGMENT_RE = re.compile(r"\A[A-Za-z0-9_-]+(?:\[\])?\Z")
+_MISSING = object()
+
+
+def _condition_error(index: int, entry: Any, reason: str) -> ValueError:
+    if isinstance(entry, str):
+        shown = entry
+    elif isinstance(entry, Mapping) and isinstance(entry.get("path"), str):
+        shown = f"path {entry['path']}"
+    else:
+        shown = type(entry).__name__
+    if len(shown) > 80:
+        shown = shown[:77] + "..."
+    return ValueError(f"payload_filter condition {index} ({shown}): {reason}")
+
+
+def _validate_path(path: Any) -> str:
+    if not isinstance(path, str) or not path:
+        raise ValueError("path must be a non-empty string")
+    if len(path) > MAX_PAYLOAD_PATH_LEN:
+        raise ValueError(f"path may be at most {MAX_PAYLOAD_PATH_LEN} characters")
+    segments = path.split(".")
+    if len(segments) > MAX_PAYLOAD_PATH_SEGMENTS:
+        raise ValueError(f"path may have at most {MAX_PAYLOAD_PATH_SEGMENTS} segments")
+    for segment in segments:
+        if not _SEGMENT_RE.match(segment):
+            raise ValueError(
+                "path segments must be letters, digits, '_' or '-', optionally ending in '[]' (dot-separated)"
+            )
+    return path
+
+
+def _parse_text_value(op: str, raw: str) -> Any:
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, RecursionError):
+        parsed = _MISSING
+    if op == "in":
+        if isinstance(parsed, list):
+            return parsed
+        return [part.strip() for part in raw.split(",") if part.strip()]
+    if parsed is _MISSING:
+        return raw
+    return parsed
+
+
+def parse_payload_condition(entry: Any, index: int = 1) -> dict[str, Any]:
+    try:
+        if isinstance(entry, str):
+            parts = entry.split(None, 2)
+            if len(parts) < 2:
+                raise ValueError("expected '<path> <op> [<value>]'")
+            path, op = parts[0], parts[1]
+            raw_value = parts[2].strip() if len(parts) == 3 else None
+            has_value = raw_value is not None and raw_value != ""
+        elif isinstance(entry, Mapping):
+            unknown = set(entry) - {"path", "op", "value"}
+            if unknown:
+                raise ValueError(f"unknown keys {sorted(unknown)}")
+            path, op = entry.get("path"), entry.get("op")
+            has_value = "value" in entry
+            raw_value = None
+        else:
+            raise ValueError("must be a string or an object with path, op and value")  # noqa: TRY004
+        path = _validate_path(path)
+        if op not in PAYLOAD_FILTER_OPS:
+            raise ValueError(f"op must be one of {', '.join(PAYLOAD_FILTER_OPS)}")
+        condition: dict[str, Any] = {"path": path, "op": op}
+        if op in _VALUELESS_OPS:
+            if has_value:
+                raise ValueError(f"op '{op}' takes no value")
+            return condition
+        if not has_value:
+            raise ValueError(f"op '{op}' needs a value")
+        value = _parse_text_value(op, raw_value) if isinstance(entry, str) else entry["value"]
+        if op == "in" and (not isinstance(value, list) or not value):
+            raise ValueError("op 'in' needs a non-empty list value")
+        if _nesting_depth(value) > MAX_CONDITION_VALUE_DEPTH:
+            raise ValueError(f"value may nest at most {MAX_CONDITION_VALUE_DEPTH} levels deep")
+        try:
+            encoded = json.dumps(value, ensure_ascii=False)
+        except (TypeError, ValueError):
+            raise ValueError("value must be JSON") from None
+        if len(encoded.encode("utf-8")) > MAX_CONDITION_VALUE_BYTES:
+            raise ValueError(f"value may be at most {MAX_CONDITION_VALUE_BYTES} bytes")
+        condition["value"] = value
+        return condition
+    except ValueError as exc:
+        raise _condition_error(index, entry, str(exc)) from None
+
+
+def _nesting_depth(value: Any) -> int:
+    deepest = 0
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, (list, dict)):
+            depth += 1
+            if depth > MAX_CONDITION_VALUE_DEPTH:
+                return depth
+            deepest = max(deepest, depth)
+            children = node.values() if isinstance(node, dict) else node
+            stack.extend((child, depth) for child in children)
+    return deepest
+
+
+def normalize_payload_filter(values: Iterable[Any]) -> list[dict[str, Any]]:
+    items = list(values)
+    if len(items) > MAX_PAYLOAD_CONDITIONS:
+        raise ValueError(f"payload_filter may hold at most {MAX_PAYLOAD_CONDITIONS} conditions")
+    return [parse_payload_condition(item, position) for position, item in enumerate(items, start=1)]
+
+
+def _resolve(node: Any, segments: list[str]) -> Any:
+    for position, segment in enumerate(segments):
+        mapped = segment.endswith("[]")
+        key = segment[:-2] if mapped else segment
+        if not isinstance(node, dict) or key not in node:
+            return _MISSING
+        node = node[key]
+        if mapped:
+            if not isinstance(node, list):
+                return _MISSING
+            rest = segments[position + 1 :]
+            flatten = any(s.endswith("[]") for s in rest)
+            out: list[Any] = []
+            for item in node:
+                resolved = _resolve(item, rest)
+                if resolved is _MISSING:
+                    continue
+                if flatten:
+                    out.extend(resolved)
+                else:
+                    out.append(resolved)
+            return out
+    return node
+
+
+def _same_json(a: Any, b: Any) -> bool:
+    if isinstance(a, bool) or isinstance(b, bool):
+        return isinstance(a, bool) and isinstance(b, bool) and a == b
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_same_json(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_same_json(a[k], b[k]) for k in a)
+    if isinstance(a, (list, dict)) or isinstance(b, (list, dict)):
+        return False
+    return a == b
+
+
+def _contains(resolved: Any, value: Any) -> bool:
+    if isinstance(resolved, list):
+        return any(_same_json(item, value) for item in resolved)
+    if isinstance(resolved, str):
+        return isinstance(value, str) and value in resolved
+    return False
+
+
+def _has_usable_value(resolved: Any) -> bool:
+    if isinstance(resolved, list):
+        return any(item is not None and item != [] for item in resolved)
+    return resolved is not None
+
+
+def condition_matches(payload: Any, condition: Mapping[str, Any]) -> bool:
+    path, op = condition["path"], condition["op"]
+    segments = path.split(".")
+    resolved = _resolve(payload, segments)
+    missing = resolved is _MISSING
+    present = not missing and _has_usable_value(resolved)
+    if op == "exists":
+        return present
+    if op == "missing":
+        return not present
+    value = condition.get("value")
+    if op in ("eq", "ne"):
+        equal = not missing and _same_json(resolved, value)
+        return equal if op == "eq" else not equal
+    if op == "contains":
+        return not missing and _contains(resolved, value)
+    if op == "not_contains":
+        return not missing and not _contains(resolved, value)
+    if op == "in":
+        if missing or not isinstance(value, list):
+            return False
+        candidates = resolved if isinstance(resolved, list) else [resolved]
+        return any(_same_json(candidate, option) for candidate in candidates for option in value)
+    return False
+
+
+def payload_matches(payload: Any, payload_filter: list[dict[str, Any]]) -> bool:
+    return all(condition_matches(payload, condition) for condition in payload_filter)
+
+
 # ---------------------------------------------------------------------------
 # Prompt template
 # ---------------------------------------------------------------------------

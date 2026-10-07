@@ -178,8 +178,28 @@ available to the API as `POST /api/admin/metrics/import` with
   nightly, and you can sync one on demand. Grant plugins to groups from
   [Access](/admin/access).
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
-  tools to people. **+ Add MCP source** connects the server, reads its tool
-  list and lets you grant it in one pass.
+  tools to people. **+ Connect an MCP server** opens a catalog of popular
+  servers; pick one, connect it, choose which of its tools to turn on and
+  grant it to groups in one pass. A list at the top of the panel shows where
+  you are: **Connect**, **Choose tools**, **Who can use it** and **Done**, or
+  **Connect**, **Client details** and **Sign-in ready** for a service that
+  signs people in through OAuth. A step you skip, such as granting access
+  later, stays unticked on the last screen. A server that is not listed is
+  added by its URL from the catalog's footer. A service that signs each person in through
+  OAuth needs the instance's public URL first: set `public_url` under
+  **Server** in [Server config](/admin/server-config).
+  A server added by URL that signs people in through OAuth is registered
+  without a connection check, because it answers only to a signed-in account:
+  after registering, register its OAuth client on its source page, connect
+  your own account there, and use **Discover tools** to list and save the
+  tools to expose. Each saved tool then has its own **Grants** page for
+  choosing the groups that can call it.
+  To let groups use a server without choosing its tools first, give it
+  **Member Access** with `agnes admin mcp source member-access set <source>
+  --group <group id>`: people in those groups see it under My connections
+  and can sign in straight away, and the first person to connect makes its
+  tools available to everyone in the groups. Tools that change data are
+  included only with `--allow-writes`.
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from.
 
@@ -199,7 +219,10 @@ the worker, the API or the gateway without host access. Use it after a
 change that needs a restart, or to free a job queue that a stuck job is
 holding: cancel that job's run first, then restart the worker. Each
 process shuts down the way a deploy stops it and is back within about a
-minute. On an instance that runs everything in one process, restarting
+minute. You can restart only the workers that run one lane: `heavy` (data
+syncs), `light` (scheduled maintenance), `agent` (background agent
+responses) or `extraction` (document extraction). On an instance that runs
+everything in one process, restarting
 the worker, the API or the gateway briefly takes the whole site offline.
 The card needs the Postgres app-state backend. The same actions are
 available as `agnes admin process restart` and `agnes admin process
@@ -249,7 +272,11 @@ call. To remove a mapping, send `null` for it through the API.
 
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,
-but a paused sandbox still holds its memory. **chat →
+but a paused sandbox still holds its memory. After **chat →
+kai_stop_paused_after_s** seconds paused (3600 by default, `0` to keep it
+paused), it is stopped instead: that releases its memory and keeps its files,
+and the chat's next message starts it again, which takes a second or so longer
+than resuming a paused one. **chat →
 kai_max_total_sandboxes** limits how many sandboxes one host keeps, running
 and paused together (20 by default, `0` for no limit). When a new chat needs
 one past the limit, the sandbox paused longest is removed first, together
@@ -283,11 +310,56 @@ Each session is attributed to an account in one of three ways:
   (an account id, an e-mail or an install id) has no account yet, and you
   assign it to one. Its unassigned sessions move to that account.
 
+To create a shared token, open [Users](/admin/users), choose Mint token on a
+service account and set the kind to Session telemetry.
+
 Permanently deleting an account deletes the telemetry sessions it owns.
 Sessions follow the transcript retention window
 (`retention.session_transcripts_days` in
 [Server config](/admin/server-config)), counted from the last data
 received for a session; raw received batches are kept for 7 days.
+
+### Where telemetry sessions appear
+
+Telemetry sessions appear in [Sessions](/admin/sessions) about half a
+minute after the client sends them. The **Source** column tells where a
+session came from: Web chat, Uploaded or Telemetry (Codex sessions are
+marked). A badge shows whether the session is verified, claimed, assigned
+or unassigned.
+
+- An unassigned session is listed, and counted as a session there, but it
+  counts toward no user and is not in the adoption figures or the digest's
+  session count until its identity is assigned. Assigning it moves it to
+  the account within a minute.
+- Totals of telemetry sessions include the model calls of subagents; the
+  Tokens tooltip shows their share. A session that was only uploaded as a
+  Claude Code transcript does not include them, so the two are not directly
+  comparable.
+- A session that arrives both as telemetry and as an uploaded transcript is
+  listed once, as **Uploaded + telemetry**, whichever comes first. The
+  uploaded transcript wins for what it contains, and telemetry adds what the
+  transcript lacks, such as subagent model calls; for Codex the uploaded
+  transcript replaces the telemetry rows. When telemetry came through a
+  proxy that hides request ids, the transcript's model calls replace the
+  ones telemetry recorded for the same session.
+- When the telemetry and the transcript of one session belong to two
+  different verified accounts (a shared machine), they stay two rows. A
+  transcript whose name is not its session's own, such as a resumed session
+  or a subagent file, is also processed on its own. `agnes admin telemetry
+  ingest-status` counts such sessions as duplicate summaries.
+- The **Source** filter, and `agnes admin sessions list --source upload` or
+  `--source telemetry`, narrow the page to one origin. A merged session
+  ("Uploaded + telemetry") appears under the telemetry filter, not the
+  upload one.
+- Deleting a telemetry session, through retention or by deleting the
+  account, removes it from these overviews together with its tags, note
+  and review state. When retention removes the telemetry of a merged
+  session, the uploaded transcript keeps its tags, note and review state
+  and reappears as a plain upload.
+- Deleting an uploaded transcript also removes its content from a merged
+  session, including the telemetry content the transcript had replaced. For
+  a Codex session that is the whole session; for a Claude Code session only
+  telemetry the transcript never covered remains.
 
 ### From the CLI (technical)
 

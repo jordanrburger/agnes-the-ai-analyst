@@ -279,6 +279,8 @@ class FakeLive:
         self.viewer_snapshots: dict[str, dict | None] = {}
         self.refresh_result: dict | None = None
         self.refresh_calls: list[dict] = []
+        self.refresh_requests: list[object] = []
+        self.session_checks: list[object] = []
         self.snapshot_calls: list[tuple] = []
         self.manifest_obj = FakeManifest()
         self.no_such_query: bool = False
@@ -294,8 +296,12 @@ class FakeLive:
             return self.viewer_snapshots.get(name)
         return self.snapshots.get(name)
 
-    def refresh_viewer(self, artifact, *, viewer):
+    def require_person_session(self, artifact, viewer, http_request):
+        self.session_checks.append(http_request)
+
+    def refresh_viewer(self, artifact, *, viewer, http_request=None):
         self.refresh_calls.append(viewer)
+        self.refresh_requests.append(http_request)
         return self.refresh_result or {"results": {}}
 
 
@@ -334,6 +340,21 @@ def test_viewer_query_without_cache_refreshes_once(monkeypatch):
 
     assert result["row_count"] == 2
     assert len(live.refresh_calls) == 1
+
+
+def test_viewer_query_refresh_carries_the_request(monkeypatch):
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda artifact, number: None)
+    live = FakeLive()
+    live.viewer_snapshots["revenue"] = None
+    live.refresh_result = {"results": {"revenue": _row()}}
+    request = object()
+
+    agent_access.read_query(
+        _artifact(data_mode="viewer"), "revenue", level="read", viewer={"id": "u1"}, live=live, http_request=request
+    )
+
+    assert live.refresh_requests == [request]
+    assert live.session_checks == [request]
 
 
 def test_viewer_mode_restricted_principal_refused_before_any_live_call(monkeypatch):

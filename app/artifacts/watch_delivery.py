@@ -33,7 +33,9 @@ import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 
+from app.worker.registry import job_max_attempts
 from src.artifacts import watches as w
 
 logger = logging.getLogger(__name__)
@@ -47,6 +49,9 @@ TRIGGER = "artifact_watch"
 #: What one relayed message may carry. Telegram's hard limit is 4096; Slack
 #: renders far more but a digest answer longer than this belongs in the app.
 MAX_RELAY_CHARS = 3500
+RELAY_DELIVERED = "delivered"
+RELAY_RETRY = "retry"
+RELAY_PERMANENT = "permanent"
 
 
 def _repo() -> Any:
@@ -130,8 +135,10 @@ def dispatch_agent_run(
             "prompt": prompt,
             "metadata": {"trigger": TRIGGER, "channel_id": channel["id"], **metadata},
             "response_format": None,
+            "origin": "artifact_watch",
         },
         idempotency_key=idempotency_key,
+        max_attempts=job_max_attempts(AGENT_JOB_KIND, {"mode": "fresh"}),
     )
     if job.get("deduped"):
         return {"job_id": job["id"], "run_id": None}  # its run row was opened with it
@@ -423,19 +430,35 @@ def send_slack(user_id: str, text: str, *, unfurl: bool = True) -> bool:
     return True
 
 
-def notify_in_app(user_id: str, payload: dict) -> None:
-    from app.notifications import publish_notification
+def notify_in_app(user_id: str, payload: dict) -> bool:
+    from app.notifications import inbox_envelope, publish_notification
+    from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
 
-    publish_notification(user_id, payload)
+    stored = True
+    envelope = inbox_envelope(payload)
+    if envelope is not None:
+        try:
+            notifications_inbox_repo().add(user_id=user_id, **envelope)
+        except RequiresPostgresBackend:
+            pass
+        except Exception:
+            logger.warning("artifact-watch: inbox write failed for %s", user_id, exc_info=True)
+            stored = False
+    publish_notification(user_id, payload, inbox=False)
+    return stored
 
 
 def relay_agent_result(payload: dict) -> None:
     """``artifact-watch-relay`` — see the module docstring."""
+    relay_agent_result_outcome(payload)
+
+
+def relay_agent_result_outcome(payload: dict) -> str:
     from src.repositories import jobs_repo
 
     channel = _repo().get_channel(payload.get("channel_id") or "")
     if channel is None:
-        return
+        return RELAY_PERMANENT
     job = jobs_repo().get(payload.get("job_id") or "") or {}
     result = (job.get("payload_json") or {}).get("result") or {}
     completed = payload.get("status") == "completed"
@@ -448,18 +471,25 @@ def relay_agent_result(payload: dict) -> None:
     deliver_to = channel.get("deliver_to") or "agnes"
     user_id = channel["user_id"]
     if deliver_to == "agnes":
-        notify_in_app(
+        session_id = result.get("session_id")
+        name = " ".join(str(channel["name"] or "").split()) or "Your watch"
+        stored = notify_in_app(
             user_id,
             {
                 "kind": "artifact_watch",
                 "channel_id": channel["id"],
                 "channel_name": channel["name"],
                 "status": payload.get("status"),
-                "session_id": result.get("session_id"),
+                "session_id": session_id,
                 "summary": _clip(answer)[:500],
+                "title": f"Watch “{name}”: " + ("your agent answered" if completed else "your agent could not finish"),
+                "url": f"/chat?session={quote(str(session_id), safe='')}" if session_id else None,
+                "event_key": f"watch:{channel['id']}:{payload.get('job_id') or ''}",
+                "target_type": "artifact_watch_channel",
+                "target_id": channel["id"],
             },
         )
-        return
+        return RELAY_DELIVERED if stored else RELAY_RETRY
     try:
         sent = send_telegram(user_id, text) if deliver_to == "telegram" else send_slack(user_id, text)
     except Exception:
@@ -467,3 +497,5 @@ def relay_agent_result(payload: dict) -> None:
         sent = False
     if not sent:
         _fail(channel["id"], f"could not deliver your agent's answer to {deliver_to.capitalize()}")
+        return RELAY_RETRY
+    return RELAY_DELIVERED

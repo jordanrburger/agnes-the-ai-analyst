@@ -401,6 +401,10 @@ def _server_is_ours(entry: dict) -> bool:
     return isinstance(helper, str) and helper.endswith(f" {HEADERS_SUBCOMMAND}")
 
 
+def _is_plain_connector(entry: dict, url: str) -> bool:
+    return set(entry) == {"url"} and entry.get("url") == url
+
+
 def _write_mcp_table(required: bool) -> None:
     _toml.replace_table(_config_path(), MCP_TABLE, _mcp_body(required=required))
 
@@ -499,7 +503,7 @@ def _converge_mcp_server(*, force: bool) -> ArtifactState:
         entry = _toml.table(path, MCP_SERVER_TABLE)
     except _toml.TomlEditError as exc:
         return ArtifactState("codex", "mcp_server", "unknown", f"cannot parse {path}: {exc} — left untouched")
-    if entry is not None and not _server_is_ours(entry) and not force:
+    if entry is not None and not _server_is_ours(entry) and not _is_plain_connector(entry, url) and not force:
         return ArtifactState(
             "codex",
             "mcp_server",
@@ -658,6 +662,11 @@ class Codex:
             rows.append(access)
             if access.state == "error":
                 errors.append(f"cli_access: {access.detail}")
+
+        marker = _codex_workspace.remove_root_marker(_config_path())
+        rows.append(marker)
+        if marker.state == "error":
+            errors.append(f"project-root-markers: {marker.detail}")
 
         rows.extend(self._remove_plugins(errors))
         return Report(rows=rows, errors=errors)

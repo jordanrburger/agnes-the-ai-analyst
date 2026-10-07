@@ -42,6 +42,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     # tools landed (see test_library_not_exempt_now_that_its_mcp_tools_exist).
     "/api/metrics": ("catalog", "metrics_list"),
     "/api/metrics/{metric_id}": ("catalog", "metric_get"),
+    "/api/notifications": ("notifications list", "notifications_list"),
+    "/api/notifications/unread-count": ("notifications list", "notifications_list"),
+    "/api/notifications/{notification_id}/read": ("notifications read", "notification_mark_read"),
+    "/api/notifications/read-all": ("notifications read", "notification_mark_read"),
     # Ask Agnes in Artifacts, phase 1 (spec 2026-09-27): an agent's read
     # surface over one artifact's document text and its live-data query
     # results (Task 2 REST, Task 3 MCP, Task 4 CLI).
@@ -68,6 +72,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/wallet/finance/access/usage": ("admin wallet access usage", "wallet_access_overview"),
     "/api/v1/wallet/purchases": ("wallet buy", "wallet_paid_fetch"),
     "/api/v1/wallet/status": ("wallet status", "wallet_status"),
+    "/api/v1/wallet/my/purchases": ("wallet purchases", "wallet_my_purchases"),
     "/api/v1/wallet/services": ("wallet discover", "wallet_discover"),
     "/api/v1/wallet/access": ("wallet access list", "wallet_access_list"),
     "/api/v1/wallet/access/{access_id}/sharing": ("wallet access share", "wallet_access_share"),
@@ -275,6 +280,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # desktop's bootstrap read use. `agnes whoami` is a top-level alias of
     # `agnes auth whoami` (both resolve to the same callback).
     "/api/me": ("whoami", "whoami"),
+    "/api/source-credentials": ("sources status", "source_credentials_status"),
     # Chat workspace file upload — any authenticated user can upload data/image/document
     # files into their per-user workspace so Claude sees them in the next session.
     "/api/chat/uploads": ("chat upload", "chat_upload_file"),
@@ -575,9 +581,7 @@ def test_cli_subcommands_registered():
             last = i == len(tokens) - 1
             if tok in commands:
                 # A command consumes the rest of the path only if it IS the rest.
-                if last:
-                    return True
-                return False
+                return last
             if tok in groups:
                 group_info = groups[tok]
                 # A path may END on a group only when that group is itself
@@ -1158,6 +1162,14 @@ _OAUTH_DISCONNECT_REASON = (
     "out from under a live session is the same class of self-service "
     "identity operation the my-secret endpoints were never MCP-exposed for."
 )
+_SOURCE_CREDENTIAL_DISCONNECT_REASON = (
+    "source-credential disconnect (source-native permissions Phase 1) — drops "
+    "and revokes the caller's OWN delegated Google credential, human-only "
+    "(deny_principal + resolve_passthrough_human). CLI-reachable (`agnes "
+    "sources disconnect bigquery`), no MCP tool, on the same reasoning as "
+    "_OAUTH_DISCONNECT_REASON: an agent-invokable tool must not be able to "
+    "sever its caller's source credential mid-session."
+)
 _MCP_SOURCE_GRANT_REASON = (
     "grant/revoke every tool of one MCP source to a group — an RBAC widening "
     "write. Reachable via `agnes admin mcp source grant [--revoke]`; "
@@ -1541,8 +1553,8 @@ _EXEMPT: dict[str, str] = {
         "exemption in CONTRIBUTING.md"
     ),
     "/api/v1/wallet/mandates/{mandate_id}": (
-        "Spending Mandate revoke — CLI-reachable via `agnes wallet mandate "
-        "revoke`, never MCP-exposed: spending authority; never MCP, per the "
+        "Spending Mandate edit and revoke — CLI-reachable via `agnes wallet mandate "
+        "update|revoke`, never MCP-exposed: spending authority; never MCP, per the "
         "standing 'spending-authority writes are human-only' exemption in "
         "CONTRIBUTING.md"
     ),
@@ -1783,6 +1795,12 @@ _EXEMPT: dict[str, str] = {
         "re-opens first-login email attach for that user (an auth-trust "
         "mutation), and is admin recovery tooling, not analyst tooling"
     ),
+    "/api/me/connections": (
+        "web-page-only read backing the /me/connections SPA migration — the "
+        "per-source state is CLI-reachable via `agnes mcp my-secret status` "
+        "and testable via the `my_secret_test` MCP tool; the redirect banner "
+        "fields only mean something to the page an OAuth callback lands on"
+    ),
     "/api/me/external-identity": (
         "the caller's own external-identity linkage — CLI-reachable via the "
         "`agnes whoami` linked-identity line, deliberately never MCP-exposed "
@@ -2015,6 +2033,15 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/mcp-sources/builder/turn": _MCP_BUILDER_TURN_REASON,
     "/api/semantic-models/builder/turn": _SEMANTIC_MODEL_BUILDER_TURN_REASON,
     "/api/admin/mcp-sources/preview-introspect": _MCP_PREVIEW_INTROSPECT_REASON,
+    "/api/admin/mcp-catalog": (
+        "the MCP sources admin page's own catalog-of-cards data (#2828) — a "
+        "static list of popular MCP servers merged with which are already "
+        "connected. An analyst has no use for a curated 'servers we could "
+        "connect' list (they cannot register sources at all — that's admin-"
+        "only), and an agent reaching it would learn nothing it can act on. "
+        "Connecting itself still goes through the existing, already-"
+        "classified /api/admin/mcp-sources create/secret/oauth endpoints."
+    ),
     "/api/admin/share-requests": _SHARE_REQUESTS_ADMIN_REASON,
     "/api/admin/share-requests/{request_id}": _SHARE_REQUESTS_ADMIN_REASON,
     "/api/admin/store/verification-requests": (
@@ -2139,6 +2166,9 @@ _EXEMPT: dict[str, str] = {
     "/api/mcp/sources/{source_id}/oauth/authorize": _OAUTH_CONNECT_BROWSER_REASON,
     "/api/mcp/oauth-client/callback": _OAUTH_CONNECT_BROWSER_REASON,
     "/api/mcp/sources/{source_id}/oauth/connection": _OAUTH_DISCONNECT_REASON,
+    "/api/source-credentials/{connection}/connect": _OAUTH_CONNECT_BROWSER_REASON,
+    "/api/source-credentials/callback": _OAUTH_CONNECT_BROWSER_REASON,
+    "/api/source-credentials/{connection}": _SOURCE_CREDENTIAL_DISCONNECT_REASON,
     "/api/admin/registry/rebuild": (
         "admin-only registry rebuild trigger — server/consumer maintenance op "
         "(companion to register-table's defer_rebuild for bulk onboarding); no "
@@ -2404,6 +2434,12 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/source-connections/{connection_id}/test": _SOURCE_CONNECTIONS_CRUD_REASON,
     "/api/admin/mcp-sources/{source_id}/grants": _MCP_SOURCE_GRANT_REASON,
     "/api/admin/mcp-sources/{source_id}/grants/{group_id}": _MCP_SOURCE_GRANT_REASON,
+    "/api/admin/mcp-sources/{source_id}/member-access": (
+        "enables an MCP source for groups and grants them every tool it offers, "
+        "now and as members connect — an RBAC widening write. Reachable via "
+        "`agnes admin mcp source member-access show|set|clear`; never "
+        "MCP-exposed on the same reasoning as the source-wide grant above"
+    ),
     "/api/admin/source-connections/{connection_id}/chat-tools": (
         "derives a Keboola MCP source from a connection and copies that "
         "connection's storage token into the MCP vault — a credential-"

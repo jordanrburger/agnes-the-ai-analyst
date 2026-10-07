@@ -405,7 +405,7 @@ def llm_chat(seeder, analyst_a, remote_config):
     )
     restore_chat(analyst_a, chat_id)
     with WsChat(analyst_a, remote_config, chat_id) as ws:
-        ready = ws.wait_for(lambda f: f.get("type") == "runner_ready", remote_config.stream_timeout_s)
+        ready = ws.wait_for(lambda f: f.get("type") == "ready", remote_config.stream_timeout_s)
         assert ready, "setup: the chat runner never became ready"
         _ws_turn(ws, first, 1, remote_config.stream_timeout_s)
         pace()

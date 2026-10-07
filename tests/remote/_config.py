@@ -15,6 +15,8 @@ ENV_VOLUME = "AGNES_RC_VOLUME"
 VOLUME_STANDARD = "standard"
 VOLUME_HEAVY = "heavy"
 VOLUMES = (VOLUME_STANDARD, VOLUME_HEAVY)
+ENV_SADPATH = "AGNES_RC_SADPATH"
+ENV_DISPOSABLE = "AGNES_RC_DISPOSABLE"
 
 NUMERIC_DEFAULTS: dict[str, float] = {
     "AGNES_RC_HTTP_TIMEOUT_S": 30.0,
@@ -40,11 +42,20 @@ NUMERIC_DEFAULTS: dict[str, float] = {
     "AGNES_RC_VISION_RETRIES": 3,
     "AGNES_RC_VISION_BACKOFF_S": 30.0,
     "AGNES_RC_VISION_BACKOFF_MAX_S": 120.0,
+    "AGNES_RC_UI_HSCROLL_TOLERANCE_PX": 2,
+    "AGNES_RC_UI_HSCROLL_OFFENDERS": 3,
 }
 
 MISSING_ENV_REASON = f"remote regression suite needs {ENV_URL} and {ENV_TOKEN} (admin PAT); not set, skipping"
 LLM_DISABLED_REASON = f"spends LLM tokens on the target instance; set {ENV_LLM}=1 to run"
 HEAVY_DISABLED_REASON = f"heavy volume only; set {ENV_VOLUME}={VOLUME_HEAVY} to run"
+SADPATH_DISABLED_REASON = (
+    f"unconfirmed sad-path hypothesis, kept out of the nightly lane; set {ENV_SADPATH}=1 for a confirmation run"
+)
+DISPOSABLE_DISABLED_REASON = (
+    "leaves store rows, plugin trees or stub users that cleanup cannot remove; runs only on a throwaway "
+    f"instance with {ENV_DISPOSABLE}=1, never set in the shared env file"
+)
 
 
 @dataclass(frozen=True)
@@ -55,6 +66,8 @@ class RemoteConfig:
     run_id: str
     llm_enabled: bool
     keep_seed: bool
+    sadpath_enabled: bool
+    disposable: bool
     http_timeout_s: float
     stream_timeout_s: float
     upload_poll_s: float
@@ -79,6 +92,8 @@ class RemoteConfig:
     vision_retries: int
     vision_backoff_s: float
     vision_backoff_max_s: float
+    ui_hscroll_tolerance_px: int
+    ui_hscroll_offenders: int
 
     @property
     def configured(self) -> bool:
@@ -149,6 +164,8 @@ def load_config() -> RemoteConfig:
         run_id=run_id,
         llm_enabled=_flag(ENV_LLM),
         keep_seed=_flag(ENV_KEEP_SEED),
+        sadpath_enabled=_flag(ENV_SADPATH),
+        disposable=_flag(ENV_DISPOSABLE),
         http_timeout_s=_number("AGNES_RC_HTTP_TIMEOUT_S"),
         stream_timeout_s=_number("AGNES_RC_STREAM_TIMEOUT_S"),
         upload_poll_s=_number("AGNES_RC_UPLOAD_POLL_S"),
@@ -173,6 +190,8 @@ def load_config() -> RemoteConfig:
         vision_retries=_count("AGNES_RC_VISION_RETRIES"),
         vision_backoff_s=_number("AGNES_RC_VISION_BACKOFF_S"),
         vision_backoff_max_s=_number("AGNES_RC_VISION_BACKOFF_MAX_S"),
+        ui_hscroll_tolerance_px=_count("AGNES_RC_UI_HSCROLL_TOLERANCE_PX"),
+        ui_hscroll_offenders=_count("AGNES_RC_UI_HSCROLL_OFFENDERS"),
     )
 
 

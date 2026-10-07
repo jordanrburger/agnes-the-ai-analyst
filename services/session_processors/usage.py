@@ -3,7 +3,6 @@ Claude Code session jsonls. See Phase A.3 of platform-telemetry epic."""
 
 from __future__ import annotations
 
-import hashlib
 import logging
 from pathlib import Path
 
@@ -11,6 +10,7 @@ import duckdb
 
 from services.session_pipeline.contract import ProcessorResult
 from services.session_pipeline.lib import parse_jsonl
+from services.session_processors.telemetry_merge import hand_off_to_store
 from services.session_processors.usage_lib import (
     PROCESSOR_SURFACE,
     TOKEN_COLUMNS,
@@ -19,6 +19,7 @@ from services.session_processors.usage_lib import (
     compute_summary,
     iter_events,
     iter_turn_usage,
+    usage_event_rows,
 )
 from src.repositories import (
     usage_repo,
@@ -66,6 +67,9 @@ class UsageProcessor:
         user_id: str | None = None,
     ) -> ProcessorResult:
         turns = parse_jsonl(session_path)
+        handed_off = hand_off_to_store(session_key, session_path.name, user_id, turns)
+        if handed_off:
+            return ProcessorResult(items_count=handed_off)
         events = list(iter_events(turns))
 
         # Derive session_id from first turn that carries one
@@ -76,47 +80,14 @@ class UsageProcessor:
                 session_id = sid
                 break
 
-        lookup = MarketplaceItemLookup()
-        rows = []
-        for e in events:
-            source, parent_plugin, _local, _type = lookup.resolve(e)
-            # `usage_events.ref_id` carries the parent plugin name (curated)
-            # or '' (flea standalone / builtin). Empty string normalised to
-            # NULL for backwards compat with admin telemetry endpoints that
-            # filter `ref_id IS NOT NULL`.
-            ref_id = parent_plugin or None
-            # Stable dedup key: session_id + event_uuid + tool_id + event_type + tool_name + command_name.
-            # tool_id (tu_xxx) disambiguates parallel tool_use items in the same assistant turn
-            # that share the same event_uuid, event_type, and tool_name.
-            id_input = (
-                f"{session_id}|{e.event_uuid or ''}|{e.tool_id or ''}"
-                f"|{e.event_type}|{e.tool_name or ''}"
-                f"|{e.command_name or ''}"
-            )
-            event_id = hashlib.sha256(id_input.encode()).hexdigest()
-            rows.append(
-                {
-                    "id": event_id,
-                    "session_id": session_id,
-                    "session_file": session_key,
-                    "username": username,
-                    "user_id": user_id,
-                    "event_uuid": e.event_uuid,
-                    "parent_uuid": e.parent_uuid,
-                    "event_type": e.event_type,
-                    "tool_name": e.tool_name,
-                    "skill_name": e.skill_name,
-                    "subagent_type": e.subagent_type,
-                    "command_name": e.command_name,
-                    "is_error": e.is_error,
-                    "source": source,
-                    "ref_id": ref_id,
-                    "model": e.model,
-                    "cwd": e.cwd,
-                    "occurred_at": e.occurred_at,
-                    "processor_version": USAGE_PROCESSOR_VERSION,
-                }
-            )
+        rows = usage_event_rows(
+            events,
+            session_id=session_id,
+            session_file=session_key,
+            username=username,
+            user_id=user_id,
+            lookup=MarketplaceItemLookup(),
+        )
 
         summary = compute_summary(turns, rows)
         summary["session_file"] = session_key

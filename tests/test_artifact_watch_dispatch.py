@@ -26,7 +26,7 @@ class _FakeJobs:
     def __init__(self) -> None:
         self.rows: list[dict] = []
 
-    def enqueue(self, kind, payload, *, idempotency_key=None, **_kw):
+    def enqueue(self, kind, payload, *, idempotency_key=None, max_attempts=3, **_kw):
         if idempotency_key is not None:
             for row in self.rows:
                 if row["idempotency_key"] == idempotency_key and row["status"] in ("queued", "running"):
@@ -37,6 +37,7 @@ class _FakeJobs:
             "payload": payload,
             "status": "queued",
             "idempotency_key": idempotency_key,
+            "max_attempts": max_attempts,
             "created_at": datetime.now(UTC),
         }
         self.rows.append(row)
@@ -108,3 +109,9 @@ def test_no_key_never_looks_for_a_prior_run(jobs):
     _dispatch(None)
     _dispatch(None)
     assert len(jobs.rows) == 2
+
+
+def test_a_watch_run_is_never_resent_by_a_lease_reclaim(jobs):
+    _dispatch()
+    assert jobs.rows[0]["payload"]["mode"] == "fresh"
+    assert jobs.rows[0]["max_attempts"] == 1

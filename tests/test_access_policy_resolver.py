@@ -458,6 +458,17 @@ class TestCaseInsensitiveNameResolution:
                 policied_relation(spelling, policy_env["solo_user"])
             assert not isinstance(exc_info.value, PolicyUnknownTable)
 
+    def test_resolution_reads_the_name_index_not_every_row(self, policy_env, monkeypatch):
+        from src.repositories.table_registry import TableRegistryRepository
+
+        def _refuse_full_scan(self):
+            raise AssertionError("find_registry_row decoded the whole registry")
+
+        monkeypatch.setattr(TableRegistryRepository, "list_all", _refuse_full_scan)
+        result = policied_relation("INVOICES", policy_env["solo_user"])
+        assert result.policied is True
+        assert result.table_id == "tbl_invoices"
+
 
 class TestRewriteThroughTheRealResolver:
     """``rewrite_sql`` with its DEFAULT ``resolve=policied_relation`` -- the

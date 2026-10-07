@@ -34,6 +34,7 @@ items on the first pass, then apply to matching tool_use events.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import Counter
 from collections.abc import Iterator
@@ -383,6 +384,50 @@ class MarketplaceItemLookup:
             # Unknown plugin prefix — fall through to builtin (matches the
             # rebuild_rollups filter that excludes unattributed events).
         return ("builtin", "", None, None)
+
+
+def usage_event_rows(
+    events: list[ParsedEvent],
+    *,
+    session_id: str,
+    session_file: str,
+    username: str | None,
+    user_id: str | None,
+    lookup: Any,
+) -> list[dict]:
+    rows = []
+    for e in events:
+        source, parent_plugin, _local, _type = lookup.resolve(e)
+        ref_id = parent_plugin or None
+        id_input = (
+            f"{session_id}|{e.event_uuid or ''}|{e.tool_id or ''}"
+            f"|{e.event_type}|{e.tool_name or ''}"
+            f"|{e.command_name or ''}"
+        )
+        rows.append(
+            {
+                "id": hashlib.sha256(id_input.encode()).hexdigest(),
+                "session_id": session_id,
+                "session_file": session_file,
+                "username": username,
+                "user_id": user_id,
+                "event_uuid": e.event_uuid,
+                "parent_uuid": e.parent_uuid,
+                "event_type": e.event_type,
+                "tool_name": e.tool_name,
+                "skill_name": e.skill_name,
+                "subagent_type": e.subagent_type,
+                "command_name": e.command_name,
+                "is_error": e.is_error,
+                "source": source,
+                "ref_id": ref_id,
+                "model": e.model,
+                "cwd": e.cwd,
+                "occurred_at": e.occurred_at,
+                "processor_version": USAGE_PROCESSOR_VERSION,
+            }
+        )
+    return rows
 
 
 def compute_active_seconds(timestamps: list[datetime]) -> int:

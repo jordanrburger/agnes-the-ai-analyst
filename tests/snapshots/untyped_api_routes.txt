@@ -213,7 +213,6 @@ GET /api/telegram/status
 GET /api/v1/agent-runs/attention
 GET /api/v1/agents
 GET /api/v1/agents/{agent_id}
-GET /api/v1/agents/{agent_id}/memories
 GET /api/v1/agents/{slug}/schedules
 GET /api/v1/agents/{slug}/usage
 GET /api/v1/agents/{slug}/webhooks
@@ -235,7 +234,6 @@ PATCH /api/admin/sharepoint/connections/{connection_id}/scopes/bulk
 PATCH /api/collections/{collection_id}
 PATCH /api/me/display-name
 PATCH /api/memory/admin/{item_id}
-PATCH /api/v1/agents/{agent_id}/memories/{memory_id}
 POST /api/admin/analytics/migrate
 POST /api/admin/bigquery/test-connection
 POST /api/admin/cache-warmup/run
@@ -255,16 +253,11 @@ POST /api/admin/initial-workspace/sync-if-configured
 POST /api/admin/issues/{issue_id}/resolve
 POST /api/admin/issues/{issue_id}/unlink-external
 POST /api/admin/keboola/test-connection
-POST /api/admin/mcp-sources
 POST /api/admin/mcp-sources/builder/turn
 POST /api/admin/mcp-sources/preview-introspect
 POST /api/admin/mcp-sources/{source_id}/classify
-POST /api/admin/mcp-sources/{source_id}/grants
-POST /api/admin/mcp-sources/{source_id}/introspect
 POST /api/admin/mcp-sources/{source_id}/materialize
-POST /api/admin/mcp-sources/{source_id}/oauth/register
 POST /api/admin/mcp-sources/{source_id}/test
-POST /api/admin/mcp-tools
 POST /api/admin/memory-domain-suggestions/{sid}/approve
 POST /api/admin/memory-domain-suggestions/{sid}/reject
 POST /api/admin/memory-domains
@@ -460,7 +453,6 @@ POST /api/v2/scan
 POST /api/v2/scan/estimate
 POST /api/webhooks/sharepoint/{connection_id}
 PUT /api/admin/data-packages/{pkg_id}
-PUT /api/admin/mcp-sources/{source_id}/oauth/client
 PUT /api/admin/mcp-tools/{tool_id}
 PUT /api/admin/mcp-tools/{tool_id}/projection-map
 PUT /api/admin/memory-domains/{domain_id}

@@ -149,3 +149,18 @@ def test_a_later_session_of_an_assigned_identity_is_owned_by_the_assignee(admin_
         ).all()
     assert len(rows) >= 2
     assert all(tuple(r) == ("analyst1", "admin") for r in rows)
+
+
+def _projection_jobs():
+    with client_sessions_repo().engine.connect() as conn:
+        return conn.execute(sa.text("select count(*) from jobs where kind = 'client-session-projection'")).scalar()
+
+
+def test_assigning_and_unassigning_queue_a_projection(admin_client, stored_unassigned_session, analyst_user):
+    identity = admin_client.get("/api/admin/telemetry/identities").json()["identities"][0]
+    admin_client.put(f"/api/admin/telemetry/identities/{identity['id']}", json={"user": analyst_user["id"]})
+    assert _projection_jobs() == 1
+    with client_sessions_repo().engine.begin() as conn:
+        conn.execute(sa.text("update jobs set status = 'done' where kind = 'client-session-projection'"))
+    assert admin_client.delete(f"/api/admin/telemetry/identities/{identity['id']}").status_code == 204
+    assert _projection_jobs() == 2

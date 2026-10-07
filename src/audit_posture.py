@@ -143,6 +143,8 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/mcp-sources/{source_id}": "mcp_source.update",
     "PUT /api/admin/mcp-sources/{source_id}/oauth/client": "mcp_source.oauth_client_update",
     "PUT /api/admin/mcp-sources/{source_id}/secret": "mcp_source.secret.set",
+    "PUT /api/admin/mcp-sources/{source_id}/member-access": "mcp_source.member_access.set",
+    "DELETE /api/admin/mcp-sources/{source_id}/member-access": "mcp_source.member_access.clear",
     "PUT /api/admin/mcp-tools/{tool_id}": "mcp_tool.update",
     "PUT /api/admin/mcp-tools/{tool_id}/projection-map": "mcp_tool.projection_map",
     # -- app.api.admin_extraction ----------------------------------------------
@@ -320,6 +322,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/v1/wallet/allowances/{user_id}/freeze": "wallet.allowance.freeze",
     "POST /api/v1/wallet/mandates": "wallet.mandate.create",
     "DELETE /api/v1/wallet/mandates/{mandate_id}": "wallet.mandate.revoke",
+    "PATCH /api/v1/wallet/mandates/{mandate_id}": "wallet.mandate.updated",
     "PUT /api/v1/wallet/finance/mandates/{mandate_id}/revocation": "wallet.mandate.revoke",
     "POST /api/v1/wallet/purchases": "wallet.purchase",
     "POST /api/v1/wallet/access": "wallet.access.buy",
@@ -416,6 +419,9 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/agents/{agent_id}/revoke-tokens": "agent.admin_tokens_revoke",
     # -- app.api.agents_admin --------------------------------------------------
     "DELETE /api/v1/agents/{agent_id}": "agent.delete",
+    "POST /api/v1/agents/{agent_id}/memories": "agent.memory.create",
+    "POST /api/notifications/read-all": "notification.read_all",
+    "POST /api/notifications/{notification_id}/read": "notification.read",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.delete",
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.dynamic",
     "POST /api/v1/agents": "agent.create",
@@ -622,6 +628,7 @@ POSTURE: dict[str, str] = {
     "POST /api/mcp-connect/token": "token.create",
     # -- app.api.mcp_oauth_connect ---------------------------------------------
     "DELETE /api/mcp/sources/{source_id}/oauth/connection": "mcp_source.oauth_disconnect",
+    "DELETE /api/source-credentials/{connection}": "source_access.disconnect",
     # -- app.api.mcp_passthrough -----------------------------------------------
     "POST /api/mcp/passthrough/tools/{tool_id}/call": "mcp.passthrough_call",
     # -- app.api.mcp_per_table -------------------------------------------------
@@ -815,6 +822,7 @@ POSTURE: dict[str, str] = {
     "DELETE /auth/admin/tokens/{token_id}": "token.admin_revoke",
     "DELETE /auth/tokens/{token_id}": "token.revoke",
     "POST /auth/tokens": "token.create",
+    "POST /auth/tokens/telemetry": "token.create",
     # -- app.api.upload --------------------------------------------------------
     "DELETE /api/upload/sessions/{filename}": "session.retract",
     "POST /api/upload/artifacts": "artifact.upload",
@@ -1163,10 +1171,13 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_doctor --
     "GET /api/admin/doctor/support": "exempt:health",
     # -- app.api.admin_mcp --
+    "GET /api/admin/mcp-catalog": "exempt:ui_support",
     "GET /api/admin/mcp-sources": "exempt:ui_support",
     "GET /api/admin/mcp-sources/{source_id}": "exempt:ui_support",
+    "GET /api/admin/mcp-sources/{source_id}/member-access": "exempt:ui_support",
     "GET /api/admin/mcp-tools": "exempt:ui_support",
     "GET /api/admin/mcp-tools/{tool_id}": "exempt:ui_support",
+    "GET /api/admin/mcp-tools/{tool_id}/grants": "exempt:ui_support",
     # -- app.api.admin_reports --
     "GET /api/admin/reports/marketplace-digest": "reports.marketplace_digest",
     # -- app.api.admin_session_analysis --
@@ -1284,6 +1295,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/wallet/allowances": "wallet.allowance.read",
     "GET /api/v1/wallet/mandates": "wallet.mandate.read",
     "GET /api/v1/wallet/status": "wallet.status.read",
+    "GET /api/v1/wallet/my/purchases": "wallet.history.read",
     "GET /api/v1/wallet/services": "wallet.discover.read",
     "GET /api/v1/wallet/overview": "wallet.overview.read",
     "GET /api/v1/wallet/finance/purchases": "wallet.purchases.read",
@@ -1371,6 +1383,8 @@ READ_POSTURE: dict[str, str] = {
     # attention feed is scoped to `owner_user_id` — so `self` throughout,
     # same as `/usage` and `/schedules` beside it.
     "GET /api/v1/agent-runs/attention": "exempt:self",
+    "GET /api/notifications": "exempt:self",
+    "GET /api/notifications/unread-count": "exempt:self",
     # The owner's own schedules across their own agents — `self`, like the
     # attention feed above and the per-agent `/schedules` below.
     "GET /api/v1/agent-schedules": "exempt:self",
@@ -1652,6 +1666,9 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.mcp_oauth_connect --
     "GET /api/mcp/oauth-client/callback": "mcp_oauth.connect",
     "GET /api/mcp/sources/{source_id}/oauth/authorize": "exempt:ui_support",
+    "GET /api/source-credentials/callback": "source_access.connect",
+    "GET /api/source-credentials/{connection}/connect": "exempt:ui_support",
+    "GET /api/source-credentials": "exempt:self",
     # -- app.api.mcp_passthrough --
     "GET /api/mcp/passthrough/tools": "exempt:ui_support",
     "GET /api/mcp/passthrough/sources/{source_id}": "exempt:ui_support",
@@ -1671,6 +1688,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.me --
     "GET /api/me": "exempt:self",
     "GET /api/me/external-identity": "exempt:self",
+    "GET /api/me/connections": "exempt:self",
     "GET /api/me/home-stats": "exempt:self",
     "GET /api/me/onboarding-status": "exempt:self",
     # -- app.api.me_stats --
@@ -1912,6 +1930,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/marketplaces": "exempt:ui_support",
     "GET /_legacy/admin/marketplaces": "exempt:ui_support",
     "GET /admin/mcp-sources": "exempt:ui_support",
+    "GET /_legacy/admin/chat": "exempt:ui_support",
     "GET /_legacy/admin/mcp-sources": "exempt:ui_support",
     "GET /admin/mcp-sources/new": "exempt:ui_support",
     "GET /admin/mcp-sources/{source_id}/edit": "exempt:ui_support",
@@ -1960,6 +1979,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /apps": "exempt:ui_support",
     "GET /_legacy/apps": "exempt:ui_support",
     "GET /apps/detail/{slug}": "exempt:ui_support",
+    "GET /_legacy/apps/detail/{slug}": "exempt:ui_support",
     "GET /artefacts": "exempt:ui_support",
     "GET /ask": "exempt:ui_support",
     "GET /auth/logout": "exempt:ui_support",
@@ -1967,6 +1987,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /catalog/p/{slug}": "exempt:ui_support",
     "GET /_legacy/catalog/p/{slug}": "exempt:ui_support",
     "GET /catalog/r/{slug}": "exempt:ui_support",
+    "GET /_legacy/catalog/r/{slug}": "exempt:ui_support",
     "GET /catalog/semantics": "exempt:ui_support",
     "GET /catalog/t/{table_id}": "exempt:ui_support",
     "GET /_legacy/catalog/t/{table_id}": "exempt:ui_support",
@@ -2041,6 +2062,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/activity": "usage.leaderboard_view",
     "GET /me/ai-connector": "exempt:ui_support",
     "GET /me/connections": "exempt:ui_support",
+    "GET /_legacy/me/connections": "exempt:ui_support",
     "GET /me/cowork": "exempt:ui_support",
     # Renders a static shell; list/detail/comment all run client-side against
     # the ALREADY-declared /api/issues* routes above, which carry their own
@@ -2051,6 +2073,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memory-mining": "exempt:ui_support",
     "GET /_legacy/me/memory-mining": "exempt:ui_support",
+    "GET /me/memories": "exempt:ui_support",
+    "GET /notifications": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
     "GET /me/stats": "exempt:ui_support",
     # Memory — its own named destination when `named_browse_destinations` is
@@ -2216,6 +2240,7 @@ READ_POSTURE: dict[str, str] = {
     # reasoning as every other page-backing list/lookup read above).
     "GET /artifacts": "exempt:ui_support",
     "GET /artifacts-preview": "exempt:ui_support",
+    "GET /artifacts-filters": "exempt:ui_support",
     "GET /artifacts-access": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
     "GET /_legacy/artifacts/design-systems": "exempt:ui_support",
@@ -2255,6 +2280,7 @@ READ_POSTURE: dict[str, str] = {
 # ---------------------------------------------------------------------------
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
+        "GET /api/source-credentials/callback",
         "GET /api/admin/activity",
         "GET /api/admin/activity/health",
         "GET /api/admin/activity/sync",
@@ -2457,6 +2483,7 @@ JOB_POSTURE: dict[str, str] = {
     # already writes is the only one, so there is nothing more specific to
     # name (see "Supplements" above).
     "session-facets": "job.run",
+    "client-session-projection": "job.run",
     # next-action-mining (spec 2026-09-16 §3) proposes pending knowledge
     # items through the repository factory and writes no `log_safe` row of
     # its own -- the generic `job.run` row `dispatch_job` writes is the only
@@ -2520,6 +2547,7 @@ JOB_POSTURE: dict[str, str] = {
     "artifacts-usage-daily": "job.run",
     "wallet-reconcile": "job.run",
     "wallet-catalog-sync": "job.run",
+    "agent-job-deliveries": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,
@@ -2563,6 +2591,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "wallet_access_overview": "wallet.access.finance.read",
     "wallet_paid_fetch": "wallet.purchase",
     "wallet_status": "wallet.status.read",
+    "wallet_my_purchases": "wallet.history.read",
     "wallet_discover": "wallet.discover.read",
     "wallet_buy_access": "wallet.access.buy",
     "wallet_access_list": "wallet.access.read",
@@ -2624,6 +2653,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # route each one forwards to.
     "chat_suggestions": "exempt:ui_support",
     "whoami": "exempt:self",
+    "source_credentials_status": "exempt:self",
     "library_list": "exempt:ui_support",
     "library_show": "exempt:ui_support",
     "library_add": "library.membership_added",
@@ -2717,6 +2747,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # which writes the same action itself.
     "agent_run_report_outcome": "agent.run_outcome.record",
     "agent_attention": "exempt:self",
+    "notifications_list": "exempt:self",
+    "notification_mark_read": "notification.read",
     # The caller's own schedules across their own agents — a read of their
     # own stack, like the runs tools beside it.
     "agent_schedules": "exempt:self",

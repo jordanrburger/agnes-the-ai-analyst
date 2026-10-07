@@ -12,6 +12,7 @@ from __future__ import annotations
 from src.models.access_policy_revisions import AccessPolicyRevision
 from src.models.agent_credentials import AgentCredential
 from src.models.agent_execution_profiles import AgentExecutionProfile
+from src.models.agent_job_protocol import AgentJobBinding, AgentJobDelivery, AgentTurnOutcome
 from src.models.agent_tool_approvals import AgentToolApproval
 from src.models.agent_triggers import AgentTrigger, AgentTriggerDelivery
 from src.models.agents import (
@@ -61,6 +62,7 @@ from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_tables import DataAppTable
 from src.models.data_apps import DataApp
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
+from src.models.agent_connection_sign_ins import AgentConnectionSignIn
 from src.models.content_system_example_imports import ContentSystemExampleImport
 from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark
@@ -75,6 +77,12 @@ from src.models.graph_collection_stats import (
 from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasSource, IngestRun
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_group_sync_state import GoogleGroupSyncState
+from src.models.source_access import (
+    BigQueryEnforcementEpoch,
+    MaterializedResultBases,
+    SourceOAuthFlow,
+    SourceUserCredential,
+)
 from src.models.group_sync_state import GroupSyncState
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.jobs import Job
@@ -109,6 +117,7 @@ from src.models.mcp import (
     ToolGrant,
     ToolRegistry,
 )
+from src.models.mcp_source_member_access import MCPSourceMemberAccess
 from src.models.memory_detection_runs import MemoryDetectionRun
 from src.models.memory_signals import MemorySignal, MemorySignalCapture
 from src.models.misc import (
@@ -118,6 +127,7 @@ from src.models.misc import (
     TableProfile,
     TelegramLink,
 )
+from src.models.notifications import Notification
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
@@ -203,6 +213,9 @@ __all__ = [
     "AgentArtifact",
     "AgentCredential",
     "AgentExecutionProfile",
+    "AgentJobBinding",
+    "AgentJobDelivery",
+    "AgentTurnOutcome",
     "AgentMemory",
     "AgentRun",
     "AgentSchedule",
@@ -276,6 +289,10 @@ __all__ = [
     "FileCorpus",
     "GlossaryTerm",
     "GoogleGroupSyncState",
+    "BigQueryEnforcementEpoch",
+    "MaterializedResultBases",
+    "SourceOAuthFlow",
+    "SourceUserCredential",
     "GroupSyncState",
     "IdempotencyKey",
     "IngestRun",
@@ -297,6 +314,7 @@ __all__ = [
     "MCPOAuthFlow",
     "MCPSecret",
     "MCPSource",
+    "MCPSourceMemberAccess",
     "MCPSourceOAuthClient",
     "MCPUserOAuthToken",
     "MCPUserSecret",
@@ -309,6 +327,7 @@ __all__ = [
     "MemorySignalCapture",
     "MetricDefinition",
     "NewsTemplate",
+    "Notification",
     "OAuthAccessToken",
     "OAuthAuthCode",
     "OAuthClient",

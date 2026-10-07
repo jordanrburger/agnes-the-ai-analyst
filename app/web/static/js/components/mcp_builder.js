@@ -41,6 +41,20 @@
   ];
 
   var mount = null, draft = null, groups = null, groupsErr = false;
+  var backTarget = (function () {
+    var fallback = { href: '/library', label: 'Library' };
+    var ref = document.referrer;
+    if (!ref) return fallback;
+    try {
+      var url = new URL(ref);
+      if (url.origin !== window.location.origin) return fallback;
+      if (url.pathname === window.location.pathname) return fallback;
+      if (url.pathname === '/library') return fallback;
+      return { href: url.pathname + url.search, label: 'Back' };
+    } catch (e) {
+      return fallback;
+    }
+  })();
   var conv = [], convBusy = false, convErr = null, convDraft = '';
   /* STARTERS. This builder used to show the model's follow-up suggestions
      instead — "It needs a bearer token", against a source already half
@@ -138,6 +152,25 @@
 
   /* ── Server calls ──────────────────────────────────────────────────── */
 
+  var CHECK_REASONS = [
+    [/\b401\b|unauthori[sz]ed/i, 'The server rejected the credentials (401 Unauthorized).'],
+    [/\b403\b|forbidden/i, 'The server refused access (403 Forbidden).'],
+    [/\b404\b|not found/i, 'The server has nothing at that address (404 Not Found). Check the URL.'],
+    [/nodename nor servname|name or service not known|getaddrinfo|temporary failure in name resolution/i,
+      'That host name does not resolve. Check the URL for typos.'],
+    [/ConnectError|connection refused|ConnectTimeout|timed out/i,
+      'Could not reach the server. Check the URL and that the server is running.'],
+  ];
+
+  function checkFailure(raw) {
+    if (!raw) return 'Could not reach the server.';
+    var detail = String(raw).replace(/^introspect_failed:\s*/, '');
+    for (var i = 0; i < CHECK_REASONS.length; i++) {
+      if (CHECK_REASONS[i][0].test(detail)) return CHECK_REASONS[i][1] + ' (' + detail + ')';
+    }
+    return detail;
+  }
+
   function readJson(r) {
     return r.json().catch(function () { return {}; }).then(function (j) {
       if (!r.ok) {
@@ -181,6 +214,23 @@
     return p;
   }
 
+  function signsInPerUser() {
+    return draft.auth_method === 'oauth';
+  }
+
+  function sourceScope() {
+    return signsInPerUser() ? 'per_user' : draft.scope;
+  }
+
+  function chooseSegment(key, value) {
+    var previous = draft[key];
+    draft[key] = value;
+    if (key === 'auth_method') draft.auth_decided = true;
+    if ((key === 'transport' || key === 'auth_method') && draft[key] !== previous) {
+      draft.introspected = false; draft.tools = [];
+    }
+  }
+
   /* A stable host, so a landed turn or a keystroke can repaint the progress
      line alone — re-rendering the panel would rebuild the form under whatever
      field has focus. */
@@ -208,7 +258,7 @@
       { key: 'endpoint', label: 'where it lives', known: endpoint },
       { key: 'auth', label: 'how it authenticates', known: auth },
       { key: 'name', label: 'a name', known: !!(draft.name || '').trim() },
-      { key: 'tools', label: 'which tools to expose', known: !!draft.introspected },
+      { key: 'tools', label: 'which tools to expose', known: !!draft.introspected || signsInPerUser() },
     ];
   }
 
@@ -477,7 +527,7 @@
           draft.name = toIdentifier(String(draft.url).replace(/^https?:\/\//, '').split('/')[0]);
         }
       })
-      .catch(function (e) { checkErr = e.message || 'Could not reach the server.'; })
+      .catch(function (e) { checkErr = checkFailure(e.message); })
       .then(function () { checking = false; render(); });
   }
 
@@ -598,7 +648,7 @@
     (draft.tools || []).forEach(function (t) { shownNames[t.name] = true; });
 
     postJson(SOURCES_API + '/' + encodeURIComponent(id), {
-      name: draft.name.trim(), scope: draft.scope,
+      name: draft.name.trim(), scope: sourceScope(),
       transport: draft.transport,
       url: draft.transport === 'stdio' ? null : draft.url.trim(),
       command: draft.transport === 'stdio' ? draft.command.trim() : null,
@@ -696,7 +746,7 @@
     if (editing) return saveEdit();
     saving = true; saveErr = null;
     render();
-    var body = Object.assign({ name: draft.name.trim(), enabled: true, scope: draft.scope },
+    var body = Object.assign({ name: draft.name.trim(), enabled: true, scope: sourceScope() },
                              connectionPayload());
     var step = savedId
       ? Promise.resolve({ id: savedId })
@@ -730,6 +780,7 @@
       })
       .then(function () {
         if (!draft.groups.length) return null;
+        if (signsInPerUser() && !enabledTools().length) return null;
         return Promise.all(draft.groups.map(function (g) {
           return grantGroup(savedId, g);
         })).catch(function (e) {
@@ -807,6 +858,7 @@
 
   function canSave() {
     if (!nameOk(draft.name)) return false;
+    if (signsInPerUser()) return draft.transport !== 'stdio' && !!draft.url.trim();
     if (!draft.introspected) return false;   // a source with no tools exposes nothing
     return draft.transport === 'stdio' ? !!draft.command.trim() : !!draft.url.trim();
   }
@@ -820,6 +872,9 @@
       return 'The name becomes a database identifier: letters, digits and underscores only, ' +
         'starting with a letter. Try "' + (toIdentifier(draft.name) || 'acme_crm') + '".';
     }
+    if (signsInPerUser() && draft.transport === 'stdio') {
+      return 'OAuth sign-in needs an HTTP or SSE endpoint — a stdio server cannot redirect a browser.';
+    }
     if (draft.transport === 'stdio') {
       if (!draft.command.trim()) return 'Add the command to run first.';
     } else if (!draft.url.trim()) {
@@ -827,7 +882,7 @@
     }
     /* Registering before checking produced a source with no tools: enabled,
        granted, and unable to answer anything. */
-    if (!draft.introspected) {
+    if (!draft.introspected && !signsInPerUser()) {
       return 'Check the connection first — until Agnes has read the tool list there is nothing to register.';
     }
     return '';
@@ -1030,6 +1085,14 @@
   }
 
   function toolsBody() {
+    if (signsInPerUser() && !draft.introspected) {
+      return '<div class="ag-slot">' +
+          '<p class="ag-slot-head">Listed after the first sign-in.</p>' +
+          '<p class="ag-slot-body">This server answers only to a signed-in account, so Agnes cannot read ' +
+          'its tools before it exists. Register it, then on the source page register its OAuth client, ' +
+          'connect your own account, and use Discover tools to list and save the ones to expose.</p>' +
+        '</div>';
+    }
     var check = '<button type="button" class="ag-addrow" data-mcp-check' +
       (checking ? ' disabled' : '') + '>' +
       (checking ? 'Connecting…' : (draft.introspected ? 'Check again' : '+ Check connection')) + '</button>';
@@ -1092,6 +1155,14 @@
   }
 
   function accessBody() {
+    if (signsInPerUser() && !draft.introspected) {
+      return '<div class="ag-slot">' +
+          '<p class="ag-slot-head">Granted once its tools are listed.</p>' +
+          '<p class="ag-slot-body">A grant gives a group this source\'s tools, and there are none to give ' +
+          'until someone has signed in. Once its tools are saved, each tool on the source page has its own ' +
+          'Grants page for choosing the groups that can call it.</p>' +
+        '</div>';
+    }
     var rows = draft.groups.length
       ? '<div class="ag-rows">' + draft.groups.map(function (g) {
           return '<div class="ag-row">' +
@@ -1110,7 +1181,7 @@
   }
 
   function toolSummary() {
-    if (!draft.introspected) return 'not checked';
+    if (!draft.introspected) return signsInPerUser() ? 'after sign-in' : 'not checked';
     return enabledTools().length + ' of ' + draft.tools.length;
   }
 
@@ -1273,7 +1344,7 @@
     window.BuilderShell.keepCfgScroll('mcp-steps', function () {
     mount.innerHTML =
       window.BuilderShell.head({
-        backLabel: 'Library',
+        backLabel: backTarget.label,
         title: editing ? (draft.name || 'MCP source') : (draft.name || 'New MCP source'),
         titleHtml: editing
           ? '<h2 id="mcp-title">' + esc(draft.name || 'MCP source') +
@@ -1323,13 +1394,7 @@
         return;
       }
       if (t.hasAttribute('data-mcp-seg')) {
-        var key = t.getAttribute('data-mcp-seg');
-        draft[key] = t.getAttribute('data-mcp-val');
-        // Choosing an auth method IS the decision, including choosing none —
-        // which is why it is recorded rather than inferred from a blank field.
-        if (key === 'auth_method') draft.auth_decided = true;
-        // The tool list belongs to the connection it came from.
-        if (key === 'transport') { draft.introspected = false; draft.tools = []; }
+        chooseSegment(t.getAttribute('data-mcp-seg'), t.getAttribute('data-mcp-val'));
         render();
       }
       else if (t.hasAttribute('data-mcp-check')) { checkConnection(); }
@@ -1362,7 +1427,7 @@
         /* Pre-fills, never sends — same as every other builder. */
         convDraft = BuilderShell.prefillComposer(mount, 'create', t.getAttribute('data-ag-chip'));
       }
-      else if (t.hasAttribute('data-ag-back')) { window.location.href = '/library'; }
+      else if (t.hasAttribute('data-ag-back')) { window.location.href = backTarget.href; }
       else if (panel().handle(t)) { /* the apps panel owns its own targets */ }
       else if (t.id === 'mcp-save') { save(); }
       else if (t.id === 'mcp-done') { done(); }

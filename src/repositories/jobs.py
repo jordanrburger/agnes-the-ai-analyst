@@ -139,6 +139,8 @@ class JobsRepository:
     HEAVY_LANE = "heavy"
     LIGHT_LANE = "light"
     EXTRACTION_LANE = "extraction"
+    AGENT_LANE = "agent"
+    DURABLE_AGENT_JOB_KIND = "agent_run"
 
     def __init__(self, conn: duckdb.DuckDBPyConnection) -> None:
         self.conn = conn
@@ -587,6 +589,18 @@ class JobsRepository:
             ).fetchall()
             return bool(mutated)
 
+    def defer(self, job_id: str, lease_token: str, run_after: datetime) -> bool:
+        with _JOBS_LOCK:
+            mutated = self.conn.execute(
+                """UPDATE jobs
+                   SET status = 'queued', run_after = ?, attempts = GREATEST(attempts - 1, 0),
+                       lease_expires_at = NULL, leased_by = NULL, lease_token = NULL
+                   WHERE id = ? AND lease_token = ? AND status = 'running'
+                   RETURNING id""",
+                [run_after, job_id, lease_token],
+            ).fetchall()
+            return bool(mutated)
+
     def cancel(self, job_id: str, *, error: str = "cancelled_by_admin") -> bool:
         """Force-finalize a ``queued``/``running`` job to ``'failed'`` —
         an ADMIN-initiated override, unlike :meth:`fail`, which requires the
@@ -669,7 +683,8 @@ class JobsRepository:
                    WHERE status = 'running'
                      AND lease_expires_at < ?
                      AND attempts >= max_attempts
+                     AND kind <> ?
                    RETURNING *""",
-                [now, now],
+                [now, now, self.DURABLE_AGENT_JOB_KIND],
             ).fetchall()
             return self._rows_to_dicts(rows)

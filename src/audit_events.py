@@ -246,6 +246,12 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     # -- mutation: everything else — writes, admin config, chat lifecycle --
     "agent.memory.write": AuditEvent("agent.memory.write", "mutation", "An agent's memory notebook was written."),
+    "notification.read": AuditEvent(
+        "notification.read", "mutation", "A user marked one of their own inbox notifications as read."
+    ),
+    "notification.read_all": AuditEvent(
+        "notification.read_all", "mutation", "A user marked every notification in their own inbox as read."
+    ),
     "analytics.migrate": AuditEvent("analytics.migrate", "mutation", "The analytics DuckDB schema was migrated."),
     "authoring_suggestion.approved": AuditEvent(
         "authoring_suggestion.approved", "mutation", "A semantic-layer authoring suggestion was approved."
@@ -501,6 +507,9 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.mandate.read": AuditEvent(
         "wallet.mandate.read", "read", "Spending Mandates were listed, or one was read with its usage."
     ),
+    "wallet.mandate.updated": AuditEvent(
+        "wallet.mandate.updated", "mutation", "A Spending Mandate's task, amount, cap or expiry was edited."
+    ),
     "wallet.mandate.revoke": AuditEvent("wallet.mandate.revoke", "mutation", "A Spending Mandate was revoked."),
     "wallet.overview.read": AuditEvent(
         "wallet.overview.read", "read", "The Agent Wallet overview (balance, outstanding and settled spend) was read."
@@ -615,6 +624,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "wallet.status.read": AuditEvent(
         "wallet.status.read", "read", "An agent read its Spending Mandate balance and recent Wallet Purchases."
+    ),
+    "wallet.history.read": AuditEvent(
+        "wallet.history.read", "read", "A person's own Wallet Purchase history was read, by them or by their chat agent."
     ),
     "wallet.discover.read": AuditEvent(
         "wallet.discover.read",
@@ -1037,6 +1049,21 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "mcp_source.oauth_client_update": AuditEvent(
         "mcp_source.oauth_client_update", "mutation", "An MCP source's OAuth client credentials were updated."
+    ),
+    "mcp_source.member_access.set": AuditEvent(
+        "mcp_source.member_access.set",
+        "mutation",
+        "An admin enabled an MCP source for groups: they get every tool it offers, including tools found later.",
+    ),
+    "mcp_source.member_access.clear": AuditEvent(
+        "mcp_source.member_access.clear",
+        "mutation",
+        "An admin stopped granting an MCP source's future tools automatically; existing grants stay.",
+    ),
+    "mcp_source.tools.discovered": AuditEvent(
+        "mcp_source.tools.discovered",
+        "mutation",
+        "Agnes listed an enabled MCP source's tools after a connect and registered the ones it did not know.",
     ),
     "sharepoint_connection.scope_remove": AuditEvent(
         "sharepoint_connection.scope_remove",
@@ -1570,6 +1597,44 @@ CATALOG: dict[str, AuditEvent] = {
         "knowledge.search",
         "read",
         "A combined search ran across documents, the knowledge base, and the table catalog.",
+    ),
+    "source_access.refused": AuditEvent(
+        "source_access.refused", "read", "A source-native (passthrough) data request was refused with a structured reason."
+    ),
+    "source_access.token_refresh_failed": AuditEvent(
+        "source_access.token_refresh_failed",
+        "auth",
+        "Renewing a user's delegated source credential failed (revoked grant, or the provider was unreachable).",
+    ),
+    "source_access.credential_rejected": AuditEvent(
+        "source_access.credential_rejected",
+        "auth",
+        "The source rejected a user's delegated credential during a read; params.marked says whether it was marked expired.",
+    ),
+    "source_access.materialize_skipped": AuditEvent(
+        "source_access.materialize_skipped",
+        "system",
+        "A scheduled materialization of a BigQuery table was skipped because BigQuery reads as each person (passthrough).",
+    ),
+    "source_access.connect": AuditEvent(
+        "source_access.connect",
+        "auth",
+        "A user connected their own source account (e.g. Google for BigQuery passthrough) after a verified identity match, through the connect flow or Google sign-in.",
+    ),
+    "source_access.connect_refused": AuditEvent(
+        "source_access.connect_refused",
+        "auth",
+        "A user's attempt to connect their own source account, through the connect flow or Google sign-in, was refused (identity mismatch, cross-session or replayed state).",
+    ),
+    "source_access.session_private": AuditEvent(
+        "source_access.session_private",
+        "mutation",
+        "A chat session became private to its starter before its first read under their own source credential.",
+    ),
+    "source_access.disconnect": AuditEvent(
+        "source_access.disconnect",
+        "mutation",
+        "A user disconnected their own source account; the stored credential was deleted and revoked best effort.",
     ),
     "mcp_oauth.connect": AuditEvent(
         "mcp_oauth.connect", "auth", "A user completed an MCP source's OAuth authorization-code exchange."

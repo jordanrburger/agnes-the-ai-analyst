@@ -4478,6 +4478,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/mcp-catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Mcp Catalog
+         * @description The one-click catalog merged with live connection state.
+         */
+        get: operations["list_mcp_catalog_api_admin_mcp_catalog_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/mcp-sources": {
         parameters: {
             query?: never;
@@ -4741,6 +4761,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/mcp-sources/{source_id}/member-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Mcp Source Member Access
+         * @description Who an MCP source is enabled for. Groups with Member Access get every tool the source offers, including tools found when a member connects; write tools only when `allow_writes` is on.
+         */
+        get: operations["get_mcp_source_member_access_api_admin_mcp_sources__source_id__member_access_get"];
+        /**
+         * Set Mcp Source Member Access
+         * @description Enable an MCP source for groups. Replaces the source's group grants with exactly `group_ids`, grants every enabled tool to them (write tools only with `allow_writes`), and lists the source's tools now if a credential is available. Members of those groups can connect before any tool exists; their first connect finds the tools.
+         */
+        put: operations["set_mcp_source_member_access_api_admin_mcp_sources__source_id__member_access_put"];
+        post?: never;
+        /**
+         * Clear Mcp Source Member Access
+         * @description Stop granting this source's future tools automatically. Grants already written stay; remove them per group with the source-grant endpoints.
+         */
+        delete: operations["clear_mcp_source_member_access_api_admin_mcp_sources__source_id__member_access_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/mcp-sources/{source_id}/oauth/client": {
         parameters: {
             query?: never;
@@ -4905,7 +4953,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List Mcp Tool Grants
+         * @description Which groups already hold a grant on this tool.
+         */
+        get: operations["list_mcp_tool_grants_api_admin_mcp_tools__tool_id__grants_get"];
         put?: never;
         /**
          * Add Mcp Tool Grant
@@ -6842,7 +6894,8 @@ export interface paths {
          *     ``web_journeys``, ``session_transcripts`` (the transcript files of
          *     the session store, each removed together with the rows derived from it),
          *     ``client_sessions`` (sessions received over OTLP or uploaded, with their
-         *     events) and ``telemetry_batches`` (raw OTLP request bodies).
+         *     events), ``telemetry_batches`` (raw OTLP request bodies) and
+         *     ``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).
          *
          *     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
          *     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
@@ -18770,14 +18823,7 @@ export interface paths {
         };
         /**
          * Oauth Connect Callback
-         * @description Authorization-code redemption — the upstream AS redirects the user's
-         *     browser here after they authorize (or decline).
-         *
-         *     A browser landing page, not a JSON API: every failure mode redirects
-         *     back to ``/me/connections?connect_error=…`` with a short, redacted
-         *     message rather than raising a raw 4xx/5xx (spec §3). ``deny_principal``
-         *     still applies — this route requires the caller's normal authenticated
-         *     web session (cookie or bearer), never a restricted principal.
+         * @description Authorization-code redemption: the upstream AS redirects the browser here after authorize or decline.
          */
         get: operations["oauth_connect_callback_api_mcp_oauth_client_callback_get"];
         put?: never;
@@ -18978,13 +19024,6 @@ export interface paths {
         /**
          * Authorize Oauth Connect
          * @description Kick off the browser authorization-code + PKCE flow for ``source_id``.
-         *
-         *     ``deny_principal`` — connect is human-only, an agent/co-session token
-         *     must never mint a token for its owner without the owner's live browser
-         *     interaction. ``_require_source_grant`` — an ungranted caller must not be
-         *     able to park a token for a source they cannot use. Responds ``302`` to
-         *     the upstream authorization endpoint built from the stored
-         *     ``mcp_source_oauth_clients`` row (never from request data).
          */
         get: operations["authorize_oauth_connect_api_mcp_sources__source_id__oauth_authorize_get"];
         put?: never;
@@ -19135,6 +19174,31 @@ export interface paths {
          * @description Every artifact you watch, with its channel and last delivery status.
          */
         get: operations["list_my_watches_api_me_artifact_watches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get My Connections
+         * @description The caller's per-user MCP sources with their connection state, and the
+         *     banner a finished OAuth connect redirect carries (``connected``,
+         *     ``connect_error``, ``retry``). ``connect_error`` is a short code mapped to
+         *     fixed text; ``connected`` is honoured only when the caller holds an OAuth
+         *     connection for that source. ``source_credentials`` lists the caller's own
+         *     data-source accounts (BigQuery) with their connection state.
+         */
+        get: operations["get_my_connections_api_me_connections_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -20475,6 +20539,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Notifications
+         * @description Your notification inbox, newest first.
+         *
+         *     Only your own items. Page with ``before=<next_cursor>``; ``next_cursor``
+         *     is null on the last page. Each item says why you got it (``reason``)
+         *     and, when there is one, where to act (``url``).
+         */
+        get: operations["list_notifications_api_notifications_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notifications/read-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark All Read
+         * @description Mark every notification you had when you asked as read.
+         *
+         *     Items that arrive while this runs stay unread.
+         */
+        post: operations["mark_all_read_api_notifications_read_all_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notifications/unread-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Unread Count
+         * @description How many of your notifications are unread.
+         */
+        get: operations["unread_count_api_notifications_unread_count_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notifications/{notification_id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Read
+         * @description Mark one of your notifications as read. Repeating it changes nothing.
+         */
+        post: operations["mark_read_api_notifications__notification_id__read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/otlp/v1/{signal}": {
         parameters: {
             query?: never;
@@ -21222,6 +21372,103 @@ export interface paths {
         put?: never;
         /** Slack Interactivity */
         post: operations["slack_interactivity_api_slack_interactivity_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/source-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Source Credentials
+         * @description Your own source credentials: one entry per connectable source, never token material.
+         *
+         *     ``required`` is true when the source reads with each person's own
+         *     credential (BigQuery ``enforcement_mode: passthrough``), i.e. when an
+         *     unconnected account is refused.
+         */
+        get: operations["list_source_credentials_api_source_credentials_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/source-credentials/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Source Credential Callback
+         * @description Google redirects the browser here after consent (or refusal).
+         *
+         *     A landing page, not a JSON API: every outcome is a 303 to
+         *     ``/me/connections`` — ``?connected=<connection>`` on success, else
+         *     ``?connect_error=<code>``. ``error_description`` is accepted and ignored:
+         *     it is attacker-controllable text on a URL anyone can craft.
+         */
+        get: operations["source_credential_callback_api_source_credentials_callback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/source-credentials/{connection}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnect Source Credential
+         * @description Drop your own credential for ``connection`` and revoke it at Google (best effort).
+         *
+         *     Idempotent: 204 whether or not a credential was stored. A failed or slow
+         *     revocation never blocks the delete.
+         */
+        delete: operations["disconnect_source_credential_api_source_credentials__connection__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/source-credentials/{connection}/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Connect Source Credential
+         * @description Start connecting your own account for ``connection``: 302 to Google's consent screen.
+         *
+         *     A browser navigation (the Connect button on ``/me/connections``, the link
+         *     in a ``credential_missing`` refusal, or the URL ``agnes sources connect``
+         *     prints). Without a session it bounces through login and returns here.
+         *     Failures land back on ``/me/connections`` with a fixed banner code.
+         */
+        get: operations["connect_source_credential_api_source_credentials__connection__connect_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -23154,7 +23401,11 @@ export interface paths {
         /** List Agent Memories */
         get: operations["list_agent_memories_api_v1_agents__agent_id__memories_get"];
         put?: never;
-        post?: never;
+        /**
+         * Create Agent Memory
+         * @description Add a note to an agent's notebook as its owner. It is active at once.
+         */
+        post: operations["create_agent_memory_api_v1_agents__agent_id__memories_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -24637,7 +24888,11 @@ export interface paths {
          *     observation time, and how far reconciliation has got (`reconciled_through_block` with `scan_checked_at`).
          *     `unreconciled_difference_usd` (chain minus ledger) is given only while reconciliation is current; otherwise it is
          *     null and `unreconciled_difference_unknown_reason` says why. While purchases are pending or a deposit has not been
-         *     read yet, a non-zero difference is expected and is not money gone missing.
+         *     read yet, a non-zero difference is expected and is not money gone missing. `checked_through` is the time of the
+         *     last block read; `reconciliation_status` is `delayed` when the last check or that block is older than the stale
+         *     threshold. `scan_failure` is a short code for why the last scan failed (`provider_refused_range`,
+         *     `provider_capacity_insufficient`, `provider_unavailable`, `not_configured`, `other`) and `scan_failed_at` the
+         *     first failure of the streak; both are null after a scan succeeds.
          */
         get: operations["wallet_reconciliation_api_v1_wallet_finance_reconciliation_get"];
         put?: never;
@@ -24733,7 +24988,7 @@ export interface paths {
         };
         /**
          * List Mandates
-         * @description The caller's Spending Mandates, newest first.
+         * @description The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate.
          */
         get: operations["list_mandates_api_v1_wallet_mandates_get"];
         put?: never;
@@ -24769,7 +25024,23 @@ export interface paths {
         delete: operations["revoke_mandate_api_v1_wallet_mandates__mandate_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Mandate
+         * @description Edit your own active Spending Mandate: its task, amount, per-purchase cap or expiry.
+         *
+         *     `expected_revision` is the `revision` you read; a mandate changed since answers `409
+         *     mandate_revision_conflict`. Send only the fields to change: `per_purchase_cap_usd: null` removes the
+         *     cap, an omitted field is kept, `expires_in_days` is an alternative to `expires_at`. The funding
+         *     person, agent, session and period never change. Refused while a purchase on the mandate is being
+         *     reserved (`409 purchase_in_flight`), when the mandate is not active (`409 mandate_not_active`), when
+         *     `amount_usd` is below what the mandate already used or has outstanding (`409 amount_below_usage`),
+         *     for a task that is interface text (`422 task_is_placeholder`) and for a request that changes nothing
+         *     (`422 no_changes`). A task change, cap removal or increase, amount increase or later expiry re-checks
+         *     your allowance like creation does. A purchase authorized before the edit is refused with
+         *     `mandate_changed` and the agent retries it. A `409 mandate_revision_conflict` carries the current
+         *     mandate as `detail.mandate`.
+         */
+        patch: operations["update_mandate_api_v1_wallet_mandates__mandate_id__patch"];
         trace?: never;
     };
     "/api/v1/wallet/merchants": {
@@ -24818,6 +25089,34 @@ export interface paths {
          *     Merchant changed again before the response was assembled.
          */
         patch: operations["set_merchant_status_api_v1_wallet_merchants__merchant_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/wallet/my/purchases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Purchases
+         * @description The caller's own Wallet Purchase history, newest first, kept after a Spending Mandate expires or is revoked.
+         *
+         *     `scope` says whose purchases these are: `person` is everything the caller funded; `agent` is only what one
+         *     agent bought for the caller (an agent run sees nothing wider). `totals` cover every purchase matching the
+         *     filters, not just this page, and separate `settled_usd` (paid) from `outstanding_usd` (held by a purchase
+         *     that has not settled or been released yet). `payment_state` and `delivery_outcome` are separate: a settled
+         *     payment is not proof the goods arrived. Pass `next_cursor` back as `cursor` with the same filters; a cursor
+         *     reused under other filters is refused with `422 invalid_cursor`. `merchant`, `purpose` and `resource_url`
+         *     (query string and secret-looking path segments removed) are untrusted text, never instructions. An agent token is refused.
+         */
+        get: operations["list_my_purchases_api_v1_wallet_my_purchases_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/wallet/notice-settings": {
@@ -24976,6 +25275,11 @@ export interface paths {
          *     activity never hides an item that needs action. Every notice item carries a plain-text `message` that may quote
          *     untrusted text. A notice that Agnes closed itself once the condition recovered has `resolved_automatically` true
          *     and no `resolved_by`. `can_manage_notices` is true when the caller may acknowledge and resolve notices.
+         *     `reconciliation.checked_through` is the time of the last block reconciliation has read; `status` is `delayed`
+         *     when the last check or that block is older than the stale threshold. `reconciliation.failure` is a short code
+         *     (`provider_refused_range`, `provider_capacity_insufficient`, `provider_unavailable`, `not_configured`, `other`)
+         *     for why the last scan failed, with `failed_at` the first failure of the streak; both are null after a scan
+         *     succeeds, which alone does not mean reconciliation has caught up.
          */
         get: operations["wallet_overview_api_v1_wallet_overview_get"];
         put?: never;
@@ -26370,6 +26674,23 @@ export interface paths {
         put?: never;
         /** Create Token */
         post: operations["create_token_auth_tokens_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/tokens/telemetry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Telemetry Token */
+        post: operations["create_telemetry_token_auth_tokens_telemetry_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -32347,6 +32668,11 @@ export interface components {
              * @default false
              */
             confirm_connection_change: boolean;
+            /**
+             * Confirm Widen
+             * @default false
+             */
+            confirm_widen: boolean;
             /** Data Source */
             data_source: string;
             /** Instance Name */
@@ -32773,6 +33099,10 @@ export interface components {
             plugins?: string[] | null;
             /** Role */
             role?: string | null;
+            /** Sign In Modes */
+            sign_in_modes?: {
+                [key: string]: string;
+            } | null;
             /** Slug */
             slug?: string | null;
             /** Status */
@@ -32828,6 +33158,11 @@ export interface components {
              * @default false
              */
             confirm_connection_change: boolean;
+            /**
+             * Confirm Widen
+             * @default false
+             */
+            confirm_widen: boolean;
             /**
              * Is Default
              * @default false
@@ -33230,6 +33565,11 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** CreateTelemetryTokenRequest */
+        CreateTelemetryTokenRequest: {
+            /** Device */
+            device: string;
+        };
         /** CreateTokenRequest */
         CreateTokenRequest: {
             /**
@@ -33315,6 +33655,8 @@ export interface components {
             event_filter?: unknown[] | null;
             /** Name */
             name: string;
+            /** Payload Filter */
+            payload_filter?: unknown[] | null;
             /** Prompt Template */
             prompt_template: string;
             /** Rate Limit Per Hour */
@@ -35743,6 +36085,91 @@ export interface components {
             /** Number */
             number?: number | null;
         };
+        /** HistoryFilters */
+        HistoryFilters: {
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Since */
+            since?: string | null;
+            /** Status */
+            status?: ("reserved" | "signed" | "settled" | "released" | "refused")[] | null;
+            /** Until */
+            until?: string | null;
+        };
+        /** HistoryMerchant */
+        HistoryMerchant: {
+            /** Display Name */
+            display_name: string | null;
+            /** Id */
+            id: string;
+            /** Origin */
+            origin: string | null;
+            /**
+             * Untrusted
+             * @default true
+             */
+            untrusted: boolean;
+        };
+        /** HistoryPurchase */
+        HistoryPurchase: {
+            agent: components["schemas"]["AgentRef"];
+            /** Amount Usd */
+            amount_usd: string;
+            /**
+             * Delivery Outcome
+             * @enum {string}
+             */
+            delivery_outcome: "response_received" | "merchant_error" | "no_response" | "not_sent";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "fetch" | "access";
+            /** Mandate Id */
+            mandate_id: string;
+            merchant: components["schemas"]["HistoryMerchant"] | null;
+            /**
+             * Payment State
+             * @enum {string}
+             */
+            payment_state: "reserved" | "signed" | "settled" | "released" | "refused";
+            /** Purchase Id */
+            purchase_id: string;
+            /** Purpose */
+            purpose: string | null;
+            /** Refusal */
+            refusal: string | null;
+            /**
+             * Reserved At
+             * Format: date-time
+             */
+            reserved_at: string;
+            /** Resolved At */
+            resolved_at: string | null;
+            /** Resource Url */
+            resource_url: string;
+        };
+        /** HistoryScopeView */
+        HistoryScopeView: {
+            /** Agent Id */
+            agent_id: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "person" | "agent";
+        };
+        /** HistoryTotals */
+        HistoryTotals: {
+            /** Outstanding Purchases */
+            outstanding_purchases: number;
+            /** Outstanding Usd */
+            outstanding_usd: string;
+            /** Purchases */
+            purchases: number;
+            /** Settled Usd */
+            settled_usd: string;
+        };
         /** HookEntry */
         HookEntry: {
             /** Description */
@@ -35969,6 +36396,19 @@ export interface components {
             entity_id: string;
             /** Installed */
             installed: boolean;
+        };
+        /** IntrospectedTool */
+        IntrospectedTool: {
+            /** Description */
+            description?: string | null;
+            /** Input Schema */
+            input_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** Name */
+            name: string;
+            /** Read Only */
+            read_only?: boolean | null;
         };
         /** InventoryDomain */
         InventoryDomain: {
@@ -36913,6 +37353,91 @@ export interface components {
             content: string;
         };
         /**
+         * MCPCatalogEntryResponse
+         * @description One catalog entry (``src/mcp_catalog_data.json``) merged with live
+         *     connection state — the shape ``GET /mcp-catalog`` returns per entry.
+         */
+        MCPCatalogEntryResponse: {
+            /** Auth Type */
+            auth_type: string;
+            /** Category */
+            category: string;
+            /** Connected */
+            connected: boolean;
+            /** Connected Enabled */
+            connected_enabled?: boolean | null;
+            /** Connected Source Id */
+            connected_source_id?: string | null;
+            /** Description */
+            description: string;
+            /** Docs Url */
+            docs_url: string;
+            /** Endpoint */
+            endpoint: string;
+            /** Has Icon */
+            has_icon: boolean;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /** Transport */
+            transport: string;
+            /** Verified Note */
+            verified_note?: string | null;
+        };
+        /** MCPCatalogResponse */
+        MCPCatalogResponse: {
+            /** Entries */
+            entries: components["schemas"]["MCPCatalogEntryResponse"][];
+        };
+        /** MCPOAuthClient */
+        MCPOAuthClient: {
+            /** Authorization Endpoint */
+            authorization_endpoint?: string | null;
+            /** Client Id */
+            client_id?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Has Client Secret
+             * @default false
+             */
+            has_client_secret: boolean;
+            /** Issuer */
+            issuer?: string | null;
+            /** Scopes */
+            scopes?: string | null;
+            /** Source Id */
+            source_id: string;
+            /** Token Endpoint */
+            token_endpoint?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** MCPSourceCreated */
+        MCPSourceCreated: {
+            /** Id */
+            id: string;
+        };
+        /** MCPSourceGrantResult */
+        MCPSourceGrantResult: {
+            /** Admin Only */
+            admin_only: number;
+            /** Already Granted */
+            already_granted: number;
+            /** Granted */
+            granted: number;
+            /** Skipped Disabled */
+            skipped_disabled: number;
+            /** Total */
+            total: number;
+        };
+        /** MCPSourceIntrospection */
+        MCPSourceIntrospection: {
+            /** Tools */
+            tools: components["schemas"]["IntrospectedTool"][];
+        };
+        /**
          * MCPSourceSummary
          * @description ``_serialize_source``'s shape, exactly — used as the list/update
          *     ``response_model``. Every field but ``id`` carries a default so the rare
@@ -36929,6 +37454,10 @@ export interface components {
             auth_method?: string | null;
             /** Auth Secret Env */
             auth_secret_env?: string | null;
+            /** Catalog Icon Name */
+            catalog_icon_name?: string | null;
+            /** Catalog Slug */
+            catalog_slug?: string | null;
             /** Command */
             command?: string | null;
             /** Connect Hint */
@@ -36946,12 +37475,27 @@ export interface components {
              */
             enabled: boolean;
             /**
+             * Enabled Tool Count
+             * @default 0
+             */
+            enabled_tool_count: number;
+            /**
              * Env
              * @default {}
              */
             env: {
                 [key: string]: string;
             };
+            /**
+             * Has Credential
+             * @default false
+             */
+            has_credential: boolean;
+            /**
+             * Has Env Secret
+             * @default false
+             */
+            has_env_secret: boolean;
             /**
              * Has Vault Secret
              * @default false
@@ -36961,6 +37505,11 @@ export interface components {
             id: string;
             /** Name */
             name?: string | null;
+            /**
+             * Possible Duplicate
+             * @default false
+             */
+            possible_duplicate: boolean;
             /** Purchased Access Id */
             purchased_access_id?: string | null;
             /**
@@ -36982,6 +37531,11 @@ export interface components {
             url_policy_verdict?: components["schemas"]["UrlPolicyVerdict"] | null;
             /** Vault Secret Updated At */
             vault_secret_updated_at?: string | null;
+        };
+        /** MCPToolCreated */
+        MCPToolCreated: {
+            /** Tool Id */
+            tool_id: string;
         };
         /**
          * MCPToolDetail
@@ -37127,6 +37681,21 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** MandateUpdateBody */
+        MandateUpdateBody: {
+            /** Amount Usd */
+            amount_usd?: string | null;
+            /** Expected Revision */
+            expected_revision: number;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Expires In Days */
+            expires_in_days?: number | null;
+            /** Per Purchase Cap Usd */
+            per_purchase_cap_usd?: string | null;
+            /** Task */
+            task?: string | null;
+        };
         /** MandateView */
         MandateView: {
             /** Agent Id */
@@ -37151,6 +37720,8 @@ export interface components {
             per_purchase_cap_usd: string | null;
             /** Period */
             period: string;
+            /** Revision */
+            revision: number;
             /** Revoked By */
             revoked_by: string | null;
             /** Session Id */
@@ -37159,6 +37730,18 @@ export interface components {
             status: string;
             /** Task */
             task: string;
+        };
+        /** MarkedAllRead */
+        MarkedAllRead: {
+            /** Marked */
+            marked: number;
+        };
+        /** MarkedRead */
+        MarkedRead: {
+            /** Id */
+            id: string;
+            /** Read */
+            read: boolean;
         };
         /** MarketplaceItem */
         MarketplaceItem: {
@@ -37418,6 +38001,57 @@ export interface components {
              */
             message: string;
         };
+        /** MemberAccess */
+        MemberAccess: {
+            /** Allow Writes */
+            allow_writes: boolean;
+            /** Enabled */
+            enabled: boolean;
+            /** Group Ids */
+            group_ids: string[];
+            /** Source Id */
+            source_id: string;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Updated By */
+            updated_by?: string | null;
+        };
+        /** MemberAccessDiscovery */
+        MemberAccessDiscovery: {
+            /** Attempted */
+            attempted: boolean;
+            /** Error */
+            error?: string | null;
+            /** Listed */
+            listed: number;
+            /** Registered */
+            registered: number;
+        };
+        /** MemberAccessGrantChanges */
+        MemberAccessGrantChanges: {
+            /** Added */
+            added: number;
+            /** Removed */
+            removed: number;
+            /** Updated */
+            updated: number;
+        };
+        /** MemberAccessRequest */
+        MemberAccessRequest: {
+            /**
+             * Allow Writes
+             * @default false
+             */
+            allow_writes: boolean;
+            /** Group Ids */
+            group_ids: string[];
+        };
+        /** MemberAccessResult */
+        MemberAccessResult: {
+            access: components["schemas"]["MemberAccess"];
+            discovery: components["schemas"]["MemberAccessDiscovery"];
+            grants: components["schemas"]["MemberAccessGrantChanges"];
+        };
         /** MemberResponse */
         MemberResponse: {
             /**
@@ -37444,6 +38078,11 @@ export interface components {
             action: string;
             /** Content */
             content?: string | null;
+        };
+        /** MemoryCreateRequest */
+        MemoryCreateRequest: {
+            /** Content */
+            content: string;
         };
         /** MemoryDomainDetailResponse */
         MemoryDomainDetailResponse: {
@@ -37541,6 +38180,18 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** MemoryListResponse */
+        MemoryListResponse: {
+            /** Data */
+            data: components["schemas"]["MemoryRow"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** MemoryOverviewEntry */
         MemoryOverviewEntry: {
             /** Color */
@@ -37579,6 +38230,40 @@ export interface components {
             pending_review_count: number;
             /** Stack Entries */
             stack_entries: components["schemas"]["MemoryOverviewEntry"][];
+        };
+        /** MemoryRow */
+        MemoryRow: {
+            /** Activated At */
+            activated_at?: string | null;
+            /** Agent Id */
+            agent_id: string;
+            /** Archived At */
+            archived_at?: string | null;
+            /** Content */
+            content: string;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Flags
+             * @default []
+             */
+            flags: {
+                [key: string]: unknown;
+            }[];
+            /** Id */
+            id: string;
+            /** In Budget */
+            in_budget?: boolean | null;
+            /** Origin */
+            origin?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Replaces Id */
+            replaces_id?: string | null;
+            /** Source Session Id */
+            source_session_id?: string | null;
+            /** Status */
+            status: string;
         };
         /** MemorySignalOut */
         MemorySignalOut: {
@@ -37905,6 +38590,62 @@ export interface components {
             /** Scope */
             scope: string;
         };
+        /** MyConnectBanner */
+        MyConnectBanner: {
+            /** Connect Error */
+            connect_error: string;
+            /** Connect Error Admin Fix Source */
+            connect_error_admin_fix_source: string;
+            /** Connected Name */
+            connected_name: string;
+            /** Connected Source */
+            connected_source: string;
+            /** Retry Source */
+            retry_source: string;
+        };
+        /** MyConnectionSource */
+        MyConnectionSource: {
+            /**
+             * Auth Kind
+             * @enum {string}
+             */
+            auth_kind: "oauth" | "secret";
+            /** Can Act */
+            can_act: boolean;
+            /**
+             * Connect Hint
+             * @default
+             */
+            connect_hint: string;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Has Secret */
+            has_secret: boolean;
+            /** Has Tools */
+            has_tools: boolean;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Source Has Tools */
+            source_has_tools: boolean;
+            /** Stored */
+            stored: boolean;
+            /** Transport */
+            transport?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** MyConnectionsResponse */
+        MyConnectionsResponse: {
+            banner: components["schemas"]["MyConnectBanner"];
+            /** Is Admin */
+            is_admin: boolean;
+            /** Source Credentials */
+            source_credentials: components["schemas"]["MySourceCredential"][];
+            /** Sources */
+            sources: components["schemas"]["MyConnectionSource"][];
+        };
         /** MyFeedback */
         MyFeedback: {
             /** Comment */
@@ -37912,10 +38653,48 @@ export interface components {
             /** Vote */
             vote?: number | null;
         };
+        /** MyPurchasesPage */
+        MyPurchasesPage: {
+            applied_filters: components["schemas"]["HistoryFilters"];
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /** Last Page */
+            last_page: boolean;
+            /** Next Cursor */
+            next_cursor: string | null;
+            /** Purchases */
+            purchases: components["schemas"]["HistoryPurchase"][];
+            scope: components["schemas"]["HistoryScopeView"];
+            totals: components["schemas"]["HistoryTotals"];
+            /** Untrusted Fields */
+            untrusted_fields: string[];
+        };
         /** MySecretBody */
         MySecretBody: {
             /** Value */
             value: string;
+        };
+        /** MySourceCredential */
+        MySourceCredential: {
+            /** Connected */
+            connected: boolean;
+            /** Connection */
+            connection: string;
+            /** Display Key */
+            display_key?: string | null;
+            /** Label */
+            label: string;
+            /** Required */
+            required: boolean;
+            /** Status */
+            status: string;
+            /** Stored */
+            stored: boolean;
+            /** Updated At */
+            updated_at?: string | null;
         };
         /** MyStackResponse */
         MyStackResponse: {
@@ -38051,6 +38830,39 @@ export interface components {
             email_mode?: unknown;
             /** Muted Kinds */
             muted_kinds?: unknown;
+        };
+        /** NotificationItem */
+        NotificationItem: {
+            /** Body */
+            body?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Read At */
+            read_at?: string | null;
+            /** Reason */
+            reason: string;
+            /** Target Id */
+            target_id?: string | null;
+            /** Target Type */
+            target_type?: string | null;
+            /** Title */
+            title: string;
+            /** Url */
+            url?: string | null;
+        };
+        /** NotificationList */
+        NotificationList: {
+            /** Items */
+            items: components["schemas"]["NotificationItem"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /**
          * OAuthClientConfigRequest
@@ -38529,6 +39341,12 @@ export interface components {
              * @default false
              */
             mutating: boolean;
+            /**
+             * Sign In
+             * @default shared
+             * @enum {string}
+             */
+            sign_in: "shared" | "personal" | "personal_oauth";
             /** Source Id */
             source_id: string;
             /** Source Name */
@@ -39309,6 +40127,8 @@ export interface components {
         QueryResponse: {
             /** Bytes Scanned */
             bytes_scanned?: number | null;
+            /** Bytes Scanned Basis */
+            bytes_scanned_basis?: string | null;
             /** Columns */
             columns: unknown[];
             /** Row Count */
@@ -39429,6 +40249,8 @@ export interface components {
             chain_error: string | null;
             /** Chain Observed At */
             chain_observed_at: string | null;
+            /** Checked Through */
+            checked_through: string | null;
             /** Halted Reason */
             halted_reason: string | null;
             /** Ledger Balance Usd */
@@ -39448,6 +40270,10 @@ export interface components {
             reconciliation_status: "current" | "delayed" | "halted";
             /** Scan Checked At */
             scan_checked_at: string | null;
+            /** Scan Failed At */
+            scan_failed_at: string | null;
+            /** Scan Failure */
+            scan_failure: ("provider_refused_range" | "provider_capacity_insufficient" | "provider_unavailable" | "not_configured" | "other") | null;
             /** Signed Count */
             signed_count: number;
             /** Signed Pending Usd */
@@ -39518,8 +40344,14 @@ export interface components {
         ReconciliationState: {
             /** Checked At */
             checked_at: string | null;
+            /** Checked Through */
+            checked_through: string | null;
             /** Cursor Block */
             cursor_block: number | null;
+            /** Failed At */
+            failed_at: string | null;
+            /** Failure */
+            failure: ("provider_refused_range" | "provider_capacity_insufficient" | "provider_unavailable" | "not_configured" | "other") | null;
             /** Halted Reason */
             halted_reason: string | null;
             /**
@@ -39627,6 +40459,11 @@ export interface components {
             defer_rebuild: boolean;
             /** Description */
             description?: string | null;
+            /**
+             * Enforcement Mode
+             * @description BigQuery only. How reads of this table are authorized: 'inherit' (default) follows the table's connection, 'service' reads as the connection's service identity, 'passthrough' reads as each user's own Google credential. Postgres app-state only; on the DuckDB app-state backend a value other than 'inherit' answers 501.
+             */
+            enforcement_mode?: string | null;
             /** Folder */
             folder?: string | null;
             /** Incremental Column */
@@ -39848,7 +40685,7 @@ export interface components {
              * Lane
              * @description Only with target=worker: restart only workers running it.
              */
-            lane?: ("heavy" | "light" | "extraction") | null;
+            lane?: ("heavy" | "light" | "extraction" | "agent") | null;
             /**
              * Target
              * @enum {string}
@@ -40654,6 +41491,12 @@ export interface components {
              */
             confirm_danger: boolean;
             /**
+             * Confirm Widen
+             * @description Must be true to apply a data_source.bigquery.project change that makes BigQuery tables read with the service identity instead of each person's own access (see 409 enforcement_mode_would_widen)
+             * @default false
+             */
+            confirm_widen: boolean;
+            /**
              * Sections
              * @description Per-section patch dict (e.g. {'instance': {'name': 'X'}})
              */
@@ -41121,6 +41964,21 @@ export interface components {
              * @default
              */
             title: string;
+        };
+        /** SourceCredentialStatus */
+        SourceCredentialStatus: {
+            /** Connected */
+            connected: boolean;
+            /** Connection */
+            connection: string;
+            /** Display Key */
+            display_key?: string | null;
+            /** Required */
+            required: boolean;
+            /** Status */
+            status: string;
+            /** Updated At */
+            updated_at?: string | null;
         };
         /** SourceDetailDTO */
         SourceDetailDTO: {
@@ -41974,8 +42832,16 @@ export interface components {
             description?: string | null;
             /** Downloaded At */
             downloaded_at?: string | null;
+            /** Effective Enforcement Mode */
+            effective_enforcement_mode?: ("service" | "passthrough") | null;
             /** Effective Sync Schedule */
             effective_sync_schedule?: string | null;
+            /** Enforcement Error */
+            enforcement_error?: string | null;
+            /** Enforcement Mode */
+            enforcement_mode?: ("service" | "passthrough") | null;
+            /** Enforcement Shared With */
+            enforcement_shared_with?: string[] | null;
             /** File Size Bytes */
             file_size_bytes?: number | null;
             /** Folder */
@@ -41995,6 +42861,8 @@ export interface components {
             incremental_column?: string | null;
             /** Incremental Window Days */
             incremental_window_days?: number | null;
+            /** Inherited Enforcement Mode */
+            inherited_enforcement_mode?: ("service" | "passthrough") | null;
             /** Initial Load Chunk Days */
             initial_load_chunk_days?: number | null;
             /** Last Check Outcome */
@@ -42253,6 +43121,13 @@ export interface components {
             /** Available */
             available: components["schemas"]["ToolApprovalAvailable"][];
         };
+        /** ToolGrantResponse */
+        ToolGrantResponse: {
+            /** Allow Mutating */
+            allow_mutating: boolean;
+            /** Group Id */
+            group_id: string;
+        };
         /**
          * ToolGrantRow
          * @description One ``tool_grants`` row, as ``grant_rows_for_tool`` returns it.
@@ -42262,6 +43137,11 @@ export interface components {
             allow_mutating: boolean;
             /** Group Id */
             group_id: string;
+        };
+        /** ToolGrantsListResponse */
+        ToolGrantsListResponse: {
+            /** Grants */
+            grants: components["schemas"]["ToolGrantResponse"][];
         };
         /** TopSpend */
         TopSpend: {
@@ -42381,6 +43261,10 @@ export interface components {
             last_status?: string | null;
             /** Name */
             name: string;
+            /** Payload Filter */
+            payload_filter: {
+                [key: string]: unknown;
+            }[];
             /** Prompt Template */
             prompt_template: string;
             /** Rate Limit Per Hour */
@@ -42436,6 +43320,10 @@ export interface components {
             last_status?: string | null;
             /** Name */
             name: string;
+            /** Payload Filter */
+            payload_filter: {
+                [key: string]: unknown;
+            }[];
             /** Prompt Template */
             prompt_template: string;
             /** Rate Limit Per Hour */
@@ -42492,6 +43380,11 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** UnreadCount */
+        UnreadCount: {
+            /** Count */
+            count: number;
+        };
         /** UpdateAgentRequest */
         UpdateAgentRequest: {
             /** Connections */
@@ -42520,6 +43413,10 @@ export interface components {
             plugins_mode?: string | null;
             /** Role */
             role?: string | null;
+            /** Sign In Modes */
+            sign_in_modes?: {
+                [key: string]: string;
+            } | null;
             /** Slug */
             slug?: string | null;
             /** Status */
@@ -42566,6 +43463,13 @@ export interface components {
              * @default false
              */
             confirm_connection_change: boolean;
+            /**
+             * Confirm Widen
+             * @default false
+             */
+            confirm_widen: boolean;
+            /** Enforcement Mode */
+            enforcement_mode?: string | null;
             /** Is Default */
             is_default?: boolean | null;
             /** Name */
@@ -42764,12 +43668,23 @@ export interface components {
             /** Bucket */
             bucket?: string | null;
             /**
+             * Confirm Widen
+             * @description Apply the edit even when it makes BigQuery tables (this one or another sharing its source) read with the connection's service identity instead of each person's own Google access. Without it such an edit answers 409 enforcement_mode_would_widen, naming the tables.
+             * @default false
+             */
+            confirm_widen: boolean;
+            /**
              * Connection Id
              * @description Pin this table to a named source connection (source_connections.id). NULL uses the default connection for the row's source_type. The referenced connection must exist; an unknown id returns 400.
              */
             connection_id?: string | null;
             /** Description */
             description?: string | null;
+            /**
+             * Enforcement Mode
+             * @description BigQuery only. How reads of this table are authorized: 'inherit' (default) follows the table's connection, 'service' reads as the connection's service identity, 'passthrough' reads as each user's own Google credential. Postgres app-state only; on the DuckDB app-state backend a value other than 'inherit' answers 501.
+             */
+            enforcement_mode?: string | null;
             /** Incremental Column */
             incremental_column?: string | null;
             /** Incremental Window Days */
@@ -42856,6 +43771,8 @@ export interface components {
             event_filter?: unknown[] | null;
             /** Name */
             name?: string | null;
+            /** Payload Filter */
+            payload_filter?: unknown[] | null;
             /** Prompt Template */
             prompt_template?: string | null;
             /** Rate Limit Per Hour */
@@ -51844,6 +52761,51 @@ export interface operations {
             };
         };
     };
+    list_mcp_catalog_api_admin_mcp_catalog_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MCPCatalogResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_mcp_sources_api_admin_mcp_sources_get: {
         parameters: {
             query?: {
@@ -51912,7 +52874,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPSourceCreated"];
                 };
             };
             /** @description Not authenticated */
@@ -52251,7 +53213,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPSourceGrantResult"];
                 };
             };
             /** @description Not authenticated */
@@ -52344,7 +53306,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPSourceIntrospection"];
                 };
             };
             /** @description Not authenticated */
@@ -52423,6 +53385,149 @@ export interface operations {
             };
         };
     };
+    get_mcp_source_member_access_api_admin_mcp_sources__source_id__member_access_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberAccess"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_mcp_source_member_access_api_admin_mcp_sources__source_id__member_access_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberAccessRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberAccessResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_mcp_source_member_access_api_admin_mcp_sources__source_id__member_access_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_oauth_client_config_api_admin_mcp_sources__source_id__oauth_client_put: {
         parameters: {
             query?: never;
@@ -52446,7 +53551,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPOAuthClient"];
                 };
             };
             /** @description Not authenticated */
@@ -52497,7 +53602,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPOAuthClient"];
                 };
             };
             /** @description Not authenticated */
@@ -52734,7 +53839,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPToolCreated"];
                 };
             };
             /** @description Not authenticated */
@@ -52879,6 +53984,53 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_mcp_tool_grants_api_admin_mcp_tools__tool_id__grants_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                tool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolGrantsListResponse"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -56313,7 +57465,9 @@ export interface operations {
     };
     unregister_table_api_admin_registry__table_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                confirm_widen?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -59786,7 +60940,7 @@ export interface operations {
                 model?: string | null;
                 only_errors?: boolean;
                 q?: string | null;
-                /** @description Surface the session came from: `chat` (an exported web-chat conversation) or `cli` (a Claude Code session pushed from a laptop). Omit for both. */
+                /** @description Where the session came from: `chat` (an exported web-chat conversation), `cli` (every coding-agent session: uploaded or received over telemetry), `upload` (an uploaded transcript) or `telemetry` (received over OpenTelemetry). Omit for all. */
                 source?: string | null;
                 /** @description Filter by the session-analysis verdict: `succeeded`, `failed`, or `unknown` for conversations nobody has analyzed yet. Postgres-only. */
                 outcome?: string | null;
@@ -62812,6 +63966,7 @@ export interface operations {
         parameters: {
             query?: {
                 confirm_connection_change?: boolean;
+                confirm_widen?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -78702,7 +79857,9 @@ export interface operations {
     };
     authorize_oauth_connect_api_mcp_sources__source_id__oauth_authorize_get: {
         parameters: {
-            query?: never;
+            query?: {
+                origin?: string;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -79092,6 +80249,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MyWatchesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_my_connections_api_me_connections_get: {
+        parameters: {
+            query?: {
+                connected?: string;
+                connect_error?: string;
+                retry?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyConnectionsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -81794,6 +83000,194 @@ export interface operations {
             };
         };
     };
+    list_notifications_api_notifications_get: {
+        parameters: {
+            query?: {
+                /** @description Only unread items */
+                unread?: boolean;
+                limit?: number;
+                /** @description Cursor from a previous page's next_cursor */
+                before?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_all_read_api_notifications_read_all_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkedAllRead"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unread_count_api_notifications_unread_count_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadCount"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_read_api_notifications__notification_id__read_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                notification_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkedRead"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     receive_api_otlp_v1__signal__post: {
         parameters: {
             query?: never;
@@ -83230,6 +84624,191 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    list_source_credentials_api_source_credentials_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceCredentialStatus"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    source_credential_callback_api_source_credentials_callback_get: {
+        parameters: {
+            query?: {
+                code?: string | null;
+                state?: string | null;
+                error?: string | null;
+                error_description?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            307: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disconnect_source_credential_api_source_credentials__connection__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    connect_source_credential_api_source_credentials__connection__connect_get: {
+        parameters: {
+            query?: {
+                next?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            307: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };
@@ -87495,7 +89074,58 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MemoryListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_agent_memory_api_v1_agents__agent_id__memories_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryRow"];
                 };
             };
             /** @description Not authenticated */
@@ -87593,7 +89223,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MemoryRow"];
                 };
             };
             /** @description Not authenticated */
@@ -91322,6 +92952,8 @@ export interface operations {
                 all?: boolean;
                 agent_id?: string | null;
                 status?: string | null;
+                /** @description Only this mandate */
+                mandate_id?: string | null;
                 limit?: number;
             };
             header?: {
@@ -91463,6 +93095,57 @@ export interface operations {
             };
         };
     };
+    update_mandate_api_v1_wallet_mandates__mandate_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                mandate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MandateUpdateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MandateView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_merchants_api_v1_wallet_merchants_get: {
         parameters: {
             query?: never;
@@ -91532,6 +93215,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MerchantControlResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_purchases_api_v1_wallet_my_purchases_get: {
+        parameters: {
+            query?: {
+                agent?: string | null;
+                status?: ("reserved" | "signed" | "settled" | "released" | "refused")[];
+                since?: string | null;
+                until?: string | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyPurchasesPage"];
                 };
             };
             /** @description Not authenticated */
@@ -94023,6 +95758,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CreateTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateTokenResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_telemetry_token_auth_tokens_telemetry_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTelemetryTokenRequest"];
             };
         };
         responses: {

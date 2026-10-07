@@ -456,6 +456,7 @@ def manager(tmp_path: Path, monkeypatch) -> ChatManager:
     )
     provider = MagicMock()
     provider.spawn = AsyncMock()
+    monkeypatch.setattr("src.repositories.chat_session_repo", lambda: repo)
     return ChatManager(
         provider=provider,
         workdir_mgr=workdir_mgr,
