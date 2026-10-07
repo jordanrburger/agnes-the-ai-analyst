@@ -1447,6 +1447,44 @@ const Tip = (() => {
 
 Tip.bind();
 
+function _ensureThreadMoreMenu(header) {
+  if (!header || header.querySelector(".cloud-chat-thread-more") || !window.chatRowMenu) return;
+  const filesBtn = $("chat-session-files");
+  const copyBtn = $("chat-copy-transcript");
+  const btn = window.chatRowMenu.trigger({
+    label: "this conversation",
+    heading: () => {
+      const chip = $("chat-thread-agent");
+      const name = chip && !chip.hidden
+        ? (chip.querySelector(".cloud-chat-thread-agent-name") || chip).textContent.trim()
+        : "";
+      return { title: ($("chat-thread-title")?.textContent || "").trim(), subtitle: name ? `with ${name}` : "" };
+    },
+    actions: () => {
+      const badge = $("chat-files-count");
+      const count = badge && !badge.hidden ? badge.textContent.trim() : "";
+      return [
+        filesBtn && {
+          id: "files",
+          label: "Session files",
+          meta: count,
+          run: () => {
+            filesBtn.click();
+            const heading = $("chat-files-title");
+            if (heading && filesBtn.getAttribute("aria-expanded") === "true") {
+              heading.tabIndex = -1;
+              heading.focus();
+            }
+          },
+        },
+        copyBtn && { id: "copy", label: "Copy transcript", run: () => copyBtn.click() },
+      ];
+    },
+  });
+  btn.classList.add("cloud-chat-thread-more");
+  header.appendChild(btn);
+}
+
 /** Set the title strip above the messages area. Pass ``null`` to
  *  hide it (empty-state / new-chat shell), pass a string to show it.
  *  Long titles ellipsis via CSS. */
@@ -1457,6 +1495,7 @@ function setThreadTitle(title) {
   if (title) {
     node.textContent = title;
     header.hidden = false;
+    _ensureThreadMoreMenu(header);
   } else {
     header.hidden = true;
   }
@@ -5180,7 +5219,10 @@ function _syncAgentIdentity() {
     if (window.agentMark.register(meta)) badge.appendChild(window.agentMark.el(meta));
     const who = window.agentMark.label(meta, window.agentMark.brand());
     // textContent, not a template into innerHTML: the name is user-authored.
-    badge.appendChild(document.createTextNode(who));
+    const name = document.createElement("span");
+    name.className = "cloud-chat-thread-agent-name";
+    name.textContent = who;
+    badge.appendChild(name);
     badge.title = meta.agent_deleted
       ? `${meta.agent_name} has been removed — this is what it answered before it was`
       : `This conversation runs as ${who} — start a new chat to talk to someone else`;
@@ -8176,7 +8218,7 @@ function renderMessage(m) {
 // visual indicator (↑/↓) mirror the state so screen readers and
 // sighted users agree on what's sorted.
 
-function enhanceTables(root) {
+function enhanceTables(root, { scrollCue = true } = {}) {
   if (!root) return;
   for (const table of root.querySelectorAll("table")) {
     if (table.dataset.tblEnhanced === "1") continue;
@@ -8193,6 +8235,12 @@ function enhanceTables(root) {
       wrap.className = "cloud-chat-table-wrap";
       table.parentNode.insertBefore(wrap, table);
       wrap.appendChild(table);
+    }
+    if (scrollCue) {
+      table.parentElement.classList.add("data-table-wrap");
+      if (window.AgnesTableScrollCue && window.AgnesTableScrollCue.watch) {
+        window.AgnesTableScrollCue.watch(table.parentElement);
+      }
     }
 
     const thead = table.querySelector("thead");
@@ -11457,7 +11505,7 @@ function _renderToolResultPreview(result, toolName, isError) {
     try {
       previewBody.innerHTML = renderMarkdownSafe(preview);
       enhanceCodeBlocks(previewBody);
-      enhanceTables(previewBody);
+      enhanceTables(previewBody, { scrollCue: false });
     } catch (_) {
       previewBody.textContent = preview;
     }
@@ -11474,7 +11522,7 @@ function _renderToolResultPreview(result, toolName, isError) {
       try {
         full.innerHTML = renderMarkdownSafe(result);
         enhanceCodeBlocks(full);
-        enhanceTables(full);
+        enhanceTables(full, { scrollCue: false });
       } catch (_) {
         const pre = document.createElement("pre");
         pre.textContent = result;
@@ -11672,7 +11720,7 @@ function _coerceToTablePreview(result) {
         tableWrap.replaceChildren(
           _buildResultTable(columns, expanded ? rows.slice(0, _TOOL_RESULT_FULL_ROWS_MAX) : preview)
         );
-        enhanceTables(tableWrap);
+        enhanceTables(tableWrap, { scrollCue: false });
       },
       // Expanded there is nothing left to report unless the cap actually
       // dropped rows — in which case saying so is the point.
@@ -11714,7 +11762,7 @@ function _coerceToTablePreview(result) {
     }
   }
 
-  enhanceTables(wrap);
+  enhanceTables(wrap, { scrollCue: false });
   return wrap;
 }
 
@@ -16058,6 +16106,12 @@ if (_recoveredDraftAttachments.length) {
     if (!badge) return;
     badge.textContent = String(count);
     badge.hidden = count === 0;
+    const btn = $("chat-session-files");
+    if (btn) {
+      if (count > 0) btn.dataset.filesLabel = count === 1 ? "1 file" : `${count} files`;
+      else delete btn.dataset.filesLabel;
+      btn.setAttribute("aria-label", count > 0 ? `Session files, ${count}` : "Session files");
+    }
   }
 
   async function loadSessionFiles() {
