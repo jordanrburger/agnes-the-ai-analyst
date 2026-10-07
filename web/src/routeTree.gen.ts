@@ -17,6 +17,7 @@ import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as AdminAgentsRouteImport } from './routes/admin/agents'
 import { Route as AdminChatRouteImport } from './routes/admin/chat'
 import { Route as AdminDatabaseRouteImport } from './routes/admin/database'
+import { Route as AdminDatasourceCredentialsRouteImport } from './routes/admin/datasource-credentials'
 import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
 import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
 import { Route as AdminMarketplacesRouteImport } from './routes/admin/marketplaces'
@@ -100,6 +101,12 @@ const AdminDatabaseRoute = AdminDatabaseRouteImport.update({
   path: '/admin/database',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminDatasourceCredentialsRoute =
+  AdminDatasourceCredentialsRouteImport.update({
+    id: '/admin/datasource-credentials',
+    path: '/admin/datasource-credentials',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AdminIssuesRoute = AdminIssuesRouteImport.update({
   id: '/admin/issues',
   path: '/admin/issues',
@@ -327,6 +334,7 @@ export interface FileRoutesByFullPath {
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/chat': typeof AdminChatRoute
   '/admin/database': typeof AdminDatabaseRoute
+  '/admin/datasource-credentials': typeof AdminDatasourceCredentialsRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/marketplaces': typeof AdminMarketplacesRoute
@@ -379,6 +387,7 @@ export interface FileRoutesByTo {
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/chat': typeof AdminChatRoute
   '/admin/database': typeof AdminDatabaseRoute
+  '/admin/datasource-credentials': typeof AdminDatasourceCredentialsRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/marketplaces': typeof AdminMarketplacesRoute
@@ -432,6 +441,7 @@ export interface FileRoutesById {
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/chat': typeof AdminChatRoute
   '/admin/database': typeof AdminDatabaseRoute
+  '/admin/datasource-credentials': typeof AdminDatasourceCredentialsRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/marketplaces': typeof AdminMarketplacesRoute
@@ -486,6 +496,7 @@ export interface FileRouteTypes {
     | '/admin/agents'
     | '/admin/chat'
     | '/admin/database'
+    | '/admin/datasource-credentials'
     | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/marketplaces'
@@ -538,6 +549,7 @@ export interface FileRouteTypes {
     | '/admin/agents'
     | '/admin/chat'
     | '/admin/database'
+    | '/admin/datasource-credentials'
     | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/marketplaces'
@@ -590,6 +602,7 @@ export interface FileRouteTypes {
     | '/admin/agents'
     | '/admin/chat'
     | '/admin/database'
+    | '/admin/datasource-credentials'
     | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/marketplaces'
@@ -643,6 +656,7 @@ export interface RootRouteChildren {
   AdminAgentsRoute: typeof AdminAgentsRoute
   AdminChatRoute: typeof AdminChatRoute
   AdminDatabaseRoute: typeof AdminDatabaseRoute
+  AdminDatasourceCredentialsRoute: typeof AdminDatasourceCredentialsRoute
   AdminIssuesRoute: typeof AdminIssuesRoute
   AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
   AdminMarketplacesRoute: typeof AdminMarketplacesRoute
@@ -743,6 +757,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/database'
       fullPath: '/admin/database'
       preLoaderRoute: typeof AdminDatabaseRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/datasource-credentials': {
+      id: '/admin/datasource-credentials'
+      path: '/admin/datasource-credentials'
+      fullPath: '/admin/datasource-credentials'
+      preLoaderRoute: typeof AdminDatasourceCredentialsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/issues': {
@@ -1051,6 +1072,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminAgentsRoute: AdminAgentsRoute,
   AdminChatRoute: AdminChatRoute,
   AdminDatabaseRoute: AdminDatabaseRoute,
+  AdminDatasourceCredentialsRoute: AdminDatasourceCredentialsRoute,
   AdminIssuesRoute: AdminIssuesRoute,
   AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,
   AdminMarketplacesRoute: AdminMarketplacesRoute,

@@ -56,6 +56,13 @@
       "section_tabs": true
     },
     {
+      "path": "/admin/datasource-credentials",
+      "spa": false,
+      "title": "Instance secrets",
+      "chrome": "admin",
+      "admin": true
+    },
+    {
       "path": "/admin/studio",
       "spa": false,
       "title": "Studio",

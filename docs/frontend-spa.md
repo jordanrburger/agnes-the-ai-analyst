@@ -75,7 +75,11 @@ PR rather than letting it land ungated.
    `IndexPage` and `DetailPage` come from the `patterns` barrel; `FormPage` is
    imported from `patterns/FormPage`, so the DS form runtime it carries stays
    in the form page's own lazy chunk instead of the shared `patterns-*.js`
-   chunk every flipped page loads (see *Bundle budget* below).
+   chunk every flipped page loads (see *Bundle budget* below). `FormPage`
+   covers text, number, multiline, toggle, select, write-only secret
+   (stored / not stored, or pinned read-only by an environment variable) and
+   read-only fields, per-section badges and intro, and a "Test connection"
+   action; `/admin/datasource-credentials` is the reference consumer.
    Page-specific parts (columns, forms, API calls) live under
    `web/src/features/<page>/`. The archetype guard
    (`web/src/patterns/archetype-guard.test.ts`) fails a route whose root is
