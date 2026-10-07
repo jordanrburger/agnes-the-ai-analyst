@@ -888,9 +888,7 @@ class TestMemory:
             patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
             patch("cli.commands.agent.api_patch", return_value=_resp(200, approved)) as m,
         ):
-            result = runner.invoke(
-                app, ["agent", "memory", "approve", "research", "mem_1", "--content", "Edited text"]
-            )
+            result = runner.invoke(app, ["agent", "memory", "approve", "research", "mem_1", "--content", "Edited text"])
         assert result.exit_code == 0
         assert m.call_args.kwargs["json"] == {"action": "approve", "content": "Edited text"}
 
@@ -1601,7 +1599,6 @@ class TestRetryAndCancelSafety:
         assert "not cancelled" in result.output
         m_delete.assert_not_called()
 
-
     def test_ctrl_c_during_the_poll_sleep_names_the_job_and_does_not_cancel(self):
         job = {"id": "job_9", "status": "running"}
         with (
@@ -1721,7 +1718,18 @@ class TestJobPollingBounds:
             patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})),
         ):
             result = runner.invoke(
-                app, ["agent", "ask", "research", "hello world", "--timeout", "90", "--background", "--idempotency-key", "k-7"]
+                app,
+                [
+                    "agent",
+                    "ask",
+                    "research",
+                    "hello world",
+                    "--timeout",
+                    "90",
+                    "--background",
+                    "--idempotency-key",
+                    "k-7",
+                ],
             )
         assert (
             "agnes agent ask research <the same message> --idempotency-key k-7 --timeout 90 --background"
@@ -1781,3 +1789,208 @@ def test_poll_job_timeout_names_a_persistent_gateway_failure(capsys):
         agent_mod._poll_job("job_1", 6.0)
     err = capsys.readouterr().err
     assert "502 Bad Gateway from the proxy" in err and "not cancelled" in err
+
+
+class TestUpdate:
+    @pytest.mark.parametrize(
+        ("options", "payload"),
+        [
+            (["--name", "Renamed"], {"name": "Renamed"}),
+            (["--description", ""], {"description": None}),
+            (["--description", "Helpful"], {"description": "Helpful"}),
+            (["--clear-model", "--clear-budget"], {"model": None, "token_budget_monthly": None}),
+            (["--model", "claude-y", "--budget", "0"], {"model": "claude-y", "token_budget_monthly": 0}),
+            (
+                ["--role", "Analyst", "--tone", "Friendly", "--greeting", "Hello"],
+                {"role": "Analyst", "tone": "Friendly", "greeting": "Hello"},
+            ),
+            (["--status", "draft", "--memory-write-mode", "auto"], {"status": "draft", "memory_write_mode": "auto"}),
+            (
+                [
+                    "--plugins-mode",
+                    "all",
+                    "--connections-mode",
+                    "selected",
+                    "--tables-mode",
+                    "all",
+                    "--memory-mode",
+                    "selected",
+                ],
+                {
+                    "plugins_mode": "all",
+                    "connections_mode": "selected",
+                    "tables_mode": "all",
+                    "memory_mode": "selected",
+                },
+            ),
+        ],
+    )
+    def test_sends_only_supplied_fields(self, options, payload):
+        with (
+            patch("cli.commands.agent.api_get", return_value=_resp(200, {"data": [_AGENT_ROW]})),
+            patch("cli.commands.agent.api_put", return_value=_resp(200, _AGENT_ROW)) as put,
+        ):
+            result = runner.invoke(app, ["agent", "update", "research", *options])
+        assert result.exit_code == 0, result.output
+        put.assert_called_once_with("/api/v1/agents/ag_1", json=payload)
+        assert "ag_1" in result.output
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            [],
+            ["--json"],
+            ["--model", "x", "--clear-model"],
+            ["--budget", "1", "--clear-budget"],
+            ["--status", "scratch"],
+            ["--memory-write-mode", "invalid"],
+            ["--plugins-mode", "invalid"],
+            ["--connections-mode", "invalid"],
+            ["--tables-mode", "invalid"],
+            ["--memory-mode", "invalid"],
+        ],
+    )
+    def test_invalid_options_exit_two_without_http(self, options):
+        with patch("cli.commands.agent.api_get") as get, patch("cli.commands.agent.api_put") as put:
+            result = runner.invoke(app, ["agent", "update", "research", *options])
+        assert result.exit_code == 2, result.output
+        assert result.stderr
+        if not options or options == ["--json"]:
+            for option in (
+                "--name",
+                "--description",
+                "--prompt-file",
+                "--clear-model",
+                "--clear-budget",
+                "--status",
+                "--memory-mode",
+            ):
+                assert option in result.stderr
+        get.assert_not_called()
+        put.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "code", ["source_owned", "agent_has_live_tokens", "invalid_mode", "stack_surface_credential"]
+    )
+    def test_server_errors_use_fail(self, code):
+        with (
+            patch("cli.commands.agent.api_get", return_value=_resp(200, {"data": [_AGENT_ROW]})),
+            patch(
+                "cli.commands.agent.api_put", return_value=_resp(409, {"detail": {"code": code, "message": "Refused"}})
+            ),
+        ):
+            result = runner.invoke(app, ["agent", "update", "research", "--name", "Renamed"])
+        assert result.exit_code == 1
+        assert code in result.stderr
+        assert "Refused" in result.stderr
+
+    def test_json(self):
+        with (
+            patch("cli.commands.agent.api_get", return_value=_resp(200, {"data": [_AGENT_ROW]})),
+            patch("cli.commands.agent.api_put", return_value=_resp(200, _AGENT_ROW)),
+        ):
+            result = runner.invoke(app, ["agent", "update", "research", "--name", "Research", "--json"])
+        assert result.exit_code == 0
+        assert json.loads(result.output) == _AGENT_ROW
+
+
+@pytest.mark.parametrize("command", ["create", "update"])
+@pytest.mark.parametrize("source", ["stdin", "file"])
+def test_agent_prompt_file(command, source, tmp_path):
+    path = tmp_path / "prompt.txt"
+    path.write_text("  First line\nSecond line  \n", encoding="utf-8")
+    with (
+        patch("cli.commands.agent.api_get", return_value=_resp(200, {"data": [_AGENT_ROW]})),
+        patch(
+            f"cli.commands.agent.api_{'post' if command == 'create' else 'put'}",
+            return_value=_resp(201 if command == "create" else 200, _AGENT_ROW),
+        ) as write,
+    ):
+        result = runner.invoke(
+            app,
+            ["agent", command, "research", "--prompt-file", "-" if source == "stdin" else str(path)],
+            input="  First line\nSecond line  \n",
+        )
+    assert result.exit_code == 0, result.output
+    assert write.call_args.kwargs["json"]["system_prompt"] == "First line\nSecond line"
+
+
+@pytest.mark.parametrize("command", ["create", "update"])
+def test_agent_missing_prompt_file(command, tmp_path):
+    with patch("cli.commands.agent.api_post") as post, patch("cli.commands.agent.api_put") as put:
+        result = runner.invoke(app, ["agent", command, "research", "--prompt-file", str(tmp_path / "missing.txt")])
+    assert result.exit_code == 2, result.output
+    assert "prompt file not found" in result.stderr
+    post.assert_not_called()
+    put.assert_not_called()
+
+
+def test_create_without_slug_sends_new_fields():
+    with patch("cli.commands.agent.api_post", return_value=_resp(201, _AGENT_ROW)) as post:
+        result = runner.invoke(
+            app,
+            [
+                "agent",
+                "create",
+                "Research",
+                "--description",
+                "Helpful",
+                "--role",
+                "Analyst",
+                "--tone",
+                "Friendly",
+                "--greeting",
+                "Hello",
+                "--status",
+                "draft",
+                "--template",
+                "template-1",
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    assert post.call_args.kwargs["json"] == {
+        "name": "Research",
+        "description": "Helpful",
+        "role": "Analyst",
+        "tone": "Friendly",
+        "greeting": "Hello",
+        "status": "draft",
+        "template_entity_id": "template-1",
+    }
+
+
+def test_create_rejects_invalid_status():
+    with patch("cli.commands.agent.api_post") as post:
+        result = runner.invoke(app, ["agent", "create", "Research", "--status", "scratch"])
+    assert result.exit_code == 2
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize("prompt_field", ["system_prompt", "instructions"])
+def test_show_settings_and_prompt_block(prompt_field):
+    row = {
+        **_AGENT_ROW,
+        "status": "draft",
+        "role": "Analyst",
+        "tone": "Friendly",
+        "greeting": "Hello",
+        prompt_field: "First line\nSecond line",
+        "prompt_binding": {"source_mode": "git", "git_path": "agents/research.md"},
+    }
+    with patch("cli.commands.agent.api_get", return_value=_resp(200, {"data": [row]})) as get:
+        result = runner.invoke(app, ["agent", "show", "research"])
+    assert result.exit_code == 0
+    get.assert_called_once_with("/api/v1/agents")
+    for field in ("status:", "draft", "role:", "Analyst", "tone:", "Friendly", "greeting:", "Hello"):
+        assert field in result.output
+    assert "system_prompt:\n  First line\n  Second line" in result.output
+    assert "bound to the template repo" in result.output
+    assert "agnes agent update --prompt-file" in result.output
+
+
+def test_show_empty_prompt():
+    with patch("cli.commands.agent.api_get", return_value=_resp(200, {"data": [_AGENT_ROW]})):
+        result = runner.invoke(app, ["agent", "show", "research"])
+    assert result.exit_code == 0
+    assert "system_prompt:\n  (none)" in result.output
+    assert "bound to the template repo" not in result.output

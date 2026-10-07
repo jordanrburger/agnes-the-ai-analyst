@@ -26,6 +26,17 @@ every personal access token. On an instance still running the DuckDB
 app-state backend every section answers with one notice — it needs the
 Postgres backend — instead of an error.
 
+## CLI settings
+
+`agnes agent update <slug>` changes settings such as the name, prompt, model,
+budget, role, tone, greeting and draft/ready status. It accepts an interactive
+session or your own full-surface personal token loaded with
+`agnes auth import-token`; a stack-surface token is refused. Other write routes
+still require an interactive session. `agnes agent create` can derive the slug
+and start from `--template`; `agnes agent show` includes the prompt and warns
+when a template repo owns it. See the [API contract](api-reference.md#apiv1agents--agent-management-owner-scoped-crud-scope-agent-pats)
+for the options and status validation.
+
 ## Inbound triggers
 
 A **trigger** lets an external system start one run of an agent by sending it

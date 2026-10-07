@@ -870,3 +870,99 @@ def test_non_admin_sees_no_card_at_all_for_the_seeded_memory_curator_profile(mgm
         headers=_auth(mgmt_env["owner"]["token"]),
     )
     assert r.status_code == 404
+
+
+def _user_pat(mgmt_env, surface, principal="owner"):
+    from src.repositories import access_token_repo
+
+    user = mgmt_env[principal]
+    token_id = str(uuid.uuid4())
+    token = create_access_token(user_id=user["id"], email=user["email"], token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id=user["id"],
+        name="settings-pat",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id[:8],
+        surface=surface,
+    )
+    return token
+
+
+def test_update_accepts_full_surface_user_pat(mgmt_env, selected_agent_id):
+    from src.repositories import agents_repo
+
+    token = _user_pat(mgmt_env, "all")
+    response = mgmt_env["client"].put(
+        f"/api/v1/agents/{selected_agent_id}", json={"tone": "Friendly"}, headers=_auth(token)
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["tone"] == "Friendly"
+    assert agents_repo().get_by_id(selected_agent_id)["tone"] == "Friendly"
+
+
+def test_update_rejects_stack_surface_pat(mgmt_env, selected_agent_id):
+    from src.repositories import agents_repo
+
+    before = agents_repo().get_by_id(selected_agent_id)["tone"]
+    token = _user_pat(mgmt_env, "stack")
+    response = mgmt_env["client"].put(
+        f"/api/v1/agents/{selected_agent_id}", json={"tone": "Friendly"}, headers=_auth(token)
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "stack_surface_credential"
+    assert "agnes auth import-token" in response.json()["detail"]["message"]
+    assert agents_repo().get_by_id(selected_agent_id)["tone"] == before
+
+
+@pytest.mark.parametrize("principal,expected", [("other", 404), ("admin", 403)])
+def test_full_surface_pat_cannot_update_foreign_agent(mgmt_env, selected_agent_id, principal, expected):
+    token = _user_pat(mgmt_env, "all", principal)
+    response = mgmt_env["client"].put(
+        f"/api/v1/agents/{selected_agent_id}", json={"name": "Changed"}, headers=_auth(token)
+    )
+    assert response.status_code == expected
+
+
+def test_create_still_rejects_full_surface_pat(mgmt_env):
+    token = _user_pat(mgmt_env, "all")
+    response = mgmt_env["client"].post("/api/v1/agents", json={"name": "Blocked"}, headers=_auth(token))
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "interactive_session_required"
+
+
+@pytest.mark.parametrize("status", ["scratch", "bogus", "", None])
+def test_update_rejects_invalid_status(mgmt_client, selected_agent_id, status):
+    from src.repositories import agents_repo
+
+    before = agents_repo().get_by_id(selected_agent_id)["status"]
+    response = mgmt_client.put(f"/api/v1/agents/{selected_agent_id}", json={"status": status})
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["code"] == "invalid_status"
+    assert agents_repo().get_by_id(selected_agent_id)["status"] == before
+
+
+@pytest.mark.parametrize("status", ["bogus", "scratch"])
+def test_create_rejects_invalid_status(mgmt_client, status):
+    response = mgmt_client.post("/api/v1/agents", json={"name": "Invalid", "status": status})
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["code"] == "invalid_status"
+
+
+@pytest.mark.parametrize("status", ["draft", "ready"])
+def test_create_and_update_accept_valid_status(mgmt_client, status):
+    response = mgmt_client.post("/api/v1/agents", json={"name": "Valid", "status": status})
+    assert response.status_code == 201, response.text
+    assert response.json()["status"] == status
+    agent_id = response.json()["id"]
+    other_status = "ready" if status == "draft" else "draft"
+    response = mgmt_client.put(f"/api/v1/agents/{agent_id}", json={"status": other_status})
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == other_status
+
+
+@pytest.mark.parametrize("status", [None, "", "  ", " ready "])
+def test_create_normalizes_status(mgmt_client, status):
+    response = mgmt_client.post("/api/v1/agents", json={"name": "Normalized", "status": status})
+    assert response.status_code == 201, response.text
+    assert response.json()["status"] == "ready"

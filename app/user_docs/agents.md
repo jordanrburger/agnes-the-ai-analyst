@@ -220,6 +220,10 @@ These commands use the {{ brand }} CLI (see
 ```bash
 agnes agent list                          # your agents and ones shared with you
 agnes agent show <slug>                   # full configuration
+agnes agent create "Research" --description "Research assistant" --status draft
+agnes agent update <slug> --name "Research" --role "Analyst" --tone "Concise"
+agnes agent update <slug> --prompt-file prompt.txt --status ready
+agnes agent update <slug> --clear-model --clear-budget
 agnes chat <slug>                         # interactive terminal chat with the agent
 agnes chat <slug> --once "Summarise last week's churn"   # one prompt, then exit
 agnes agent ask <slug> "Top 5 accounts by MRR?"          # one-shot answer
@@ -246,9 +250,11 @@ soon as the server accepts the run. `agnes agent job <job-id> --wait` stops wait
 `--timeout` seconds, but the run itself keeps going.
 
 `list`, `show`, `ask` and `chat` work with your normal CLI login.
-Reading memories needs a full-access token, and anything that *changes* an
-agent — creating, scoping, approving or archiving memories, issuing tokens —
-needs an interactive sign-in: the server refuses those for a personal access
+Changing settings with `agnes agent update` needs a full-surface personal
+token loaded with `agnes auth import-token` (or an interactive session).
+Reading memories also needs a full-surface token. Creating or deleting an
+agent, changing scope, approving or archiving memories, and issuing tokens
+need an interactive sign-in: the server refuses those for a personal access
 token. If one of these answers with a 403, that is why; make the change at
 [Agents](/agents) where you can, or ask your admin.
 
