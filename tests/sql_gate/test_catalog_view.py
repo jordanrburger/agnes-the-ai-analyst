@@ -5,7 +5,14 @@ VIEW = CatalogView(
     default_catalog="server",
     default_schemas=frozenset({"main", "information_schema", "pg_catalog"}),
     relations=frozenset({("server", "main", "orders"), ("server", "main", "items"), ("jira", "main", "issues")}),
-    catalogs={"server": "default", "jira": "extract", "bq": "remote", "sf": "remote", "system": "system", "temp": "system"},
+    catalogs={
+        "server": "default",
+        "jira": "extract",
+        "bq": "remote",
+        "sf": "remote",
+        "system": "system",
+        "temp": "system",
+    },
     temp_names=frozenset({"_agnes_local_views"}),
 )
 

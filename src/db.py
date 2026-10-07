@@ -3416,6 +3416,29 @@ def snapshot_local_views(conn: duckdb.DuckDBPyConnection) -> None:
         )
 
 
+def capture_local_inventory(conn: duckdb.DuckDBPyConnection) -> list[tuple] | None:
+    try:
+        return conn.execute(_LOCAL_VIEWS_LISTING).fetchall()
+    except duckdb.Error:
+        logger.warning("Could not capture the local view inventory before the remote catalogs attach", exc_info=True)
+        return None
+
+
+def install_local_views_snapshot(conn: duckdb.DuckDBPyConnection, rows: list[tuple] | None) -> None:
+    if rows is None:
+        return
+    columns = [list(column) for column in zip(*rows)] if rows else [[], [], [], []]
+    try:
+        conn.execute(
+            "CREATE OR REPLACE TEMP TABLE _agnes_local_views AS SELECT "
+            "unnest(?::VARCHAR[]) AS table_catalog, unnest(?::VARCHAR[]) AS table_schema, "
+            "unnest(?::VARCHAR[]) AS table_name, unnest(?::VARCHAR[]) AS table_type",
+            columns,
+        )
+    except duckdb.Error:
+        logger.warning("Could not install the local view inventory snapshot on this cursor", exc_info=True)
+
+
 def _local_listing(conn) -> list[tuple]:
     try:
         return conn.execute(

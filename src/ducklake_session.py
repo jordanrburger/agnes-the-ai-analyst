@@ -118,6 +118,8 @@ from src.db import (
     _ResolvedBigQueryProject,
     _withhold_service_bigquery,
     cached_bigquery_attach_url,
+    capture_local_inventory,
+    install_local_views_snapshot,
     invalidate_bigquery_attach_url_cache,
 )
 from src.duckdb_conn import _open_duckdb
@@ -146,6 +148,7 @@ _read_conn: duckdb.DuckDBPyConnection | None = None
 _read_key: tuple[str, str, bool] | None = None
 _read_bigquery_extract: tuple[int, int] | None = None
 _read_bigquery_quarantine: str | None = None
+_read_local_inventory: list[tuple] | None = None
 
 _write_lock = threading.Lock()
 _write_conn: duckdb.DuckDBPyConnection | None = None
@@ -604,12 +607,14 @@ def _replace_read_conn(conn: duckdb.DuckDBPyConnection) -> None:
 
 
 def _quarantine_read_bigquery(catalog_dsn: str, data_path: str, service_bigquery: bool) -> None:
+    global _read_local_inventory
     if _is_postgres_dsn(catalog_dsn) and _bigquery_extension_loaded(_read_conn):
         logger.warning(
             "BigQuery extract does not match the resolved BigQuery projects; reopening the DuckLake reader "
             "without BigQuery until the extract is rebuilt"
         )
         conn = _open_read_conn(catalog_dsn, data_path)
+        _read_local_inventory = capture_local_inventory(conn)
         _attach_remote_read_sources(conn, service_bigquery=service_bigquery, without_bigquery=True)
         register_policy_udfs(conn)
         _replace_read_conn(conn)
@@ -670,7 +675,7 @@ def get_ducklake_read() -> duckdb.DuckDBPyConnection:
     module docstring) — closing *this* cursor never affects that shared
     connection; only :func:`close_ducklake_sessions` tears it down.
     """
-    global _read_conn, _read_key, _read_bigquery_extract, _read_bigquery_quarantine
+    global _read_conn, _read_key, _read_bigquery_extract, _read_bigquery_quarantine, _read_local_inventory
     catalog_dsn = ducklake_catalog_dsn()
     data_path = ducklake_data_path()
     bigquery_posture = _bigquery_read_posture()
@@ -698,6 +703,7 @@ def get_ducklake_read() -> duckdb.DuckDBPyConnection:
             _read_key = key
             _read_bigquery_extract = bigquery_extract
             _read_bigquery_quarantine = None
+            _read_local_inventory = capture_local_inventory(_read_conn)
             # ONE-TIME (per session open, not per request): ATTACH the
             # remote-mode extract sources + their external extensions so
             # the writer-created ``lake.main`` wrapper views bind at query
@@ -737,6 +743,7 @@ def get_ducklake_read() -> duckdb.DuckDBPyConnection:
             _read_bigquery_quarantine = bigquery_project.value
         cursor = _read_conn.cursor()
         cursor.execute(f"USE {_LAKE_ALIAS}")
+        install_local_views_snapshot(cursor, _read_local_inventory)
         if bigquery_posture.resolved and bigquery_posture.any_passthrough and not _is_postgres_dsn(catalog_dsn):
             from src.source_access.ducklake_guard import PassthroughFileCatalogReader
 
@@ -810,7 +817,7 @@ def close_ducklake_sessions() -> None:
     physical connection object — collected by identity into a dict first
     so that connection is closed exactly once instead of twice.
     """
-    global _read_conn, _read_key, _read_bigquery_extract, _read_bigquery_quarantine
+    global _read_conn, _read_key, _read_bigquery_extract, _read_bigquery_quarantine, _read_local_inventory
     global _write_conn, _write_key, _write_bigquery_extract, _shared_file_conn, _shared_file_key
     to_close: dict[int, duckdb.DuckDBPyConnection] = {}
 
@@ -821,6 +828,7 @@ def close_ducklake_sessions() -> None:
         _read_key = None
         _read_bigquery_extract = None
         _read_bigquery_quarantine = None
+        _read_local_inventory = None
     with _write_lock:
         if _write_conn is not None:
             to_close[id(_write_conn)] = _write_conn
