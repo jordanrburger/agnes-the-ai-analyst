@@ -3,7 +3,6 @@ from __future__ import annotations
 import dataclasses
 import enum
 import json
-import time
 import uuid
 from collections import OrderedDict
 from datetime import UTC, date, datetime, timedelta, timezone
@@ -13,6 +12,7 @@ import pydantic
 import pytest
 from fastapi.encoders import jsonable_encoder
 
+from app import serialization
 from app.serialization import AgnesJSONResponse, encode_datetime
 
 
@@ -85,17 +85,32 @@ def test_render_refuses_nan_like_the_reference():
         AgnesJSONResponse(content={"x": float("nan")})
 
 
-def test_large_query_result_renders_without_a_python_level_walk():
+def test_large_query_result_renders_without_a_python_level_walk(monkeypatch):
     rows = [[i, f"name-{i}", i * 1.5, None, True, "2026-10-07"] for i in range(60_000)]
     content = {"columns": ["a", "b", "c", "d", "e", "f"], "rows": rows, "row_count": len(rows), "truncated": False}
-
-    started = time.perf_counter()
     reference = _reference_render(content)
-    reference_seconds = time.perf_counter() - started
 
-    started = time.perf_counter()
-    body = AgnesJSONResponse(content=content).body
-    render_seconds = time.perf_counter() - started
+    calls = []
 
-    assert body == reference
-    assert render_seconds * 4 < reference_seconds
+    def _counting_encoder(*args, **kwargs):
+        calls.append(args)
+        return jsonable_encoder(*args, **kwargs)
+
+    monkeypatch.setattr(serialization, "jsonable_encoder", _counting_encoder)
+
+    assert AgnesJSONResponse(content=content).body == reference
+    assert calls == []
+
+
+def test_only_non_native_values_take_the_encoder(monkeypatch):
+    calls = []
+
+    def _counting_encoder(value, *args, **kwargs):
+        calls.append(value)
+        return jsonable_encoder(value, *args, **kwargs)
+
+    monkeypatch.setattr(serialization, "jsonable_encoder", _counting_encoder)
+    content = {"rows": [[1, "a"], [2, "b"]], "id": uuid.UUID(int=3), "at": _NAIVE}
+
+    assert AgnesJSONResponse(content=content).body == _reference_render(content)
+    assert calls == [uuid.UUID(int=3)]
