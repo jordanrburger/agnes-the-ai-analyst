@@ -1841,7 +1841,7 @@ async def home_page(
 
 
 @router.get("/how-it-works", response_class=HTMLResponse)
-async def how_it_works_page(
+def how_it_works_page(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

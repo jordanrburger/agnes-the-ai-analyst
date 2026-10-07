@@ -634,7 +634,7 @@ def test_clicking_a_step_goes_there_and_never_ticks_it():
     # sharing endpoints, tests/test_chat_api.py for first_asked); the two page
     # visits are asserted here because this file owns the checklist contract.
     router = Path("app/web/router.py").read_text(encoding="utf-8")
-    connect = router.split("async def how_it_works_page(", 1)[1].split("\nasync def ", 1)[0]
+    connect = router.split("def how_it_works_page(", 1)[1].split("\nasync def ", 1)[0]
     assert 'mark_journey(user.get("id"), use_anywhere=True)' in connect
 
 
