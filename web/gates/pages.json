@@ -657,6 +657,12 @@
       "seed": "data-package"
     },
     {
+      "path": "/catalog/p/{slug}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "catalog-package"
+    },
+    {
       "path": "/admin/mcp-tools/{tool_id}/grants",
       "maxDiffRatio": 0.001,
       "masks": [],

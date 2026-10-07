@@ -86,6 +86,10 @@ def _concrete_path(route) -> str:
         return route.path
     if route.entity == "data_package":
         return route.path.replace(match.group(0), _mk_pkg())
+    if route.entity == "data_package_by_slug":
+        from src.repositories import data_packages_repo
+
+        return route.path.replace(match.group(0), data_packages_repo().get(_mk_pkg())["slug"])
     if route.entity == "mcp_tool":
         return route.path.replace(match.group(0), mk_mcp_tool())
     if route.entity == "mcp_source":
