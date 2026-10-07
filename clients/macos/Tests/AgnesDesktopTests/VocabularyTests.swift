@@ -136,7 +136,8 @@ final class VocabularyTests: XCTestCase {
     /// each pair really does render the identical word or aria-label in
     /// two different chrome positions).
     let allowedDuplicatePairs: Set<[String]> = [
-      ["library.title", "rail.library"],
+      ["library.title", "rail.library", "search.group_library"],
+      ["rail.chats", "rail.chats_heading", "search.group_chats"],
       ["agents.title", "rail.agents"],
       ["agents.delete", "chats.delete"],
       ["chat.attach_file", "library.upload_file"],
@@ -145,12 +146,12 @@ final class VocabularyTests: XCTestCase {
       // `buildCardSection('Agents', …)`) is the same plain word as the
       // Agents screen title and the rail's Agents entry — three different
       // referents, one correct English word for each.
-      ["agents.title", "library.detail_agents", "rail.agents"],
+      ["agents.title", "library.detail_agents", "rail.agents", "search.group_agents"],
       // The search popover's "Knowledge" group heading
       // (`global_search.js`'s `GROUPS` — the corporate-memory result
       // bucket) is the same plain English word as the Library tab named
       // "Knowledge" — two different screens, one correct word each.
-      ["library.tab_knowledge", "search.group_knowledge"],
+      ["desktop_only:search.group_knowledge", "library.tab_knowledge"],
       // Library and Chats each get their own paging "Load more" row —
       // two independent lists, one word. Both are desktop_only since
       // the main merge (the web pages page by cursor without a "Load

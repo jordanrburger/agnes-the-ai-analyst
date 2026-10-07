@@ -230,8 +230,8 @@ _Avoid_: Stuck review, paused review
 ## Artifacts
 
 **Artifact**:
-A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments.
-_Avoid_: Publication, page, report (as the name of the thing)
+A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
+_Avoid_: Publication, page, report (as the name of the thing); artifact (for an uploaded or generated file)
 
 **Access request**:
 A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
@@ -337,6 +337,10 @@ _Avoid_: Impersonation, user mode, pass-through
 A person's own credential for a data source, granted through the source's consent screen and held by Agnes to read on that person's behalf under Passthrough. A person connects, reconnects and disconnects it themselves.
 _Avoid_: User token, personal token (that is a personal access token), source login
 
+**Session Origin**:
+The kind of credential that started a chat conversation, or later drove it: a person, a person's own token, a schedule, an agent API key, a channel-wide Slack thread, or someone other than its starter. It only ever moves toward refused, and decides whether Passthrough reads may run in the conversation.
+_Avoid_: Session source, channel
+
 ## Agent Wallet
 
 **Agent Wallet**:
@@ -402,6 +406,14 @@ _Avoid_: Success, result, delivery status
 **Wallet Reconciliation**:
 Proving the Agent Wallet's ledger against the chain for a period: opening balance plus deposits, minus settled and unexplained outflows, plus or minus adjustments, gives the closing balance, dated by the chain and compared with the balance the chain reports.
 _Avoid_: Balance check, audit
+
+**Checked Through**:
+The chain time of the last block Wallet Reconciliation has read. Wallet Reconciliation is current only while both this and the last run are recent; a run that read some blocks but is still behind the chain is not current.
+_Avoid_: Last scanned, synced until
+
+**Scan Failure**:
+Why the latest Wallet Reconciliation run could not finish, as a stable code (the provider refused the query range, the provider is too limited to keep up, the provider is unavailable, no provider is configured, or an internal error), never the provider's own message. It stays set until a run finishes and keeps the time of the first failure in a row.
+_Avoid_: RPC error, sync error
 
 **Unreconciled Difference**:
 The chain balance minus the ledger balance, given only while Wallet Reconciliation is current; pending purchases and deposits not read yet make it non-zero without any money being lost.
@@ -526,3 +538,11 @@ The `agnes` command-line tool an analyst runs on their own computer.
 **CLI profile**:
 A named pairing of an Agnes instance and a sign-in that the `agnes` command-line tool keeps side by side with others; `default` is the one a single-instance user already has. A workspace stays bound to the profile it was set up with.
 _Avoid_: Context, connection, account, configuration, instance (as the name of the profile — an instance is the server)
+
+## Background Jobs
+
+Work the server queues and runs later, outside a web request: data syncs, scheduled maintenance, background agent responses, document extraction.
+
+**Worker lane**:
+A named group of job kinds that a worker process runs with its own fixed number of slots, so one kind of work cannot hold up another: `heavy` (data syncs), `light` (scheduled maintenance), `agent` (background agent responses), `extraction` (document extraction). A worker runs the lanes its deployment selects.
+_Avoid_: Queue (there is one job queue; lanes divide the workers that drain it), pool, channel

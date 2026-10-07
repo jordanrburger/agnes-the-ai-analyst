@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/icon_btn.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/admin_mcp_sources.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/mcp_status.css') }}">
 {% endblock %}
 
 {% block admin_content %}
@@ -34,7 +35,7 @@
        its tool list, while this page's modal posted whatever was typed — so
        the route the admin nav leads to was the one that produced enabled,
        grantable sources exposing nothing. One creation path. #}
-    {{ ds.button('+ Connect an MCP server', variant='primary', href='/admin/mcp-sources/new', id='mcp-connect-btn') }}
+    {{ ds.button('+ Connect an MCP server', variant='primary', href='/admin/mcp-sources/new?from=admin', id='mcp-connect-btn') }}
   </div>
 
   <div class="data-table-wrap">
@@ -42,7 +43,7 @@
       <thead>
         <tr>
           <th>Name</th>
-          <th>Transport</th>
+          <th class="mcp-col-transport">Transport</th>
           <th>Endpoint</th>
           <th title="Tools registered for this source (materialize + passthrough)">Tools</th>
           <th>Status</th>
@@ -54,8 +55,8 @@
     <div id="mcp-loading" class="mcp-loading">Loading MCP sources…</div>
     <div id="mcp-empty" class="mcp-empty" style="display:none;">
       <div class="big">No MCP sources registered</div>
-      <div>Connect your first server from the catalog, or <a href="/admin/mcp-sources/new">add one by its URL</a>.</div>
-      <div style="margin-top:12px;">{{ ds.button('+ Connect an MCP server', variant='primary', href='/admin/mcp-sources/new') }}</div>
+      <div>Connect your first server from the catalog, or <a class="mcp-empty-link" href="/admin/mcp-sources/new?from=admin">add one by its URL</a>.</div>
+      <div style="margin-top:12px;">{{ ds.button('+ Connect an MCP server', variant='primary', href='/admin/mcp-sources/new?from=admin') }}</div>
     </div>
   </div>
 </div>
@@ -76,6 +77,7 @@
 <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
+<script src="{{ static_url('js/mcp_status.js') }}"></script>
 <script>
 const API = "/api/admin/mcp-sources";
 
@@ -169,15 +171,16 @@ function renderSources() {
       : (s.url ? esc(s.url) : "<span style='color:var(--ds-text-muted)'>—</span>");
     const enabled = s.enabled !== false;
     const toolCount = (typeof s.tool_count === "number") ? s.tool_count : 0;
+    const status = window.McpStatus.sourceStatus(s);
     tr.innerHTML = `
       <td>
-        <a class="mcp-name" href="/admin/mcp-sources/${encodeURIComponent(s.id)}">${esc(s.name || s.id)}</a>
+        <span class="mcp-name-cell"><a class="mcp-name" href="/admin/mcp-sources/${encodeURIComponent(s.id)}">${esc(s.name || s.id)}</a>${s.possible_duplicate ? `<span class="mcp-dup-badge" title="Another source points at the same endpoint">Possible duplicate</span>` : ""}</span>
       </td>
-      <td><span class="transport-pill transport-${esc(s.transport || "stdio")}">${esc(s.transport || "stdio")}</span></td>
+      <td class="mcp-col-transport"><span class="transport-pill transport-${esc(s.transport || "stdio")}">${esc(s.transport || "stdio")}</span></td>
       <td><span class="mcp-endpoint" title="${esc(s.url || s.command || "")}">${endpoint}</span></td>
       <td>${toolCount > 0 ? `<span class="tool-count">${toolCount}</span>` : `<span style="color:var(--ds-text-muted)">0</span>`}</td>
       <td>
-        <span class="status-pill ${enabled ? "status-enabled" : "status-disabled"}">${enabled ? "Enabled" : "Disabled"}</span>
+        <span class="status-pill ${status.cls}">${status.label}</span>
         ${s.has_vault_secret ? `<span class="secret-pill" title="A vault-stored secret is set for this source">vault</span>` : ""}
       </td>
       <td>

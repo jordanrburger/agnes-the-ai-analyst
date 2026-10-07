@@ -3,8 +3,8 @@
  *
  * Three surfaces, one behaviour, hence one module:
  *
- *   #railHelpMenu   the Help row in the foot, above the account (role=menu)
- *   #userMenu       the account row above it                    (role=menu)
+ *   #railHelpMenu   (role=menu)
+ *   #userMenu       (role=menu)
  *   #nav-chats      the collapsed strip's door to the chat list (popover)
  *
  * WHAT THIS FIXES, beyond wiring the new `?` menu: the account menu has
@@ -112,6 +112,11 @@
     function setOpen(open, restoreFocus) {
       if (open === surface.isOpen()) return;
       if (open) closeOthers(surface);
+      if (open && window.railPopover) {
+        document.querySelectorAll(".rail-getstarted.is-open").forEach(function (card) {
+          window.railPopover.close(card);
+        });
+      }
       // While ANY rail surface is open, nothing behind it may open itself.
       // rail.css gates the onboarding card's CSS `:hover` reveal on this: that
       // card sits one row above the Help menu, so the open panel is painted
@@ -259,14 +264,6 @@
       }
     });
 
-    /* No hover opening, for any surface. Help had it for one build, on the
-     * argument that a hover demonstrates nested items better than a glyph.
-     * Tested with real use it did three things wrong: it moved keyboard focus
-     * into the menu whenever the pointer crossed the row (yanking it out of
-     * the composer), it closed the moment the pointer crossed into the Admin
-     * row above on its way to the items, and it made Help behave unlike the two
-     * disclosures beside it, which open on click. The chevron carries the
-     * "there is more here" promise on its own. */
     openSurfaces.push(surface);
     return surface;
   }
@@ -335,27 +332,6 @@
     return !/^(checkbox|radio|button|submit|reset|file|range|color)$/i.test(el.type || "text");
   }
 
-  /* ── Accessible names for the 56px strip ────────────────────────────────
-   * The collapsed rail hides every label with `visibility: hidden` — which is
-   * load-bearing for the choreography (the boxes stay in flow, so peeking the
-   * column open changes nothing but its width) and, as a side effect, removes
-   * those labels from the accessibility tree along with the pixels. A row
-   * whose only content is then an `aria-hidden` glyph has NO accessible name:
-   * a screen reader reading the collapsed rail hears "link", "link", "link".
-   *
-   * The obvious fix — write `aria-label` on every row in the template — is the
-   * one this rail has already argued against for the label chip: two sources
-   * for one string is how a renamed row ends up named twice. So the label is
-   * still authored once, in the row, and MIRRORED here: copied to `aria-label`
-   * while the rail is collapsed, removed again when it expands and the real
-   * text comes back. Derived, never authored, so it cannot drift.
-   *
-   * Rows that already carry their own `aria-label` (the onboarding launchers,
-   * whose name is a whole sentence about progress that chat_onboarding.js
-   * keeps current, and the `?`) are left alone — they have a name in both
-   * states already, and overwriting it would replace a better one with a
-   * worse one.
-   */
   function syncCollapsedNames(rail) {
     var collapsed = rail.classList.contains("rail-icon-mode");
     var rows = rail.querySelectorAll(".rail-i, .rail-user, .rail-help-btn");
@@ -393,12 +369,141 @@
     });
   }
 
+  function placeChip(e) {
+    var row = e.target && e.target.closest && e.target.closest(".rail-i, .rail-toggle");
+    if (!row) return;
+    var nav = row.closest("nav.rail");
+    if (nav) nav.classList.remove("rail-chip-hidden");
+    var box = row.getBoundingClientRect();
+    row.style.setProperty("--rail-chip-y", box.top + box.height / 2 + "px");
+    row.style.setProperty("--rail-chip-visibility", "visible");
+  }
+
+  var IS_MAC = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || "");
+  var SHORTCUTS = IS_MAC
+    ? { search: "⌘K", "new-chat": "⇧⌘O", toggle: "⌘\\" }
+    : { search: "Ctrl K", "new-chat": "Ctrl Shift O", toggle: "Ctrl \\" };
+
+  function syncShortcutText() {
+    document.querySelectorAll("[data-shortcut-key]").forEach(function (el) {
+      var text = SHORTCUTS[el.getAttribute("data-shortcut-key")];
+      if (text) el.textContent = text;
+    });
+    document.querySelectorAll("[data-shortcut-label]").forEach(function (el) {
+      var text = SHORTCUTS[el.getAttribute("data-shortcut-label")];
+      if (text) el.setAttribute("data-shortcut-text", text);
+    });
+  }
+
+  function modalOpen() {
+    var dialogs = document.querySelectorAll('[role="dialog"], dialog');
+    for (var d = 0; d < dialogs.length; d++) {
+      var dlg = dialogs[d];
+      if (dlg.open || (dlg.offsetWidth > 0 && getComputedStyle(dlg).visibility !== "hidden")) return true;
+    }
+    return false;
+  }
+
+  function startNewChat(e) {
+    if (e.repeat || e.defaultPrevented) return;
+    if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey) return;
+    if (e.code !== "KeyO" && String(e.key).toLowerCase() !== "o") return;
+    if (modalOpen()) return;
+    var link = document.getElementById("new-chat");
+    var search = document.getElementById("agnes-search");
+    var canChat = !!link || (!!search && search.dataset.canChat === "1");
+    if (!canChat) return;
+    e.preventDefault();
+    if (link) link.click();
+    else window.location.assign("/chat");
+  }
+
+  function wireShortcutsDialog() {
+    var dialog = document.getElementById("rail-shortcuts");
+    var opener = document.getElementById("rail-shortcuts-open");
+    if (!dialog || !opener) return;
+    if (typeof dialog.showModal !== "function") {
+      opener.remove();
+      return;
+    }
+    opener.addEventListener("click", function () {
+      if (!dialog.open) dialog.showModal();
+    });
+    dialog.addEventListener("click", function (e) {
+      if (e.target === dialog || (e.target.closest && e.target.closest("[data-rail-shortcuts-close]"))) dialog.close();
+    });
+    dialog.addEventListener("close", function () {
+      var trigger = document.getElementById("railHelpTrigger");
+      if (trigger && trigger.offsetParent !== null) trigger.focus();
+    });
+  }
+
+  function wirePhoneMenu(rail) {
+    var toggle = document.getElementById("rail-collapse-toggle");
+    if (!toggle || !rail) return;
+    var narrow = window.matchMedia("(max-width: 1024px)");
+    function setNavOpen(open) {
+      if (open === rail.classList.contains("is-nav-open")) return;
+      if (open) document.documentElement.style.setProperty("--rail-bar-h", rail.offsetHeight + "px");
+      rail.classList.toggle("is-nav-open", open);
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      toggle.setAttribute("aria-label", open ? "Close menu" : toggle.classList.contains("has-unread") ? "Menu — unread notifications" : "Menu");
+      if (!open) closeAll();
+    }
+    var onWidthChange = function (e) {
+      if (!e.matches) setNavOpen(false);
+    };
+    if (narrow.addEventListener) narrow.addEventListener("change", onWidthChange);
+    else if (narrow.addListener) narrow.addListener(onWidthChange);
+    toggle.addEventListener("click", function () {
+      setNavOpen(!rail.classList.contains("is-nav-open"));
+    });
+    rail.addEventListener("click", function (e) {
+      if (e.target.closest && e.target.closest(".cloud-chat-list-link")) setNavOpen(false);
+    }, true);
+    document.addEventListener("click", function (e) {
+      if (!rail.classList.contains("is-nav-open") || rail.contains(e.target)) return;
+      if (e.target.closest && e.target.closest("dialog")) return;
+      setNavOpen(false);
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Tab" || !rail.classList.contains("is-nav-open") || e.defaultPrevented) return;
+      if (!rail.contains(document.activeElement) || rail.querySelector('[aria-haspopup][aria-expanded="true"]:not(#rail-collapse-toggle)')) return;
+      var stops = focusablesIn(rail);
+      if (!stops.length) return;
+      var first = stops[0];
+      var last = stops[stops.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || !rail.classList.contains("is-nav-open") || e.defaultPrevented) return;
+      if (document.querySelector("dialog[open]") || rail.querySelector('[aria-haspopup][aria-expanded="true"]:not(#rail-collapse-toggle)')) return;
+      setNavOpen(false);
+      toggle.focus();
+    });
+  }
+
   function init() {
+    syncShortcutText();
+    wireShortcutsDialog();
+    document.addEventListener("keydown", startNewChat);
     var rail = document.querySelector("nav.rail");
+    wirePhoneMenu(rail);
     if (rail) {
       syncCollapsedNames(rail);
       new MutationObserver(function () { syncCollapsedNames(rail); })
         .observe(rail, { attributes: true, attributeFilter: ["class"] });
+      rail.addEventListener("pointerover", placeChip);
+      rail.addEventListener("focusin", placeChip);
+      rail.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && rail.classList.contains("rail-icon-mode")) rail.classList.add("rail-chip-hidden");
+      });
     }
 
     /* ── The `?` help menu ── */
@@ -406,6 +511,13 @@
       root: document.getElementById("railHelpMenu"),
       trigger: document.getElementById("railHelpTrigger"),
       panel: document.getElementById("railHelpPanel"),
+      roving: true,
+    });
+
+    wire({
+      root: document.getElementById("railDocsMenu"),
+      trigger: document.getElementById("railDocsTrigger"),
+      panel: document.getElementById("railDocsPanel"),
       roving: true,
     });
 
@@ -441,20 +553,11 @@
         // flyout is a CLASS on the region instead (`.is-open`, rail.css), which
         // the core already toggles for every surface.
         usesHidden: false,
-        // The hover peek and a pinned flyout are two answers to one question,
-        // and both at once is a 240px overlay sliding under an open panel —
-        // the flyout is a descendant of the <nav>, so `.rail:hover` matches
-        // while the pointer is inside it.
-        //
-        // `.rail-flyout-open` and NOT the existing `.rail-no-peek`, which was
-        // the first attempt: that class belongs to rail_toggle.js, which
-        // REMOVES it on the next pointermove outside the rail — and the flyout
-        // opens beside the rail, so moving onto the panel is exactly such a
-        // move. The suppression was stripped by the other owner on the way to
-        // the thing it existed to protect. Every peek rule in rail.css carries
-        // both gates; see the note there.
+        onOpen: function () {
+          var first = chatsPanel.querySelector(".cloud-chat-list-link, [data-chats-flyout-all]");
+          if (first) first.focus();
+        },
         onToggle: function (open) {
-          rail.classList.toggle("rail-flyout-open", open);
           if (!open) {
             chatsPanel.style.top = "";
             return;
@@ -474,34 +577,13 @@
       // to move through it, and per-row "⋮" menus that do their own arrow
       // handling. Announcing a menu and opening a panel of links is a worse
       // failure than announcing nothing.
+      chatsPanel.addEventListener("click", function (e) {
+        if (e.target.closest && e.target.closest(".cloud-chat-list-link")) flyout.close(false);
+      }, true);
       chatsTrigger.setAttribute("aria-haspopup", "dialog");
       chatsTrigger.setAttribute("aria-expanded", "false");
       chatsTrigger.setAttribute("aria-controls", "rail-history-panel");
 
-      /* One "New chat", two elements, and they must not behave differently.
-       *
-       * The strip's `+` is `#new-chat`, which chat.js binds on /chat to reset
-       * the conversation IN PLACE. The flyout's row is a plain <a href="/chat">,
-       * because two elements cannot share that id. On every other page the two
-       * are identical — the href navigates to a clean /chat. On /chat itself
-       * they were not: the flyout's copy reloaded the page you were already on
-       * and took anything in the composer with it, while the `+` one row away
-       * did not.
-       *
-       * So on /chat the flyout row defers to the element that owns the
-       * behaviour. Guarded on the binding actually being there (chat.js is only
-       * loaded on the chat page); anywhere else the href is correct and is left
-       * alone. */
-      var flyoutNew = chatsPanel.querySelector("[data-chats-flyout-new]");
-      var inPlaceNew = document.getElementById("new-chat");
-      if (flyoutNew && inPlaceNew && window.location.pathname === "/chat") {
-        flyoutNew.addEventListener("click", function (e) {
-          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-          e.preventDefault();
-          if (flyout) flyout.close(false);
-          inPlaceNew.click();
-        });
-      }
       if (flyout && chatsPanel.hasAttribute("hidden")) chatsPanel.removeAttribute("hidden");
     }
 
@@ -525,15 +607,16 @@
       // class-driven overlays and the `hidden` ones alike. `isTyping` does
       // not cover the dialog case either: focus on its screenshot checkbox or
       // Cancel is not a text field.
-      var dialogs = document.querySelectorAll('[role="dialog"], dialog');
-      for (var d = 0; d < dialogs.length; d++) {
-        var dlg = dialogs[d];
-        if (dlg.open || (dlg.offsetWidth > 0 && getComputedStyle(dlg).visibility !== "hidden")) return;
-      }
+      if (modalOpen()) return;
       if (!help) return;
       e.preventDefault();
-      if (help.isOpen()) help.close(true);
-      else help.open();
+      if (help.isOpen()) {
+        help.close(true);
+        return;
+      }
+      var navToggle = document.getElementById("rail-collapse-toggle");
+      if (navToggle && navToggle.offsetWidth > 0 && navToggle.getAttribute("aria-expanded") !== "true") navToggle.click();
+      help.open();
     });
   }
 

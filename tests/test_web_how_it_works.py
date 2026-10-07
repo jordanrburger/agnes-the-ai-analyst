@@ -435,7 +435,7 @@ def test_rail_carries_the_orientation_entry(seeded_app, monkeypatch):
     rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
 
     assert 'href="/how-it-works"' in rail
-    assert ">How Agnes works</a>" in rail
+    assert "<span>How Agnes works</span>" in rail
     # The stale wording from when this pointed at /home must not come back.
     assert "Learn how it works" not in rail
 
@@ -486,7 +486,7 @@ def test_rail_orientation_entry_takes_no_row_and_is_not_on_the_brand(seeded_app,
     assert -1 < rail.find('id="railHelpPanel"') < pos
     assert rail.find('id="rail-collapsible"') < rail.find('class="rail-foot"') < pos
     # …and NOT in the account menu, which is account and identity only now.
-    assert '/how-it-works' not in rail[rail.index('id="userMenuPanel"') :]
+    assert "/how-it-works" not in rail[rail.index('id="userMenuPanel"') : rail.index('id="railHelpMenu"')]
 
 
 def test_rail_orientation_entry_is_grouped_with_restart_onboarding(seeded_app, monkeypatch):
@@ -504,7 +504,7 @@ def test_rail_orientation_entry_is_grouped_with_restart_onboarding(seeded_app, m
     monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
     body = seeded_app["client"].get("/how-it-works", headers=_auth(seeded_app["admin_token"])).text
     rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-    panel = rail[rail.index('id="railHelpPanel"') : rail.index('id="userMenu"')]
+    panel = rail[rail.index('id="railHelpPanel"') :]
 
     hiw = panel.index('href="/how-it-works"')
     restart = panel.find('id="rail-restart-onboarding"')

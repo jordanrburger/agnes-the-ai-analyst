@@ -272,9 +272,7 @@ def test_chat_sidebar_draws_only_conversations_with_messages():
     assert "shown.filter(s => !s.pinned && !_isBackgroundRun(s)).slice(0, RAIL_RECENT_LIMIT)" in body
     assert "_groupSessionsByDate(shown)" in body
     assert "empty.hidden = shown.length > 0;" in body
-    # The Cmd+K palette switches between the same conversations — same rule.
-    palette = _slice(js, "function _renderPaletteResults(q) {", "\n}\n")
-    assert "_sessionsCache.filter(_showsInRail)" in palette
+    assert 'document.addEventListener("agnes:open-chat"' in js
     # …while the cache keeps every row — titles and agent ids are looked up there.
     assert "_sessionsCache = list;" in body
 

@@ -110,3 +110,7 @@ plus a managed MCP entry pointing at `https://<agnes-host>/api/mcp/http`.
 Set `strictKnownMarketplaces: true` to lock plugin sources to the list
 above. Consult the Claude Code managed-settings documentation for
 deployment paths per OS.
+
+Session telemetry (Claude Code and Codex sending their sessions to the
+server) is a separate, per-person or per-fleet setting; see
+[`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md).

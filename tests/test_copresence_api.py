@@ -506,3 +506,34 @@ def test_an_admin_without_an_explicit_chat_grant_can_still_invite(co_api_revocab
     hdr = {"Authorization": f"Bearer {create_access_token('admin9', 'admin9@example.com')}"}
     r = env["client"].post(f"/api/chat/{s.id}/invite", json={"invitee_email": "collab@example.com"}, headers=hdr)
     assert r.status_code == 200, r.text
+
+
+def test_inviting_into_a_private_session_is_refused_before_the_summary_is_built(co_api, monkeypatch):
+    from app.api import chat_copresence
+    from src.source_access.session_audience import session_private_refusal
+
+    client, s0, owner_hdr, invitee_email = co_api
+    built: list[str] = []
+    monkeypatch.setattr(
+        "app.chat.copresence_summary.build_intersection_summary", lambda sid, emails: built.append(sid) or ""
+    )
+
+    def _private(session_id, user_id=None):
+        raise session_private_refusal(user_id, session_id)
+
+    monkeypatch.setattr(chat_copresence.session_audience, "mark_shared", _private)
+    r = client.post(f"/api/chat/{s0}/invite", json={"invitee_email": invitee_email}, headers=owner_hdr)
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["reason"] == "session_private"
+    assert built == []
+
+
+def test_inviting_marks_the_source_session_shared(co_api, monkeypatch):
+    from app.api import chat_copresence
+
+    client, s0, owner_hdr, invitee_email = co_api
+    shared: list[str] = []
+    monkeypatch.setattr(chat_copresence.session_audience, "mark_shared", lambda sid, uid=None: shared.append(sid))
+    r = client.post(f"/api/chat/{s0}/invite", json={"invitee_email": invitee_email}, headers=owner_hdr)
+    assert r.status_code == 200, r.text
+    assert shared == [s0]

@@ -138,7 +138,11 @@ agnes init --remove-client codex
 ```
 
 Both remove exactly what {{ brand }} wrote and leave the rest of your Codex
-configuration as it was.
+configuration as it was. Removing Codex from a workspace puts `CLAUDE.md` back as
+it was before, unless you edited the instructions since. Disabling Codex
+everywhere also takes back the workspace marker {{ brand }} added to Codex's
+project-root settings; if you keep a Codex workspace, the next `agnes update`
+there adds it back.
 
 ## Tips
 

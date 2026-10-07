@@ -215,7 +215,7 @@ def test_backstop_withholds_the_service_attach_when_the_mode_is_unresolvable(
     assert recorder.intercepted == []
 
 
-def test_query_passthrough_is_refused_with_backstop_active(passthrough, monkeypatch, no_metadata_token):
+def test_query_passthrough_works_with_backstop_active(passthrough, monkeypatch, no_metadata_token):
     import os
 
     from src import db
@@ -238,8 +238,10 @@ def test_query_passthrough_is_refused_with_backstop_active(passthrough, monkeypa
         headers={"Authorization": f"Bearer {passthrough.token}"},
     )
 
-    assert r.status_code == 409, r.text
-    assert r.json()["detail"]["reason"] == "passthrough_reads_unavailable"
+    assert r.status_code == 200, r.text
+    assert r.json()["rows"] == [[1], [2]]
+    [call] = passthrough.runner.calls
+    assert call["bq"].user_id == "admin1"
     assert all(not any(n.startswith("bq_secret_") for n in names) for names in opened), opened
 
 
