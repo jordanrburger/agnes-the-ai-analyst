@@ -10,6 +10,9 @@ from src.sql_gate.parse import ParsedSql, Refusal, parse_sql
 _EXTRACT_CATALOG_MESSAGE = (
     "query references an un-granted source catalog directly; use the granted table name (unqualified) instead"
 )
+CATALOG_UNAVAILABLE_HINT = (
+    "Agnes could not verify which data sources this query may reference; retry the query."
+)
 _FILE_MESSAGE = (
     "Files and paths cannot be read in a query. Register the data as a table and query it by name."
 )
@@ -25,6 +28,10 @@ class GatePrincipal:
     readable_views: frozenset[str]
     internal_readable: Callable[[str], bool]
     source_path_refusal: Callable[[str, str, str], Refusal | None]
+
+
+def catalog_unavailable_refusal() -> Refusal:
+    return Refusal("catalog_gate_unavailable", 503, CATALOG_UNAVAILABLE_HINT)
 
 
 def _metadata_refusal() -> Refusal:
@@ -62,7 +69,7 @@ def _relation_refusal(relation: ResolvedRelation, principal: GatePrincipal) -> R
         return None
     if place == "extract":
         return Refusal("sql_reference_not_allowed", 403, _EXTRACT_CATALOG_MESSAGE, subject=relation.ref.written)
-    if is_internal_table(relation.name):
+    if relation.schema == "main" and is_internal_table(relation.name):
         return None if principal.internal_readable(relation.name) else _not_in_stack(relation.name)
     if relation.schema == "main" and relation.name in principal.readable_views:
         return None
@@ -87,16 +94,18 @@ def authorize(
 
 
 def check_sql(sql: str, *, view: CatalogView, principal: GatePrincipal) -> ParsedSql | Refusal:
+    from src.sql_gate.parse import _UNINSPECTABLE_MESSAGE
     from src.sql_length import max_inspected_sql_bytes
 
-    parsed = parse_sql(sql, max_bytes=max_inspected_sql_bytes())
+    try:
+        parsed = parse_sql(sql, max_bytes=max_inspected_sql_bytes())
+    except Exception:
+        return Refusal("sql_not_inspectable", 400, _UNINSPECTABLE_MESSAGE)
     if isinstance(parsed, Refusal):
         return parsed
     try:
         resolved = [resolve(ref, view) for ref in parsed.relations]
         refusal = authorize(parsed, resolved, principal)
     except Exception:
-        from src.sql_gate.parse import _UNINSPECTABLE_MESSAGE
-
-        return Refusal("sql_not_inspectable", 400, _UNINSPECTABLE_MESSAGE)
+        return catalog_unavailable_refusal()
     return refusal if refusal is not None else parsed

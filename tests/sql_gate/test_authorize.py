@@ -7,7 +7,7 @@ from src.sql_gate.parse import ParsedSql
 VIEW = CatalogView(
     default_catalog="server",
     default_schemas=frozenset({"main"}),
-    relations=frozenset({("server", "main", n) for n in ("orders", "secret", "agnes_sessions", "passthrough_t")}),
+    relations=frozenset({("server", "main", n) for n in ("orders", "secret", "agnes_sessions", "passthrough_t")} | {("server", "other", "agnes_sessions")}),
     catalogs={"server": "default", "jira": "extract", "sf": "remote", "dbx": "remote", "system": "system"},
     temp_names=frozenset({"_agnes_local_views"}),
 )
@@ -108,13 +108,32 @@ def test_cte_shadowing_from_earlier_cte_is_checked():
 
 
 def test_internal_failure_is_a_refusal(monkeypatch):
-    import sys
+    import src.sql_gate.authorization as authorization_module
 
-    authorize_module = sys.modules["src.sql_gate.authorize"]
+    monkeypatch.setattr(authorization_module, "resolve", lambda ref, view: (_ for _ in ()).throw(RuntimeError("x")))
+    refusal = _check("SELECT * FROM orders")
+    assert isinstance(refusal, Refusal) and (refusal.code, refusal.status) == ("catalog_gate_unavailable", 503)
 
-    monkeypatch.setattr(authorize_module, "resolve", lambda ref, view: (_ for _ in ()).throw(RuntimeError("x")))
+
+def test_parse_stage_failure_is_not_inspectable(monkeypatch):
+    import src.sql_gate.authorization as authorization_module
+
+    monkeypatch.setattr(authorization_module, "parse_sql", lambda sql, max_bytes: (_ for _ in ()).throw(RuntimeError("x")))
     refusal = _check("SELECT * FROM orders")
     assert isinstance(refusal, Refusal) and refusal.code == "sql_not_inspectable"
+
+
+def test_max_bytes_lookup_failure_is_a_refusal(monkeypatch):
+    import src.sql_length as sql_length
+
+    monkeypatch.setattr(sql_length, "max_inspected_sql_bytes", lambda: (_ for _ in ()).throw(RuntimeError("x")))
+    assert _check("SELECT * FROM orders").code == "sql_not_inspectable"
+
+
+@pytest.mark.parametrize("sql", ["SELECT * FROM other.agnes_sessions", "SELECT * FROM server.other.agnes_sessions"])
+def test_internal_name_in_other_schema_refused(sql):
+    refusal = _check(sql, internal=("agnes_sessions",))
+    assert refusal.code == "sql_reference_not_allowed"
 
 
 def test_refusal_to_http_keeps_string_detail_for_stack_message():
