@@ -1503,6 +1503,13 @@ exhaustive one. `q` needs two characters. See
 [`observability.md`](observability.md) → *Finding a session by what it was
 about*.
 
+`source` accepts `chat|cli|upload|telemetry` on `/list`, `/search` and `/kpis`. `/list` and `/search` rows carry `origin`, `source`, `client`,
+`identity` and `subagent_tokens`. `transcript`, `download` and `search` read
+a telemetry session from the session store when no file exists. The
+`client-session-projection` job builds these rows from the received events.
+An unassigned session is listed and counted by the sessions browser but is
+excluded from adoption and digest reads, which require an owner.
+
 `PUT`/`DELETE …/{username}/{session_file}/annotation` carry the one thing on
 the page a person writes rather than a machine: tags, a note, a review state
 and a good/bad call, with who/when. The PUT is **partial** — only the fields

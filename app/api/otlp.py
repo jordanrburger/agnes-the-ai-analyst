@@ -11,6 +11,7 @@ from sqlalchemy.exc import NoResultFound, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM, TELEMETRY_SCOPE, resolve_token_to_user
+from app.worker.kinds_client_session_projection import enqueue_projections
 from src.observability.otlp_scrub import empty_export_response
 from src.repositories import client_sessions_repo
 from src.session_telemetry.ingest import SIGNALS, ingest
@@ -127,6 +128,8 @@ async def receive(signal: str, request: Request, user: dict = Depends(require_ot
             raise _busy() from exc
     finally:
         _slots.release()
+    if result.changed_sessions:
+        await run_in_threadpool(enqueue_projections, result.changed_sessions)
     if result.conflicts:
         logger.warning(
             "otlp ingest: token %s sent %d session(s) owned by another account; their events were skipped",

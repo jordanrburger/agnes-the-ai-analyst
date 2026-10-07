@@ -69880,7 +69880,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(chat|cli)$",
+                  "pattern": "^(chat|cli|upload|telemetry)$",
                   "type": "string"
                 },
                 {
@@ -70118,21 +70118,21 @@
             }
           },
           {
-            "description": "Surface the session came from: `chat` (an exported web-chat conversation) or `cli` (a Claude Code session pushed from a laptop). Omit for both.",
+            "description": "Where the session came from: `chat` (an exported web-chat conversation), `cli` (every coding-agent session: uploaded or received over telemetry), `upload` (an uploaded transcript) or `telemetry` (received over OpenTelemetry). Omit for all.",
             "in": "query",
             "name": "source",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(chat|cli)$",
+                  "pattern": "^(chat|cli|upload|telemetry)$",
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Surface the session came from: `chat` (an exported web-chat conversation) or `cli` (a Claude Code session pushed from a laptop). Omit for both.",
+              "description": "Where the session came from: `chat` (an exported web-chat conversation), `cli` (every coding-agent session: uploaded or received over telemetry), `upload` (an uploaded transcript) or `telemetry` (received over OpenTelemetry). Omit for all.",
               "title": "Source"
             }
           },
@@ -70402,7 +70402,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(chat|cli)$",
+                  "pattern": "^(chat|cli|upload|telemetry)$",
                   "type": "string"
                 },
                 {
