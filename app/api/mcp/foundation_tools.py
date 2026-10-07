@@ -7127,7 +7127,8 @@ def register_foundation_tools(
         One list whatever started each run: a schedule coming due, an
         inbound call, another agent delegating, a turn you typed at the
         agent in chat, or you pressing Run. ``trigger_kind`` narrows it; it
-        is not a separate surface.
+        is not a separate surface. On an agent shared with you, only the
+        runs you started are listed.
 
         Use this to answer "how did last night go" before digging into a
         single run with ``agent_run_get``. A run whose ``needs_attention``

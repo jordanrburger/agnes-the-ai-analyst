@@ -593,7 +593,7 @@ class AgentRunsPgRepository:
             # id spaces never to collide.
             clauses.append("trigger_ref = :trigger_ref")
             params["trigger_ref"] = trigger_ref
-        if triggered_by_user_id:
+        if triggered_by_user_id is not None:
             clauses.append("triggered_by_user_id = :triggered_by_user_id")
             params["triggered_by_user_id"] = triggered_by_user_id
         if before_started_at is not None and before_id is not None:
