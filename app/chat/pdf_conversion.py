@@ -174,6 +174,26 @@ def _job_is_live(upload_id: str) -> bool:
     return bool(live)
 
 
+def reconcile_row(repo, owner_email: str, row: dict) -> bool:
+    updated_at = row.get("updated_at")
+    if updated_at is not None:
+        if updated_at.tzinfo is None:
+            updated_at = updated_at.replace(tzinfo=UTC)
+        if datetime.now(UTC) - updated_at < RECONCILE_GRACE:
+            return False
+    upload_id = row["upload_id"]
+    if _job_is_live(upload_id):
+        return False
+    repo.finish(upload_id, STATUS_FAILED, error_class="job_lost")
+    record_outcome(owner_email, upload_id, "", STATUS_FAILED, "job_lost")
+    return True
+
+
+def reconcile_pending(repo, owner_email: str) -> None:
+    for row in repo.pending_rows(owner_email):
+        reconcile_row(repo, owner_email, row)
+
+
 class UploadConversions:
     def __init__(self, owner_email: str, chat_id: str) -> None:
         self._owner_email = owner_email
@@ -240,29 +260,22 @@ class UploadConversions:
         return PENDING
 
     def _reconcile_pending(self, repo) -> None:
-        for row in repo.pending_rows(self._owner_email):
-            self._reconcile_row(repo, row)
+        reconcile_pending(repo, self._owner_email)
 
     def _reconcile_row(self, repo, row: dict) -> bool:
-        updated_at = row.get("updated_at")
-        if updated_at is not None:
-            if updated_at.tzinfo is None:
-                updated_at = updated_at.replace(tzinfo=UTC)
-            if datetime.now(UTC) - updated_at < RECONCILE_GRACE:
-                return False
-        upload_id = row["upload_id"]
-        if _job_is_live(upload_id):
-            return False
-        repo.finish(upload_id, STATUS_FAILED, error_class="job_lost")
-        record_outcome(self._owner_email, upload_id, "", STATUS_FAILED, "job_lost")
-        return True
+        return reconcile_row(repo, self._owner_email, row)
 
 
 def conversion_statuses(owner_email: str, upload_ids: list[str]) -> dict[str, str]:
     try:
         from src.repositories import chat_upload_conversions_repo
 
-        return chat_upload_conversions_repo().statuses(owner_email, upload_ids)
+        repo = chat_upload_conversions_repo()
+        statuses = repo.statuses(owner_email, upload_ids)
+        if STATUS_PENDING in statuses.values():
+            reconcile_pending(repo, owner_email)
+            statuses = repo.statuses(owner_email, upload_ids)
+        return statuses
     except Exception:
         logger.debug("pdf_conversion: could not read conversion statuses", exc_info=True)
         return {}

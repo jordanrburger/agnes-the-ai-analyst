@@ -404,6 +404,21 @@ class TestResolve:
         assert repos.conversions.rows[UPLOAD_ID]["error_class"] == "job_lost"
         assert repos.jobs.enqueued == []
 
+    def test_the_status_listing_settles_a_pending_row_whose_job_is_gone(self, objects_dir, repos):
+        repos.conversions.start(upload_id=UPLOAD_ID, owner_email=OWNER, chat_id="chat-1")
+
+        statuses = pdf_conversion.conversion_statuses(OWNER, [UPLOAD_ID])
+
+        assert statuses == {UPLOAD_ID: "failed"}
+        assert repos.conversions.rows[UPLOAD_ID]["error_class"] == "job_lost"
+
+    def test_the_status_listing_leaves_a_pending_row_with_a_live_job(self, objects_dir, repos):
+        entry = _docx(objects_dir)
+        repos.conversions.start(upload_id=UPLOAD_ID, owner_email=OWNER, chat_id="chat-1")
+        repos.jobs.live.add(f"chat-pdf:{UPLOAD_ID}:{entry.size}:{entry.mtime_ns}")
+
+        assert pdf_conversion.conversion_statuses(OWNER, [UPLOAD_ID]) == {UPLOAD_ID: "pending"}
+
     def test_a_pending_row_with_a_live_job_keeps_waiting(self, objects_dir, repos):
         entry = _docx(objects_dir)
         repos.conversions.start(upload_id=UPLOAD_ID, owner_email=OWNER, chat_id="chat-1")

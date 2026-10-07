@@ -13903,13 +13903,21 @@ const ChatAttachments = (() => {
   }
 
   function _conversionPollDelay() {
-    const polls = Math.max(0, ..._items.filter(_watchesConversion).map((item) => item.conversionPolls || 0));
-    return polls < FAST_CONVERSION_POLLS ? 10000 : 60000;
+    const watched = _items.filter(_watchesConversion);
+    return watched.some((item) => (item.conversionPolls || 0) < FAST_CONVERSION_POLLS) ? 10000 : 60000;
   }
 
+  let _conversionTimerDelay = 0;
+
   function _scheduleConversionPoll() {
-    if (_conversionTimer !== null || !_items.some(_watchesConversion)) return;
-    _conversionTimer = setTimeout(_refreshConversions, _conversionPollDelay());
+    if (!_items.some(_watchesConversion)) return;
+    const delay = _conversionPollDelay();
+    if (_conversionTimer !== null) {
+      if (delay >= _conversionTimerDelay) return;
+      clearTimeout(_conversionTimer);
+    }
+    _conversionTimerDelay = delay;
+    _conversionTimer = setTimeout(_refreshConversions, delay);
   }
 
   async function _refreshConversions() {

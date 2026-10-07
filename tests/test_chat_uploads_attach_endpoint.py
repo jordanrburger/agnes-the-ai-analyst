@@ -183,7 +183,11 @@ class TestListConversionStatus:
             asked.append(owner_email)
             return {converted.id: "pending"}
 
-        monkeypatch.setattr(repos_module, "chat_upload_conversions_repo", lambda: SimpleNamespace(statuses=_statuses))
+        monkeypatch.setattr(
+            repos_module,
+            "chat_upload_conversions_repo",
+            lambda: SimpleNamespace(statuses=_statuses, pending_rows=lambda owner_email: []),
+        )
 
         rows = {row["filename"]: row for row in client.get("/api/chat/uploads").json()}
 
