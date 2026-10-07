@@ -1,6 +1,6 @@
 import { setSubmitError, useAppForm } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { PageHeader } from '../../patterns/PageHeader'
@@ -11,6 +11,20 @@ import { artifactAccessApi, KEYS } from './api'
 export const MESSAGE_MAX = 1000
 
 export const navigation = { go: (url: string) => window.location.assign(url) }
+
+const REDIRECT_WINDOW_MS = 60_000
+
+export function claimReaderRedirect(share: string, now: number = Date.now()): boolean {
+  const key = `artifact-access-redirect:${share}`
+  try {
+    const last = Number(window.sessionStorage.getItem(key) ?? 0)
+    if (now - last < REDIRECT_WINDOW_MS) return false
+    window.sessionStorage.setItem(key, String(now))
+  } catch {
+    return true
+  }
+  return true
+}
 
 export function requestedOn(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, {
@@ -104,14 +118,17 @@ export function AccessRequestPage({ client, share, email }: AccessRequestPagePro
     retry: false,
   })
   const readerUrl = query.data?.state === 'has_access' ? query.data.reader_url : null
+  const [looped, setLooped] = useState(false)
   useEffect(() => {
-    if (readerUrl) navigation.go(readerUrl)
-  }, [readerUrl])
+    if (!readerUrl) return
+    if (claimReaderRedirect(share)) navigation.go(readerUrl)
+    else setLooped(true)
+  }, [readerUrl, share])
 
   if (share === '' || (query.error instanceof ApiError && query.error.status === 404)) {
     return <StateView state="not_found" message="This page could not be found." />
   }
-  if (query.isPending || readerUrl) {
+  if (query.isPending || (readerUrl && !looped)) {
     return <StateView state="loading" message="Loading…" />
   }
   if (query.isError || query.data.state === 'has_access') {
