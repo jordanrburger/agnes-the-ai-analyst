@@ -64,7 +64,7 @@ async def deliverable_files(chat_id: str, owner_email: str) -> list[DeliverableF
 
 
 def mint_links(owner_email: str, files: list[DeliverableFile], *, surface: str) -> FileLinks | None:
-    origin = shareable_origin(None)
+    origin = shareable_origin()
     if origin is None:
         return None
     owner = users_repo().get_by_email(owner_email)

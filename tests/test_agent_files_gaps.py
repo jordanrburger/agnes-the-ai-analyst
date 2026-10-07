@@ -600,14 +600,15 @@ def test_g5b_link_uses_server_public_url_from_instance_yaml(env):
     assert mcp["download_url"].startswith("https://yaml.example.com/api/v1/files/shared/")
 
 
-def test_g5b_direct_caller_falls_back_to_the_requests_own_routable_origin(env):
+def test_g5b_a_routable_request_host_without_a_pinned_url_is_not_a_link(env):
     _install_producing_turn(env)
     session_id = _ask_sync(env)["session_id"]
     _unpin(env)
     direct = TestClient(env["app"], base_url="https://agnes.example.org")
     r = _link(env, session_id, client=direct)
-    assert r.status_code == 200, r.text
-    assert r.json()["url"].startswith("https://agnes.example.org/api/v1/files/shared/")
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "public_url_not_pinned"
+    assert "agnes.example.org" not in r.text.replace("server.public_url", "")
 
 
 @pytest.mark.parametrize(
@@ -622,81 +623,6 @@ def test_g5b_internal_hosts_never_become_a_link(env, base_url):
     assert r.status_code == 409
     assert r.json()["detail"]["code"] == "public_url_not_pinned"
     assert "server.public_url" in r.json()["detail"]["hint"]
-
-
-@pytest.mark.parametrize(
-    ("host_header", "expected"),
-    [
-        (b"[::1]:8000", None),
-        (b"[::]:8000", None),
-        (b"[fe80::1]:8000", None),
-        (b"[2001:db8::1]:8000", "http://[2001:db8::1]:8000"),
-        (b"localhost.:8000", None),
-        (b"foo.localhost.", None),
-        (b"127.1:8000", None),
-        (b"0x7f.1", None),
-        (b"10.1", "http://10.1"),
-        (b"agnes", None),
-        (b"agnes.example.com", "http://agnes.example.com"),
-        (b"agnes.example.com.", None),
-    ],
-)
-def test_g5b_ipv6_hosts_are_judged_by_address_not_by_test_client(env, host_header, expected):
-    from starlette.requests import Request
-
-    from app.auth.public_url import shareable_origin
-
-    _unpin(env)
-    request = Request(
-        {
-            "type": "http",
-            "scheme": "http",
-            "method": "GET",
-            "path": "/",
-            "query_string": b"",
-            "root_path": "",
-            "headers": [(b"host", host_header)],
-            "server": ("testserver", 80),
-        }
-    )
-    assert shareable_origin(request) == expected
-
-
-@pytest.mark.parametrize(
-    ("host", "expected"),
-    [
-        ("localhost", False),
-        ("localhost.", False),
-        ("foo.localhost", False),
-        ("127.0.0.1", False),
-        ("127.0.0.1.", False),
-        ("127.1", False),
-        ("0x7f.1", False),
-        ("0177.0.0.1", False),
-        ("2130706433", False),
-        ("0.0.0.0", False),
-        ("169.254.169.254", False),
-        ("224.0.0.1", False),
-        ("::1", False),
-        ("::", False),
-        ("fe80::1", False),
-        ("::ffff:127.0.0.1", False),
-        ("ff02::1", False),
-        ("metadata.google.internal", False),
-        ("agnes.local", False),
-        ("agnes", False),
-        ("", False),
-        (None, False),
-        ("agnes.example.org", True),
-        ("203.0.113.7", True),
-        ("10.0.0.5", True),
-        ("2001:db8::1", True),
-    ],
-)
-def test_g5b_is_routable_host_judges_normalized_addresses(host, expected):
-    from app.auth.public_url import _is_routable_host
-
-    assert _is_routable_host(host) is expected
 
 
 def test_g5b_a_forwarded_host_header_is_never_trusted(env):
@@ -719,6 +645,15 @@ def test_g5b_configured_public_url_wins_over_the_request_host(env):
     assert r.json()["url"].startswith(f"{PUBLIC_ORIGIN}/api/v1/files/shared/")
 
 
+def test_g5b_a_forged_host_header_never_appears_in_the_link(env):
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    r = _link(env, session_id, headers={"host": "evil.example.net"})
+    assert r.status_code == 200, r.text
+    assert r.json()["url"].startswith(f"{PUBLIC_ORIGIN}/api/v1/files/shared/")
+    assert "evil.example.net" not in r.text
+
+
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
@@ -738,7 +673,7 @@ def test_g6_shareable_origin_only_accepts_absolute_http_origins(env, raw, expect
 
     _unpin(env)
     env["monkeypatch"].setenv("SERVER_URL", raw)
-    assert shareable_origin(None) == expected
+    assert shareable_origin() == expected
 
 
 def _write_workspace_file(env, session_id: str, rel: str, data: bytes = b"secret") -> None:
@@ -900,8 +835,8 @@ def test_g6_bare_host_port_server_url_yields_no_schemeless_link(env):
     r = _link(env, session_id)
     assert r.status_code == 409
     routable = _link(env, session_id, client=TestClient(env["app"], base_url="https://agnes.example.org"))
-    assert routable.status_code == 200
-    assert routable.json()["url"].startswith("https://agnes.example.org/")
+    assert routable.status_code == 409
+    assert routable.json()["detail"]["code"] == "public_url_not_pinned"
 
 
 def test_g6_path_prefix_is_kept_in_the_link(env):

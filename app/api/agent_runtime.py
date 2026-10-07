@@ -2026,9 +2026,9 @@ async def create_agent_session_file_link(
     agent did not produce answers the same `404` as a missing one.
     The link is `GET /api/v1/files/shared/{token}` on the instance's public
     URL (`PUBLIC_URL` / `server.public_url` / `AGNES_BASE_URL` / `SERVER_URL`
-    when it is an absolute http(s) origin, else the request's own origin when
-    that host is routable; `409 public_url_not_pinned` when neither exists,
-    since a localhost link is useless to a remote client). The token is signed with
+    when it is an absolute http(s) origin; the request's own host is never
+    used, and `409 public_url_not_pinned` is returned when no such origin is
+    configured). The token is signed with
     the server key, carries only the owner, session and path, expires after
     `agent_runtime.file_link_ttl_s` seconds (default 600, clamped 60-86400),
     and is re-checked against the live session on every use. The audit row
@@ -2040,7 +2040,7 @@ async def create_agent_session_file_link(
         user, session_id, rel, _chat_config(request), within_outputs=True
     ):
         raise _file_not_found()
-    origin = shareable_origin(request)
+    origin = shareable_origin()
     if origin is None:
         raise HTTPException(
             status_code=409,
