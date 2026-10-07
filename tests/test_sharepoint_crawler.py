@@ -424,7 +424,9 @@ class FakeSourceConnectionsRepo:
     def list(self) -> List[Dict[str, Any]]:
         return [self.connection]
 
-    def config_transform_key(self, connection_id: str, key: str, transform: Callable[[Any], Any]) -> Optional[Dict[str, Any]]:
+    def config_transform_key(
+        self, connection_id: str, key: str, transform: Callable[[Any], Any]
+    ) -> Optional[Dict[str, Any]]:
         if connection_id != self.connection.get("id"):
             return None
         config = dict(self.connection.get("config") or {})
@@ -11439,14 +11441,16 @@ def _seed_documents(collection_id: str, documents: Dict[str, str]) -> None:
         FakeIngestor._location_of[stable_id] = (collection_id, path, path.rsplit("/", 1)[-1])
 
 
-def _listing_handler(items: List[Dict[str, Any]], *, delta_link: bool = True, still_there: Sequence[str] = ()):
+def _listing_handler(
+    items: List[Dict[str, Any]], *, delta_link: bool = True, still_there: Optional[Dict[str, str]] = None
+):
     def handler(request: httpx.Request) -> httpx.Response:
         if str(request.url).endswith("/content"):
             return _content_response()
         if "/items/" in request.url.path and not request.url.path.endswith("/delta"):
             item_id = request.url.path.rsplit("/", 1)[-1]
-            if item_id in still_there:
-                return httpx.Response(200, json={"id": item_id})
+            if item_id in (still_there or {}):
+                return httpx.Response(200, json=_item_parent(item_id, "moved.docx", still_there[item_id]))
             return httpx.Response(404, json={})
         body: Dict[str, Any] = {"value": items}
         if delta_link:
@@ -11467,15 +11471,39 @@ class TestListingReconcile:
         assert report["reconciled_deleted"] == 1
         assert "graph:kept" in FakeIngestor._collection_of
 
-    def test_an_unlisted_document_whose_item_still_exists_elsewhere_is_kept(self, crawl_env, monkeypatch):
-        _seed_documents("col1", {"moved": "Reports/moved.docx", "gone": "Reports/old.docx"})
-        _install_graph(monkeypatch, _listing_handler([_file_item("kept")], still_there=["moved"]))
+    def test_an_unlisted_document_moved_into_another_scope_of_the_collection_is_kept(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"moved": "HR/moved.docx", "gone": "HR/old.docx"})
+        _install_graph(
+            monkeypatch,
+            _folder_listing_handler(
+                [_file_item("kept", parent_path="/drives/b!drive1/root:/HR")],
+                ["HR"] * 5,
+                still_there={"moved": "/Finance"},
+            ),
+        )
+        finance = _drive_scope(source_scope_id="01FIN", drive_id="b!drive1", rel_root="Finance")
 
-        report = _run(_connection([_drive_scope()]), monkeypatch)
+        report = _run(_connection([_hr_scope(rel_root="HR"), finance]), monkeypatch, scopes=["01HR"])
 
         assert FakeIngestor.instances[-1].deleted == ["graph:gone"]
         assert report["reconciled_deleted"] == 1
         assert "graph:moved" in FakeIngestor._collection_of
+
+    def test_an_unlisted_document_moved_out_of_every_scope_of_the_collection_is_removed(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"moved": "HR/moved.docx"})
+        _install_graph(
+            monkeypatch,
+            _folder_listing_handler(
+                [_file_item("kept", parent_path="/drives/b!drive1/root:/HR")],
+                ["HR"] * 5,
+                still_there={"moved": "/Private"},
+            ),
+        )
+
+        report = _run(_connection([_hr_scope(rel_root="HR")]), monkeypatch)
+
+        assert FakeIngestor.instances[-1].deleted == ["graph:moved"]
+        assert report["reconciled_deleted"] == 1
 
     def test_a_listed_item_that_processing_skipped_is_not_removed(self, crawl_env, monkeypatch):
         _seed_documents("col1", {"huge": "Reports/huge.docx"})
@@ -11572,7 +11600,9 @@ def _hr_scope(**overrides: Any) -> Dict[str, Any]:
     return _drive_scope(source_scope_id="01HR", drive_id="b!drive1", display_path="Corp / Documents / HR", **overrides)
 
 
-def _folder_listing_handler(items: List[Dict[str, Any]], folder_names: List[str]):
+def _folder_listing_handler(
+    items: List[Dict[str, Any]], folder_names: List[str], still_there: Optional[Dict[str, str]] = None
+):
     names = iter(folder_names)
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -11582,6 +11612,9 @@ def _folder_listing_handler(items: List[Dict[str, Any]], folder_names: List[str]
         if request.url.path.endswith("/items/01HR"):
             return httpx.Response(200, json=_item_parent("01HR", next(names), ""))
         if not request.url.path.endswith("/delta"):
+            item_id = request.url.path.rsplit("/", 1)[-1]
+            if item_id in (still_there or {}):
+                return httpx.Response(200, json=_item_parent(item_id, "moved.docx", still_there[item_id]))
             return httpx.Response(404, json={})
         return httpx.Response(200, json={"value": items, "@odata.deltaLink": f"{url}&t=1"})
 
@@ -11646,9 +11679,7 @@ class TestListingReconcileOwnership:
         assert report["reconciled_deleted"] == 1
         assert "graph:theirs" in FakeIngestor._collection_of
 
-    def test_another_connections_folder_scope_without_a_stored_root_blocks_the_reconcile(
-        self, crawl_env, monkeypatch
-    ):
+    def test_another_connections_folder_scope_without_a_stored_root_blocks_the_reconcile(self, crawl_env, monkeypatch):
         _seed_documents("col1", {"gone": "Reports/old.docx"})
         _install_graph(monkeypatch, _listing_handler([_file_item("kept")]))
         connection = _connection([_drive_scope()])

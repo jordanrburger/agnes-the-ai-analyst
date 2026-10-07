@@ -58,6 +58,10 @@ def resolve_ownership(
     return Ownership(root_path=root_path, excluded_prefixes=tuple(excluded))
 
 
+def still_fed(path: str, collection_roots: Iterable[str]) -> bool:
+    return any(not root or under_prefix(path, (root,)) for root in collection_roots)
+
+
 def stable_ids_to_remove(
     *,
     owned_documents: Iterable[tuple[str, str]],
