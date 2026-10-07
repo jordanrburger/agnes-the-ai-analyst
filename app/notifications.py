@@ -168,7 +168,7 @@ def record_in_inbox(user: str, payload: dict, *, reopen: bool = False) -> None:
         except RequiresPostgresBackend:
             return
         if reopen:
-            repo.upsert_rolling(user_id=user, rearm=True, **envelope)
+            repo.upsert_rolling(user_id=user, rearm=False, **envelope)
         else:
             repo.add(user_id=user, **envelope)
     except Exception:
@@ -270,8 +270,9 @@ def publish_notification(user: str, payload: dict, *, inbox: bool = True, reopen
     user's notification inbox. Storing is best-effort and independent of
     the live publish: neither failing stops the other, and neither raises
     into the producer. With ``reopen`` an item already stored under the same
-    ``event_key`` is brought back as new and not yet handled, for work that
-    can come back after it was done.
+    ``event_key`` that was handled comes back as new and not yet handled, for
+    work that can come back after it was done; one that is still open is
+    updated in place and keeps its read state.
     """
     if inbox:
         record_in_inbox(user, payload, reopen=reopen)
