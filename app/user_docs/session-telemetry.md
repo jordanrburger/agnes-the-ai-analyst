@@ -66,5 +66,7 @@ them removed. If your organization manages these tools centrally, an
 administrator may set telemetry for your machine; see your administrator.
 
 If the token was revoked on the server (from the token page or by an
-administrator), nothing is sent and `agnes telemetry enable` does not replace
-it by itself: run `agnes telemetry disable`, then `agnes telemetry enable`.
+administrator), nothing is sent until you run `agnes telemetry enable` again:
+it checks the stored token, replaces a revoked one with a new token for this
+device and updates Claude Code and Codex. If the server cannot be reached,
+`enable` keeps the stored token and says so.

@@ -125,8 +125,8 @@ def test_codex_apply_then_remove_restores_bytes_and_mode(home):
     assert row["grant"]["mode_before"] == 0o644
     text = codex_config(home).read_text()
     assert "[otel.exporter.otlp-http]" in text and "Bearer t0k" in text
-    assert ts.state_codex(row["grant"])["status"] == "installed"
-    removed = ts.remove_codex(row["grant"])
+    assert ts.state_codex(row["grant"], "t0k")["status"] == "installed"
+    removed = ts.remove_codex(row["grant"], "t0k")
     assert removed["status"] == "removed"
     assert codex_config(home).read_text() == CODEX_TOML
     assert stat.S_IMODE(codex_config(home).stat().st_mode) == 0o644
@@ -146,7 +146,7 @@ def test_codex_edited_table_survives_remove(home):
     row = ts.apply_codex(SERVER, "t0k", force=False)
     text = codex_config(home).read_text().replace("log_agent_responses = true", "log_agent_responses = false")
     codex_config(home).write_text(text, encoding="utf-8")
-    removed = ts.remove_codex(row["grant"])
+    removed = ts.remove_codex(row["grant"], "t0k")
     assert removed["status"] == "changed_by_you"
     assert "[otel]" in codex_config(home).read_text()
     assert "otlp-http" not in codex_config(home).read_text()
@@ -245,11 +245,11 @@ def test_codex_rotation_and_reapply_keep_the_original_mode(home):
     codex_config(home).write_text(CODEX_TOML, encoding="utf-8")
     codex_config(home).chmod(0o644)
     first = ts.apply_codex(SERVER, "old", force=False)
-    second = ts.apply_codex(SERVER, "new", force=False, previous=first["grant"])
+    second = ts.apply_codex(SERVER, "new", force=False, previous=first["grant"], previous_token="old")
     assert second["status"] == "installed"
     assert second["grant"]["mode_before"] == 0o644
     assert "Bearer new" in codex_config(home).read_text()
-    ts.remove_codex(second["grant"])
+    ts.remove_codex(second["grant"], "new")
     assert codex_config(home).read_text() == CODEX_TOML
     assert stat.S_IMODE(codex_config(home).stat().st_mode) == 0o644
 
@@ -297,7 +297,7 @@ def test_codex_grant_holds_a_placeholder_never_the_token(home):
     assert ts.TOKEN_PLACEHOLDER in json.dumps(row["grant"])
     assert ts.state_codex(row["grant"], "t0k")["status"] == "installed"
     assert ts.state_codex(row["grant"], "other")["status"] == "changed_by_you"
-    assert ts.state_codex(row["grant"])["status"] == "installed"
+    assert ts.state_codex(row["grant"])["status"] == "changed_by_you"
 
 
 def test_codex_remove_with_the_token_restores_the_file(home):
@@ -324,3 +324,24 @@ def test_codex_remove_keeps_0600_while_an_edited_exporter_stays(home):
     assert removed["status"] == "changed_by_you"
     assert "0600" in removed["detail"]
     assert stat.S_IMODE(codex_config(home).stat().st_mode) == 0o600
+
+
+def test_codex_remove_without_a_known_token_keeps_the_exporter_and_the_mode(home):
+    codex_config(home).write_text(CODEX_TOML, encoding="utf-8")
+    codex_config(home).chmod(0o644)
+    row = ts.apply_codex(SERVER, "t0k", force=False)
+    removed = ts.remove_codex(row["grant"])
+    assert removed["status"] == "changed_by_you"
+    assert removed["detail"] == "cannot confirm the token; remove [otel.exporter.otlp-http] by hand"
+    text = codex_config(home).read_text()
+    assert "[otel.exporter.otlp-http]" in text and "Bearer t0k" in text
+    assert "log_user_prompt" not in text
+    assert stat.S_IMODE(codex_config(home).stat().st_mode) == 0o600
+
+
+def test_an_unknown_token_never_proves_ownership(home):
+    row = ts.apply_codex(SERVER, "t0k", force=False)
+    assert ts.state_codex(row["grant"])["status"] == "changed_by_you"
+    rotated = ts.apply_codex(SERVER, "new", force=False, previous=row["grant"], previous_token=None)
+    assert rotated["status"] == "changed_by_you"
+    assert "Bearer t0k" in codex_config(home).read_text()

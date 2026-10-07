@@ -162,3 +162,28 @@ def test_duckdb_answers_the_typed_501_and_mints_nothing(tmp_path, monkeypatch):
     assert r.status_code == 501
     assert r.json()["error"] == "requires_postgres_backend"
     assert [t for t in access_token_repo().list_for_user("analyst1") if t["name"].startswith("telemetry")] == []
+
+
+def test_a_failed_mint_revokes_nothing(seeded_app, monkeypatch):
+    client = seeded_app["client"]
+    h = _bearer(seeded_app["analyst_token"])
+    first = client.post("/auth/tokens/telemetry", json={"device": "laptop"}, headers=h).json()
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("mint failed")
+
+    monkeypatch.setattr("app.api.tokens.mint_pat", boom)
+    with pytest.raises(RuntimeError):
+        client.post("/auth/tokens/telemetry", json={"device": "laptop"}, headers=h)
+    assert not _revoked(first)
+
+
+def test_a_general_token_with_a_telemetry_name_is_not_replaced_or_counted(seeded_app):
+    client = seeded_app["client"]
+    h = _bearer(seeded_app["analyst_token"])
+    general = mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name="telemetry · laptop", expires_in_days=30))
+    assert client.post("/auth/tokens/telemetry", json={"device": "laptop"}, headers=h).status_code == 201
+    assert not _revoked({"id": general.id})
+    for n in range(19):
+        assert client.post("/auth/tokens/telemetry", json={"device": f"d{n}"}, headers=h).status_code == 201
+    assert not _revoked({"id": general.id})

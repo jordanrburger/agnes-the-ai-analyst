@@ -51,6 +51,14 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(codex, "_codex_cmd", lambda: ["/bin/true"])
     monkeypatch.setattr(codex, "_run", lambda *a, **k: None)
     api = Api()
+    api.probe = 200
+    api.probes = []
+
+    def probe(server, token):
+        api.probes.append((server, token))
+        return api.probe
+
+    monkeypatch.setattr("cli.commands.telemetry._probe_token", probe)
     monkeypatch.setattr("cli.client.api_post", api.post)
     monkeypatch.setattr("cli.client.api_delete", api.delete)
     monkeypatch.setattr("cli.client.api_get", lambda *a, **k: SimpleNamespace(status_code=200))
@@ -416,3 +424,41 @@ def test_non_default_profile_skips_codex(env, monkeypatch):
     d = run("disable", "--json")
     drows = {row["stage"]: row for row in json.loads(d.stdout)["report"]}
     assert drows["codex"]["status"] == "skipped"
+
+
+def test_enable_reuses_a_stored_token_the_server_accepts(env):
+    run("enable")
+    r = run("enable")
+    assert r.exit_code == 0, r.output
+    assert len(env.posts) == 1
+    assert env.probes == [(SERVER, "SECRET-TOKEN")]
+
+
+def test_enable_mints_again_when_the_stored_token_was_revoked(env):
+    run("enable")
+    env.probe = 401
+    r = run("enable")
+    assert r.exit_code == 0, r.output
+    assert len(env.posts) == 2
+    from cli.lib import telemetry_token
+
+    assert telemetry_token.load()["token"] == "SECRET-TOKEN-2"
+    text = (env.home / "codex" / "config.toml").read_text()
+    assert "SECRET-TOKEN-2" in text
+    assert 'Bearer SECRET-TOKEN"' not in text
+    assert "changed_by_you" not in r.stdout
+    assert "SECRET-TOKEN" not in r.stdout
+
+
+@pytest.mark.parametrize("probe", [None, 500, 503])
+def test_enable_keeps_the_stored_token_when_the_check_fails(env, probe):
+    run("enable")
+    env.probe = probe
+    r = run("enable")
+    assert r.exit_code == 0, r.output
+    assert len(env.posts) == 1
+    assert "not verified" in r.stdout
+    from cli.lib import telemetry_token
+
+    assert telemetry_token.load()["token"] == "SECRET-TOKEN"
+    assert "SECRET-TOKEN" not in r.stdout

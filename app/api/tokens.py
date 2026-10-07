@@ -196,6 +196,7 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
         prefix=prefix,
         expires_at=expires_at,
         surface=payload.surface,
+        scopes=payload.scope,
     )
     return CreateTokenResponse(
         id=token_id,
@@ -243,7 +244,7 @@ async def create_telemetry_token(
     telemetry_rows = [
         row
         for row in repo.list_for_user(user["id"], include_revoked=False)
-        if str(row["name"]).startswith(TELEMETRY_NAME_PREFIX)
+        if row.get("scopes") == TELEMETRY_SCOPE
     ]
     same_device = [row for row in telemetry_rows if row["name"] == name]
     if len(telemetry_rows) - len(same_device) >= MAX_ACTIVE_TELEMETRY_TOKENS:
@@ -251,14 +252,14 @@ async def create_telemetry_token(
             status_code=409,
             detail="too many active telemetry tokens; revoke unused ones with agnes auth token revoke or the token page",
         )
-    for row in same_device:
-        repo.revoke(row["id"])
-    replaced = len(same_device)
     result = mint_pat(
         user["id"],
         user["email"],
         CreateTokenRequest(name=name, scope=TELEMETRY_SCOPE, expires_in_days=None),
     )
+    for row in same_device:
+        repo.revoke(row["id"])
+    replaced = len(same_device)
     log_safe(
         user_id=user["id"],
         action="token.create",

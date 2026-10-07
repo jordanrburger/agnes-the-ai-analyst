@@ -126,6 +126,21 @@ def _mint(server: str, *, as_json: bool) -> dict:
     }
 
 
+def _probe_token(server: str, token: str) -> int | None:
+    import httpx
+
+    try:
+        resp = httpx.post(
+            f"{server}/api/otlp/v1/logs",
+            content=b"",
+            headers={"Content-Type": "application/x-protobuf", "Authorization": f"Bearer {token}"},
+            timeout=5.0,
+        )
+    except httpx.HTTPError:
+        return None
+    return resp.status_code
+
+
 @telemetry_app.command("enable")
 def enable(
     client: list[str] | None = typer.Option(None, "--client", help="Only this client (repeatable); default: both."),
@@ -188,7 +203,31 @@ def enable(
                 "grant": None,
             }
         )
-    if not stored_here:
+    if stored_here:
+        probe = _probe_token(server, record["token"])
+        if probe == 401:
+            previous_token = record["token"]
+            rows.append(
+                {
+                    "stage": "old-token",
+                    "status": "notice",
+                    "detail": f"the stored token '{record.get('name') or 'telemetry'}' was revoked; minting a new one",
+                    "grant": None,
+                }
+            )
+            record = _mint(server, as_json=as_json)
+            telemetry_token.save(record)
+        elif probe != 200:
+            reason = "could not be reached" if probe is None else f"answered HTTP {probe}"
+            rows.append(
+                {
+                    "stage": "token-check",
+                    "status": "notice",
+                    "detail": f"{server} {reason}, so the stored token was not verified and is kept",
+                    "grant": None,
+                }
+            )
+    else:
         record = _mint(server, as_json=as_json)
         telemetry_token.save(record)
 

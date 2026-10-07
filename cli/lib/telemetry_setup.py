@@ -72,16 +72,10 @@ def _map_authorization(parsed: dict, convert) -> dict:
     return {**parsed, "headers": {**headers, "Authorization": convert(headers["Authorization"])}}
 
 
-def _mask_bearer(value: str) -> str:
-    return "Bearer *" if value.startswith("Bearer ") else value
-
-
 def _same_exporter(existing: dict | None, template_body: str, token: str | None) -> bool:
-    if existing is None:
+    if existing is None or token is None:
         return False
     expected = _parsed(template_body)
-    if token is None:
-        return _map_authorization(existing, _mask_bearer) == _map_authorization(expected, _mask_bearer)
 
     def fill(value: str) -> str:
         return value.replace(TOKEN_PLACEHOLDER, token)
@@ -275,10 +269,10 @@ def remove_codex(grant: dict | None, token: str | None = None) -> Row:
                 removed = True
             else:
                 leftovers.append(f"[{EXPORTER_HEADER}]")
-        otel_now = _toml.table(path, OTEL_HEADER)
+        otel_now, _, _ = _existing(path)
         if otel_now is not None:
             if otel_now == _parsed(tables[OTEL_HEADER]):
-                _toml.remove_table(path, OTEL_HEADER)
+                _toml.remove_table(path, OTEL_HEADER, exact=True)
                 removed = True
             else:
                 leftovers.append(f"[{OTEL_HEADER}]")
@@ -287,6 +281,7 @@ def remove_codex(grant: dict | None, token: str | None = None) -> Row:
     if not removed and not leftovers:
         return _row("codex", "absent")
     token_left = f"[{EXPORTER_HEADER}]" in leftovers
+    unconfirmed = token_left and token is None
     if path.exists():
         if path.read_text(encoding="utf-8").strip() == "":
             path.unlink()
@@ -294,6 +289,12 @@ def remove_codex(grant: dict | None, token: str | None = None) -> Row:
             os.chmod(path, 0o600)
         elif isinstance(grant.get("mode_before"), int):
             os.chmod(path, grant["mode_before"])
+    if unconfirmed:
+        others = [h for h in leftovers if h != f"[{EXPORTER_HEADER}]"]
+        detail = f"cannot confirm the token; remove [{EXPORTER_HEADER}] by hand"
+        if others:
+            detail += "; left in place, you changed them: " + ", ".join(others)
+        return _row("codex", "changed_by_you", detail)
     if leftovers:
         suffix = "; the file stays owner-only (0600) because it may still hold the token" if token_left else ""
         return _row("codex", "changed_by_you", "left in place, you changed them: " + ", ".join(leftovers) + suffix)
