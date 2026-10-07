@@ -125,13 +125,33 @@ def test_frame_url_for(url, expected):
     assert frame_url_for(url) == expected
 
 
-def test_pane_patterns_group_the_submissions_list_with_its_detail():
+def test_pane_patterns_keep_store_moderation_in_one_pane():
     detail = page_for_path("/admin/store/submissions/s1")
     patterns = [re.compile(p) for p in pane_patterns(detail)]
     assert any(p.match("/admin/store/submissions") for p in patterns)
-    assert not any(p.match("/marketplace/flea/x") for p in patterns)
+    assert any(p.match("/marketplace/flea/x") for p in patterns)
+    assert not any(p.match("/marketplace/flea/x/skill/y") for p in patterns)
+    assert not any(p.match("/admin/corporate-memory") for p in patterns)
     artifact = page_for_path("/artifacts/abc")
     assert [re.compile(p).match("/artifacts/other") is not None for p in pane_patterns(artifact)] == [True]
+
+
+def _submission_column_labels() -> list[str]:
+    template = (REPO / "app" / "web" / "templates" / "admin_store_submissions.html").read_text(encoding="utf-8")
+    thead = template.split("<thead>", 1)[1].split("</thead>", 1)[0]
+    labels = []
+    for cell in re.findall(r"<th[^>]*>(.*?)</th>", thead, flags=re.S):
+        sortable = re.search(r'sort_link\("[^"]+", "([^"]+)"\)', cell)
+        labels.append(sortable.group(1) if sortable else re.sub(r"<[^>]+>|\{\{.*?\}\}", "", cell).strip())
+    return labels
+
+
+def test_hidden_submission_columns_are_the_reviewed_ones():
+    pane = (REPO / "app" / "web" / "templates" / "_embedded_pane.html").read_text(encoding="utf-8")
+    rule = next(line for line in pane.splitlines() if ".subs-table" in line and "display: none" in line)
+    hidden = [int(n) for n in re.findall(r"nth-child\((\d+)\)", rule)]
+    labels = _submission_column_labels()
+    assert [labels[n - 1] for n in hidden] == ["Hash", "Size", "Findings", "Model"]
 
 
 def _probe_app() -> FastAPI:
@@ -197,6 +217,13 @@ def test_allowlisted_page_refuses_framing_without_the_exact_flag(probe, route, q
 
 
 @pytest.mark.parametrize("route", sorted(_SAMPLE_PATHS))
+def test_allowlisted_page_is_frameable_on_head_too(probe, route):
+    response = probe.head(_SAMPLE_PATHS[route] + "?embedded=1")
+    assert response.headers["content-security-policy"] == SELF_CSP
+    assert "x-frame-options" not in response.headers
+
+
+@pytest.mark.parametrize("route", sorted(_SAMPLE_PATHS))
 def test_allowlisted_page_refuses_framing_on_a_post(probe, route):
     response = probe.post(_SAMPLE_PATHS[route] + "?embedded=1")
     assert response.headers["content-security-policy"] == DENY_CSP
@@ -229,11 +256,12 @@ def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_real_page_renders_without_chrome_only_when_embedded(seeded_app):
+@pytest.mark.parametrize("path", ["/admin/corporate-memory", "/admin/store/submissions"])
+def test_real_page_renders_without_chrome_only_when_embedded(seeded_app, path):
     client = seeded_app["client"]
     headers = _auth(seeded_app["admin_token"])
 
-    embedded = client.get("/admin/corporate-memory?embedded=1", headers=headers)
+    embedded = client.get(path + "?embedded=1", headers=headers)
     assert embedded.status_code == 200
     assert embedded.headers["content-security-policy"] == SELF_CSP
     assert "x-frame-options" not in embedded.headers
@@ -241,8 +269,9 @@ def test_real_page_renders_without_chrome_only_when_embedded(seeded_app):
     assert 'id="agnes-embed-config"' in embedded.text
     assert 'class="rail' not in embedded.text
     assert "site-footer" not in embedded.text
+    assert "/app.js" in embedded.text
 
-    plain = client.get("/admin/corporate-memory", headers=headers)
+    plain = client.get(path, headers=headers)
     assert plain.status_code == 200
     assert plain.headers["x-frame-options"] == "DENY"
     assert "data-embedded" not in plain.text

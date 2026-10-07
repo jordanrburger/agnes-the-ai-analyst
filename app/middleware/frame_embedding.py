@@ -23,12 +23,12 @@ class EmbeddablePage:
 
 EMBEDDABLE_PAGES: tuple[EmbeddablePage, ...] = (
     EmbeddablePage("/artifacts/{artifact_id}", section="artifact", review="artifact-page"),
-    EmbeddablePage("/admin/store/submissions", section="store-submissions", review="store-submissions"),
+    EmbeddablePage("/admin/store/submissions", section="store", review="store-submissions"),
     EmbeddablePage(
-        "/admin/store/submissions/{submission_id}", section="store-submissions", review="store-submission-detail"
+        "/admin/store/submissions/{submission_id}", section="store", review="store-submission-detail"
     ),
     EmbeddablePage("/admin/corporate-memory", section="corporate-memory", review="corporate-memory"),
-    EmbeddablePage("/marketplace/flea/{entity_id}", section="store-entry", review="store-entry"),
+    EmbeddablePage("/marketplace/flea/{entity_id}", section="store", review="store-entry"),
 )
 
 _BY_ROUTE = {page.route: page for page in EMBEDDABLE_PAGES}

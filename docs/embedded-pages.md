@@ -31,7 +31,10 @@ origin are refused exactly as before.
 Behind the bundled Caddy, the edge still adds `X-Frame-Options: DENY` to every
 response. Browsers ignore `X-Frame-Options` when the response carries a CSP
 `frame-ancestors` directive, so the app's `'self'` wins. The collections PDF
-viewer (`app/api/collections.py`) relies on the same precedence today.
+viewer (`app/api/collections.py`) relies on the same precedence today. A
+customer's own proxy that adds its own `Content-Security-Policy` with
+`frame-ancestors 'none'` is combined with the app's and wins, which breaks the
+pane without weakening anything: the Inbox then shows the item's summary.
 
 ## What embedded mode changes on the page
 
@@ -40,23 +43,31 @@ the middleware, so a page is never chrome-less unless it is also frameable.
 In embedded mode the page drops the rail and phone top bar, the skip link, the
 admin section nav, the footer, the "Report a problem" dialog, the tour boot and
 the local-dev audience switch. It keeps the view-as banner, because a read-only
-session must stay visible wherever it renders.
+session must stay visible wherever it renders, and it still loads `app.js`,
+which the rail normally brings, because the pages confirm their actions with
+its toasts.
 
 `_embedded_pane.html` adds pane-width layout fixes, scoped to
 `html[data-embedded]` so the full page never changes, and a small script:
 
-- A link to the same page, or to a page in the same `section` (the submissions
-  list and a submission's detail), stays in the pane and keeps `embedded=1`.
-  Every other link opens in the main window (`target="_top"`), so the pane
-  never becomes a second browser.
+- A link to the same page, or to a page in the same `section`, stays in the
+  pane and keeps `embedded=1`. The store submissions list, a submission's
+  detail and a store entry form one section, so a moderator moves between them
+  without leaving the pane. A link back to the page the frame came from keeps
+  that page's filters. Every other link, and every link that is not `http(s)`
+  after parsing, is left to the browser or opens in the main window
+  (`target="_top"`), so the pane never becomes a second browser.
 - A `GET` form that stays in the pane keeps `embedded=1`. A form that leaves it
   targets the main window.
 - Script navigation goes through `window.AgnesNav.go(url)`, which applies the
   same rule. Pages call it when it exists and fall back to `location` when
   they are not embedded.
-- Esc, when no dialog of the page is open, posts
-  `{type: "agnes:embedded-escape"}` to the parent on the Agnes origin, so the
-  Inbox can close the pane.
+- Esc posts `{type: "agnes:embedded-escape"}` to the parent on the Agnes
+  origin, so the Inbox can close the pane, unless the page owns that key press:
+  focus is in a field, a dialog, menu or popup is open, or a page handler
+  called `preventDefault()`.
+- Every load posts `{type: "agnes:embedded-location", url}` with the plain URL,
+  so "Open full page" follows the person from a list to an item.
 - A page opened with `embedded=1` outside a frame reloads itself without it,
   with the full chrome.
 
@@ -65,17 +76,30 @@ session must stay visible wherever it renders.
 `frame_url_for(url)` turns a notification link into the URL to frame, or
 `None` when the link is not an embeddable page. The Inbox decides per item:
 a React route renders natively, an item with a frame URL is framed, anything
-else shows the summary. "Open full page" always uses the plain link.
+else shows the summary. "Open full page" uses the plain link, or the latest
+`agnes:embedded-location`. The Inbox remounts the frame per item (two items can
+differ only by `#fragment`), falls back to the summary when the frame did not
+load an embedded Agnes page (an expired session redirects to `/login`, which
+stays unframeable), and accepts a message only when `event.origin` is the Agnes
+origin and `event.source` is its own frame.
 
 ## Why same-origin framing adds no new attack
 
 Clickjacking needs a hostile page to frame the target. With `'self'` the framer
-must be served by Agnes itself. Every place Agnes serves author-controlled
-markup is either on another origin (the artifacts reader host, data-app
-sub-domains) or sandboxed into an opaque origin, which `'self'` does not match.
-A data app served on the main origin by explicit operator choice
-(`same_origin_serving_allowed`) already runs script with the viewer's full
-session, which is strictly more than framing would give it.
+must be served by Agnes itself. Most author-controlled markup is on another
+origin (the artifacts reader host, data-app sub-domains) or sandboxed into an
+opaque origin (the chat artifact dock, artifact previews), which `'self'` does
+not match. Uploads, chat and collection files are served from closed media-type
+lists with `nosniff`.
+
+Two cases do run author script on the main origin: a data app served there by
+operator choice (`data_apps.allow_same_origin`), and any data app opened
+through its preview link (`data_apps_proxy.py`, the `via_preview` branch),
+which the chat's App preview frames without a sandbox. Such a page can now
+frame these five pages. It gains nothing by it: it already runs script with the
+viewer's session and can call the same APIs directly, which is strictly more
+than a click it tricks the viewer into. If that preview path is ever isolated
+from the session, revisit this section.
 
 State-changing calls from these pages are `fetch` requests to `/api/**` with
 the session cookie. `CsrfOriginMiddleware` refuses them on a cross-origin
@@ -122,8 +146,9 @@ Add a page only after reviewing it, and only while it is still a Jinja page.
 - **Actions:** none on the list itself. Filters are a `GET` form and links.
 - **Links out:** a row and its name open the submission detail in the pane.
   "Store lint" and every other page open in the main window.
-- **Reviewed:** 2026-10-07. Four low-value columns (version, hash, size,
-  model) are hidden in the pane so name and status stay visible.
+- **Reviewed:** 2026-10-07. Hash, size, findings and model are hidden in the
+  pane so name, version and status stay visible; the detail page shows the
+  findings. A test pins which columns those are.
 
 ### Store submission detail (`store-submission-detail`)
 
@@ -133,9 +158,9 @@ Add a page only after reviewing it, and only while it is still a Jinja page.
   calls to `/api/admin/store/*` behind `require_admin` and
   `CsrfOriginMiddleware`; confirmations use the page's own modal. "Download
   bundle" is a link, so it downloads from the main window.
-- **Links out:** "Back to all submissions" and links to sibling submissions
-  stay in the pane. "Manage this skill" and the submitter's store page open in
-  the main window. After a delete the pane returns to the list.
+- **Links out:** "Back to all submissions" (with the filter the admin came
+  from), links to sibling submissions and "Manage this skill" stay in the
+  pane. After a delete the pane returns to the list.
 - **Reviewed:** 2026-10-07.
 
 ### Corporate memory (`corporate-memory`)
@@ -157,8 +182,9 @@ Add a page only after reviewing it, and only while it is still a Jinja page.
 - **Actions:** add to my agents, restore a version, delete (owner), and the
   quarantine banner's details. All are `fetch` calls to `/api/store/*` and
   `/api/marketplace/*` behind owner or admin checks and `CsrfOriginMiddleware`.
-- **Links out:** "Open submission detail" (admins) and the marketplace open in
-  the main window. After a delete the main window goes to the marketplace.
+- **Links out:** "Open submission detail" (admins only) stays in the pane. The
+  marketplace and an entry's inner skill and agent pages open in the main
+  window. After a delete the main window goes to the marketplace.
 - **Reviewed:** 2026-10-07.
 
 ## Not framed

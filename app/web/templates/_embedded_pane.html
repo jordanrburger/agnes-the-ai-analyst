@@ -5,7 +5,7 @@ html[data-embedded] .detail-hero__bar { flex-wrap: wrap; }
 html[data-embedded] .detail-hero__body { flex: 1 1 0; min-width: 0; }
 html[data-embedded] .detail-hero__actions { order: 3; flex: 1 0 100%; justify-content: flex-start; }
 html[data-embedded] .subs-form { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
-html[data-embedded] .subs-table :is(th, td):is(:nth-child(4), :nth-child(5), :nth-child(8), :nth-child(10)) { display: none; }
+html[data-embedded] .subs-table :is(th, td):is(:nth-child(5), :nth-child(8), :nth-child(9), :nth-child(10)) { display: none; }
 html[data-embedded] .det-card > .data-table { display: block; overflow-x: auto; }
 html[data-embedded] .batch-actions { flex-wrap: wrap; }
 html[data-embedded] .memory-item__header { flex-wrap: wrap; }
@@ -15,6 +15,7 @@ html[data-embedded] .pd-form-row { flex-wrap: wrap; }
 html[data-embedded] .pd-form-row > * { max-width: 100%; }
 </style>
 <script type="application/json" id="agnes-embed-config">{{ embed | tojson }}</script>
+<script src="{{ static_url('app.js') }}" defer></script>
 <script>
 (function () {
   "use strict";
@@ -23,18 +24,27 @@ html[data-embedded] .pd-form-row > * { max-width: 100%; }
     config = JSON.parse(document.getElementById("agnes-embed-config").textContent) || config;
   } catch (_) {}
   var pane = (config.pane || []).map(function (p) { return new RegExp(p); });
+  var origin = window.location.origin;
 
   function resolve(href) {
-    try { return new URL(href, window.location.href); } catch (_) { return null; }
+    var url;
+    try { url = new URL(href, window.location.href); } catch (_) { return null; }
+    return url.protocol === "http:" || url.protocol === "https:" ? url : null;
   }
 
   function staysInPane(url) {
-    if (!url || url.origin !== window.location.origin) return false;
+    if (!url || url.origin !== origin) return false;
     if (url.pathname === window.location.pathname) return true;
     return pane.some(function (re) { return re.test(url.pathname); });
   }
 
+  function cameFrom(url) {
+    var ref = resolve(document.referrer || "");
+    if (ref && ref.origin === origin && ref.pathname === url.pathname && !url.search) url.search = ref.search;
+  }
+
   function inPaneHref(url) {
+    cameFrom(url);
     url.searchParams.set("embedded", "1");
     return url.href;
   }
@@ -48,6 +58,12 @@ html[data-embedded] .pd-form-row > * { max-width: 100%; }
     window.location.replace(plainHref(new URL(window.location.href)));
     return;
   }
+
+  function tellParent(message) {
+    try { window.parent.postMessage(message, origin); } catch (_) {}
+  }
+
+  tellParent({ type: "agnes:embedded-location", url: plainHref(new URL(window.location.href)) });
 
   function go(href) {
     var url = resolve(href);
@@ -65,7 +81,7 @@ html[data-embedded] .pd-form-row > * { max-width: 100%; }
     var target = (link.getAttribute("target") || "").toLowerCase();
     if (target && target !== "_self") return;
     var raw = link.getAttribute("href") || "";
-    if (!raw || raw.charAt(0) === "#" || /^(javascript|mailto|tel):/i.test(raw)) return;
+    if (!raw || raw.charAt(0) === "#") return;
     var url = resolve(raw);
     if (!url) return;
     if (staysInPane(url)) {
@@ -93,14 +109,24 @@ html[data-embedded] .pd-form-row > * { max-width: 100%; }
     }
   });
 
-  document.addEventListener("keydown", function (ev) {
-    if (ev.key !== "Escape" || ev.defaultPrevented) return;
-    var open = document.querySelectorAll("dialog[open], [aria-modal='true'], .modal-overlay, [id$='Modal'], .modal.is-open");
+  function somethingElseOwnsEscape(target) {
+    if (target && target.closest && target.closest("input, textarea, select, [contenteditable=''], [contenteditable='true']")) return true;
+    var open = document.querySelectorAll(
+      "dialog[open], details.pd-rowmenu[open], [aria-modal='true'], [aria-expanded='true']:not([data-section-toggle]), .modal-overlay, [id$='Modal'], .modal.is-open"
+    );
     for (var i = 0; i < open.length; i++) {
       var style = window.getComputedStyle(open[i]);
-      if (!open[i].hidden && style.display !== "none" && style.visibility !== "hidden") return;
+      if (!open[i].hidden && style.display !== "none" && style.visibility !== "hidden") return true;
     }
-    window.parent.postMessage({ type: "agnes:embedded-escape" }, window.location.origin);
+    return false;
+  }
+
+  var escapeOwned = false;
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") escapeOwned = somethingElseOwnsEscape(ev.target);
+  }, true);
+  window.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && !escapeOwned && !ev.defaultPrevented) tellParent({ type: "agnes:embedded-escape" });
   });
 })();
 </script>
