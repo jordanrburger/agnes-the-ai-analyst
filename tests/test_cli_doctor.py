@@ -370,3 +370,67 @@ class TestLocalChatSandboxesSection:
             result = runner.invoke(app, ["doctor"])
         assert result.exit_code == 0, result.output
         assert "Local chat sandboxes" not in _bundle_file(tmp_env).read_text()
+
+
+class TestTelemetrySection:
+    def test_section_shows_state_endpoint_and_token_presence_without_token(self, tmp_env, monkeypatch):
+        config_dir = tmp_env / "config"
+        monkeypatch.setenv("HOME", str(tmp_env))
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_env / "claude"))
+        monkeypatch.setenv("CODEX_HOME", str(tmp_env / "codex"))
+        (config_dir / "config.yaml").write_text("server: https://a.example.com\ntelemetry_enabled: true\n")
+        (config_dir / "telemetry.json").write_text(
+            json.dumps(
+                {
+                    "token": "TELEMETRY_SECRET_VALUE",
+                    "name": "telemetry laptop",
+                    "server": "https://a.example.com",
+                    "minted_at": "2026-10-04T00:00:00Z",
+                }
+            )
+        )
+        with patch("cli.client.api_get", side_effect=_route()):
+            result = runner.invoke(app, ["doctor"])
+        assert result.exit_code == 0, result.output
+        text = _bundle_file(tmp_env).read_text()
+        assert "telemetry: enabled, endpoint https://a.example.com/api/otlp, token stored" in text
+        assert "telemetry laptop" in text
+        assert "2026-10-04T00:00:00Z" in text
+        assert "telemetry/claude-code:" in text
+        assert "TELEMETRY_SECRET_VALUE" not in text
+        assert SENTINEL_TOKEN not in text
+
+    def test_no_server_configured_has_no_localhost_fallback(self, tmp_env, monkeypatch):
+        config_dir = tmp_env / "config"
+        monkeypatch.setenv("HOME", str(tmp_env))
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_env / "claude"))
+        monkeypatch.setenv("CODEX_HOME", str(tmp_env / "codex"))
+        monkeypatch.delenv("AGNES_SERVER", raising=False)
+        (config_dir / "config.yaml").write_text("telemetry_enabled: true\n")
+        with patch("cli.client.api_get", side_effect=_route()):
+            result = runner.invoke(app, ["doctor", "--json"])
+        assert result.exit_code == 0, result.output
+        text = result.output
+        assert "no server configured" in text
+        assert "localhost:8000/api/otlp" not in text
+
+    def test_the_telemetry_token_is_scrubbed_wherever_it_lands(self, tmp_env, monkeypatch):
+        config_dir = tmp_env / "config"
+        monkeypatch.setenv("HOME", str(tmp_env))
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_env / "claude"))
+        monkeypatch.setenv("CODEX_HOME", str(tmp_env / "codex"))
+        (config_dir / "config.yaml").write_text("server: https://a.example.com\ntelemetry_enabled: true\n")
+        (config_dir / "telemetry.json").write_text(
+            json.dumps(
+                {
+                    "token": "opaque-telemetry-value-9",
+                    "name": "device opaque-telemetry-value-9",
+                    "server": "https://a.example.com",
+                    "minted_at": "2026-10-04T00:00:00Z",
+                }
+            )
+        )
+        with patch("cli.client.api_get", side_effect=_route()):
+            result = runner.invoke(app, ["doctor"])
+        assert result.exit_code == 0, result.output
+        assert "opaque-telemetry-value-9" not in _bundle_file(tmp_env).read_text()

@@ -14631,6 +14631,22 @@
         "title": "CreateSuggestionBody",
         "type": "object"
       },
+      "CreateTelemetryTokenRequest": {
+        "properties": {
+          "device": {
+            "maxLength": 60,
+            "minLength": 1,
+            "pattern": "^[ -~]+$",
+            "title": "Device",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device"
+        ],
+        "title": "CreateTelemetryTokenRequest",
+        "type": "object"
+      },
       "CreateTokenRequest": {
         "properties": {
           "expires_in_days": {
@@ -122180,6 +122196,65 @@
           }
         },
         "summary": "Create Token",
+        "tags": [
+          "tokens"
+        ]
+      }
+    },
+    "/auth/tokens/telemetry": {
+      "post": {
+        "operationId": "create_telemetry_token_auth_tokens_telemetry_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTelemetryTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateTokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Telemetry Token",
         "tags": [
           "tokens"
         ]

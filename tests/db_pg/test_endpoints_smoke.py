@@ -2925,6 +2925,7 @@ class TestTokensSmoke:
     COVERED_ROUTES = {
         "GET /auth/tokens",
         "POST /auth/tokens",
+        "POST /auth/tokens/telemetry",
         "GET /auth/tokens/{token_id}",
         "DELETE /auth/tokens/{token_id}",
         "GET /auth/admin/tokens",
@@ -2945,6 +2946,16 @@ class TestTokensSmoke:
         assert rg.status_code == 200
         rd = seeded_app_both["client"].delete(f"/auth/tokens/{token_id}", headers=h)
         assert rd.status_code == 204
+
+    def test_telemetry_token_mint(self, seeded_app_both):
+        h = _admin_headers(seeded_app_both)
+        r = seeded_app_both["client"].post("/auth/tokens/telemetry", json={"device": "smoke"}, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 201
+        assert r.json()["expires_at"] is None
 
     def test_admin_tokens_list(self, seeded_app_both):
         r = seeded_app_both["client"].get("/auth/admin/tokens", headers=_admin_headers(seeded_app_both))

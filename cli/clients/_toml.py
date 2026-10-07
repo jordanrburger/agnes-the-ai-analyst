@@ -123,7 +123,7 @@ def replace_table(path: Path, header: str, body: str) -> None:
     _atomic_write(path, new)
 
 
-def remove_table(path: Path, header: str) -> bool:
+def remove_table(path: Path, header: str, *, exact: bool = False) -> bool:
     original = _read_text(path)
     _parse(original, path)
     lines = original.splitlines(keepends=True)
@@ -132,7 +132,7 @@ def remove_table(path: Path, header: str) -> bool:
     spans = [
         (idx, hdrs[n + 1][0] if n + 1 < len(hdrs) else len(lines))
         for n, (idx, name, _is_array) in enumerate(hdrs)
-        if name == header or name.startswith(prefix)
+        if name == header or (not exact and name.startswith(prefix))
     ]
     if not spans:
         return False
@@ -144,7 +144,12 @@ def remove_table(path: Path, header: str) -> bool:
         else:
             lines = lines[:start] + lines[_tail(lines, start, end) :]
     new = "".join(lines)
-    if _dig(_parse(new, path), header) is not None:
+    parsed = _parse(new, path)
+    remaining = _dig(parsed, header)
+    if exact:
+        if isinstance(remaining, dict) and any(not isinstance(v, dict) for v in remaining.values()):
+            raise TomlEditError(f"{path}: [{header}] is still defined after removal")
+    elif remaining is not None:
         raise TomlEditError(f"{path}: [{header}] is still defined after removal")
     _atomic_write(path, new)
     return True
