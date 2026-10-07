@@ -105,6 +105,15 @@ class TestMcpConnectConfig:
         assert body["endpoint_url"].endswith("/api/mcp/sse")
         assert body["endpoint_url"].startswith("http")
 
+    def test_bare_server_url_never_becomes_the_endpoint_origin(self, seeded_app, monkeypatch):
+        monkeypatch.delenv("PUBLIC_URL", raising=False)
+        monkeypatch.delenv("AGNES_BASE_URL", raising=False)
+        monkeypatch.setenv("SERVER_URL", "agnes-host:8000")
+        monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: default)
+        body = self._get(seeded_app).json()
+        assert body["endpoint_url"] == "http://testserver/api/mcp/sse"
+        assert all("agnes-host:8000" not in e["snippet"] for e in body["editors"])
+
     def test_404_when_connector_ui_is_off(self, seeded_app, monkeypatch):
         monkeypatch.setattr("app.api.mcp_connect.get_mcp_connector_ui_enabled", lambda: False)
         r = self._get(seeded_app)
