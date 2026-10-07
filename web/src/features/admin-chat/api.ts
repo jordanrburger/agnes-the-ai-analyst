@@ -6,7 +6,7 @@ export function adminChatApi(api: ApiClient) {
   return {
     list: async (): Promise<ChatSession[]> => {
       const body = await unwrap(api.GET('/admin/chat'))
-      if (typeof body === 'string') throw new Error('Expected the JSON session list, got HTML')
+      if (typeof body === 'string') throw new Error('expected JSON, got an HTML page')
       return body.sessions
     },
     kill: (chat_id: string) =>

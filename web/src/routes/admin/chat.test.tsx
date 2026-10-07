@@ -17,7 +17,7 @@ class FakeSocket {
   static instances: FakeSocket[] = []
   onopen: (() => void) | null = null
   onmessage: ((ev: { data: string }) => void) | null = null
-  onclose: (() => void) | null = null
+  onclose: ((ev: { code: number }) => void) | null = null
   closed = false
   constructor(public url: string) {
     FakeSocket.instances.push(this)
@@ -107,7 +107,7 @@ describe('AdminChatPage', () => {
     expect(within(row).getByText('2')).toBeInTheDocument()
     expect(within(row).getByRole('button', { name: 'Tail' })).toBeInTheDocument()
     expect(rowOf('chat-2')).toBeInTheDocument()
-    expect(row.closest('table')).toHaveClass('chatops-table', 'data-table--pinned-actions')
+    expect(row.closest('table')).toHaveClass('data-table--pinned-actions')
   })
 
   it('asks the content-negotiated route for JSON', async () => {
@@ -201,9 +201,21 @@ describe('AdminChatPage', () => {
     const socket = FakeSocket.instances[0]!
     act(() => {
       socket.emit({ type: 'no_log' })
-      socket.onclose?.()
+      socket.onclose?.({ code: 1000 })
     })
     expect(screen.getByRole('status')).toHaveTextContent('This session has no run.log yet.')
+  })
+
+  it('reports a tail whose connection was rejected as failed, not closed', async () => {
+    mount({
+      'POST /admin/chat/chat-1/tail-ticket': () =>
+        json({ ticket: 't1', ws_url: '/admin/chat/chat-1/tail?ticket=t1' }),
+    })
+    await screen.findByText('chat-1')
+    await userEvent.click(within(rowOf('chat-1')).getByRole('button', { name: 'Tail' }))
+    await waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
+    act(() => FakeSocket.instances[0]!.onclose?.({ code: 4503 }))
+    expect(screen.getByRole('status')).toHaveTextContent('Tail failed.')
   })
 
   it('reports a failed tail ticket', async () => {

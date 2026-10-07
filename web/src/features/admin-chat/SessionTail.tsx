@@ -47,7 +47,12 @@ export function SessionTail({
             setStatus('no_log')
           }
         }
-        socket.onclose = () => setStatus((current) => (current === 'no_log' ? current : 'closed'))
+        socket.onclose = (ev: CloseEvent) => {
+          if (cancelled) return
+          const normal = ev.code === 1000 || ev.code === 1001
+          if (!normal) onError(`Tail failed: connection closed (${ev.code})`)
+          setStatus((current) => (current === 'no_log' ? current : normal ? 'closed' : 'failed'))
+        }
       },
       (e: Error) => {
         if (cancelled) return
@@ -64,7 +69,11 @@ export function SessionTail({
   return (
     <>
       <p role="status">{STATUS_TEXT[status]}</p>
-      {lines.length > 0 && <pre className="chatops-tail">{lines.join('\n')}</pre>}
+      {lines.length > 0 && (
+        <pre className="tw:m-0 tw:whitespace-pre-wrap tw:break-all tw:font-mono tw:text-xs">
+          {lines.join('\n')}
+        </pre>
+      )}
     </>
   )
 }

@@ -632,5 +632,14 @@ def test_browser_request_gets_the_jinja_page_while_the_route_is_not_flipped(
     monkeypatch.setattr(spa, "render_shell", lambda *a: pytest.fail("the shell must not render"))
     r = api_client.get("/admin/chat", headers={"Accept": "text/html"})
     assert r.status_code == 200
-    assert "css/admin_chat.css" in r.text
+    assert "chatops-table" in r.text
     assert 'id="sessions"' in r.text
+
+
+def test_anonymous_json_client_gets_401_on_bare_route(tmp_path, monkeypatch, shared_app):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    client = TestClient(shared_app)
+    resp = client.get("/admin/chat", headers={"Accept": "application/json"}, follow_redirects=False)
+    assert resp.status_code == 401
+    page = client.get("/admin/chat", headers={"Accept": "text/html"}, follow_redirects=False)
+    assert page.status_code == 302
