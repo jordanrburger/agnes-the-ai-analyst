@@ -72,7 +72,7 @@ def _seed(analyst_id: str = "analyst1") -> None:
 
 def _get(seeded_app):
     return seeded_app["client"].get(
-        "/me/connections",
+        "/_legacy/me/connections",
         headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
     )
 

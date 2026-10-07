@@ -86,7 +86,7 @@ function CatalogCard({
       </div>
       <p style={{ ...CLAMP, margin: 0 }}>{entry.description}</p>
       <div className="tw:mt-auto tw:flex tw:items-center tw:justify-between tw:gap-2">
-        <Badge color="gray">{authLabel(entry.auth_type)}</Badge>
+        <Badge color="gray-inverse">{authLabel(entry.auth_type)}</Badge>
         {entry.connected && entry.connected_source_id ? (
           <ConnectedLink entry={entry} source={source} />
         ) : (

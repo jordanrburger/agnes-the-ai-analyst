@@ -10,8 +10,7 @@ function hueFor(seed: string): (typeof HUES)[number] {
 }
 
 const BOX = {
-  display: 'inline-grid',
-  verticalAlign: 'middle',
+  display: 'grid',
   placeItems: 'center',
   flexShrink: 0,
   overflow: 'hidden',

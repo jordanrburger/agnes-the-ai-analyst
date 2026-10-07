@@ -34,20 +34,15 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
     id: 'name',
     header: 'Name',
     cell: (s) => (
-      <span>
+      <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
         <McpIcon slug={s.catalog_slug} name={s.catalog_icon_name || s.name || s.id} />
-        <a
-          className="mcp-name tw:ml-2 tw:align-middle"
-          href={`/admin/mcp-sources/${encodeURIComponent(s.id)}`}
-        >
+        <a className="mcp-name" href={`/admin/mcp-sources/${encodeURIComponent(s.id)}`}>
           {s.name || s.id}
         </a>
         {s.possible_duplicate ? (
-          <span className="tw:ml-2 tw:align-middle">
-            <Badge color="amber" title="Another source points at the same endpoint">
-              Possible duplicate
-            </Badge>
-          </span>
+          <Badge color="amber" title="Another source points at the same endpoint">
+            Possible duplicate
+          </Badge>
         ) : null}
       </span>
     ),
@@ -55,6 +50,8 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
   {
     id: 'transport',
     header: 'Transport',
+    className: 'mcp-col-transport',
+    headClassName: 'mcp-col-transport',
     cell: (s) => (
       <span className={'transport-pill transport-' + (s.transport || 'stdio')}>
         {s.transport || 'stdio'}
