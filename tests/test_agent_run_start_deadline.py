@@ -3,7 +3,9 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -86,21 +88,61 @@ class TestAQueuedFreshRunPastTheDeadline:
         assert body["waited_seconds"] >= 5 * 3600 - 5
         assert "was not started" in body["message"]
 
-    def test_the_real_one_shot_is_never_reached(self, monkeypatch, chat_loop):
-        from app.chat import headless
+    def test_a_busy_chat_loop_does_not_let_an_expired_run_start(self, monkeypatch, chat_loop):
+        from app.chat import manager as chat_manager
         from app.worker import kinds
 
-        reached: list[dict] = []
+        _deadline(monkeypatch, 1)
+        loop = chat_manager.get_current_chat_loop()
+        loop.call_soon_threadsafe(time.sleep, 1.5)
+        accepted = datetime.now(UTC) - timedelta(seconds=0.5)
+        with pytest.raises(RuntimeError) as exc:
+            kinds._run_agent_response(_fresh_payload(accepted))
 
-        async def fake_one_shot(manager, **kwargs):
-            reached.append(kwargs)
-            return {"chat_id": "c1", "answer": "bought", "timed_out": False}
+        assert chat_loop.calls == []
+        assert str(exc.value).startswith(agent_start_deadline.START_DEADLINE_ERROR_PREFIX)
 
-        monkeypatch.setattr(headless, "run_one_shot", fake_one_shot)
-        _deadline(monkeypatch, 60)
-        with pytest.raises(RuntimeError):
-            kinds._run_agent_response(_fresh_payload(_hours_ago(1)))
-        assert reached == []
+    def test_a_slow_session_start_past_the_deadline_sends_no_prompt(self, monkeypatch):
+        from app.chat import agent_usage
+        from app.chat import manager as chat_manager
+        from app.worker import kinds
+
+        calls: list[str] = []
+
+        class SlowManager:
+            async def create_session(self, **kwargs):
+                calls.append("create_session")
+                await asyncio.sleep(1.5)
+                return SimpleNamespace(id="chat-slow")
+
+            async def attach(self, *args, **kwargs):
+                calls.append("attach")
+
+            async def send_user_message(self, *args, **kwargs):
+                calls.append("send_user_message")
+
+        loop = asyncio.new_event_loop()
+        thread = threading.Thread(target=loop.run_forever, daemon=True)
+        thread.start()
+        monkeypatch.setattr(chat_manager, "get_current_chat_manager", lambda: SlowManager())
+        monkeypatch.setattr(chat_manager, "get_current_chat_loop", lambda: loop)
+        monkeypatch.setattr(agent_usage, "usage_for_session", lambda a, c: {})
+        monkeypatch.setattr(kinds, "_flush_usage_accumulator", lambda: None)
+        _deadline(monkeypatch, 1)
+        try:
+            with pytest.raises(RuntimeError) as exc:
+                kinds._run_agent_response(_fresh_payload(datetime.now(UTC) - timedelta(seconds=0.5)))
+        finally:
+            loop.call_soon_threadsafe(loop.stop)
+            thread.join(timeout=5)
+
+        assert calls == ["create_session"]
+        message = str(exc.value)
+        body = json.loads(message[len(agent_start_deadline.START_DEADLINE_ERROR_PREFIX) :])
+        assert body["code"] == "start_deadline_passed"
+        assert body["session_id"] == "chat-slow"
+        assert "no prompt was sent" in body["message"]
+        assert "no session was created" not in body["message"]
 
     def test_a_naive_or_iso_timestamp_counts_as_utc(self, monkeypatch):
         _deadline(monkeypatch, 900)

@@ -1251,11 +1251,8 @@ def _run_agent_response(payload: dict) -> dict:
             owner_user_id=payload.get("owner_user_id"),
         )
     else:
-        from app.chat.agent_start_deadline import start_deadline_error, start_deadline_refusal
+        from app.chat.agent_start_deadline import start_deadline_guard
 
-        refusal = start_deadline_refusal(payload.get(JOB_CREATED_AT_PAYLOAD_KEY))
-        if refusal is not None:
-            raise RuntimeError(start_deadline_error(refusal))
         mandate_kwargs: dict = {}
         if payload.get("mandate") is not None:
             from src.wallet.mandates import MandateSpec
@@ -1272,6 +1269,7 @@ def _run_agent_response(payload: dict) -> dict:
             timeout_s=timeout_s,
             owner_user_id=payload.get("owner_user_id"),
             origin=_agent_response_origin(payload),
+            start_guard=start_deadline_guard(payload.get(JOB_CREATED_AT_PAYLOAD_KEY)),
             **mandate_kwargs,
         )
     # `run_coroutine_threadsafe` schedules onto the loop the live

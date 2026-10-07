@@ -1155,7 +1155,7 @@ const SECTION_META = {
   },
   agents: {
     title: "Agent runs",
-    help: "run_start_deadline_seconds: how long a queued agent run may wait to start, counted from when it was accepted (default 900; 0 = no deadline). A fresh run still queued after that is not started: no session is created and no prompt is sent, its job fails with start_deadline_passed and the run closes failed. Waiting on a turn that is already running is not affected. Read on every run, so a save applies without a restart.",
+    help: "run_start_deadline_seconds: how long a queued agent run may wait to start, counted from when it was accepted (default 900; 0 = no deadline). A fresh run still queued after that is not started: no prompt is sent, its job fails with start_deadline_passed and the run closes failed. Waiting on a turn that is already running is not affected. Read on every run, so a save applies without a restart.",
   },
   knowledge: {
     title: "Knowledge artifacts",

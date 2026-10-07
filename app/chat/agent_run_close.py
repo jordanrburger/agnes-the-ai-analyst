@@ -200,6 +200,7 @@ def close_agent_run_for_job(
             )
             not_started = parse_start_deadline_error(str(error or job.get("error")))
             if not_started is not None:
+                result = {"session_id": not_started.get("session_id"), **result}
                 error_code = START_DEADLINE_ERROR_CODE
                 error_message = str(not_started.get("message") or START_DEADLINE_ERROR_CODE)
             elif parsed is not None:

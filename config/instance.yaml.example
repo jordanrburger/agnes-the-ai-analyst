@@ -2415,14 +2415,6 @@ studio:
 #     max_turns_ceiling: 200
 #     tool_timeout_s_ceiling: 3600
 #     run_budget_usd_ceiling: 50
-#
-# Start deadline for queued agent runs. A fresh run (API background request,
-# schedule, trigger) still waiting in the job queue this many seconds after it
-# was accepted is not started: no session is created and no prompt is sent,
-# its job fails with `start_deadline_passed` and the run closes `failed`.
-# Waiting on a turn that is already running is not affected. 0 = no deadline.
-# Editable in /admin/server-config, read on every run.
-#   run_start_deadline_seconds: 900
 
 
 # --- SharePoint ACL mirroring (optional, gated by sharepoint.enabled above) ---

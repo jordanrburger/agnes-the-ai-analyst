@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -40,7 +41,15 @@ def _duration(seconds: float) -> str:
     return f"{whole // 60} min"
 
 
-def start_deadline_refusal(accepted_at: Any, *, now: datetime | None = None) -> dict | None:
+def _not_started(session_id: str | None) -> str:
+    if session_id is None:
+        return "no session was created and no prompt was sent"
+    return f"its session {session_id} was opened but no prompt was sent"
+
+
+def start_deadline_refusal(
+    accepted_at: Any, *, now: datetime | None = None, session_id: str | None = None
+) -> dict | None:
     deadline = run_start_deadline_seconds()
     if deadline == 0:
         return None
@@ -54,15 +63,31 @@ def start_deadline_refusal(accepted_at: Any, *, now: datetime | None = None) -> 
         "code": START_DEADLINE_ERROR_CODE,
         "message": (
             f"the run waited {_duration(waited)} to start, longer than the {_duration(deadline)} start deadline "
-            "(agents.run_start_deadline_seconds), and was not started: no session was created and no prompt was sent"
+            f"(agents.run_start_deadline_seconds), and was not started: {_not_started(session_id)}"
         ),
         "waited_seconds": int(waited),
         "deadline_seconds": deadline,
+        "session_id": session_id,
     }
 
 
 def start_deadline_error(refusal: dict) -> str:
     return f"{START_DEADLINE_ERROR_PREFIX}{json.dumps(refusal)}"
+
+
+class StartDeadlinePassed(RuntimeError):
+    def __init__(self, refusal: dict) -> None:
+        super().__init__(start_deadline_error(refusal))
+        self.refusal = refusal
+
+
+def start_deadline_guard(accepted_at: Any) -> Callable[[str | None], None]:
+    def check(session_id: str | None) -> None:
+        refusal = start_deadline_refusal(accepted_at, session_id=session_id)
+        if refusal is not None:
+            raise StartDeadlinePassed(refusal)
+
+    return check
 
 
 def parse_start_deadline_error(error: str | None) -> dict | None:
