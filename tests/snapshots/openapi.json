@@ -47516,7 +47516,7 @@
     },
     "/admin/chat": {
       "get": {
-        "description": "List active chat sessions (or render the dashboard shell).\n\nContent-negotiated: browsers (``Accept: text/html``) get the\n``admin_chat.html`` shell which then re-fetches this endpoint with\n``Accept: application/json`` to populate the table.  Programmatic\ncallers and the dashboard JS get the JSON payload directly.\n\nSingle-endpoint design (per Task B.3 + architect finding #8) \u2014 the\ndashboard URL must match the JSON URL so admins typing /admin/chat\nin the address bar see something, not a 404.",
+        "description": "List active chat sessions (or render the dashboard shell).\n\nContent-negotiated: browsers (``Accept: text/html``) get the React\npage shell, which then re-fetches this endpoint with\n``Accept: application/json`` to populate the table.  Programmatic\ncallers get the JSON payload directly.\n\nSingle-endpoint design (per Task B.3 + architect finding #8) \u2014 the\ndashboard URL must match the JSON URL so admins typing /admin/chat\nin the address bar see something, not a 404.",
         "operationId": "list_active_admin_chat_get",
         "parameters": [
           {

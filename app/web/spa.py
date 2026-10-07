@@ -865,7 +865,7 @@ def anchor_literal_routes(app: FastAPI) -> None:
             (i for i, r in enumerate(routes[:at]) if getattr(r, "path", None) == route.path and not _is_spa_route(r)),
             None,
         )
-        if twin is not None:
+        if twin is not None and getattr(routes[twin], "response_model", None) is None:
             routes.remove(route)
             routes.insert(twin, route)
 
