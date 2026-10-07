@@ -4627,10 +4627,10 @@ def _dollar_tag(index: int) -> str:
 
 
 def _dollar_quote(body: str) -> str:
-    used = {int(match.group(1) or 0) for match in _DOLLAR_TAG_OCCURRENCE_RE.finditer(body)}
+    used = {match.group(1) or "" for match in _DOLLAR_TAG_OCCURRENCE_RE.finditer(body)}
     index = 0
     while True:
-        if index not in used:
+        if (str(index) if index else "") not in used:
             tag = _dollar_tag(index)
             if (body[-len(tag) :] + tag).find(tag) == min(len(body), len(tag)):
                 return tag + body + tag

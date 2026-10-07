@@ -1456,9 +1456,23 @@ def test_dollar_quote_stays_linear_on_many_colliding_tags():
 
     from app.api.query import _dollar_quote
 
-    body = "".join(f"$bqq_inner_{index}$" for index in range(1, 60000)) + "$bqq_inner$"
+    body = "".join(f"$bqq_inner_{index}$" for index in range(1, 200000)) + "$bqq_inner$"
     started = time.perf_counter()
     quoted = _dollar_quote(body)
     elapsed = time.perf_counter() - started
-    assert quoted == "$bqq_inner_60000$" + body + "$bqq_inner_60000$"
-    assert elapsed < 1.0
+    assert quoted == "$bqq_inner_200000$" + body + "$bqq_inner_200000$"
+    assert elapsed < 5.0
+
+
+def test_dollar_quote_accepts_tag_shaped_literal_with_huge_suffix():
+    from app.api.query import _dollar_quote
+
+    body = "SELECT '$bqq_inner_" + "9" * 5000 + "$' AS x"
+    assert _dollar_quote(body) == "$bqq_inner$" + body + "$bqq_inner$"
+
+
+def test_dollar_quote_treats_leading_zero_suffix_as_a_distinct_tag():
+    from app.api.query import _dollar_quote
+
+    body = "SELECT '$bqq_inner$ $bqq_inner_01$' AS x"
+    assert _dollar_quote(body) == "$bqq_inner_1$" + body + "$bqq_inner_1$"
