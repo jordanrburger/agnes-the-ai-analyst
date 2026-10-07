@@ -1975,7 +1975,6 @@ def test_show_settings_and_prompt_block(prompt_field):
         "tone": "Friendly",
         "greeting": "Hello",
         prompt_field: "First line\nSecond line",
-        "prompt_binding": {"source_mode": "git", "git_path": "agents/research.md"},
     }
     with patch("cli.commands.agent.api_get", return_value=_resp(200, {"data": [row]})) as get:
         result = runner.invoke(app, ["agent", "show", "research"])
@@ -1984,8 +1983,21 @@ def test_show_settings_and_prompt_block(prompt_field):
     for field in ("status:", "draft", "role:", "Analyst", "tone:", "Friendly", "greeting:", "Hello"):
         assert field in result.output
     assert "system_prompt:\n  First line\n  Second line" in result.output
-    assert "bound to the template repo" in result.output
-    assert "agnes agent update --prompt-file" in result.output
+    assert "bound to the template repo" not in result.output
+
+
+def test_show_bound_prompt_names_the_repo_file_not_the_stored_fallback():
+    row = {
+        **_AGENT_ROW,
+        "system_prompt": "Stored fallback",
+        "prompt_binding": {"source_mode": "git", "git_path": "agents/research.md"},
+    }
+    with patch("cli.commands.agent.api_get", return_value=_resp(200, {"data": [row]})):
+        result = runner.invoke(app, ["agent", "show", "research"])
+    assert result.exit_code == 0
+    assert "Stored fallback" not in result.output
+    assert "bound to the template repo file agents/research.md" in result.output
+    assert "agnes agent update --prompt-file cannot change it" in result.output
 
 
 def test_show_empty_prompt():

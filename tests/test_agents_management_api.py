@@ -966,3 +966,15 @@ def test_create_normalizes_status(mgmt_client, status):
     response = mgmt_client.post("/api/v1/agents", json={"name": "Normalized", "status": status})
     assert response.status_code == 201, response.text
     assert response.json()["status"] == "ready"
+
+
+def test_update_refuses_draft_status_on_the_default_agent(mgmt_client, default_agent_id):
+    response = mgmt_client.put(f"/api/v1/agents/{default_agent_id}", json={"status": "draft"})
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "invalid_status"
+
+
+def test_update_accepts_ready_status_on_the_default_agent(mgmt_client, default_agent_id):
+    response = mgmt_client.put(f"/api/v1/agents/{default_agent_id}", json={"status": "ready"})
+    assert response.status_code == 200
+    assert response.json()["status"] == "ready"

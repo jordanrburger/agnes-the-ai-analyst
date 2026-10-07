@@ -232,14 +232,16 @@ def _print_agent(row: dict) -> None:
     for field in ("status", "role", "tone", "greeting"):
         if row.get(field):
             typer.echo(f"{field + ':':<19}{row[field]}")
+    binding = row.get("prompt_binding")
     typer.echo("system_prompt:")
-    prompt = row.get("system_prompt") or row.get("instructions") or "(none)"
-    for line in prompt.splitlines():
-        typer.echo(f"  {line}")
-    if row.get("prompt_binding"):
-        typer.echo(
-            "The prompt is bound to the template repo and cannot be changed with agnes agent update --prompt-file."
-        )
+    if binding:
+        git_path = binding.get("git_path") if isinstance(binding, dict) else None
+        typer.echo(f"  bound to the template repo file {git_path or '(unknown path)'}; the agent runs that file")
+        typer.echo("  Edit it in the template repo; agnes agent update --prompt-file cannot change it.")
+    else:
+        prompt = row.get("system_prompt") or row.get("instructions") or "(none)"
+        for line in prompt.splitlines():
+            typer.echo(f"  {line}")
     typer.echo(f"model:             {row.get('model') or 'server default (no model policy)'}")
     typer.echo(
         f"token_budget:      {row.get('token_budget_monthly') if row.get('token_budget_monthly') is not None else '(unbounded)'}"

@@ -939,6 +939,8 @@ async def update_agent(
     _validate_mode_values(updates)
     if "status" in updates:
         _validate_status(updates["status"])
+        if before.get("is_default") and updates["status"] != "ready":
+            raise _err(400, "invalid_status", "the default agent is always 'ready'")
 
     # Widen-to-'all' guard (spec §2): agent PATs are issuable only while all
     # four scope modes are 'selected', but that's an issuance-time check —
