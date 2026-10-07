@@ -58,7 +58,7 @@ function NotificationsRoute() {
   const queryClient = useQueryClient()
   const toast = useAppToast()
   const narrow = useNarrow()
-  const now = useMemo(() => new Date(), [])
+
   const seen = useRef<Set<string>>(new Set())
 
   const needsYou = useInfiniteQuery({
@@ -75,6 +75,9 @@ function NotificationsRoute() {
     getNextPageParam: (last) => last.next_cursor ?? undefined,
     refetchInterval: REFRESH_MS,
   })
+
+  const refreshedAt = Math.max(needsYou.dataUpdatedAt, updates.dataUpdatedAt)
+  const now = useMemo(() => (refreshedAt ? new Date(refreshedAt) : new Date()), [refreshedAt])
 
   const refreshBadge = async () => {
     try {

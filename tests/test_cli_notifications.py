@@ -109,6 +109,13 @@ def test_list_pages_with_before_and_prints_the_next_cursor(monkeypatch):
     assert json.loads(as_json.output)["next_cursor"] == "CUR2"
 
 
+def test_the_next_page_hint_keeps_the_section(monkeypatch):
+    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _resp(200, {"items": [_ITEM], "next_cursor": "CUR2"}))
+    result = runner.invoke(app, ["notifications", "list", "--updates"])
+    assert result.exit_code == 0, result.output
+    assert "agnes notifications list --updates --before CUR2" in result.output
+
+
 def test_list_marks_a_handled_item_and_never_as_unread(monkeypatch):
     handled = {**_ITEM, "resolved_at": "2026-10-07T09:00:00+00:00"}
     monkeypatch.setattr(mod, "api_get", lambda path, **kw: _resp(200, {"items": [handled], "next_cursor": None}))

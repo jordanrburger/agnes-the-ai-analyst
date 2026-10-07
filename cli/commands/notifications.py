@@ -63,7 +63,8 @@ def notifications_list(
         if item.get("url"):
             typer.echo(f"    {item['url']}")
     if data.get("next_cursor"):
-        typer.echo(f"Older notifications: agnes notifications list --before {data['next_cursor']}")
+        flags = " --needs-you" if needs_you else " --updates" if updates else ""
+        typer.echo(f"Older notifications: agnes notifications list{flags} --before {data['next_cursor']}")
     typer.echo("Mark one read with: agnes notifications read <id>")
     typer.echo("source: server")
 

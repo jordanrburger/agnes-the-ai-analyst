@@ -531,6 +531,23 @@ def test_admin_approve_anyway_needs_a_reason_and_is_bound_and_revocable(env, mon
     assert cr.viewer_hold(pub, 1, repo=svc.repo)["error"] == "code_review_needs_admin"
 
 
+def test_an_admin_revoke_tells_the_owner_and_closes_the_older_hold(env, monkeypatch):
+    svc, _jobs, notes = env
+    resolved: list[tuple] = []
+    monkeypatch.setattr(
+        "app.notifications.resolve_notifications", lambda key, outcome=None: resolved.append((key, outcome))
+    )
+    _model(monkeypatch, _FakeModel({"verdict": "reject", "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    cr.run_code_review_job(_pending_run(svc, pub))
+    notes.clear()
+    resolved.clear()
+    cr.admin_decide(pub, number=1, decision="revoke", reason="needs a closer look", admin_id="u2", repo=svc.repo)
+    assert [(user, note["state"]) for user, note in notes] == [("u1", "needs_admin")]
+    assert (f"code_review:{pub['id']}:1:flagged", "Reviewed again") in resolved
+    assert all(not key.endswith(":needs_admin") for key, _ in resolved)
+
+
 # -- approved live-data authors -----------------------------------------------------
 
 U2 = {"id": "u2", "level": "manage"}

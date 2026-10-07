@@ -472,6 +472,9 @@ def admin_decide(
         raise ArtifactError("not_found", 404, "no such live version")
     if state == "approved":
         _resolve_holds(str(artifact["id"]), int(version["number"]), f"Approved by {_person_name(admin_id)}")
+    else:
+        _resolve_holds(str(artifact["id"]), int(version["number"]), "Reviewed again", keep=state)
+        _announce_hold(artifact, int(version["number"]), state)
     return {"previous_state": before.get("code_review_state"), **status(artifact, int(version["number"]), repo=repo)}
 
 
@@ -1075,14 +1078,19 @@ def _record(artifact: dict, number: int, *, state: str, findings: list[dict], re
             "policy": POLICY_VERSION,
         },
     )
-    owner = artifact.get("owner_user_id")
     _resolve_holds(
         str(artifact.get("id")),
         int(number),
         "Approved by the automatic review" if state == "approved" else "Reviewed again",
         keep=state,
     )
-    if state == "approved" or not owner:
+    if state != "approved":
+        _announce_hold(artifact, number, state)
+
+
+def _announce_hold(artifact: dict, number: int, state: str) -> None:
+    owner = artifact.get("owner_user_id")
+    if not owner:
         return
     try:
         from app.notifications import publish_notification
