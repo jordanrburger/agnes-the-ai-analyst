@@ -889,8 +889,6 @@ POSTURE: dict[str, str] = {
     # branch, still a real cataloged row on its own path.
     "POST /marketplace.git/{path:path}": "marketplace.git_fetch",
     # -- app.web.router --------------------------------------------------------
-    "POST /admin/contribute-skill": "contributed_skill.create",
-    "POST /admin/contribute-skill/{name}/delete": "contributed_skill.delete",
     "POST /auth/logout": "logout",
     "POST /me/profile/refetch-groups": "exempt:debug_dry_run_no_write",
     "POST /slack/bind": "slack.bind",

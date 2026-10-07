@@ -606,8 +606,8 @@ auth:
 #                                    # (/admin/contribute-skill), the landing target
 #                                    # for an external "Load skill to Agnes" button.
 #                                    # The Library's skill builder is the supported
-#                                    # path; both POST handlers are gated with the
-#                                    # page, so a stale button cannot publish past it.
+#                                    # path; while off, the page redirects home, so
+#                                    # a stale button cannot publish past it.
 #   store_moderation_enabled: true   # The Moderation & Trust hub (/admin/store) and
 #                                    # its nav + palette entries. Its zones each have
 #                                    # a better door already: Submissions is its own

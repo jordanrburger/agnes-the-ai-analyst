@@ -177,8 +177,8 @@ SWITCHES: tuple[Switch, ...] = (
             'entry — the landing target for an external "Load skill to Agnes" button. '
             "Off by default since the admin cleanup: the Library's skill builder "
             "(/library '+ New') is the supported path, and this page duplicated it with "
-            "a worse flow. Its POST handlers are gated with the page, so a stale "
-            "external button gets a redirect home rather than a silent publish."
+            "a worse flow. While it is off, a stale external button lands on the home "
+            "page rather than a publish form."
         ),
     ),
     Switch(
