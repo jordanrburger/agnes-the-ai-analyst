@@ -129,6 +129,130 @@ def _supersede_attention(conn: Any, trigger_kind: str, trigger_ref: str | None, 
     return int(res.rowcount or 0)
 
 
+def open_run_on(
+    conn: Any,
+    id: str,
+    agent_id: str,
+    owner_user_id: str,
+    trigger_kind: str,
+    prompt: str,
+    *,
+    status: str = "queued",
+    trigger_ref: str | None = None,
+    triggered_by_user_id: str | None = None,
+    job_id: str | None = None,
+    session_id: str | None = None,
+    started_at: datetime | None = None,
+) -> None:
+    conn.execute(
+        sa.text(
+            """
+            INSERT INTO agent_runs
+              (id, agent_id, owner_user_id, trigger_kind, trigger_ref,
+               triggered_by_user_id, prompt, job_id, session_id, status, started_at)
+            VALUES
+              (:id, :agent_id, :owner_user_id, :trigger_kind, :trigger_ref,
+               :triggered_by_user_id, :prompt, :job_id, :session_id, :status, :started_at)
+            """
+        ),
+        {
+            "id": id,
+            "agent_id": agent_id,
+            "owner_user_id": owner_user_id,
+            "trigger_kind": trigger_kind,
+            "trigger_ref": trigger_ref,
+            "triggered_by_user_id": triggered_by_user_id,
+            "prompt": prompt,
+            "job_id": job_id,
+            "session_id": session_id,
+            "status": status,
+            "started_at": started_at or datetime.now(UTC),
+        },
+    )
+
+
+def close_run_on(
+    conn: Any,
+    id: str,
+    status: str,
+    *,
+    summary: str | None = None,
+    session_id: str | None = None,
+    outcome: Any = None,
+    attention_reason: str | None = None,
+    attention_tool: str | None = None,
+    error_code: str | None = None,
+    error_message: str | None = None,
+    tokens_input: int | None = None,
+    tokens_output: int | None = None,
+    tokens_cache_read: int | None = None,
+    tokens_cache_creation: int | None = None,
+    cost_usd: float | None = None,
+    finished_at: datetime | None = None,
+) -> bool:
+    done = datetime.now(UTC) if finished_at is None else finished_at
+    terminal = ", ".join(f"'{s}'" for s in sorted(TERMINAL_STATUSES))
+    res = conn.execute(
+        sa.text(
+            f"""
+            UPDATE agent_runs SET
+              status = :status,
+              summary = COALESCE(:summary, summary),
+              session_id = COALESCE(:session_id, session_id),
+              outcome_json = CASE
+                WHEN CAST(:outcome AS JSONB) IS NULL THEN outcome_json
+                WHEN outcome_json IS NOT NULL
+                     AND jsonb_typeof(CAST(outcome_json AS JSONB)) = 'object'
+                     AND (CAST(outcome_json AS JSONB) -> 'external_outcome') IS NOT NULL
+                THEN CAST(
+                  (CASE
+                     WHEN jsonb_typeof(CAST(:outcome AS JSONB)) = 'object' THEN CAST(:outcome AS JSONB)
+                     ELSE jsonb_build_object('value', CAST(:outcome AS JSONB))
+                   END)
+                  || jsonb_build_object('external_outcome', CAST(outcome_json AS JSONB) -> 'external_outcome')
+                  AS JSON)
+                ELSE CAST(:outcome AS JSON)
+              END,
+              attention_reason = COALESCE(:attention_reason, attention_reason),
+              attention_tool = COALESCE(:attention_tool, attention_tool),
+              error_code = :error_code,
+              error_message = :error_message,
+              tokens_input = COALESCE(:tokens_input, tokens_input),
+              tokens_output = COALESCE(:tokens_output, tokens_output),
+              tokens_cache_read = COALESCE(:tokens_cache_read, tokens_cache_read),
+              tokens_cache_creation = COALESCE(:tokens_cache_creation, tokens_cache_creation),
+              cost_usd = COALESCE(:cost_usd, cost_usd),
+              finished_at = :finished_at,
+              duration_ms = CAST(
+                  EXTRACT(EPOCH FROM (:finished_at - started_at)) * 1000 AS BIGINT)
+            WHERE id = :id AND status NOT IN ({terminal})
+            RETURNING trigger_kind, trigger_ref, started_at
+            """
+        ),
+        {
+            "id": id,
+            "status": status,
+            "summary": summary,
+            "session_id": session_id,
+            "outcome": json.dumps(outcome) if outcome is not None else None,
+            "attention_reason": attention_reason,
+            "attention_tool": attention_tool,
+            "error_code": error_code,
+            "error_message": error_message,
+            "tokens_input": tokens_input,
+            "tokens_output": tokens_output,
+            "tokens_cache_read": tokens_cache_read,
+            "tokens_cache_creation": tokens_cache_creation,
+            "cost_usd": cost_usd,
+            "finished_at": done,
+        },
+    )
+    closed = res.first()
+    if closed is not None and status == "succeeded":
+        _supersede_attention(conn, closed.trigger_kind, closed.trigger_ref, closed.started_at, done)
+    return closed is not None
+
+
 def _decode(row: Any | None) -> dict[str, Any] | None:
     if row is None:
         return None
@@ -168,30 +292,19 @@ class AgentRunsPgRepository:
     ) -> None:
         """Record that something decided to run this agent."""
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    """
-                    INSERT INTO agent_runs
-                      (id, agent_id, owner_user_id, trigger_kind, trigger_ref,
-                       triggered_by_user_id, prompt, job_id, session_id, status, started_at)
-                    VALUES
-                      (:id, :agent_id, :owner_user_id, :trigger_kind, :trigger_ref,
-                       :triggered_by_user_id, :prompt, :job_id, :session_id, :status, :started_at)
-                    """
-                ),
-                {
-                    "id": id,
-                    "agent_id": agent_id,
-                    "owner_user_id": owner_user_id,
-                    "trigger_kind": trigger_kind,
-                    "trigger_ref": trigger_ref,
-                    "triggered_by_user_id": triggered_by_user_id,
-                    "prompt": prompt,
-                    "job_id": job_id,
-                    "session_id": session_id,
-                    "status": status,
-                    "started_at": started_at or datetime.now(UTC),
-                },
+            open_run_on(
+                conn,
+                id,
+                agent_id,
+                owner_user_id,
+                trigger_kind,
+                prompt,
+                status=status,
+                trigger_ref=trigger_ref,
+                triggered_by_user_id=triggered_by_user_id,
+                job_id=job_id,
+                session_id=session_id,
+                started_at=started_at,
             )
 
     def attach_job(self, id: str, job_id: str) -> bool:
@@ -275,70 +388,25 @@ class AgentRunsPgRepository:
         rather than passed in: the caller does not reliably know when the run
         was opened, and deriving it here keeps the two columns consistent.
         """
-        done = datetime.now(UTC) if finished_at is None else finished_at
-        terminal = ", ".join(f"'{s}'" for s in sorted(TERMINAL_STATUSES))
         with self._engine.begin() as conn:
-            res = conn.execute(
-                sa.text(
-                    f"""
-                    UPDATE agent_runs SET
-                      status = :status,
-                      summary = COALESCE(:summary, summary),
-                      session_id = COALESCE(:session_id, session_id),
-                      outcome_json = CASE
-                        WHEN CAST(:outcome AS JSONB) IS NULL THEN outcome_json
-                        WHEN outcome_json IS NOT NULL
-                             AND jsonb_typeof(CAST(outcome_json AS JSONB)) = 'object'
-                             AND (CAST(outcome_json AS JSONB) -> 'external_outcome') IS NOT NULL
-                        THEN CAST(
-                          (CASE
-                             WHEN jsonb_typeof(CAST(:outcome AS JSONB)) = 'object' THEN CAST(:outcome AS JSONB)
-                             ELSE jsonb_build_object('value', CAST(:outcome AS JSONB))
-                           END)
-                          || jsonb_build_object('external_outcome', CAST(outcome_json AS JSONB) -> 'external_outcome')
-                          AS JSON)
-                        ELSE CAST(:outcome AS JSON)
-                      END,
-                      attention_reason = COALESCE(:attention_reason, attention_reason),
-                      attention_tool = COALESCE(:attention_tool, attention_tool),
-                      error_code = :error_code,
-                      error_message = :error_message,
-                      tokens_input = COALESCE(:tokens_input, tokens_input),
-                      tokens_output = COALESCE(:tokens_output, tokens_output),
-                      tokens_cache_read = COALESCE(:tokens_cache_read, tokens_cache_read),
-                      tokens_cache_creation = COALESCE(:tokens_cache_creation, tokens_cache_creation),
-                      cost_usd = COALESCE(:cost_usd, cost_usd),
-                      finished_at = :finished_at,
-                      duration_ms = CAST(
-                          EXTRACT(EPOCH FROM (:finished_at - started_at)) * 1000 AS BIGINT)
-                    WHERE id = :id AND status NOT IN ({terminal})
-                    RETURNING trigger_kind, trigger_ref, started_at
-                    """
-                ),
-                {
-                    "id": id,
-                    "status": status,
-                    "summary": summary,
-                    "session_id": session_id,
-                    "outcome": json.dumps(outcome) if outcome is not None else None,
-                    "attention_reason": attention_reason,
-                    "attention_tool": attention_tool,
-                    "error_code": error_code,
-                    "error_message": error_message,
-                    "tokens_input": tokens_input,
-                    "tokens_output": tokens_output,
-                    "tokens_cache_read": tokens_cache_read,
-                    "tokens_cache_creation": tokens_cache_creation,
-                    "cost_usd": cost_usd,
-                    "finished_at": done,
-                },
+            return close_run_on(
+                conn,
+                id,
+                status,
+                summary=summary,
+                session_id=session_id,
+                outcome=outcome,
+                attention_reason=attention_reason,
+                attention_tool=attention_tool,
+                error_code=error_code,
+                error_message=error_message,
+                tokens_input=tokens_input,
+                tokens_output=tokens_output,
+                tokens_cache_read=tokens_cache_read,
+                tokens_cache_creation=tokens_cache_creation,
+                cost_usd=cost_usd,
+                finished_at=finished_at,
             )
-            closed = res.first()
-            if closed is not None and status == "succeeded":
-                # Same transaction as the close, so a success is never
-                # recorded without its clearing — see `_supersede_attention`.
-                _supersede_attention(conn, closed.trigger_kind, closed.trigger_ref, closed.started_at, done)
-        return closed is not None
 
     def close_by_job_id(self, job_id: str, status: str, **kwargs: Any) -> bool:
         """``close_run`` addressed by job id — what the worker actually holds.
