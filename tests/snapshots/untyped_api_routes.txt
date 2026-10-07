@@ -106,8 +106,6 @@ GET /api/admin/telemetry/next-actions
 GET /api/admin/telemetry/query
 GET /api/admin/telemetry/summary
 GET /api/admin/telemetry/web-journeys
-GET /api/admin/users/{user_id}/activity
-GET /api/admin/users/{user_id}/sessions
 GET /api/admin/users/{user_id}/sessions/download-all
 GET /api/admin/users/{user_id}/sessions/{session_file}/download
 GET /api/attachments/{source}/{attachment_id}/download
@@ -431,7 +429,6 @@ POST /api/upload/audit-events
 POST /api/upload/local-md
 POST /api/upload/sessions
 POST /api/user/cowork-bundle
-POST /api/users/{user_id}/reset-password
 POST /api/v1/agents
 POST /api/v1/agents/run-due
 POST /api/v1/agents/{agent_id}/tokens

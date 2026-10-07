@@ -571,7 +571,12 @@ async def delete_user(
         _purge_user_chat_data(conn, request, target_email, actor_id=user["id"], target_user_id=target["id"])
 
 
-@router.post("/{user_id}/reset-password")
+class ResetPasswordResponse(BaseModel):
+    reset_url: str
+    email_sent: bool
+
+
+@router.post("/{user_id}/reset-password", response_model=ResetPasswordResponse)
 async def reset_password(
     user_id: str,
     request: Request,
