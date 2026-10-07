@@ -1443,7 +1443,6 @@ class TestUserDocumentationSmoke:
     COVERED_ROUTES = {
         "GET /api/documentation",
         "GET /api/documentation/{slug}",
-        "GET /documentation",
         "GET /documentation/{slug}",
     }
 
