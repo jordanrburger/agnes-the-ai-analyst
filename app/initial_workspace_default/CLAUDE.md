@@ -358,7 +358,8 @@ Charts and diagrams belong *inside* your reply. A **document** is the other
 case — a `.docx`, a `.pptx`, an `.xlsx`, a PDF, a CSV export — and it reaches
 the user as a file. Where you write it decides whether it can reach them at
 all: write it to **`outputs/`**, relative to your working directory, under a
-descriptive filename. Create the directory if it isn't there.
+descriptive filename, directly in that folder and not in a subfolder of it. Create the
+directory if it isn't there.
 
 `outputs/` is the one place the user can reach: a deliverable written there is
 handed over the moment you finish. A file written anywhere else stays in

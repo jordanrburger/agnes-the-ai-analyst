@@ -16365,13 +16365,15 @@ if (_recoveredDraftAttachments.length) {
     if (!bubbles.length) return;
     const texts = bubbles.map((b) => b.textContent || "");
     const byBubble = new Map();
-    for (const f of files.filter(isDeliverable)) {
+    const unchipped = bubbles.map((b) => !b.querySelector(":scope > .cloud-chat-file-chips"));
+    for (const f of files.filter((x) => isDeliverable(x) && !HELPER_SCRIPT_RE.test(x.name || x.path || ""))) {
       // The whole name, not a substring: `deck.pptx` must not land on an
       // answer about `old-deck.pptx`. Every answer that names it gets the
       // chip, as live delivery gives one to the first answer and to each that
       // saved the deck again.
       const named = mentionPattern(f.name);
       texts.forEach((t, i) => {
+        if (!unchipped[i]) return;
         if (!t.includes(f.path) && !named.test(t)) return;
         if (!byBubble.has(i)) byBubble.set(i, []);
         byBubble.get(i).push(f);
