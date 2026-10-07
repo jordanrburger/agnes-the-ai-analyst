@@ -119,20 +119,6 @@
       "shared": []
     },
     {
-      "route": "/semantic-layer/{slug}/$",
-      "heads": {
-        "jinja": [
-          "app/web/templates/semantic_layer_object.html",
-          "app/web/static/css/semantic_layer_object.css"
-        ],
-        "react": [
-          "web/src/routes/semantic-layer/$slug/$.tsx",
-          "web/src/features/semantic-object-detail/"
-        ]
-      },
-      "shared": []
-    },
-    {
       "route": "/admin/chat",
       "heads": {
         "jinja": ["app/web/templates/admin_chat.html"],

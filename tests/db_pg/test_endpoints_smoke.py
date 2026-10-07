@@ -4670,7 +4670,6 @@ KNOWN_UNTESTED = {
     # declared here (mirroring GET /catalog/semantics and GET /library).
     "GET /semantic-layer",
     "GET /semantic-layer/{slug}",
-    "GET /semantic-layer/{slug}/{object_id}",
     # The authoring page reached from Definitions' "+ New model" card. Same
     # reason as the three above: rendering + authority-gating covered by
     # tests/test_web_semantic_model_builder.py, outside the scanned modules.

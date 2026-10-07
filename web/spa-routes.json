@@ -448,7 +448,8 @@
     },
     {
       "path": "/semantic-layer/{slug}/$",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Semantic object",
       "chrome": "app",
       "admin": false,

@@ -917,9 +917,9 @@ class TestCatalogSemanticsDeepLinkIntoTheDocument:
         c = seeded_app["client"]
         headers = _auth(seeded_app["admin_token"])
 
-        obj = c.get("/semantic-layer/retail/metric:revenue", headers=headers)
+        obj = c.get("/api/semantic-models/retail/objects/metric:revenue", headers=headers)
         assert obj.status_code == 200, obj.text
-        produced = re.search(r'href="/semantic-layer\?tab=all_metrics&amp;q=([^"]*)"', obj.text)
+        produced = re.fullmatch(r"/semantic-layer\?tab=all_metrics&q=(.*)", obj.json()["registry_href"] or "")
         assert produced, "the metric object page emitted no registry back link"
         term = unquote(produced.group(1)).lower()
 
@@ -972,10 +972,6 @@ class TestSemanticPagesAreWhiteSheets:
         detail = (tpl / "semantic_layer_detail.html").read_text(encoding="utf-8")
         assert '{% extends "base_page.html" %}' in detail
         assert '{% block body_attrs %}class="page-sheet"{% endblock %}' in detail
-
-        # The object page carries `detail-page`, which the same CSS rule covers.
-        obj = (tpl / "semantic_layer_object.html").read_text(encoding="utf-8")
-        assert '{% block body_attrs %}class="detail-page"{% endblock %}' in obj
 
     def test_the_modifier_paints_the_body_and_outranks_the_theme(self):
         """On the BODY, so it is full bleed — painting the padded `.container`
@@ -1315,10 +1311,9 @@ class TestSemanticPageDetails:
         opposite says "Imported from X", so the pair reads as a sentence now."""
         from pathlib import Path
 
-        for name in ("semantic_layer_detail.html", "semantic_layer_object.html"):
-            src = Path("app/web/templates/%s" % name).read_text(encoding="utf-8")
-            assert ">Created in Agnes<" in src, name
-            assert ">Native<" not in src, name
+        src = Path("app/web/templates/semantic_layer_detail.html").read_text(encoding="utf-8")
+        assert ">Created in Agnes<" in src
+        assert ">Native<" not in src
 
 
 class TestOneToolbarOverThreeBuckets:

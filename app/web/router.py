@@ -89,7 +89,6 @@ from app.services.data_packages_overview import domain_description
 from app.services.package_overview import (
     resolve_simulate_preview_ctx,
 )
-from app.services.semantic_object_detail import SemanticObjectNotFound, build_semantic_object_detail
 from app.services.stack_resolver import UNDELIVERABLE_STATUSES
 from app.web import vocabulary
 from app.web.catalog_view import table_columns
@@ -4644,90 +4643,6 @@ async def semantic_layer_detail(
     response = templates.TemplateResponse(request, "semantic_layer_detail.html", ctx)
     _set_web_csrf_cookie(response, request, csrf_token)
     return response
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/semantic-layer/{{slug}}/{{object_id:path}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/semantic-layer/{slug}/{object_id:path}", response_class=HTMLResponse)
-async def semantic_layer_object(
-    slug: str,
-    object_id: str,
-    request: Request,
-    model_id: str = Query(""),
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Level 3 — one object, rendering everything the flat projection drops:
-    a dataset's ``fields[]`` as a Name/Type/Role/Description table, the
-    ``ai_context`` block in five groups (keywords, synonyms, anti_keywords,
-    hints, warnings), a metric's SQL fragment(s) with their dialect, a
-    relationship with both sides linked.
-
-    ``object_id`` is ``"<type>:<name>"`` — a ``:path`` parameter, not a single
-    segment, so a ``name``/``term`` carrying a ``/`` (a glossary phrase like
-    "ARR/MRR") is captured whole instead of 404ing; ``partition(":")`` splits
-    on the FIRST colon, so a colon in the name survives too. ``type`` one of
-    dataset/metric/relationship/constraint/ glossary, ``name`` the object's
-    ``name`` (``term`` for glossary),
-    case-insensitively matched.
-
-    ``model_id`` (Devin review, #2534): the same pin the level-2 detail page
-    accepts, via the same ``_readable_model_for_link`` resolver. That page's
-    own object links now carry it forward whenever the row they resolved
-    was not simply "the newest for this slug" — without it, a model reached
-    by pinning an OLDER same-slug row (two sources sharing a slug, one
-    narrowed via `source_ref`) would have every one of its object links
-    silently resolve back to the NEWEST row instead, opening a different
-    source's document or 404ing.
-    """
-    try:
-        detail = build_semantic_object_detail(slug, object_id, model_id=model_id, user=user, conn=conn)
-    except SemanticObjectNotFound as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
-
-    obj = {
-        "description": detail.description,
-        "source": detail.dataset.source if detail.dataset else None,
-        "from": detail.relationship.from_name if detail.relationship else None,
-        "to": detail.relationship.to_name if detail.relationship else None,
-        "from_columns": detail.relationship.from_columns if detail.relationship else [],
-        "to_columns": detail.relationship.to_columns if detail.relationship else [],
-        "severity": detail.constraint.severity if detail.constraint else None,
-        "constraint_type": detail.constraint.constraint_type if detail.constraint else None,
-        "rule": detail.constraint.rule if detail.constraint else None,
-        "metrics": detail.constraint.metrics if detail.constraint else [],
-        "definition": detail.glossary.definition if detail.glossary else None,
-        "see_also": detail.glossary.see_also if detail.glossary else [],
-    }
-
-    ctx = _build_context(
-        request,
-        user=user,
-        slug=detail.slug,
-        model_name=detail.model_name,
-        is_imported=detail.is_imported,
-        source_label=detail.source_label,
-        source_ref=detail.source_ref,
-        sync_mode=detail.sync_mode,
-        object_type=detail.object_type,
-        object_type_label=detail.object_type_label,
-        back_tab=detail.back_tab,
-        model_id=model_id,
-        obj=obj,
-        object_name=detail.object_name,
-        fields=[f.model_dump() for f in detail.dataset.fields] if detail.dataset else None,
-        ai=detail.ai.model_dump() if detail.ai else None,
-        ai_instructions=detail.ai.instructions if detail.ai else None,
-        ai_examples=detail.ai.examples if detail.ai else [],
-        expressions=[e.model_dump() for e in detail.metric.expressions] if detail.metric else None,
-        registry_href=detail.registry_href,
-        from_dataset=detail.relationship.from_linked if detail.relationship else None,
-        to_dataset=detail.relationship.to_linked if detail.relationship else None,
-    )
-    return templates.TemplateResponse(request, "semantic_layer_object.html", ctx)
 
 
 @router.get(
