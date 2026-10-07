@@ -491,7 +491,9 @@ above.
 A **document** — a `.docx`, a `.pptx`, an `.xlsx`, a PDF, a CSV export —
 reaches the user as a file, and where you write it decides whether it reaches
 them at all: write it to **`outputs/`**, relative to your working directory,
-under a descriptive filename. Create the directory if it isn't there.
+under a descriptive filename. Create the directory if it isn't there. Write
+the file directly in `outputs/`, never in a subfolder of it: a file in
+`outputs/reports/` is not collected.
 
 `outputs/` is the one directory Agnes collects deliverables from. A file
 written anywhere else stays in this sandbox: `.claude/` (skill directories
