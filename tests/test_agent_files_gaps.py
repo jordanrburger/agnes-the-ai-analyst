@@ -1608,6 +1608,34 @@ def test_link_refuses_an_outward_symlink_even_when_a_harvested_copy_has_the_same
     assert b"private notes" not in shared.content
 
 
+def test_link_refuses_files_when_the_outputs_directory_itself_is_a_symlink(env):
+    import shutil
+    from pathlib import Path
+
+    from app.auth.agent_file_link import mint_file_link_token
+    from app.chat.workdir import session_dir_for
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    private = Path(_owner_workspace_file(session_id)).parent
+    (private / "deck.pptx").write_bytes(b"private deck")
+    outputs = session_dir_for(OWNER_EMAIL, session_id) / "outputs"
+    shutil.rmtree(outputs)
+    outputs.symlink_to(private)
+    refused = env["client"].post(
+        f"/api/v1/sessions/{session_id}/files/link",
+        json={"path": "outputs/deck.pptx"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert refused.status_code == 404
+    token, _ = mint_file_link_token(
+        user_id="owner1", email=OWNER_EMAIL, session_id=session_id, path="outputs/deck.pptx"
+    )
+    shared = TestClient(env["app"]).get(f"/api/v1/files/shared/{token}")
+    assert shared.status_code == 404
+    assert b"private deck" not in shared.content
+
+
 def test_link_serves_the_harvested_copy_when_the_live_file_is_gone(env):
     _install_producing_turn(env)
     session_id = _ask_sync(env)["session_id"]

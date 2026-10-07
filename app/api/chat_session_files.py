@@ -1233,8 +1233,10 @@ async def file_exists_for_chat(user: dict, chat_id: str, rel: str, cfg: object, 
     except HTTPException:
         return _harvested_row_for_path(chat_id, rel) is not None
     if within_outputs:
-        outputs_root = (_session_dir(user["email"], chat_id) / "outputs").resolve()
-        return _is_contained(resolved, (outputs_root,))
+        session_dir = _session_dir(user["email"], chat_id)
+        if (session_dir / "outputs").is_symlink():
+            return False
+        return _is_contained(resolved, (session_dir.resolve() / "outputs",))
     return True
 
 
