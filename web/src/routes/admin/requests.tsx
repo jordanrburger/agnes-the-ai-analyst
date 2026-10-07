@@ -8,7 +8,11 @@ import { AgentPanel } from '../../features/admin-agents/AgentPanel'
 import { useShareDecisions } from '../../features/admin-agents/decisions'
 import { formatDay } from '../../features/admin-agents/format'
 import { adminRequestsApi } from '../../features/admin-requests/api'
-import { RequestCard, shareRequestsOldestFirst } from '../../features/admin-requests/RequestCard'
+import {
+  RequestCard,
+  requestsByAgent,
+  shareRequestsOldestFirst,
+} from '../../features/admin-requests/RequestCard'
 import type { RequestTypeSummary } from '../../features/admin-requests/types'
 
 const SUBTITLE =
@@ -86,6 +90,7 @@ function AdminRequestsRoute() {
   })
 
   const requests = useMemo(() => shareRequestsOldestFirst(agents.data?.rows ?? []), [agents.data])
+  const groups = useMemo(() => requestsByAgent(requests), [requests])
   const others = useMemo(
     () => (summary.data?.types ?? []).filter((t) => t.key !== AGENT_SHARE_KEY),
     [summary.data],
@@ -137,12 +142,12 @@ function AdminRequestsRoute() {
           <section className="index-section" aria-label="Agent shares">
             <SectionHead title={`Agent shares (${requests.length})`} />
             <div className="tw:flex tw:flex-col tw:gap-3">
-              {requests.map((item) => (
+              {groups.map((group) => (
                 <RequestCard
-                  key={item.request.request_id}
-                  item={item}
+                  key={group.row.id}
+                  group={group}
                   actions={decisions.actions}
-                  highlighted={item.request.request_id === targetId}
+                  highlightedId={targetId}
                   onOpen={(row) => setOpenId(row.id)}
                 />
               ))}

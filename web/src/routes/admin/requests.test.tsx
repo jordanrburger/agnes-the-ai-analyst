@@ -184,26 +184,39 @@ describe('AdminRequestsPage', () => {
     ).toBeInTheDocument()
   })
 
-  it('lists share requests oldest first with group size, reach, draft state and asker', async () => {
+  it('groups requests by agent, oldest first, with group size, reach, draft state and asker', async () => {
     mount()
     await screen.findByText('Agent shares (3)')
-    const [first, second, third] = cards() as [HTMLElement, HTMLElement, HTMLElement]
-    // r3 (3 Oct) < r2 (5 Oct) < r1 (7 Oct)
-    expect(within(first).getByText('Wants to share with Sales')).toBeInTheDocument()
-    expect(within(first).getByText('1 person')).toBeInTheDocument()
-    expect(within(first).getByText('Everything Ada can reach')).toBeInTheDocument()
-    expect(within(first).getByText('Ready')).toBeInTheDocument()
-    expect(within(first).getByText('Asked by Ada · 3 Oct')).toBeInTheDocument()
-    expect(within(second).getByText('Wants to share with everyone')).toBeInTheDocument()
-    expect(within(second).getByText('Everyone on the instance (140 people)')).toBeInTheDocument()
-    expect(within(third).getByText('Wants to share with Finance')).toBeInTheDocument()
-    expect(within(third).getByText('12 people')).toBeInTheDocument()
+    const groups = screen.getAllByTestId('request-group') as [HTMLElement, HTMLElement]
+    expect(groups).toHaveLength(2)
+    // Revenue helper's request (3 Oct) is older than any of Pipeline notes' (5 and 7 Oct).
+    const [revenue, pipeline] = groups
+    expect(within(revenue).getByText('Revenue helper')).toBeInTheDocument()
+    expect(within(revenue).getByText('Ready')).toBeInTheDocument()
+    expect(within(revenue).getByText('Everything Ada can reach')).toBeInTheDocument()
+    expect(within(revenue).getByText('Wants to share with Sales')).toBeInTheDocument()
     expect(
-      within(third).getByText('Knowledge: Sales wiki · Tools: Chart maker'),
+      within(revenue).getByText('Would reach 1 person · Asked by Ada · 3 Oct'),
     ).toBeInTheDocument()
-    expect(within(third).getByText('Draft')).toBeInTheDocument()
-    expect(within(third).getByText('Dana Novak')).toBeInTheDocument()
-    expect(within(third).getByText('Asked by Dana Novak · 7 Oct')).toBeInTheDocument()
+
+    expect(within(pipeline).getByText('Pipeline notes')).toBeInTheDocument()
+    expect(within(pipeline).getByText('Draft')).toBeInTheDocument()
+    expect(within(pipeline).getByText('Dana Novak')).toBeInTheDocument()
+    expect(
+      within(pipeline).getByText('Knowledge: Sales wiki · Tools: Chart maker'),
+    ).toBeInTheDocument()
+    const [everyone, finance] = within(pipeline).getAllByTestId('request-card') as [
+      HTMLElement,
+      HTMLElement,
+    ]
+    expect(within(everyone).getByText('Wants to share with everyone')).toBeInTheDocument()
+    expect(
+      within(everyone).getByText(/Would reach Everyone on the instance \(140 people\)/),
+    ).toBeInTheDocument()
+    expect(within(finance).getByText('Wants to share with Finance')).toBeInTheDocument()
+    expect(
+      within(finance).getByText('Would reach 12 people · Asked by Dana Novak · 7 Oct'),
+    ).toBeInTheDocument()
   })
 
   it('omits the head count when it could not be counted and says when nothing is attached', async () => {
@@ -227,9 +240,9 @@ describe('AdminRequestsPage', () => {
         }),
     })
     await screen.findByText('Agent shares (1)')
-    const card = within(cards()[0] as HTMLElement)
-    expect(card.queryByText('Would reach')).toBeNull()
-    expect(card.getByText('Nothing attached yet')).toBeInTheDocument()
+    const group = within(screen.getAllByTestId('request-group')[0] as HTMLElement)
+    expect(group.queryByText(/Would reach/)).toBeNull()
+    expect(group.getByText('Nothing attached yet')).toBeInTheDocument()
   })
 
   it('lists the other request types with count, oldest date and a Review link', async () => {

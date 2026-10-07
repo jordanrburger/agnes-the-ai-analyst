@@ -53,18 +53,34 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-export function RequestCard({
-  item,
+/** Waiting requests grouped by agent, so an agent asked for several groups is
+    one card; groups (and requests inside them) longest-waiting first. */
+export interface AgentRequests {
+  row: AdminAgentRow
+  requests: AdminAgentPendingShare[]
+}
+
+export function requestsByAgent(items: readonly ShareRequest[]): AgentRequests[] {
+  const groups = new Map<string, AgentRequests>()
+  for (const { row, request } of items) {
+    const g = groups.get(row.id) ?? { row, requests: [] }
+    g.requests.push(request)
+    groups.set(row.id, g)
+  }
+  return [...groups.values()]
+}
+
+function RequestRow({
+  row,
+  request,
   actions,
   highlighted,
-  onOpen,
 }: {
-  item: ShareRequest
+  row: AdminAgentRow
+  request: AdminAgentPendingShare
   actions: PendingActions
   highlighted: boolean
-  onOpen: (row: AdminAgentRow) => void
 }) {
-  const { row, request } = item
   const target = groupLabel(request)
   const asker = request.requested_by_owner
     ? ownerLabel(row)
@@ -72,13 +88,63 @@ export function RequestCard({
   const day = formatDay(request.created_at)
   const people = peopleText(request)
   return (
-    <Card
-      bordered
+    <li
       id={`request-${request.request_id}`}
       data-testid="request-card"
       data-highlighted={highlighted ? 'true' : undefined}
-      className={highlighted ? 'tw:ring-2 tw:ring-primary' : undefined}
+      className={
+        'tw:flex tw:flex-wrap tw:items-center tw:gap-x-4 tw:gap-y-2 tw:border-t tw:border-border tw:pt-3' +
+        (highlighted ? ' tw:rounded-md tw:ring-2 tw:ring-primary tw:p-3' : '')
+      }
     >
+      <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-0.5">
+        <span className="tw:text-sm tw:font-medium">Wants to share with {target}</span>
+        <small className="tw:text-muted-foreground">
+          {people ? `Would reach ${people} · ` : ''}
+          Asked by {asker}
+          {day ? ` · ${day}` : ''}
+        </small>
+      </div>
+      <div className="tw:flex tw:flex-wrap tw:gap-2">
+        <Button
+          type="button"
+          size="small"
+          variant="outline"
+          disabled={actions.busy}
+          aria-label={`Decline sharing “${row.name}” with ${target}`}
+          onClick={() => actions.onDecline(row, request)}
+        >
+          Decline
+        </Button>
+        <Button
+          type="button"
+          size="small"
+          variant="primary"
+          disabled={actions.busy}
+          aria-label={`Approve sharing “${row.name}” with ${target}`}
+          onClick={() => actions.onApprove(row, request)}
+        >
+          Approve
+        </Button>
+      </div>
+    </li>
+  )
+}
+
+export function RequestCard({
+  group,
+  actions,
+  highlightedId,
+  onOpen,
+}: {
+  group: AgentRequests
+  actions: PendingActions
+  highlightedId: string
+  onOpen: (row: AdminAgentRow) => void
+}) {
+  const { row, requests } = group
+  return (
+    <Card bordered data-testid="request-group">
       <Card.Content className="tw:flex tw:flex-col tw:gap-3">
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           <ButtonInline
@@ -99,38 +165,21 @@ export function RequestCard({
             </Badge>
           )}
         </div>
-        <p className="tw:m-0 tw:text-sm tw:font-medium">Wants to share with {target}</p>
         <dl className="tw:m-0 tw:flex tw:flex-wrap tw:gap-x-4 tw:gap-y-2">
           <Fact label="Owner">{ownerLabel(row)}</Fact>
-          {people && <Fact label="Would reach">{people}</Fact>}
           <Fact label="What it can reach">{reachLine(row)}</Fact>
         </dl>
-        <small className="tw:text-muted-foreground">
-          Asked by {asker}
-          {day ? ` · ${day}` : ''}
-        </small>
-        <div className="tw:flex tw:flex-wrap tw:gap-2">
-          <Button
-            type="button"
-            size="small"
-            variant="outline"
-            disabled={actions.busy}
-            aria-label={`Decline sharing “${row.name}” with ${target}`}
-            onClick={() => actions.onDecline(row, request)}
-          >
-            Decline
-          </Button>
-          <Button
-            type="button"
-            size="small"
-            variant="primary"
-            disabled={actions.busy}
-            aria-label={`Approve sharing “${row.name}” with ${target}`}
-            onClick={() => actions.onApprove(row, request)}
-          >
-            Approve
-          </Button>
-        </div>
+        <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-3 tw:p-0">
+          {requests.map((request) => (
+            <RequestRow
+              key={request.request_id}
+              row={row}
+              request={request}
+              actions={actions}
+              highlighted={request.request_id === highlightedId}
+            />
+          ))}
+        </ul>
       </Card.Content>
     </Card>
   )

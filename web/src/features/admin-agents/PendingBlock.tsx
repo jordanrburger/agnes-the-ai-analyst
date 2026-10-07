@@ -58,22 +58,22 @@ export function PendingBlock({
         <Button
           type="button"
           size="small"
-          variant="primary"
-          disabled={actions.busy}
-          aria-label={`Approve sharing “${row.name}” with ${target}`}
-          onClick={() => actions.onApprove(row, request)}
-        >
-          Approve
-        </Button>
-        <Button
-          type="button"
-          size="small"
           variant="outline"
           disabled={actions.busy}
           aria-label={`Decline sharing “${row.name}” with ${target}`}
           onClick={() => actions.onDecline(row, request)}
         >
           Decline
+        </Button>
+        <Button
+          type="button"
+          size="small"
+          variant="primary"
+          disabled={actions.busy}
+          aria-label={`Approve sharing “${row.name}” with ${target}`}
+          onClick={() => actions.onApprove(row, request)}
+        >
+          Approve
         </Button>
       </div>
     </div>
