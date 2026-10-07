@@ -155,10 +155,12 @@ describe('filters', () => {
     expect(isFiltered({ edited: 'Today' })).toBe(true)
   })
 
-  it('treats artifacts for selected people, or shared with you directly, as sent to you', () => {
-    expect(isSentToMe({ access_label: 'selected', shared_directly: false })).toBe(true)
-    expect(isSentToMe({ access_label: 'everyone', shared_directly: true })).toBe(true)
-    expect(isSentToMe({ access_label: 'everyone', shared_directly: false })).toBe(false)
+  it('counts as sent to you only what reached you directly or through one of your groups', () => {
+    expect(isSentToMe({ shared_directly: true, via_group_ids: [] })).toBe(true)
+    expect(isSentToMe({ shared_directly: false, via_group_ids: ['g-fin'] })).toBe(true)
+    expect(isSentToMe({ shared_directly: false, via_group_ids: ['everyone'] })).toBe(false)
+    expect(isSentToMe({ shared_directly: false, via_group_ids: [] })).toBe(false)
+    expect(isSentToMe({ shared_directly: false })).toBe(false)
   })
 
   it('ORs values within a filter and ANDs across filters', () => {

@@ -281,9 +281,9 @@ export function isFiltered(search: FiltersSearch): boolean {
 }
 
 export function isSentToMe(
-  row: Pick<ArtifactRowData, 'access_label' | 'shared_directly'>,
+  row: Pick<ArtifactRowData, 'shared_directly' | 'via_group_ids'>,
 ): boolean {
-  return row.access_label === 'selected' || row.shared_directly === true
+  return row.shared_directly === true || (row.via_group_ids ?? []).some((id) => id !== 'everyone')
 }
 
 export function currentPageLink(search: FiltersSearch): string {

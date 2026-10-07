@@ -37,6 +37,7 @@ import {
   DisplayMenu,
   GROUP_LABELS,
   groupRows,
+  isDefaultDisplay,
   layoutOf,
   shows,
   useDisplay,
@@ -200,7 +201,7 @@ export function ArtifactsFiltersPage({
     })
   const viewChanged = activeView
     ? !sameSearch(search, activeView.search) || !sameDisplay(display, activeView.display)
-    : hasViewChanges(search)
+    : hasViewChanges(search) || !isDefaultDisplay(display)
   const changedIds = new Set([
     ...Object.keys(drafts).filter((id) => id !== activeView?.id),
     ...(activeView && viewChanged ? [activeView.id] : []),
@@ -1266,8 +1267,7 @@ export function ArtifactsFiltersPage({
                       New design system
                     </Button>
                   )
-                : // With nothing yet, the empty state's own New artifact is the one action.
-                  !isContentSystems && narrow && !nothingAtAll && <NewArtifactButton />}
+                : !isContentSystems && narrow && !nothingAtAll && <NewArtifactButton />}
             </div>
             {viewTabs}
             {isDesignSystems && (

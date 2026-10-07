@@ -259,17 +259,28 @@ describe('ArtifactsFiltersPage', () => {
 
   it('Sent to me keeps what was sent to you or your groups', async () => {
     const shared = [
-      artifact('s1', 'Team plan', 'draft', { access_label: 'selected' }),
-      artifact('s2', 'Company handbook', 'final', { access_label: 'everyone' }),
+      artifact('s1', 'Team plan', 'draft', {
+        access_label: 'selected',
+        via_group_ids: ['g-team'],
+      }),
+      artifact('s2', 'Company handbook', 'final', {
+        access_label: 'everyone',
+        via_group_ids: ['everyone'],
+      }),
       artifact('s3', 'Pricing for you', 'final', {
         access_label: 'everyone',
         shared_directly: true,
+      }),
+      artifact('s4', 'Finance only', 'final', {
+        access_label: 'selected',
+        via_group_ids: ['everyone'],
       }),
     ]
     mount({ 'GET /api/artifacts': listHandler(shared) }, '/artifacts-filters?view=shared')
     await screen.findByText('Team plan')
     expect(screen.getByText('Pricing for you')).toBeInTheDocument()
     expect(screen.queryByText('Company handbook')).not.toBeInTheDocument()
+    expect(screen.queryByText('Finance only')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Sent to me')
     expect(listRequests().some((p) => p.get('view') === 'shared' && p.get('limit') === '200')).toBe(
       true,
@@ -1091,6 +1102,18 @@ describe('ArtifactsFiltersPage', () => {
     const styles = screen.getByRole('region', { name: 'Writing styles' })
     expect(within(styles).getByText('Plain language')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Filter' })).not.toBeInTheDocument()
+  })
+
+  it('offers Save as view when only the display of a built-in tab changed', async () => {
+    const user = userEvent.setup()
+    mount()
+    await screen.findByText('Rough notes')
+    expect(screen.queryByRole('button', { name: 'Save as view' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Display/ }))
+    await user.click(await screen.findByRole('radio', { name: 'Grid' }))
+    await user.keyboard('{Escape}')
+    expect(await screen.findByRole('button', { name: 'Save as view' })).toBeInTheDocument()
+    expect(screen.getByText(/Shown as a grid/)).toBeInTheDocument()
   })
 
   it('Display groups the list and hides what you do not want on each row, and remembers it', async () => {
