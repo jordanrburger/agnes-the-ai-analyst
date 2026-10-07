@@ -94341,12 +94341,6 @@
             },
             "description": "Successful Response"
           },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
           "422": {
             "content": {
               "application/json": {
