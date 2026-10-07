@@ -144,7 +144,7 @@ _SLOTS = (
     Slot(
         key="tools",
         label="which tools to expose",
-        known=lambda d: bool(d.get("introspected")),
+        known=lambda d: bool(d.get("introspected")) or d.get("auth_method") == "oauth",
         ask=(
             "what it exposes. This is not yours to guess: tell the admin to press "
             "Check connection, which introspects the server and lists its real tools."
@@ -170,7 +170,8 @@ Rules:
   give you the variable name.
 - You cannot see the server's tools until it has been introspected, and you
   cannot introspect it yourself. When that is the open slot, say what pressing
-  Check connection will do.
+  Check connection will do. An OAuth server cannot be checked before it is
+  registered: its tools are listed on the source page once someone signs in.
 - One question per turn, about the open slot you were given. Fill what you can
   infer — a name from the host, the transport from the URL's shape — and say
   what you assumed.

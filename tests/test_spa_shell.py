@@ -1211,3 +1211,44 @@ def test_a_full_width_route_drops_the_centred_container(tmp_path: Path, monkeypa
     assert "full=True" in client.get("/wide").text
     real = (Path(spa.__file__).parent / "templates" / "spa_shell.html").read_text()
     assert "{% if spa_full_width %}container--full{% endif %}" in real
+
+
+class TestRecipeShellHidesWhatTheApiHides:
+    @pytest.fixture
+    def recipe_shell(self, seeded_app, shell_app: TestClient) -> TestClient:
+        route = SpaRoute(path="/catalog/r/{slug}", spa=True, chrome="app", admin=False, entity="recipe_by_slug")
+        app = FastAPI()
+        app.include_router(spa.build_spa_router([route]))
+        app.dependency_overrides[spa.get_current_user] = lambda: {
+            "id": "analyst1",
+            "email": "analyst@test.com",
+            "name": "Analyst",
+            "is_admin": False,
+        }
+        return TestClient(app)
+
+    def test_an_ungranted_recipe_answers_404(self, recipe_shell: TestClient) -> None:
+        from tests.test_api_recipe_detail import _create_recipe
+
+        _create_recipe("shell-ungranted", "Ungranted")
+        r = recipe_shell.get("/catalog/r/shell-ungranted")
+        assert r.status_code == 404
+        assert r.json()["detail"] == "recipe_not_found"
+
+    def test_a_draft_recipe_answers_404_even_with_a_grant(self, recipe_shell: TestClient) -> None:
+        from tests.test_api_recipe_detail import _create_recipe, _grant, _group_with
+
+        rid = _create_recipe("shell-draft", "Draft", status="draft")
+        _grant(_group_with("analyst1", "Analysts-shell-draft"), rid)
+        r = recipe_shell.get("/catalog/r/shell-draft")
+        assert r.status_code == 404
+        assert r.json()["detail"] == "recipe_not_found"
+
+    def test_a_granted_recipe_serves_the_shell(self, recipe_shell: TestClient) -> None:
+        from tests.test_api_recipe_detail import _create_recipe, _grant, _group_with
+
+        rid = _create_recipe("shell-granted", "Granted")
+        _grant(_group_with("analyst1", "Analysts-shell-granted"), rid)
+        r = recipe_shell.get("/catalog/r/shell-granted")
+        assert r.status_code == 200
+        assert r.text.startswith("APP|")

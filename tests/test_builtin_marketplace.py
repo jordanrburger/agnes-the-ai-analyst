@@ -952,3 +952,29 @@ def test_agent_wallet_plugin_describes_x402_and_usdc_and_carries_one_skill():
     refusals = (plugin_dir / "skills" / "agent-wallet" / "references" / "refusals.md").read_text(encoding="utf-8")
     for code in ("intent_rejected", "intent_check_unavailable", "mandate_task_not_actionable", "mandate_changed"):
         assert code in refusals
+
+
+def _agent_wallet_skill_dir():
+    from src.marketplace import _BUILTIN_CONTENT_DIR
+
+    return _BUILTIN_CONTENT_DIR / "plugins" / "agent-wallet" / "skills" / "agent-wallet"
+
+
+def test_agent_wallet_skill_explains_every_purchase_refusal_code():
+    from src.wallet.refusals import Refusal
+
+    references = _agent_wallet_skill_dir() / "references"
+    text = "".join(p.read_text(encoding="utf-8") for p in sorted(references.glob("*.md")))
+    missing = [code.value for code in Refusal if f"`{code.value}`" not in text]
+    assert missing == []
+
+
+def test_agent_wallet_skill_routes_only_to_references_that_exist():
+    import re
+
+    skill_dir = _agent_wallet_skill_dir()
+    skill = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    routed = set(re.findall(r"`references/([a-z-]+\.md)`", skill))
+    present = {p.name for p in (skill_dir / "references").glob("*.md")}
+    assert routed == present
+

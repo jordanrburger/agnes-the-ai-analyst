@@ -34,12 +34,14 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
 
+from app.chat import routing
 from app.chat.types import Surface
 from src.wallet.mandates import MandateSpec
 
 logger = logging.getLogger(__name__)
 
 _MANDATE_GRACE_S = 3600
+_OBSERVE_POLL_S = 3.0
 
 
 def _unattended_fields(live: Any) -> dict[str, Any]:
@@ -345,6 +347,55 @@ def _turn_already_ended(sink: HeadlessSink, live: Any) -> bool:
     return ready is not None and not ready.get("turn_in_flight", True)
 
 
+def _latest_turn_result(manager, chat_id: str) -> dict[str, Any] | None:
+    repo = getattr(manager, "_repo", None)
+    if repo is None:
+        return None
+    try:
+        turn_id = repo.latest_turn_id(chat_id)
+        message = repo.assistant_message_for_turn(chat_id, turn_id) if turn_id else None
+    except Exception:
+        logger.exception("headless: _latest_turn_result lookup failed for %s", chat_id)
+        return None
+    if message is None:
+        return None
+    interrupted = next(
+        (
+            call
+            for call in getattr(message, "tool_calls", None) or []
+            if isinstance(call, dict) and call.get("interrupted")
+        ),
+        None,
+    )
+    if interrupted is not None:
+        reason = str(interrupted.get("reason") or "interrupted")
+        return {"answer": None, "error": {"kind": "interrupted", "message": reason}}
+    content = getattr(message, "content", None)
+    return {"answer": content, "error": None} if content else None
+
+
+async def _owned_elsewhere(manager, chat_id: str) -> bool:
+    if any(entry.chat_id == chat_id for entry in manager.list_live()):
+        return False
+    owner = await asyncio.to_thread(routing.owner_of, chat_id)
+    return owner is not None and owner != routing.this_gateway_id()
+
+
+async def _observe_foreign_turn(manager, chat_id: str, timeout_s: float) -> tuple[dict[str, Any] | None, float]:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_s
+    while True:
+        result = await asyncio.to_thread(_latest_turn_result, manager, chat_id)
+        if result is not None:
+            return {"chat_id": chat_id, "timed_out": False, **result}, 0.0
+        if not await _owned_elsewhere(manager, chat_id):
+            return None, max(0.0, deadline - loop.time())
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return {"chat_id": chat_id, "answer": None, "timed_out": True, "error": None}, 0.0
+        await asyncio.sleep(min(_OBSERVE_POLL_S, remaining))
+
+
 async def await_completion(
     manager,
     *,
@@ -366,6 +417,12 @@ async def await_completion(
     Returns the same shape as :func:`run_one_shot` minus the answer having
     necessarily come from a prompt sent in THIS call.
     """
+    if await _owned_elsewhere(manager, chat_id):
+        observed, remaining = await _observe_foreign_turn(manager, chat_id, timeout_s)
+        if observed is not None:
+            return observed
+        timeout_s = max(1, int(remaining))
+
     sink = HeadlessSink()
     await manager.attach(chat_id, sink, is_primary=False)
 
