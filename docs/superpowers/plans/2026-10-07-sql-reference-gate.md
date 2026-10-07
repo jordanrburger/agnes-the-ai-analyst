@@ -53,7 +53,7 @@ Each line has its test in the owning task (Tasks 1, 4, 5, 2, 5 respectively).
 | `src/sql_gate/functions.py` | Load the generated allowlist + hand-kept denylist; `function_allowed(name, kind)` |
 | `src/sql_gate/functions_allowed.txt` | Generated, one name per line |
 | `src/sql_gate/functions_denied.txt` | Hand-kept, one name per line |
-| `src/sql_gate/authorize.py` | `authorize(parsed, resolved, principal)` → `Refusal | None` |
+| `src/sql_gate/authorization.py` | `authorize(parsed, resolved, principal)` → `Refusal | None` |
 | `scripts/dev/generate_sql_gate_functions.py` | Regenerates `functions_allowed.txt` |
 | `scripts/dev/sql_gate_replay.py` | Replays audit `sql_preview` rows through the gate (pre-ready measurement) |
 | `src/sql_length.py` | Add `max_inspected_sql_bytes()` |
@@ -1056,7 +1056,7 @@ git commit -m "feat(sql-gate): resolve names the way DuckDB binds them"
 ### Task 5: Authorization and the public `check_sql`
 
 **Files:**
-- Create: `src/sql_gate/authorize.py`
+- Create: `src/sql_gate/authorization.py`
 - Modify: `src/sql_gate/__init__.py`
 - Test: `tests/sql_gate/test_authorize.py`
 
@@ -1182,7 +1182,7 @@ def test_cte_shadowing_from_earlier_cte_is_checked():
 
 
 def test_internal_failure_is_a_refusal(monkeypatch):
-    import src.sql_gate.authorize as authorize_module
+    import src.sql_gate.authorization as authorize_module
 
     monkeypatch.setattr(authorize_module, "resolve", lambda ref, view: (_ for _ in ()).throw(RuntimeError("x")))
     refusal = _check("SELECT * FROM orders")
@@ -1204,7 +1204,7 @@ def test_refusal_to_http_new_codes_are_dicts():
 Run: `.venv/bin/pytest tests/sql_gate/test_authorize.py -q`
 Expected: FAIL — `ImportError: cannot import name 'GatePrincipal'`
 
-- [ ] **Step 3: Implement `src/sql_gate/authorize.py`**
+- [ ] **Step 3: Implement `src/sql_gate/authorization.py`**
 
 ```python
 from __future__ import annotations
@@ -1316,7 +1316,7 @@ def check_sql(sql: str, *, view: CatalogView, principal: GatePrincipal) -> Parse
 ```python
 from __future__ import annotations
 
-from src.sql_gate.authorize import GatePrincipal, authorize, check_sql
+from src.sql_gate.authorization import GatePrincipal, authorize, check_sql
 from src.sql_gate.catalog_view import CatalogView, ResolvedRelation, resolve
 from src.sql_gate.parse import FunctionRef, ParsedSql, Refusal, RelationRef, parse_sql
 
@@ -1366,7 +1366,7 @@ Expected: PASS
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/sql_gate/__init__.py src/sql_gate/authorize.py src/sql_gate/parse.py tests/sql_gate/test_authorize.py
+git add src/sql_gate/__init__.py src/sql_gate/authorization.py src/sql_gate/parse.py tests/sql_gate/test_authorize.py
 git commit -m "feat(sql-gate): authorize resolved relations and functions"
 ```
 
@@ -1488,7 +1488,7 @@ Keep the existing docstring of `_sf_guardrail_inputs` (it is pre-existing text, 
 def _source_path_refusal_for(user, sys_conn, allowed):
     from src.repositories import table_registry_repo
     from src.sql_gate import Refusal
-    from src.sql_gate.authorize import _EXTRACT_CATALOG_MESSAGE
+    from src.sql_gate.authorization import _EXTRACT_CATALOG_MESSAGE
 
     is_admin = _caller_is_unrestricted_admin(user, sys_conn)
     accessible_set = set(allowed) if allowed is not None else None
