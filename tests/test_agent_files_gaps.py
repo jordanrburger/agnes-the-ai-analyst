@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from urllib.parse import urlsplit
 import base64
 import json
 import os
@@ -666,6 +667,43 @@ def test_link_refuses_a_workspace_file_the_agent_did_not_produce(env):
         headers=_auth(env["owner_token"]),
     )
     assert refused.status_code == 404
+
+
+def test_mcp_large_workspace_file_outside_outputs_gets_an_authenticated_url_not_an_error(env):
+    from app.api.mcp.foundation_tools import _MCP_INLINE_MAX_BYTES
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    big = b"z" * (_MCP_INLINE_MAX_BYTES + 10)
+    _write_workspace_file(env, session_id, "scratch/notes.csv", big)
+
+    body = env["call_tool"](
+        "agent_session_file_download", as_token=env["owner_token"], session_id=session_id, path="scratch/notes.csv"
+    )
+    assert body["inline"] is False
+    assert body["download_url"] is None
+    assert body["authenticated_url"].endswith(f"/api/v1/sessions/{session_id}/files/download?path=scratch%2Fnotes.csv")
+    assert "outputs/" in body["note"]
+    parts = urlsplit(body["authenticated_url"])
+    fetched = env["client"].get(f"{parts.path}?{parts.query}", headers=_auth(env["owner_token"]))
+    assert fetched.status_code == 200
+    assert fetched.content == big
+
+
+def test_mcp_job_large_workspace_file_outside_outputs_gets_an_authenticated_url(env):
+    from app.api.mcp.foundation_tools import _MCP_INLINE_MAX_BYTES
+
+    env["repo"].add(SYNC_SESSION, user_email=OWNER_EMAIL, agent_id=env["agent_id"])
+    _write_workspace_file(env, SYNC_SESSION, "scratch/notes.csv", b"z" * (_MCP_INLINE_MAX_BYTES + 10))
+    job_id = _inflight_continue_job(env, SYNC_SESSION)
+
+    body = env["call_tool"](
+        "agent_job_file_download", as_token=env["owner_token"], job_id=job_id, path="scratch/notes.csv"
+    )
+    assert body["download_url"] is None
+    assert body["authenticated_url"].endswith(
+        f"/api/v1/sessions/{SYNC_SESSION}/files/download?path=scratch%2Fnotes.csv"
+    )
 
 
 def test_shared_link_for_a_non_outputs_path_answers_the_uniform_404(env):
