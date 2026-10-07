@@ -662,33 +662,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/datasource-credentials": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Datasource Credentials Page
-         * @description Instance-level secrets (Google Workspace, BigQuery) via the server
-         *     vault. Keboola project connect/browse/rotate lives on
-         *     /admin/data-sources — this page carries a callout linking there.
-         *
-         *     Passes ``vault_key_configured`` so the template can render a blocking
-         *     banner when ``AGNES_VAULT_KEY`` is absent. Secret values are never read
-         *     here — the JS loads presence/source status from
-         *     ``GET /api/admin/datasource-secrets`` and writes via PUT/DELETE.
-         */
-        get: operations["admin_datasource_credentials_page_admin_datasource_credentials_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/extraction": {
         parameters: {
             query?: never;
@@ -20117,7 +20090,9 @@ export interface paths {
          *
          *     Only your own items. Page with ``before=<next_cursor>``; ``next_cursor``
          *     is null on the last page. Each item says why you got it (``reason``)
-         *     and, when there is one, where to act (``url``).
+         *     and, when there is one, where to act (``url``). ``resolved_at`` is set
+         *     once the work behind the item was handled, by you or someone else; a
+         *     handled item no longer counts as unread and ``unread=true`` leaves it out.
          */
         get: operations["list_notifications_api_notifications_get"];
         put?: never;
@@ -20159,7 +20134,7 @@ export interface paths {
         };
         /**
          * Unread Count
-         * @description How many of your notifications are unread.
+         * @description How many of your notifications are unread and not yet handled.
          */
         get: operations["unread_count_api_notifications_unread_count_get"];
         put?: never;
@@ -32491,6 +32466,25 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** ContributedSkillResponse */
+        ContributedSkillResponse: {
+            /** Description */
+            description: string;
+            /** Detail Url */
+            detail_url: string;
+            /** Granted Group */
+            granted_group?: string | null;
+            /** Marketplace Slug */
+            marketplace_slug: string;
+            /** Plugin Count */
+            plugin_count: number;
+            /** Plugin Name */
+            plugin_name: string;
+            /** Skill Name */
+            skill_name: string;
+            /** Skill Url */
+            skill_url: string;
+        };
         /** CoverageTagCreate */
         CoverageTagCreate: {
             /** Resource Id */
@@ -38320,6 +38314,8 @@ export interface components {
             read_at?: string | null;
             /** Reason */
             reason: string;
+            /** Resolved At */
+            resolved_at?: string | null;
             /** Target Id */
             target_id?: string | null;
             /** Target Type */
@@ -45016,37 +45012,6 @@ export interface operations {
             };
         };
     };
-    admin_datasource_credentials_page_admin_datasource_credentials_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     admin_extraction_fleet_page_admin_extraction_get: {
         parameters: {
             query?: never;
@@ -48377,9 +48342,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ContributedSkillResponse"];
                 };
             };
             /** @description Not authenticated */

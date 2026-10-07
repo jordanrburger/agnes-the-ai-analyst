@@ -502,3 +502,67 @@ def test_list_scans_past_rows_that_are_no_longer_actionable(env, monkeypatch):
             {"i": old["id"]},
         )
     assert [x["id"] for x in svc.list_requests(_user("analyst1"), limit=1)] == [wanted["id"]]
+
+
+def _owner_notice(request_id: str) -> dict | None:
+    from src.repositories import notifications_inbox_repo
+
+    key = f"access_request:{request_id}:created"
+    with notifications_inbox_repo().engine.connect() as conn:
+        row = (
+            conn.execute(
+                sa.text("SELECT read_at, resolved_at FROM notifications WHERE user_id = 'analyst1' AND event_key = :k"),
+                {"k": key},
+            )
+            .mappings()
+            .first()
+        )
+    return dict(row) if row else None
+
+
+@pytest.mark.parametrize("decide", ["approve", "decline"])
+def test_deciding_a_request_marks_the_owner_notice_handled(env, decide):
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    assert _owner_notice(row["id"]) == {"read_at": None, "resolved_at": None}
+    getattr(svc, decide)(row["id"], _user("admin1"))
+    notice = _owner_notice(row["id"])
+    assert notice is not None and notice["resolved_at"] is not None and notice["read_at"] is None
+
+
+def test_a_request_closed_because_access_arrived_marks_the_owner_notice_handled(env):
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    _share_user(env, "req1@test.com", "read")
+    done = svc.approve(row["id"], _user("analyst1"))
+    assert done["status"] == "resolved"
+    assert _owner_notice(row["id"])["resolved_at"] is not None
+
+
+def test_a_superseded_request_marks_its_owner_notice_handled(env):
+    from src.repositories import artifacts_repo
+
+    row, _ = svc.create_request(env["sid"], _user("req1"), "old")
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_access_requests SET created_at = :t"),
+            {"t": datetime.now(UTC) - svc.PENDING_RENOTIFY_AFTER - timedelta(minutes=1)},
+        )
+    fresh, _ = svc.create_request(env["sid"], _user("req1"), "new")
+    assert _owner_notice(row["id"])["resolved_at"] is not None
+    assert _owner_notice(fresh["id"]) == {"read_at": None, "resolved_at": None}
+
+
+def test_a_request_decided_while_the_owner_is_being_told_still_ends_handled(env, monkeypatch):
+    from app import notifications
+    from src.artifacts import access_request_notify
+
+    row, _ = svc.create_request(env["sid"], _user("req1"), "", notify=False)
+    real_publish = notifications.publish_notification
+
+    def publish_then_decide(user, payload, **kw):
+        real_publish(user, payload, **kw)
+        with svc._artifacts().engine.begin() as conn:
+            svc._repo().transition(conn, row["id"], to="declined", decided_by="admin1")
+
+    monkeypatch.setattr(notifications, "publish_notification", publish_then_decide)
+    access_request_notify.notify_owner(row["id"])
+    assert _owner_notice(row["id"])["resolved_at"] is not None

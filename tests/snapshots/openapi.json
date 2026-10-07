@@ -13112,6 +13112,60 @@
         "title": "ContentSystemUpdateBody",
         "type": "object"
       },
+      "ContributedSkillResponse": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "detail_url": {
+            "title": "Detail Url",
+            "type": "string"
+          },
+          "granted_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted Group"
+          },
+          "marketplace_slug": {
+            "title": "Marketplace Slug",
+            "type": "string"
+          },
+          "plugin_count": {
+            "title": "Plugin Count",
+            "type": "integer"
+          },
+          "plugin_name": {
+            "title": "Plugin Name",
+            "type": "string"
+          },
+          "skill_name": {
+            "title": "Skill Name",
+            "type": "string"
+          },
+          "skill_url": {
+            "title": "Skill Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill_name",
+          "plugin_name",
+          "description",
+          "marketplace_slug",
+          "detail_url",
+          "skill_url",
+          "plugin_count"
+        ],
+        "title": "ContributedSkillResponse",
+        "type": "object"
+      },
       "CoverageTagCreate": {
         "properties": {
           "resource_id": {
@@ -29560,6 +29614,18 @@
           "reason": {
             "title": "Reason",
             "type": "string"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
           },
           "target_id": {
             "anyOf": [
@@ -48311,56 +48377,6 @@
         ]
       }
     },
-    "/admin/datasource-credentials": {
-      "get": {
-        "description": "Instance-level secrets (Google Workspace, BigQuery) via the server\nvault. Keboola project connect/browse/rotate lives on\n/admin/data-sources \u2014 this page carries a callout linking there.\n\nPasses ``vault_key_configured`` so the template can render a blocking\nbanner when ``AGNES_VAULT_KEY`` is absent. Secret values are never read\nhere \u2014 the JS loads presence/source status from\n``GET /api/admin/datasource-secrets`` and writes via PUT/DELETE.",
-        "operationId": "admin_datasource_credentials_page_admin_datasource_credentials_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Datasource Credentials Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/extraction": {
       "get": {
         "description": "The SharePoint extraction fleet dashboard (2026-09-02): one screen for\nan operator running several connections' crawl + facts passes at once \u2014\nis it on pace, is anything stuck, what is it costing.\n\nOff-nav (see ``ADMIN_NAV_OFFNAV`` in ``app/web/admin_nav.py``), reached\nfrom a source card's extraction status on ``/admin/data-sources`` \u2014 the\nsame posture ``/admin/sync`` and ``/admin/semantic-layer`` already take.\nShell-only: the table is fetched client-side from\n``GET /api/admin/sharepoint/extraction/runs`` (PG-only \u2014 a DuckDB-backed\ninstance gets the typed ``501`` explained inline rather than a page that\nsilently renders empty, the same posture ``/admin/semantic-layer`` takes\nfor its own PG-only report).",
@@ -53458,9 +53474,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Post Contributed Skill Api Admin Contributed Skills Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ContributedSkillResponse"
                 }
               }
             },
@@ -102975,7 +102989,7 @@
     },
     "/api/notifications": {
       "get": {
-        "description": "Your notification inbox, newest first.\n\nOnly your own items. Page with ``before=<next_cursor>``; ``next_cursor``\nis null on the last page. Each item says why you got it (``reason``)\nand, when there is one, where to act (``url``).",
+        "description": "Your notification inbox, newest first.\n\nOnly your own items. Page with ``before=<next_cursor>``; ``next_cursor``\nis null on the last page. Each item says why you got it (``reason``)\nand, when there is one, where to act (``url``). ``resolved_at`` is set\nonce the work behind the item was handled, by you or someone else; a\nhandled item no longer counts as unread and ``unread=true`` leaves it out.",
         "operationId": "list_notifications_api_notifications_get",
         "parameters": [
           {
@@ -103129,7 +103143,7 @@
     },
     "/api/notifications/unread-count": {
       "get": {
-        "description": "How many of your notifications are unread.",
+        "description": "How many of your notifications are unread and not yet handled.",
         "operationId": "unread_count_api_notifications_unread_count_get",
         "parameters": [
           {

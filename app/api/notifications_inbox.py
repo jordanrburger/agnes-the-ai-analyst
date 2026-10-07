@@ -29,6 +29,7 @@ class NotificationItem(BaseModel):
     target_id: str | None = None
     created_at: datetime
     read_at: datetime | None = None
+    resolved_at: datetime | None = None
 
 
 class NotificationList(BaseModel):
@@ -84,6 +85,7 @@ def _item(row: dict[str, Any]) -> NotificationItem:
         target_id=row.get("target_id"),
         created_at=row["created_at"],
         read_at=row.get("read_at"),
+        resolved_at=row.get("resolved_at"),
     )
 
 
@@ -99,7 +101,9 @@ def list_notifications(
 
     Only your own items. Page with ``before=<next_cursor>``; ``next_cursor``
     is null on the last page. Each item says why you got it (``reason``)
-    and, when there is one, where to act (``url``).
+    and, when there is one, where to act (``url``). ``resolved_at`` is set
+    once the work behind the item was handled, by you or someone else; a
+    handled item no longer counts as unread and ``unread=true`` leaves it out.
     """
     cursor = _decode_cursor(before) if before else None
     rows = repo.list_for_user(user["id"], unread_only=unread, limit=limit, before=cursor)
@@ -109,7 +113,7 @@ def list_notifications(
 
 @router.get("/unread-count", response_model=UnreadCount)
 def unread_count(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> UnreadCount:
-    """How many of your notifications are unread."""
+    """How many of your notifications are unread and not yet handled."""
     return UnreadCount(count=repo.unread_count(user["id"]))
 
 

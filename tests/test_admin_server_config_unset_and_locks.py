@@ -7,11 +7,15 @@ from pathlib import Path
 import pytest
 import yaml
 
-from app.api.admin import _EDITABLE_SECTIONS
+from app.api.admin import _EDITABLE_SECTIONS, _SECTIONS_REFUSING_LOCKED_SWITCHES
 from app.switches import SWITCHES
 
 LOCKED_SECTION_SWITCHES = {
-    s.name: s for s in SWITCHES if not s.editable and s.config_keys and s.config_keys[0] not in _EDITABLE_SECTIONS
+    s.name: s
+    for s in SWITCHES
+    if not s.editable
+    and s.config_keys
+    and (s.config_keys[0] not in _EDITABLE_SECTIONS or s.config_keys[0] in _SECTIONS_REFUSING_LOCKED_SWITCHES)
 }
 
 
@@ -386,3 +390,16 @@ class TestProspectiveConfigMatchesTheRuntime:
             headers=_auth(seeded_app),
         )
         assert r.status_code == 200, r.text
+
+
+def test_the_agent_run_start_deadline_is_saved(seeded_app):
+    response = _post(seeded_app, {"agents": {"run_start_deadline_seconds": 300}})
+    assert response.status_code == 200, response.text
+    assert _overlay()["agents"]["run_start_deadline_seconds"] == 300
+
+
+def test_the_locked_inbound_triggers_switch_stays_refused_inside_the_agents_section(seeded_app):
+    response = _post(seeded_app, {"agents": {"run_start_deadline_seconds": 300, "inbound_triggers": {"enabled": True}}})
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["error"] == "switch_locked"
+    assert "agents" not in _overlay()

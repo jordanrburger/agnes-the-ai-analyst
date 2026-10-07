@@ -47,8 +47,9 @@ def notifications_list(
         typer.echo("source: server")
         return
     for item in items:
-        mark = " " if item.get("read_at") else "*"
-        typer.echo(f"{mark} {item['id']}  {str(item.get('created_at', ''))[:16]}  {item.get('title', '')}")
+        mark = " " if item.get("read_at") or item.get("resolved_at") else "*"
+        handled = "  (handled)" if item.get("resolved_at") else ""
+        typer.echo(f"{mark} {item['id']}  {str(item.get('created_at', ''))[:16]}  {item.get('title', '')}{handled}")
         typer.echo(f"    {item.get('reason', '')}")
         if item.get("url"):
             typer.echo(f"    {item['url']}")

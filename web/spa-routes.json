@@ -62,7 +62,8 @@
     },
     {
       "path": "/admin/datasource-credentials",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Instance secrets",
       "chrome": "admin",
       "admin": true

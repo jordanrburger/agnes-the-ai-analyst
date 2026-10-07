@@ -2336,6 +2336,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-back,
     html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero { padding-left: 16px; padding-right: 16px; }
     html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__title-row h1 { font-size: 23px; }
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions { justify-content: flex-start; }
 }
 
 /* ── The governance cluster (macros/_detail.html :: manage) ─────────────
