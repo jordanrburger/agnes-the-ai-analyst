@@ -389,7 +389,8 @@ def _step_codex_workspace(workspace: Path, *, report: list[dict]) -> None:
         linked = _codex_workspace.link_skills(workspace)
         regenerated = _codex_workspace.regenerate_agents_md(workspace)
         budget = _codex_workspace.converge_instruction_limit(workspace, user_config=_config_path())
-    except OSError as exc:
+        _codex_workspace.ensure_root_marker(_config_path())
+    except (OSError, _codex_workspace._toml.TomlEditError) as exc:
         report.append({"stage": "codex", "status": "error", "detail": f"{type(exc).__name__}: {exc}"})
         return
     detail = f"{len(linked)} skills linked" + ("; instructions regenerated" if regenerated else "")

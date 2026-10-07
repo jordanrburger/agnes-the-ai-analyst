@@ -115,8 +115,10 @@ the workspace's clients in `.agnes/workspace.json` and, for Codex, writes:
   `AGENTS.md` from it (the `@` imports dropped, a "generated from CLAUDE.md"
   header added) and regenerates it on every update; a template that ships its
   own `AGENTS.md` is left as it is. A workspace whose only client is Claude
-  Code is not touched. When Agnes makes the split it leaves an empty marker,
-  `.agnes/instructions-split`; a workspace where `CLAUDE.md` already imported
+  Code is not touched. When Agnes makes the split it leaves a marker,
+  `.agnes/instructions-split`, holding the `CLAUDE.md` text it split (refreshed
+  whenever Agnes rewrites `AGENTS.md`), so removal can put that file back byte for
+  byte; a workspace where `CLAUDE.md` already imported
   an `AGENTS.md` before Agnes came has no marker, and Agnes neither refreshes
   nor removes those two files.
 - **`.agents/skills/<name>`**, a relative symlink to `../../.claude/skills/<name>`
@@ -153,8 +155,10 @@ Adding Codex to an existing Claude workspace does not touch Claude's files:
 `agnes onboard --client codex` from that folder adds the Codex files to the
 workspace, runs `agnes global enable --client codex` and converges the rest.
 `agnes init --remove-client codex` removes exactly the files above
-(`CLAUDE.md` is restored from an `@AGENTS.md` split Agnes made, generated
-`AGENTS.md` and the skill links are deleted, the CLI-access block is taken out).
+(`CLAUDE.md` is restored from an `@AGENTS.md` split Agnes made — exactly as it was
+when neither file was edited since, otherwise the current `AGENTS.md` followed by
+the imports — generated `AGENTS.md` and the skill links are deleted, the
+CLI-access block is taken out).
 
 An exec-policy allow rule for `agnes` is deliberately not written: it runs the
 command fully unsandboxed. If you accept Codex's own escalation prompt, Codex
@@ -164,7 +168,11 @@ writes such a rule itself, unpinned to a path.
 
 A workspace that is not a git repository has no project root for Codex. Agnes
 adds `.agnes/workspace.json` to `project_root_markers` in the Codex user config
-(`[".git", …, ".agnes/workspace.json"]`). A bare `.agnes` marker would not work:
+(`[".git", …, ".agnes/workspace.json"]`) and records that it did. It is shared by
+every Codex workspace, so removing Codex from one workspace leaves it;
+`agnes global disable --client codex` takes it back only when Agnes added it, and
+drops `project_root_markers` only when Agnes created the key and `.git` alone
+would remain. The next `agnes update` in a remaining Codex workspace adds it back. A bare `.agnes` marker would not work:
 `~/.agnes` exists on every Agnes machine and would make the home directory the
 project root of every non-git folder.
 

@@ -133,9 +133,9 @@ def refresh_default_split(workspace: Path, content: str) -> str:
     on_disk = _read(agents)
     if on_disk is not None and not owns_split(workspace):
         return "unowned"
-    _mark_split(workspace, content)
     changed = False
     if on_disk is None or (on_disk != body and _mask_volatile_dates(on_disk) != _mask_volatile_dates(body)):
+        _mark_split(workspace, content)
         _write(agents, body)
         changed = True
     if _read(claude) != stub:
@@ -317,17 +317,33 @@ def converge_cli_access(workspace: Path, server_url: str) -> ArtifactState:
     return ArtifactState("codex", "cli_access", "ok", f"{host} allowed in {config_path}")
 
 
+MARKER_KEY = "codex_root_marker_grant"
+
+
 def ensure_root_marker(user_config: Path) -> None:
+    from cli.config import load_config, save_config
+
+    markers = _toml.read_toml(user_config).get("project_root_markers")
+    if isinstance(markers, list) and ROOT_MARKER in markers:
+        return
     _toml.ensure_top_level_list_values(user_config, "project_root_markers", [ROOT_MARKER], default=[".git"])
+    if not isinstance(load_config().get(MARKER_KEY), dict):
+        save_config({MARKER_KEY: {"created_key": markers is None}})
 
 
 def remove_root_marker(user_config: Path) -> ArtifactState:
+    from cli.config import load_config, save_config
+
+    grant = load_config().get(MARKER_KEY)
+    if not isinstance(grant, dict):
+        return ArtifactState("codex", "project-root-markers", "ok", "not added by Agnes")
     try:
         removed = _toml.remove_top_level_list_values(
-            user_config, "project_root_markers", [ROOT_MARKER], drop_if=[".git"]
+            user_config, "project_root_markers", [ROOT_MARKER], drop_if=[".git"] if grant.get("created_key") else None
         )
     except _toml.TomlEditError as exc:
         return ArtifactState("codex", "project-root-markers", "error", f"{exc} — left untouched")
+    save_config({MARKER_KEY: None})
     if removed:
         return ArtifactState("codex", "project-root-markers", "removed", f"{ROOT_MARKER} in {user_config}")
     return ArtifactState("codex", "project-root-markers", "ok", "nothing set")
