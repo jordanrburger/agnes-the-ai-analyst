@@ -299,6 +299,34 @@ def test_prefixed_identifier_wins_over_the_index(data_dir):
     )
 
 
+def test_incomplete_index_attributes_no_bare_names(data_dir):
+    _skill(_curated(data_dir, "mp", "wallet"), "design")
+    _agent(_curated(data_dir, "mp", "wallet"), "payer")
+    _command(_curated(data_dir, "mp", "wallet"), "pay")
+
+    index = build_bare_name_index([("mp", "wallet", None), ("mp", "unreadable", None)], [])
+
+    assert index.complete is False
+    assert index.get("skill", "design") == ("curated", "skill", "wallet", "design")
+    assert lookup_bare_name(index, "design", None, None) is None
+    assert lookup_bare_name(index, None, "payer", None) is None
+    assert lookup_bare_name(index, None, None, "pay") is None
+
+
+def test_incomplete_index_keeps_prefixed_attribution(data_dir):
+    _skill(_curated(data_dir, "mp", "wallet"), "design")
+    index = build_bare_name_index([("mp", "wallet", None), ("mp", "unreadable", None)], [])
+
+    assert index.complete is False
+    assert _attribute_event({"wallet"}, {}, set(), "design", None, None, "tool_use", index) is None
+    assert _attribute_event({"wallet"}, {}, set(), "wallet:design", None, None, "tool_use", index) == (
+        "curated",
+        "skill",
+        "wallet",
+        "design",
+    )
+
+
 def test_attribute_event_without_index_keeps_dropping_bare_names():
     assert _attribute_event(_CURATED, _FLEA, set(), "agent-wallet", None, None, "tool_use") is None
 

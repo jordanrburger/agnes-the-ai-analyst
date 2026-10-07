@@ -1034,8 +1034,9 @@ class StoreEntitiesRepository:
         ).fetchall()
         return {r[0]: r[1] for r in rows}
 
-    def list_approved_identities(self) -> List[Tuple[str, str, str]]:
+    def list_deliverable_identities(self) -> list[tuple[str, str, str]]:
         rows = self.conn.execute(
-            "SELECT id, synthetic_name, type FROM store_entities WHERE visibility_status='approved' ORDER BY id"
+            "SELECT id, synthetic_name, type FROM store_entities"
+            " WHERE visibility_status IN ('approved', 'hidden', 'archived') ORDER BY id"
         ).fetchall()
         return [(r[0], r[1], r[2]) for r in rows]

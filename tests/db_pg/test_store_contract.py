@@ -351,25 +351,28 @@ def test_list_approved_synthetic_types_maps_type(store_repos):
     assert result == {"my-agent-by-alice": "agent"}
 
 
-def test_list_approved_identities_returns_id_synthetic_name_and_type(store_repos):
+def test_list_deliverable_identities_covers_every_deliverable_status(store_repos):
     repos, _, _ = store_repos
     repos["users"].create(id="user-1", email="alice@x.com", name="Alice")
-    _make_entity(
-        repos["entities"],
-        id="entity-plugin",
-        type="plugin",
-        name="my-plugin",
-        synthetic_name="my-plugin-by-alice",
-        visibility_status="approved",
-    )
-    _make_entity(
-        repos["entities"],
-        id="entity-hidden",
-        name="hidden-skill",
-        synthetic_name="hidden-skill-by-alice",
-        visibility_status="pending",
-    )
-    assert repos["entities"].list_approved_identities() == [("entity-plugin", "my-plugin-by-alice", "plugin")]
+    for entity_id, entity_type, status in (
+        ("entity-approved", "plugin", "approved"),
+        ("entity-archived", "skill", "archived"),
+        ("entity-hidden", "agent", "hidden"),
+        ("entity-pending", "skill", "pending"),
+    ):
+        _make_entity(
+            repos["entities"],
+            id=entity_id,
+            type=entity_type,
+            name=entity_id,
+            synthetic_name=f"{entity_id}-by-alice",
+            visibility_status=status,
+        )
+    assert repos["entities"].list_deliverable_identities() == [
+        ("entity-approved", "entity-approved-by-alice", "plugin"),
+        ("entity-archived", "entity-archived-by-alice", "skill"),
+        ("entity-hidden", "entity-hidden-by-alice", "agent"),
+    ]
 
 
 def test_install_plugin_creates_row(store_repos):

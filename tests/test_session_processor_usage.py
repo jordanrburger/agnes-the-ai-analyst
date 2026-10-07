@@ -555,16 +555,30 @@ class TestChatTypedSlashCommand:
 
         turns = [
             self._user("u1", "/agent-wallet go"),
-            self._assistant_tool("a1", "Skill", {"skill": "wallet:agent-wallet"}),
+            self._assistant_tool("a1", "Skill", {"skill": "agent-wallet"}),
             self._tool_result("a1"),
         ]
         events = list(iter_events(turns, chat_origin=True))
         assert [e.event_type for e in events] == ["tool_use"]
-        assert events[0].skill_name == "wallet:agent-wallet"
+        assert events[0].skill_name == "agent-wallet"
+
+    def test_bare_command_is_not_answered_by_a_prefixed_skill(self):
+        turns = [
+            self._user("u1", "/agent-wallet go"),
+            self._assistant_tool("a1", "Skill", {"skill": "wallet:agent-wallet"}),
+        ]
+        assert self._slash(turns) == ["agent-wallet"]
+
+    def test_prefixed_command_is_not_answered_by_a_bare_skill(self):
+        turns = [
+            self._user("u1", "/wallet:agent-wallet go"),
+            self._assistant_tool("a1", "Skill", {"skill": "agent-wallet"}),
+        ]
+        assert self._slash(turns) == ["wallet:agent-wallet"]
 
     def test_skill_after_a_tool_loop_in_the_same_answer_still_dedupes(self):
         turns = [
-            self._user("u1", "/wallet:agent-wallet go"),
+            self._user("u1", "/agent-wallet go"),
             self._assistant_tool("a0", "Bash", {}),
             self._tool_result("a0"),
             self._assistant_tool("a1", "Skill", {"skill": "agent-wallet"}),

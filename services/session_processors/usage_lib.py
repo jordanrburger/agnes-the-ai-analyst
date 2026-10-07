@@ -113,10 +113,6 @@ def is_chat_export(session_key: str, session_id: str | None) -> bool:
     return session_key.rsplit("/", 1)[-1] == f"{CHAT_EXPORT_PREFIX}{session_id}.jsonl"
 
 
-def _command_base(name: str) -> str:
-    return name.rsplit(":", 1)[-1]
-
-
 def _user_text_parts(content: Any) -> list[str]:
     if isinstance(content, str):
         return [content]
@@ -157,13 +153,7 @@ def _skills_answering(turns: list[dict], start: int) -> set[str]:
 
 
 def _answered_by_skill(typed: str, skills: set[str]) -> bool:
-    for skill in skills:
-        if ":" in typed and ":" in skill:
-            if typed == skill:
-                return True
-        elif _command_base(typed) == _command_base(skill):
-            return True
-    return False
+    return typed in skills
 
 
 # Event types to skip entirely

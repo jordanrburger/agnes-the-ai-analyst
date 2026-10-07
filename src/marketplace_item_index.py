@@ -115,7 +115,7 @@ def load_bare_name_index_from_repos() -> BareNameIndex | None:
 
     try:
         curated = [(r["marketplace_id"], r["name"], r.get("raw")) for r in marketplace_plugins_repo().list_all()]
-        flea = store_entities_repo().list_approved_identities()
+        flea = store_entities_repo().list_deliverable_identities()
     except Exception:
         logger.warning("marketplace item index: registry unreadable, bare names stay unattributed", exc_info=True)
         return None
@@ -134,7 +134,7 @@ def lookup_bare_name(
     subagent_type: str | None,
     command_name: str | None,
 ) -> Target | None:
-    if bare_index is None or not bare_index.targets:
+    if bare_index is None or not bare_index.complete or not bare_index.targets:
         return None
     skill = _bare(skill_name)
     if skill is not None:
