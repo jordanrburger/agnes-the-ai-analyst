@@ -261,7 +261,7 @@ async def _session_files_for_ask(base_url: str, headers: dict, session_id: str) 
     return {
         "files": files,
         "files_hint": (
-            "The agent produced files (uploads and helper scripts are left out). Fetch one with "
+            "The agent produced files (only outputs/ is listed, and helper scripts only when they are all it made). Fetch one with "
             "agent_session_file_download(session_id, path); "
             "a file with its own session_id (written by a delegated agent) is fetched with that session_id. "
             "A file over the inline cap comes back as a signed download_url you can open in a browser."

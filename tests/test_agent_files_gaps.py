@@ -2087,3 +2087,111 @@ def test_shared_link_still_serves_a_regular_outputs_file(env):
 
     assert shared.status_code == 200
     assert shared.content == LARGE_BYTES
+
+
+def _swap_after_outputs_check(env, swap, *, on_call: int = 2):
+    from app.api import chat_session_files
+
+    real_check = chat_session_files._in_outputs_tree
+    calls = {"n": 0}
+
+    def check_then_swap(email, chat_id, resolved):
+        verdict = real_check(email, chat_id, resolved)
+        calls["n"] += 1
+        if calls["n"] == on_call:
+            swap()
+        return verdict
+
+    env["monkeypatch"].setattr(chat_session_files, "_in_outputs_tree", check_then_swap)
+    return calls
+
+
+def test_shared_link_refuses_a_file_swapped_for_an_outward_symlink_after_the_containment_check(env):
+    from pathlib import Path
+
+    from app.auth.agent_file_link import mint_file_link_token
+    from app.chat.workdir import session_dir_for
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    deck = Path(session_dir_for(OWNER_EMAIL, session_id)) / "outputs" / "deck.pptx"
+    outward = _owner_workspace_file(session_id)
+
+    def swap():
+        deck.unlink()
+        deck.symlink_to(outward)
+
+    _swap_after_outputs_check(env, swap)
+    token, _ = mint_file_link_token(
+        user_id="owner1", email=OWNER_EMAIL, session_id=session_id, path="outputs/deck.pptx"
+    )
+
+    shared = TestClient(env["app"]).get(f"/api/v1/files/shared/{token}")
+
+    assert shared.status_code == 404
+    assert b"private notes" not in shared.content
+
+
+def test_shared_link_refuses_a_directory_swapped_for_an_outward_symlink_after_the_containment_check(env):
+    from pathlib import Path
+
+    from app.auth.agent_file_link import mint_file_link_token
+    from app.chat.workdir import session_dir_for
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    outputs = Path(session_dir_for(OWNER_EMAIL, session_id)) / "outputs"
+    (outputs / "sub").mkdir()
+    (outputs / "sub" / "report.bin").write_bytes(b"genuine report")
+    outward_dir = Path(_owner_workspace_file(session_id, "report.bin")).parent
+
+    def swap():
+        (outputs / "sub").rename(outputs / "sub_real")
+        (outputs / "sub").symlink_to(outward_dir)
+
+    _swap_after_outputs_check(env, swap)
+    token, _ = mint_file_link_token(
+        user_id="owner1", email=OWNER_EMAIL, session_id=session_id, path="outputs/sub/report.bin"
+    )
+
+    shared = TestClient(env["app"]).get(f"/api/v1/files/shared/{token}")
+
+    assert shared.status_code == 404
+    assert b"private notes" not in shared.content
+
+
+def test_shared_link_serves_a_regular_outputs_file_with_its_length_and_attachment_headers(env):
+    from app.auth.agent_file_link import mint_file_link_token
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    token, _ = mint_file_link_token(
+        user_id="owner1", email=OWNER_EMAIL, session_id=session_id, path="outputs/deck.pptx"
+    )
+
+    shared = TestClient(env["app"]).get(f"/api/v1/files/shared/{token}")
+
+    assert shared.status_code == 200
+    assert shared.content == LARGE_BYTES
+    assert shared.headers["content-length"] == str(len(LARGE_BYTES))
+    assert shared.headers["content-disposition"].startswith("attachment")
+
+
+def test_open_outputs_file_closes_the_descriptor_it_refuses(env):
+    import os
+    from pathlib import Path
+
+    from app.api.chat_session_files import _open_outputs_file
+    from app.chat.workdir import session_dir_for
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    outward = Path(_owner_workspace_file(session_id))
+    before = len(os.listdir("/proc/self/fd")) if os.path.isdir("/proc/self/fd") else None
+
+    refused = _open_outputs_file(OWNER_EMAIL, session_id, outward)
+
+    assert refused is None
+    if before is not None:
+        assert len(os.listdir("/proc/self/fd")) == before
+    assert session_dir_for(OWNER_EMAIL, session_id).exists()

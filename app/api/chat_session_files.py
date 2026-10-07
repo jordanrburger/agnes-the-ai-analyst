@@ -66,6 +66,7 @@ import asyncio
 import logging
 import mimetypes
 import os
+import stat
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -1203,8 +1204,13 @@ async def download_file_for_chat(
             raise
         return harvested
 
-    if within_outputs and not _in_outputs_tree(user["email"], chat_id, resolved):
-        raise HTTPException(status_code=404, detail="file not found")
+    if within_outputs:
+        if not _in_outputs_tree(user["email"], chat_id, resolved):
+            raise HTTPException(status_code=404, detail="file not found")
+        opened = _open_outputs_file(user["email"], chat_id, resolved)
+        if opened is None:
+            raise HTTPException(status_code=404, detail="file not found")
+        return _fd_file_response(opened[0], opened[1], resolved.name)
     return DisconnectAwareFileResponse(
         path=str(resolved),
         media_type=_download_media_type(resolved.name),
@@ -1217,6 +1223,54 @@ def _in_outputs_tree(email: str, chat_id: str, resolved: Path) -> bool:
     if (session_dir / "outputs").is_symlink():
         return False
     return _is_contained(resolved, (session_dir.resolve() / "outputs",))
+
+
+def _fd_real_path(fd: int, fallback: Path) -> Path | None:
+    proc_path = f"/proc/self/fd/{fd}"
+    if not os.path.islink(proc_path):
+        return Path(os.path.realpath(fallback))
+    try:
+        return Path(os.readlink(proc_path))
+    except OSError:
+        return None
+
+
+def _open_outputs_file(email: str, chat_id: str, resolved: Path) -> tuple[int, int] | None:
+    outputs_root = _session_dir(email, chat_id).resolve() / "outputs"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(resolved, flags)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        actual = _fd_real_path(fd, resolved)
+        if stat.S_ISREG(info.st_mode) and actual is not None and _is_contained(actual, (outputs_root,)):
+            return fd, info.st_size
+    except OSError:
+        pass
+    os.close(fd)
+    return None
+
+
+def _fd_file_response(fd: int, size: int, filename: str) -> StreamingResponse:
+    async def body():
+        remaining = size
+        try:
+            while remaining > 0:
+                chunk = await asyncio.to_thread(os.read, fd, min(65536, remaining))
+                if not chunk:
+                    return
+                remaining -= len(chunk)
+                yield chunk
+        finally:
+            os.close(fd)
+
+    return StreamingResponse(
+        body(),
+        media_type=_download_media_type(filename),
+        headers={**_attachment_headers(filename), "Content-Length": str(size)},
+    )
 
 
 async def file_exists_for_chat(user: dict, chat_id: str, rel: str, cfg: object, within_outputs: bool = False) -> bool:
