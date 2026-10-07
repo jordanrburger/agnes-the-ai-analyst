@@ -1249,20 +1249,45 @@ def test_list_tools_hides_admin_tools_from_an_admin_who_paused_elevation(seeded_
         assert _admin_listing("admin1") == {"catalog"}
 
 
-def test_admin_tool_family_is_exactly_the_admin_prefixed_foundation_tools():
+def test_admin_tool_family_includes_prefix_and_admin_gated_tools():
     """The hide-set is derived from ``FOUNDATION_TOOL_NAMES``, not from the
     live listing — which is what keeps a passthrough tool an admin happens to
     expose as ``admin_something`` out of it."""
     from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, FOUNDATION_TOOL_NAMES
 
-    assert ADMIN_TOOL_NAMES == {n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_")}
-    assert ADMIN_TOOL_NAMES  # a prefix rule over an empty set would pass silently
+    assert ADMIN_TOOL_NAMES == {n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_")} | {
+        "activity",
+        "content_system_import_examples",
+        "contribute_skill",
+        "delete_contributed_skill",
+        "list_contributed_skills",
+        "design_system_import_examples",
+        "issue_queue_list",
+        "issue_resolve",
+        "issue_unlink_external",
+        "semantic_model_coverage",
+        "semantic_layer_health",
+        "semantic_model_coverage_tag",
+        "semantic_model_coverage_untag",
+        "mute_semantic_check",
+        "semantic_mutes_list",
+        "unmute_semantic_check",
+        "semantic_feedback_list",
+        "semantic_feedback_resolve",
+        "semantic_model_detach",
+        "semantic_model_reattach",
+        "semantic_model_link_package",
+        "semantic_model_unlink_package",
+        "semantic_source_list",
+        "semantic_source_add",
+        "semantic_source_remove",
+        "semantic_source_sync",
+    }
 
 
-def test_every_admin_prefixed_tool_documents_its_admin_gate():
-    """The prefix is only worth filtering on while it keeps meaning
-    "admin-gated". A tool named ``admin_*`` that any caller may run would be
-    hidden from the callers it is for."""
+def test_every_admin_tool_documents_its_admin_gate():
+    """The hide-set only contains tools that callers without admin access
+    cannot use."""
     pytest.importorskip("mcp", reason="mcp package not installed")
     import asyncio
 
