@@ -193,6 +193,23 @@ class TestChainShape:
         monkeypatch.setattr(instance_config, "get_stack_auto_membership", lambda: True)
         assert self._delivers_after_adding("analyst1", requirement="available") is True
 
+    def test_stack_resolution_is_bounded_however_many_people_are_granted(self, seeded_app, monkeypatch):
+        from app.services import stack_resolver
+        from src.repositories import user_group_members_repo, users_repo
+
+        group_id = self._granted_group()
+        for i in range(25):
+            users_repo().create(id=f"bulk{i}", email=f"bulk{i}@example.com", name=f"Bulk {i}")
+            user_group_members_repo().add_member(f"bulk{i}", group_id, source="admin")
+        calls = []
+        monkeypatch.setattr(
+            stack_resolver.StackResolver,
+            "stack",
+            lambda self, uid, rt: calls.append(uid) or [],
+        )
+        assert admin_dashboard._area_people()["delivers_to_person"] is False
+        assert 0 < len(calls) <= admin_dashboard._DELIVERY_CONFIRMATIONS
+
     def test_a_system_identity_is_not_a_person_reached(self, seeded_app):
         from src.repositories import users_repo
         from src.service_accounts import SYSTEM_IDENTITY_EMAILS

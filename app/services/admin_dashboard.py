@@ -508,19 +508,15 @@ def _area_people() -> dict:
     group that holds a data-package grant can sign in and see nothing.
     """
     from src.repositories import (
-        data_packages_repo,
         user_group_members_repo,
         user_groups_repo,
         users_repo,
     )
-    from src.service_accounts import is_person
 
     groups = user_groups_repo().list_all()
     active_users = [u for u in users_repo().list_all() if u.get("active", True)]
     grants = _data_package_grants()
     granted_group_ids = {g["group_id"] for g in grants}
-    packages_with_tables = {pid for pid, ids in data_packages_repo().list_member_ids_bulk().items() if ids}
-    delivering_group_ids = {g["group_id"] for g in grants if g["resource_id"] in packages_with_tables}
 
     everyone_ids = {g["id"] for g in groups if g.get("is_system") and g.get("name") == "Everyone"}
     admin_ids = {g["id"] for g in groups if g.get("is_system") and g.get("name") == "Admin"}
@@ -537,7 +533,6 @@ def _area_people() -> dict:
 
     admin_members = members_of(admin_ids)
     covered = admin_members | members_of(granted_group_ids)
-    candidates = members_of(delivering_group_ids) - admin_members
     covered_count = sum(1 for u in active_users if u["id"] in covered)
 
     return {
@@ -545,21 +540,56 @@ def _area_people() -> dict:
         "groups": len(groups),
         "covered": covered_count,
         "uncovered": len(active_users) - covered_count,
-        "delivers_to_person": _delivers_to_a_person(
-            sorted(u["id"] for u in active_users if u["id"] in candidates and is_person(u)),
-            packages_with_tables,
-        ),
+        "delivers_to_person": _delivers_to_a_person(active_users, grants, everyone_ids, admin_members),
     }
 
 
-def _delivers_to_a_person(candidate_ids: list[str], packages_with_tables: set[str]) -> bool:
+_DELIVERY_CONFIRMATIONS = 3
+
+
+def _delivers_to_a_person(
+    active_users: list[dict],
+    grants: list[dict],
+    everyone_ids: set[str],
+    admin_members: set[str],
+) -> bool:
+    from app.instance_config import get_stack_auto_membership
     from app.resource_types import ResourceType
-    from app.services.stack_resolver import StackResolver
+    from app.services.stack_resolver import HIDDEN_STATUSES, UNDELIVERABLE_STATUSES, StackResolver
+    from src.grant_scopes import EVERYONE
+    from src.repositories import data_packages_repo, user_group_members_repo, user_stack_subscriptions_repo
+    from src.service_accounts import is_person
+
+    packages = data_packages_repo()
+    with_tables = {pid for pid, ids in packages.list_member_ids_bulk().items() if ids}
+    deliverable = {
+        p["id"]
+        for p in packages.list(limit=100000)
+        if p["id"] in with_tables and (p.get("status") or "prod") not in HIDDEN_STATUSES | UNDELIVERABLE_STATUSES
+    }
+    people = {u["id"] for u in active_users if is_person(u)} - admin_members
+    auto_membership = get_stack_auto_membership()
+    members = user_group_members_repo()
+    subscriptions = user_stack_subscriptions_repo()
+
+    candidates: set[str] = set()
+    for grant in grants:
+        if grant["resource_id"] not in deliverable:
+            continue
+        if grant.get("scope") == EVERYONE or ("scope" not in grant and grant["group_id"] in everyone_ids):
+            audience = people
+        else:
+            audience = {m["id"] for m in members.list_members_for_group(grant["group_id"])} & people
+        if grant.get("requirement") != "required" and not auto_membership:
+            audience &= set(subscriptions.list_users_subscribed_to("data_package", grant["resource_id"]))
+        candidates |= audience
+        if len(candidates) >= _DELIVERY_CONFIRMATIONS:
+            break
 
     resolver = StackResolver()
     return any(
-        any(entry.id in packages_with_tables for entry in resolver.stack(uid, ResourceType.DATA_PACKAGE))
-        for uid in candidate_ids
+        any(entry.id in deliverable for entry in resolver.stack(uid, ResourceType.DATA_PACKAGE))
+        for uid in sorted(candidates)[:_DELIVERY_CONFIRMATIONS]
     )
 
 
