@@ -290,3 +290,52 @@ def test_source_access_protected_in_source_suggests_except(render_error):
         {"detail": {"reason": "protected_in_source", "connection": "bigquery", "object": "ds.t", "columns": ["c1", "c2"]}},
     )
     assert "retry without: c1, c2 (e.g. SELECT * EXCEPT(c1, c2))" in out
+
+
+def test_root_relative_connect_url_is_prefixed_with_the_cli_server(render_error, monkeypatch):
+    monkeypatch.setattr("cli.config.resolve_server_url", lambda explicit=None: "https://agnes.example")
+    out = render_error(
+        403,
+        {
+            "detail": {
+                "reason": "credential_missing",
+                "connection": "bigquery",
+                "connect_url": "/api/source-credentials/bigquery/connect",
+            }
+        },
+    )
+    assert "https://agnes.example/api/source-credentials/bigquery/connect" in out
+    assert "  connect_url: https://agnes.example/api/source-credentials/bigquery/connect" in out
+    assert "localhost" not in out
+
+
+def test_root_relative_connect_url_stays_a_path_when_no_server_is_known(render_error, monkeypatch):
+    monkeypatch.setattr("cli.config.resolve_server_url", lambda explicit=None: None)
+    out = render_error(
+        403,
+        {
+            "detail": {
+                "reason": "credential_expired",
+                "connection": "bigquery",
+                "connect_url": "/api/source-credentials/bigquery/connect",
+            }
+        },
+    )
+    assert "open /api/source-credentials/bigquery/connect" in out.replace("\n    ", " ")
+    assert "localhost" not in out
+
+
+def test_absolute_connect_url_is_shown_as_sent(render_error, monkeypatch):
+    monkeypatch.setattr("cli.config.resolve_server_url", lambda explicit=None: "https://cli.example")
+    out = render_error(
+        403,
+        {
+            "detail": {
+                "reason": "credential_missing",
+                "connection": "bigquery",
+                "connect_url": "https://x.example/api/source-credentials/bigquery/connect",
+            }
+        },
+    )
+    assert "https://x.example/api/source-credentials/bigquery/connect" in out
+    assert "cli.example" not in out

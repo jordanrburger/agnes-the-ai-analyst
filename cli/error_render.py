@@ -85,10 +85,24 @@ _ACCESS_POLICY_HINTS: dict[str, str] = {
 }
 
 
+def _absolute_connect_url(url: object) -> object:
+    if not isinstance(url, str) or not url.startswith("/") or url.startswith("//"):
+        return url
+    try:
+        from cli.config import resolve_server_url
+
+        base = resolve_server_url()
+    except Exception:  # noqa: BLE001
+        return url
+    return f"{base}{url}" if base else url
+
+
 def _with_source_access_hint(detail: dict) -> dict:
     reason = detail.get("reason")
     conn = detail.get("connection") or "bigquery"
     if reason in ("credential_missing", "credential_expired"):
+        if detail.get("connect_url"):
+            detail = {**detail, "connect_url": _absolute_connect_url(detail["connect_url"])}
         step = f"Run `agnes sources connect {conn}`"
         if detail.get("connect_url"):
             step += f" or open {detail['connect_url']}"
@@ -270,6 +284,8 @@ def _format_dict(status_code: int, detail: dict) -> str:
                 width=80,
                 initial_indent=f"  {key}: ",
                 subsequent_indent="    ",
+                break_long_words=False,
+                break_on_hyphens=False,
             )
             lines.append(wrapped)
     return "\n".join(lines)
