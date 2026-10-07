@@ -27,8 +27,9 @@ Two files carry it:
 
 The kai-agent turn engine (`kai-agent`, `kai-agent-migrate`, `kai-agent-pg`)
 is defined only in the module-written `docker-compose.kai-agent.yml`, so the
-overlay above cannot name it. When the overlay is armed at boot, the startup
-script copies the same `logging` block into each of those services
+overlay above cannot name it. When the overlay is armed, at boot or by a
+later auto-upgrade tick whose probe finds the collector, the same `logging`
+block is copied into each of those services
 (`agnes_kai_overlay_adopt_gcp_logging` in `scripts/ops/agnes-compose-file.sh`),
 so the engine's logs survive a container recreate like everything else's.
 
