@@ -1,0 +1,517 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import sqlalchemy as sa
+
+from app.chat import agent_job_turns, agent_jobs, routing
+from app.chat.agent_job_turns import register_agent_job_outcome_processor
+from app.chat.config import ChatConfig
+from app.chat.manager import ChatManager, set_current_chat_manager
+from app.chat.workdir import WorkdirManager
+from app.coordination.factory import reset_coordination_for_tests
+from app.worker import kinds_agent_run, runtime
+from app.worker.registry import ClaimContext, Deferred, HandedOff
+from src.duckdb_conn import _open_duckdb
+from tests.chat_fakes import FakeProvider, _wait_until
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+WEBHOOKS = [{"id": "wh_a"}, {"id": "wh_b"}]
+
+
+def _upgrade(pg_engine) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    command.upgrade(cfg, "head")
+
+
+@pytest.fixture
+def env(pg_engine, monkeypatch, tmp_path):
+    _upgrade(pg_engine)
+    monkeypatch.setenv("DATABASE_URL", str(pg_engine.url))
+    from src import db_pg
+
+    db_pg.dispose()
+    reset_coordination_for_tests()
+    from app.chat import webhook_delivery
+    from app.chat.persistence import ChatRepository
+    from app.worker import kinds
+    from src.repositories.agent_job_protocol_pg import AgentJobProtocolPgRepository
+    from src.repositories.agent_runs_pg import AgentRunsPgRepository
+    from src.repositories.jobs_pg import JobsPgRepository
+
+    def _targets(*, agent_id, job_id, status):
+        notification = {"event": f"job.{status}", "job_id": job_id, "agent_slug": "a", "status": status, "ts": "t"}
+        return list(WEBHOOKS), notification
+
+    monkeypatch.setattr(webhook_delivery, "_job_event_targets", _targets)
+    monkeypatch.setattr(kinds, "_flush_usage_accumulator", lambda: None)
+    from app.chat import agent_usage
+
+    monkeypatch.setattr(agent_usage, "usage_for_session", lambda a, c: {"input": 3, "output": 4})
+    monkeypatch.setattr(agent_job_turns, "admission", agent_job_turns.Admission(8))
+
+    repo = ChatRepository(_open_duckdb(":memory:"))
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    (bundled / "CLAUDE.md").write_text("d")
+    workdir_mgr = WorkdirManager(
+        data_dir=tmp_path / "data",
+        repo=repo,
+        bundled_template_dir=bundled,
+        server_url="https://example",
+        agnes_version="0.55.0",
+        get_marketplace_sha=lambda: "sha-1",
+        get_template_status=lambda: None,
+    )
+    provider = FakeProvider()
+    mgr = ChatManager(
+        provider=provider,
+        workdir_mgr=workdir_mgr,
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=5, provider="docker"),
+    )
+    register_agent_job_outcome_processor(agent_jobs.process_envelope)
+    yield SimpleNamespace(
+        engine=pg_engine,
+        mgr=mgr,
+        provider=provider,
+        protocol=AgentJobProtocolPgRepository(pg_engine),
+        jobs=JobsPgRepository(pg_engine),
+        runs=AgentRunsPgRepository(pg_engine),
+    )
+    register_agent_job_outcome_processor(None)
+    set_current_chat_manager(None)
+    reset_coordination_for_tests()
+    db_pg.dispose()
+
+
+def _payload(**extra):
+    return {
+        "mode": "fresh",
+        "owner_user_id": "u_owner",
+        "owner_email": "owner@example.com",
+        "agent_id": "ag_1",
+        "prompt": "do the job",
+        "metadata": {},
+        "response_format": None,
+        "origin": None,
+        **extra,
+    }
+
+
+def _run(run_id="run_1"):
+    return {
+        "id": run_id,
+        "agent_id": "ag_1",
+        "owner_user_id": "u_owner",
+        "trigger_kind": "api",
+        "prompt": "do the job",
+    }
+
+
+def _create_and_claim(env, run_id="run_1", **payload_extra):
+    created = agent_jobs.create_job(_payload(**payload_extra), run=_run(run_id))
+    claimed = env.jobs.claim_next(kinds=["agent_run"], worker_id="w1")
+    assert claimed["id"] == created["id"]
+    return claimed
+
+
+def _deliveries(env, job_id):
+    with env.engine.connect() as conn:
+        return [
+            dict(r)
+            for r in conn.execute(
+                sa.text(
+                    "SELECT destination_type, destination_id, payload_json FROM agent_job_deliveries WHERE job_id = :j"
+                ),
+                {"j": job_id},
+            ).mappings()
+        ]
+
+
+def _user_msgs(handle):
+    frames = [json.loads(b) for b in handle._stdin_buf if b.strip().startswith(b"{")]
+    return [f for f in frames if f.get("type") == "user_msg"]
+
+
+def _expire_job_lease(env, job_id):
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE jobs SET lease_expires_at = :t WHERE id = :j"),
+            {"t": datetime.now(UTC) - timedelta(seconds=5), "j": job_id},
+        )
+
+
+async def _bind_loop(env):
+    set_current_chat_manager(env.mgr)
+
+
+async def _shutdown(env):
+    for chat_id in list(env.mgr._live):
+        await env.mgr.kill(chat_id, reason="test_done")
+    for handle in env.provider.spawned:
+        handle.emit_eof()
+
+
+def test_starter_dispatches_hands_off_and_the_turn_end_finalizes_job_run_and_deliveries(env):
+    async def run():
+        await _bind_loop(env)
+        claimed = _create_and_claim(env, metadata={"trigger": "artifact_watch", "channel_id": "ch_1"})
+        result = await asyncio.to_thread(
+            kinds_agent_run.start_agent_run,
+            claimed["payload_json"],
+            ClaimContext(claimed["id"], claimed["lease_token"]),
+        )
+        binding = env.protocol.get_binding(claimed["id"])
+        job_after_handoff = env.jobs.get(claimed["id"])
+        held = agent_job_turns.admission.held()
+        handle = env.mgr._live[binding["chat_id"]].handle
+        sent = _user_msgs(handle)
+        handle.emit({"type": "assistant_message", "content": "the answer"})
+        handle.emit({"type": "done"})
+        await _wait_until(lambda: env.jobs.get(claimed["id"])["status"] == "done", timeout=10)
+        await _wait_until(lambda: claimed["id"] not in agent_job_turns.admission.held())
+        await _shutdown(env)
+        return claimed, result, binding, job_after_handoff, held, sent
+
+    claimed, result, binding, job_after_handoff, held, sent = asyncio.run(run())
+    assert isinstance(result, HandedOff)
+    assert binding["state"] == "running"
+    assert job_after_handoff["status"] == "running"
+    assert job_after_handoff["lease_expires_at"] is None
+    assert job_after_handoff["leased_by"] == f"gateway:{routing.this_gateway_id()}"
+    assert claimed["id"] in held
+    assert [(m["text"], m["turn_id"]) for m in sent] == [("do the job", binding["turn_id"])]
+    job = env.jobs.get(claimed["id"])
+    assert job["payload_json"]["result"]["answer"] == "the answer"
+    assert job["payload_json"]["result"]["usage"] == {"input": 3, "output": 4}
+    run_row = env.runs.get("run_1")
+    assert run_row["status"] == "succeeded"
+    assert run_row["session_id"] == binding["chat_id"]
+    rows = _deliveries(env, claimed["id"])
+    assert sorted((r["destination_type"], r["destination_id"]) for r in rows) == [
+        ("watch_relay", "ch_1"),
+        ("webhook", "wh_a"),
+        ("webhook", "wh_b"),
+    ]
+    assert {json.loads(r["payload_json"])["event_id"] for r in rows} == {f"evt_{claimed['id']}_terminal"}
+
+
+def test_a_reclaim_after_a_crash_before_dispatch_dispatches_exactly_once(env):
+    async def run():
+        await _bind_loop(env)
+        first = _create_and_claim(env)
+        _expire_job_lease(env, first["id"])
+        second = env.jobs.claim_next(kinds=["agent_run"], worker_id="w2")
+        assert second["id"] == first["id"]
+        stale = await asyncio.to_thread(
+            kinds_agent_run.start_agent_run, first["payload_json"], ClaimContext(first["id"], first["lease_token"])
+        )
+        live = await asyncio.to_thread(
+            kinds_agent_run.start_agent_run, second["payload_json"], ClaimContext(second["id"], second["lease_token"])
+        )
+        late = await asyncio.to_thread(
+            kinds_agent_run.start_agent_run, first["payload_json"], ClaimContext(first["id"], first["lease_token"])
+        )
+        sent = [m for h in env.provider.spawned for m in _user_msgs(h)]
+        binding = env.protocol.get_binding(first["id"])
+        await _shutdown(env)
+        return stale, live, late, sent, binding
+
+    stale, live, late, sent, binding = asyncio.run(run())
+    assert all(isinstance(r, HandedOff) for r in (stale, live, late))
+    assert len(sent) == 1
+    assert binding["state"] == "running"
+
+
+def test_a_reclaim_after_dispatch_resolves_without_resending(env):
+    async def run():
+        await _bind_loop(env)
+        first = _create_and_claim(env)
+        generation = env.protocol.begin_dispatch(
+            first["id"], first["lease_token"], "chat_gone", "turn_gone", routing.this_gateway_id()
+        )
+        assert generation is not None
+        _expire_job_lease(env, first["id"])
+        second = env.jobs.claim_next(kinds=["agent_run"], worker_id="w2")
+        result = await asyncio.to_thread(
+            kinds_agent_run.start_agent_run, second["payload_json"], ClaimContext(second["id"], second["lease_token"])
+        )
+        return first["id"], result
+
+    job_id, result = asyncio.run(run())
+    assert isinstance(result, HandedOff)
+    assert env.provider.spawned == []
+    job = env.jobs.get(job_id)
+    assert job["status"] == "failed"
+    assert "outcome unknown" in job["error"]
+    assert env.runs.get("run_1")["error_code"] == "outcome_unknown"
+    assert len(_deliveries(env, job_id)) == 2
+
+
+def test_a_job_without_a_binding_fails_closed(env):
+    queued = env.jobs.enqueue("agent_run", _payload())
+    claimed = env.jobs.claim_next(kinds=["agent_run"], worker_id="w1")
+    assert claimed["id"] == queued["id"]
+    with pytest.raises(kinds_agent_run.AgentRunBindingMissing):
+        kinds_agent_run.start_agent_run(claimed["payload_json"], ClaimContext(claimed["id"], claimed["lease_token"]))
+    assert agent_jobs.fail_agent_run(claimed["id"], "w1", claimed["lease_token"], "binding missing")
+    assert env.jobs.get(claimed["id"])["status"] == "failed"
+
+
+def test_admission_at_capacity_defers_and_the_runtime_refunds_the_attempt(env, monkeypatch):
+    monkeypatch.setattr(agent_job_turns, "admission", agent_job_turns.Admission(1))
+    agent_job_turns.admission.try_acquire("someone_else")
+    monkeypatch.setattr(runtime, "_jobs_repo", lambda: env.jobs)
+
+    async def run():
+        await _bind_loop(env)
+        claimed = _create_and_claim(env)
+        result = await asyncio.to_thread(
+            kinds_agent_run.start_agent_run,
+            claimed["payload_json"],
+            ClaimContext(claimed["id"], claimed["lease_token"]),
+        )
+        handled = await runtime._settle_typed_result(claimed["id"], "agent_run", claimed["lease_token"], result)
+        return claimed, result, handled
+
+    claimed, result, handled = asyncio.run(run())
+    assert isinstance(result, Deferred)
+    assert handled is True
+    job = env.jobs.get(claimed["id"])
+    assert (job["status"], job["attempts"]) == ("queued", 0)
+    assert env.provider.spawned == []
+    assert agent_job_turns.admission.held() == frozenset({"someone_else"})
+
+
+class _RefusingManager:
+    def __init__(self, exc):
+        self.exc = exc
+
+    async def create_session(self, **_kwargs):
+        raise self.exc
+
+
+@pytest.mark.parametrize("which", ["mandate", "cap"])
+def test_a_refusal_before_dispatch_finalizes_through_the_protocol(env, which):
+    from app.chat.manager import ConcurrencyCapHit
+    from src.wallet.mandates import MandateRefused
+
+    exc = MandateRefused("allowance_frozen", 403, "frozen") if which == "mandate" else ConcurrencyCapHit("3 of 3")
+
+    async def run():
+        set_current_chat_manager(_RefusingManager(exc))
+        claimed = _create_and_claim(env)
+        result = await asyncio.to_thread(
+            kinds_agent_run.start_agent_run,
+            claimed["payload_json"],
+            ClaimContext(claimed["id"], claimed["lease_token"]),
+        )
+        return claimed, result
+
+    claimed, result = asyncio.run(run())
+    assert isinstance(result, HandedOff)
+    job = env.jobs.get(claimed["id"])
+    run_row = env.runs.get("run_1")
+    assert job["status"] == "failed"
+    assert agent_job_turns.admission.held() == frozenset()
+    if which == "mandate":
+        assert job["error"].startswith("mandate_refused: ")
+        assert json.loads(job["error"].split(": ", 1)[1])["status"] == 403
+        assert (run_row["status"], run_row["error_code"]) == ("cancelled", "mandate_refused")
+    else:
+        assert job["error"].startswith("concurrency_cap: ")
+        assert run_row["status"] == "failed"
+
+
+def _handed_off_with_answer(env, *, content="the answer", error_kind=None, **payload_extra):
+    claimed = _create_and_claim(env, **payload_extra)
+    generation = env.protocol.begin_dispatch(claimed["id"], claimed["lease_token"], "chat_x", "turn_x", "gw")
+    assert env.protocol.hand_off(claimed["id"], claimed["lease_token"], generation, "gw", 120)
+    assert env.protocol.record_final_answer(
+        "chat_x", "turn_x", claimed["id"], generation, content=content, error_kind=error_kind, error_message="it broke"
+    )
+    return claimed["id"], generation
+
+
+@pytest.fixture
+def chat_x(env):
+    from app.chat.types import Surface
+    from src.repositories.chat_sessions_pg import ChatSessionPgRepository
+
+    ChatSessionPgRepository(env.engine).create_session(
+        user_email="owner@example.com", surface=Surface.API, session_id="chat_x"
+    )
+    return "chat_x"
+
+
+def test_the_processor_keeps_a_paid_answer_that_fails_its_schema(env, chat_x, monkeypatch):
+    from app.chat import structured_output
+
+    monkeypatch.setattr(structured_output, "validate", lambda answer, fmt: (False, None, "missing field x"))
+    job_id, generation = _handed_off_with_answer(env, response_format={"type": "object"})
+    assert agent_jobs.settle_from_outcome(job_id, generation)
+    job = env.jobs.get(job_id)
+    assert job["status"] == "failed"
+    body = json.loads(job["error"].split(": ", 1)[1])
+    assert (body["code"], body["raw_answer"], body["message"]) == (
+        "schema_validation_failed",
+        "the answer",
+        "missing field x",
+    )
+    run_row = env.runs.get("run_1")
+    assert (run_row["status"], run_row["error_code"]) == ("failed", "schema_validation_failed")
+    assert len(_deliveries(env, job_id)) == 2
+    assert not agent_jobs.settle_from_outcome(job_id, generation)
+    assert len(_deliveries(env, job_id)) == 2
+
+
+def test_the_processor_treats_a_stored_error_as_a_failed_turn_even_with_text(env, chat_x):
+    job_id, generation = _handed_off_with_answer(env, content="partial text", error_kind="model_overloaded")
+    assert agent_jobs.settle_from_outcome(job_id, generation)
+    job = env.jobs.get(job_id)
+    assert job["status"] == "failed"
+    assert job["error"].startswith("turn_failed: ")
+    run_row = env.runs.get("run_1")
+    assert (run_row["status"], run_row["error_code"]) == ("failed", "model_overloaded")
+
+
+def test_the_processor_completes_a_validated_answer_with_its_outcome(env, chat_x, monkeypatch):
+    from app.chat import structured_output
+
+    monkeypatch.setattr(structured_output, "validate", lambda answer, fmt: (True, {"x": 1}, None))
+    job_id, generation = _handed_off_with_answer(env, response_format={"type": "object"})
+    assert agent_jobs.settle_from_outcome(job_id, generation)
+    job = env.jobs.get(job_id)
+    assert job["status"] == "done"
+    assert job["payload_json"]["result"]["parsed"] == {"x": 1}
+    assert env.runs.get("run_1")["status"] == "succeeded"
+
+
+def test_the_sweeper_resolves_expired_settles_stuck_and_reconciles_terminal(env, chat_x, monkeypatch):
+    expired = _create_and_claim(env, run_id="run_expired")
+    generation = env.protocol.begin_dispatch(expired["id"], expired["lease_token"], "chat_e", "turn_e", "gw")
+    env.protocol.hand_off(expired["id"], expired["lease_token"], generation, "gw", 120)
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE agent_job_bindings SET owner_lease_expires_at = :t WHERE job_id = :j"),
+            {"t": datetime.now(UTC) - timedelta(seconds=5), "j": expired["id"]},
+        )
+    stuck_id, _ = _handed_off_with_answer(env)
+    monkeypatch.setattr(agent_jobs, "STUCK_OUTCOME_GRACE", timedelta(seconds=-1))
+    orphan = agent_jobs.create_job(_payload(), run=_run("run_orphan"))
+    env.jobs.cancel(orphan["id"])
+
+    counts = agent_jobs.sweep({})
+
+    assert (counts["resolved"], counts["settled"], counts["reconciled"]) == (1, 1, 1)
+    assert env.jobs.get(expired["id"])["status"] == "failed"
+    assert env.jobs.get(stuck_id)["status"] == "done"
+    assert env.protocol.get_binding(orphan["id"])["state"] == "terminal"
+    assert env.runs.get("run_orphan")["status"] == "failed"
+
+
+def test_handed_off_and_deferred_results_are_settled_in_the_shutdown_drain_too(env, monkeypatch):
+    monkeypatch.setattr(runtime, "_jobs_repo", lambda: env.jobs)
+
+    async def run():
+        handed = _create_and_claim(env)
+        loop = asyncio.get_running_loop()
+        handed_future = loop.create_future()
+        handed_future.set_result(HandedOff())
+        deferred_job = env.jobs.enqueue("agent_run_other", {})
+        deferred = env.jobs.claim_next(kinds=["agent_run_other"], worker_id="w1")
+        deferred_future = loop.create_future()
+        deferred_future.set_result(Deferred(run_after=datetime.now(UTC) + timedelta(seconds=30)))
+        hb = asyncio.create_task(asyncio.sleep(3600))
+        hb2 = asyncio.create_task(asyncio.sleep(3600))
+        in_flight = {
+            handed["id"]: runtime._InFlightJob(
+                job_id=handed["id"],
+                kind_name="agent_run",
+                worker_id="w1",
+                lease_token=handed["lease_token"],
+                retry_in_seconds=None,
+                handler_future=handed_future,
+                hb_task=hb,
+                lane="agent",
+                started_at=0.0,
+            ),
+            deferred["id"]: runtime._InFlightJob(
+                job_id=deferred["id"],
+                kind_name="agent_run_other",
+                worker_id="w1",
+                lease_token=deferred["lease_token"],
+                retry_in_seconds=None,
+                handler_future=deferred_future,
+                hb_task=hb2,
+                lane="agent",
+                started_at=0.0,
+            ),
+        }
+        await runtime._drain_in_flight(in_flight, "w1", budget_s=5)
+        return handed["id"], deferred_job["id"]
+
+    handed_id, deferred_id = asyncio.run(run())
+    assert env.jobs.get(handed_id)["status"] == "running"
+    assert env.jobs.get(deferred_id)["status"] == "queued"
+
+
+def test_a_starter_exception_is_routed_through_the_protocol_not_jobs_fail(env, monkeypatch):
+    from app.worker.registry import JOB_KINDS, JobKind
+
+    monkeypatch.setattr(runtime, "_jobs_repo", lambda: env.jobs)
+
+    def _boom(payload, claim):
+        raise RuntimeError("the starter broke")
+
+    monkeypatch.setitem(
+        JOB_KINDS, "agent_run", JobKind(name="agent_run", handler=_boom, lane="agent", takes_claim=True)
+    )
+    claimed = _create_and_claim(env)
+
+    asyncio.run(runtime._run_one(claimed, JOB_KINDS["agent_run"], "w1", {}))
+
+    job = env.jobs.get(claimed["id"])
+    assert (job["status"], job["error"]) == ("failed", "the starter broke")
+    assert env.protocol.get_binding(claimed["id"])["state"] == "terminal"
+    assert env.runs.get("run_1")["status"] == "failed"
+    assert len(_deliveries(env, claimed["id"])) == 2
+
+
+def test_a_handed_off_result_neither_completes_nor_fails_the_job(env, monkeypatch):
+    from app.worker.registry import JOB_KINDS, JobKind
+
+    monkeypatch.setattr(runtime, "_jobs_repo", lambda: env.jobs)
+    monkeypatch.setitem(
+        JOB_KINDS,
+        "agent_run",
+        JobKind(name="agent_run", handler=lambda payload, claim: HandedOff(), lane="agent", takes_claim=True),
+    )
+    claimed = _create_and_claim(env)
+
+    asyncio.run(runtime._run_one(claimed, JOB_KINDS["agent_run"], "w1", {}))
+
+    job = env.jobs.get(claimed["id"])
+    assert job["status"] == "running"
+    assert job.get("payload_json", {}).get("result") is None
+
+
+def test_a_reaped_agent_run_is_reconciled_through_the_protocol(env, monkeypatch):
+    claimed = _create_and_claim(env)
+    env.jobs.cancel(claimed["id"])
+
+    asyncio.run(runtime._reconcile_reaped_agent_run(claimed["id"]))
+
+    assert env.protocol.get_binding(claimed["id"])["state"] == "terminal"
+    assert env.runs.get("run_1")["status"] == "failed"

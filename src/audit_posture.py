@@ -2542,6 +2542,8 @@ JOB_POSTURE: dict[str, str] = {
     "wallet-reconcile": "job.run",
     "wallet-catalog-sync": "job.run",
     "agent-job-deliveries": "job.run",
+    "agent-job-sweep": "job.run",
+    "agent_run": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,

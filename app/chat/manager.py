@@ -2227,6 +2227,7 @@ class ChatManager:
                 continue
             if not renewed:
                 self._agent_job_turns.forget(bound.chat_id, bound.turn_id)
+                agent_job_turns.admission.release(bound.job_id)
 
     async def _settle_bound_outcomes(self, remaining: float | None) -> None:
         tasks = [t for t in self._agent_job_turns.tasks.values() if not t.done()]

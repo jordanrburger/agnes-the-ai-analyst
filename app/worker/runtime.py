@@ -131,7 +131,16 @@ from app.job_correlation import bind_request_id, unbind_request_id
 from app.observability import metrics as obs_metrics
 from app.worker import wakeup
 from app.worker.kinds import dispatch_job
-from app.worker.registry import AGENT_LANE, EXTRACTION_LANE, HEAVY_LANE, JOB_KINDS, LIGHT_LANE, JobKind
+from app.worker.registry import (
+    AGENT_LANE,
+    EXTRACTION_LANE,
+    HEAVY_LANE,
+    JOB_KINDS,
+    LIGHT_LANE,
+    Deferred,
+    HandedOff,
+    JobKind,
+)
 from src.db_transient import is_transient_db_error
 from src.wallet.access_network import install_log_containment
 
@@ -160,6 +169,7 @@ del _blas_env_var
 
 logger = logging.getLogger(__name__)
 
+_DURABLE_AGENT_KIND = "agent_run"
 _HEAVY_CONCURRENCY = 1
 _LIGHT_CONCURRENCY = 2
 _AGENT_CONCURRENCY = 4
@@ -402,7 +412,7 @@ def _mark_agent_run_running(job: dict) -> None:
     execution and then jump straight to a terminal status. Best-effort like
     every other run write — bookkeeping must not break the job.
     """
-    if job.get("kind") != "agent_response":
+    if job.get("kind") not in ("agent_response", _DURABLE_AGENT_KIND):
         return
     try:
         from src.repositories import agent_runs_repo
@@ -620,6 +630,23 @@ async def _heartbeat_loop(job_id: str, worker_id: str, lease_token: str, lease_s
             return
 
 
+async def _settle_typed_result(job_id: str, kind_name: str, lease_token: str, result: object) -> bool:
+    if isinstance(result, HandedOff):
+        return True
+    if isinstance(result, Deferred):
+        deferred = await to_thread_drain_on_cancel(_jobs_repo().defer, job_id, lease_token, result.run_after)
+        if not deferred:
+            logger.warning("worker: deferring job %s (kind=%s) found its claim gone", job_id, kind_name)
+        return True
+    return False
+
+
+async def _fail_durable_agent_run(job_id: str, worker_id: str, lease_token: str, error: str) -> None:
+    from app.chat.agent_jobs import fail_agent_run
+
+    await to_thread_drain_on_cancel(fail_agent_run, job_id, worker_id, lease_token, error)
+
+
 async def _run_one(
     job: dict,
     kind: JobKind,
@@ -699,6 +726,11 @@ async def _run_one(
             raise
         except Exception as exc:
             logger.exception("worker %s: job %s (kind=%s) failed", worker_id, job["id"], job["kind"])
+            if job["kind"] == _DURABLE_AGENT_KIND:
+                await _fail_durable_agent_run(job["id"], worker_id, lease_token, str(exc))
+                obs_metrics.record_job_duration(job["kind"], "failed", time.monotonic() - started_at)
+                obs_metrics.record_job_failure(job["kind"], type(exc).__name__)
+                return
             # TCRD-296 C.11: a job kind that opted in
             # (`kind.transient_retry_in_seconds` — extraction kinds do) gets
             # its OWN raised exception reclassified when it names a
@@ -760,6 +792,8 @@ async def _run_one(
 
                 record_webhook_delivery_failed(job)
         else:
+            if await _settle_typed_result(job["id"], job["kind"], lease_token, handler_result):
+                return
             # Same ordering rationale as the failure branch above.
             # `handler_result` is the handler's return value — `None` for
             # every kind except `agent_response` (Task 9), which returns a
@@ -906,6 +940,9 @@ async def _reap_loop(poll_interval_s: float) -> None:
             if reaped:
                 logger.info("worker: reaped %d stuck job(s) (lease expired at max attempts)", len(reaped))
                 for job in reaped:
+                    if job.get("kind") == _DURABLE_AGENT_KIND:
+                        await _reconcile_reaped_agent_run(job["id"])
+                        continue
                     _notify_agent_response_webhooks(job, "failed")
                     _close_agent_run_for_job(job, "failed")
                     _finalize_extraction_run_for_job(
@@ -914,6 +951,15 @@ async def _reap_loop(poll_interval_s: float) -> None:
         except Exception:
             logger.exception("worker: reap_exhausted sweep failed (non-fatal)")
         await asyncio.sleep(poll_interval_s)
+
+
+async def _reconcile_reaped_agent_run(job_id: str) -> None:
+    try:
+        from app.chat.agent_jobs import protocol
+
+        await to_thread_drain_on_cancel(protocol().reconcile_terminal, job_id)
+    except Exception:
+        logger.warning("worker: reconciling reaped agent_run job %s failed (non-fatal)", job_id, exc_info=True)
 
 
 async def _notify_in_flight_agent_response(job_id: str, status: str) -> None:
@@ -1023,7 +1069,18 @@ async def _drain_in_flight(
             # (a failed `.fail()`/`.complete()` write must not still report
             # an outcome that never made it to the DB).
             try:
-                if exc is not None:
+                if exc is not None and entry.kind_name == _DURABLE_AGENT_KIND:
+                    logger.exception(
+                        "worker %s: job %s (kind=%s) failed (finished during shutdown drain)",
+                        worker_id,
+                        job_id,
+                        entry.kind_name,
+                        exc_info=exc,
+                    )
+                    await _fail_durable_agent_run(job_id, entry.worker_id, entry.lease_token, str(exc))
+                    obs_metrics.record_job_duration(entry.kind_name, "failed", duration)
+                    obs_metrics.record_job_failure(entry.kind_name, type(exc).__name__)
+                elif exc is not None:
                     logger.exception(
                         "worker %s: job %s (kind=%s) failed (finished during shutdown drain)",
                         worker_id,
@@ -1048,6 +1105,8 @@ async def _drain_in_flight(
                         await _notify_in_flight_agent_response(job_id, "failed")
                     if finalized:
                         _finalize_extraction_run_for_job(job_id, entry.kind_name, str(exc))
+                elif await _settle_typed_result(job_id, entry.kind_name, entry.lease_token, fut.result()):
+                    pass
                 else:
                     handler_result = fut.result()
                     mutated = await to_thread_drain_on_cancel(

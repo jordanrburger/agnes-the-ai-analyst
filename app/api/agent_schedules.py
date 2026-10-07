@@ -41,6 +41,7 @@ from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
+from app.chat import agent_jobs
 from app.chat.structured_output import response_format_error, schema_directive
 from app.worker.registry import job_max_attempts
 from src.audit_helpers import log_safe
@@ -462,7 +463,9 @@ async def run_schedule_now(
     # Once that job finishes the key is free again (Devin Review on #3066).
     idempotency_key = f"agent-schedule-manual:{row['id']}"
     try:
-        job = _enqueue_schedule_job(row, agent, owner, idempotency_key=idempotency_key, manual=True)
+        job = _enqueue_schedule_job(
+            row, agent, owner, idempotency_key=idempotency_key, manual=True, triggered_by_user_id=user["id"]
+        )
     except Exception:
         logger.exception("agent_schedule %s: Run now enqueue failed", row["id"])
         raise _err(503, "enqueue_failed", "Could not start the run — try again in a moment.")
@@ -557,6 +560,7 @@ def _enqueue_schedule_job(
     *,
     idempotency_key: str,
     manual: bool = False,
+    triggered_by_user_id: str | None = None,
 ) -> dict[str, Any]:
     """Enqueue one ``agent_response`` job for this schedule — the part of a
     dispatch the sweep and Run now share. Raises on an enqueue failure; each
@@ -579,25 +583,35 @@ def _enqueue_schedule_job(
         # Nothing branches on this today; it says, in the job itself, that a
         # person asked for this run rather than the cadence.
         metadata["manual"] = True
+    payload = {
+        "mode": "fresh",
+        "owner_user_id": agent["owner_user_id"],
+        "owner_email": owner["email"],
+        "agent_id": agent["id"],
+        "prompt": prompt,
+        "metadata": metadata,
+        "response_format": response_format,
+        "origin": "schedule",
+    }
+    if agent_jobs.durable_runs_enabled():
+        job = agent_jobs.create_job(
+            payload,
+            run={
+                "id": f"run_{uuid.uuid4().hex[:16]}",
+                "agent_id": agent["id"],
+                "owner_user_id": agent["owner_user_id"],
+                "trigger_kind": "schedule",
+                "prompt": row["prompt"],
+                "trigger_ref": row["id"],
+                "triggered_by_user_id": triggered_by_user_id,
+                "started_at": datetime.now(UTC),
+            },
+            idempotency_key=idempotency_key,
+        )
+        return {**job, "durable": True}
     return jobs_repo().enqueue(
         _JOB_KIND,
-        {
-            "mode": "fresh",
-            "owner_user_id": agent["owner_user_id"],
-            "owner_email": owner["email"],
-            "agent_id": agent["id"],
-            "prompt": prompt,
-            "metadata": metadata,
-            # The schedule's OWN response_format — was hardcoded to None,
-            # which meant a scheduled run could never request structured
-            # output, so nothing durable ever survived between two runs of
-            # the same schedule. See
-            # app/chat/agent_run_close.py::close_agent_run_for_job for the
-            # read-back half: the validated answer this produces lands in
-            # agent_runs.outcome_json.
-            "response_format": response_format,
-            "origin": "schedule",
-        },
+        payload,
         idempotency_key=idempotency_key,
         max_attempts=job_max_attempts(_JOB_KIND, {"mode": "fresh"}),
     )
@@ -694,7 +708,8 @@ def _dispatch_if_due(row: dict[str, Any], now: datetime) -> bool:
         return True
 
     repo.record_dispatch_result(row["id"], "enqueued", job_id=job["id"])
-    _open_run_for_schedule(row, agent, job["id"], now)
+    if not job.get("durable"):
+        _open_run_for_schedule(row, agent, job["id"], now)
     return True
 
 

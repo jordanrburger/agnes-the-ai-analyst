@@ -53,6 +53,7 @@ from app.auth.client_ip import trusted_client_ip
 from app.auth.dependencies import require_session_or_user_pat, require_session_token
 from app.auth.human_witnessed import deny_non_human
 from app.auth.public_url import public_base_url
+from app.chat import agent_jobs
 from app.worker.registry import job_max_attempts
 from src import agent_triggers as core
 from src.audit_helpers import log_safe
@@ -843,30 +844,49 @@ async def fire_trigger(trigger_id: str, request: Request):
     # (and our guard correctly sees it) or blocked until we release the
     # lock at commit.
     guard_sql, guard_params, guard_lock_key = repo.claim_guard_sql(trigger_id, delivery.delivery_id, claimed_at=now)
+    trigger_payload = {
+        "mode": "fresh",
+        "owner_user_id": agent["owner_user_id"],
+        "owner_email": owner["email"],
+        "agent_id": agent["id"],
+        "prompt": prompt,
+        "metadata": {
+            "trigger": "agent_trigger",
+            "trigger_id": trigger_id,
+            "delivery_id": delivery.delivery_id,
+            "event": delivery.event,
+        },
+        "response_format": None,
+        "origin": "webhook",
+    }
     try:
-        job = jobs_repo().enqueue(
-            _JOB_KIND,
-            {
-                "mode": "fresh",
-                "owner_user_id": agent["owner_user_id"],
-                "owner_email": owner["email"],
-                "agent_id": agent["id"],
-                "prompt": prompt,
-                "metadata": {
-                    "trigger": "agent_trigger",
-                    "trigger_id": trigger_id,
-                    "delivery_id": delivery.delivery_id,
-                    "event": delivery.event,
+        if agent_jobs.durable_runs_enabled():
+            job = agent_jobs.create_job(
+                trigger_payload,
+                run={
+                    "id": run_id,
+                    "agent_id": agent["id"],
+                    "owner_user_id": agent["owner_user_id"],
+                    "trigger_kind": "webhook",
+                    "prompt": prompt,
+                    "trigger_ref": trigger_id,
+                    "started_at": now,
                 },
-                "response_format": None,
-                "origin": "webhook",
-            },
-            idempotency_key=_job_key(trigger_id, delivery.delivery_id),
-            max_attempts=job_max_attempts(_JOB_KIND, {"mode": "fresh"}),
-            require_sql=guard_sql,
-            require_params=guard_params,
-            lock_key=guard_lock_key,
-        )
+                idempotency_key=_job_key(trigger_id, delivery.delivery_id),
+                require_sql=guard_sql,
+                require_params=guard_params,
+                lock_key=guard_lock_key,
+            )
+        else:
+            job = jobs_repo().enqueue(
+                _JOB_KIND,
+                trigger_payload,
+                idempotency_key=_job_key(trigger_id, delivery.delivery_id),
+                max_attempts=job_max_attempts(_JOB_KIND, {"mode": "fresh"}),
+                require_sql=guard_sql,
+                require_params=guard_params,
+                lock_key=guard_lock_key,
+            )
     except Exception:
         logger.exception("agent_trigger %s: enqueue failed", trigger_id)
         repo.set_delivery_status(trigger_id, delivery.delivery_id, "failed")
@@ -894,7 +914,7 @@ async def fire_trigger(trigger_id: str, request: Request):
     # this flip is safe the moment the enqueue itself has succeeded; it must
     # not wait on `_open_run`.
     repo.set_delivery_status(trigger_id, delivery.delivery_id, "accepted")
-    recorded = _open_run(agent, trigger_id, run_id, prompt, job["id"], now)
+    recorded = job.get("run_id") == run_id or _open_run(agent, trigger_id, run_id, prompt, job["id"], now)
     repo.record_fire(trigger_id, "accepted", at=now)
     log_safe(
         user_id=None,

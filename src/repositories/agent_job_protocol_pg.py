@@ -232,9 +232,14 @@ class AgentJobProtocolPgRepository:
         max_attempts: int = 3,
         priority: int = 0,
         run_after: datetime | None = None,
-    ) -> dict[str, Any]:
+        require_sql: str | None = None,
+        require_params: dict | None = None,
+        lock_key: str | None = None,
+    ) -> dict[str, Any] | None:
         now = _now()
         with self._engine.begin() as conn:
+            if lock_key is not None:
+                conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": lock_key})
             row = None
             deduped = False
             for _ in range(_CREATE_ATTEMPTS):
@@ -247,13 +252,22 @@ class AgentJobProtocolPgRepository:
                     max_attempts=max_attempts,
                     idempotency_key=idempotency_key,
                     created_at=now,
+                    guard_where=f"WHERE ({require_sql})" if require_sql else "",
+                    guard_params=require_params,
                 )
                 if row is not None or idempotency_key is None:
                     break
+                if (
+                    require_sql
+                    and conn.execute(sa.text(f"SELECT 1 WHERE ({require_sql})"), require_params or {}).first() is None
+                ):
+                    return None
                 row = select_live_job_by_key(conn, idempotency_key)
                 if row is not None:
                     deduped = True
                     break
+            if row is None and require_sql:
+                return None
             if row is None:
                 raise RuntimeError(f"agent job create: could not insert or find idempotency_key={idempotency_key!r}")
             job = decode_job_row(dict(row))
@@ -604,9 +618,12 @@ class AgentJobProtocolPgRepository:
         run_status: str | None = None,
         run_fields: Mapping[str, Any] | None = None,
         deliveries: Iterable[Mapping[str, Any]] = (),
+        lease_token: str | None = None,
     ) -> bool:
         with self._engine.begin() as conn:
             job, binding = _enter(conn, job_id)
+            if lease_token is not None and (job is None or job["lease_token"] != lease_token):
+                return False
             return self._finalize_locked(
                 conn,
                 job,

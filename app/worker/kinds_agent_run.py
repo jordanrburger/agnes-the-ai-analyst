@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from collections.abc import Coroutine
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from app.chat import agent_job_turns, agent_jobs
+from app.worker.registry import ClaimContext, Deferred, HandedOff
+from src.repositories.agent_job_protocol_pg import DISPATCHING, NOT_STARTED, TERMINAL, TURN_ERROR
+
+logger = logging.getLogger(__name__)
+
+ADMISSION_RETRY_S = 5
+CHAT_UNAVAILABLE_RETRY_S = 15
+DISPATCH_STEP_TIMEOUT_S = 600
+
+
+class AgentRunBindingMissing(RuntimeError):
+    def __init__(self, job_id: str) -> None:
+        super().__init__(f"agent_run job {job_id} has no binding; refusing to dispatch it")
+        self.job_id = job_id
+
+
+def _later(seconds: int) -> Deferred:
+    return Deferred(run_after=datetime.now(UTC) + timedelta(seconds=seconds))
+
+
+def _on_loop(loop: asyncio.AbstractEventLoop, coro: Coroutine[Any, Any, Any]) -> Any:
+    return asyncio.run_coroutine_threadsafe(coro, loop).result(timeout=DISPATCH_STEP_TIMEOUT_S)
+
+
+def start_agent_run(payload: dict, claim: ClaimContext) -> HandedOff | Deferred:
+    repo = agent_jobs.protocol()
+    binding = repo.get_binding(claim.job_id)
+    if binding is None:
+        raise AgentRunBindingMissing(claim.job_id)
+    if binding["state"] != NOT_STARTED:
+        if binding["state"] == DISPATCHING and agent_jobs.holds_claim(claim.job_id, claim.lease_token):
+            agent_jobs.resolve_job(claim.job_id, generation=int(binding["generation"]))
+        return HandedOff()
+    from app.chat.manager import get_current_chat_loop, get_current_chat_manager
+
+    manager, loop = get_current_chat_manager(), get_current_chat_loop()
+    if manager is None or loop is None:
+        return _later(CHAT_UNAVAILABLE_RETRY_S)
+    if not agent_job_turns.admission.try_acquire(claim.job_id):
+        return _later(ADMISSION_RETRY_S)
+    handed_off = False
+    try:
+        handed_off = _dispatch(manager, loop, payload, claim)
+    finally:
+        if not handed_off:
+            agent_job_turns.admission.release(claim.job_id)
+    return HandedOff()
+
+
+def _dispatch(manager: Any, loop: asyncio.AbstractEventLoop, payload: dict, claim: ClaimContext) -> bool:
+    from app.chat import routing
+    from app.chat.agent_outcome import mandate_refused_error
+    from app.chat.headless import HeadlessSink, _bind_mandate
+    from app.chat.manager import ConcurrencyCapHit, SessionNotFound
+    from app.chat.types import Surface
+    from app.worker.kinds import (
+        CONCURRENCY_CAP_ERROR_PREFIX,
+        _agent_response_job_timeout_seconds,
+        _agent_response_origin,
+    )
+    from src.wallet.mandates import MandateRefused, MandateSpec
+
+    repo = agent_jobs.protocol()
+    job = {"id": claim.job_id, "payload_json": payload}
+    agent_id = payload.get("agent_id")
+    owner_email = payload["owner_email"]
+    try:
+        session = _on_loop(
+            loop,
+            manager.create_session(
+                user_email=owner_email,
+                surface=Surface.API,
+                agent_id=agent_id,
+                origin=_agent_response_origin(payload),
+            ),
+        )
+        chat_id = session.id
+        if payload.get("mandate") is not None:
+            _on_loop(
+                loop,
+                _bind_mandate(
+                    manager,
+                    chat_id,
+                    agent_id,
+                    MandateSpec(**payload["mandate"]),
+                    payload.get("mandate_id"),
+                    _agent_response_job_timeout_seconds(),
+                ),
+            )
+        sink = HeadlessSink()
+        _on_loop(loop, manager.attach(chat_id, sink, is_primary=True))
+    except ConcurrencyCapHit as exc:
+        agent_jobs.finalize_job(
+            job, None, "failed", error=f"{CONCURRENCY_CAP_ERROR_PREFIX}{exc}", lease_token=claim.lease_token
+        )
+        return False
+    except MandateRefused as exc:
+        agent_jobs.finalize_job(job, None, "failed", error=mandate_refused_error(exc), lease_token=claim.lease_token)
+        return False
+
+    turn_id = str(uuid.uuid4())
+    owner = routing.this_gateway_id()
+    generation = repo.begin_dispatch(claim.job_id, claim.lease_token, chat_id, turn_id, owner)
+    if generation is None:
+        _kill_quietly(manager, loop, chat_id)
+        return False
+    try:
+        _on_loop(loop, manager.send_user_message(chat_id, payload["prompt"], sender_email=owner_email, turn_id=turn_id))
+    except SessionNotFound as exc:
+        repo.record_outcome(
+            chat_id,
+            turn_id,
+            claim.job_id,
+            generation,
+            TURN_ERROR,
+            error_kind="session_not_found",
+            error_message=str(exc) or "the session was gone before the prompt was sent",
+        )
+        agent_jobs.resolve_job(claim.job_id, generation=generation)
+        return False
+    except Exception:
+        logger.warning("agent_run %s: sending the prompt failed; resolving", claim.job_id, exc_info=True)
+        agent_jobs.resolve_job(claim.job_id, generation=generation)
+        return False
+    finally:
+        _detach_quietly(manager, loop, chat_id, sink)
+    if repo.hand_off(claim.job_id, claim.lease_token, generation, owner, agent_job_turns.BINDING_LEASE_S) is not None:
+        return True
+    binding = repo.get_binding(claim.job_id)
+    return binding is not None and binding["state"] != TERMINAL and binding["generation"] == generation
+
+
+def _detach_quietly(manager: Any, loop: asyncio.AbstractEventLoop, chat_id: str, sink: Any) -> None:
+    try:
+        _on_loop(loop, manager.detach_sink(chat_id, sink))
+    except Exception:
+        logger.warning("agent_run: could not detach from session %s", chat_id, exc_info=True)
+
+
+def _kill_quietly(manager: Any, loop: asyncio.AbstractEventLoop, chat_id: str) -> None:
+    try:
+        _on_loop(loop, manager.kill(chat_id, reason="agent_job_superseded"))
+    except Exception:
+        logger.warning("agent_run: could not kill the superseded session %s", chat_id, exc_info=True)
+
+
+def run_agent_job_sweep(payload: dict) -> dict:
+    return agent_jobs.sweep(payload)

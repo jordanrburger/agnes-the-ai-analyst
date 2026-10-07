@@ -112,6 +112,7 @@ class TestRegisterAllKinds:
         "wallet-reconcile",
         "wallet-catalog-sync",
         "agent-job-deliveries",
+        "agent-job-sweep",
         "artifacts-refresh",
         "session-facets",
         "next-action-mining",
