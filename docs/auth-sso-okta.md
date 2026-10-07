@@ -65,13 +65,16 @@ checks run when the config is saved, in *Test config*, and again on every
 sign-in before the client secret is sent anywhere; every request the
 sign-in makes to the issuer goes through the same guarded HTTP client the
 Okta group source uses (DNS pinned at connect time, `https://` only,
-redirects re-validated). An internal identity provider is reachable only
-when the operator lists its host in `security.ssrf_allowed_hosts`.
+redirects re-validated). An identity provider on a private network is
+reachable only when the operator lists its host in
+`security.ssrf_allowed_hosts`; the allowlist admits private-network
+addresses, never loopback, link-local or reserved ones.
 
 ## Configure, prove, enable
 
-1. **Save the config** (disabled): preset, issuer, client ID, button label
-   (rendered as *Sign in with {label}*), allowed email domains.
+1. **Save the config** (disabled): preset, issuer, client ID, provider name
+   (the name only — the login page renders it as *Sign in with {name}*),
+   allowed email domains.
    ```bash
    agnes admin sso set --preset okta --issuer https://example.okta.com \
        --client-id <client-id> --display-name "Example" --domains "example.com"
@@ -226,9 +229,11 @@ identity rows surviving a config delete. See
 ## Common failure modes
 
 - **Saving the config answers 422 `issuer must not resolve to a private …
-  address`** → the issuer host is internal or loopback. The sign-in fetches
-  the issuer from the server, so only a public host is accepted unless the
-  operator lists the host in `security.ssrf_allowed_hosts`.
+  address`** → the issuer host is on a private network, or is loopback. The
+  sign-in fetches the issuer from the server, so only a public host is
+  accepted; a private-network host passes once the operator lists it in
+  `security.ssrf_allowed_hosts`, a loopback host (`localhost`, `127.0.0.1`,
+  `::1`) is refused even then.
 - **`agnes admin sso test` reports `discovery document refused`** → one of
   `authorization_endpoint`, `token_endpoint` or `jwks_uri` in the provider's
   discovery document is not `https://` or is on a different host than the

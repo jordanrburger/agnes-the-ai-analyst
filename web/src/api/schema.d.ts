@@ -42041,7 +42041,10 @@ export interface components {
             allowed_email_domains: string[];
             /** Client Id */
             client_id: string;
-            /** Display Name */
+            /**
+             * Display Name
+             * @description Provider name, shown on the login page as “Sign in with <name>” — the name only, e.g. Okta
+             */
             display_name: string;
             /**
              * Enabled

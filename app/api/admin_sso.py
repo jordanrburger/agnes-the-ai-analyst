@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.auth import sso_presets
 from app.auth.access import require_admin
@@ -49,7 +49,9 @@ class SsoConfigBody(BaseModel):
     tenant_id: str | None = None
     issuer: str | None = None
     client_id: str
-    display_name: str
+    display_name: str = Field(
+        description="Provider name, shown on the login page as “Sign in with <name>” — the name only, e.g. Okta"
+    )
     allowed_email_domains: list[str]
     enabled: bool = False
 

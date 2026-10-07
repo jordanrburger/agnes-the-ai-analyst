@@ -38654,6 +38654,7 @@
             "type": "string"
           },
           "display_name": {
+            "description": "Provider name, shown on the login page as \u201cSign in with <name>\u201d \u2014 the name only, e.g. Okta",
             "title": "Display Name",
             "type": "string"
           },

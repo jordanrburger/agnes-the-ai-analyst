@@ -3762,7 +3762,8 @@ Singleton runtime config for the optional external-identity login (`sso`
 provider slot): the `preset` (`entra`, located by `tenant_id`; `okta` or
 `generic`, located by `issuer`, an absolute https URL with no query or
 fragment whose host resolves to a public address — 422 otherwise), client ID, a write-only Fernet-encrypted client
-secret, the mandatory email-domain allowlist, button label and enable flag,
+secret, the mandatory email-domain allowlist, the provider name (`display_name`,
+shown as "Sign in with <name>") and enable flag,
 plus the captured external-identity bindings. `GET /config` also returns
 `idp_registration` — per preset, what the identity provider's admin must
 register for this instance (redirect URI, app type, scopes, claims).
