@@ -1444,7 +1444,6 @@ class TestUserDocumentationSmoke:
         "GET /api/documentation",
         "GET /api/documentation/{slug}",
         "GET /documentation",
-        "GET /documentation/{slug}",
     }
 
     def test_api_list_and_get(self, seeded_app_both):
