@@ -15,22 +15,103 @@ POST /api/mcp-connect/token
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from app.auth.dependencies import require_session_token
+from app.auth.dependencies import get_current_user, require_session_token
 from app.auth.jwt import create_access_token
-from app.instance_config import get_public_url
+from app.auth.public_url import public_base_url
+from app.instance_config import get_mcp_connector_ui_enabled, get_public_url
+from app.web.agent_registry import token_snippet_agents
 from src.repositories import access_token_repo, audit_repo
 
 router = APIRouter(prefix="/api/mcp-connect", tags=["mcp-connect"])
 
 _PAT_NAME = "mcp-headless"
 _TTL_DAYS = 365
+
+
+TOKEN_PLACEHOLDER = "<your-token>"
+_SSE_PATH = "/api/mcp/sse"
+
+
+class McpConnectEditor(BaseModel):
+    id: str
+    label: str
+    language: Literal["bash", "json"]
+    snippet: str
+    hint: str
+
+
+class McpConnectConfig(BaseModel):
+    endpoint_url: str
+    token_placeholder: str
+    editors: list[McpConnectEditor]
+
+
+def _claude_code_snippet(url: str) -> str:
+    return f'claude mcp add --transport sse agnes {url} \\\n  --header "Authorization: Bearer {TOKEN_PLACEHOLDER}"'
+
+
+def _cursor_snippet(url: str) -> str:
+    return json.dumps(
+        {"mcpServers": {"agnes": {"url": url, "headers": {"Authorization": f"Bearer {TOKEN_PLACEHOLDER}"}}}},
+        indent=2,
+    )
+
+
+def _vscode_snippet(url: str) -> str:
+    return json.dumps(
+        {
+            "servers": {
+                "agnes": {
+                    "type": "sse",
+                    "url": url,
+                    "headers": {"Authorization": f"Bearer {TOKEN_PLACEHOLDER}"},
+                }
+            }
+        },
+        indent=2,
+    )
+
+
+EDITOR_SNIPPETS: dict[str, tuple[Literal["bash", "json"], Callable[[str], str], str]] = {
+    "claude-code": (
+        "bash",
+        _claude_code_snippet,
+        "Run in a terminal, then **restart Claude Code** — the server only appears after a restart. "
+        "Verify with `/mcp`; the token travels in the Authorization header, so no browser sign-in is needed.",
+    ),
+    "cursor": ("json", _cursor_snippet, "File: `~/.cursor/mcp.json`"),
+    "vscode-copilot": ("json", _vscode_snippet, "File: `.vscode/mcp.json` (workspace root)"),
+}
+
+
+@router.get("", response_model=McpConnectConfig)
+async def get_mcp_connect_config(
+    request: Request,
+    user: dict = Depends(get_current_user),
+) -> McpConnectConfig:
+    """Editor setup for headless MCP clients: this instance's SSE endpoint and a
+    ready-to-paste config per editor, each holding ``token_placeholder`` where
+    the token from ``POST /api/mcp-connect/token`` goes. Never carries a token.
+    """
+    if not get_mcp_connector_ui_enabled():
+        raise HTTPException(status_code=404, detail="mcp_connector_ui_disabled")
+    endpoint_url = (get_public_url() or public_base_url(request=request)) + _SSE_PATH
+    editors = []
+    for agent in token_snippet_agents():
+        language, build, hint = EDITOR_SNIPPETS[agent.id]
+        editors.append(
+            McpConnectEditor(id=agent.id, label=agent.label, language=language, snippet=build(endpoint_url), hint=hint)
+        )
+    return McpConnectConfig(endpoint_url=endpoint_url, token_placeholder=TOKEN_PLACEHOLDER, editors=editors)
 
 
 class _TokenResponse(BaseModel):
