@@ -125,7 +125,9 @@ def _rendering_sources(endpoint: Any) -> list[str]:
     except (OSError, TypeError):
         return []
     scope = getattr(endpoint, "__globals__", {})
-    for name in sorted(set(re.findall(r"\b([A-Za-z_]\w*(?:\.\w+)*)\s*\(", sources[0]))):
+    called = re.findall(r"\b([A-Za-z_]\w*(?:\.\w+)*)\s*\(", sources[0])
+    offloaded = re.findall(r"\b(?:run_in_threadpool|to_thread|run_sync)\(\s*([A-Za-z_]\w*(?:\.\w+)*)\s*[,)]", sources[0])
+    for name in sorted(set(called) | set(offloaded)):
         head, *attrs = name.split(".")
         helper = scope.get(head)
         for attr in attrs:
