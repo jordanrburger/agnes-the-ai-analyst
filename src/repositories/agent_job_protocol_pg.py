@@ -301,6 +301,23 @@ class AgentJobProtocolPgRepository:
             )
         return dict(row) if row else None
 
+    def get_binding_for_turn(self, chat_id: str, turn_id: str) -> dict[str, Any] | None:
+        rows = self._select(
+            "SELECT * FROM agent_job_bindings WHERE chat_id = :c AND turn_id = :t",
+            {"c": chat_id, "t": turn_id},
+        )
+        return rows[0] if rows else None
+
+    def get_open_binding_for_chat(self, chat_id: str) -> dict[str, Any] | None:
+        rows = self._select(
+            """SELECT * FROM agent_job_bindings
+               WHERE chat_id = :c AND state <> 'terminal'
+               ORDER BY updated_at DESC, job_id
+               LIMIT 1""",
+            {"c": chat_id},
+        )
+        return rows[0] if rows else None
+
     def get_turn_outcome(self, chat_id: str, turn_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (

@@ -634,3 +634,20 @@ def test_concurrent_finalize_and_resolve_have_exactly_one_winner(env):
         t.join()
     assert sorted(results) == [False, False, False, True]
     assert _binding(env, job_id)["state"] == "terminal"
+
+
+def test_get_binding_for_turn_finds_the_binding_in_any_state(env):
+    job_id, generation, _ = _running(env)
+    found = env.repo.get_binding_for_turn("chat_1", "turn_1")
+    assert (found["job_id"], found["generation"], found["owner_gateway"]) == (job_id, generation, "gw1")
+    assert env.repo.get_binding_for_turn("chat_1", "turn_other") is None
+    assert env.repo.finalize(job_id, generation, "done", result={"answer": "x"})
+    assert env.repo.get_binding_for_turn("chat_1", "turn_1")["state"] == "terminal"
+
+
+def test_get_open_binding_for_chat_ignores_terminal_bindings(env):
+    job_id, generation, _ = _running(env)
+    assert env.repo.get_open_binding_for_chat("chat_1")["job_id"] == job_id
+    assert env.repo.get_open_binding_for_chat("chat_other") is None
+    assert env.repo.finalize(job_id, generation, "done", result={"answer": "x"})
+    assert env.repo.get_open_binding_for_chat("chat_1") is None

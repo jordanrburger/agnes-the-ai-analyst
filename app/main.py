@@ -4053,6 +4053,23 @@ def create_app() -> FastAPI:
             headers={"Retry-After": "5"},
         )
 
+    from app.chat.agent_job_turns import JobSessionBusy, TakeoverDeferred
+
+    @app.exception_handler(JobSessionBusy)
+    async def _job_session_busy_handler(request, exc: JobSessionBusy):
+        return JSONResponse(
+            status_code=409,
+            content={"detail": str(exc), "error": "agent_job_session_busy", "job_id": exc.job_id},
+        )
+
+    @app.exception_handler(TakeoverDeferred)
+    async def _takeover_deferred_handler(request, exc: TakeoverDeferred):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": str(exc), "error": "takeover_deferred"},
+            headers={"Retry-After": "2"},
+        )
+
     @app.exception_handler(BigQueryRegistryIdTaken)
     async def _bigquery_registry_id_taken_handler(request, exc: BigQueryRegistryIdTaken):
         return JSONResponse(

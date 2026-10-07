@@ -22,6 +22,7 @@ from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_cha
 from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import inbound
+from app.chat.agent_job_turns import JobSessionBusy, TakeoverDeferred
 from app.chat.agent_display import (
     AgentDisplay,
     hidden_session_agent_ids,
@@ -3397,6 +3398,14 @@ async def _deliver_user_msg(
                     {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "companion_access"},
                 )
             return
+        except JobSessionBusy:
+            if client_msg_id:
+                await _send_answer_frame(
+                    ws,
+                    chat_id,
+                    {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "job_session_busy"},
+                )
+            return
         except ConcurrencyCapHit:
             # TEAG-214: `send_user_message` refused to resume an idle/
             # awaiting-answer conversation into a running turn because the
@@ -3633,6 +3642,8 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         # dropped-connection retry, which would just retry into the same
         # drain.
         await ws.close(code=4512, reason="chat_shutting_down")
+    except TakeoverDeferred:
+        await ws.close(code=1013, reason="takeover_deferred")
     finally:
         await mgr.detach_sink(chat_id_v, gate)
 
