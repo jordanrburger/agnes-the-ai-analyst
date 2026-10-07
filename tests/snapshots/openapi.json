@@ -105657,7 +105657,7 @@
     },
     "/api/sharing/{resource_type}/{resource_id}/declines/seen": {
       "post": {
-        "description": "The owner has seen why sharing this agent with a group was declined.\nClears the decline from the owner's card; the decision itself stays in the\nadmin's history. ``acknowledged`` counts the declines this call cleared.",
+        "description": "The owner dismisses a decline. With ``group_id`` only that group's decline\nis cleared (``everyone`` for the workspace); without it every decline up to\n``until`` is. Declines otherwise stay until the owner asks again. The\ndecision itself stays in the admin's history. ``acknowledged`` counts the declines this call cleared.",
         "operationId": "mark_share_declines_seen_api_sharing__resource_type___resource_id__declines_seen_post",
         "parameters": [
           {

@@ -59,7 +59,7 @@ def test_card_status_and_role_match_the_row(client, seeded_app, seeded_agent):
 
 def test_get_agent_also_carries_a_card(client, seeded_app, seeded_agent):
     row = client.get(f"/api/v1/agents/{seeded_agent['id']}", headers=_headers(seeded_app)).json()
-    assert set(row["card"]) == {"status", "role", "counts", "slug", "ownership", "management"}
+    assert set(row["card"]) == {"status", "role", "counts", "slug", "ownership", "management", "sharing"}
 
 
 def test_the_default_agent_is_never_deletable_via_the_card(client, seeded_app):

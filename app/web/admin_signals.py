@@ -177,26 +177,19 @@ def _resolve_agent_share_requests() -> Optional[Signal]:
     letting `RequiresPostgresBackend` degrade the row to "could not be
     checked" forever — same posture as `_resolve_studio_suggestions`'s
     feature-flag early-return."""
-    from src.repositories import agents_repo, share_requests_repo, use_pg
+    from src.repositories import share_requests_repo, use_pg
 
     if not use_pg():
         return None
-    rows, _ = share_requests_repo().list_for_admin(status=["pending"], limit=500)
-    repo = agents_repo()
-    total = 0
-    for row in rows:
-        if row.get("resource_type") != "agent":
-            continue
-        agent = repo.get_by_id(row["resource_id"])
-        if agent and agent.get("deleted_at") is None:
-            total += 1
+    repo = share_requests_repo()
+    total = repo.count_pending_for_live_resources("agent")
     if not total:
         return None
-    return Signal(
-        count=total,
-        href="/admin/agents?pending=1",
-        blurb=f"agent {_plural(total, 'share needs', 'shares need')} approval.",
-    )
+    oldest = repo.oldest_pending_at("agent")
+    # The card title already says "Agent shares to approve"; the blurb adds the
+    # one fact the title can't — how long the oldest request has been waiting.
+    blurb = f"Oldest waiting since {oldest.day} {oldest.strftime('%b')}." if oldest is not None else ""
+    return Signal(count=total, href="/admin/agents?pending=1", blurb=blurb)
 
 
 def _resolve_memory_items() -> Optional[Signal]:

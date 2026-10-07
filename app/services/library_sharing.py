@@ -395,28 +395,28 @@ def pending_share_group_ids_by_resource(resource_type: str, resource_ids: Collec
     return out
 
 
-REJECTION_VISIBLE_DAYS = 14
-
-
 def _latest_unseen_declines(resource_type: str, resource_ids: Collection[str]) -> dict[str, dict[str, dict[str, Any]]]:
+    """Declines the owner still has to act on, ``{resource_id: {group_id: row}}``.
+
+    A decline stays visible until the owner asks again for that group or
+    dismisses it: the NEWEST request per (resource, group) is ``rejected`` and
+    ``owner_seen_at`` is unset. There is no time window, and a newer request of
+    any status (pending, withdrawn, approved) supersedes it."""
     if resource_type not in _APPROVAL_GATED_TYPES or not resource_ids:
         return {}
     try:
         from src.repositories import share_requests_repo
 
-        since = datetime.now(UTC) - timedelta(days=REJECTION_VISIBLE_DAYS)
-        rows = share_requests_repo().list_decided_since(resource_type, sorted(set(resource_ids)), since)
+        rows = share_requests_repo().list_latest_per_group(resource_type, sorted(set(resource_ids)))
     except Exception:
         return {}
     carrier = carrier_group_id()
-    latest: dict[tuple[str, str], dict[str, Any]] = {}
-    for r in rows:
-        gid = EVERYONE_TARGET_ID if r["requested_group_id"] == carrier else r["requested_group_id"]
-        latest[(r["resource_id"], gid)] = r
     out: dict[str, dict[str, dict[str, Any]]] = {}
-    for (resource_id, gid), row in latest.items():
-        if row["status"] == "rejected" and row.get("owner_seen_at") is None:
-            out.setdefault(resource_id, {})[gid] = row
+    for row in rows:
+        if row["status"] != "rejected" or row.get("owner_seen_at") is not None:
+            continue
+        gid = EVERYONE_TARGET_ID if row["requested_group_id"] == carrier else row["requested_group_id"]
+        out.setdefault(row["resource_id"], {})[gid] = row
     return out
 
 
@@ -457,36 +457,60 @@ def unseen_declines(resource_type: str, resource_id: str) -> list[dict[str, Any]
     return out
 
 
-def mark_declines_seen(resource_type: str, resource_id: str, *, owner_id: str, until: datetime | None = None) -> int:
+def mark_declines_seen(
+    resource_type: str,
+    resource_id: str,
+    *,
+    owner_id: str,
+    until: datetime | None = None,
+    group_id: str | None = None,
+) -> int:
+    """Dismiss the owner's declines. ``group_id`` limits it to one group
+    (``everyone`` maps to the carrier group); omitted dismisses all up to ``until``."""
     if resource_type not in _APPROVAL_GATED_TYPES:
         return 0
+    requested_group_id: str | None = None
+    if group_id:
+        requested_group_id = carrier_group_id() if group_id == EVERYONE_TARGET_ID else group_id
+        if requested_group_id is None:
+            return 0
     from src.repositories import RequiresPostgresBackend, share_requests_repo
 
     try:
         repo = share_requests_repo()
     except RequiresPostgresBackend:
         return 0
-    return repo.mark_declines_seen(resource_type, resource_id, requested_by=owner_id, until=until)
+    return repo.mark_declines_seen(
+        resource_type, resource_id, requested_by=owner_id, until=until, requested_group_id=requested_group_id
+    )
 
 
-def approve_pending_for_grant(resource_type: str, resource_id: str, group_id: str, *, actor_id: str, note: str) -> None:
+def approve_pending_for_grant(
+    resource_type: str, resource_id: str, group_id: str, *, actor_id: str, via: str = "access_page"
+) -> bool:
+    """Close a waiting request because an admin granted its group elsewhere.
+
+    Returns True when a request was approved (so the caller does not also
+    record an ``added`` event for the same grant)."""
     if resource_type not in _APPROVAL_GATED_TYPES:
-        return
+        return False
     from src.repositories import RequiresPostgresBackend, share_requests_repo
 
     try:
         repo = share_requests_repo()
     except RequiresPostgresBackend:
-        return
+        return False
     row = repo.get_pending(resource_type, resource_id, group_id)
     if row is None:
-        return
-    decided = repo.decide(row["id"], status="approved", decided_by=actor_id, note=note)
-    if decided is not None:
-        _audit_request_closed(actor_id, "share_request.approved", decided)
-        from app.services.agent_share_notify import notify_decision
+        return False
+    decided = repo.decide(row["id"], status="approved", decided_by=actor_id)
+    if decided is None:
+        return False
+    _audit_request_closed(actor_id, "share_request.approved", decided, via=via)
+    from app.services.agent_share_notify import notify_decision
 
-        notify_decision(decided)
+    notify_decision(decided)
+    return True
 
 
 def share_approval_required(resource_type: str) -> bool:
@@ -497,7 +521,7 @@ def share_approval_required(resource_type: str) -> bool:
     return use_pg()
 
 
-def _audit_request_closed(actor_id: str, action: str, row: dict[str, Any]) -> None:
+def _audit_request_closed(actor_id: str, action: str, row: dict[str, Any], *, via: str | None = None) -> None:
     from src.audit_helpers import log_safe
 
     log_safe(
@@ -509,6 +533,7 @@ def _audit_request_closed(actor_id: str, action: str, row: dict[str, Any]) -> No
             "resource_id": row["resource_id"],
             "requested_group_id": row["requested_group_id"],
             "requested_by": row["requested_by"],
+            **({"via": via} if via else {}),
         },
     )
 
@@ -532,6 +557,19 @@ def record_agent_share_removed(agent_id: str, group_id: str, *, actor_id: str, v
     log_safe(
         user_id=actor_id,
         action="agent.share_removed",
+        resource=f"agent:{agent_id}",
+        params={"group_id": group_id, "via": via},
+    )
+
+
+def record_agent_share_added(agent_id: str, group_id: str, *, actor_id: str, via: str) -> None:
+    """A grant was written without closing a request (the request path's
+    ``approved`` event already says who granted it)."""
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=actor_id,
+        action="agent.share_added",
         resource=f"agent:{agent_id}",
         params={"group_id": group_id, "via": via},
     )
@@ -644,13 +682,16 @@ def set_shares(
             requested_group_id = carrier if gid == EVERYONE_TARGET_ID else gid
             if requested_group_id is None:
                 continue
-            sr_repo.create(
+            created = sr_repo.create(
                 resource_type=resource_type,
                 resource_id=resource_id,
                 requested_group_id=requested_group_id,
                 requested_by=actor_id,
             )
             queued.add(gid)
+            from app.services.agent_share_notify import notify_request_queued
+
+            notify_request_queued(created)
         to_add = set()  # nothing granted yet — queued for admin decision
 
     # Only forwarded when set: a connection-less call keeps the exact
@@ -711,6 +752,15 @@ def set_shares(
                 from app.services.agent_share_notify import notify_decision
 
                 notify_decision(decided)
+
+    if resource_type == ResourceType.AGENT.value:
+        for gid in sorted(written - set(pending_by_group)):
+            record_agent_share_added(
+                resource_id,
+                carrier if gid == EVERYONE_TARGET_ID else gid,
+                actor_id=actor_id,
+                via="admin" if is_admin else "owner",
+            )
 
     if conn is not None:
         end_state = (existing - to_remove) | written

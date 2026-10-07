@@ -207,3 +207,51 @@ def test_decide_with_note_filters_and_mark_declines_seen(pg_engine):
     assert repo.mark_declines_seen("agent", "agent1", requested_by="owner1") == 1
     assert repo.get(rejected["id"])["owner_seen_at"] is not None
     assert repo.mark_declines_seen("agent", "agent1", requested_by="owner1") == 0
+
+
+def _seed_agent(pg_engine, agent_id, *, deleted=False):
+    import sqlalchemy as sa
+
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO agents (id, owner_user_id, name, slug, deleted_at) "
+                "VALUES (:id, 'owner1', :id, :id, CASE WHEN :d THEN now() ELSE NULL END)"
+            ),
+            {"id": agent_id, "d": deleted},
+        )
+
+
+def test_count_pending_counts_only_live_agents_in_one_query(pg_engine):
+    repo = _repo(pg_engine)
+    _seed_group(pg_engine, "grp1", "A")
+    _seed_group(pg_engine, "grp2", "B")
+    _seed_agent(pg_engine, "live1")
+    _seed_agent(pg_engine, "gone1", deleted=True)
+    for agent_id, gid in (("live1", "grp1"), ("live1", "grp2"), ("gone1", "grp1")):
+        repo.create(resource_type="agent", resource_id=agent_id, requested_group_id=gid, requested_by="owner1")
+    decided = repo.create(resource_type="agent", resource_id="live1", requested_group_id="grp1", requested_by="owner1")
+    assert repo.count_pending_for_live_resources("agent") == 2
+    repo.decide(decided["id"], status="rejected", decided_by="admin")
+    assert repo.count_pending_for_live_resources("agent") == 1
+    assert repo.oldest_pending_at("agent") is not None
+
+
+def test_list_latest_per_group_returns_newest_request_and_scoped_dismissal(pg_engine):
+    repo = _repo(pg_engine)
+    _seed_group(pg_engine, "grp1", "A")
+    _seed_group(pg_engine, "grp2", "B")
+    first = repo.create(resource_type="agent", resource_id="a1", requested_group_id="grp1", requested_by="owner1")
+    repo.decide(first["id"], status="rejected", decided_by="admin", note="no")
+    other = repo.create(resource_type="agent", resource_id="a1", requested_group_id="grp2", requested_by="owner1")
+    repo.decide(other["id"], status="rejected", decided_by="admin")
+    latest = {r["requested_group_id"]: r for r in repo.list_latest_per_group("agent", ["a1"])}
+    assert latest["grp1"]["status"] == "rejected"
+
+    again = repo.create(resource_type="agent", resource_id="a1", requested_group_id="grp1", requested_by="owner1")
+    latest = {r["requested_group_id"]: r for r in repo.list_latest_per_group("agent", ["a1"])}
+    assert latest["grp1"]["id"] == again["id"] and latest["grp2"]["status"] == "rejected"
+
+    assert repo.mark_declines_seen("agent", "a1", requested_by="owner1", requested_group_id="grp2") == 1
+    assert repo.get(first["id"])["owner_seen_at"] is None
+    assert repo.list_latest_per_group("agent", []) == []

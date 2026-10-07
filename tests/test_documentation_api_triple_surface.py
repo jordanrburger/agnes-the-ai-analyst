@@ -2047,7 +2047,7 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/agents/{agent_id}/sharing-history": (
         "read model for the agent panel on /admin/agents — the same share "
         "requests GET /api/admin/share-requests already lists (filterable by "
-        "resource_id), joined with the `agent.share_removed` audit rows the "
+        "resource_id), joined with the `agent.share_added` / `agent.share_removed` audit rows the "
         "activity log already serves. Nothing here is reachable only through "
         "this route; it exists so the panel can draw one timeline in one call"
     ),
