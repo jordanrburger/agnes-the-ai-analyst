@@ -58,7 +58,7 @@ PRESET_INFO: dict[str, Preset] = {
         locator_label="Issuer URL",
         subject_claim="sub",
         realm_claim="iss",
-        required_claims=("sub", "iss", "aud", "email", "name"),
+        required_claims=("sub", "iss", "aud", "email", "email_verified (true)", "name"),
         authorize_params={},
         app_type="OIDC - OpenID Connect, Web Application",
         assignment_note=(
@@ -73,7 +73,7 @@ PRESET_INFO: dict[str, Preset] = {
         locator_label="Issuer URL",
         subject_claim="sub",
         realm_claim="iss",
-        required_claims=("sub", "iss", "aud", "email", "name"),
+        required_claims=("sub", "iss", "aud", "email", "email_verified (true)", "name"),
         authorize_params={},
         app_type="Web (authorization code flow with a client secret)",
         assignment_note="Restrict the client to the people who should reach this instance, if the provider supports it.",
@@ -127,6 +127,56 @@ def issuer_error(issuer: str | None) -> str | None:
         return "issuer must be a host name, not an IP address"
     if _WELL_KNOWN in parts.path:
         return "issuer is the base URL, not the discovery document"
+    return None
+
+
+def issuer_host(issuer: str | None) -> str:
+    return urlsplit(normalize_issuer(issuer)).netloc.lower()
+
+
+def private_networks_mode(issuer: str | None) -> str:
+    from app.instance_config import get_ssrf_allowed_hosts
+
+    host = urlsplit(normalize_issuer(issuer)).hostname or ""
+    return "allow" if host.lower() in get_ssrf_allowed_hosts() else "refuse"
+
+
+_PRIVATE_DESTINATION = "issuer must not resolve to a private, loopback, link-local or reserved address"
+_LOOPBACK_NAMES = frozenset({"localhost", "localhost.localdomain"})
+
+
+def destination_error(issuer: str | None) -> str | None:
+    from src.net.ssrf_safe_client import resolve_safe
+
+    host = (urlsplit(normalize_issuer(issuer)).hostname or "").lower()
+    if private_networks_mode(issuer) == "refuse" and (host in _LOOPBACK_NAMES or host.endswith(".localhost")):
+        return _PRIVATE_DESTINATION
+    ok, reason, _pinned = resolve_safe(
+        normalize_issuer(issuer), https_only=True, private_networks=private_networks_mode(issuer)
+    )
+    if ok:
+        return None
+    if reason.startswith("dns_failure"):
+        return "issuer host name does not resolve"
+    return _PRIVATE_DESTINATION
+
+
+_ENDPOINT_KEYS = ("authorization_endpoint", "token_endpoint", "jwks_uri")
+
+
+def metadata_error(document: dict[str, Any], cfg: dict[str, Any]) -> str | None:
+    if not uses_issuer(preset_of(cfg)):
+        return None
+    host = issuer_host(cfg.get("issuer"))
+    for key in _ENDPOINT_KEYS:
+        value = str(document.get(key) or "")
+        parts = urlsplit(value)
+        if not value:
+            return f"discovery document has no {key}"
+        if parts.scheme != "https":
+            return f"{key} must be an https:// URL, got {value!r}"
+        if parts.netloc.lower() != host:
+            return f"{key} is on {parts.netloc!r}, not on the issuer host {host!r}"
     return None
 
 

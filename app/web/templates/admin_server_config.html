@@ -783,8 +783,11 @@
                 custom domain), the client ID, the client secret and the email domains
                 of the people who will sign in. The sign-in reads the
                 <code>sub</code>, <code>iss</code>, <code>aud</code>,
-                <code>email</code> and <code>name</code> claims of the ID token; the
-                default <code>openid email profile</code> scopes provide them.</li>
+                <code>email</code>, <code>email_verified</code> (must be true) and
+                <code>name</code> claims of the ID token; the default
+                <code>openid email profile</code> scopes provide them. The issuer must
+                be a public host, and its discovery document must keep the
+                authorization, token and keys endpoints on that host over https.</li>
               <li>Save the config here with <em>Enabled</em> off, store the secret,
                 then run <em>Test config</em> (it fetches the discovery document and
                 checks its issuer equals the one entered) and <em>Test sign-in</em>.</li>
@@ -803,7 +806,11 @@
                 publishes in its discovery document), the client ID, the client
                 secret and the email domains of the people who will sign in. The
                 ID token must carry <code>sub</code>, <code>iss</code>,
-                <code>aud</code>, <code>email</code> and <code>name</code>.</li>
+                <code>aud</code>, <code>email</code>, <code>email_verified: true</code>
+                and <code>name</code>. The issuer must be a public host (or one the
+                operator lists in <code>security.ssrf_allowed_hosts</code>), and its
+                discovery document must keep the authorization, token and keys
+                endpoints on that host over https.</li>
               <li>Save the config here with <em>Enabled</em> off, store the secret,
                 then run <em>Test config</em> and <em>Test sign-in</em>.</li>
               <li>Enable. If <code>auth.providers</code> pins a list, add

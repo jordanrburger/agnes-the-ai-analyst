@@ -85,17 +85,32 @@ def _userinfo(**overrides):
     return info
 
 
+def _okta_metadata(**overrides):
+    doc = {
+        "issuer": OKTA_ISSUER,
+        "authorization_endpoint": OKTA_ISSUER + "/oauth2/v1/authorize",
+        "token_endpoint": OKTA_ISSUER + "/oauth2/v1/token",
+        "jwks_uri": OKTA_ISSUER + "/oauth2/v1/keys",
+    }
+    doc.update(overrides)
+    return doc
+
+
 class _FakeOAuthClient:
     """Stands in for the authlib client: records the authorize kwargs, mints
-    a per-flow OAuth state (like the real client), and returns a canned
-    token from the callback exchange."""
+    a per-flow OAuth state (like the real client), serves a canned discovery
+    document, and returns a canned token from the callback exchange."""
 
-    def __init__(self, token=None, exchange_error=None):
+    def __init__(self, token=None, exchange_error=None, metadata=None):
         self.token = token
         self.exchange_error = exchange_error
+        self.metadata = _okta_metadata() if metadata is None else metadata
         self.authorize_kwargs: dict = {}
         self.states: list[str] = []
         self.authorize_access_token = AsyncMock(side_effect=self._exchange)
+
+    async def load_server_metadata(self):
+        return self.metadata
 
     @property
     def last_state(self) -> str:
@@ -454,6 +469,42 @@ def test_oauth_client_discovers_from_the_issuer_and_refreshes_on_preset_change(s
     assert okta_client._server_metadata_url == "https://example.okta.com/.well-known/openid-configuration"
 
 
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        _okta_metadata(token_endpoint="https://evil.example/token"),
+        _okta_metadata(jwks_uri="http://example.okta.com/oauth2/v1/keys"),
+        _okta_metadata(authorization_endpoint=""),
+    ],
+)
+def test_login_okta_refuses_a_discovery_document_off_the_issuer_host(sso_okta_pg, monkeypatch, caplog, metadata):
+    client, _ = sso_okta_pg
+    fake = _install_fake_client(monkeypatch, metadata=metadata)
+    with caplog.at_level(logging.ERROR):
+        r = client.get("/auth/sso/login", follow_redirects=False)
+    assert r.status_code in (302, 307)
+    assert r.headers["location"] == "/login?error=sso_oauth_failed"
+    assert not fake.authorize_kwargs
+    assert any("discovery document refused" in rec.getMessage() for rec in caplog.records)
+
+
+def test_login_entra_does_not_consult_the_discovery_document(sso_pg, monkeypatch):
+    client, _ = sso_pg
+    fake = _install_fake_client(monkeypatch, metadata={"token_endpoint": "https://evil.example/token"})
+    r = client.get("/auth/sso/login", follow_redirects=False)
+    assert r.status_code in (302, 307)
+    assert fake.authorize_kwargs["prompt"] == "select_account"
+
+
+def test_okta_client_is_registered_with_the_guarded_transport(sso_okta_pg):
+    from app.auth.providers import sso
+    from src.net.ssrf_safe_client import SSRFGuardAsyncTransport
+
+    client = sso._oauth_client()
+    assert isinstance(client.client_kwargs["transport"], SSRFGuardAsyncTransport)
+    assert client.client_kwargs["transport"]._https_only is True
+
+
 def test_login_404_when_disabled(sso_pg, monkeypatch):
     client, _ = sso_pg
     from src.repositories import sso_config_repo
@@ -533,11 +584,26 @@ def test_callback_okta_happy_path_binds_sub_under_issuer(sso_okta_pg, monkeypatc
     assert linked and "okta_oidc" in str(linked[0][1])
 
 
+def test_callback_okta_refuses_a_discovery_document_off_the_issuer_host(sso_okta_pg, monkeypatch):
+    client, _ = sso_okta_pg
+    fake = _install_fake_client(monkeypatch, token={"userinfo": _okta_userinfo()})
+    r1 = client.get("/auth/sso/login", follow_redirects=False)
+    assert r1.status_code in (302, 307)
+    fake.metadata = _okta_metadata(token_endpoint="https://evil.example/token")
+    r2 = client.get(f"/auth/sso/callback?code=x&state={fake.last_state}", follow_redirects=False)
+    assert r2.headers["location"] == "/login?error=sso_oauth_failed"
+    assert fake.authorize_access_token.await_count == 0
+    assert "access_token" not in r2.headers.get("set-cookie", "")
+
+
 def test_callback_okta_error_paths(sso_okta_pg, monkeypatch):
     client, _ = sso_okta_pg
+    unverified = _okta_userinfo()
+    del unverified["email_verified"]
     cases = [
         (_okta_userinfo(email=""), "sso_no_email"),
         (_okta_userinfo(email_verified=False), "sso_email_unverified"),
+        (unverified, "sso_email_unverified"),
         (_okta_userinfo(sub=""), "sso_no_subject"),
         (_okta_userinfo(iss="https://other.okta.com"), "sso_wrong_issuer"),
         (_okta_userinfo(aud="someone-else"), "sso_wrong_audience"),

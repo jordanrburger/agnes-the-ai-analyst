@@ -241,15 +241,36 @@ def _oauth_client():
     if client is not None and fingerprint == _client_fingerprint:
         return client
     oauth._clients.pop("sso", None)
+    client_kwargs: dict[str, Any] = {"scope": sso_presets.SCOPES}
+    if sso_presets.uses_issuer(cfg["preset"]):
+        from src.net.ssrf_safe_client import SSRFGuardAsyncTransport
+
+        client_kwargs["transport"] = SSRFGuardAsyncTransport(
+            https_only=True, private_networks=sso_presets.private_networks_mode(cfg["issuer"])
+        )
     oauth.register(
         name="sso",
         client_id=cfg["client_id"],
         client_secret=secret,
         server_metadata_url=sso_presets.discovery_url(cfg),
-        client_kwargs={"scope": sso_presets.SCOPES},
+        client_kwargs=client_kwargs,
     )
     _client_fingerprint = fingerprint
     return oauth.create_client("sso")
+
+
+async def _metadata_problem(client: Any, cfg: dict) -> str | None:
+    if not sso_presets.uses_issuer(cfg["preset"]):
+        return None
+    try:
+        metadata = await client.load_server_metadata()
+    except Exception as exc:
+        logger.error("SSO discovery document could not be loaded: %r", str(exc)[:500])
+        return "discovery document could not be loaded"
+    problem = sso_presets.metadata_error(metadata, cfg)
+    if problem:
+        logger.error("SSO discovery document refused: %s", problem)
+    return problem
 
 
 # ---------------------------------------------------------------------------
@@ -295,8 +316,7 @@ def _evaluate_issuer_claims(user_info: dict, cfg: dict) -> tuple[str | None, str
     email = str(user_info.get("email") or "").strip().lower()
     if not email or "@" not in email:
         return "sso_no_email", "", "", ""
-    verified = user_info.get("email_verified")
-    if verified is not None and verified is not True:
+    if user_info.get("email_verified") is not True:
         return "sso_email_unverified", email, "", ""
     subject = str(user_info.get("sub") or "").strip()
     if not subject:
@@ -572,6 +592,8 @@ async def sso_login(request: Request, user: dict | None = Depends(get_optional_u
     cfg, _secret = _config_state()
     if client is None or cfg is None:
         return RedirectResponse(url="/login?error=sso_not_configured")
+    if await _metadata_problem(client, cfg):
+        return RedirectResponse(url="/login?error=sso_oauth_failed")
     redirect_uri = str(request.url_for("sso_callback"))
     # prompt=select_account (deliberate difference from the `microsoft`
     # provider): customer users commonly hold several active Entra sessions,
@@ -619,6 +641,8 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         client = _oauth_client()
         if client is None:
             return RedirectResponse(url="/login?error=sso_not_configured")
+        if await _metadata_problem(client, cfg):
+            return RedirectResponse(url="/login?error=sso_oauth_failed")
         token = await client.authorize_access_token(request)
         user_info = token.get("userinfo", {}) or {}
 

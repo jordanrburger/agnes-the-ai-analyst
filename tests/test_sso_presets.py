@@ -182,10 +182,73 @@ def test_okta_claims_refusals(overrides, expected):
     assert evaluate_claims(_okta_claims(**overrides), _okta_cfg())[0] == expected
 
 
-def test_okta_claims_email_verified_absent_is_accepted():
+def test_okta_claims_email_verified_absent_is_refused():
     claims = _okta_claims()
     del claims["email_verified"]
-    assert evaluate_claims(claims, _okta_cfg())[0] is None
+    assert evaluate_claims(claims, _okta_cfg())[0] == "sso_email_unverified"
+    assert evaluate_claims(_okta_claims(email_verified="true"), _okta_cfg())[0] == "sso_email_unverified"
+
+
+def _document(**overrides):
+    doc = {
+        "issuer": ISSUER,
+        "authorization_endpoint": ISSUER + "/oauth2/v1/authorize",
+        "token_endpoint": ISSUER + "/oauth2/v1/token",
+        "jwks_uri": ISSUER + "/oauth2/v1/keys",
+    }
+    doc.update(overrides)
+    return doc
+
+
+def test_metadata_error_accepts_endpoints_on_the_issuer_host():
+    assert sso_presets.metadata_error(_document(), _okta_cfg()) is None
+    assert sso_presets.metadata_error(_document(token_endpoint="https://EXAMPLE.okta.com/t"), _okta_cfg()) is None
+    custom = _okta_cfg(issuer="https://idp.example.com:8443/realms/agnes", provider_type="generic_oidc")
+    doc = _document(
+        authorization_endpoint="https://idp.example.com:8443/realms/agnes/protocol/openid-connect/auth",
+        token_endpoint="https://idp.example.com:8443/realms/agnes/protocol/openid-connect/token",
+        jwks_uri="https://idp.example.com:8443/realms/agnes/protocol/openid-connect/certs",
+    )
+    assert sso_presets.metadata_error(doc, custom) is None
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"token_endpoint": "https://evil.example/token"},
+        {"jwks_uri": "http://example.okta.com/oauth2/v1/keys"},
+        {"authorization_endpoint": "https://example.okta.com:8443/authorize"},
+        {"authorization_endpoint": ""},
+        {"jwks_uri": None},
+        {"token_endpoint": "https://user@example.okta.com/token"},
+    ],
+)
+def test_metadata_error_refuses_endpoints_off_the_issuer_host_or_not_https(overrides):
+    assert sso_presets.metadata_error(_document(**overrides), _okta_cfg()) is not None
+
+
+def test_metadata_error_leaves_entra_alone():
+    assert sso_presets.metadata_error(_document(token_endpoint="https://evil.example/token"), _entra_cfg()) is None
+
+
+def test_issuer_host_includes_the_port_and_lowercases():
+    assert sso_presets.issuer_host("https://IdP.Example.com:8443/realms/x/") == "idp.example.com:8443"
+    assert sso_presets.issuer_host("https://example.okta.com") == "example.okta.com"
+
+
+def test_destination_error_refuses_private_and_loopback_hosts(monkeypatch):
+    from tests.db_pg._sso_dns import install_fake_dns
+
+    install_fake_dns(monkeypatch)
+    assert sso_presets.destination_error(ISSUER) is None
+    assert "private" in (sso_presets.destination_error("https://idp.internal") or "")
+    assert "private" in (sso_presets.destination_error("https://localhost") or "")
+    assert "private" in (sso_presets.destination_error("https://127.0.0.1") or "")
+    assert "private" in (sso_presets.destination_error("https://169.254.169.254") or "")
+    monkeypatch.setenv("AGNES_SSRF_ALLOWED_HOSTS", "idp.internal")
+    assert sso_presets.destination_error("https://idp.internal") is None
+    assert sso_presets.private_networks_mode("https://idp.internal") == "allow"
+    assert sso_presets.private_networks_mode(ISSUER) == "refuse"
 
 
 def test_generic_preset_evaluates_like_okta():

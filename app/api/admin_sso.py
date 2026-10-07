@@ -172,6 +172,12 @@ async def put_sso_config(body: SsoConfigBody, request: Request, user: dict = Dep
     problem = sso_presets.preset_error(body.preset) or _locator_problem(body)
     if problem:
         raise HTTPException(status_code=422, detail=problem)
+    if sso_presets.uses_issuer(body.preset):
+        from starlette.concurrency import run_in_threadpool
+
+        problem = await run_in_threadpool(sso_presets.destination_error, body.issuer)
+        if problem:
+            raise HTTPException(status_code=422, detail=problem)
     if not body.client_id.strip():
         raise HTTPException(status_code=422, detail="client_id must not be empty")
     if not body.display_name.strip():
@@ -256,11 +262,12 @@ async def delete_sso_config(user: dict = Depends(require_admin)):
     _audit(user["id"], "sso.config.delete", "sso_config:default")
 
 
-def _fetch_discovery_document(url: str) -> dict:
+def _fetch_discovery_document(url: str, private_networks: str = "refuse") -> dict:
     """GET the OIDC discovery document. Isolated for tests to monkeypatch."""
-    import httpx
+    from src.net.ssrf_safe_client import build_client
 
-    resp = httpx.get(url, timeout=_DISCOVERY_TIMEOUT_SECONDS)
+    with build_client(timeout=_DISCOVERY_TIMEOUT_SECONDS, https_only=True, private_networks=private_networks) as http:
+        resp = http.get(url)
     resp.raise_for_status()
     return resp.json()
 
@@ -295,12 +302,19 @@ async def test_sso_config(user: dict = Depends(require_admin)):
     if repo.get_client_secret() is None:
         return {"ok": False, "error": "client secret is missing or no longer decrypts — (re-)set it first"}
 
+    from starlette.concurrency import run_in_threadpool
+
+    issuer_located = sso_presets.uses_issuer(cfg["preset"])
+    if issuer_located:
+        problem = await run_in_threadpool(sso_presets.destination_error, cfg["issuer"])
+        if problem:
+            return {"ok": False, "preset": cfg["preset"], "error": problem}
+
     url = sso_presets.discovery_url(cfg)
+    mode = sso_presets.private_networks_mode(cfg["issuer"]) if issuer_located else "refuse"
     try:
         # Blocking httpx call (up to the 10s timeout) — off the event loop.
-        from starlette.concurrency import run_in_threadpool
-
-        doc = await run_in_threadpool(_fetch_discovery_document, url)
+        doc = await run_in_threadpool(_fetch_discovery_document, url, private_networks=mode)
     except Exception as exc:
         # %r + slice: the response body/exception text originates from the
         # network — same logging discipline as the OAuth callbacks.
@@ -309,7 +323,7 @@ async def test_sso_config(user: dict = Depends(require_admin)):
 
     published = sso_presets.normalize_issuer(str(doc.get("issuer") or ""))
     expected = sso_presets.normalize_issuer(cfg["issuer"])
-    if sso_presets.uses_issuer(cfg["preset"]) and published != expected:
+    if issuer_located and published != expected:
         return {
             "ok": False,
             "preset": cfg["preset"],
@@ -318,6 +332,9 @@ async def test_sso_config(user: dict = Depends(require_admin)):
                 f"the config says {expected!r} — enter the issuer exactly as the provider publishes it"
             ),
         }
+    problem = sso_presets.metadata_error(doc, cfg)
+    if problem:
+        return {"ok": False, "preset": cfg["preset"], "error": f"discovery document refused: {problem}"}
     return {
         "ok": True,
         "preset": cfg["preset"],

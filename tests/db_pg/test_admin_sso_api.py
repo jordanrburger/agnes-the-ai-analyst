@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from cryptography.fernet import Fernet
 
 from tests.db_pg._parity_sweep_util import build_seeded_client
+from tests.db_pg._sso_dns import PRIVATE_ADDRESS, fake_getaddrinfo, install_fake_dns
 
 TENANT_GUID = "11111111-2222-3333-4444-555555555555"
 OKTA_ISSUER = "https://example.okta.com"
@@ -24,6 +25,7 @@ def sso_env(tmp_path, monkeypatch, pg_engine):
     monkeypatch.delenv("LOCAL_DEV_MODE", raising=False)
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    install_fake_dns(monkeypatch)
     from app.auth.jwt import create_access_token
 
     analyst_token = create_access_token("analyst1", "analyst@test.com")
@@ -168,6 +170,34 @@ def test_put_okta_rejects_bad_issuer_with_422(sso_env, issuer):
     r = _put_okta(client, admin_token, issuer=issuer)
     assert r.status_code == 422, issuer
     assert "issuer" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("issuer", ["https://idp.internal", "https://localhost", "https://localhost:8443/realms/x"])
+def test_put_okta_refuses_an_issuer_on_a_private_or_loopback_address(sso_env, issuer):
+    client, admin_token, _ = sso_env
+    r = _put_okta(client, admin_token, issuer=issuer)
+    assert r.status_code == 422, issuer
+    assert "private" in r.json()["detail"]
+    assert client.get("/api/admin/sso/config", headers=_h(admin_token)).json()["configured"] is False
+
+
+def test_put_okta_refuses_an_issuer_that_does_not_resolve(sso_env, monkeypatch):
+    import socket
+
+    def no_such_host(host, port, *args, **kwargs):
+        raise socket.gaierror(8, "nodename nor servname provided")
+
+    monkeypatch.setattr("src.net.ssrf_safe_client.socket.getaddrinfo", no_such_host)
+    client, admin_token, _ = sso_env
+    r = _put_okta(client, admin_token)
+    assert r.status_code == 422
+    assert "does not resolve" in r.json()["detail"]
+
+
+def test_put_okta_allows_an_operator_allowlisted_internal_host(sso_env, monkeypatch):
+    client, admin_token, _ = sso_env
+    monkeypatch.setenv("AGNES_SSRF_ALLOWED_HOSTS", "idp.internal")
+    assert _put_okta(client, admin_token, issuer="https://idp.internal").status_code == 200
 
 
 def test_put_okta_ignores_the_tenant_and_entra_ignores_the_issuer(sso_env):
@@ -433,7 +463,7 @@ def test_test_config_fetches_discovery(sso_env, monkeypatch):
 
     seen: dict = {}
 
-    def fake_fetch(url: str) -> dict:
+    def fake_fetch(url: str, **_) -> dict:
         seen["url"] = url
         return {
             "issuer": f"https://login.microsoftonline.com/{TENANT_GUID}/v2.0",
@@ -468,12 +498,14 @@ def test_test_config_okta_fetches_discovery_from_the_issuer(sso_env, monkeypatch
 
     seen: dict = {}
 
-    def fake_fetch(url: str) -> dict:
+    def fake_fetch(url: str, **kwargs) -> dict:
         seen["url"] = url
+        seen["private_networks"] = kwargs.get("private_networks")
         return {
             "issuer": "https://example.okta.com/oauth2/default",
             "authorization_endpoint": "https://example.okta.com/oauth2/default/v1/authorize",
             "token_endpoint": "https://example.okta.com/oauth2/default/v1/token",
+            "jwks_uri": "https://example.okta.com/oauth2/default/v1/keys",
         }
 
     monkeypatch.setattr(admin_sso, "_fetch_discovery_document", fake_fetch)
@@ -484,6 +516,73 @@ def test_test_config_okta_fetches_discovery_from_the_issuer(sso_env, monkeypatch
     assert body["preset"] == "okta"
     assert body["issuer"] == "https://example.okta.com/oauth2/default"
     assert seen["url"] == "https://example.okta.com/oauth2/default/.well-known/openid-configuration"
+    assert seen["private_networks"] == "refuse"
+
+
+def _okta_document(**overrides):
+    doc = {
+        "issuer": OKTA_ISSUER,
+        "authorization_endpoint": OKTA_ISSUER + "/oauth2/v1/authorize",
+        "token_endpoint": OKTA_ISSUER + "/oauth2/v1/token",
+        "jwks_uri": OKTA_ISSUER + "/oauth2/v1/keys",
+    }
+    doc.update(overrides)
+    return doc
+
+
+@pytest.mark.parametrize(
+    ("overrides", "fragment"),
+    [
+        ({"token_endpoint": "https://evil.example/token"}, "token_endpoint"),
+        ({"jwks_uri": "http://example.okta.com/oauth2/v1/keys"}, "https://"),
+        ({"authorization_endpoint": "https://example.okta.com:8443/authorize"}, "authorization_endpoint"),
+        ({"jwks_uri": None}, "no jwks_uri"),
+    ],
+)
+def test_test_config_okta_refuses_endpoints_off_the_issuer_host(sso_env, monkeypatch, overrides, fragment):
+    client, admin_token, _ = sso_env
+    _okta_with_secret(client, admin_token)
+
+    from app.api import admin_sso
+
+    monkeypatch.setattr(admin_sso, "_fetch_discovery_document", lambda url, **_: _okta_document(**overrides))
+    body = client.post("/api/admin/sso/test-config", headers=_h(admin_token)).json()
+    assert body["ok"] is False
+    assert "discovery document refused" in body["error"]
+    assert fragment in body["error"]
+
+
+def test_test_config_okta_refuses_an_issuer_that_now_resolves_privately(sso_env, monkeypatch):
+    client, admin_token, _ = sso_env
+    _okta_with_secret(client, admin_token)
+
+    from app.api import admin_sso
+
+    fetched: list[str] = []
+    monkeypatch.setattr(admin_sso, "_fetch_discovery_document", lambda url, **_: fetched.append(url) or {})
+    monkeypatch.setattr(
+        "src.net.ssrf_safe_client.socket.getaddrinfo",
+        lambda host, port, *a, **k: fake_getaddrinfo(PRIVATE_ADDRESS, port),
+    )
+    body = client.post("/api/admin/sso/test-config", headers=_h(admin_token)).json()
+    assert body["ok"] is False
+    assert "private" in body["error"]
+    assert fetched == []
+
+
+def test_test_config_entra_is_not_subject_to_the_issuer_host_rule(sso_env, monkeypatch):
+    client, admin_token, _ = sso_env
+    _put_config(client, admin_token)
+    client.put("/api/admin/sso/client-secret", json={"value": "s3cret"}, headers=_h(admin_token))
+
+    from app.api import admin_sso
+
+    monkeypatch.setattr(
+        admin_sso,
+        "_fetch_discovery_document",
+        lambda url, **_: {"issuer": "https://login.microsoftonline.com/x/v2.0"},
+    )
+    assert client.post("/api/admin/sso/test-config", headers=_h(admin_token)).json()["ok"] is True
 
 
 def test_test_config_okta_refuses_an_issuer_the_document_does_not_publish(sso_env, monkeypatch):
@@ -495,7 +594,7 @@ def test_test_config_okta_refuses_an_issuer_the_document_does_not_publish(sso_en
     monkeypatch.setattr(
         admin_sso,
         "_fetch_discovery_document",
-        lambda url: {"issuer": "https://example.okta.com/oauth2/default"},
+        lambda url, **_: {"issuer": "https://example.okta.com/oauth2/default"},
     )
     body = client.post("/api/admin/sso/test-config", headers=_h(admin_token)).json()
     assert body["ok"] is False
@@ -509,7 +608,9 @@ def test_test_config_okta_tolerates_a_trailing_slash_difference(sso_env, monkeyp
 
     from app.api import admin_sso
 
-    monkeypatch.setattr(admin_sso, "_fetch_discovery_document", lambda url: {"issuer": OKTA_ISSUER + "/"})
+    monkeypatch.setattr(
+        admin_sso, "_fetch_discovery_document", lambda url, **_: _okta_document(issuer=OKTA_ISSUER + "/")
+    )
     assert client.post("/api/admin/sso/test-config", headers=_h(admin_token)).json()["ok"] is True
 
 

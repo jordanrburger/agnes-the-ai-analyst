@@ -6,8 +6,12 @@
   URL (discovery at `<issuer>/.well-known/openid-configuration`, pinned: the
   ID token's `iss` and `aud` must match the configured issuer and client ID),
   identify a user by the token's `sub` (the Okta user ID), take the email from
-  the `email` claim (refused when `email_verified` is false) and the display
-  name from `name`. Bindings land in `user_external_identities` as
+  the `email` claim (accepted only with `email_verified: true`) and the
+  display name from `name`. The issuer must be a public host — a private,
+  loopback or link-local destination is refused when the config is saved and
+  by *Test config* — and the provider's discovery document must keep its
+  authorization, token and keys endpoints on the issuer host over https;
+  every request to the issuer goes through the guarded HTTP client. Bindings land in `user_external_identities` as
   `okta_oidc` / `generic_oidc` with the issuer in the tenant slot; first
   sign-in attaches by email, later sign-ins match by `(provider, issuer, sub)`,
   and a conflicting identity is refused — the same rules as Entra. Existing

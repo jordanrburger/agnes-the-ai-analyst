@@ -48,7 +48,25 @@ the token.
 
 No custom claim mapping is needed. The default scopes `openid email profile`
 put `sub`, `iss`, `aud`, `email`, `email_verified` and `name` into the ID
-token, and those are all the sign-in reads.
+token, and those are all the sign-in reads. **`email_verified` must be present
+and `true`** — a token without it, or with `false`, is refused
+(`sso_email_unverified`), because the first sign-in attaches to an existing
+account by email and an unverified address must never do that. Okta sends the
+claim whenever the `email` scope is granted; a generic provider that omits it
+has to be configured to emit it.
+
+Where the issuer may point is restricted, because the server fetches it:
+the host must be a public name (not an IP literal, `localhost`, or a name
+that resolves to a private, loopback, link-local or reserved address), and
+the discovery document's `authorization_endpoint`, `token_endpoint` and
+`jwks_uri` must all be `https://` URLs on the issuer's own host (an Okta
+custom domain and a custom authorization server both keep them there). The
+checks run when the config is saved, in *Test config*, and again on every
+sign-in before the client secret is sent anywhere; every request the
+sign-in makes to the issuer goes through the same guarded HTTP client the
+Okta group source uses (DNS pinned at connect time, `https://` only,
+redirects re-validated). An internal identity provider is reachable only
+when the operator lists its host in `security.ssrf_allowed_hosts`.
 
 ## Configure, prove, enable
 
@@ -98,9 +116,8 @@ its expiry — and then, as a second, explicit check in its own claim
 evaluation, compares `iss` with the configured issuer and `aud` with the
 client ID again. The stable user identity is the token's **`sub`**, which for
 Okta is the Okta user ID (`00u…`), the same value the Okta management API
-reports as the user's `id`. Email comes from the `email` claim; a token whose
-`email_verified` is present and false is refused; the display name comes from
-`name`.
+reports as the user's `id`. Email comes from the `email` claim and is accepted
+only with `email_verified: true`; the display name comes from `name`.
 
 The binding is stored in `user_external_identities` as
 `(provider_type='okta_oidc', tenant_id=<issuer>, subject=<sub>)` — the issuer
@@ -198,7 +215,7 @@ identity rows surviving a config delete. See
 | `sso_not_configured` | Provider not configured/complete (or the secret no longer decrypts). |
 | `sso_oauth_failed` | The OAuth exchange failed (expired secret, misregistered redirect URI, a token whose signature, `iss`, `aud` or expiry failed validation, Okta-side error). Details are in the server log, `repr()`-escaped. |
 | `sso_no_email` | The token carried no `email` claim. |
-| `sso_email_unverified` | The token carries `email_verified: false`. |
+| `sso_email_unverified` | The token carries no `email_verified: true`. |
 | `sso_no_subject` | The token carried no `sub` claim. |
 | `sso_wrong_issuer` | The token's `iss` does not equal the configured issuer (belt-and-braces on top of the discovery-pinned validation). |
 | `sso_wrong_audience` | The token's `aud` does not name this instance's client ID. |
@@ -208,6 +225,16 @@ identity rows surviving a config delete. See
 
 ## Common failure modes
 
+- **Saving the config answers 422 `issuer must not resolve to a private …
+  address`** → the issuer host is internal or loopback. The sign-in fetches
+  the issuer from the server, so only a public host is accepted unless the
+  operator lists the host in `security.ssrf_allowed_hosts`.
+- **`agnes admin sso test` reports `discovery document refused`** → one of
+  `authorization_endpoint`, `token_endpoint` or `jwks_uri` in the provider's
+  discovery document is not `https://` or is on a different host than the
+  issuer. Enter the issuer the document was fetched from (custom domain
+  included); a provider that genuinely spreads its endpoints over several
+  hosts is not supported.
 - **`agnes admin sso test` reports `issuer mismatch`** → the entered issuer
   differs from the one the discovery document publishes: a custom
   authorization server's issuer carries `/oauth2/<id>`, the org server's does

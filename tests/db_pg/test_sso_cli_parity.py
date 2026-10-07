@@ -16,6 +16,7 @@ from cryptography.fernet import Fernet
 from cli.main import app as cli_app
 from tests._cli import CliRunner
 from tests.db_pg._parity_sweep_util import build_seeded_client
+from tests.db_pg._sso_dns import install_fake_dns
 from tests.test_cli_api_parity import _patch_cli_to_testclient
 
 TENANT_GUID = "11111111-2222-3333-4444-555555555555"
@@ -30,6 +31,7 @@ def sso_cli(tmp_path, monkeypatch, pg_engine):
     monkeypatch.delenv("LOCAL_DEV_MODE", raising=False)
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    install_fake_dns(monkeypatch)
     _patch_cli_to_testclient(monkeypatch, _SSO_CLI_MODULES, client, admin_token)
     return client, admin_token
 
