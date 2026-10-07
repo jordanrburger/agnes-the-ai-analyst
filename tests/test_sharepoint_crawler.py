@@ -8774,6 +8774,31 @@ class TestTaglessFileInvariant:
             assert leaked not in str(raised.value)
             assert leaked not in caplog.text
 
+    def test_a_concurrent_page_reports_the_invariant_over_a_throttle(self, crawl_env, monkeypatch):
+        async def _fail(item: Dict[str, Any], **_kwargs: Any) -> None:
+            await asyncio.sleep(0)
+            if item["id"] == "throttled1":
+                raise crawler.GraphThrottled("429 budget spent")
+            raise crawler.CrawlInvariantViolated("tagless")
+
+        monkeypatch.setattr(crawler, "_process_item", _fail)
+
+        with pytest.raises(crawler.CrawlInvariantViolated):
+            asyncio.run(
+                crawler._process_page(
+                    [{"id": "throttled1"}, {"id": "tagless1"}],
+                    target=self._folder_target(),
+                    ctx=self._ctx(),
+                    transport=None,
+                    ingestor=FakeIngestor(),
+                    state={"delta_links": {}, "ctags": {}, "failed_items": {}, "empty_items": {}},
+                    stats=crawler.CrawlStats(),
+                    max_file_mb=50,
+                    anonymization_key=None,
+                    concurrency=2,
+                )
+            )
+
     def test_the_run_is_recorded_failed_with_the_invariant_error(self, crawl_env, monkeypatch):
         runs = _install_runs_repo(monkeypatch)
         item = self._tagless_item()

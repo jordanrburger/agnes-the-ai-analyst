@@ -581,7 +581,7 @@ class GraphThrottled(CrawlError):
 
 
 class CrawlInvariantViolated(CrawlError):
-    """Graph returned an item the crawler assumes it never returns."""
+    pass
 
 
 #: ``interrupted_reason`` for a run that stopped early at a KNOWN-CONSISTENT
@@ -5837,7 +5837,7 @@ class _ConcurrencyGovernor:
 #: admin-requested stop outranks GraphGone (a routine 410-resync trigger,
 #: never a run-ending fault on its own) for the same reason a timeout does:
 #: it is a deliberate, named exit, not an incidental one.
-_ABORT_SEVERITY: Tuple[type, ...] = (GraphThrottled, CrawlTimeout, CrawlStopped, GraphGone)
+_ABORT_SEVERITY: Tuple[type, ...] = (CrawlInvariantViolated, GraphThrottled, CrawlTimeout, CrawlStopped, GraphGone)
 
 
 def _abort_rank(exc: BaseException) -> int:
