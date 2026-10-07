@@ -1696,7 +1696,7 @@ def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail=f"jira.{key} must be {shape[1]}")
 
 
-_GROUP_SOURCES_OKTA_KEYS = frozenset({"enabled", "domain", "client_id", "group_prefix"})
+_GROUP_SOURCES_OKTA_KEYS = frozenset({"enabled", "domain", "client_id", "group_prefix", "groups", "membership_mode"})
 
 
 def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -1728,11 +1728,15 @@ def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None
         "domain": stored.domain,
         "client_id": stored.client_id,
         "group_prefix": stored.group_prefix,
+        "groups": stored.groups,
+        "membership_mode": stored.membership_mode,
     }
     for key in sorted(okta):
         value = okta[key]
         if key == "enabled":
             matches = isinstance(value, bool) and value == expected[key]
+        elif key == "groups":
+            matches = isinstance(value, list | str) and okta_config.parse_groups(value) == expected[key]
         elif value is None or isinstance(value, str):
             text_value = (value or "").strip()
             matches = (text_value.lower() if key == "domain" else text_value) == expected[key]

@@ -39,6 +39,38 @@ them (built-in groups excepted, see below).
 Other commands: `agnes admin group-source okta status`, `disable`, `bindings`
 and `unlink`.
 
+## Reading per group instead of per user
+
+Some Okta admins will not grant `okta.users.read`. They grant `okta.groups.read`,
+limited to groups named by a convention such as `grp_<product>_<role>`; any other
+group answers `403`. For that, set the membership mode to `group`
+(`agnes admin group-source okta set --membership-mode group`, or the panel's
+**Read memberships** field) and set the group prefix to the convention, for
+example `grp_foundryai_`.
+
+- Agnes lists the groups with `GET /api/v1/groups?search=profile.name sw "<prefix>"`,
+  then pages each group's members with `GET /api/v1/groups/{id}/users`.
+  Discovery repeats on every refresh (every 15 minutes while someone is active),
+  so a group the Okta admin creates later appears without any change in Agnes.
+- Members are matched to accounts by Okta login or email, case-insensitively.
+  There is no per-user lookup, no binding and no `bindings` conflicts in this mode.
+  The membership is cached in memory per process and shared by every user.
+- Group IDs (`--groups 00g1abc,00g2def`) are only a fallback, used when Okta
+  refuses to list groups. They are read directly; the group name is fetched with
+  `GET /api/v1/groups/{id}` and the ID is shown as the name when that is refused too.
+  The prefix is not applied to them.
+- A group Okta refuses (`403`) is reported by **Test** with its error and does not
+  stop the others; **Test** also says whether the groups came from discovery or
+  from the fallback, and whether listing was refused. A refresh that cannot read a
+  group keeps what was read last, and a refresh where some group has never been
+  read leaves memberships untouched (`unavailable:group_forbidden`) rather than
+  removing people from groups.
+- Okta's group search matches the beginning of the name; Agnes also filters the
+  result by the prefix, and skips built-in groups.
+
+Changing the mode, or the group IDs, turns the source off like changing the
+client ID does. The Okta admin request then asks for `okta.groups.read` only.
+
 ## What the Okta admin does
 
 The request from step 3 contains these steps with the public key filled in:
@@ -132,6 +164,8 @@ concern one account each and are counted separately, and accounts with
 | `unavailable:too_many_groups` | The user is in more groups than can be read. | Remove the user from some groups in Okta. The Agnes group prefix does not help: it is applied after every group is read. |
 | `unavailable:user_not_found` | No Okta user has this login. Shown only by **Test**, `test` and **Turn on**; the background refresh records `user_gone`. | The Okta login must equal the account's email. |
 | `unavailable:ambiguous_login` | More than one Okta user has this login. | Remove the duplicate in Okta. |
+| `unavailable:group_listing_forbidden` | Group mode only: Okta refused to list groups and no group IDs are set. | Allow `okta.groups.read` for the app, or enter group IDs. |
+| `unavailable:group_forbidden` | Group mode only: Okta refused to list one group's members. | Add the group to the app's allowed groups. |
 | `unavailable:binding_conflict` | Another account is already bound to this Okta user. | Unlink the other account. |
 
 ## Turning it off

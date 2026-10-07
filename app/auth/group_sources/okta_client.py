@@ -18,6 +18,7 @@ from jwt.algorithms import ECAlgorithm
 from app.auth.group_sources import okta_keys
 
 SCOPE = "okta.users.read"
+GROUPS_SCOPE = "okta.groups.read"
 _MAX_PAGES = 50
 _NEXT_LINK = re.compile(r'<([^>]+)>;\s*rel="next"')
 _TOKEN_ERRORS = {
@@ -43,6 +44,12 @@ class OktaUser:
     id: str
     login: str
     status: str
+
+
+@dataclass(frozen=True)
+class OktaMember:
+    login: str
+    email: str
 
 
 @dataclass(frozen=True)
@@ -81,6 +88,13 @@ class OktaClient:
         self._scheme = "Bearer"
         self._expires = 0.0
         self._lock = threading.Lock()
+        self._scope = SCOPE
+
+    def set_scope(self, scope: str) -> None:
+        with self._lock:
+            if scope != self._scope:
+                self._scope = scope
+                self._access = None
 
     def _client(self) -> httpx.Client:
         if self._http is None:
@@ -136,7 +150,7 @@ class OktaClient:
                     url,
                     data={
                         "grant_type": "client_credentials",
-                        "scope": SCOPE,
+                        "scope": self._scope,
                         "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
                         "client_assertion": assertion,
                     },
@@ -224,25 +238,57 @@ class OktaClient:
         except (ValueError, KeyError, TypeError) as exc:
             raise OktaUnavailable("bad_response") from exc
 
-    def list_groups(self, user_id: str) -> list[OktaGroup]:
-        path = f"/api/v1/users/{quote(user_id, safe='')}/groups"
-        params: dict = {"limit": "200"}
-        groups: list[OktaGroup] = []
+    def _paged(self, path: str, parse, overflow: str, extra: dict | None = None) -> list:
+        base = {"limit": "200", **(extra or {})}
+        params = dict(base)
+        items: list = []
         for _ in range(_MAX_PAGES):
             response = self._get(path, params)
             try:
-                for raw in response.json():
-                    groups.append(
-                        OktaGroup(id=str(raw["id"]), name=str(raw["profile"]["name"]), type=str(raw.get("type") or ""))
-                    )
+                items.extend(parse(raw) for raw in response.json())
             except (ValueError, KeyError, TypeError) as exc:
                 raise OktaUnavailable("bad_response") from exc
             match = _NEXT_LINK.search(response.headers.get("Link", ""))
             if not match:
-                return groups
+                return items
             target = urlparse(match.group(1))
             after = parse_qs(target.query).get("after", [""])[0]
             if target.scheme != "https" or target.hostname != self._host or target.path != path or not after:
                 raise OktaUnavailable("bad_response")
-            params = {"limit": "200", "after": after}
-        raise OktaUnavailable("too_many_groups")
+            params = {**base, "after": after}
+        raise OktaUnavailable(overflow)
+
+    def list_groups(self, user_id: str) -> list[OktaGroup]:
+        return self._paged(
+            f"/api/v1/users/{quote(user_id, safe='')}/groups",
+            lambda raw: OktaGroup(id=str(raw["id"]), name=str(raw["profile"]["name"]), type=str(raw.get("type") or "")),
+            "too_many_groups",
+        )
+
+    def list_group_members(self, group_id: str) -> list[OktaMember]:
+        return self._paged(
+            f"/api/v1/groups/{quote(group_id, safe='')}/users",
+            lambda raw: OktaMember(
+                login=str(raw["profile"]["login"]).lower(), email=str(raw["profile"].get("email") or "").lower()
+            ),
+            "too_many_members",
+        )
+
+    def list_groups_by_prefix(self, prefix: str) -> list[OktaGroup]:
+        if '"' in prefix or "\\" in prefix:
+            return []
+        extra = {"search": f'profile.name sw "{prefix}"'} if prefix else None
+        groups = self._paged(
+            "/api/v1/groups",
+            lambda raw: OktaGroup(id=str(raw["id"]), name=str(raw["profile"]["name"]), type=str(raw.get("type") or "")),
+            "too_many_groups",
+            extra,
+        )
+        return [g for g in groups if g.name.lower().startswith(prefix.lower())]
+
+    def get_group_name(self, group_id: str) -> str:
+        response = self._get(f"/api/v1/groups/{quote(group_id, safe='')}")
+        try:
+            return str(response.json()["profile"]["name"])
+        except (ValueError, KeyError, TypeError) as exc:
+            raise OktaUnavailable("bad_response") from exc
