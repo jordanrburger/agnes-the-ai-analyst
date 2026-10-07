@@ -3,7 +3,7 @@
 The 2026-09-23 liveness census found three orphaned web files that survived
 for months because nothing enforced reachability. This guard is the coarse
 version of the census method: a file is "reachable" when its basename
-appears in at least one OTHER file of the corpus (``CORPUS_GLOBS``). ``tests/`` is deliberately NOT part of
+appears in at least one OTHER file of the corpus. ``tests/`` is deliberately NOT part of
 the corpus — a test that asserts a file is *absent* must not count as a
 reference (that is exactly how ``metric_modal.js`` survived).
 
