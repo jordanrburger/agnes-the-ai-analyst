@@ -100,11 +100,13 @@ def start_agent_run(payload: dict, claim: ClaimContext) -> HandedOff | Deferred:
 def _dispatch(manager: Any, loop: asyncio.AbstractEventLoop, payload: dict, claim: ClaimContext) -> bool:
     from app.chat import routing
     from app.chat.agent_outcome import mandate_refused_error
+    from app.chat.agent_start_deadline import start_deadline_error, start_deadline_refusal
     from app.chat.headless import HeadlessSink, _bind_mandate
     from app.chat.manager import ConcurrencyCapHit, SessionNotFound
     from app.chat.types import Surface
     from app.worker.kinds import (
         CONCURRENCY_CAP_ERROR_PREFIX,
+        JOB_CREATED_AT_PAYLOAD_KEY,
         _agent_response_job_timeout_seconds,
         _agent_response_origin,
     )
@@ -153,6 +155,13 @@ def _dispatch(manager: Any, loop: asyncio.AbstractEventLoop, payload: dict, clai
     except TimeoutError:
         _reap_created(manager, loop, created)
         raise
+
+    refusal = start_deadline_refusal(payload.get(JOB_CREATED_AT_PAYLOAD_KEY), session_id=chat_id)
+    if refusal is not None:
+        _detach_quietly(manager, loop, chat_id, sink)
+        _kill_quietly(manager, loop, chat_id)
+        agent_jobs.finalize_job(job, None, "failed", error=start_deadline_error(refusal), lease_token=claim.lease_token)
+        return False
 
     turn_id = str(uuid.uuid4())
     owner = routing.this_gateway_id()

@@ -287,6 +287,43 @@ def test_a_queued_run_past_its_start_deadline_is_never_started(env, monkeypatch)
     assert job_id not in agent_job_turns.admission.held()
 
 
+def test_a_deadline_passing_during_session_setup_still_sends_no_prompt(env, monkeypatch):
+    from app.chat import agent_start_deadline
+
+    calls: list[str | None] = []
+
+    def refusal_on_second_check(accepted_at, *, now=None, session_id=None):
+        calls.append(session_id)
+        if len(calls) == 1:
+            return None
+        return {"code": "start_deadline_passed", "message": "too late", "session_id": session_id}
+
+    monkeypatch.setattr(agent_start_deadline, "start_deadline_refusal", refusal_on_second_check)
+
+    async def run():
+        await _bind_loop(env)
+        claimed = _create_and_claim(env)
+        result = await asyncio.to_thread(
+            kinds_agent_run.start_agent_run,
+            claimed["payload_json"],
+            ClaimContext(claimed["id"], claimed["lease_token"]),
+        )
+        sent = [m for h in env.provider.spawned for m in _user_msgs(h)]
+        live = list(env.mgr._live)
+        await _shutdown(env)
+        return claimed["id"], result, sent, live
+
+    job_id, result, sent, live = asyncio.run(run())
+    assert isinstance(result, HandedOff)
+    assert sent == []
+    assert live == []
+    assert len(calls) == 2 and calls[1] is not None
+    job = env.jobs.get(job_id)
+    assert job["status"] == "failed"
+    assert "start_deadline_passed" in job["error"]
+    assert job_id not in agent_job_turns.admission.held()
+
+
 def test_a_job_without_a_binding_fails_closed(env):
     queued = env.jobs.enqueue("agent_run", _payload())
     claimed = env.jobs.claim_next(kinds=["agent_run"], worker_id="w1")
