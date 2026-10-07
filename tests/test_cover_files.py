@@ -16,7 +16,7 @@ Key responsibilities:
   original, an unlisted width serves the original bytes untouched, and
   the resized variant is cached to disk and reused on a repeat GET.
 - Verify the /uploads mount is skip-listed out of gzip (already-compressed
-  binaries -- see app/main.py's _SelectiveGZipMiddleware skip_prefixes).
+  binaries -- see app/middleware/gzip.py's content-type policy).
 - Verify both variants are pre-generated at upload time (app/api/uploads.py),
   before any ``?w=`` GET is made.
 
@@ -238,7 +238,7 @@ def test_upload_cover_variant_never_upscales(seeded_app_fresh):
 
 def test_uploaded_cover_is_not_gzipped(seeded_app_fresh):
     """Cover images are already-compressed binaries (WebP/PNG/JPEG) -- the
-    /uploads mount must be in _SelectiveGZipMiddleware's skip list, same
+    /uploads mount stays uncompressed by content type, same
     rationale as the parquet/attachments exclusions in app/main.py.
     Re-gzipping burns CPU on the event loop for no size win.
     """

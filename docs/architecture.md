@@ -1334,6 +1334,13 @@ The `/api/query` endpoint enforces a strict SQL allowlist:
   `CREATE`, `ATTACH`, `DETACH`, `LOAD`, `INSTALL`, `COPY`, `PRAGMA`, file functions
   (`read_parquet`, `read_csv`, `glob`, etc.), URL schemes (`s3://`, `gcs://`, `http://`),
   and multi-statement separator (`;`).
+- Function calls are also refused by name on DuckDB's own parse tree
+  (`json_serialize_sql`), so spacing, quoting or case cannot hide one: file readers and
+  listers (`glob`, `read_*`, `parquet_*`, `sniff_csv`, `*_scan`), engine introspection
+  (`duckdb_*`, `pragma_*`, `which_secret`), attach/scan functions of the database
+  extensions, and SQL passed as a string (`query`, `json_execute_serialized_sql`). A
+  statement DuckDB will not serialize falls back to a text scan that tolerates any
+  separator between the name and its parenthesis. The hybrid engine runs the same check.
 - Table-level RBAC: forbidden views are detected by word-boundary regex match against
   the SQL text. Query is rejected if user lacks access to any referenced table.
 - Analytics DB opened in `read_only=True` mode per request.

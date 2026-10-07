@@ -344,7 +344,6 @@ class TestAuthMethodOptionsAreImplemented:
     """
 
     TEMPLATES = (
-        "app/web/templates/admin_mcp_sources.html",
         "app/web/templates/admin_mcp_source_detail.html",
     )
 

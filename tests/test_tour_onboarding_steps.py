@@ -516,7 +516,7 @@ def test_explore_your_library_is_completed_by_visiting_the_library():
     # listing and an API poll (Task 2), neither of which is "looking at the
     # page" (see that module's docstring).
     router = Path("app/web/router.py").read_text(encoding="utf-8")
-    handler = router.split("async def _render_library(", 1)[1].split("\nasync def ", 1)[0]
+    handler = router.split("\ndef _render_library(", 1)[1].split("\n@router.", 1)[0]
     assert "mark_journey(auth.account_id, explored_stack=True)" in handler
 
 

@@ -92,6 +92,7 @@ def _reap_dead_pid_leftovers(target_path: str) -> None:
 # env for tests; defaults sit in the "one flaky network blip" window.
 _RETRY_ATTEMPTS = int(os.environ.get("AGNES_STREAM_RETRIES", "3"))
 _RETRY_BACKOFFS_S = (0.3, 1.0, 3.0)  # seconds before attempt 2, 3, 4
+_IDENTITY_ENCODING = {"Accept-Encoding": "identity"}
 
 # Long-running query timeout. /api/query forwards to BigQuery for remote
 # tables, where SELECTs routinely run for minutes. The default 30s HTTP
@@ -831,7 +832,7 @@ def _probe_range_support(client: httpx.Client, path: str) -> tuple[int, bool]:
     except Exception:
         pass
     try:
-        with client.stream("GET", path, headers={"Range": "bytes=0-0"}) as resp:
+        with client.stream("GET", path, headers={"Range": "bytes=0-0", **_IDENTITY_ENCODING}) as resp:
             status = getattr(resp, "status_code", 0)
             if status not in (200, 206):
                 return (0, False)
@@ -918,7 +919,7 @@ def _download_chunk(
     if have and have >= range_len:
         return
     resume = have > 0
-    headers = {"Range": f"bytes={start + have}-{end}"}
+    headers = {"Range": f"bytes={start + have}-{end}", **_IDENTITY_ENCODING}
     with client.stream("GET", path, headers=headers) as response:
         if response.status_code == 416:
             # Our offset doesn't line up with what the server has. Don't
@@ -1109,7 +1110,7 @@ def _download_single_stream(
             except OSError:
                 have = 0
         resume = have > 0
-        headers = {"Range": f"bytes={have}-"} if resume else None
+        headers = {"Range": f"bytes={have}-", **_IDENTITY_ENCODING} if resume else dict(_IDENTITY_ENCODING)
         try:
             with client.stream("GET", path, headers=headers) as response:
                 if resume and response.status_code == 416:

@@ -58,7 +58,7 @@ import logging
 import os
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
@@ -75,6 +75,8 @@ _STATE_FILE = "state.json"
 #: bounded, low-round-trip-count batch), not a tunable — TCRD-296 review:
 #: no speculative config knob for a value nothing has yet needed to change.
 _DEFAULT_CHUNK_BATCH_SIZE = 500
+_DEFAULT_MAX_CHUNKS = 300_000
+_MAX_ARTIFACT_BYTES = 2 * 1024**3
 
 
 def artifacts_dir() -> Path:
@@ -135,6 +137,22 @@ def _list_corpora() -> List[Dict[str, Any]]:
     from src.repositories import file_corpora_repo
 
     return file_corpora_repo().list_all()
+
+
+def _count_chunks(corpus_id: str) -> int:
+    from src.repositories import corpus_chunks_repo
+
+    return corpus_chunks_repo().count_for_corpora([corpus_id])
+
+
+def max_chunks() -> int:
+    from app.instance_config import get_value
+
+    raw = get_value("knowledge", "packaging", "max_chunks", default=_DEFAULT_MAX_CHUNKS)
+    try:
+        return max(int(raw), 0)
+    except (TypeError, ValueError):
+        return _DEFAULT_MAX_CHUNKS
 
 
 # ── state ──────────────────────────────────────────────────────────────────
@@ -274,6 +292,40 @@ def build_artifact(corpus_id: str, *, batch_size: int = _DEFAULT_CHUNK_BATCH_SIZ
     }
 
 
+def _withdraw_oversized(
+    corpus_id: str,
+    state: Dict[str, Any],
+    *,
+    chunks: Optional[int],
+    size_bytes: Optional[int] = None,
+    chunk_cap: Optional[int] = None,
+    fingerprint: Optional[str] = None,
+) -> None:
+    (artifacts_dir() / f"{corpus_id}.duckdb").unlink(missing_ok=True)
+    entry: Dict[str, Any] = {
+        "skipped_reason": "too_large",
+        "chunks": chunks,
+        "checked_at": datetime.now(UTC).isoformat(),
+    }
+    if chunk_cap is not None:
+        entry["max_chunks"] = chunk_cap
+    if size_bytes is not None:
+        entry["size_bytes"] = size_bytes
+        entry["max_artifact_bytes"] = _MAX_ARTIFACT_BYTES
+    if fingerprint is not None:
+        entry["fingerprint"] = fingerprint
+    state[corpus_id] = entry
+    _save_state(state)
+    logger.warning(
+        "knowledge packaging: %s withdrawn as too large (chunks=%s, bytes=%s; max_chunks=%s, max_bytes=%d)",
+        corpus_id,
+        chunks,
+        size_bytes,
+        chunk_cap if chunk_cap is not None else max_chunks(),
+        _MAX_ARTIFACT_BYTES,
+    )
+
+
 def run_packaging_pass(
     *,
     deadline: Optional[float] = None,
@@ -310,6 +362,7 @@ def run_packaging_pass(
     summary: Dict[str, Any] = {
         "built": [],
         "skipped": [],
+        "skipped_too_large": [],
         "pruned": [],
         "errors": [],
         "interrupted_reason": None,
@@ -318,6 +371,7 @@ def run_packaging_pass(
     live_ids: set[str] = set()
     corpora = _list_corpora()
     interrupted = False
+    cap = max_chunks()
     for corpus in corpora:
         if deadline is not None and time.monotonic() >= deadline:
             interrupted = True
@@ -331,12 +385,33 @@ def run_packaging_pass(
         cid = corpus["id"]
         live_ids.add(cid)
         try:
+            chunk_count = _count_chunks(cid)
+            if chunk_count > cap:
+                _withdraw_oversized(cid, state, chunks=chunk_count, chunk_cap=cap)
+                summary["skipped_too_large"].append(cid)
+                continue
             fp = corpus_fingerprint(cid, batch_size=batch_size)
             prior = state.get(cid) or {}
-            if prior.get("fingerprint") == fp and (artifacts_dir() / f"{cid}.duckdb").exists():
-                summary["skipped"].append(cid)
-                continue
+            artifact = artifacts_dir() / f"{cid}.duckdb"
+            if prior.get("fingerprint") == fp:
+                if prior.get("skipped_reason") == "too_large":
+                    summary["skipped_too_large"].append(cid)
+                    continue
+                if artifact.exists():
+                    size_bytes = artifact.stat().st_size
+                    if size_bytes > _MAX_ARTIFACT_BYTES:
+                        _withdraw_oversized(
+                            cid, state, chunks=prior.get("chunks"), size_bytes=size_bytes, fingerprint=fp
+                        )
+                        summary["skipped_too_large"].append(cid)
+                        continue
+                    summary["skipped"].append(cid)
+                    continue
             info = build_artifact(cid, batch_size=batch_size)
+            if info["size_bytes"] > _MAX_ARTIFACT_BYTES:
+                _withdraw_oversized(cid, state, chunks=info["chunks"], size_bytes=info["size_bytes"], fingerprint=fp)
+                summary["skipped_too_large"].append(cid)
+                continue
             state[cid] = dict(info, fingerprint=fp)
             summary["built"].append(cid)
             _save_state(state)  # checkpoint immediately — see docstring

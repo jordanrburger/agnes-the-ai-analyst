@@ -7,6 +7,7 @@
       "chrome": "admin",
       "guard": "knowledge_digests",
       "admin": true,
+      "legacy": false,
       "stylesheets": ["css/icon_btn.css", "css/knowledge_digests.css"]
     },
     {
@@ -15,6 +16,7 @@
       "title": "Data package",
       "chrome": "admin",
       "admin": true,
+      "legacy": false,
       "entity": "data_package",
       "stylesheets": ["css/section_card.css", "css/admin_package_detail.css"]
     },
@@ -24,6 +26,7 @@
       "title": "Data Packages",
       "chrome": "admin",
       "admin": true,
+      "legacy": false,
       "section_tabs": true,
       "stylesheets": [
         "css/filter_toolbar.css",
@@ -37,6 +40,7 @@
       "title": "MCP sources",
       "chrome": "admin",
       "admin": true,
+      "legacy": false,
       "stylesheets": ["css/icon_btn.css", "css/admin_mcp_sources.css"]
     },
     {
@@ -45,6 +49,7 @@
       "title": "Tool grants",
       "chrome": "admin",
       "admin": true,
+      "legacy": false,
       "entity": "mcp_tool"
     },
     {
@@ -56,8 +61,16 @@
       "section_tabs": true
     },
     {
-      "path": "/admin/studio",
+      "path": "/admin/datasource-credentials",
       "spa": false,
+      "title": "Instance secrets",
+      "chrome": "admin",
+      "admin": true
+    },
+    {
+      "path": "/admin/studio",
+      "spa": true,
+      "legacy": false,
       "title": "Studio",
       "chrome": "app",
       "guard": "studio",
@@ -65,25 +78,28 @@
     },
     {
       "path": "/admin/studio/suggestions",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Studio suggestions",
       "chrome": "admin",
       "guard": "studio",
       "admin": true,
-      "stylesheets": ["css/icon_btn.css", "css/admin_studio_suggestions.css"]
+      "stylesheets": ["css/icon_btn.css"]
     },
     {
       "path": "/admin/issues",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Issue reports",
       "chrome": "admin",
       "guard": "issue_reports",
       "admin": true,
-      "stylesheets": ["css/filter_toolbar.css", "css/issue_pages.css"]
+      "stylesheets": ["css/filter_toolbar.css"]
     },
     {
       "path": "/admin/store",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Store moderation",
       "chrome": "admin",
       "guard": "store_moderation",
@@ -95,6 +111,7 @@
       "title": "Store lint",
       "chrome": "admin",
       "admin": true,
+      "legacy": false,
       "stylesheets": ["css/admin_store_lint.css"]
     },
     {
@@ -115,16 +132,17 @@
     },
     {
       "path": "/admin/tokens",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Access tokens",
       "chrome": "admin",
       "admin": true,
-      "section_tabs": true,
-      "stylesheets": ["css/admin_tokens.css"]
+      "section_tabs": true
     },
     {
       "path": "/agents/schedules",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Schedules",
       "chrome": "app",
       "guard": "agent_profiles",
@@ -132,7 +150,8 @@
     },
     {
       "path": "/artifacts/design-systems",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Design systems",
       "chrome": "app",
       "guard": "artifacts",
@@ -140,7 +159,8 @@
     },
     {
       "path": "/admin/sync",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Sync",
       "chrome": "admin",
       "admin": true,
@@ -148,7 +168,8 @@
     },
     {
       "path": "/admin/marketplaces",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Marketplaces",
       "chrome": "admin",
       "admin": true
@@ -191,15 +212,25 @@
       "admin": false
     },
     {
-      "path": "/admin/database",
+      "path": "/documentation/{slug}",
       "spa": false,
+      "title": "Documentation",
+      "chrome": "app",
+      "admin": false,
+      "entity": "doc_page"
+    },
+    {
+      "path": "/admin/database",
+      "spa": true,
+      "legacy": false,
       "title": "Database backend",
       "chrome": "admin",
       "admin": true
     },
     {
       "path": "/me/memory-mining",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Memory mining",
       "chrome": "app",
       "admin": false,
@@ -207,7 +238,8 @@
     },
     {
       "path": "/me/issues",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "My reports",
       "chrome": "app",
       "guard": "issue_reports",
@@ -238,7 +270,8 @@
       "spa": true,
       "title": "My connections",
       "chrome": "app",
-      "admin": false
+      "admin": false,
+      "legacy": false
     },
     {
       "path": "/connections/{source_id}",
@@ -246,12 +279,14 @@
       "title": "Connection",
       "chrome": "app",
       "admin": false,
+      "legacy": false,
       "entity": "mcp_source",
       "detail_back": "mcp_source"
     },
     {
       "path": "/admin/semantic-sources",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Semantic sources",
       "chrome": "admin",
       "admin": true,

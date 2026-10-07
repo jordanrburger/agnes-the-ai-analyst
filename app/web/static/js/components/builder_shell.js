@@ -572,10 +572,12 @@
     if (pv.busy) {
       var streamed = visibleStream(pv.stream);
       var label = window.BuilderPreview.phaseLabel(pv.phase);
+      var trail = window.BuilderPreview.activityTrail(pv.ran);
+      var running = pv.phase.kind === 'tool' || pv.phase.kind === 'tool_input' ? label : '';
       rows.push(streamed
         ? { role: 'assistant', text: streamed, markdown: true, busy: true,
-            phase: pv.phase.kind === 'tool' || pv.phase.kind === 'tool_input' ? label : '' }
-        : { role: 'assistant', text: label, busy: true, slow: true });
+            phase: [running, trail].filter(Boolean).join(' · ') }
+        : { role: 'assistant', text: [label, trail].filter(Boolean).join(' · '), busy: true, slow: true });
     }
     var transcript = rows.length || pv.err
       ? conversation({ id: o.id, rows: rows, err: pv.err })

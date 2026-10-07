@@ -20,6 +20,7 @@ import json
 import statistics
 import sys
 from collections import defaultdict
+from collections.abc import Iterable
 from pathlib import Path
 
 # pytest's default `norecursedirs` that can occur in this repo.
@@ -27,11 +28,12 @@ NORECURSE = (".*", "*.egg", "build", "dist", "node_modules", "venv")
 PATTERNS = ("test_*.py", "*_test.py")
 
 
-def discover(roots: list[str], ignore: list[str]) -> list[str]:
+def discover(roots: list[str], ignore: list[str], base: Path = Path()) -> list[str]:
     ignored = [Path(p) for p in ignore]
     found = []
     for root in roots:
-        for path in sorted(Path(root).rglob("*.py")):
+        for absolute in sorted((base / root).rglob("*.py")):
+            path = absolute.relative_to(base)
             if not any(fnmatch.fnmatch(path.name, pattern) for pattern in PATTERNS):
                 continue
             if any(fnmatch.fnmatch(part, pattern) for part in path.parent.parts for pattern in NORECURSE):
@@ -51,6 +53,17 @@ def file_weights(files: list[str], durations: dict[str, float]) -> dict[str, flo
     return {f: measured.get(f, fallback) for f in files}
 
 
+def weights_for(
+    roots: list[str], ignore: list[str], durations: dict[str, float], base: Path = Path()
+) -> dict[str, float]:
+    return file_weights(discover(roots, ignore, base), durations)
+
+
+def restrict(weights: dict[str, float], only: Iterable[str]) -> dict[str, float]:
+    wanted = set(only)
+    return {path: weight for path, weight in weights.items() if path in wanted}
+
+
 def pack(weights: dict[str, float], splits: int) -> list[list[str]]:
     shards: list[list[str]] = [[] for _ in range(splits)]
     loads = [0.0] * splits
@@ -67,13 +80,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--group", type=int, required=True, help="1-based shard index")
     parser.add_argument("--durations", default=".test_durations")
     parser.add_argument("--ignore", action="append", default=[])
+    parser.add_argument("--only", help="file listing the test paths to shard; others are left out")
     parser.add_argument("roots", nargs="+")
     args = parser.parse_args(argv)
     if not 1 <= args.group <= args.splits:
         parser.error(f"--group must be within 1..{args.splits}")
 
     durations = json.loads(Path(args.durations).read_text())
-    shard = pack(file_weights(discover(args.roots, args.ignore), durations), args.splits)[args.group - 1]
+    weights = weights_for(args.roots, args.ignore, durations)
+    if args.only is not None:
+        weights = restrict(weights, Path(args.only).read_text().split())
+    shard = pack(weights, args.splits)[args.group - 1]
     sys.stdout.write("".join(f"{path}\n" for path in shard))
     return 0
 

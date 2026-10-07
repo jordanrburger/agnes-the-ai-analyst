@@ -9,9 +9,9 @@ from pathlib import Path
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import FileResponse
 
 from app.auth.dependencies import _get_db, get_current_user
+from app.file_response import DisconnectAwareFileResponse
 from app.utils import get_data_dir as _get_data_dir
 from src.audit_helpers import client_kind_from_user, identity_for_audit
 from src.identifier_validation import _SAFE_QUOTED_IDENTIFIER
@@ -118,7 +118,7 @@ def _serve_part_self_describing(file_path: Path, etag: str, *, is_range_request:
     same staleness exposure; closing it needs a different mechanism.
     """
     if is_range_request or file_path.stat().st_size > _SELF_DESCRIBING_MAX_BYTES:
-        return FileResponse(
+        return DisconnectAwareFileResponse(
             path=file_path,
             filename=file_path.name,
             media_type="application/octet-stream",
@@ -440,7 +440,7 @@ async def download_table(
             file_path, etag, is_range_request=bool(request.headers.get("range"))
         )
 
-    return FileResponse(
+    return DisconnectAwareFileResponse(
         path=file_path,
         filename=f"{table_id}.parquet",
         media_type="application/octet-stream",
