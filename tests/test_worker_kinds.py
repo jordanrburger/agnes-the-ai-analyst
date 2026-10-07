@@ -110,6 +110,7 @@ class TestRegisterAllKinds:
         "artifacts-usage-telemetry-flush",
         "artifacts-usage-daily",
         "wallet-reconcile",
+        "admin-queue-notifications",
         "wallet-catalog-sync",
         "agent-job-deliveries",
         "artifacts-refresh",

@@ -20126,7 +20126,9 @@ export interface paths {
          *
          *     Only your own items. Page with ``before=<next_cursor>``; ``next_cursor``
          *     is null on the last page. Each item says why you got it (``reason``)
-         *     and, when there is one, where to act (``url``).
+         *     and, when there is one, where to act (``url``). ``resolved_at`` is set
+         *     once the work behind the item was handled, by you or someone else; a
+         *     handled item no longer counts as unread and ``unread=true`` leaves it out.
          */
         get: operations["list_notifications_api_notifications_get"];
         put?: never;
@@ -20168,7 +20170,7 @@ export interface paths {
         };
         /**
          * Unread Count
-         * @description How many of your notifications are unread.
+         * @description How many of your notifications are unread and not yet handled.
          */
         get: operations["unread_count_api_notifications_unread_count_get"];
         put?: never;
@@ -24975,8 +24977,8 @@ export interface paths {
         };
         /**
          * Wallet Status
-         * @description The calling agent's Spending Mandate: task, remaining and outstanding USD, and recent Wallet
-         *     Purchases. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`).
+         * @description The calling agent's Spending Mandate: task, remaining and outstanding USD, recent Wallet
+         *     Purchases, and the wallet's network with whether it spends real or test funds. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`).
          */
         get: operations["wallet_status_api_v1_wallet_status_get"];
         put?: never;
@@ -38354,6 +38356,8 @@ export interface components {
             read_at?: string | null;
             /** Reason */
             reason: string;
+            /** Resolved At */
+            resolved_at?: string | null;
             /** Target Id */
             target_id?: string | null;
             /** Target Type */
@@ -43822,8 +43826,28 @@ export interface components {
         };
         /** WalletStatusView */
         WalletStatusView: {
+            /**
+             * Funds
+             * @description `real` when purchases spend real USDC (mainnet), `test` on a testnet.
+             */
+            funds?: string | null;
             /** Mandate Id */
             mandate_id: string | null;
+            /**
+             * Network
+             * @description The instance wallet's network key: `base` or `base-sepolia`.
+             */
+            network?: string | null;
+            /**
+             * Network Caip2
+             * @description The same network as a CAIP-2 id, e.g. `eip155:8453`.
+             */
+            network_caip2?: string | null;
+            /**
+             * Network Label
+             * @description Human-readable network, e.g. `Base mainnet`.
+             */
+            network_label?: string | null;
             /** Outstanding Usd */
             outstanding_usd: string;
             /** Recent */

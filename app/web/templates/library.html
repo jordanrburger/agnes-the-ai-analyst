@@ -425,14 +425,14 @@
                  about the person), and `Organization` is simply gone — this cell
                  already reads "Your organization" for an organization-published
                  row, so the chip repeated it. #}
-              <td><span class="lib-owner-name">{{ c.owner_label }}</span></td>
+              <td class="lib-cell-owner"><span class="lib-owner-name">{{ c.owner_label }}</span></td>
               {# Sharing is the control, not just a read-out: on something the
                  caller owns the badge IS the button that opens the sharing
                  dialog (chevron + hover state say so). On something shared WITH
                  them it stays a plain badge whose tooltip explains that only the
                  owner can change access — a control that can't act is worse than
                  no control. #}
-              <td>
+              <td class="lib-cell-sharing">
                 {# `private` maps onto the sprite's `lock` 1:1; `shared`/`workspace`
                    keep their bespoke three-node glyph inline — the sprite carries
                    no share-graph icon, and `users` would change what this says
@@ -2175,6 +2175,27 @@
   @media (max-width: 1220px) {
     html[data-ui-layout="rail"] .lib-tablewrap { overflow-x: auto; }
   }
+  @media (max-width: 560px) {
+    .lib-table { min-width: 0; }
+    .lib-table col.lib-col-owner,
+    .lib-table col.lib-col-sharing,
+    .lib-table col.lib-col-usage { width: 0; }
+    .lib-table :is(th, td):is(.lib-cell-owner, .lib-cell-sharing, .lib-cell-usage) {
+      padding: 0; border-left: 0; border-right: 0; overflow: hidden; visibility: hidden;
+    }
+    .lib-table col.lib-col-actions { width: 48px; }
+    .lib-table :is(th, td).lib-cell-actions { padding-left: 8px; padding-right: 8px; }
+    .lib-slot--stack { width: 32px; }
+    .lib-slot--stack .lib-stackpill { height: 32px; padding: 0; font-size: 0; gap: 0; }
+    .lib-slot--stack .lib-stackpill svg { width: 14px; height: 14px; }
+    .lib-group .fbar-group__hint {
+      flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .lib-name-title {
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+      white-space: normal; overflow-wrap: anywhere;
+    }
+  }
 </style>
 {% endblock %}
 
@@ -2977,12 +2998,12 @@
                 Name <span class="lib-sort__dir" aria-hidden="true"></span>
               </button>
             </th>
-            <th scope="col" aria-sort="none">
+            <th scope="col" class="lib-cell-owner" aria-sort="none">
               <button type="button" class="lib-sort" data-sort-key="owner" data-sort-first="asc" data-sort-label="owner">
                 Owner <span class="lib-sort__dir" aria-hidden="true"></span>
               </button>
             </th>
-            <th scope="col" aria-sort="none">
+            <th scope="col" class="lib-cell-sharing" aria-sort="none">
               <button type="button" class="lib-sort" data-sort-key="sharing" data-sort-first="asc" data-sort-label="sharing">
                 Sharing <span class="lib-sort__dir" aria-hidden="true"></span>
               </button>
@@ -2993,7 +3014,7 @@
                column whose content is self-describing does not need a word;
                the header stays for the grid, screen readers get the name. #}
             {% if destination and destination.key == 'marketplace' %}
-            <th scope="col" title="Last 30 days">Usage</th>
+            <th scope="col" class="lib-cell-usage" title="Last 30 days">Usage</th>
             {% endif %}
             <th scope="col" class="lib-cell-actions"><span class="lib-sr">Access</span></th>
           </tr>

@@ -7,7 +7,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-_COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at"
+_COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at, resolved_at"
 
 
 class NotificationsInboxPgRepository:
@@ -54,6 +54,66 @@ class NotificationsInboxPgRepository:
             )
             return bool(result.rowcount)
 
+    def upsert_rolling(
+        self,
+        *,
+        user_id: str,
+        kind: str,
+        title: str,
+        event_key: str,
+        rearm: bool,
+        body: str | None = None,
+        url: str | None = None,
+        target_type: str | None = None,
+        target_id: str | None = None,
+    ) -> bool:
+        with self._engine.begin() as conn:
+            existing = conn.execute(
+                sa.text("SELECT resolved_at FROM notifications WHERE user_id = :uid AND event_key = :ek FOR UPDATE"),
+                {"uid": user_id, "ek": event_key},
+            ).first()
+            announce = bool(rearm) or (existing is not None and existing[0] is not None)
+            row = conn.execute(
+                sa.text(
+                    "INSERT INTO notifications "
+                    "(id, user_id, kind, title, body, url, target_type, target_id, event_key) "
+                    "SELECT CAST(:id AS text), CAST(:uid AS text), CAST(:kind AS text), CAST(:title AS text), "
+                    "CAST(:body AS text), CAST(:url AS text), CAST(:tt AS text), CAST(:tid AS text), CAST(:ek AS text) "
+                    "WHERE EXISTS (SELECT 1 FROM users WHERE id = :uid) "
+                    "ON CONFLICT (user_id, event_key) DO UPDATE SET "
+                    "kind = EXCLUDED.kind, title = EXCLUDED.title, body = EXCLUDED.body, url = EXCLUDED.url, "
+                    "target_type = EXCLUDED.target_type, target_id = EXCLUDED.target_id, "
+                    "read_at = CASE WHEN :rearm THEN NULL ELSE notifications.read_at END, "
+                    "resolved_at = NULL, "
+                    "created_at = CASE WHEN :rearm THEN now() ELSE notifications.created_at END "
+                    "RETURNING (xmax = 0) AS inserted"
+                ),
+                {
+                    "id": uuid.uuid4().hex,
+                    "uid": user_id,
+                    "kind": kind,
+                    "title": title,
+                    "body": body,
+                    "url": url,
+                    "tt": target_type,
+                    "tid": target_id,
+                    "ek": event_key,
+                    "rearm": announce,
+                },
+            ).first()
+        return row is not None and (bool(row[0]) or announce)
+
+    def resolve_except(self, event_key: str, keep_user_ids: list[str]) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE notifications SET resolved_at = now() "
+                    "WHERE event_key = :ek AND resolved_at IS NULL AND NOT (user_id = ANY(CAST(:keep AS text[])))"
+                ),
+                {"ek": event_key, "keep": list(keep_user_ids)},
+            )
+            return int(result.rowcount or 0)
+
     def list_for_user(
         self,
         user_id: str,
@@ -65,7 +125,7 @@ class NotificationsInboxPgRepository:
         clauses = ["user_id = :uid"]
         params: dict[str, Any] = {"uid": user_id, "limit": limit}
         if unread_only:
-            clauses.append("read_at IS NULL")
+            clauses.append("read_at IS NULL AND resolved_at IS NULL")
         if before is not None:
             clauses.append("(created_at, id) < (:before_at, :before_id)")
             params["before_at"], params["before_id"] = before
@@ -80,7 +140,10 @@ class NotificationsInboxPgRepository:
         with self._engine.connect() as conn:
             return int(
                 conn.execute(
-                    sa.text("SELECT count(*) FROM notifications WHERE user_id = :uid AND read_at IS NULL"),
+                    sa.text(
+                        "SELECT count(*) FROM notifications "
+                        "WHERE user_id = :uid AND read_at IS NULL AND resolved_at IS NULL"
+                    ),
                     {"uid": user_id},
                 ).scalar()
                 or 0
@@ -102,9 +165,17 @@ class NotificationsInboxPgRepository:
             result = conn.execute(
                 sa.text(
                     "UPDATE notifications SET read_at = now() "
-                    "WHERE user_id = :uid AND read_at IS NULL AND created_at <= now()"
+                    "WHERE user_id = :uid AND read_at IS NULL AND resolved_at IS NULL AND created_at <= now()"
                 ),
                 {"uid": user_id},
+            )
+            return int(result.rowcount or 0)
+
+    def resolve(self, event_key: str) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("UPDATE notifications SET resolved_at = now() WHERE event_key = :ek AND resolved_at IS NULL"),
+                {"ek": event_key},
             )
             return int(result.rowcount or 0)
 

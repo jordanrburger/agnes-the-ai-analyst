@@ -98,6 +98,7 @@ def test_the_label_reads_correctly(tools, groups, expected):
       var draft = {{ groups: {json.dumps([{"id": g, "name": g} for g in groups])} }};
       var TOOLS = {json.dumps([{"name": n, "read_only": r} for n, r in tools])};
       function enabledTools() {{ return TOOLS; }}
+      function needsSignIn() {{ return false; }}
       {body}
       process.stdout.write(registerLabel());
     """

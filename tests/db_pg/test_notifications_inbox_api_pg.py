@@ -80,6 +80,7 @@ def test_list_returns_only_the_callers_items_with_a_reason(env):
         "target_id",
         "created_at",
         "read_at",
+        "resolved_at",
     }
 
 
@@ -269,3 +270,14 @@ def test_a_stack_surface_connector_token_is_allowed(env):
     token = _pat(env["analyst"]["id"], env["analyst"]["email"], surface="stack")
     assert env["c"].post(f"{_BASE}/read-all", headers=_h(token)).status_code == 200
     assert env["c"].get(f"{_BASE}/unread-count", headers=_h(token)).status_code == 200
+
+
+def test_a_handled_item_is_listed_with_resolved_at_and_not_counted_unread(env):
+    _seed(env, env["analyst"], 2)
+    c, h = env["c"], env["analyst_h"]
+    env["repo"].resolve("k0")
+    items = {i["title"]: i for i in c.get(_BASE, headers=h).json()["items"]}
+    assert items["Item 0"]["resolved_at"] is not None and items["Item 0"]["read_at"] is None
+    assert items["Item 1"]["resolved_at"] is None
+    assert c.get(f"{_BASE}/unread-count", headers=h).json() == {"count": 1}
+    assert [i["title"] for i in c.get(_BASE, params={"unread": "true"}, headers=h).json()["items"]] == ["Item 1"]
