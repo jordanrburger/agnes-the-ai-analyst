@@ -50,7 +50,7 @@ import logging
 import os
 import re
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -792,7 +792,16 @@ async def _create_agent_response_impl(
     with _abandon_run_on_dispatch_failure(None if durable else run_id):
         if durable:
             status_code, result_body = await _durable_agent_response(
-                body, user, agent, run_id, effective_input, origin, timeout_s, request_id, response
+                body,
+                user,
+                agent,
+                run_id,
+                effective_input,
+                origin,
+                timeout_s,
+                request_id,
+                response,
+                lambda accepted: _fulfil_idempotency(idem_key, user, agent, request_hash, accepted, 202),
             )
         elif body.background:
             fresh_payload = {
@@ -987,19 +996,43 @@ async def _create_agent_response_impl(
 
     response.status_code = status_code
 
-    if idem_key:
-        idempotency_repo().fulfill(
-            idem_key,
-            user["id"],
-            agent["id"],
-            request_hash,
-            json.dumps(result_body),
-            status_code,
-            # A 503 is a service fault, not the request's answer: replayed briefly, not for the day.
-            ttl_s=_SERVICE_FAULT_REPLAY_TTL_S if status_code == 503 else _idempotency_ttl_s(),
-        )
+    _fulfil_idempotency(idem_key, user, agent, request_hash, result_body, status_code)
 
     return result_body
+
+
+def _fulfil_idempotency(
+    idem_key: str | None, user: dict, agent: dict, request_hash: str, result_body: dict, status_code: int
+) -> None:
+    if not idem_key:
+        return
+    idempotency_repo().fulfill(
+        idem_key,
+        user["id"],
+        agent["id"],
+        request_hash,
+        json.dumps(result_body),
+        status_code,
+        ttl_s=_SERVICE_FAULT_REPLAY_TTL_S if status_code == 503 else _idempotency_ttl_s(),
+    )
+
+
+async def _outlast_cancellation(future: asyncio.Future) -> Any:
+    while not future.done():
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait({future})
+    if future.cancelled() or future.exception() is not None:
+        return None
+    return future.result()
+
+
+def _accept_despite_cancellation(fulfil_accepted: Callable[[dict], None], accepted: dict) -> None:
+    try:
+        fulfil_accepted(accepted)
+    except Exception:
+        logger.warning(
+            "agent job %s: could not record the accepted response of a cancelled request", accepted, exc_info=True
+        )
 
 
 async def _durable_agent_response(
@@ -1012,6 +1045,7 @@ async def _durable_agent_response(
     timeout_s: int,
     request_id: str,
     response: Response,
+    fulfil_accepted: Callable[[dict], None],
 ) -> tuple[int, dict]:
     payload: dict[str, Any] = {
         "mode": "fresh",
@@ -1026,15 +1060,30 @@ async def _durable_agent_response(
     if body.mandate is not None:
         payload["mandate"] = body.mandate.model_dump()
         payload["mandate_id"] = uuid.uuid4().hex
+    create = asyncio.ensure_future(asyncio.to_thread(agent_jobs.create_job, payload, run_id=run_id))
+    cancelled: asyncio.CancelledError | None = None
     with _abandon_run_on_dispatch_failure(run_id):
-        job = await asyncio.to_thread(agent_jobs.create_job, payload, run_id=run_id)
+        try:
+            job = await asyncio.shield(create)
+        except asyncio.CancelledError as exc:
+            job = await _outlast_cancellation(create)
+            if job is None:
+                raise
+            cancelled = exc
     accepted: dict = {"job_id": job["id"]}
     if run_id:
         accepted["run_id"] = job.get("run_id") or run_id
+    if cancelled is not None:
+        _accept_despite_cancellation(fulfil_accepted, accepted)
+        raise cancelled
     if body.background:
         return 202, accepted
     loop = asyncio.get_running_loop()
-    finished = await agent_jobs.wait_for_terminal(job["id"], loop.time() + timeout_s)
+    try:
+        finished = await agent_jobs.wait_for_terminal(job["id"], loop.time() + timeout_s)
+    except asyncio.CancelledError:
+        _accept_despite_cancellation(fulfil_accepted, accepted)
+        raise
     if finished is None:
         return 202, accepted
     return _durable_sync_response(finished, agent, request_id, body.response_format, response)
