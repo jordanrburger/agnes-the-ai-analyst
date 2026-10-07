@@ -138,11 +138,16 @@ def test_access_policy_body_refuses_the_spaced_call():
 
 LONG_PADDING = " AND " + " AND ".join(f"c{i} = {i}" for i in range(2500))
 
-FALLBACK_OPERATOR_USES = [
+FALLBACK_PARENTHESISED_OPERATOR_USES = [
     "SELECT * FROM t WHERE filename GLOB ('*.csv')" + LONG_PADDING,
     "SELECT * FROM t WHERE \"filename\" GLOB ('*.csv')" + LONG_PADDING,
     "SELECT * FROM t WHERE (filename) GLOB ('*.csv')" + LONG_PADDING,
     "SELECT * FROM t WHERE filename /* c */ GLOB ('*.csv')" + LONG_PADDING,
+]
+
+FALLBACK_BARE_OPERATOR_USES = [
+    "SELECT * FROM t WHERE filename GLOB '*.csv'" + LONG_PADDING,
+    "SELECT * FROM t WHERE (filename GLOB '*.csv')" + LONG_PADDING,
 ]
 
 FALLBACK_CALLS = [
@@ -154,11 +159,21 @@ FALLBACK_CALLS = [
     "SELECT * FROM t AS \"glob\" ('*')" + LONG_PADDING,
     "SELECT * FROM t WHERE x = 'a' AND y IN (SELECT file FROM \"glob\"('*'))" + LONG_PADDING,
     "SELECT * FROM t WHERE x = glob ('*')" + LONG_PADDING,
+    "SELECT * FROM (SELECT 1) AS s, glob ('*') WHERE TRUE" + LONG_PADDING,
+    "SELECT * FROM (SELECT 1) s(a), (glob ('*')) WHERE TRUE" + LONG_PADDING,
 ]
 
 
-@pytest.mark.parametrize("sql", FALLBACK_OPERATOR_USES)
-def test_long_statement_with_a_parenthesised_glob_operand_is_accepted(sql):
+@pytest.mark.parametrize("sql", FALLBACK_PARENTHESISED_OPERATOR_USES)
+def test_long_statement_with_a_parenthesised_glob_operand_is_refused(sql):
+    from app.api.query import _MAX_ORACLE_SQL_CHARS
+
+    assert len(sql) > _MAX_ORACLE_SQL_CHARS
+    assert _refused_function_call(sql.lower()) == "glob"
+
+
+@pytest.mark.parametrize("sql", FALLBACK_BARE_OPERATOR_USES)
+def test_long_statement_with_a_bare_glob_operand_is_accepted(sql):
     from app.api.query import _MAX_ORACLE_SQL_CHARS
 
     assert len(sql) > _MAX_ORACLE_SQL_CHARS
