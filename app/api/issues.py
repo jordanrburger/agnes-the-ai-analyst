@@ -46,6 +46,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
+from app.file_response import DisconnectAwareFileResponse
 from app.services.issue_file_links import size_in_mb
 from app.utils import get_data_dir
 from src import url_safety
@@ -1375,8 +1376,14 @@ def _link_not_found() -> HTTPException:
     return _err(404, "issue_not_found", "no such file")
 
 
-@router.get("/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}")
-async def download_linked_upload(issue_id: str, upload_id: str, expires: str, signature: str):
+@router.get(
+    "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}",
+    response_class=DisconnectAwareFileResponse,
+    responses={200: {"content": {"application/octet-stream": {}}}},
+)
+async def download_linked_upload(
+    issue_id: str, upload_id: str, expires: str, signature: str
+) -> DisconnectAwareFileResponse:
     """Download a reporter's file through the signed link its comment carried to support.
 
     **No login, on purpose.** A file over the support transport's attachment
@@ -1423,7 +1430,7 @@ async def download_linked_upload(issue_id: str, upload_id: str, expires: str, si
         resource=issue_id,
         params={"upload_id": upload_id, "comment_id": str(upload["comment_id"])},
     )
-    return FileResponse(
+    return DisconnectAwareFileResponse(
         path,
         media_type="application/octet-stream",
         headers={

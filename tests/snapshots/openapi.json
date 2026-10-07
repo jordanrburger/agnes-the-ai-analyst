@@ -94332,9 +94332,7 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
-              }
+              "application/octet-stream": {}
             },
             "description": "Successful Response"
           },
