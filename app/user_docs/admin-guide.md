@@ -203,7 +203,10 @@ the worker, the API or the gateway without host access. Use it after a
 change that needs a restart, or to free a job queue that a stuck job is
 holding: cancel that job's run first, then restart the worker. Each
 process shuts down the way a deploy stops it and is back within about a
-minute. On an instance that runs everything in one process, restarting
+minute. You can restart only the workers that run one lane: `heavy` (data
+syncs), `light` (scheduled maintenance), `agent` (background agent
+responses) or `extraction` (document extraction). On an instance that runs
+everything in one process, restarting
 the worker, the API or the gateway briefly takes the whole site offline.
 The card needs the Postgres app-state backend. The same actions are
 available as `agnes admin process restart` and `agnes admin process

@@ -40596,7 +40596,7 @@ export interface components {
              * Lane
              * @description Only with target=worker: restart only workers running it.
              */
-            lane?: ("heavy" | "light" | "extraction") | null;
+            lane?: ("heavy" | "light" | "extraction" | "agent") | null;
             /**
              * Target
              * @enum {string}

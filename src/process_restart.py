@@ -30,7 +30,7 @@ TARGETS: tuple[str, ...] = (TARGET_SCHEDULER, TARGET_WORKER, TARGET_API, TARGET_
 #: Lanes a ``worker`` restart can be narrowed to — mirrors
 #: ``app.worker.registry._VALID_LANES`` (kept literal so the scheduler never
 #: imports the worker registry).
-WORKER_LANES: tuple[str, ...] = ("heavy", "light", "extraction")
+WORKER_LANES: tuple[str, ...] = ("heavy", "light", "extraction", "agent")
 
 #: One request per ``(target, lane)`` per this many seconds.
 COOLDOWN_SECONDS = 120
