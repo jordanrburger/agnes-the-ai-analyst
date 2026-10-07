@@ -20117,7 +20117,9 @@ export interface paths {
          *
          *     Only your own items. Page with ``before=<next_cursor>``; ``next_cursor``
          *     is null on the last page. Each item says why you got it (``reason``)
-         *     and, when there is one, where to act (``url``).
+         *     and, when there is one, where to act (``url``). ``resolved_at`` is set
+         *     once the work behind the item was handled, by you or someone else; a
+         *     handled item no longer counts as unread and ``unread=true`` leaves it out.
          */
         get: operations["list_notifications_api_notifications_get"];
         put?: never;
@@ -20159,7 +20161,7 @@ export interface paths {
         };
         /**
          * Unread Count
-         * @description How many of your notifications are unread.
+         * @description How many of your notifications are unread and not yet handled.
          */
         get: operations["unread_count_api_notifications_unread_count_get"];
         put?: never;
@@ -38345,6 +38347,8 @@ export interface components {
             read_at?: string | null;
             /** Reason */
             reason: string;
+            /** Resolved At */
+            resolved_at?: string | null;
             /** Target Id */
             target_id?: string | null;
             /** Target Type */

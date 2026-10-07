@@ -6,7 +6,7 @@ order: 40
 requires: notifications
 ---
 
-{{ brand }} keeps a short list of things that concern you: someone asked for access to an artifact you own, someone mentioned you in a comment, an artifact was shared with you, one of your scheduled agents needs you, support replied to a problem you reported, and similar. Open [Notifications](/notifications) to see them. The **Notifications** bell beside your account shows how many you have not read yet; on a phone or tablet, a dot on the menu button tells you there is something unread.
+{{ brand }} keeps a short list of things that concern you: someone asked for access to an artifact you own, someone mentioned you in a comment, an artifact was shared with you, one of your scheduled agents needs you, support replied to a problem you reported, and similar. Open [Notifications](/notifications) to see them. The **Notifications** bell beside your account shows how many you have not read yet, and keeps that number current while the page is open; on a phone or tablet, a dot on the menu button tells you there is something unread.
 
 ## What each notification tells you
 
@@ -24,6 +24,20 @@ A notification describes the event only. It never repeats the text of a comment,
 - **Load more** shows older notifications.
 
 Reading a notification does not approve, decline or resolve anything. Pending work, such as an access request, is still decided on its own page.
+
+## When the work is already handled
+
+Some notifications ask you to do something, such as deciding an access request. Once that work is done, by you or by someone else (an admin can also decide an access request), the notification is marked **Handled**. A handled notification stays in the list so you can see it was taken care of, but it no longer counts as unread and has nothing left for you to do. Open it to see the outcome on the page where the work lives.
+
+An access request that closes on its own, because the artifact was moved to the bin, the requester's account was deactivated or the requester got access another way, is not marked handled yet. It drops out of the artifact's access requests, so mark its notification as read yourself.
+
+## If you are an admin
+
+Work that waits for an admin also reaches you here: submissions and verification requests for the store, agent shares to approve, Corporate Memory items to review, Studio suggestions and open issue reports. These are the same counts as the decisions on [Admin](/admin), and every admin gets the same items.
+
+You get one notification per queue, such as "3 submissions need review before publishing", never one per item. It keeps its count up to date, comes back as unread when more work arrives, and is marked **Handled** for every admin once the queue is empty, whoever cleared it, or when that feature or its notification is turned off. A smaller count does not make it unread again. Counts are checked every few minutes, so a new item can take that long to show up, and a queue only appears when its feature is on.
+
+To stop the Corporate Memory notification, turn off `notify_on_new_items` in the `corporate_memory` section of [server configuration](/admin/server-config).
 
 ## What you get, and for how long
 

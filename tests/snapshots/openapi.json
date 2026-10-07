@@ -29561,6 +29561,18 @@
             "title": "Reason",
             "type": "string"
           },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
           "target_id": {
             "anyOf": [
               {
@@ -102975,7 +102987,7 @@
     },
     "/api/notifications": {
       "get": {
-        "description": "Your notification inbox, newest first.\n\nOnly your own items. Page with ``before=<next_cursor>``; ``next_cursor``\nis null on the last page. Each item says why you got it (``reason``)\nand, when there is one, where to act (``url``).",
+        "description": "Your notification inbox, newest first.\n\nOnly your own items. Page with ``before=<next_cursor>``; ``next_cursor``\nis null on the last page. Each item says why you got it (``reason``)\nand, when there is one, where to act (``url``). ``resolved_at`` is set\nonce the work behind the item was handled, by you or someone else; a\nhandled item no longer counts as unread and ``unread=true`` leaves it out.",
         "operationId": "list_notifications_api_notifications_get",
         "parameters": [
           {
@@ -103129,7 +103141,7 @@
     },
     "/api/notifications/unread-count": {
       "get": {
-        "description": "How many of your notifications are unread.",
+        "description": "How many of your notifications are unread and not yet handled.",
         "operationId": "unread_count_api_notifications_unread_count_get",
         "parameters": [
           {

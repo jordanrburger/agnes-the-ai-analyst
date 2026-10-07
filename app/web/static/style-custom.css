@@ -4857,6 +4857,17 @@ a.news-cta:hover { background: #0056A3; }
     outline-offset: var(--ds-focus-outline-offset);
 }
 
+@media (max-width: 640px) {
+    :is(
+        input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"],
+                  [type="file"], [type="button"], [type="submit"], [type="reset"], [type="image"]),
+        textarea,
+        select
+    ) {
+        font-size: 16px !important;
+    }
+}
+
 /* =====================================================
    Canonical form controls (Task 5)
    .search-input | .filter-bar | .filter-pill | .form-input

@@ -636,9 +636,64 @@
     });
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
+  var UNREAD_REFRESH_MS = 60000;
+
+  function syncUnreadBadge(count, doc) {
+    var menu = doc.getElementById("rail-collapse-toggle");
+    if (menu) {
+      menu.classList.toggle("has-unread", count > 0);
+      if (menu.getAttribute("aria-expanded") !== "true") {
+        menu.setAttribute("aria-label", count > 0 ? "Menu — unread notifications" : "Menu");
+      }
+    }
+    var row = doc.getElementById("nav-notifications");
+    if (!row) return;
+    row.setAttribute("aria-label", count > 0 ? "Notifications — " + count + " unread" : "Notifications");
+    var badge = row.querySelector('[data-rail-badge="notifications"]');
+    if (count <= 0) {
+      if (badge) badge.remove();
+      return;
+    }
+    if (!badge) {
+      badge = doc.createElement("span");
+      badge.className = "rail-i-attn";
+      badge.setAttribute("data-rail-badge", "notifications");
+      badge.setAttribute("aria-hidden", "true");
+      row.appendChild(badge);
+    }
+    badge.textContent = count < 10 ? String(count) : "9+";
+  }
+
+  function wireUnreadRefresh(win, doc) {
+    if (!doc.getElementById("nav-notifications")) return;
+    var inFlight = false;
+    function refresh() {
+      if (inFlight || doc.visibilityState === "hidden") return;
+      inFlight = true;
+      win.fetch("/api/notifications/unread-count", { credentials: "same-origin", headers: { Accept: "application/json" } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (body) {
+          if (body && typeof body.count === "number") syncUnreadBadge(body.count, doc);
+        })
+        .catch(function () {})
+        .then(function () { inFlight = false; });
+    }
+    doc.addEventListener("visibilitychange", refresh);
+    win.addEventListener("focus", refresh);
+    win.addEventListener("pageshow", function (e) { if (e && e.persisted) refresh(); });
+    win.setInterval(refresh, UNREAD_REFRESH_MS);
+  }
+
+  window.AgnesRailUnread = { sync: syncUnreadBadge, wire: wireUnreadRefresh };
+
+  function start() {
     init();
+    wireUnreadRefresh(window, document);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start);
+  } else {
+    start();
   }
 })();
