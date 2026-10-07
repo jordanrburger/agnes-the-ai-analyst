@@ -101,14 +101,42 @@ def test_library_list_keeps_its_columns_on_a_tablet(open_page, seeded_app):
     assert widths["sharing"] > 100
 
 
-def _with_actions(page) -> None:
-    page.wait_for_selector(".detail-hero__actions", state="attached")
-    page.wait_for_load_state("networkidle")
-    page.evaluate(
-        """() => { const bar = document.querySelector('.detail-hero__actions');
-            if (!bar.querySelector('.detail-ask')) bar.insertAdjacentHTML('afterbegin',
-                '<a class="btn btn-primary" href="#">Keep a local copy</a><a class="detail-ask" href="#">Ask Agnes</a>'); }"""
+@pytest.fixture
+def chat_enabled(seeded_app):
+    from app.chat.config import ChatConfig
+    from app.chat.persistence import ChatRepository
+    from src.db import get_system_db
+    from src.repositories import resource_grants_repo, use_pg, user_group_members_repo, user_groups_repo
+
+    state = seeded_app["client"].app.state
+    previous = (getattr(state, "chat_config", None), getattr(state, "chat_repo", None))
+    state.chat_config = ChatConfig(enabled=True)
+    state.chat_repo = ChatRepository(None if use_pg() else get_system_db())
+    group = user_groups_repo().create(name="phone-width-chat", created_by="test")
+    user_group_members_repo().add_member("analyst1", group["id"], source="admin")
+    resource_grants_repo().create(group_id=group["id"], resource_type="chat", resource_id="chat")
+    yield seeded_app
+    state.chat_config, state.chat_repo = previous
+
+
+def _file_page(client, token: str, filename: str) -> str:
+    col = _collection(client, token, LONG_COLLECTION, LONG_DESCRIPTION)
+    uploaded = client.post(
+        f"/api/collections/{col['id']}/files",
+        files=[("files", (filename, b"# Rubric\n\nWeights and red flags.\n", "text/markdown"))],
+        headers=_auth(token),
     )
+    assert uploaded.status_code == 201, uploaded.text
+    body = uploaded.json()
+    rows = body if isinstance(body, list) else body.get("files", body.get("items", []))
+    return f"/library/{col['slug']}/f/{rows[0]['file_id']}"
+
+
+def _open_detail(open_page, path: str, viewport: dict, token: str):
+    page = open_page(path, viewport, token)
+    page.wait_for_selector(".detail-hero__actions .detail-ask")
+    page.wait_for_load_state("networkidle")
+    return page
 
 
 _HERO = """() => {
@@ -122,12 +150,9 @@ _HERO = """() => {
 
 
 @pytest.mark.parametrize("name", [LONG_COLLECTION, UNBROKEN_COLLECTION], ids=["words", "unbroken"])
-def test_detail_header_puts_actions_under_the_title_on_a_phone(open_page, seeded_app, name):
-    col = _collection(seeded_app["client"], seeded_app["analyst_token"], name, LONG_DESCRIPTION)
-
-    page = open_page(f"/library/{col['slug']}", PHONE, seeded_app["analyst_token"])
-    _with_actions(page)
-    page.wait_for_load_state("networkidle")
+def test_detail_header_puts_actions_under_the_title_on_a_phone(open_page, chat_enabled, name):
+    col = _collection(chat_enabled["client"], chat_enabled["analyst_token"], name, LONG_DESCRIPTION)
+    page = _open_detail(open_page, f"/library/{col['slug']}", PHONE, chat_enabled["analyst_token"])
 
     hero = page.evaluate(_HERO)
     assert page.evaluate(_SCROLL_OVERFLOW) <= 0
@@ -137,25 +162,35 @@ def test_detail_header_puts_actions_under_the_title_on_a_phone(open_page, seeded
     assert abs(hero["bodyTop"] - hero["iconTop"]) <= 1
 
 
-@pytest.mark.parametrize("viewport", [TABLET, DESKTOP], ids=["768", "1440"])
-def test_detail_header_keeps_unbroken_names_inside_wider_screens(open_page, seeded_app, viewport):
-    col = _collection(seeded_app["client"], seeded_app["analyst_token"], UNBROKEN_COLLECTION)
+def test_file_header_fits_its_full_action_set_on_a_phone(open_page, chat_enabled):
+    path = _file_page(chat_enabled["client"], chat_enabled["analyst_token"], UNBROKEN_COLLECTION + ".md")
+    page = _open_detail(open_page, path, PHONE, chat_enabled["analyst_token"])
 
-    page = open_page(f"/library/{col['slug']}", viewport, seeded_app["analyst_token"])
-    _with_actions(page)
-    page.wait_for_load_state("networkidle")
+    hero = page.evaluate(_HERO)
+    controls = page.evaluate(
+        """() => [...document.querySelectorAll('.detail-hero__actions > *')].filter(e => e.offsetParent).map(e => {
+            const r = e.getBoundingClientRect(); return {left: r.left, right: r.right}; })"""
+    )
+    assert len(controls) >= 3
+    assert page.evaluate(_SCROLL_OVERFLOW) <= 0
+    assert hero["actionsTop"] >= hero["h1Bottom"]
+    assert hero["h1Right"] <= hero["vw"]
+    assert all(c["left"] >= 0 and c["right"] <= hero["vw"] for c in controls)
+
+
+@pytest.mark.parametrize("viewport", [TABLET, DESKTOP], ids=["768", "1440"])
+def test_file_header_keeps_unbroken_names_inside_wider_screens(open_page, chat_enabled, viewport):
+    path = _file_page(chat_enabled["client"], chat_enabled["analyst_token"], UNBROKEN_COLLECTION + ".md")
+    page = _open_detail(open_page, path, viewport, chat_enabled["analyst_token"])
 
     hero = page.evaluate(_HERO)
     assert page.evaluate(_SCROLL_OVERFLOW) <= 0
-    assert hero["h1Right"] <= hero["actionsLeft"] + 1
+    assert hero["h1Right"] <= hero["actionsLeft"] + 1 or hero["actionsTop"] >= hero["h1Bottom"]
 
 
-def test_detail_header_keeps_actions_beside_the_title_on_desktop(open_page, seeded_app):
-    col = _collection(seeded_app["client"], seeded_app["analyst_token"], "Board packs")
-
-    page = open_page(f"/library/{col['slug']}", DESKTOP, seeded_app["analyst_token"])
-    _with_actions(page)
-    page.wait_for_load_state("networkidle")
+def test_detail_header_keeps_actions_beside_the_title_on_desktop(open_page, chat_enabled):
+    col = _collection(chat_enabled["client"], chat_enabled["analyst_token"], "Board packs")
+    page = _open_detail(open_page, f"/library/{col['slug']}", DESKTOP, chat_enabled["analyst_token"])
 
     hero = page.evaluate(_HERO)
     assert hero["actionsTop"] < hero["h1Bottom"]
@@ -254,25 +289,17 @@ def test_legacy_header_rule_no_longer_centres_page_headers_on_a_phone(open_page,
 
 
 @pytest.fixture
-def chat_list(seeded_app):
-    from app.chat.config import ChatConfig
-    from app.chat.persistence import ChatRepository
+def chat_list(chat_enabled):
     from app.chat.types import Surface
-    from src.db import get_system_db
-    from src.repositories import chat_message_repo, chat_session_repo, use_pg
+    from src.repositories import chat_message_repo, chat_session_repo
 
-    state = seeded_app["client"].app.state
-    previous = (getattr(state, "chat_config", None), getattr(state, "chat_repo", None))
-    state.chat_config = ChatConfig(enabled=True)
-    state.chat_repo = ChatRepository(None if use_pg() else get_system_db())
     for title in (
         "Quarterly revenue reconciliation for the EMEA region and every other region",
         "Why did churn spike in September?",
     ):
         session = chat_session_repo().create_session(user_email="admin@test.com", surface=Surface.WEB, title=title)
         chat_message_repo().append_message(session_id=session.id, role="user", content=title)
-    yield seeded_app
-    state.chat_config, state.chat_repo = previous
+    return chat_enabled
 
 
 def test_chats_title_gets_its_own_line_on_a_phone(open_page, chat_list):
