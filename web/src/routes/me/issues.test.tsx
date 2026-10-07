@@ -591,7 +591,9 @@ describe('MyIssuesPage attachments', () => {
     const big = new File(['x'], 'big.bin')
     Object.defineProperty(big, 'size', { value: 3_500_001 })
     await userEvent.upload(picker(), big)
-    expect(toasts.at(-1)?.msg).toContain('"big.bin" is too large')
+    expect(toasts.at(-1)?.msg).toContain(
+      '"big.bin" is over 3.5 MB, too large to attach. Share a link to it in your reply instead.',
+    )
     expect(within(panel).queryByText('empty.txt')).toBeNull()
     expect(within(panel).queryByText('big.bin')).toBeNull()
     await userEvent.upload(
