@@ -305,13 +305,13 @@ class TestAgentResponseRoleSplitRegistration:
         `register_all_kinds()` once CHAT-INIT settles to a real manager."""
         from app.chat.manager import set_current_chat_manager
         from app.worker.kinds import register_all_kinds
-        from app.worker.registry import JOB_KINDS, LIGHT_LANE
+        from app.worker.registry import AGENT_LANE, JOB_KINDS
 
         set_current_chat_manager(object())  # any non-None sentinel — only identity matters here
         register_all_kinds()
 
         assert "agent_response" in JOB_KINDS
-        assert JOB_KINDS["agent_response"].lane == LIGHT_LANE
+        assert JOB_KINDS["agent_response"].lane == AGENT_LANE
         assert JOB_KINDS["agent_response"].retry_in_seconds is None
 
     def test_registering_then_losing_the_manager_does_not_retroactively_unregister(self):

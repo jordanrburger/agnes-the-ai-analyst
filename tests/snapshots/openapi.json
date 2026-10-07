@@ -34244,7 +34244,8 @@
                 "enum": [
                   "heavy",
                   "light",
-                  "extraction"
+                  "extraction",
+                  "agent"
                 ],
                 "type": "string"
               },
