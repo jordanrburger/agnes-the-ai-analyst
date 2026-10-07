@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -2140,6 +2140,28 @@ def _turns_recorded_under_another_session(turns: list[dict], session_key: str, o
         return set()
 
 
+def _holds_merged_telemetry(session_key: str) -> bool:
+    try:
+        return client_sessions_repo().find_by_legacy_key(session_key) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
+def _merged_tokens(session_key: str, summary: Mapping[str, Any], from_file: dict | None) -> dict | None:
+    if not summary or not _holds_merged_telemetry(session_key):
+        return from_file
+    merged = {
+        "input": summary.get("input_tokens") or 0,
+        "output": summary.get("output_tokens") or 0,
+        "cache_read": summary.get("cache_read_tokens") or 0,
+        "cache_creation": summary.get("cache_creation_tokens") or 0,
+    }
+    merged["total"] = sum(merged.values())
+    if from_file is not None and from_file["total"] >= merged["total"]:
+        return from_file
+    return merged
+
+
 def _sum_usage_from_turns(turns: list[dict], recorded_elsewhere: Collection[str] = ()) -> dict | None:
     """Sum ``message.usage`` across assistant turns (TCRD-222).
 
@@ -2416,9 +2438,6 @@ def transcript(
                 ) from exc
             raise
         session_dir = username
-    else:
-        if chat_id is None:
-            stored_turns = _stored_session_turns(session_dir, session_file)
     if stored_turns is None:
         raw = path.read_text(encoding="utf-8")
         turns = parse_jsonl_text(raw, source=path)
@@ -2444,7 +2463,11 @@ def transcript(
             if isinstance(v, datetime):
                 summary[k] = v.isoformat()
     recorded_elsewhere = _turns_recorded_under_another_session(turns, session_key, summary.get("user_id"))
-    tokens = _sum_usage_from_turns(turns, recorded_elsewhere)
+    tokens = (
+        _sum_usage_from_turns(turns, recorded_elsewhere)
+        if stored_turns is not None
+        else _merged_tokens(session_key, summary, _sum_usage_from_turns(turns, recorded_elsewhere))
+    )
     turn_costs = _turn_costs(turns, recorded_elsewhere)
 
     # Audit: looking at someone else's transcript is a privacy-sensitive

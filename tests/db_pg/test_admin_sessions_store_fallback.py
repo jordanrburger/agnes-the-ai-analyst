@@ -107,15 +107,23 @@ def test_a_merged_sessions_viewer_counts_the_telemetry_only_calls(seeded_app_bot
     with engine.connect() as conn:
         (store_id,) = set(conn.execute(sa.text("select id from client_sessions")).scalars()) - before
 
-    def total():
+    def viewer():
         r = _get(seeded_app_both, f"analyst1/{sid}.jsonl/transcript")
         assert r.status_code == 200, r.text
-        return sum(r.json()["tokens"].values())
+        return r.json()
 
-    file_only = total()
+    before = viewer()
     with engine.begin() as conn:
         conn.execute(
             sa.text("update client_sessions set legacy_key = :k, has_file = true where id = :id"),
             {"k": f"analyst1/{sid}.jsonl", "id": store_id},
         )
-    assert total() > file_only
+    from src.session_telemetry.projection import project_session
+
+    project_session(store_id)
+    after = viewer()
+    assert after["tokens"]["total"] > before["tokens"]["total"]
+    assert after["tokens"]["total"] == sum(
+        after["summary"][k] for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+    )
+    assert len(after["events"]) == len(before["events"])
