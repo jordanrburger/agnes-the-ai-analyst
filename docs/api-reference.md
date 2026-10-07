@@ -1503,7 +1503,7 @@ exhaustive one. `q` needs two characters. See
 [`observability.md`](observability.md) → *Finding a session by what it was
 about*.
 
-`source` accepts `chat|cli|upload|telemetry` on `/list`, `/search` and `/kpis`. `/list` and `/search` rows carry `origin`, `source`, `client`,
+`source` accepts `chat|cli|upload|telemetry` on `/list`, `/search` and `/kpis`. A row's `source` may also be `telemetry+upload` (one session that arrived as telemetry and as an uploaded file); `source=telemetry` matches it, `source=upload` does not. `/list` and `/search` rows carry `origin`, `source`, `client`,
 `identity` and `subagent_tokens`. `transcript`, `download` and `search` read
 a telemetry session from the session store when no file exists. The
 `client-session-projection` job builds these rows from the received events.
@@ -7105,7 +7105,7 @@ fanned out into group members' installs and cannot be uninstalled
 ### `/api/otlp/v1` — Session telemetry ingest
 
 - /api/otlp/v1/{signal} — `POST`: OTLP/HTTP protobuf export from Claude Code and Codex (`logs`, `traces`; `metrics` accepted and discarded). A person's sign-in session token, a person's or a service account's personal access token, or a `telemetry`-scoped token (which works only here); a chat, MCP-OAuth, agent or data-app credential gets `401`. 8 MB after decompression, 8 concurrent requests per process, `503` + `Retry-After` when busy. Postgres only (`501` on DuckDB).
-- /api/admin/telemetry/ingest — `GET` (admin): `{last_received_at, sessions: {total, last_24h}, batches_last_24h, unassigned_sessions, claimed_sessions, identities: {total, unassigned}, duplicate_summaries}`. CLI `agnes admin telemetry ingest-status`; MCP `admin_telemetry_ingest_status`.
+- /api/admin/telemetry/ingest — `GET` (admin): `{last_received_at, sessions: {total, last_24h}, batches_last_24h, unassigned_sessions, claimed_sessions, identities: {total, unassigned}, duplicate_summaries}`. `duplicate_summaries` counts sessions that still have a second summary row, never a merged session. CLI `agnes admin telemetry ingest-status`; MCP `admin_telemetry_ingest_status`.
 - /api/admin/telemetry/identities — `GET` (admin) `?unassigned=<bool>&limit=<1-500>` → `{identities: [{id, kind, value, user_id, user_email, assigned_by, assigned_at, first_seen_at, last_seen_at, sessions}]}`: the client identities seen through shared tokens. CLI `agnes admin telemetry identities`; MCP `admin_telemetry_identities`.
 - /api/admin/telemetry/identities/{identity_id} — `PUT {user}` (an e-mail or user id; `404` for an unknown identity or user) assigns the identity to an account and moves its unassigned and admin-assigned sessions there (never token-, upload-, management- or client-owned ones) → the identity plus `reowned_sessions`; `DELETE` → `204` removes the assignment and returns its admin-assigned sessions to unassigned. CLI `agnes admin telemetry assign|unassign`; MCP `admin_telemetry_identity_assign`, `admin_telemetry_identity_unassign`. `422 user_not_assignable` for an inactive or non-human account. Postgres only (`501` on DuckDB).
 
