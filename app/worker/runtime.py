@@ -412,7 +412,7 @@ def _mark_agent_run_running(job: dict) -> None:
     execution and then jump straight to a terminal status. Best-effort like
     every other run write — bookkeeping must not break the job.
     """
-    if job.get("kind") not in ("agent_response", _DURABLE_AGENT_KIND):
+    if job.get("kind") != "agent_response":
         return
     try:
         from src.repositories import agent_runs_repo

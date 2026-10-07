@@ -30,7 +30,32 @@ def _later(seconds: int) -> Deferred:
 
 
 def _on_loop(loop: asyncio.AbstractEventLoop, coro: Coroutine[Any, Any, Any]) -> Any:
-    return asyncio.run_coroutine_threadsafe(coro, loop).result(timeout=DISPATCH_STEP_TIMEOUT_S)
+    future = asyncio.run_coroutine_threadsafe(coro, loop)
+    try:
+        return future.result(timeout=DISPATCH_STEP_TIMEOUT_S)
+    except TimeoutError:
+        future.cancel()
+        raise
+
+
+async def _tracked_session(manager: Any, created: list[str], **kwargs: Any) -> Any:
+    session = await manager.create_session(**kwargs)
+    created.append(session.id)
+    return session
+
+
+async def _kill_created(manager: Any, created: list[str]) -> None:
+    for chat_id in created:
+        await manager.kill(chat_id, reason="agent_job_dispatch_timeout")
+
+
+def _mark_run_running(job_id: str) -> None:
+    try:
+        from src.repositories import agent_runs_repo
+
+        agent_runs_repo().mark_running_by_job_id(job_id)
+    except Exception:
+        logger.warning("agent_run %s: could not mark its run running", job_id, exc_info=True)
 
 
 def start_agent_run(payload: dict, claim: ClaimContext) -> HandedOff | Deferred:
@@ -55,6 +80,8 @@ def start_agent_run(payload: dict, claim: ClaimContext) -> HandedOff | Deferred:
     finally:
         if not handed_off:
             agent_job_turns.admission.release(claim.job_id)
+    if handed_off:
+        _mark_run_running(claim.job_id)
     return HandedOff()
 
 
@@ -75,10 +102,13 @@ def _dispatch(manager: Any, loop: asyncio.AbstractEventLoop, payload: dict, clai
     job = {"id": claim.job_id, "payload_json": payload}
     agent_id = payload.get("agent_id")
     owner_email = payload["owner_email"]
+    created: list[str] = []
     try:
         session = _on_loop(
             loop,
-            manager.create_session(
+            _tracked_session(
+                manager,
+                created,
                 user_email=owner_email,
                 surface=Surface.API,
                 agent_id=agent_id,
@@ -108,6 +138,9 @@ def _dispatch(manager: Any, loop: asyncio.AbstractEventLoop, payload: dict, clai
     except MandateRefused as exc:
         agent_jobs.finalize_job(job, None, "failed", error=mandate_refused_error(exc), lease_token=claim.lease_token)
         return False
+    except TimeoutError:
+        _reap_created(manager, loop, created)
+        raise
 
     turn_id = str(uuid.uuid4())
     owner = routing.this_gateway_id()
@@ -128,6 +161,11 @@ def _dispatch(manager: Any, loop: asyncio.AbstractEventLoop, payload: dict, clai
             )
             return False
         _on_loop(loop, manager.send_user_message(chat_id, payload["prompt"], sender_email=owner_email, turn_id=turn_id))
+    except TimeoutError:
+        logger.warning("agent_run %s: a dispatch step timed out after begin_dispatch; resolving", claim.job_id)
+        agent_jobs.settle_from_outcome(claim.job_id, generation)
+        _reap_created(manager, loop, created)
+        return False
     except SessionNotFound as exc:
         _fail_unsent(
             repo,
@@ -165,6 +203,13 @@ def _detach_quietly(manager: Any, loop: asyncio.AbstractEventLoop, chat_id: str,
         _on_loop(loop, manager.detach_sink(chat_id, sink))
     except Exception:
         logger.warning("agent_run: could not detach from session %s", chat_id, exc_info=True)
+
+
+def _reap_created(manager: Any, loop: asyncio.AbstractEventLoop, created: list[str]) -> None:
+    try:
+        _on_loop(loop, _kill_created(manager, created))
+    except Exception:
+        logger.warning("agent_run: could not kill the sessions of a timed-out dispatch %s", created, exc_info=True)
 
 
 def _kill_quietly(manager: Any, loop: asyncio.AbstractEventLoop, chat_id: str) -> None:

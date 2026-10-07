@@ -714,3 +714,162 @@ def test_a_message_posted_before_dispatch_fails_the_job_without_sending_the_prom
     outcome = env.protocol.get_turn_outcome(binding["chat_id"], binding["turn_id"])
     assert outcome["error_kind"] == "job_session_tampered"
     assert agent_job_turns.admission.held() == frozenset()
+
+
+def _real_agent_run_kind(monkeypatch):
+    from app.worker import kinds
+    from app.worker.registry import JOB_KINDS, JobKind
+
+    kind = JobKind(name="agent_run", handler=kinds._run_agent_run, lane="agent", takes_claim=True)
+    monkeypatch.setitem(JOB_KINDS, "agent_run", kind)
+    return kind
+
+
+def test_a_deferred_run_stays_queued_until_its_turn_is_handed_off(env, monkeypatch):
+    kind = _real_agent_run_kind(monkeypatch)
+    monkeypatch.setattr(runtime, "_jobs_repo", lambda: env.jobs)
+    monkeypatch.setattr(agent_job_turns, "admission", agent_job_turns.Admission(1))
+    agent_job_turns.admission.try_acquire("someone_else")
+
+    async def run():
+        await _bind_loop(env)
+        claimed = _create_and_claim(env)
+        await runtime._run_one(claimed, kind, "w1", {})
+        return claimed
+
+    claimed = asyncio.run(run())
+    assert env.jobs.get(claimed["id"])["status"] == "queued"
+    assert env.runs.get("run_1")["status"] == "queued"
+
+
+def test_a_handed_off_run_is_marked_running(env):
+    async def run():
+        await _bind_loop(env)
+        claimed = _create_and_claim(env)
+        result = await asyncio.to_thread(
+            kinds_agent_run.start_agent_run,
+            claimed["payload_json"],
+            ClaimContext(claimed["id"], claimed["lease_token"]),
+        )
+        status = env.runs.get("run_1")["status"]
+        await _shutdown(env)
+        return result, status
+
+    result, status = asyncio.run(run())
+    assert isinstance(result, HandedOff)
+    assert status == "running"
+
+
+class _SlowStepManager:
+    def __init__(self, inner, slow_step):
+        self._inner = inner
+        self._slow_step = slow_step
+        self.cancelled = False
+        self.created = []
+        self.killed = []
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    async def _slowly(self, step, coro_fn):
+        if self._slow_step == step:
+            try:
+                await asyncio.sleep(0.5)
+            except asyncio.CancelledError:
+                self.cancelled = True
+                raise
+        return await coro_fn()
+
+    async def create_session(self, **kwargs):
+        session = await self._slowly("create", lambda: self._inner.create_session(**kwargs))
+        self.created.append(session.id)
+        return session
+
+    async def attach(self, *args, **kwargs):
+        return await self._slowly("attach", lambda: self._inner.attach(*args, **kwargs))
+
+    async def kill(self, chat_id, **kwargs):
+        self.killed.append(chat_id)
+        return await self._inner.kill(chat_id, **kwargs)
+
+
+@pytest.mark.parametrize("slow_step", ["create", "attach"])
+def test_a_timed_out_dispatch_step_is_cancelled_and_leaves_no_live_session(env, monkeypatch, slow_step):
+    kind = _real_agent_run_kind(monkeypatch)
+    monkeypatch.setattr(runtime, "_jobs_repo", lambda: env.jobs)
+    monkeypatch.setattr(kinds_agent_run, "DISPATCH_STEP_TIMEOUT_S", 0.1)
+    slow = _SlowStepManager(env.mgr, slow_step)
+
+    async def run():
+        set_current_chat_manager(slow)
+        claimed = _create_and_claim(env)
+        await runtime._run_one(claimed, kind, "w1", {})
+        await asyncio.sleep(0.8)
+        live = list(env.mgr._live)
+        await _shutdown(env)
+        return claimed, live
+
+    claimed, live = asyncio.run(run())
+    assert slow.cancelled is True
+    assert live == []
+    assert env.provider.spawned == []
+    job = env.jobs.get(claimed["id"])
+    assert job["status"] == "failed"
+    assert env.protocol.get_binding(claimed["id"])["state"] == "terminal"
+    assert env.runs.get("run_1")["status"] == "failed"
+    assert agent_job_turns.admission.held() == frozenset()
+    if slow_step == "attach":
+        assert len(slow.created) == 1
+        assert slow.created[0] in slow.killed
+
+
+def test_a_request_cancelled_while_its_job_is_created_keeps_the_job_and_replays_it(env, monkeypatch):
+    import threading
+
+    from app.api import agent_runtime
+    from src.repositories import idempotency_repo
+
+    real_create = agent_jobs.create_job
+    started = threading.Event()
+
+    def slow_create(payload, **kwargs):
+        started.set()
+        threading.Event().wait(0.3)
+        return real_create(payload, **kwargs)
+
+    monkeypatch.setattr(agent_jobs, "create_job", slow_create)
+    env.runs.open_run(**_run("run_c"), started_at=datetime.now(UTC))
+    user = {"id": "u_owner", "email": "owner@example.com"}
+    agent = {"id": "ag_1"}
+    assert idempotency_repo().reserve("key-1", user["id"], agent["id"], "hash-1")
+    body = agent_runtime.AgentResponseRequest(input="do the job", background=False)
+
+    async def run():
+        task = asyncio.create_task(
+            agent_runtime._durable_agent_response(
+                body,
+                user,
+                agent,
+                "run_c",
+                "do the job",
+                None,
+                30,
+                "req-1",
+                agent_runtime.Response(),
+                lambda accepted: agent_runtime._fulfil_idempotency("key-1", user, agent, "hash-1", accepted, 202),
+            )
+        )
+        await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(run())
+    with env.engine.connect() as conn:
+        jobs = conn.execute(sa.text("SELECT id FROM jobs WHERE kind = 'agent_run'")).scalars().all()
+    assert len(jobs) == 1
+    run_row = env.runs.get("run_c")
+    assert (run_row["status"], run_row["job_id"]) == ("queued", jobs[0])
+    stored = idempotency_repo().get("key-1", user["id"], agent["id"])
+    assert stored["status_code"] == 202
+    assert json.loads(stored["response_body"]) == {"job_id": jobs[0], "run_id": "run_c"}
