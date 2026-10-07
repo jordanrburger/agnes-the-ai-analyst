@@ -24229,7 +24229,9 @@ export interface paths {
          * Create Agent Session File Link
          * @description Mint a short-lived signed link a browser can open without a token.
          *
-         *     Owner-only, same scoping as the files listing; the file must exist.
+         *     Owner-only, same scoping as the files listing. Only a deliverable can be
+         *     linked: the file must exist under `outputs/`, so a workspace file the
+         *     agent did not produce answers the same `404` as a missing one.
          *     The link is `GET /api/v1/files/shared/{token}` on the instance's public
          *     URL (`PUBLIC_URL` / `server.public_url` / `AGNES_BASE_URL` / `SERVER_URL`
          *     when it is an absolute http(s) origin, else the request's own origin when

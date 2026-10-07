@@ -294,7 +294,8 @@ have a job id). In Slack, a direct-message reply that produced files is
 followed by a message with a signed link per file (up to ten); a channel
 thread only says how many files exist and points to the web chat. REST:
 `GET /api/v1/sessions/<session_id>/files`, `.../files/download` and
-`POST .../files/link`, or the `/api/v1/jobs/<job_id>/files` equivalents.
+`POST .../files/link` (only a file under `outputs/` can be linked), or the
+`/api/v1/jobs/<job_id>/files` equivalents.
 
 ## Handing a request to another agent
 

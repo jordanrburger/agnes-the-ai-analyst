@@ -640,6 +640,49 @@ def test_g6_shareable_origin_only_accepts_absolute_http_origins(env, raw, expect
     assert shareable_origin(None) == expected
 
 
+def _write_workspace_file(env, session_id: str, rel: str, data: bytes = b"secret") -> None:
+    from app.chat.workdir import session_dir_for
+
+    target = session_dir_for(OWNER_EMAIL, session_id) / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+
+
+def test_link_refuses_a_workspace_file_the_agent_did_not_produce(env):
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    _write_workspace_file(env, session_id, "scratch/credentials.txt")
+    listed = env["client"].get(f"/api/v1/sessions/{session_id}/files", headers=_auth(env["owner_token"])).json()
+    assert "scratch/credentials.txt" in {f["path"] for f in listed["files"]}
+    downloaded = env["client"].get(
+        f"/api/v1/sessions/{session_id}/files/download",
+        params={"path": "scratch/credentials.txt"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert downloaded.status_code == 200
+    refused = env["client"].post(
+        f"/api/v1/sessions/{session_id}/files/link",
+        json={"path": "scratch/credentials.txt"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert refused.status_code == 404
+
+
+def test_shared_link_for_a_non_outputs_path_answers_the_uniform_404(env):
+    from app.auth.agent_file_link import mint_file_link_token
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    _write_workspace_file(env, session_id, "scratch/credentials.txt")
+    token, _ = mint_file_link_token(
+        user_id="owner1", email=OWNER_EMAIL, session_id=session_id, path="scratch/credentials.txt"
+    )
+    anon = TestClient(env["app"])
+    assert anon.get(f"/api/v1/files/shared/{token}").status_code == 404
+    ok, _ = mint_file_link_token(user_id="owner1", email=OWNER_EMAIL, session_id=session_id, path="outputs/deck.pptx")
+    assert anon.get(f"/api/v1/files/shared/{ok}").status_code == 200
+
+
 def test_g6_bare_host_port_server_url_yields_no_schemeless_link(env):
     _install_producing_turn(env)
     session_id = _ask_sync(env)["session_id"]
@@ -819,6 +862,20 @@ def test_g7b_parent_listing_surfaces_child_files_with_their_session_id(delegatio
     child = {f["path"] for f in files if f["session_id"] == delegation["child"]}
     assert own == {"outputs/deck.pptx", "outputs/notes.csv"}
     assert child == {"outputs/child.csv"}
+
+
+def test_g7b_more_than_ten_delegated_children_marks_the_listing_truncated(delegation, env):
+    from app.chat.session_files import MAX_DELEGATED_CHILDREN
+
+    before = env["client"].get(f"/api/v1/sessions/{delegation['parent']}/files", headers=_auth(env["owner_token"]))
+    assert before.json()["truncated"] is False
+    for i in range(MAX_DELEGATED_CHILDREN):
+        env["repo"].add_child(
+            f"extra-{i}", parent_id=delegation["parent"], user_email=OWNER_EMAIL, agent_id=env["other_agent_id"]
+        )
+    after = env["client"].get(f"/api/v1/sessions/{delegation['parent']}/files", headers=_auth(env["owner_token"]))
+    assert after.status_code == 200
+    assert after.json()["truncated"] is True
 
 
 def test_g7b_child_file_downloads_and_links_with_the_child_session_id(delegation, env):
@@ -1151,6 +1208,11 @@ def _sink(monkeypatch, files, *, is_dm=True, links="real", web_base=PUBLIC_ORIGI
     return bridge, posts, state
 
 
+async def _done_frame(bridge):
+    await bridge.send_json({"type": "done"})
+    await bridge.drain_file_delivery()
+
+
 def _file(i: int, name: str | None = None, session_id: str = "chat-1"):
     from app.chat.session_file_delivery import DeliverableFile
 
@@ -1164,7 +1226,7 @@ def _file(i: int, name: str | None = None, session_id: str = "chat-1"):
 
 def test_slack_sink_posts_signed_links_blocks_on_done_for_a_dm(monkeypatch):
     bridge, posts, state = _sink(monkeypatch, [_file(0), _file(1, name="a<b>&c|d.csv")])
-    asyncio.run(bridge.send_json({"type": "done"}))
+    asyncio.run(_done_frame(bridge))
     assert len(posts.replies) == 1
     blocks = posts.replies[0]["blocks"]
     texts = [b["text"]["text"] for b in blocks if b["type"] == "section"]
@@ -1179,7 +1241,7 @@ def test_slack_sink_posts_signed_links_blocks_on_done_for_a_dm(monkeypatch):
 
 def test_slack_sink_caps_links_and_says_how_many_more(monkeypatch):
     bridge, posts, _ = _sink(monkeypatch, [_file(i) for i in range(13)])
-    asyncio.run(bridge.send_json({"type": "done"}))
+    asyncio.run(_done_frame(bridge))
     blocks = posts.replies[0]["blocks"]
     links = [b for b in blocks if b["type"] == "section" and "api/v1/files/shared" in b["text"]["text"]]
     assert len(links) == 10
@@ -1190,7 +1252,7 @@ def test_slack_sink_caps_links_and_says_how_many_more(monkeypatch):
 
 def test_slack_sink_posts_a_plain_note_when_no_public_url_resolves(monkeypatch):
     bridge, posts, _ = _sink(monkeypatch, [_file(0)], links=None)
-    asyncio.run(bridge.send_json({"type": "done"}))
+    asyncio.run(_done_frame(bridge))
     assert len(posts.replies) == 1
     reply = posts.replies[0]
     assert "no public URL" in reply["text"]
@@ -1200,14 +1262,14 @@ def test_slack_sink_posts_a_plain_note_when_no_public_url_resolves(monkeypatch):
 
 def test_slack_sink_posts_nothing_for_a_session_without_files(monkeypatch):
     bridge, posts, state = _sink(monkeypatch, [])
-    asyncio.run(bridge.send_json({"type": "done"}))
+    asyncio.run(_done_frame(bridge))
     assert posts.replies == []
     assert state["mint_calls"] == 0
 
 
 def test_slack_sink_never_mints_links_into_a_channel_thread(monkeypatch):
     bridge, posts, state = _sink(monkeypatch, [_file(0), _file(1)], is_dm=False)
-    asyncio.run(bridge.send_json({"type": "done"}))
+    asyncio.run(_done_frame(bridge))
     assert state["mint_calls"] == 0
     assert len(posts.replies) == 1
     payload = json.dumps(posts.replies[0]["blocks"])
@@ -1219,13 +1281,87 @@ def test_slack_sink_never_mints_links_into_a_channel_thread(monkeypatch):
 
 def test_slack_sink_announces_each_file_once_across_turns(monkeypatch):
     bridge, posts, state = _sink(monkeypatch, [_file(0)])
-    asyncio.run(bridge.send_json({"type": "done"}))
-    asyncio.run(bridge.send_json({"type": "done"}))
+    asyncio.run(_done_frame(bridge))
+    asyncio.run(_done_frame(bridge))
     assert len(posts.replies) == 1
     state["files"].append(_file(1))
-    asyncio.run(bridge.send_json({"type": "done"}))
+    asyncio.run(_done_frame(bridge))
     assert len(posts.replies) == 2
     assert posts.replies[1]["blocks"][0]["text"]["text"] == "*1 file from this run*"
+
+
+def test_slack_sink_done_frame_returns_before_file_delivery_finishes(monkeypatch):
+    from app.chat import session_file_delivery as delivery
+
+    bridge, posts, _ = _sink(monkeypatch, [_file(0)])
+    release = asyncio.Event()
+    original = delivery.deliverable_files
+
+    async def slow(chat_id, owner):
+        await release.wait()
+        return await original(chat_id, owner)
+
+    monkeypatch.setattr(delivery, "deliverable_files", slow)
+
+    async def scenario():
+        await asyncio.wait_for(bridge.send_json({"type": "done"}), timeout=1)
+        assert posts.replies == []
+        release.set()
+        await bridge.drain_file_delivery()
+
+    asyncio.run(scenario())
+    assert len(posts.replies) == 1
+
+
+def test_slack_sink_retries_files_after_a_failed_post(monkeypatch):
+    from services.slack_bot import sink as sink_mod
+
+    bridge, posts, _ = _sink(monkeypatch, [_file(0)])
+    attempts = {"n": 0}
+
+    async def flaky(channel, thread_ts, text, blocks):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise RuntimeError("slack 500")
+        return await posts.reply(channel, thread_ts, text, blocks)
+
+    monkeypatch.setattr(sink_mod, "post_thread_reply_with_blocks", flaky)
+    asyncio.run(_done_frame(bridge))
+    assert posts.replies == []
+    asyncio.run(_done_frame(bridge))
+    assert len(posts.replies) == 1
+
+
+def test_slack_sink_retries_files_after_a_failed_mint(monkeypatch):
+    from app.chat import session_file_delivery as delivery
+
+    bridge, posts, _ = _sink(monkeypatch, [_file(0)])
+    real_mint = delivery.mint_links
+    calls = {"n": 0}
+
+    def flaky_mint(owner, selected, *, surface):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("signing key unavailable")
+        return real_mint(owner, selected, surface=surface)
+
+    monkeypatch.setattr(delivery, "mint_links", flaky_mint)
+    asyncio.run(_done_frame(bridge))
+    assert posts.replies == []
+    asyncio.run(_done_frame(bridge))
+    assert len(posts.replies) == 1
+
+
+def test_slack_sink_concurrent_done_frames_announce_once(monkeypatch):
+    bridge, posts, _ = _sink(monkeypatch, [_file(0)])
+
+    async def scenario():
+        await bridge.send_json({"type": "done"})
+        await bridge.send_json({"type": "done"})
+        await bridge.drain_file_delivery()
+
+    asyncio.run(scenario())
+    assert len(posts.replies) == 1
 
 
 def test_slack_sink_survives_a_delivery_failure(monkeypatch):
@@ -1237,7 +1373,7 @@ def test_slack_sink_survives_a_delivery_failure(monkeypatch):
         raise RuntimeError("repo down")
 
     monkeypatch.setattr(delivery, "deliverable_files", boom)
-    asyncio.run(bridge.send_json({"type": "done"}))
+    asyncio.run(_done_frame(bridge))
     assert posts.replies == []
 
 
@@ -1247,7 +1383,7 @@ def test_slack_sink_without_a_chat_id_does_not_look_for_files(monkeypatch):
     posts = _Posts()
     monkeypatch.setattr(sink_mod, "post_thread_reply_with_blocks", posts.reply)
     bridge = sink_mod.SlackSinkBridge(channel="D1", thread_ts="9.9")
-    asyncio.run(bridge.send_json({"type": "done"}))
+    asyncio.run(_done_frame(bridge))
     assert posts.replies == []
 
 

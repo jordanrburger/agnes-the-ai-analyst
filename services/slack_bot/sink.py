@@ -96,6 +96,8 @@ class SlackSinkBridge:
         #: "still planning" tells the reader what happens next.
         self._plan_approvals: set[str] = set()
         self._announced_files: set[tuple[str, str, int]] = set()
+        self._file_tasks: set[asyncio.Task] = set()
+        self._file_lock = asyncio.Lock()
 
     def _turn_blocks(self, content: str) -> list[dict]:
         """Reply section + Stop + Continue-on-web (if web_base) + New-session.
@@ -156,7 +158,7 @@ class SlackSinkBridge:
             await self._post_confirmation_required(data)
         elif t == "done":
             await self._strip_stop_button()
-            await self._post_session_files()
+            self._schedule_session_files()
         # ready, runner_ready, token, tool_call, tool_result: silently ignored
 
     async def _post_approval_request(self, data: dict) -> None:
@@ -352,26 +354,36 @@ class SlackSinkBridge:
                 [{"type": "section", "text": {"type": "mrkdwn", "text": text}}, link],
             )
 
-    async def _post_session_files(self) -> None:
+    def _schedule_session_files(self) -> None:
         if not self._chat_id or not self._owner:
             return
-        try:
-            files = await session_file_delivery.deliverable_files(self._chat_id, self._owner)
-            fresh = [f for f in files if f.key not in self._announced_files]
-            if not fresh:
-                return
-            self._announced_files.update(f.key for f in fresh)
-            if not self._is_dm:
-                text, blocks = files_note_blocks(len(fresh), web_base=self._web_base, chat_id=self._chat_id)
-            else:
-                links = session_file_delivery.mint_links(self._owner, fresh, surface="slack")
-                if links is None:
-                    text, blocks = files_unavailable_blocks(len(fresh))
+        task = asyncio.get_running_loop().create_task(self._post_session_files())
+        self._file_tasks.add(task)
+        task.add_done_callback(self._file_tasks.discard)
+
+    async def drain_file_delivery(self) -> None:
+        while self._file_tasks:
+            await asyncio.gather(*list(self._file_tasks), return_exceptions=True)
+
+    async def _post_session_files(self) -> None:
+        async with self._file_lock:
+            try:
+                files = await session_file_delivery.deliverable_files(self._chat_id, self._owner)
+                fresh = [f for f in files if f.key not in self._announced_files]
+                if not fresh:
+                    return
+                if not self._is_dm:
+                    text, blocks = files_note_blocks(len(fresh), web_base=self._web_base, chat_id=self._chat_id)
                 else:
-                    text, blocks = file_link_blocks(links)
-            await post_thread_reply_with_blocks(self._channel, self._thread_ts, text, blocks)
-        except Exception:
-            logger.warning("could not post session files for %s", self._chat_id, exc_info=True)
+                    links = session_file_delivery.mint_links(self._owner, fresh, surface="slack")
+                    if links is None:
+                        text, blocks = files_unavailable_blocks(len(fresh))
+                    else:
+                        text, blocks = file_link_blocks(links)
+                await post_thread_reply_with_blocks(self._channel, self._thread_ts, text, blocks)
+                self._announced_files.update(f.key for f in fresh)
+            except Exception:
+                logger.warning("could not post session files for %s", self._chat_id, exc_info=True)
 
     async def _strip_stop_button(self) -> None:
         """Edit the turn's button-bearing post to remove the Stop button.
@@ -399,6 +411,7 @@ class SlackSinkBridge:
 
     async def close(self) -> None:
         self._closed.set()
+        await self.drain_file_delivery()
 
 
 class EphemeralCommandSink:

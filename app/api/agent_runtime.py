@@ -84,6 +84,7 @@ from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
 from app.chat.session_files import list_session_files as list_session_files_for_chat
+from app.chat.session_file_delivery import OUTPUTS_PREFIX
 from app.chat.types import validate_chat_session_id
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
 from app.logging_config import request_id_var
@@ -2023,7 +2024,9 @@ async def create_agent_session_file_link(
 ) -> SessionFileLinkResponse:
     """Mint a short-lived signed link a browser can open without a token.
 
-    Owner-only, same scoping as the files listing; the file must exist.
+    Owner-only, same scoping as the files listing. Only a deliverable can be
+    linked: the file must exist under `outputs/`, so a workspace file the
+    agent did not produce answers the same `404` as a missing one.
     The link is `GET /api/v1/files/shared/{token}` on the instance's public
     URL (`PUBLIC_URL` / `server.public_url` / `AGNES_BASE_URL` / `SERVER_URL`
     when it is an absolute http(s) origin, else the request's own origin when
@@ -2036,7 +2039,7 @@ async def create_agent_session_file_link(
     """
     _owned_chat_session_or_404(session_id, request, user)
     rel = _validate_rel_path(body.path)
-    if not await _file_exists(request, user, session_id, rel):
+    if not rel.startswith(OUTPUTS_PREFIX) or not await _file_exists(request, user, session_id, rel):
         raise _file_not_found()
     origin = shareable_origin(request)
     if origin is None:
@@ -2122,6 +2125,8 @@ async def download_shared_agent_file(token: str, request: Request) -> Response:
         validate_chat_session_id(claims["sid"])
     except (HTTPException, ValueError):
         raise _link_not_found() from None
+    if not rel.startswith(OUTPUTS_PREFIX):
+        raise _link_not_found()
     owner = users_repo().get_by_id(claims["sub"])
     if owner is None or not bool(owner.get("active", True)) or owner.get("email") != claims["email"]:
         raise _link_not_found()
