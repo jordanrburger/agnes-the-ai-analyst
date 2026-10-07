@@ -1,4 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { Button } from '@keboola/design'
+import { SparklesIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { detailBackFor } from '../../../bootstrap'
@@ -42,11 +44,15 @@ function CatalogRecipeDetailRoute() {
         subtitle: recipe.description || undefined,
         back,
         actions: canChat ? (
-          <a
-            href={`/chat?q=${encodeURIComponent(`Walk me through the ${recipe.title} recipe and adapt it to my data.`)}`}
-          >
-            Ask {brand}
-          </a>
+          <Button asChild variant="primary">
+            <a
+              className="page-header__action-button"
+              href={`/chat?q=${encodeURIComponent(`Walk me through the ${recipe.title} recipe and adapt it to my data.`)}`}
+            >
+              <SparklesIcon className="tw:size-4" aria-hidden="true" />
+              Ask {brand}
+            </a>
+          </Button>
         ) : undefined,
       })}
       sections={mainSections}

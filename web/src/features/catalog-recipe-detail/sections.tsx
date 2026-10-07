@@ -65,7 +65,7 @@ export function asideSections(recipe: RecipeDetail, brand: string): DetailSectio
   return [
     {
       id: 'rcp-facts',
-      title: '',
+      title: 'At a glance',
       body: (
         <FactList
           facts={[
