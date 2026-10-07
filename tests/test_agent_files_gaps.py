@@ -1546,3 +1546,151 @@ def test_telegram_has_no_agent_session_surface():
     from app.chat.types import Surface
 
     assert "telegram" not in {s.value.lower() for s in Surface}
+
+
+def _symlink_in_session(env, session_id: str, rel: str, target: str) -> None:
+    from app.chat.workdir import session_dir_for
+
+    link = session_dir_for(OWNER_EMAIL, session_id) / rel
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(target)
+
+
+def _owner_workspace_file(session_id: str, name: str = "CLAUDE.local.md") -> str:
+    from app.chat.workdir import session_dir_for
+
+    workspace = session_dir_for(OWNER_EMAIL, session_id).parent.parent / "workspace"
+    workspace.mkdir(parents=True, exist_ok=True)
+    (workspace / name).write_bytes(b"private notes")
+    return str(workspace / name)
+
+
+def test_link_refuses_a_symlink_in_outputs_pointing_at_the_workspace(env):
+    from app.auth.agent_file_link import mint_file_link_token
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    _symlink_in_session(env, session_id, "outputs/x", _owner_workspace_file(session_id))
+    refused = env["client"].post(
+        f"/api/v1/sessions/{session_id}/files/link",
+        json={"path": "outputs/x"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert refused.status_code == 404
+    token, _ = mint_file_link_token(user_id="owner1", email=OWNER_EMAIL, session_id=session_id, path="outputs/x")
+    shared = TestClient(env["app"]).get(f"/api/v1/files/shared/{token}")
+    assert shared.status_code == 404
+    assert shared.json()["detail"] == {"code": "link_not_found"}
+    authenticated = env["client"].get(
+        f"/api/v1/sessions/{session_id}/files/download",
+        params={"path": "outputs/x"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert authenticated.status_code == 200
+
+
+def test_link_refuses_a_symlink_in_outputs_pointing_at_a_session_file_outside_outputs(env):
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    _write_workspace_file(env, session_id, "scratch/credentials.txt")
+    _symlink_in_session(env, session_id, "outputs/y", "../scratch/credentials.txt")
+    refused = env["client"].post(
+        f"/api/v1/sessions/{session_id}/files/link",
+        json={"path": "outputs/y"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert refused.status_code == 404
+
+
+def test_link_still_serves_regular_outputs_files_and_symlinks_inside_outputs(env):
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    _write_workspace_file(env, session_id, "outputs/real.bin", b"real")
+    _symlink_in_session(env, session_id, "outputs/alias.bin", "real.bin")
+    anon = TestClient(env["app"])
+    for path in ("outputs/deck.pptx", "outputs/real.bin", "outputs/alias.bin"):
+        link = env["client"].post(
+            f"/api/v1/sessions/{session_id}/files/link",
+            json={"path": path},
+            headers=_auth(env["owner_token"]),
+        )
+        assert link.status_code == 200, path
+        assert anon.get(f"/api/v1/files/shared/{_shared_token(link.json()['url'])}").status_code == 200, path
+
+
+def test_shared_link_of_a_revoked_session_answers_the_uniform_404(env):
+    from app.api import agent_runtime
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    anon = TestClient(env["app"])
+    token = _forge_live(env, session_id)
+    seen: list = []
+
+    def revoked(user, issued_at):
+        seen.append(issued_at)
+        return False
+
+    env["monkeypatch"].setattr(agent_runtime, "session_revoked", revoked)
+    assert anon.get(f"/api/v1/files/shared/{token}").status_code == 200
+    assert seen and seen[0] is not None
+    env["monkeypatch"].setattr(agent_runtime, "session_revoked", lambda user, issued_at: True)
+    gone = anon.get(f"/api/v1/files/shared/{token}")
+    assert gone.status_code == 404
+    assert gone.json()["detail"] == {"code": "link_not_found"}
+
+
+def test_shared_download_audit_row_marks_the_signed_link(env):
+    from app.api import agent_runtime
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    captured: list[dict] = []
+    env["monkeypatch"].setattr(agent_runtime, "log_safe", lambda **kw: captured.append(kw))
+    assert TestClient(env["app"]).get(f"/api/v1/files/shared/{_forge_live(env, session_id)}").status_code == 200
+    shared = [c for c in captured if c["action"] == "agent.session_file_shared_download"]
+    assert len(shared) == 1
+    assert shared[0]["params"] == {"path": "outputs/deck.pptx", "via": "signed_link"}
+
+
+class _FailFirstListing(httpx.AsyncBaseTransport):
+    def __init__(self, inner, seen, error):
+        self.inner = inner
+        self.seen = seen
+        self.error = error
+
+    async def handle_async_request(self, request):
+        if request.url.path.endswith(f"/sessions/{SYNC_SESSION}/files"):
+            self.seen.append(request)
+            if len(self.seen) == 1:
+                raise self.error
+        return await self.inner.handle_async_request(request)
+
+
+def _listing_fails_first(env, error, seen):
+    real = httpx._client.AsyncClient
+
+    def factory(*args, **kwargs):
+        transport = _FailFirstListing(httpx.ASGITransport(app=env["app"]), seen, error)
+        return real(transport=transport, base_url="http://t")
+
+    env["monkeypatch"].setattr(httpx, "AsyncClient", factory)
+
+
+def test_agent_ask_falls_back_to_the_harvested_listing_when_the_live_one_times_out(env):
+    _install_producing_turn(env)
+    seen: list[httpx.Request] = []
+    _listing_fails_first(env, httpx.ReadTimeout("slow engine"), seen)
+    body = env["call_tool"]("agent_ask", as_token=env["owner_token"], slug="support-bot", prompt="x")
+    assert {f["path"] for f in body["files"]} == {"outputs/deck.pptx", "outputs/notes.csv"}
+    assert [dict(r.url.params) for r in seen] == [{}, {"live": "false"}]
+
+
+def test_agent_ask_without_files_when_the_listing_fails_for_a_reason_other_than_a_timeout(env):
+    _install_producing_turn(env)
+    seen: list[httpx.Request] = []
+    _listing_fails_first(env, httpx.ConnectError("refused"), seen)
+    body = env["call_tool"]("agent_ask", as_token=env["owner_token"], slug="support-bot", prompt="x")
+    assert body["session_id"] == SYNC_SESSION
+    assert "files" not in body
+    assert len(seen) == 1

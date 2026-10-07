@@ -77,17 +77,17 @@ from app.auth.access import (
 )
 from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
 from app.auth.agent_file_link import file_link_expired, mint_file_link_token, verify_file_link_token
-from app.auth.pat_resolver import agent_id_from_request
+from app.auth.pat_resolver import agent_id_from_request, session_revoked
 from app.auth.public_url import shareable_origin
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
 from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
-from app.chat.session_files import list_session_files as list_session_files_for_chat
 from app.chat.session_file_delivery import OUTPUTS_PREFIX
-from app.chat.types import validate_chat_session_id
+from app.chat.session_files import list_session_files as list_session_files_for_chat
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
+from app.chat.types import validate_chat_session_id
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
@@ -2036,7 +2036,7 @@ async def create_agent_session_file_link(
     _owned_chat_session_or_404(session_id, request, user)
     rel = _validate_rel_path(body.path)
     if not rel.startswith(OUTPUTS_PREFIX) or not await file_exists_for_chat(
-        user, session_id, rel, _chat_config(request)
+        user, session_id, rel, _chat_config(request), within_outputs=True
     ):
         raise _file_not_found()
     origin = shareable_origin(request)
@@ -2128,15 +2128,19 @@ async def download_shared_agent_file(token: str, request: Request) -> Response:
     owner = users_repo().get_by_id(claims["sub"])
     if owner is None or not bool(owner.get("active", True)) or owner.get("email") != claims["email"]:
         raise _link_not_found()
+    if session_revoked(owner, claims.get("iat")):
+        raise _link_not_found()
     repo = getattr(request.app.state, "chat_repo", None)
     session = repo.get_session(claims["sid"]) if repo is not None else None
     if session is None or session.user_email != owner["email"]:
+        raise _link_not_found()
+    if not await file_exists_for_chat(owner, claims["sid"], rel, _chat_config(request), within_outputs=True):
         raise _link_not_found()
     log_safe(
         user_id=owner["id"],
         action="agent.session_file_shared_download",
         resource=f"/api/v1/files/shared session_id={claims['sid']}",
-        params={"path": rel},
+        params={"path": rel, "via": "signed_link"},
     )
     try:
         served = await _serve_session_file(request, owner, claims["sid"], rel)

@@ -227,13 +227,14 @@ async def _signed_link_result(base_url: str, headers: dict, session_id: str, pat
 
 
 async def _session_files_for_ask(base_url: str, headers: dict, session_id: str) -> dict:
+    url = f"{base_url}/api/v1/sessions/{_path_segment(session_id)}/files"
     try:
-        async with httpx.AsyncClient() as c:
-            r = await c.get(
-                f"{base_url}/api/v1/sessions/{_path_segment(session_id)}/files",
-                headers=headers,
-                timeout=15,
-            )
+        try:
+            async with httpx.AsyncClient() as c:
+                r = await c.get(url, headers=headers, timeout=25)
+        except httpx.TimeoutException:
+            async with httpx.AsyncClient() as c:
+                r = await c.get(url, headers=headers, params={"live": "false"}, timeout=15)
         if r.status_code != 200:
             return {}
         entries = r.json().get("files") or []
