@@ -944,12 +944,12 @@ def ask(
     payload: dict = {"input": prompt, "timeout_s": server_timeout}
     if background:
         payload["background"] = True
-    retry = f"agnes agent ask {shlex.quote(slug)} {shlex.quote(prompt)} --idempotency-key {key}"
+    retry = f"agnes agent ask {shlex.quote(slug)} <the same message> --idempotency-key {key}"
     if timeout is not None:
         retry += f" --timeout {timeout}"
     if background:
         retry += " --background"
-    typer.echo(f"idempotency key: {key}. If the connection drops, rerun exactly: {retry}", err=True)
+    typer.echo(f"idempotency key: {key}. If the connection drops, rerun with the same message: {retry}", err=True)
     resp = api_post(
         f"/api/v1/agents/{target}/responses",
         json=payload,
