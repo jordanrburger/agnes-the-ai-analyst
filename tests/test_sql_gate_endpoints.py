@@ -173,7 +173,7 @@ def _analytics_rejecting_the_pushdown(monkeypatch, executed: list[str]):
     from tests.helpers.analytics_catalog import GateCatalog
 
     class _Analytics:
-        description = [("c0",)]
+        description = (("c0",),)
 
         def execute(self, sql, *args, **kwargs):
             executed.append(sql)
@@ -197,7 +197,7 @@ def test_whole_statement_pushdown_skips_the_duckdb_gate(pushdown_app, monkeypatc
     from tests.helpers.analytics_catalog import GateCatalog
 
     class _Analytics:
-        description = [("c0",)]
+        description = (("c0",),)
 
         def execute(self, sql, *args, **kwargs):
             executed.append(sql)
@@ -271,3 +271,79 @@ def test_a_local_statement_does_not_skip_the_gate(monkeypatch):
 
     monkeypatch.setattr(query_module, "_bq_remote_execution_plan", lambda sql, conn: (sql, False, None, None))
     assert not query_module._plan_bq_routing("SELECT 1", None).skips_local_gate
+
+
+def _query_audit_rows(action: str) -> list[tuple]:
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    try:
+        return conn.execute(
+            "SELECT user_id, resource, result FROM audit_log WHERE action = ? ORDER BY timestamp",
+            [action],
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def test_a_gate_refusal_is_audited_like_an_rbac_refusal(gated_app):
+    before = _query_audit_rows("query.local")
+    response = gated_app["client"].post(
+        "/api/query",
+        json={"sql": "SELECT * FROM secret_view"},
+        headers=_auth(gated_app["analyst_token"]),
+    )
+    assert response.status_code == 403, response.text
+    after = _query_audit_rows("query.local")
+    assert len(after) == len(before) + 1
+    assert after[-1] == ("analyst1", "table:secret_view", "error.403")
+
+
+def test_a_non_admin_fallback_with_an_ungranted_local_table_is_refused_by_the_gate(pushdown_app, monkeypatch):
+    from src.db import get_system_db
+    from src.repositories.table_registry import TableRegistryRepository
+    from tests.conftest import grant_table_via_package
+    from tests.helpers.analytics_catalog import GateCatalog
+    from tests.helpers.bq_references import fake_service_dry_run
+
+    conn = get_system_db()
+    try:
+        row = TableRegistryRepository(conn).get_by_name("ue")
+        grant_table_via_package(conn, row["id"], "analyst1", group_name="sql-gate-pushdown")
+    finally:
+        conn.close()
+    fake_service_dry_run(monkeypatch, referenced=[("test-data-prj", "fin", "ue")])
+
+    executed: list[str] = []
+
+    class _Analytics:
+        description = (("c0",),)
+
+        def execute(self, sql, *args, **kwargs):
+            executed.append(sql)
+            if "bigquery_query(" in sql:
+                raise RuntimeError("BinderException: Query execution failed: Syntax error: Unexpected token at [1:42]")
+
+            class _Rows:
+                def fetchmany(self, _n):
+                    return [("LOCAL-SECRET",)]
+
+            return _Rows()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(
+        "app.api.query.get_analytics_db_readonly",
+        lambda: GateCatalog(_Analytics(), views=["ue"], tables=["payroll"]),
+    )
+    response = pushdown_app["client"].post(
+        "/api/query",
+        json={"sql": "SELECT * FROM ue JOIN payroll USING (id)"},
+        headers=_auth(pushdown_app["analyst_token"]),
+    )
+    assert response.status_code == 403, response.text
+    assert "payroll" in response.text
+    assert "LOCAL-SECRET" not in response.text
+    assert "SELECT * FROM ue JOIN payroll USING (id)" not in executed
+    assert any("bigquery_query(" in sql for sql in executed)

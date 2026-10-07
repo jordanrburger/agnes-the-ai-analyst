@@ -24,11 +24,13 @@ class GateCatalog:
         *,
         default_catalog: str = "memory",
         views: Iterable[str] = (),
+        tables: Iterable[str] = (),
         catalogs: Iterable[tuple[str, str]] = (),
     ) -> None:
         self._inner = inner
         self._default = default_catalog
         self._relations = [(default_catalog, "main", name, "VIEW") for name in views]
+        self._relations += [(default_catalog, "main", name, "BASE TABLE") for name in tables]
         self._catalogs = [(default_catalog, "duckdb", False), *((name, kind, False) for name, kind in catalogs)]
 
     def execute(self, sql: Any, *args: Any, **kwargs: Any) -> Any:
