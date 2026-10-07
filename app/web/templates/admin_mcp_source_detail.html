@@ -7,9 +7,37 @@
    `dropdown` macro. #}
 <link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/icon_btn.css') }}">
-<link rel="stylesheet" href="{{ static_url('css/mcp_icon.css') }}">
-<link rel="stylesheet" href="{{ static_url('css/mcp_status.css') }}">
 <style>
+  .mcp-icon-slot { flex-shrink: 0; display: grid; place-items: center; border-radius: 8px; overflow: hidden; }
+  .mcp-icon-slot--row { width: 28px; height: 28px; }
+  .mcp-icon-slot--card { width: 36px; height: 36px; border-radius: 9px; }
+  .mcp-icon-slot--lg { width: 40px; height: 40px; border-radius: 10px; }
+  .mcp-icon-slot.mcp-icon-swatch { background: white; border: 1px solid var(--ds-border); }
+  .mcp-icon-slot--row.mcp-icon-swatch img { width: 16px; height: 16px; }
+  .mcp-icon-slot--card.mcp-icon-swatch img,
+  .mcp-icon-slot--lg.mcp-icon-swatch img { width: 20px; height: 20px; }
+  .mcp-icon-slot.mcp-mono {
+    background: var(--ds-surface-dim); color: var(--ds-text-secondary);
+    font-weight: 700; font-size: 11px; letter-spacing: 0.02em;
+  }
+  .mcp-icon-slot--card.mcp-mono, .mcp-icon-slot--lg.mcp-mono { font-size: 13px; }
+  .mcp-icon-slot.mcp-mono--data    { background: var(--ds-kind-data-soft);    color: var(--ds-kind-data); }
+  .mcp-icon-slot.mcp-mono--plugin  { background: var(--ds-kind-plugin-soft);  color: var(--ds-kind-plugin); }
+  .mcp-icon-slot.mcp-mono--memory  { background: var(--ds-kind-memory-soft);  color: var(--ds-kind-memory); }
+  .mcp-icon-slot.mcp-mono--library { background: var(--ds-kind-library-soft); color: var(--ds-kind-library); }
+  .mcp-icon-slot.mcp-mono--recipe  { background: var(--ds-kind-recipe-soft);  color: var(--ds-kind-recipe); }
+  .mcp-icon-slot.mcp-mono--skill   { background: var(--ds-kind-skill-soft);   color: var(--ds-kind-skill); }
+  .mcp-icon-slot.mcp-mono--agent   { background: var(--ds-kind-agent-soft);   color: var(--ds-kind-agent); }
+  .status-pill {
+    display: inline-block; padding: 2px 8px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; white-space: nowrap;
+  }
+  .status-connected  { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
+  .status-needs-auth { background: var(--ds-accent-warn-bg);    color: var(--ds-accent-warn-ink); }
+  .status-needs-setup{ background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
+  .status-per-user   { background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
+  .status-error       { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
+  .status-disabled   { background: var(--ds-surface-dim);      color: var(--ds-text-secondary); }
   .src-hero-title { display: inline-flex; align-items: center; gap: 12px; }
   .src-status-strip {
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
@@ -221,11 +249,6 @@
   <div class="src-card">
     <div class="src-card-head">
       <h3>Configuration</h3>
-      {# Editing the connection, the tool curation and the grants happens in
-         the builder that created them — this page kept its own form for all
-         three, so the same three decisions were entered in one vocabulary and
-         changed in another. What stays here is what the builder does not own:
-         the env map, the connect hint, the enabled flag and the scope. #}
       <div style="display:flex; gap:8px;">
         {{ ds.button('Test connection', variant='secondary', id='test-btn') }}
         {{ ds.button('Advanced settings', variant='secondary', id='edit-toggle-btn') }}
@@ -561,8 +584,78 @@
 <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
-<script src="{{ static_url('js/mcp_icon.js') }}"></script>
-<script src="{{ static_url('js/mcp_status.js') }}"></script>
+<script>
+(function (window) {
+  'use strict';
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function initials(name) {
+    const words = String(name || '?').trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return '?';
+    if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+    return (words[0][0] + words[1][0]).toUpperCase();
+  }
+
+  const MONO_HUES = ['data', 'plugin', 'memory', 'library', 'recipe', 'skill', 'agent'];
+  function monoHueClass(seed) {
+    let h = 0;
+    for (const ch of String(seed)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return `mcp-mono--${MONO_HUES[h % MONO_HUES.length]}`;
+  }
+
+  function hydrate(root) {
+    (root || document).querySelectorAll('.mcp-icon-slot[data-hydrate]').forEach(slot => {
+      slot.removeAttribute('data-hydrate');
+      const slug = slot.dataset.slug;
+      const name = slot.dataset.name || '';
+      if (slug) {
+        const img = document.createElement('img');
+        img.alt = '';
+        img.src = `/static/icons/mcp/${encodeURIComponent(slug)}.svg`;
+        img.onerror = () => {
+          slot.classList.remove('mcp-icon-swatch');
+          slot.classList.add('mcp-mono', monoHueClass(slug || name));
+          slot.textContent = initials(name);
+        };
+        slot.classList.add('mcp-icon-swatch');
+        slot.appendChild(img);
+      } else {
+        slot.classList.add('mcp-mono', monoHueClass(name));
+        slot.textContent = initials(name);
+      }
+    });
+  }
+
+  function slotHtml(sizeClass, slug, name) {
+    return `<span class="mcp-icon-slot ${esc(sizeClass)}" data-hydrate data-slug="${esc(slug || '')}" data-name="${esc(name)}"></span>`;
+  }
+
+  window.McpIcon = { hydrate: hydrate, slotHtml: slotHtml, initials: initials };
+})(window);
+(function (window) {
+  'use strict';
+
+  function sourceStatus(s) {
+    if (!s.enabled) return { label: 'Disabled', cls: 'status-disabled' };
+    if (s.url_policy_verdict && s.url_policy_verdict.verdict === 'would_refuse') {
+      return { label: 'Error', cls: 'status-error' };
+    }
+    if (s.scope === 'per_user' && (s.enabled_tool_count || 0) > 0) return { label: 'Per user', cls: 'status-per-user' };
+    const auth = (s.auth_method || '').toLowerCase();
+    if (auth === 'bearer' && !s.has_credential) return { label: 'Needs auth', cls: 'status-needs-auth' };
+    if ((s.enabled_tool_count || 0) > 0) return { label: 'Connected', cls: 'status-connected' };
+    if (auth === 'oauth') return { label: 'Needs auth', cls: 'status-needs-auth' };
+    return { label: 'Needs setup', cls: 'status-needs-setup' };
+  }
+
+  window.McpStatus = { sourceStatus: sourceStatus };
+})(window);
+</script>
 <script>
 const SOURCE_ID = {{ source_id | tojson }};
 const SOURCE_API = `/api/admin/mcp-sources/${encodeURIComponent(SOURCE_ID)}`;

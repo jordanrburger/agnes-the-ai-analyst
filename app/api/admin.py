@@ -486,6 +486,8 @@ def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
 
 
 def _is_public_origin(value: str) -> bool:
+    if any(ch in value for ch in "?#\\") or any(ch.isspace() or ord(ch) < 0x20 for ch in value):
+        return False
     try:
         parsed = _urlparse(value)
         host = parsed.hostname

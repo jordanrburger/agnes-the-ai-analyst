@@ -37447,12 +37447,22 @@ export interface components {
              */
             enabled: boolean;
             /**
+             * Enabled Tool Count
+             * @default 0
+             */
+            enabled_tool_count: number;
+            /**
              * Env
              * @default {}
              */
             env: {
                 [key: string]: string;
             };
+            /**
+             * Has Credential
+             * @default false
+             */
+            has_credential: boolean;
             /**
              * Has Env Secret
              * @default false
