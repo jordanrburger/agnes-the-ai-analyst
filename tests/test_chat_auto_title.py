@@ -1372,3 +1372,59 @@ def test_the_auto_title_reads_the_readers_question_not_the_grounded_block(monkey
     title = repo.set_title_if_unset.call_args.args[1]
     assert title.startswith("Why did revenue grow")
     assert "Selection from the document" not in title
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("uploads/q3-report.pdf", "q3-report.pdf"),
+        ("uploads/a.pdf\nuploads/b.xlsx", "a.pdf, b.xlsx"),
+        ("uploads/a.pdf uploads/a.pdf", "a.pdf"),
+        ("uploads/a.pdf uploads/b.pdf uploads/c.pdf uploads/d.pdf uploads/e.pdf", "a.pdf, b.pdf, c.pdf +2"),
+        ("summarise uploads/a.pdf", None),
+        ("", None),
+        ("no attachment here", None),
+    ],
+)
+def test_attachment_only_title_is_the_file_names_or_nothing(message, expected):
+    from app.chat.auto_title import attachment_only_title
+
+    assert attachment_only_title(message) == expected
+
+
+def test_a_first_message_that_is_only_an_attachment_is_titled_by_its_file_name_without_the_model(monkeypatch):
+    from datetime import datetime, timezone
+
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, LiveSession, SessionState
+
+    repo = MagicMock()
+    repo.get_first_user_message.return_value = "uploads/q3-report.pdf"
+    repo.set_title_if_unset.return_value = True
+    model_calls: list = []
+
+    async def _generate(message, **kwargs):
+        model_calls.append(message)
+        return "never used"
+
+    monkeypatch.setattr("app.chat.auto_title.generate_title", _generate)
+    mgr = ChatManager(provider=MagicMock(), workdir_mgr=MagicMock(), repo=repo, config=ChatConfig(enabled=True))
+
+    async def _announce(chat_id):
+        return None
+
+    monkeypatch.setattr(mgr, "announce_title", _announce)
+    now = datetime.now(timezone.utc)
+    live = LiveSession(
+        chat_id="chat-2",
+        user_email="r@test.com",
+        state=SessionState.ACTIVE,
+        handle=None,
+        started_at=now,
+        last_activity=now,
+    )
+
+    asyncio.run(mgr._run_auto_title(live))
+
+    assert model_calls == []
+    assert repo.set_title_if_unset.call_args.args[1] == "q3-report.pdf"
