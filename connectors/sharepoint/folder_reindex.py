@@ -296,11 +296,15 @@ async def resolve_folder(
     return await _authorize(collection_id, owner, transport, item, can_access)
 
 
+SHAREPOINT_HOST_SUFFIX = ".sharepoint.com"
+
+
 def sharepoint_link_host(link: str) -> str | None:
     parts = urlsplit(link.strip())
     if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or parts.port:
         return None
-    return parts.hostname.lower()
+    host = parts.hostname.lower()
+    return host if host.endswith(SHAREPOINT_HOST_SUFFIX) else None
 
 
 def share_token(link: str) -> str:

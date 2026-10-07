@@ -370,6 +370,7 @@ class TestResolveLink:
             "http://agnes.sharepoint.com/:f:/s/team/x",
             "https://user:pw@agnes.sharepoint.com/:f:/s/team/x",
             "https://agnes.sharepoint.com:8443/x",
+            "https://intranet.example.com/sites/team/Shared Documents/Projects",
             "Projects/Aurora",
         ],
     )

@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.auth.access import PRINCIPAL_TYPES, can_access_collection, can_access_session, require_collection_access
 from app.auth.session_principal import AgentPrincipal
 from app.resource_types import ResourceType
-from connectors.sharepoint import graph_client
+from connectors.sharepoint import crawler, graph_client
 from connectors.sharepoint.folder_reindex import (
     FOLDER_REINDEX_JOB_KIND,
     FolderRefusal,
@@ -42,6 +42,12 @@ FOLDER_FILE_COUNT_CAP = FOLDER_SIZE_WARNING_FILES + 1
 JobState = Literal["queued", "running", "done", "failed"]
 SizeLevel = Literal["notice", "warning"]
 NOT_REINDEXABLE = {"error": "folder_not_reindexable"}
+SHAREPOINT_DID_NOT_ANSWER = (
+    graph_client.SharePointGraphError,
+    SharePointSettingsError,
+    crawler.CrawlError,
+    crawler.GraphGone,
+)
 
 
 class FolderReindexRequest(BaseModel):
@@ -133,15 +139,15 @@ def reindexable_folder(collection_id: str, raw_folder: str | None) -> str | None
 
 def folder_link_target(collection_id: str, raw_query: str | None, user: dict) -> FolderLinkTarget | None:
     query = (raw_query or "").strip()
-    if sharepoint_link_host(query) is None:
+    if not query.lower().startswith(("https://", "http://")):
         return None
+    if sharepoint_link_host(query) is None:
+        return FolderLinkTarget(link=query, path=None)
     try:
         if not folder_reindex_available(collection_id):
             return FolderLinkTarget(link=query, path=None)
-        resolved = asyncio.run(
-            resolve_link(collection_id, query, can_access=_requester(user).can_access)
-        )
-    except (RequiresPostgresBackend, graph_client.SharePointGraphError, SharePointSettingsError) as exc:
+        resolved = asyncio.run(resolve_link(collection_id, query, can_access=_requester(user).can_access))
+    except (RequiresPostgresBackend, *SHAREPOINT_DID_NOT_ANSWER) as exc:
         logger.info("folder reindex: a pasted link could not be resolved for collection %s: %s", collection_id, exc)
         return FolderLinkTarget(link=query, path=None)
     if isinstance(resolved, FolderRefusal):
@@ -254,7 +260,7 @@ async def request_folder_reindex(
             if folder is None:
                 return _not_reindexable(collection_id, "not_shown")
             resolved = await resolve_folder(collection_id, folder, can_access=requester.can_access)
-    except (graph_client.SharePointGraphError, SharePointSettingsError) as exc:
+    except SHAREPOINT_DID_NOT_ANSWER as exc:
         logger.warning("folder reindex: SharePoint did not answer for collection %s: %s", collection_id, exc)
         return JSONResponse(status_code=502, content={"error": "sharepoint_unavailable"})
     if isinstance(resolved, FolderRefusal):

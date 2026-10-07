@@ -299,3 +299,17 @@ def test_an_agent_is_authorized_through_its_own_scope_and_named_in_the_audit(see
 
     payload = jobs_repo().get(resp.json()["job_id"])["payload_json"]
     assert (payload["requested_by"], payload["requested_by_agent"]) == ("analyst1", "agent_1")
+
+
+def test_a_crawl_level_graph_failure_answers_502_not_500(seeded_app, resolver, monkeypatch):
+    from connectors.sharepoint import crawler
+
+    async def _broken(collection_id, path, *, can_access):
+        raise crawler.CrawlError("could not resolve the drive-relative root")
+
+    monkeypatch.setattr(route_module, "resolve_folder", _broken)
+    cid = _shown_collection(seeded_app, "Folder Reindex Graph Down")
+    resp = seeded_app["client"].post(
+        f"/api/collections/{cid}/folder-reindex", json={"path": "Reports/Q1"}, headers=_auth(seeded_app["admin_token"])
+    )
+    assert (resp.status_code, resp.json()) == (502, {"error": "sharepoint_unavailable"})

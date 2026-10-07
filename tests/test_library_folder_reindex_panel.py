@@ -124,3 +124,12 @@ def test_a_link_that_is_not_a_folder_of_the_collection_says_so_and_offers_nothin
     html = _page(seeded_app, collection["slug"], f"?q={LINK}")
     assert "This SharePoint link is not a folder of this collection that you can reindex." in html
     assert 'id="folder-reindex-btn"' not in html
+
+
+def test_a_link_to_another_host_is_refused_without_any_graph_call(seeded_app, collection, feed, monkeypatch):
+    async def _never(*args, **kwargs):
+        raise AssertionError("no Graph lookup for a non-SharePoint host")
+
+    monkeypatch.setattr(route_module, "resolve_link", _never)
+    html = _page(seeded_app, collection["slug"], "?q=https://intranet.example.com/projects")
+    assert "This SharePoint link is not a folder of this collection that you can reindex." in html
