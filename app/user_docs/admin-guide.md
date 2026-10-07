@@ -342,7 +342,9 @@ or unassigned.
   session, the uploaded transcript keeps its tags, note and review state
   and reappears as a plain upload.
 - Deleting an uploaded transcript also removes its content from a merged
-  session; what remains is the telemetry part.
+  session, including the telemetry content the transcript had replaced. For
+  a Codex session that is the whole session; for a Claude Code session only
+  telemetry the transcript never covered remains.
 
 ### From the CLI (technical)
 

@@ -2134,7 +2134,7 @@ class UsagePgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT session_file, user_id FROM usage_session_summary "
+                        "SELECT session_file, user_id, uploaded_at FROM usage_session_summary "
                         "WHERE session_id = :sid AND origin IS NULL AND user_id IS NOT NULL AND ("
                         f"(:client = 'claude_code' AND {base} = :name) OR "
                         f"(:client = 'codex' AND starts_with({base}, 'rollout-') "

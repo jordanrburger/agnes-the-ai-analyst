@@ -16,6 +16,7 @@ from src.session_telemetry.transcript import events_from_transcript
 logger = logging.getLogger(__name__)
 
 _ROLLOUT_PREFIX = "rollout-"
+_EPOCH = datetime.min.replace(tzinfo=UTC)
 
 
 @dataclass(frozen=True)
@@ -26,7 +27,11 @@ class Merged:
 
 def own_session(file_name: str, turns: Sequence[Mapping[str, Any]]) -> tuple[str, str] | None:
     session_id = next(
-        (t["sessionId"] for t in turns if isinstance(t, dict) and isinstance(t.get("sessionId"), str) and t["sessionId"]),
+        (
+            t["sessionId"]
+            for t in turns
+            if isinstance(t, dict) and isinstance(t.get("sessionId"), str) and t["sessionId"]
+        ),
         None,
     )
     if session_id is None:
@@ -75,7 +80,7 @@ def merge_file_into_store(session_key: str, file_name: str, user_id: str | None,
     return Merged(result.session_id, len(events))
 
 
-def _project(session_id: str) -> None:
+def _project(session_id: str) -> bool:
     try:
         from src.session_telemetry import projection
 
@@ -88,6 +93,8 @@ def _project(session_id: str) -> None:
             enqueue_projection(session_id)
         except Exception:
             logger.error("session merge: could not queue the projection of %s", session_id, exc_info=True)
+            return False
+    return True
 
 
 def hand_off_to_store(session_key: str, file_name: str, user_id: str | None, turns: list[dict]) -> int:
@@ -103,7 +110,8 @@ def hand_off_to_store(session_key: str, file_name: str, user_id: str | None, tur
         return 0
     if merged is None:
         return 0
-    _project(merged.session_id)
+    if not _project(merged.session_id):
+        return 0
     return merged.events
 
 
@@ -115,6 +123,8 @@ def adopt_uploaded_file(session: Mapping[str, Any]) -> bool:
         verified_owner = session.get("owner_user_id") if owner_source in VERIFIED_SOURCES else None
         candidates = repositories.usage_repo().own_file_summaries(session["client"], session["client_session_id"])
         eligible = [row for row in candidates if not verified_owner or verified_owner == row["user_id"]]
+        if len(eligible) > 1 and verified_owner:
+            eligible = [max(eligible, key=lambda row: (row.get("uploaded_at") or _EPOCH, row["session_file"]))]
         if len(eligible) != 1:
             return False
         row = eligible[0]

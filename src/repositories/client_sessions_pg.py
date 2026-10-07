@@ -379,7 +379,8 @@ class ClientSessionsPgRepository:
             removed += conn.execute(
                 sa.text(
                     "delete from client_session_events where part = :p and session_id = :sid "
-                    "and source = 'telemetry' and kind = 'usage' and starts_with(event_key, 'u:h:')"
+                    "and source = 'telemetry' and kind = 'usage' and starts_with(event_key, 'u:h:') "
+                    "and (agent is null or agent = '')"
                 ),
                 {"p": part, "sid": sid},
             ).rowcount
@@ -563,9 +564,7 @@ class ClientSessionsPgRepository:
         )
         if held is not None:
             for table in _ADOPTION_CLEARED_TABLES:
-                conn.execute(
-                    sa.text(f"delete from {quote_ident(table)} where session_file = :old"), {"old": held}
-                )
+                conn.execute(sa.text(f"delete from {quote_ident(table)} where session_file = :old"), {"old": held})
             conn.execute(
                 sa.text(
                     "update session_annotations set session_file = :new where session_file = :old "
@@ -603,7 +602,10 @@ class ClientSessionsPgRepository:
                     replace_source=replace_source,
                     drop_hashed_usage=drop_hashed_usage,
                 )
-                if len(results) != 1 or self.adopt_legacy_key_in(conn, results[0].session_id, legacy_key) is None:
+                adopted = (
+                    self.adopt_legacy_key_in(conn, results[0].session_id, legacy_key) if len(results) == 1 else None
+                )
+                if adopted != legacy_key:
                     transaction.rollback()
                     return None
                 transaction.commit()

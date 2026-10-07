@@ -290,3 +290,119 @@ def test_processing_the_merged_file_again_changes_nothing(pg_factories, tmp_path
     first = (client_sessions_repo().get(sid)["revision"], _all(pg_factories, "select * from usage_session_summary"))
     _process(path, "u-anna")
     assert (client_sessions_repo().get(sid)["revision"], _all(pg_factories, "select * from usage_session_summary")) == first
+
+
+def _transcript(tmp_path: Path, directory: str, sid_text: str) -> Path:
+    import json
+
+    lines = [
+        {"type": "user", "sessionId": sid_text, "uuid": "u1", "timestamp": "2026-10-04T08:00:00.000Z", "message": {"content": "hi"}},
+        {
+            "type": "assistant", "sessionId": sid_text, "uuid": "a1", "requestId": "req1",
+            "timestamp": "2026-10-04T08:00:06.000Z",
+            "message": {"id": "msg1", "model": "claude-opus-5", "usage": {"input_tokens": 3, "output_tokens": 4}, "content": [{"type": "text", "text": "fine"}]},
+        },
+    ]
+    path = tmp_path / "user_sessions" / directory / f"{sid_text}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+    return path
+
+
+def _seed_store(sid_text: str, *, subagent: bool = False):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import client_sessions_repo
+    from src.repositories.client_sessions_pg import Owner
+    from src.session_telemetry.events import make_event
+
+    at = datetime(2026, 10, 4, 8, 0, tzinfo=UTC)
+    events = [
+        make_event("claude_code", sid_text, "p:telemetry-1", "prompt", at, content="hi"),
+        make_event("claude_code", sid_text, "u:h:" + "d" * 32, "usage", at + timedelta(seconds=5), model="claude-opus-5", input_tokens=3, output_tokens=4),
+    ]
+    if subagent:
+        events.append(
+            make_event("claude_code", sid_text, "u:h:" + "e" * 32, "usage", at + timedelta(seconds=7), model="claude-opus-5", input_tokens=50, output_tokens=60, agent="sub1")
+        )
+    store = client_sessions_repo()
+    store.append(events, source="telemetry", owner=Owner("u-anna", "token"))
+    return store, store.find("claude_code", sid_text)
+
+
+def test_a_hashed_subagent_call_survives_the_merge(pg_factories, tmp_path):
+    sid_text = "5e55ed00-0000-4000-8000-0000000000bb"
+    store, session = _seed_store(sid_text, subagent=True)
+    _process(_transcript(tmp_path, "u-anna", sid_text), "u-anna")
+    usage = {e["event_key"]: e["input_tokens"] for e in store.events(session["id"]) if e["kind"] == "usage"}
+    assert usage == {"u:req1": 3, "u:h:" + "e" * 32: 50}
+    assert _all(pg_factories, "select input_tokens, output_tokens from usage_session_summary") == [(53, 64)]
+
+
+def test_a_second_own_file_for_the_session_stays_out_of_the_store(pg_factories, tmp_path):
+    from src.repositories import client_sessions_repo
+
+    sid_text = "5e55ed00-0000-4000-8000-0000000000cc"
+    store, session = _seed_store(sid_text)
+    _process(_transcript(tmp_path, "u-anna", sid_text), "u-anna")
+    after_first = (store.get(session["id"])["revision"], len(store.events(session["id"])))
+    second = _transcript(tmp_path, "u-anna-copy", sid_text)
+    _process(second, "u-anna")
+    key = f"u-anna-copy/{sid_text}.jsonl"
+    assert store.get(session["id"])["legacy_key"] == f"u-anna/{sid_text}.jsonl"
+    assert _all(pg_factories, "select origin from usage_session_summary where session_file = :k", k=key) == [(None,)]
+    assert _duplicates() == 1
+    revoked, _ = client_sessions_repo().retract_files([key])
+    assert revoked == 0
+    assert (store.get(session["id"])["revision"], len(store.events(session["id"]))) == after_first
+
+
+def test_both_projection_paths_failing_falls_back_to_the_file_summary(pg_factories, tmp_path, monkeypatch):
+    from app.worker import kinds_client_session_projection
+    from src.session_telemetry import projection
+
+    sid_text = "5e55ed00-0000-4000-8000-0000000000dd"
+    _seed_store(sid_text)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("down")
+
+    path = _transcript(tmp_path, "u-anna", sid_text)
+    with monkeypatch.context() as patched:
+        patched.setattr(projection, "project_session", broken)
+        patched.setattr(kinds_client_session_projection, "enqueue_projection", broken)
+        _process(path, "u-anna")
+    key = f"u-anna/{sid_text}.jsonl"
+    assert _all(pg_factories, "select input_tokens from usage_session_summary where session_file = :k", k=key) == [(3,)]
+    assert _all(pg_factories, "select count(*) from usage_turns where session_file = :k", k=key) == [(1,)]
+    from src.repositories import client_sessions_repo
+
+    projection.project_session(client_sessions_repo().find("claude_code", sid_text)["id"])
+    assert _all(pg_factories, "select count(*) from usage_turns where session_file = :k", k=key) == [(1,)]
+    assert _all(pg_factories, "select count(*) from usage_session_summary where session_file = :k", k=key) == [(1,)]
+
+
+def test_the_newest_upload_of_a_verified_owner_is_adopted(pg_factories, tmp_path):
+    from datetime import UTC, datetime
+
+    from src.repositories import client_sessions_repo, usage_repo
+
+    sid_text = "5e55ed00-0000-4000-8000-0000000000ee"
+    store = client_sessions_repo()
+    for directory, day in (("u-anna", 1), ("u-anna-old", 2), ("u-anna-new", 3)):
+        _transcript(tmp_path, directory, sid_text)
+        usage_repo().upsert_summary(
+            {
+                "session_file": f"{directory}/{sid_text}.jsonl",
+                "session_id": sid_text,
+                "username": "anna@example.com",
+                "user_id": "u-anna",
+                "uploaded_at": datetime(2026, 10, day, tzinfo=UTC),
+            },
+            processor_version=1,
+        )
+    _, session = _seed_store(sid_text)
+    from services.session_processors.telemetry_merge import adopt_uploaded_file
+
+    assert adopt_uploaded_file(store.get(session["id"])) is True
+    assert store.get(session["id"])["legacy_key"] == f"u-anna-new/{sid_text}.jsonl"
