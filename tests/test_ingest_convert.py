@@ -1815,3 +1815,39 @@ def test_a_standalone_placeholder_on_a_titled_slide_is_still_disclosed():
     out, count = _disclose_image_placeholders(text)
     assert count == 1
     assert "slide 4" in out
+
+
+def _docx_with_markup(path: Path, markup_bytes: int) -> None:
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as package:
+        package.writestr("[Content_Types].xml", "<Types/>")
+        package.writestr("word/document.xml", b"<w:p>" + b"a" * markup_bytes + b"</w:p>")
+
+
+def test_docx_whose_markup_expands_past_the_limit_is_refused_before_parsing(tmp_path):
+    from src.ingest.convert import MAX_OOXML_MARKUP_BYTES
+
+    bomb = tmp_path / "bomb.docx"
+    _docx_with_markup(bomb, MAX_OOXML_MARKUP_BYTES + 1)
+    assert bomb.stat().st_size < 1024 * 1024
+
+    with pytest.raises(ConversionError, match="over the 64 MiB limit"):
+        convert_to_markdown(bomb, "")
+
+
+def test_docx_with_ordinary_markup_passes_the_size_guard(tmp_path):
+    from src.ingest.convert import _refuse_oversized_markup
+
+    ordinary = tmp_path / "ordinary.docx"
+    _docx_with_markup(ordinary, 5 * 1024 * 1024)
+
+    _refuse_oversized_markup(ordinary, ordinary.name, ".docx")
+
+
+def test_xlsx_is_not_subject_to_the_markup_limit(tmp_path):
+    from src.ingest.convert import MAX_OOXML_MARKUP_BYTES, _refuse_oversized_markup
+
+    workbook = tmp_path / "big.xlsx"
+    with zipfile.ZipFile(workbook, "w", zipfile.ZIP_DEFLATED) as package:
+        package.writestr("xl/worksheets/sheet1.xml", b"a" * (MAX_OOXML_MARKUP_BYTES + 1))
+
+    _refuse_oversized_markup(workbook, workbook.name, ".xlsx")
