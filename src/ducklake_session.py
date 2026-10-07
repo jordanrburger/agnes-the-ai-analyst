@@ -595,6 +595,27 @@ def _open_read_conn(catalog_dsn: str, data_path: str) -> duckdb.DuckDBPyConnecti
     return _get_shared_file_catalog_conn(catalog_dsn, data_path)
 
 
+_LAKE_METADATA_INVENTORY = (
+    "SELECT s.schema_name, t.table_name, 'BASE TABLE' FROM ducklake_table t "
+    "JOIN ducklake_schema s USING (schema_id) WHERE t.end_snapshot IS NULL AND s.end_snapshot IS NULL "
+    "UNION ALL SELECT s.schema_name, v.view_name, 'VIEW' FROM ducklake_view v "
+    "JOIN ducklake_schema s USING (schema_id) WHERE v.end_snapshot IS NULL AND s.end_snapshot IS NULL"
+)
+
+
+def _capture_read_inventory(conn: duckdb.DuckDBPyConnection, catalog_dsn: str) -> list[tuple] | None:
+    if not _is_postgres_dsn(catalog_dsn):
+        return capture_local_inventory(conn)
+    metadata_catalog = escape_sql_string_literal(f"__ducklake_metadata_{_LAKE_ALIAS}")
+    inventory = escape_sql_string_literal(_LAKE_METADATA_INVENTORY)
+    try:
+        rows = conn.execute(f"SELECT * FROM postgres_query('{metadata_catalog}', '{inventory}')").fetchall()
+    except duckdb.Error:
+        logger.warning("Could not read the DuckLake inventory from its metadata catalog", exc_info=True)
+        return capture_local_inventory(conn)
+    return [(_LAKE_ALIAS, str(schema).lower(), name, kind) for schema, name, kind in rows]
+
+
 def _replace_read_conn(conn: duckdb.DuckDBPyConnection) -> None:
     global _read_conn
     old = _read_conn
@@ -614,7 +635,7 @@ def _quarantine_read_bigquery(catalog_dsn: str, data_path: str, service_bigquery
             "without BigQuery until the extract is rebuilt"
         )
         conn = _open_read_conn(catalog_dsn, data_path)
-        _read_local_inventory = capture_local_inventory(conn)
+        _read_local_inventory = _capture_read_inventory(conn, catalog_dsn)
         _attach_remote_read_sources(conn, service_bigquery=service_bigquery, without_bigquery=True)
         register_policy_udfs(conn)
         _replace_read_conn(conn)
@@ -703,7 +724,7 @@ def get_ducklake_read() -> duckdb.DuckDBPyConnection:
             _read_key = key
             _read_bigquery_extract = bigquery_extract
             _read_bigquery_quarantine = None
-            _read_local_inventory = capture_local_inventory(_read_conn)
+            _read_local_inventory = _capture_read_inventory(_read_conn, catalog_dsn)
             # ONE-TIME (per session open, not per request): ATTACH the
             # remote-mode extract sources + their external extensions so
             # the writer-created ``lake.main`` wrapper views bind at query
