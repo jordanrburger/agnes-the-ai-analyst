@@ -34,6 +34,24 @@ test.describe('layout: detection', () => {
     expect(defects.map((d) => d.kind)).toEqual(['stacked-padding'])
   })
 
+  test('a bordered list of plain text inside a bordered card is reported', async ({ page }) => {
+    await page.setContent(
+      `<div id="agnes-spa">${card(
+        `<div style="border:1px solid #ccc;padding:8px"><ul style="margin:0;padding-left:16px"><li>one</li><li>two</li><li>three</li></ul></div>`,
+      )}</div>`,
+    )
+    const defects = await findLayoutDefects(page)
+    expect(defects.map((d) => d.kind)).toEqual(['nested-frame'])
+  })
+
+  test('a later edge-aligned row does not mask padding before the first text', async ({ page }) => {
+    await page.setContent(
+      `<div id="agnes-spa"><div style="border:1px solid #ccc;width:600px"><p style="margin:0;padding:56px 64px">Nothing here yet.</p><p style="margin:0">footer</p></div></div>`,
+    )
+    const defects = await findLayoutDefects(page)
+    expect(defects.map((d) => d.kind)).toEqual(['stacked-padding'])
+  })
+
   test('a card with one layer of padding, a styled link and a borderless table is clean', async ({
     page,
   }) => {

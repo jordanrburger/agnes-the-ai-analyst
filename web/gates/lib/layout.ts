@@ -27,7 +27,7 @@ export async function findLayoutDefects(
       if (!rootEl) return []
       const defects: { kind: string; target: string; detail: string }[] = []
       const UA_LINK_COLORS = new Set(['rgb(0, 0, 238)', 'rgb(85, 26, 139)'])
-      const CONTENT = 'table, h2, h3, h4, p'
+      const UNFRAMED = 'pre, code'
       const CONTROLS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'IMG', 'IFRAME', 'svg'])
 
       const describe = (el: Element): string => {
@@ -65,8 +65,8 @@ export async function findLayoutDefects(
         const style = getComputedStyle(el)
         if (!['top', 'right', 'bottom', 'left'].every((side) => sideDrawn(style, side)))
           return false
-        if (!visible(el)) return false
-        return el.matches(CONTENT) || el.querySelector(CONTENT) !== null
+        if (!visible(el) || el.matches(UNFRAMED)) return false
+        return (el.textContent ?? '').trim() !== ''
       }
 
       for (const link of rootEl.querySelectorAll('a[href]')) {
@@ -104,8 +104,7 @@ export async function findLayoutDefects(
         const innerTop = box.top + parseFloat(style.borderTopWidth)
         const innerLeft = box.left + parseFloat(style.borderLeftWidth)
         const walker = document.createTreeWalker(frame, NodeFilter.SHOW_TEXT)
-        let top = Infinity
-        let left = Infinity
+        const lines: DOMRect[] = []
         for (let text = walker.nextNode(); text; text = walker.nextNode()) {
           if (!text.textContent?.trim()) continue
           const owner = text.parentElement
@@ -119,13 +118,14 @@ export async function findLayoutDefects(
           if (nested) continue
           const range = document.createRange()
           range.selectNodeContents(text)
-          for (const rect of range.getClientRects()) {
-            if (rect.width === 0) continue
-            top = Math.min(top, rect.top)
-            left = Math.min(left, rect.left)
-          }
+          for (const rect of range.getClientRects()) if (rect.width > 0) lines.push(rect)
         }
-        if (top === Infinity) continue
+        const first = lines[0]
+        if (!first) continue
+        const top = first.top
+        const left = Math.min(
+          ...lines.filter((r) => r.top < first.bottom && r.bottom > first.top).map((r) => r.left),
+        )
         const insetTop = Math.round(top - innerTop)
         const insetLeft = Math.round(left - innerLeft)
         if (insetTop > limits.maxInset || insetLeft > limits.maxInset) {

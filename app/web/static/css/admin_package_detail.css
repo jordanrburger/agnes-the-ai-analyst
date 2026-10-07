@@ -66,7 +66,7 @@
    Shared ≠ delivered. Sits INSIDE the Sharing panel, under the rows that
    cause it, so the claim and its consequence are read together. */
 .apd-delivery {
-  background: var(--ds-surface-dim); border: 1px solid var(--ds-border-light);
+  background: var(--ds-surface-dim);
   border-radius: 10px; padding: 12px 14px; margin-top: 14px; font-size: 13px;
 }
 .apd-d-line { display: flex; align-items: baseline; gap: 9px; padding: 3px 0; color: var(--ds-text-secondary); }
