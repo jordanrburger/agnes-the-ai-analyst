@@ -6,7 +6,8 @@
   agent to anyone who could chat with it, including the owner's prompts,
   results and errors. The owner still sees every run; anyone else, admins
   included, now sees only the runs they started, and any other run answers
-  `404 run_not_found`.
+  `404 run_not_found`. `agnes agent runs` on a shared agent with none of
+  yours says so, rather than "No runs yet."
 - **Only an agent's owner can dismiss its runs that are asking for attention.**
   Someone an agent was shared with could call
   `POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge` on the owner's failed

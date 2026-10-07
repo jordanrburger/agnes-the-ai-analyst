@@ -1446,6 +1446,27 @@ class TestSlugResolution:
         assert f"/api/v1/agents/{_SHARED_ID}/runs" in calls
         assert f"/api/v1/agents/{_SHARED_ID}/runs/run_1" in calls
 
+    def _runs_output(self, row: dict) -> str:
+        def fake_get(path, **kwargs):
+            if path == "/api/v1/agents":
+                return self._rows(row)
+            return _resp(200, {"data": [], "has_more": False, "next_cursor": None})
+
+        with patch("cli.commands.agent.api_get", side_effect=fake_get):
+            result = runner.invoke(app, ["agent", "runs", "reporter"])
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    def test_no_runs_on_a_shared_agent_says_only_your_own_are_listed(self):
+        out = self._runs_output({"id": _SHARED_ID, "slug": "reporter", "name": "R", "mine": False})
+        assert "only the runs you started are listed" in out
+        assert "schedule list" not in out
+
+    def test_no_runs_on_your_own_agent_keeps_the_plain_message(self):
+        out = self._runs_output({"id": _SHARED_ID, "slug": "reporter", "name": "R", "mine": True})
+        assert "No runs yet." in out
+        assert "only the runs you started" not in out
+
 
 class TestAskBackgroundAndJob:
     @pytest.fixture(autouse=True)

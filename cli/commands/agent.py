@@ -189,6 +189,12 @@ def _segment(value: str, what: str) -> str:
     return quote(value, safe="")
 
 
+def _is_shared_with_me(ref: str) -> bool:
+    rows = _list_accessible_agents() or []
+    matches = [r for r in rows if ref.strip() in (r.get("id"), r.get("slug"), r.get("owner_slug"))]
+    return bool(matches) and not any(r.get("mine") for r in matches)
+
+
 def _resolve_runtime_ref(ref: str) -> str:
     ref = ref.strip()
     segment = _segment(ref, "agent reference")
@@ -781,6 +787,9 @@ def agent_runs(
     if not rows:
         if attention:
             typer.echo("Nothing is waiting on you.")
+        elif _is_shared_with_me(slug):
+            typer.echo("No runs of yours yet. On an agent shared with you, only the runs you started are listed.")
+            typer.echo(f"Try: agnes agent ask {slug} '<prompt>'")
         else:
             typer.echo("No runs yet.")
             typer.echo(f"Try: agnes agent ask {slug} '<prompt>'   |   agnes agent schedule list {slug}")
