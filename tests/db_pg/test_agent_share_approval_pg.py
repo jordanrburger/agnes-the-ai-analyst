@@ -980,7 +980,7 @@ def test_queued_request_lands_in_every_admins_inbox_best_effort(tmp_path, monkey
 
     [item] = _inbox("admin1", "agent_share_request")
     assert item["title"] == "Owner asked to share “Monthly close checker” with c6-group"
-    assert item["url"] == "/admin/agents?pending=1"
+    assert item["url"] == f"/admin/agents?pending=1#agent-{agent_id}"
     assert item["event_key"] == f"agent_share_request:{request_id}"
     # An idempotent re-submit does not notify again.
     client.put(
@@ -1034,6 +1034,29 @@ def test_approval_via_access_page_and_admin_unticking_notify_the_owner(tmp_path,
         "Sharing “Monthly close checker” with c6-other was declined",
         "c6-group can now use “Monthly close checker”",
     ]
+
+
+def test_owner_is_told_when_an_admin_adds_or_removes_a_group_on_access(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _create_agent(client, env["owner_token"], name="Monthly close checker")
+    grant = client.post(
+        "/api/admin/grants",
+        json={"group_id": env["group_id"], "resource_type": "agent", "resource_id": agent_id},
+        headers=_auth(admin_token),
+    ).json()
+    client.delete(f"/api/admin/grants/{grant['id']}", headers=_auth(admin_token))
+
+    items = _inbox("owner1", "agent_share_changed")
+    assert sorted(i["title"] for i in items) == [
+        "c6-group can no longer use “Monthly close checker”",
+        "c6-group can now use “Monthly close checker”",
+    ]
+    assert all(i["body"].endswith("on the Access page.") for i in items)
+    assert all(i["url"] == f"/agents?open={agent_id}" for i in items)
+    # The owner's own changes never notify the owner.
+    client.put(f"/api/sharing/agent/{agent_id}", json={"group_ids": []}, headers=_auth(env["owner_token"]))
+    assert len(_inbox("owner1", "agent_share_changed")) == 2
 
 
 def test_decline_stays_until_asked_again_and_dismisses_per_group(tmp_path, monkeypatch, pg_engine):

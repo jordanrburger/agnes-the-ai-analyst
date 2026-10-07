@@ -2,7 +2,7 @@ import { createFileRoute, useLocation, useNavigate } from '@tanstack/react-route
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { useAppToast } from '../../components/Toaster'
 import {
   ConfirmAction,
   IndexPage,
@@ -95,7 +95,7 @@ function AdminAgentsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminAgentsApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
+  const toast = useAppToast()
   const { owner, pending: pendingOnly } = Route.useSearch()
   const navigate = useNavigate()
   const { hash } = useLocation()
@@ -310,7 +310,6 @@ function AdminAgentsRoute() {
         onClose={() => setOpenId(null)}
         dialogs={openRow ? decisions.dialogs : null}
       />
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

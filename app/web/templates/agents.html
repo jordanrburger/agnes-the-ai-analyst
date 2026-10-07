@@ -814,8 +814,10 @@
     else if (s.groups.length > 1) out.push({ label: s.groups.length + ' groups', tone: 'shared' });
     // A status that needs the owner rides NEXT to who already has it, never
     // instead of it: "Customer Success · Declined" must not read as unshared.
-    if (s.rejected.length) out.push({ label: 'Declined', tone: 'declined' });
-    else if (s.pending.length) out.push({ label: 'Waiting for approval', tone: 'waiting' });
+    // Name the group behind each status so "Declined" can't be read as being
+    // about the group already shown: "Everyone declined", "3 waiting".
+    if (s.rejected.length) out.push({ label: (s.rejected.length === 1 ? s.rejected[0] : s.rejected.length) + ' declined', tone: 'declined' });
+    if (s.pending.length) out.push({ label: (s.pending.length === 1 ? s.pending[0] : s.pending.length) + ' waiting', tone: 'waiting' });
     if (!out.length) out.push({ label: 'Not shared', tone: 'none' });
     return out;
   }

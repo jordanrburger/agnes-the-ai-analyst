@@ -85,3 +85,6 @@
 }
 
 .share-dialog__foot { display: flex; justify-content: flex-end; gap: 10px; }
+
+/* A draft notice is a caution, not one more line of explanation. */
+.share-dialog__note-line--warn { display: block; margin-top: 4px; padding: 6px 8px; border-radius: 6px; background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); font-weight: 600; }

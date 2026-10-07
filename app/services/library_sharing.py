@@ -560,6 +560,9 @@ def record_agent_share_removed(agent_id: str, group_id: str, *, actor_id: str, v
         resource=f"agent:{agent_id}",
         params={"group_id": group_id, "via": via},
     )
+    from app.services.agent_share_notify import notify_owner_share_changed
+
+    notify_owner_share_changed(agent_id, group_id, actor_id=actor_id, via=via, added=False)
 
 
 def record_agent_share_added(agent_id: str, group_id: str, *, actor_id: str, via: str) -> None:
@@ -573,6 +576,9 @@ def record_agent_share_added(agent_id: str, group_id: str, *, actor_id: str, via
         resource=f"agent:{agent_id}",
         params={"group_id": group_id, "via": via},
     )
+    from app.services.agent_share_notify import notify_owner_share_changed
+
+    notify_owner_share_changed(agent_id, group_id, actor_id=actor_id, via=via, added=True)
 
 
 def set_shares(

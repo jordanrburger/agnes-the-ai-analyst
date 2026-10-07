@@ -203,8 +203,8 @@
           label.appendChild(rowHint);
           cb.addEventListener('change', function () {
             var live = baseHint;
-            if (pending[g.id] && !cb.checked) live = 'Will be withdrawn when you save';
-            else if (declined[g.id] && cb.checked) live = 'Will ask again when you save';
+            if (pending[g.id] && !cb.checked) live = 'Will be withdrawn';
+            else if (declined[g.id] && cb.checked) live = 'Will ask again';
             rowHint.textContent = live;
             rowHint.hidden = !live;
             var dl = els.groups.querySelector('.share-dialog__declined[data-group-id="' + g.id + '"]');
@@ -268,8 +268,9 @@
     els.note.textContent = '';
     lines.filter(Boolean).forEach(function (t) {
       var p = document.createElement('span');
-      p.className = 'share-dialog__note-line';
-      p.textContent = t;
+      var warn = typeof t === 'object' && t.warn;
+      p.className = 'share-dialog__note-line' + (warn ? ' share-dialog__note-line--warn' : '');
+      p.textContent = typeof t === 'object' ? t.text : t;
       els.note.appendChild(p);
     });
   }
@@ -279,7 +280,7 @@
     if (opts.approvalRequired) lines.push("An admin approves each new group. You'll get a notification when they decide.");
     lines.push("People in these groups can chat with this agent. They can't see or change its setup.");
     lines.push('It answers with your data access, limited to what you attached.');
-    if (opts.draft) lines.push('This agent is still a draft. People you share it with will see it as a draft.');
+    if (opts.draft) lines.push({ warn: true, text: 'This agent is still a draft. People you share it with will see it as a draft.' });
     return lines;
   }
 

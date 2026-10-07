@@ -44,16 +44,20 @@ def _node(script: str) -> dict:
         ({"visibility": "workspace", "groups": ["Everyone"], "pending": [], "rejected": []}, [("Everyone", "shared")]),
         (
             {"visibility": "private", "groups": [], "pending": ["Everyone"], "rejected": []},
-            [("Waiting for approval", "waiting")],
+            [("Everyone waiting", "waiting")],
         ),
         # A decline never hides who already has the agent.
         (
             {"visibility": "shared", "groups": ["A"], "pending": ["B"], "rejected": ["C"]},
-            [("A", "shared"), ("Declined", "declined")],
+            [("A", "shared"), ("C declined", "declined"), ("B waiting", "waiting")],
+        ),
+        (
+            {"visibility": "shared", "groups": ["A", "B"], "pending": ["C", "D", "E"], "rejected": []},
+            [("2 groups", "shared"), ("3 waiting", "waiting")],
         ),
         (
             {"visibility": "shared", "groups": ["A", "B"], "pending": ["C"], "rejected": []},
-            [("2 groups", "shared"), ("Waiting for approval", "waiting")],
+            [("2 groups", "shared"), ("C waiting", "waiting")],
         ),
     ],
 )
@@ -143,8 +147,8 @@ def test_dialog_agent_copy():
         "It answers with your data access, limited to what you attached.",
         "This agent is still a draft. People you share it with will see it as a draft.",
         "You can share with groups you're in. Need another team? Ask an admin.",
-        "Will be withdrawn when you save",
-        "Will ask again when you save",
+        "Will be withdrawn",
+        "Will ask again",
         "Send request",
         "You can only share with groups you're in.",
         "You can't change sharing for this agent.",

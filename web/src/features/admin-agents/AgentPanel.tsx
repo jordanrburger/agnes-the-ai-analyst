@@ -1,4 +1,4 @@
-import { Badge } from '@keboola/design'
+import { Badge, ButtonInline } from '@keboola/design'
 import type { UseQueryResult } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { FactList, SidePanel, StateView } from '../../patterns'
@@ -61,6 +61,7 @@ function ShareLine({ share }: { share: AdminAgentShare }) {
 function viaText(via: string | null | undefined): string {
   if (via === 'access_page') return 'on the Access page'
   if (via === 'group_deleted') return 'when the group was deleted'
+  if (via === 'owner' || via === 'admin') return 'from Share'
   return ''
 }
 
@@ -164,7 +165,11 @@ export function AgentPanel({ row, history, pending, onClose, dialogs }: AgentPan
       subtitle={
         row ? `Owned by ${owner} · ${row.status === 'ready' ? 'Ready' : 'Draft'}` : undefined
       }
-      footer={<a href="/admin/access">Change who can use it on Access</a>}
+      footer={
+        <ButtonInline asChild variant="link">
+          <a href="/admin/access">Change who can use it on Access</a>
+        </ButtonInline>
+      }
     >
       {row && (
         <div className="tw:flex tw:flex-col tw:gap-6 tw:py-4">

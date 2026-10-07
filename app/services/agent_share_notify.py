@@ -99,6 +99,56 @@ def _inbox_decision(row: dict[str, Any]) -> None:
     )
 
 
+_VIA_WORDS = {
+    "access_page": "on the Access page",
+    "admin": "from Share",
+    "group_deleted": "when the group was deleted",
+}
+
+
+def notify_owner_share_changed(agent_id: str, group_id: str, *, actor_id: str, via: str, added: bool) -> None:
+    """Tell the owner when someone else (an admin) adds or removes a group on
+    their agent outside the request flow. Best-effort: never raises."""
+    try:
+        from datetime import UTC, datetime
+
+        from app.notifications import publish_notification
+        from src.grant_scopes import carrier_group_id
+        from src.repositories import agents_repo, user_groups_repo, users_repo
+
+        agent = agents_repo().get_by_id(agent_id) or {}
+        owner_id = agent.get("owner_user_id")
+        if not owner_id or str(owner_id) == str(actor_id) or agent.get("deleted_at") is not None:
+            return
+        owner = users_repo().get_by_id(owner_id)
+        if owner is None or owner.get("active") is False:
+            return
+        name = _one_line(agent.get("name") or "your agent")
+        if group_id == carrier_group_id():
+            group = "Everyone"
+        else:
+            group = _one_line((user_groups_repo().get(group_id) or {}).get("name") or "a group")
+        actor = _display_name(users_repo().get_by_id(actor_id) if actor_id else None)
+        title = f"{group} can now use “{name}”" if added else f"{group} can no longer use “{name}”"
+        where = _VIA_WORDS.get(via, "")
+        body = f"Changed by {actor}{' ' + where if where else ''}."
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
+        publish_notification(
+            str(owner_id),
+            {
+                "kind": "agent_share_changed",
+                "title": title,
+                "body": body,
+                "url": f"/agents?open={agent_id}",
+                "event_key": f"agent_share_changed:{agent_id}:{group_id}:{'added' if added else 'removed'}:{stamp}",
+                "target_type": "agent",
+                "target_id": agent_id,
+            },
+        )
+    except Exception:
+        logger.warning("agent-share: owner change notification failed for %s", agent_id, exc_info=True)
+
+
 def notify_request_queued(row: dict[str, Any]) -> None:
     """Tell every admin that a non-admin's share request is waiting.
 
@@ -129,7 +179,7 @@ def notify_request_queued(row: dict[str, Any]) -> None:
                     {
                         "kind": "agent_share_request",
                         "title": title,
-                        "url": "/admin/agents?pending=1",
+                        "url": f"/admin/agents?pending=1#agent-{row['resource_id']}",
                         "event_key": f"agent_share_request:{row['id']}",
                         "target_type": "agent",
                         "target_id": row["resource_id"],
