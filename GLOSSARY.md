@@ -463,6 +463,14 @@ _Avoid_: verified owner, assumed owner
 A token that only the session telemetry endpoint accepts. The only token that may never expire.
 _Avoid_: OTEL key, ingest key
 
+**Session Source**:
+Where a session in the overviews came from: a web chat, an uploaded transcript, or telemetry received over OpenTelemetry.
+_Avoid_: surface, channel
+
+**Unassigned Session**:
+A telemetry session sent with a shared token whose client identity has no account yet. Admins see it; it counts toward no user until the identity is assigned.
+_Avoid_: anonymous session, orphan session
+
 ## Notifications
 
 What Agnes tells a person about events that concern them.
@@ -494,6 +502,10 @@ External Model Context Protocol servers whose tools Agnes offers to its people.
 **MCP Source**:
 One registered link from this instance to one external MCP server, with the credentials it signs in with and the tools it offers. An admin registers it; people reach its tools through grants, and see the same thing as a connection in the Library and under My connections. Two MCP Sources that point at the same endpoint are flagged as possible duplicates and never merged automatically.
 _Avoid_: MCP integration, connector, data source
+
+**Per-user MCP Source**:
+An MCP Source whose tools run with each person's own credential instead of one shared credential; each person connects it under My connections. Once it has enabled tools, the admin list shows its status as *Per user*, because whether it is connected depends on the person, not on the source.
+_Avoid_: personal source, user-scoped connection
 
 **MCP Catalog**:
 The curated list of well-known MCP servers an admin can connect from, each with its endpoint and sign-in method already filled in. It lists servers; connecting one creates an MCP Source.

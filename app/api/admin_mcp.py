@@ -537,7 +537,7 @@ def _audit(
             params=params,
             params_before=params_before,
         )
-    except Exception:  # noqa: BLE001 — best-effort audit write; must not fail the caller's actual request
+    except Exception:  # noqa: BLE001
         logger.warning("audit log failed for %s/%s", action, resource)
 
 
@@ -607,6 +607,8 @@ class MCPSourceSummary(BaseModel):
     vault_secret_updated_at: str | None = None
     url_policy_verdict: UrlPolicyVerdict | None = None
     tool_count: int = 0
+    enabled_tool_count: int = 0
+    has_credential: bool = False
     created_at: str | None = None
     updated_at: str | None = None
     purchased_access_id: str | None = None
@@ -621,12 +623,28 @@ def _env_secret_present(row: dict[str, Any]) -> bool:
     return bool(secret_env) and bool(os.environ.get(secret_env))
 
 
+def _has_credential(row: dict[str, Any], *, vault_secret_usable: bool) -> bool:
+    if vault_secret_usable:
+        return True
+    return _env_secret_present(row)
+
+
+def _vault_flags(secrets: Any, source_id: str) -> dict[str, bool]:
+    usable = secrets.get(source_id) is not None
+    return {
+        "has_vault_secret": usable or secrets.has(source_id),
+        "vault_secret_usable": usable,
+    }
+
+
 def _serialize_source(
     row: dict[str, Any],
     *,
     has_vault_secret: bool = False,
+    vault_secret_usable: bool = False,
     vault_secret_updated_at: str | None = None,
     tool_count: int = 0,
+    enabled_tool_count: int = 0,
     possible_duplicate: bool = False,
     catalog_match: dict[str, Any] | None = None,
     purchased_access_id: str | None = None,
@@ -661,6 +679,8 @@ def _serialize_source(
         "has_env_secret": _env_secret_present(row),
         "vault_secret_updated_at": vault_secret_updated_at,
         "tool_count": tool_count,
+        "enabled_tool_count": enabled_tool_count,
+        "has_credential": _has_credential(row, vault_secret_usable=vault_secret_usable),
         "possible_duplicate": possible_duplicate,
         "catalog_slug": catalog_match["slug"] if catalog_match else None,
         "catalog_icon_name": catalog_match["name"] if catalog_match else None,
@@ -870,14 +890,14 @@ def _probe_caller_user_id(src: dict[str, Any], user: dict) -> str | None:
     try:
         if per_user_secrets_repo().get(src["id"], user["id"]):
             return user["id"]
-    except Exception:  # noqa: BLE001, S110 — vault/db unavailable; keep the legacy caller-less path
+    except Exception:  # noqa: BLE001, S110
         pass
     try:
         from src.repositories import mcp_user_oauth_tokens_repo
 
         if mcp_user_oauth_tokens_repo().has(src["id"], user["id"]):
             return user["id"]
-    except Exception:  # noqa: BLE001, S110 — vault/db unavailable; keep the legacy caller-less path
+    except Exception:  # noqa: BLE001, S110
         pass
     return None
 
@@ -1104,18 +1124,22 @@ async def list_mcp_sources(
     rows = repo.list_all(enabled_only=enabled_only)
     secrets = shared_secrets_repo()
     tool_counts: dict[str, int] = {}
+    enabled_tool_counts: dict[str, int] = {}
     for t in tool_registry_repo().list_all():
         tool_counts[t["source_id"]] = tool_counts.get(t["source_id"], 0) + 1
+        if t.get("enabled", True):
+            enabled_tool_counts[t["source_id"]] = enabled_tool_counts.get(t["source_id"], 0) + 1
     from src.wallet.access_classify import purchased_access_by_source
 
     purchased = purchased_access_by_source()
     normalized_urls = [mcp_catalog.normalize_endpoint(r.get("url")) for r in rows]
-    dup_counts = Counter(u for u in normalized_urls if u)
+    dup_counts = Counter(u for u in (mcp_catalog.normalize_endpoint(r.get("url")) for r in repo.list_all()) if u)
     return [
         _serialize_source(
             r,
-            has_vault_secret=secrets.has(r["id"]),
+            **_vault_flags(secrets, r["id"]),
             tool_count=tool_counts.get(r["id"], 0),
+            enabled_tool_count=enabled_tool_counts.get(r["id"], 0),
             possible_duplicate=dup_counts.get(normalized_urls[i], 0) > 1,
             catalog_match=mcp_catalog.match_catalog_entry(r.get("url")),
             purchased_access_id=purchased.get(r["id"]),
@@ -1155,9 +1179,10 @@ async def get_mcp_source(
         )
     out = _serialize_source(
         src,
-        has_vault_secret=secrets.has(source_id),
+        **_vault_flags(secrets, source_id),
         vault_secret_updated_at=secrets.get_updated_at(source_id),
         tool_count=len(tools),
+        enabled_tool_count=sum(1 for t in tools if t.get("enabled", True)),
         possible_duplicate=possible_duplicate,
         catalog_match=mcp_catalog.match_catalog_entry(src.get("url")),
         purchased_access_id=purchased_access_by_source().get(source_id),
@@ -1422,11 +1447,13 @@ async def update_mcp_source(
         },
         params_before={"before": before},
     )
+    fresh_tools = tool_registry_repo().list_for_source(source_id) if fresh else []
     return (
         _serialize_source(
             fresh,
-            has_vault_secret=shared_secrets_repo().has(source_id),
-            tool_count=len(tool_registry_repo().list_for_source(source_id)),
+            **_vault_flags(shared_secrets_repo(), source_id),
+            tool_count=len(fresh_tools),
+            enabled_tool_count=sum(1 for t in fresh_tools if t.get("enabled", True)),
         )
         if fresh
         else {"id": source_id}
@@ -2243,7 +2270,7 @@ async def test_mcp_source(
         try:
             tools = await mcp_extractor.introspect_source_async(src, caller_user_id=_probe_caller_user_id(src, user))
             result = {"ok": True, "tool_count": len(tools), "error": None}
-        except Exception as exc:  # noqa: BLE001 — an upstream MCP server can raise almost anything; reported in the test result, not swallowed
+        except Exception as exc:  # noqa: BLE001
             summary = _exc_summary(exc)
             logger.warning("test connection failed for source %s: %s", source_id, summary)
             result = {"ok": False, "tool_count": 0, "error": summary}

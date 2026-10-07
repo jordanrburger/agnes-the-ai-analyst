@@ -37447,12 +37447,22 @@ export interface components {
              */
             enabled: boolean;
             /**
+             * Enabled Tool Count
+             * @default 0
+             */
+            enabled_tool_count: number;
+            /**
              * Env
              * @default {}
              */
             env: {
                 [key: string]: string;
             };
+            /**
+             * Has Credential
+             * @default false
+             */
+            has_credential: boolean;
             /**
              * Has Env Secret
              * @default false
@@ -60708,7 +60718,7 @@ export interface operations {
                 model?: string | null;
                 only_errors?: boolean;
                 q?: string | null;
-                /** @description Surface the session came from: `chat` (an exported web-chat conversation) or `cli` (a Claude Code session pushed from a laptop). Omit for both. */
+                /** @description Where the session came from: `chat` (an exported web-chat conversation), `cli` (every coding-agent session: uploaded or received over telemetry), `upload` (an uploaded transcript) or `telemetry` (received over OpenTelemetry). Omit for all. */
                 source?: string | null;
                 /** @description Filter by the session-analysis verdict: `succeeded`, `failed`, or `unknown` for conversations nobody has analyzed yet. Postgres-only. */
                 outcome?: string | null;

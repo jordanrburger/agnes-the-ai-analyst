@@ -750,6 +750,11 @@ class TestPostServerConfigServerSection:
             "https://user:pw@data.acme.com",
             "https://data.acme.com:99999",
             "https://data.acme.com:0",
+            "https://data.acme.com?",
+            "https://data.acme.com#",
+            "https://data.acme.com/?",
+            "https://data.acme.com\\@evil.example",
+            "https://data.acme.com\\",
         ],
     )
     def test_a_malformed_public_url_is_refused_rather_than_stored(self, seeded_app, tmp_path, monkeypatch, bad_url):

@@ -2078,6 +2078,12 @@ def _run_conversation_export(payload: dict) -> dict:
     return run_conversation_export(payload)
 
 
+def _run_client_session_projection(payload: dict) -> dict:
+    from app.worker.kinds_client_session_projection import run_client_session_projection
+
+    return run_client_session_projection(payload)
+
+
 def _run_session_facets(payload: dict) -> dict:
     """``session-facets`` — extract conversation facets for the chat corpus
     (design 2026-09-14). All logic lives in
@@ -2773,6 +2779,15 @@ def register_all_kinds() -> None:
             # when the chat corpus is excluded, or on a DuckDB-backed instance.
             name="session-facets",
             handler=_run_session_facets,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="client-session-projection",
+            handler=_run_client_session_projection,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,

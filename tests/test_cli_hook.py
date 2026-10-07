@@ -58,6 +58,15 @@ def test_session_end_spawns_push_with_transcript(monkeypatch, tmp_path):
     assert spawned[0] == ["agnes", "push", "--quiet", "--client", "codex", "--transcript", "/x/rollout.jsonl"]
 
 
+def test_session_end_for_codex_names_the_session_folder(monkeypatch, tmp_path):
+    spawned = []
+    monkeypatch.setattr("cli.commands.hook._spawn_detached", lambda argv: spawned.append(argv))
+    payload = {"transcript_path": "/x/rollout.jsonl", "cwd": str(tmp_path)}
+    r = CliRunner().invoke(app, ["hook", "session-end", "--client", "codex"], input=json.dumps(payload))
+    assert r.exit_code == 0
+    assert spawned[0][-2:] == ["--workspace", str(tmp_path)]
+
+
 def test_session_end_for_claude_code_runs_the_plain_push(monkeypatch, tmp_path):
     spawned = []
     monkeypatch.setattr("cli.commands.hook._spawn_detached", lambda argv: spawned.append(argv))
