@@ -475,6 +475,29 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     return set(ADMIN_TOOL_NAMES)
 
 
+def current_admin_hidden_tool_names() -> set[str]:
+    try:
+        from app.api.mcp_streamable import _admin_gate_closed, _current_caller_id
+
+        if _admin_gate_is_closed(_admin_gate_closed):
+            return _admin_hidden_tool_names(None)
+        caller_user_id = _current_caller_id()
+        if caller_user_id:
+            return _admin_hidden_tool_names(caller_user_id)
+    except Exception:
+        logger.exception("Streamable MCP tool_docs caller resolution failed; hiding admin tools")
+        return _admin_hidden_tool_names(None)
+
+    try:
+        from app.api.mcp_http import _current_user_id
+
+        caller_user_id = _current_user_id.get() or None
+        return _admin_hidden_tool_names(caller_user_id)
+    except Exception:
+        logger.exception("SSE MCP tool_docs caller resolution failed; hiding admin tools")
+        return _admin_hidden_tool_names(None)
+
+
 def _admin_gate_is_closed(admin_closed_fn: Optional[Callable[[], bool]]) -> bool:
     if admin_closed_fn is None:
         return False

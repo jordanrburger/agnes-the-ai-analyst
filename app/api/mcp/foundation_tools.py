@@ -10881,10 +10881,14 @@ def register_foundation_tools(
     @tool(read_only=True)
     async def tool_docs(tool_name: str) -> dict:
         """Return the full reference documentation (docstring) for one registered MCP tool — arguments, return shape, and usage tips beyond the short description shown in the tool list."""
+        from app.api.mcp.tools_generator import current_admin_hidden_tool_names
+
+        hidden_names = current_admin_hidden_tool_names()
         doc = TOOL_DOCS.get(tool_name)
-        if doc is None:
-            known = ", ".join(sorted(TOOL_DOCS))
-            raise ValueError(f"Unknown tool {tool_name!r}. Valid tool names: {known}")
+        if doc is None or tool_name in hidden_names:
+            known = ", ".join(sorted(set(TOOL_DOCS) - hidden_names))
+            requested_name = "" if tool_name in hidden_names else f" {tool_name!r}"
+            raise ValueError(f"Unknown tool{requested_name}. Valid tool names: {known}")
         return {"tool": tool_name, "docs": doc}
 
     for _old_name, _new_name in RETIRED_TOOL_ALIASES.items():

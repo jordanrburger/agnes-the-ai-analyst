@@ -1,5 +1,6 @@
 import ast
 import asyncio
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -50,45 +51,119 @@ def _tool_functions(tree: ast.Module) -> dict[str, ast.FunctionDef | ast.AsyncFu
     }
 
 
-def _body_without_docstring(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.stmt]:
-    body = node.body
-    if (
-        body
-        and isinstance(body[0], ast.Expr)
-        and isinstance(body[0].value, ast.Constant)
-        and isinstance(body[0].value.value, str)
-    ):
-        return body[1:]
-    return body
+def _path_template(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(value.value if isinstance(value, ast.Constant) else "{value}" for value in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _path_template(node.left)
+        right = _path_template(node.right)
+        if left is not None and right is not None:
+            return left + right
+    return None
 
 
-def _string_values(node: ast.AST) -> set[str]:
-    return {child.value for child in ast.walk(node) if isinstance(child, ast.Constant) and isinstance(child.value, str)}
+def _tool_api_calls(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+    functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef],
+    visited: set[str] | None = None,
+) -> set[tuple[str, str]]:
+    methods = {"get", "post", "put", "patch", "delete", "stream"}
+    calls: set[tuple[str, str]] = set()
+    visited = visited or set()
+    visited.add(node.name)
+    for call in (child for child in ast.walk(node) if isinstance(child, ast.Call)):
+        name = (
+            call.func.attr
+            if isinstance(call.func, ast.Attribute)
+            else call.func.id
+            if isinstance(call.func, ast.Name)
+            else ""
+        )
+        helper = functions.get(name)
+        if helper is not None and name not in visited:
+            calls.update(_tool_api_calls(helper, functions, visited))
+        method = name.upper() if name in methods else None
+        path_nodes = [*call.args, *(keyword.value for keyword in call.keywords)]
+        if name in {"request", "_artifact_call", "_wallet_call"} and call.args:
+            method_value = _path_template(call.args[0])
+            if method_value and method_value.lower() in methods:
+                method = method_value.upper()
+                path_nodes = [*call.args[1:], *(keyword.value for keyword in call.keywords)]
+        elif name == "_finance_get":
+            method = "GET"
+        for value in path_nodes:
+            path = _path_template(value)
+            if path and "/api/" in path:
+                calls.add((method or "?", path[path.index("/api/") :].split("?", 1)[0]))
+    return calls
 
 
-def test_admin_gated_names_are_registered_and_hidden():
-    from app.api.mcp.foundation_tools import ADMIN_GATED_TOOL_NAMES as actual
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+def _route_dependencies(dependant) -> set[object]:
+    found = set()
+    for dependency in dependant.dependencies:
+        found.add(dependency.call)
+        found.update(_route_dependencies(dependency))
+    return found
 
-    assert set(actual) == ADMIN_GATED_TOOL_NAMES
-    assert set(actual) <= set(FOUNDATION_TOOL_NAMES)
+
+def _route_matches(path: str, route_path: str) -> bool:
+    parts = re.split(r"(\{[^}]+\})", route_path)
+    pattern = (
+        "^"
+        + "".join(
+            ".*" if part.endswith(":path}") else "[^/]+" if part.startswith("{") else re.escape(part) for part in parts
+        )
+        + "$"
+    )
+    sample = re.sub(r"\{[^}]*\}", "sample", path)
+    return re.match(pattern, sample) is not None
 
 
-def test_every_admin_route_foundation_tool_is_classified():
+def _matched_tool_routes(app, tools):
+    from fastapi.routing import APIRoute
+
+    from app.auth.access import require_admin, require_admin_all_surface
+
+    routes = [route for route in app.routes if isinstance(route, APIRoute)]
+    gates = {require_admin, require_admin_all_surface}
+    tree = ast.parse(FOUNDATION_TOOLS_PATH.read_text())
+    functions = {
+        node.name: node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    matched = {}
+    for name, node in tools.items():
+        tool_routes = {}
+        for method, path in _tool_api_calls(node, functions):
+            candidates = [
+                route
+                for route in routes
+                if _route_matches(path, route.path) and (method == "?" or method in route.methods)
+            ]
+            candidates.sort(key=lambda route: route.path.count("{") + ("path}" in route.path))
+            for route in candidates[:1]:
+                tool_routes[id(route)] = route
+        matched[name] = [(route, bool(_route_dependencies(route.dependant) & gates)) for route in tool_routes.values()]
+    return matched
+
+
+def test_every_admin_route_foundation_tool_is_classified(shared_app):
     from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
 
     tree = ast.parse(FOUNDATION_TOOLS_PATH.read_text())
     tools = _tool_functions(tree)
-    admin_route_tools = {
-        name
-        for name, node in tools.items()
-        if any(
-            "/api/admin/" in value for statement in _body_without_docstring(node) for value in _string_values(statement)
-        )
-    }
-
-    assert admin_route_tools <= set(ADMIN_TOOL_NAMES) | set(_ADMIN_ROUTE_BUT_VISIBLE)
+    matched = _matched_tool_routes(shared_app, tools)
+    admin_tool_names = set(ADMIN_TOOL_NAMES)
+    admin_route_tools = {name for name, routes in matched.items() if routes and all(is_admin for _, is_admin in routes)}
+    assert admin_route_tools <= admin_tool_names | set(_ADMIN_ROUTE_BUT_VISIBLE)
     assert set(_ADMIN_ROUTE_BUT_VISIBLE) <= admin_route_tools
+    assert all(reason.strip() for reason in _ADMIN_ROUTE_BUT_VISIBLE.values())
+    for name in ADMIN_GATED_TOOL_NAMES - {name for name in ADMIN_GATED_TOOL_NAMES if name.startswith("admin_")}:
+        assert matched[name], f"{name} has no matched API route"
+        assert all(is_admin for _, is_admin in matched[name]), (
+            f"{name} reaches a route without an admin gate: {[(route.path, is_admin) for route, is_admin in matched[name]]}"
+        )
 
 
 def test_admin_only_tool_summaries_are_classified():
@@ -149,15 +224,26 @@ def _transport_listing(mcp, caller_id: str) -> set[str]:
 
     from app.api.mcp.tools_generator import install_grant_filtered_list_tools
 
-    install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: caller_id, passthrough_names=[])
-    filter_middleware = mcp.__dict__["_agnes_tools_list_filter"]
+    original_middleware = list(mcp.middleware)
+    attr_name = "_agnes_tools_list_filter"
+    had_filter_attr = attr_name in mcp.__dict__
+    original_filter = mcp.__dict__.get(attr_name)
+    try:
+        install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: caller_id, passthrough_names=[])
+        filter_middleware = mcp.__dict__[attr_name]
 
-    async def call_next(_context):
-        return ListToolsResult(tools=await mcp.list_tools())
+        async def call_next(_context):
+            return ListToolsResult(tools=await mcp.list_tools())
 
-    with patch("app.api.mcp.foundation_tools.feature_hidden_tool_names", return_value=set()):
-        result = asyncio.run(filter_middleware(SimpleNamespace(method="tools/list"), call_next))
-    return {tool.name for tool in result.tools}
+        with patch("app.api.mcp.foundation_tools.feature_hidden_tool_names", return_value=set()):
+            result = asyncio.run(filter_middleware(SimpleNamespace(method="tools/list"), call_next))
+        return {tool.name for tool in result.tools}
+    finally:
+        mcp.middleware[:] = original_middleware
+        if had_filter_attr:
+            mcp.__dict__[attr_name] = original_filter
+        else:
+            mcp.__dict__.pop(attr_name, None)
 
 
 @pytest.mark.parametrize("transport", ["sse", "streamable"])

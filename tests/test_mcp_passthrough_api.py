@@ -1253,36 +1253,11 @@ def test_admin_tool_family_includes_prefix_and_admin_gated_tools():
     """The hide-set is derived from ``FOUNDATION_TOOL_NAMES``, not from the
     live listing — which is what keeps a passthrough tool an admin happens to
     expose as ``admin_something`` out of it."""
-    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, FOUNDATION_TOOL_NAMES
+    from app.api.mcp.foundation_tools import ADMIN_GATED_TOOL_NAMES, ADMIN_TOOL_NAMES, FOUNDATION_TOOL_NAMES
 
-    assert ADMIN_TOOL_NAMES == {n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_")} | {
-        "activity",
-        "content_system_import_examples",
-        "contribute_skill",
-        "delete_contributed_skill",
-        "list_contributed_skills",
-        "design_system_import_examples",
-        "issue_queue_list",
-        "issue_resolve",
-        "issue_unlink_external",
-        "semantic_model_coverage",
-        "semantic_layer_health",
-        "semantic_model_coverage_tag",
-        "semantic_model_coverage_untag",
-        "mute_semantic_check",
-        "semantic_mutes_list",
-        "unmute_semantic_check",
-        "semantic_feedback_list",
-        "semantic_feedback_resolve",
-        "semantic_model_detach",
-        "semantic_model_reattach",
-        "semantic_model_link_package",
-        "semantic_model_unlink_package",
-        "semantic_source_list",
-        "semantic_source_add",
-        "semantic_source_remove",
-        "semantic_source_sync",
-    }
+    assert ADMIN_TOOL_NAMES == {n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_")} | set(
+        ADMIN_GATED_TOOL_NAMES
+    )
 
 
 def test_every_admin_tool_documents_its_admin_gate():
