@@ -84,6 +84,23 @@ def test_a_shrinking_queue_updates_the_count_quietly(env):
     assert env["inbox"].unread_count(admin) == 0
 
 
+def test_a_queue_that_refills_to_the_size_already_announced_stays_quiet(env):
+    _submissions(env, 3)
+    aqn.run_admin_queue_notifications()
+    admin = env["admins"][0]
+    env["inbox"].mark_read(admin, _item(env, admin)["id"])
+    _submissions(env, 2)
+    aqn.run_admin_queue_notifications()
+    _submissions(env, 3)
+    aqn.run_admin_queue_notifications()
+    row = _item(env, admin)
+    assert row["title"] == "3 submissions need review before publishing"
+    assert row["read_at"] is not None
+    _submissions(env, 4)
+    aqn.run_admin_queue_notifications()
+    assert _item(env, admin)["read_at"] is None
+
+
 def test_a_growing_queue_comes_back_as_unread(env):
     _submissions(env, 2)
     aqn.run_admin_queue_notifications()

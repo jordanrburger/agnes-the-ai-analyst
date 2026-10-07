@@ -79,8 +79,9 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
             else:
                 _announce(inbox, recipient_ids, resolved, rearm=count > last)
                 inbox.resolve_except(event_key, recipient_ids, "You are no longer an admin")
-            if count != last or queue_key not in previous:
-                state.set_count(queue_key, count)
+            baseline = count if count <= 0 else max(count, last)
+            if baseline != last or queue_key not in previous:
+                state.set_count(queue_key, baseline)
         except Exception:
             logger.exception("admin-queue-notifications: queue %s could not be updated", queue_key)
             report[queue_key] = "failed"
