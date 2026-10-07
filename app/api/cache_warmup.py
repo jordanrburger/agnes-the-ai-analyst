@@ -107,9 +107,24 @@ async def _warm_catalog_caches_bg(
         "run_id": run_id, "trigger": trigger, "total": state.total,
     }})
 
+    fresh_ids = (
+        await asyncio.to_thread(_fresh_metadata_ids)
+        if state.trigger == "startup" else set()
+    )
+    to_warm = []
+    for r in rows:
+        if r["id"] in fresh_ids:
+            rs = state.rows[r["id"]]
+            rs.status = "fresh"
+            rs.completed_at = _now_iso()
+            state.completed += 1
+            _broadcast(state, {"event": "row", "data": asdict(rs)})
+        else:
+            to_warm.append(r)
+
     sem = asyncio.Semaphore(int(os.environ.get("AGNES_WARMUP_CONCURRENCY", "4")))
     await asyncio.gather(
-        *(_warm_one(r, state, sem) for r in rows), return_exceptions=True,
+        *(_warm_one(r, state, sem) for r in to_warm), return_exceptions=True,
     )
 
     state.completed_at = _now_iso()
@@ -130,6 +145,21 @@ def _list_remote_rows() -> list[dict]:
         r for r in rows
         if r.get("query_mode") == "remote" and r.get("source_type") == "bigquery"
     ]
+
+
+def _fresh_metadata_ids() -> set[str]:
+    from app.api.bq_metadata_refresh import (
+        _scheduler_interval_seconds,
+        compute_freshness,
+    )
+    from src.repositories import bq_metadata_cache_repo
+
+    interval = _scheduler_interval_seconds()
+    return {
+        c["table_id"]
+        for c in bq_metadata_cache_repo().list_all()
+        if compute_freshness(c, fresh_threshold=interval) == "fresh"
+    }
 
 
 async def _warm_one(
