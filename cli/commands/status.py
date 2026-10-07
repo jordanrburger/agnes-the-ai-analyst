@@ -29,12 +29,37 @@ _INIT_MARKER = "AI Data Analyst"
 status_app = typer.Typer(help="Show workspace status (initialized? data fresh? hooks active?)")
 
 
+def _brokered_identity() -> dict:
+    from cli.auth_errors import AuthError, CredentialRejected
+    from cli.commands.auth import BEST_EFFORT_TIMEOUT
+    from cli.v2_client import api_get_json
+
+    try:
+        body = api_get_json("/api/me", timeout=BEST_EFFORT_TIMEOUT)
+    except CredentialRejected as exc:
+        detail = exc.body.get("detail") if isinstance(exc.body, dict) else None
+        refusal = detail if isinstance(detail, str) and " " in detail else None
+        return {"signed_in": False, "brokered": True, "refusal": refusal}
+    except AuthError:
+        return {"signed_in": False, "brokered": True}
+    except Exception:  # noqa: BLE001
+        body = {}
+    return {
+        "signed_in": True,
+        "brokered": True,
+        "account_id": body.get("account_id"),
+        "instance_id": (body.get("instance") or {}).get("id"),
+    }
+
+
 def _identity_for_status() -> dict:
+    import os
+
     from cli.commands.auth import _auth_status_payload
     from cli.config import get_server_url
 
     try:
-        auth = _auth_status_payload()
+        auth = _brokered_identity() if os.environ.get("AGNES_SESSION_ID") else _auth_status_payload()
     except Exception:  # noqa: BLE001
         auth = {"signed_in": True}
     return {
@@ -42,6 +67,8 @@ def _identity_for_status() -> dict:
         "account_id": str(auth.get("account_id") or ""),
         "instance_id": str(auth.get("instance_id") or ""),
         "signed_in": bool(auth.get("signed_in")),
+        "brokered": bool(auth.get("brokered")),
+        "refusal": auth.get("refusal"),
     }
 
 
@@ -114,7 +141,11 @@ def status(
         return
 
     typer.echo(f"Workspace : {workspace}")
-    if not signed_in:
+    if not signed_in and identity.get("refusal"):
+        typer.echo(f"Signed in : no   ({identity['refusal']})")
+    elif not signed_in and identity.get("brokered"):
+        typer.echo("Signed in : no   (this chat session's credential expired; start a new session)")
+    elif not signed_in:
         typer.echo("Signed in : no   (run: agnes auth login)")
     typer.echo(f"Initialized: {'yes' if initialized else 'no'}")
     if unregistered_count:

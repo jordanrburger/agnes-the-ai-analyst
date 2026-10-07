@@ -13,7 +13,7 @@ converts correctly.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi.encoders import ENCODERS_BY_TYPE, jsonable_encoder
@@ -26,7 +26,7 @@ def encode_datetime(dt: datetime) -> str:
     Naive inputs are assumed to be UTC. Aware inputs preserve their offset.
     """
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
     return dt.isoformat()
 
 
@@ -50,9 +50,23 @@ class AgnesJSONResponse(JSONResponse):
     """
 
     def render(self, content: Any) -> bytes:
-        return json.dumps(
-            jsonable_encoder(content, custom_encoder={datetime: _encode_dt}),
-            ensure_ascii=False,
-            allow_nan=False,
-            separators=(",", ":"),
-        ).encode("utf-8")
+        try:
+            return _dumps(content, default=_encode_non_native)
+        except TypeError:
+            return _dumps(jsonable_encoder(content, custom_encoder={datetime: _encode_dt}))
+
+
+def _encode_non_native(value: Any) -> Any:
+    if isinstance(value, datetime):
+        return _encode_dt(value)
+    return jsonable_encoder(value, custom_encoder={datetime: _encode_dt})
+
+
+def _dumps(content: Any, default: Any = None) -> bytes:
+    return json.dumps(
+        content,
+        default=default,
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+    ).encode("utf-8")

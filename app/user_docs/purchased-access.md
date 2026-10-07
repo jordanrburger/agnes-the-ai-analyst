@@ -80,8 +80,8 @@ result somewhere public without reading it.
 
 ## Expiry and renewal
 
-An access expires 14 days after purchase, whatever is left on it, and
-{{ brand }} tells its managers and finance before it does. Renewal is a **new
+An access expires at most 14 days after purchase, whatever is left on it, and
+{{ brand }} tells the person whose budget paid for it before it does. Renewal is a **new
 purchase**: the agent buys again for the same access and keeps its sharing.
 Work started under the old token, such as an Actor run or its stored data, is
 not reachable through {{ brand }} after the new token takes over, so fetch what

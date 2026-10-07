@@ -2065,7 +2065,7 @@ class ChatManager:
         content = frame.get("content", "")
         if live.turn_error_kind and not content:
             self._capture_bound_turn_end(live, turn_id)
-            return agent_job_turns.BoundWrite.UNBOUND
+            return agent_job_turns.BoundWrite.REJECTED
         repo = agent_job_turns.protocol_repo()
         if repo is None:
             return agent_job_turns.BoundWrite.UNBOUND
@@ -2233,11 +2233,20 @@ class ChatManager:
         tasks = [t for t in self._agent_job_turns.tasks.values() if not t.done()]
         if not tasks:
             return
-        _done, pending = await asyncio.wait(tasks, timeout=None if remaining is None else max(remaining, 0.0))
+        budget = None if remaining is None else max(remaining, 0.0)
+        grace = (
+            agent_job_turns.OUTCOME_CANCEL_GRACE_S
+            if budget is None
+            else min(agent_job_turns.OUTCOME_CANCEL_GRACE_S, budget / 2)
+        )
+        _done, pending = await asyncio.wait(tasks, timeout=None if budget is None else budget - grace)
         for task in pending:
             task.cancel()
         if pending:
             logger.warning("chat shutdown: %d agent job outcome(s) not processed within the drain budget", len(pending))
+            _settled, stuck = await asyncio.wait(pending, timeout=grace) if grace > 0 else (set(), pending)
+            if stuck:
+                logger.warning("chat shutdown: %d agent job outcome task(s) did not stop after cancel", len(stuck))
 
     @staticmethod
     def _msg_window_key(sender: str) -> str:
@@ -3254,6 +3263,10 @@ class ChatManager:
                 "narrowed corporate-memory materialization failed for session=%s — spawn continues",
                 session.id,
             )
+            try:
+                self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, {})
+            except Exception:
+                logger.exception("could not withhold corporate memory from session=%s", session.id)
 
     # --- artifact-companion: fail-closed lifecycle (Ask Agnes phase 2, B5-B7)
 

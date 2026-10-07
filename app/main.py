@@ -728,6 +728,7 @@ from app.api.v2_marketplace import router as v2_marketplace_router
 from app.api.marketplaces import router as marketplaces_router
 from app.api.data_packages import router as data_packages_router
 from app.api.admin_mcp import router as admin_mcp_router
+from app.api.admin_mcp_member_access import router as admin_mcp_member_access_router
 from app.api.admin_contributed_skills import router as admin_contributed_skills_router
 from app.api.admin_datasource_secrets import router as admin_datasource_secrets_router
 from app.api.admin_sharepoint import router as admin_sharepoint_router
@@ -3452,6 +3453,7 @@ def create_app() -> FastAPI:
     app.include_router(marketplaces_router)
     app.include_router(data_packages_router)
     app.include_router(admin_mcp_router)
+    app.include_router(admin_mcp_member_access_router)
     app.include_router(admin_datasource_secrets_router)
     app.include_router(admin_slack_secrets_router)
     app.include_router(admin_wallet_secrets_router)
@@ -3759,7 +3761,7 @@ def create_app() -> FastAPI:
         "/marketplace.git",
         "/marketplace/info",
         "/marketplace/cowork/",
-        "/admin/chat",
+        "/admin/chat/",
     )
 
     # Reader-facing copy for every status the error page can render, keyed by
@@ -3850,6 +3852,10 @@ def create_app() -> FastAPI:
             return False
         accept = request.headers.get("accept", "")
         return "text/html" in accept
+
+    def _asks_for_json(request) -> bool:
+        accept = request.headers.get("accept", "")
+        return "application/json" in accept and "text/html" not in accept
 
     async def _resolve_error_user(request) -> dict | None:
         """Best-effort user resolution for the error page header.
@@ -4167,7 +4173,9 @@ def create_app() -> FastAPI:
           and non-HTML clients → JSON ``{"detail": "..."}`` per the existing
           contract.
         """
-        path_is_api = request.url.path.startswith(_API_PATH_PREFIXES)
+        path_is_api = request.url.path.startswith(_API_PATH_PREFIXES) or (
+            request.url.path == "/admin/chat" and _asks_for_json(request)
+        )
 
         if request.scope.get("agnes_artifacts_host") and _wants_html(request):
             # The artifacts reader host serves none of the main origin's

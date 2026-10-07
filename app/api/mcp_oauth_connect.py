@@ -387,6 +387,9 @@ async def oauth_connect_callback(
         return _err_redirect("vault_key_not_configured", retry_source_id=source_id, origin=origin, source_id=source_id)
 
     _audit(user["id"], "mcp_oauth.connect", f"mcp_source:{source_id}")
+    from app.services.mcp_member_access import discover_after_connect
+
+    await discover_after_connect(source_id, user["id"])
     if origin == "admin":
         return RedirectResponse(url=f"/admin/mcp-sources/{quote(source_id)}?connected=1", status_code=303)
     return RedirectResponse(url=f"/me/connections?connected={quote(source_id)}", status_code=303)

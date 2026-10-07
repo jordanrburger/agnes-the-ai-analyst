@@ -412,7 +412,7 @@ page, and none of them protects against someone who holds the operating key
 
 A Finance Reader sees everything on the Wallet page and can download every
 export, but the controls are not shown and the server refuses them. Finance
-Readers do not receive wallet notices; those go to managers and admins. An
+Readers also receive wallet notices, like managers and admins. An
 agent credential never gets a control, whoever owns it.
 
 ### Exports
@@ -459,15 +459,19 @@ default` (or `... wallet finance-investigate` for notices without controls, or
 
 ## A finance agent
 
-An agent run by a finance member can read `wallet_overview`,
-`wallet_purchases`, `wallet_purchase`, `wallet_reconciliation`, `wallet_ledger`,
-`wallet_exposure`, `wallet_mandates` and `wallet_funding_users` over MCP, summarise the wallet every day, and propose that
+An agent run by a finance member, in a chat or agent session, can read
+`wallet_overview`, `wallet_purchases`, `wallet_purchase`,
+`wallet_reconciliation`, `wallet_ledger`, `wallet_exposure`, `wallet_mandates`,
+`wallet_mandate`, `wallet_funding_users`, `wallet_spend_trend`,
+`wallet_top_spend`, `wallet_agents`, `wallet_notice` and
+`wallet_access_overview`, summarise the wallet every day, and propose that
 a merchant be blocked or the wallet frozen. It cannot do either, and no agent credential can reach a control: every write
 stays with a person on [Wallet](/wallet).
 
-This split is deliberate: reads need no human credential, so the agent reads
-with its owner's grant (Agent Wallet or Finance Reader) through MCP or an
-agent token, while every control needs a person signed in.
+This split is deliberate: the agent reads with its owner's grant (Agent Wallet
+or Finance Reader) in a chat or agent session, while every control needs a
+person signed in. An agent token (the desktop agent credential) cannot read
+finance data at all.
 
 ## Mainnet
 
@@ -590,9 +594,12 @@ is enough.
 
 ## For agents: quote first, then buy
 
-Inside a run, an agent has three tools. On the default `kai-agent` engine
-they are `wallet_paid_fetch`, `wallet_status` and `wallet_discover`; on the
-native runner the purchase tool is called `paid_fetch`. Both behave the same,
+Inside a run, an agent buys with three core tools. On the default `kai-agent`
+engine they are `wallet_paid_fetch`, `wallet_status` and `wallet_discover`; on
+the native runner the purchase tool is called `paid_fetch`. Prepaid access adds
+`wallet_buy_access`, `wallet_access_list`, `wallet_access_share` and
+`wallet_access_usage`, and `wallet_my_purchases` lists the agent's own
+purchases. Both engines behave the same,
 and neither asks for approval: the Spending Mandate is the approval. The steps
 below say `wallet_paid_fetch` for either name.
 

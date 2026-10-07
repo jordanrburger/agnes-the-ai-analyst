@@ -15,6 +15,10 @@ from src.repositories.agent_job_protocol_pg import DISPATCHING, RUNNING, SETTLED
 logger = logging.getLogger(__name__)
 
 BINDING_LEASE_S = 180
+OUTCOME_CANCEL_GRACE_S = 5.0
+JOB_SESSION_BUSY_MESSAGE = (
+    "This conversation is running a background agent job. Wait for it to finish, then send your message."
+)
 LIVE_BINDING_STATES = frozenset({DISPATCHING, RUNNING})
 
 

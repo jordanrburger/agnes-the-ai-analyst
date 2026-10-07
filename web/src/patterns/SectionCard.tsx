@@ -36,7 +36,9 @@ export function SectionCard({
         </div>
         {actions && <div className="pattern-section__actions">{actions}</div>}
       </Card.Header>
-      <Card.Content padded>{children}</Card.Content>
+      <Card.Content padded className="pattern-section__body">
+        {children}
+      </Card.Content>
     </Card>
   )
 }

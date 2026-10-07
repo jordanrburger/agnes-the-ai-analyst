@@ -1050,6 +1050,21 @@ CATALOG: dict[str, AuditEvent] = {
     "mcp_source.oauth_client_update": AuditEvent(
         "mcp_source.oauth_client_update", "mutation", "An MCP source's OAuth client credentials were updated."
     ),
+    "mcp_source.member_access.set": AuditEvent(
+        "mcp_source.member_access.set",
+        "mutation",
+        "An admin enabled an MCP source for groups: they get every tool it offers, including tools found later.",
+    ),
+    "mcp_source.member_access.clear": AuditEvent(
+        "mcp_source.member_access.clear",
+        "mutation",
+        "An admin stopped granting an MCP source's future tools automatically; existing grants stay.",
+    ),
+    "mcp_source.tools.discovered": AuditEvent(
+        "mcp_source.tools.discovered",
+        "mutation",
+        "Agnes listed an enabled MCP source's tools after a connect and registered the ones it did not know.",
+    ),
     "sharepoint_connection.scope_remove": AuditEvent(
         "sharepoint_connection.scope_remove",
         "mutation",
