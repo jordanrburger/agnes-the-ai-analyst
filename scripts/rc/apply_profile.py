@@ -375,6 +375,8 @@ def plan_switch(entry: SwitchEntry, snapshot: Snapshot) -> Item:
             return Item(
                 action=BLOCKED, current=current, reason=f"section {entry.path[0]!r} is not editable here", **base
             )
+        if reason := masking_null_parent(entry.path, snapshot):
+            return Item(action=BLOCKED, current=current, reason=reason, **base)
         return Item(action=CHANGE, current=current, **base)
     if same(effective, entry.value):
         return Item(action=IN_SYNC, current=current, **base)
@@ -391,6 +393,8 @@ def plan_setting(entry: SettingEntry, snapshot: Snapshot) -> Item:
     merged_present, merged_value = _leaf(snapshot.merged, entry.path)
     current = f"effective {_show(merged_value) if merged_present else 'unset'}, {_overlay_state(snapshot, entry.path)}"
     if not (present and same(overlay_value, entry.value)):
+        if reason := masking_null_parent(entry.path, snapshot):
+            return Item(action=BLOCKED, current=current, reason=reason, **base)
         return Item(action=CHANGE, current=current, **base)
     if merged_present and same(merged_value, entry.value):
         return Item(action=IN_SYNC, current=current, **base)
@@ -423,6 +427,18 @@ def _unset_refusal(path: ConfigPath, snapshot: Snapshot) -> str | None:
     return None
 
 
+def masking_null_parent(path: ConfigPath, snapshot: Snapshot) -> str | None:
+    for depth in range(1, len(path)):
+        parent = path[:depth]
+        present, value = _leaf(snapshot.overlay, parent)
+        if present and value is None:
+            reason = _unset_refusal(parent, snapshot)
+            if reason:
+                return f"{dotted(parent)} is a null overlay leaf ({reason}); writing below it would undo what it hides"
+            return None
+    return None
+
+
 def plan_null_leaf(path: ConfigPath, snapshot: Snapshot) -> Item:
     base = {"kind": "null-leaf", "label": dotted(path), "path": path, "current": "overlay null"}
     reason = _unset_refusal(path, snapshot)
@@ -436,7 +452,8 @@ def plan_null_leaves(profile: Profile, snapshot: Snapshot) -> list[Item]:
     return [
         plan_null_leaf(path, snapshot)
         for path in null_leaf_paths(snapshot.overlay)
-        if not any(other[: len(path)] == path for other in declared)
+        if path not in declared
+        and not (any(other[: len(path)] == path for other in declared) and _unset_refusal(path, snapshot) is None)
     ]
 
 

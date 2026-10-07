@@ -639,3 +639,22 @@ def test_the_regression_profile_keeps_every_swept_flag_off():
     for name in ("session_analysis", "session_analysis_clustering", "wallet"):
         assert name in EXCLUDED_FROM_SWEEP
         assert profile[name].value is False
+
+
+def test_a_profile_write_below_a_null_parent_that_masks_a_static_value_is_blocked(tmp_path):
+    instance = FakeInstance(
+        static={"chat": {"llm": {"vertex": {"project_id": "static-project"}}}}, overlay={"chat": {"llm": None}}
+    )
+    code, out = _run(instance, _profile(tmp_path, {"settings": {"chat.llm.provider": "vertex"}}), "--apply")
+    assert code == ap.EXIT_DRIFT
+    assert instance.posts == []
+    assert "chat.llm is a null overlay leaf" in out
+    assert "! null-leaf chat.llm" in out
+
+
+def test_a_profile_write_below_a_null_parent_that_hides_nothing_replaces_it(tmp_path):
+    instance = FakeInstance(overlay={"chat": {"llm": None}})
+    code, out = _run(instance, _profile(tmp_path, {"settings": {"chat.llm.provider": "vertex"}}), "--apply")
+    assert code == ap.EXIT_RESTART, out
+    assert instance.posts == [{"sections": {"chat": {"llm": {"provider": "vertex"}}}}]
+    assert "null-leaf" not in out

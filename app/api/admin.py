@@ -2427,7 +2427,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
 }
 
 
-def _project_partial_section(section: str, value: Any) -> Any:
+def _project_partial_section(section: str, value: Any, *, keep_null: bool = False) -> Any:
     """``value`` reduced to the section's editable leaves when it is a
     partially editable section; any other section passes through unchanged.
     """
@@ -2437,16 +2437,21 @@ def _project_partial_section(section: str, value: Any) -> Any:
     out: dict[str, Any] = {}
     for path in leaves:
         node: Any = value
+        reached: tuple[str, ...] = ()
         for key in path:
-            node = node.get(key) if isinstance(node, dict) else None
+            if not isinstance(node, dict) or key not in node:
+                reached = ()
+                break
+            node = node[key]
+            reached = (*reached, key)
             if node is None:
                 break
-        if node is None:
+        if not reached or (node is None and not (keep_null and reached == path)):
             continue
         target = out
-        for key in path[:-1]:
+        for key in reached[:-1]:
             target = target.setdefault(key, {})
-        target[path[-1]] = node
+        target[reached[-1]] = node
     return out
 
 
@@ -6523,13 +6528,13 @@ async def get_server_config_overlay(
     omitted: list[str] = []
     sections = {
         section: _export_scrub(
-            _project_partial_section(section, raw[section]),
+            _project_partial_section(section, raw[section], keep_null=True),
             free_form=section in _FREE_FORM_EXPORT_SECTIONS,
             path=section,
             omitted=omitted,
         )
         for section in _EDITABLE_SECTIONS
-        if isinstance(raw.get(section), dict) and _project_partial_section(section, raw[section])
+        if isinstance(raw.get(section), dict) and _project_partial_section(section, raw[section], keep_null=True)
     }
     log_safe(
         user_id=user.get("id"),

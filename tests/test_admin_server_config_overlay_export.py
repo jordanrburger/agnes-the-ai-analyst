@@ -672,3 +672,15 @@ class TestGetServerConfigOverlayMaskedStaticKeys:
         c = seeded_app["client"]
         data = c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"])).json()
         assert data["masked_static_keys"] == []
+
+    def test_keeps_an_editable_null_leaf_of_a_partially_editable_section(self, seeded_app, tmp_path, monkeypatch):
+        self._write(
+            tmp_path,
+            monkeypatch,
+            static={"instance": {"name": "Acme"}, "artifacts": {"chat": {"selection_images": 2}}},
+            overlay={"artifacts": {"enabled": True, "chat": {"enabled": False, "selection_images": None}}},
+        )
+        c = seeded_app["client"]
+        data = c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"])).json()
+        assert data["sections"]["artifacts"] == {"chat": {"enabled": False, "selection_images": None}}
+        assert data["masked_static_keys"] == ["artifacts.chat.selection_images"]
