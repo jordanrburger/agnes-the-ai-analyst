@@ -22737,8 +22737,8 @@ export interface paths {
          * @description Unacknowledged questions, failures and needs_attention runs across every agent you own.
          *
          *     The one query behind the rail's attention badge. Scoped to
-         *     `owner_user_id` — an agent shared TO you surfaces its runs on the
-         *     agent's own page (above), but it is its owner who gets asked about them.
+         *     `owner_user_id` — an agent shared TO you lists only the runs you started
+         *     on the agent's own page (above), and it is its owner who gets asked about them.
          */
         get: operations["list_agent_run_attention_api_v1_agent_runs_attention_get"];
         put?: never;
@@ -23114,6 +23114,10 @@ export interface paths {
          * List Agent Runs
          * @description This agent's runs, newest first — every trigger in one list.
          *
+         *     The owner sees every run. Anyone else the agent is shared with sees only
+         *     the runs they started themselves: an owner's runs carry the owner's
+         *     prompts and results, which sharing the agent does not share.
+         *
          *     One list rather than a page per trigger kind, because "how did it go" is
          *     the same question whatever started the run; `trigger_kind` is a filter,
          *     not a separate surface. `trigger_ref` narrows further to ONE cause — the
@@ -23180,8 +23184,8 @@ export interface paths {
          *     Owner only: the owner's session or PAT, or this agent's own agent PAT.
          *     A run asks its owner, so only its owner may say it has been seen — a
          *     grantee who may RUN a shared agent, admin included, may not silence the
-         *     owner's notice. `403 agent_run_acknowledge_owner_only`, not a 404: the
-         *     grantee can already read the run.
+         *     owner's notice. A run the grantee cannot read is a 404; one they started
+         *     themselves, which they can read, is `403 agent_run_acknowledge_owner_only`.
          */
         post: operations["acknowledge_agent_run_api_v1_agents__slug__runs__run_id__acknowledge_post"];
         delete?: never;

@@ -561,6 +561,7 @@ class AgentRunsPgRepository:
         status: str | None = None,
         trigger_kind: str | None = None,
         trigger_ref: str | None = None,
+        triggered_by_user_id: str | None = None,
         limit: int = 50,
         before_started_at: datetime | None = None,
         before_id: str | None = None,
@@ -592,6 +593,9 @@ class AgentRunsPgRepository:
             # id spaces never to collide.
             clauses.append("trigger_ref = :trigger_ref")
             params["trigger_ref"] = trigger_ref
+        if triggered_by_user_id:
+            clauses.append("triggered_by_user_id = :triggered_by_user_id")
+            params["triggered_by_user_id"] = triggered_by_user_id
         if before_started_at is not None and before_id is not None:
             clauses.append("(started_at, id) < (:before_started_at, :before_id)")
             params["before_started_at"] = before_started_at

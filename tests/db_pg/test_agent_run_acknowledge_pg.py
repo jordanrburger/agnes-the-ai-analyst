@@ -1,10 +1,10 @@
-"""Who may dismiss a run that asks its owner.
+"""Who may read a shared agent's runs, and who may dismiss one that asks its owner.
 
-``POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge`` and the bulk
-``POST /api/v1/agent-runs/attention/acknowledge`` both clear a run from its
-owner's "needs you" set. Being allowed to RUN a shared agent must not let
-anyone else clear it. RBAC is proven by driving each request AS the other
-identity and then reading the owner's badge back.
+The owner reads every run; anyone else the agent is shared with reads only
+the runs they started. Only the owner may clear a run from the owner's
+"needs you" set, through the per-run acknowledge or the bulk dismiss. RBAC is
+proven by driving each request AS the other identity and then reading the
+owner's badge back.
 """
 
 from __future__ import annotations
@@ -109,18 +109,31 @@ def test_the_agents_own_pat_may_dismiss(pg_env):
     assert _owner_badge(env) == 0
 
 
+def _grantee_run(seeded: dict) -> str:
+    from src.repositories import agent_runs_repo
+
+    run_id = f"run_{uuid.uuid4().hex[:8]}"
+    agent_runs_repo().open_run(
+        id=run_id,
+        agent_id=seeded["agent_id"],
+        owner_user_id="analyst1",
+        trigger_kind="api",
+        prompt="grantee asks",
+        triggered_by_user_id="grantee1",
+    )
+    agent_runs_repo().close_run(run_id, "failed", error_code="boom")
+    return run_id
+
+
 def test_a_grantee_who_may_run_the_agent_cannot_silence_the_owner(pg_env):
     env = pg_env
     seeded = _seed()
     token = _grantee_token()
     _share_with("grantee1", seeded)
 
-    readable = env["client"].get(f"/api/v1/agents/{seeded['agent_id']}/runs", headers=_auth(token))
-    assert readable.status_code == 200, readable.text
-
     r = env["client"].post(_ack_url(seeded["run_id"], slug=seeded["agent_id"]), headers=_auth(token))
-    assert r.status_code == 403, r.text
-    assert r.json()["detail"]["code"] == "agent_run_acknowledge_owner_only"
+    assert r.status_code == 404, r.text
+    assert r.json()["detail"]["code"] == "run_not_found"
     assert _owner_badge(env) == 1
 
     from src.repositories import agent_runs_repo
@@ -128,14 +141,70 @@ def test_a_grantee_who_may_run_the_agent_cannot_silence_the_owner(pg_env):
     assert agent_runs_repo().get(seeded["run_id"])["acknowledged_at"] is None
 
 
+def test_a_grantee_cannot_acknowledge_even_a_run_they_started(pg_env):
+    env = pg_env
+    seeded = _seed()
+    token = _grantee_token()
+    _share_with("grantee1", seeded)
+    own = _grantee_run(seeded)
+    r = env["client"].post(_ack_url(own, slug=seeded["agent_id"]), headers=_auth(token))
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "agent_run_acknowledge_owner_only"
+
+
 def test_an_admin_the_agent_is_shared_with_cannot_silence_the_owner(pg_env):
     env = pg_env
     seeded = _seed()
     _share_with("admin1", seeded)
     r = env["client"].post(_ack_url(seeded["run_id"], slug=seeded["agent_id"]), headers=_auth(env["admin_token"]))
-    assert r.status_code == 403, r.text
-    assert r.json()["detail"]["code"] == "agent_run_acknowledge_owner_only"
+    assert r.status_code == 404, r.text
     assert _owner_badge(env) == 1
+
+
+def test_a_grantee_reads_only_the_runs_they_started(pg_env):
+    env = pg_env
+    seeded = _seed()
+    token = _grantee_token()
+    _share_with("grantee1", seeded)
+    own = _grantee_run(seeded)
+    runs = f"/api/v1/agents/{seeded['agent_id']}/runs"
+
+    listed = env["client"].get(runs, headers=_auth(token))
+    assert listed.status_code == 200, listed.text
+    assert [r["id"] for r in listed.json()["data"]] == [own]
+
+    hidden = env["client"].get(f"{runs}/{seeded['run_id']}", headers=_auth(token))
+    assert hidden.status_code == 404, hidden.text
+    assert hidden.json()["detail"]["code"] == "run_not_found"
+
+    mine = env["client"].get(f"{runs}/{own}", headers=_auth(token))
+    assert mine.status_code == 200, mine.text
+    assert mine.json()["prompt"] == "grantee asks"
+
+
+def test_an_admin_the_agent_is_shared_with_does_not_read_the_owners_runs(pg_env):
+    env = pg_env
+    seeded = _seed()
+    _share_with("admin1", seeded)
+    runs = f"/api/v1/agents/{seeded['agent_id']}/runs"
+    listed = env["client"].get(runs, headers=_auth(env["admin_token"]))
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["data"] == []
+    detail = env["client"].get(f"{runs}/{seeded['run_id']}", headers=_auth(env["admin_token"]))
+    assert detail.status_code == 404, detail.text
+
+
+def test_the_owner_reads_every_run_including_a_grantees(pg_env):
+    env = pg_env
+    seeded = _seed()
+    _grantee_token()
+    _share_with("grantee1", seeded)
+    own = _grantee_run(seeded)
+    listed = env["client"].get(f"/api/v1/agents/{_SLUG}/runs", headers=_auth(env["analyst_token"]))
+    assert listed.status_code == 200, listed.text
+    assert {r["id"] for r in listed.json()["data"]} == {seeded["run_id"], own}
+    detail = env["client"].get(f"/api/v1/agents/{_SLUG}/runs/{own}", headers=_auth(env["analyst_token"]))
+    assert detail.status_code == 200, detail.text
 
 
 def test_a_stranger_gets_the_same_404_as_for_any_foreign_agent(pg_env):

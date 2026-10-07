@@ -7279,8 +7279,8 @@ def register_foundation_tools(
         Unacknowledged runs that asked a question, failed, or finished but
         auto-denied a tool call nobody was there to approve
         (``needs_attention``). Scoped
-        to agents you OWN — an agent shared to you reports its runs on its
-        own page, but its owner is who gets asked about them.
+        to agents you OWN — an agent shared to you lists only the runs you
+        started on its own page, and its owner is who gets asked about them.
 
         Returns ``{"count": int, "data": [...]}``. Mirrors
         ``GET /api/v1/agent-runs/attention`` and

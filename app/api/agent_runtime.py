@@ -1215,15 +1215,25 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
         raise HTTPException(status_code=400, detail={"code": "invalid_cursor"}) from exc
 
 
-def _load_own_run(agent: dict[str, Any], run_id: str) -> dict[str, Any]:
-    """Fetch a run, 404ing when it belongs to a different agent.
+def _runs_started_by(principal: AgentRuntimePrincipal) -> str | None:
+    if principal.agent.get("owner_user_id") == principal.user["id"]:
+        return None
+    return principal.user["id"]
+
+
+def _load_own_run(principal: AgentRuntimePrincipal, run_id: str) -> dict[str, Any]:
+    """Fetch a run, 404ing when it belongs to a different agent, or when the
+    caller is not the agent's owner and did not start it.
 
     404 rather than 403 for a run that exists under someone else's agent —
     the same not-leaking-existence posture `GET /api/v1/jobs/{job_id}`
     documents, and the reason the agent check is not left to the caller.
     """
     row = agent_runs_repo().get(run_id)
-    if row is None or row["agent_id"] != agent["id"]:
+    if row is None or row["agent_id"] != principal.agent["id"]:
+        raise HTTPException(status_code=404, detail={"code": "run_not_found"})
+    started_by = _runs_started_by(principal)
+    if started_by is not None and row.get("triggered_by_user_id") != started_by:
         raise HTTPException(status_code=404, detail={"code": "run_not_found"})
     return row
 
@@ -1298,6 +1308,10 @@ async def list_agent_runs(
 ) -> dict:
     """This agent's runs, newest first — every trigger in one list.
 
+    The owner sees every run. Anyone else the agent is shared with sees only
+    the runs they started themselves: an owner's runs carry the owner's
+    prompts and results, which sharing the agent does not share.
+
     One list rather than a page per trigger kind, because "how did it go" is
     the same question whatever started the run; `trigger_kind` is a filter,
     not a separate surface. `trigger_ref` narrows further to ONE cause — the
@@ -1332,6 +1346,7 @@ async def list_agent_runs(
         status=status,
         trigger_kind=trigger_kind,
         trigger_ref=trigger_ref,
+        triggered_by_user_id=_runs_started_by(principal),
         limit=page_size + 1,
         before_started_at=before_started_at,
         before_id=before_id,
@@ -1359,7 +1374,7 @@ async def get_agent_run(
     shows what happened, and repeating every prompt inline would make the
     list both wide and expensive.
     """
-    row = _load_own_run(principal.agent, run_id)
+    row = _load_own_run(principal, run_id)
     return {**_serialize_run(row), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
 
 
@@ -1378,14 +1393,14 @@ async def acknowledge_agent_run(
     Owner only: the owner's session or PAT, or this agent's own agent PAT.
     A run asks its owner, so only its owner may say it has been seen — a
     grantee who may RUN a shared agent, admin included, may not silence the
-    owner's notice. `403 agent_run_acknowledge_owner_only`, not a 404: the
-    grantee can already read the run.
+    owner's notice. A run the grantee cannot read is a 404; one they started
+    themselves, which they can read, is `403 agent_run_acknowledge_owner_only`.
     """
-    row = _load_own_run(principal.agent, run_id)
+    row = _load_own_run(principal, run_id)
     if row.get("owner_user_id") != principal.user["id"]:
         raise HTTPException(status_code=403, detail={"code": "agent_run_acknowledge_owner_only"})
     agent_runs_repo().acknowledge(row["id"], principal.user["id"])
-    return _serialize_run(_load_own_run(principal.agent, run_id))
+    return _serialize_run(_load_own_run(principal, run_id))
 
 
 class ScheduleRunOut(BaseModel):
@@ -1627,7 +1642,7 @@ async def record_agent_run_outcome(
     agent = principal.agent
     if agent.get("owner_user_id") != principal.user["id"]:
         raise HTTPException(status_code=403, detail={"code": "agent_outcome_owner_only"})
-    run = _load_own_run(agent, run_id)
+    run = _load_own_run(principal, run_id)
 
     # The run is part of the identity: two runs of one session can share a
     # turn, and one run's `pr_closed` must never overwrite another's.
@@ -1681,7 +1696,7 @@ async def record_agent_run_outcome(
         result="success",
     )
 
-    updated = _load_own_run(agent, run_id)
+    updated = _load_own_run(principal, run_id)
     return {
         **_serialize_run(updated),
         "outcome": updated.get("outcome_json"),
@@ -1698,8 +1713,8 @@ async def list_agent_run_attention(
     """Unacknowledged questions, failures and needs_attention runs across every agent you own.
 
     The one query behind the rail's attention badge. Scoped to
-    `owner_user_id` — an agent shared TO you surfaces its runs on the
-    agent's own page (above), but it is its owner who gets asked about them.
+    `owner_user_id` — an agent shared TO you lists only the runs you started
+    on the agent's own page (above), and it is its owner who gets asked about them.
     """
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(status_code=403, detail={"code": "session_required"})
