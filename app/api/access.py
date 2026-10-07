@@ -1683,6 +1683,10 @@ async def delete_grant(
     # grant so state stays consistent — see
     # src/repositories/user_curated_subscriptions.py.
     optouts_dropped = 0
+    if existing["resource_type"] == "mcp_source":
+        from app.services.mcp_member_access import revoke_group
+
+        revoke_group(existing["resource_id"], existing["group_id"])
     if existing["resource_type"] == "marketplace_plugin":
         rid = existing["resource_id"] or ""
         if "/" in rid:

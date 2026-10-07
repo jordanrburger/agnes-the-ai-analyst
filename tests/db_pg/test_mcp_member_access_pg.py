@@ -267,6 +267,23 @@ class TestGrants:
         assert _grants()["search_issues"] == {ops: False}
         assert _source_grant_groups() == {ops}
 
+    def test_revoking_the_source_grant_on_the_access_page_takes_the_tools_away(self, pg, upstream):
+        from src.repositories import resource_grants_repo
+
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        ops = _group("Ops")
+        c, token = pg["client"], pg["admin_token"]
+        c.put(_url(), json={"group_ids": [sales, ops]}, headers=_h(token))
+        row = next(
+            r
+            for r in resource_grants_repo().list_all(resource_type="mcp_source")
+            if r["resource_id"] == SOURCE_ID and r["group_id"] == sales
+        )
+        assert c.delete(f"/api/admin/grants/{row['id']}", headers=_h(token)).status_code == 204
+        assert _grants() == {"search_issues": {ops: False}, "create_issue": {ops: False}}
+        assert _source_grant_groups() == {ops}
+
     def test_a_group_that_never_held_the_source_keeps_its_hand_made_grant(self, pg, upstream):
         from src.repositories import tool_registry_repo
 

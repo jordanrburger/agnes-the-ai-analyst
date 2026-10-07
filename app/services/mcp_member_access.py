@@ -186,6 +186,12 @@ def set_member_access(
     return {**row, "group_ids": groups}, sync
 
 
+def revoke_group(source_id: str, group_id: str) -> GrantSync:
+    if get_member_access(source_id) is None:
+        return GrantSync()
+    return sync_tool_grants(source_id, dropped_group_ids=[group_id])
+
+
 def clear_member_access(source_id: str) -> bool:
     _require_source(source_id)
     return bool(_repo().delete(source_id))
