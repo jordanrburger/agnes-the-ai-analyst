@@ -198,8 +198,6 @@ class TestTheLimits:
         detail = r.json()["detail"]
         assert detail["message"] == "that file is over 3.5 MB, too large to attach here"
         assert detail["hint"] == "share a link to it in your reply instead"
-        assert "email" not in detail["message"] + detail["hint"]
-        assert "@" not in detail["message"] + detail["hint"], "no customer's support address ships in this repo"
 
     def test_the_sixth_file_on_one_comment_is_refused(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
         _pg_only(state_backend)
