@@ -235,3 +235,61 @@ def test_mark_all_read_counts_only_items_that_were_still_unread(repo):
     _add(repo, key="handled")
     repo.resolve("handled")
     assert repo.mark_all_read("u1") == 1
+
+
+def _roll(repo, *, rearm, title="2 waiting", user_id="u1", key="admin_queue:q"):
+    return repo.upsert_rolling(user_id=user_id, kind="admin_queue", title=title, event_key=key, rearm=rearm)
+
+
+def test_upsert_rolling_inserts_once_then_updates_in_place(repo):
+    assert _roll(repo, rearm=True) is True
+    assert _roll(repo, rearm=False, title="1 waiting") is False
+    [row] = repo.list_for_user("u1")
+    assert row["title"] == "1 waiting"
+
+
+def test_a_quiet_update_keeps_read_and_handled_state(repo):
+    _roll(repo, rearm=True)
+    [row] = repo.list_for_user("u1")
+    repo.mark_read("u1", row["id"])
+    _roll(repo, rearm=False, title="1 waiting")
+    [again] = repo.list_for_user("u1")
+    assert again["read_at"] is not None and again["created_at"] == row["created_at"]
+
+
+def test_rearming_makes_the_item_unread_unhandled_and_newest(repo, pg_engine):
+    _roll(repo, rearm=True)
+    [row] = repo.list_for_user("u1")
+    _set_created(pg_engine, row["id"], datetime.now(UTC) - timedelta(days=2))
+    repo.mark_read("u1", row["id"])
+    repo.resolve("admin_queue:q")
+    _roll(repo, rearm=True, title="5 waiting")
+    [again] = repo.list_for_user("u1")
+    assert again["read_at"] is None and again["resolved_at"] is None
+    assert again["created_at"] > datetime.now(UTC) - timedelta(minutes=5)
+    assert repo.unread_count("u1") == 1
+
+
+def test_upsert_rolling_for_an_unknown_user_stores_nothing(repo):
+    assert _roll(repo, rearm=True, user_id="nobody") is False
+    assert repo.list_for_user("nobody") == []
+
+
+def test_resolve_except_handles_the_item_for_everyone_not_kept(repo):
+    _roll(repo, rearm=True, user_id="u1")
+    _roll(repo, rearm=True, user_id="u2")
+    assert repo.resolve_except("admin_queue:q", ["u1"]) == 1
+    assert repo.unread_count("u1") == 1
+    assert repo.unread_count("u2") == 0
+    assert repo.resolve_except("admin_queue:q", []) == 1
+    assert repo.unread_count("u1") == 0
+
+
+def test_a_quiet_update_of_a_handled_item_brings_it_back_unread(repo):
+    _roll(repo, rearm=True)
+    [row] = repo.list_for_user("u1")
+    repo.mark_read("u1", row["id"])
+    repo.resolve_except("admin_queue:q", [])
+    assert _roll(repo, rearm=False) is True
+    [again] = repo.list_for_user("u1")
+    assert again["resolved_at"] is None and again["read_at"] is None

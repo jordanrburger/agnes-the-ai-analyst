@@ -15,11 +15,6 @@ boot loop (tracked in #221). The other half of this TODO — wiring into
 services/scheduler/__main__.py's JOBS list and exposing an admin endpoint —
 has landed: see the "corporate-memory" job kind in the scheduler and
 POST /api/admin/run-corporate-memory in app/api/admin.py.
-
-Notifications (#1573): when a collection run leaves new items pending
-review, ``_notify_admins_of_pending_items`` below pings every Admin-group
-member's desktop notification channel, gated on
-``corporate_memory.notify_on_new_items`` (default on).
 """
 
 import hashlib
@@ -730,72 +725,6 @@ def check_sensitivity(extractor, item: dict) -> bool:
         return False
 
 
-def _notify_admins_of_pending_items(new_pending_count: int) -> None:
-    """Best-effort desktop notification to every Admin-group member when a
-    collection run leaves new items awaiting review (#1573 finding 2).
-
-    ``new_pending_count`` is the number of ``pending`` rows *this run*
-    inserted into ``knowledge_items`` — never the size of the whole queue,
-    and never a count taken off the catalog file. Two reasons, in that
-    order:
-
-    * The catalog is rebuilt by full refresh on every run, so items an
-      earlier run queued are carried over into ``final_items`` still marked
-      ``pending``; counting those too would re-notify every admin about the
-      entire backlog whenever any watched file changed, and call all of it
-      "new" (which is exactly what the message below says).
-    * The queue admins actually open is ``repo.list_items(statuses=
-      ["pending"])`` on ``/admin/corporate-memory``, i.e. the DB. A count
-      taken off ``final_items`` announces items whose insert failed —
-      sending admins to a queue that does not contain them — and then goes
-      silent on the retry run that finally lands the row, because by then
-      the item is a *preserved* catalog entry rather than a new one.
-
-    The backlog gauge lives in ``stats["items_pending"]`` and the catalog's
-    own new-item count in ``stats["items_pending_new"]``; neither is what
-    gets published here.
-
-    Mirrors ``app.services.sync_notifier.notify_sync_completed``'s fan-out
-    pattern: ``publish_notification`` only reaches a member with a live
-    desktop WebSocket (``app/api/notifications_ws.py``), keyed on
-    ``users.id`` — the same best-aligned-but-unverified channel key
-    documented there. A dropped notification (no live socket, coordination
-    backend down, no Admin group) is an acceptable degradation — the review
-    queue is still there next time an admin opens
-    ``/admin/corporate-memory`` — so this never raises into the caller.
-    """
-    if new_pending_count <= 0:
-        return
-    try:
-        from app.notifications import admin_recipients, publish_notification
-
-        members = admin_recipients()
-        event_key = f"corporate_memory_pending:{datetime.now(UTC).isoformat()}"
-        message = (
-            "1 new knowledge item awaiting review"
-            if new_pending_count == 1
-            else f"{new_pending_count} new knowledge items awaiting review"
-        )
-        for member in members:
-            try:
-                publish_notification(
-                    member["id"],
-                    {
-                        "kind": "corporate_memory_pending",
-                        "title": "Corporate Memory review queue",
-                        "message": message,
-                        "new_pending_count": new_pending_count,
-                        "url": "/admin/corporate-memory",
-                        "body": message,
-                        "event_key": event_key,
-                    },
-                )
-            except Exception:
-                logger.warning("pending-items notification dropped for admin %s", member.get("id"))
-    except Exception:
-        logger.exception("pending-items notifier failed")
-
-
 def collect_all(dry_run: bool = False) -> dict:
     """Main collection routine using full-refresh approach.
 
@@ -1106,17 +1035,6 @@ def collect_all(dry_run: bool = False) -> dict:
         stats["items_db_updated"] = updated_count
         stats["items_db_errors"] = errors
         stats["items_pending_queued"] = pending_queued
-
-        # #1573: notify admins that this run queued something new to triage,
-        # unless the instance opted out. Defaults on to match the schema
-        # default. Deliberately items_pending_queued, not items_pending — the
-        # knob is named notify_on_new_items, and re-announcing the standing
-        # backlog on every run is how a notification channel gets muted. An
-        # item is announced exactly once, on the run that inserts its row:
-        # every later run takes the ``update()`` branch and cannot re-count
-        # it, so the muting loop cannot come back through this path either.
-        if governance_config.get("notify_on_new_items", True):
-            _notify_admins_of_pending_items(pending_queued)
 
         # Save user hashes only after DB sync — if every item failed to sync,
         # skip the hash write so the next scheduled run retries rather than

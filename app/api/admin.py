@@ -5068,7 +5068,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "notify_on_new_items": {
             "kind": "bool",
             "default": True,
-            "hint": "Desktop-notify every Admin-group member when a collection run leaves new items pending review.",
+            "hint": "Keep one Notifications item for every admin while Corporate Memory items wait for review.",
         },
         "sources": {
             "kind": "object",

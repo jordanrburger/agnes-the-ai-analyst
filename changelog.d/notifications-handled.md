@@ -9,10 +9,22 @@
   `notifications_list` MCP tool return the new `resolved_at` field, and
   `unread=true` leaves handled items out. Postgres app-state only, like the
   rest of the inbox.
+- **Admins hear about waiting work in Notifications.** Every admin keeps one
+  notification per admin queue with work waiting: store submissions and
+  verification requests, agent shares to approve, Corporate Memory review and
+  Studio suggestions, the same counts as the decisions on `/admin`. It updates
+  its count, comes back as unread when the queue grows and is marked handled
+  for every admin when the queue is empty. The new `admin-queue-notifications`
+  job checks every 5 minutes. It replaces the Corporate Memory notification the
+  collector sent after each run, which added a new notification every time;
+  those older notifications are marked handled on upgrade, and
+  `corporate_memory.notify_on_new_items` still turns that queue's notification
+  off. On the first check after upgrading, each admin gets one unread
+  notification for every queue that already has work waiting.
 
 ### Fixed
-- **Admin notifications reach people only.** Corporate Memory review and Agent
-  Wallet notices no longer go to the accounts Agnes runs on its own behalf,
+- **Admin notifications reach people only.** Admin queue notifications and
+  Agent Wallet notices never go to the accounts Agnes runs on its own behalf,
   such as the scheduler, which sits in the Admin group but has nobody behind it.
   Service accounts an admin deliberately gave wallet access keep receiving
   wallet notices.

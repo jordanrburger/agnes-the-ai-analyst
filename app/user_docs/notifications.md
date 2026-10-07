@@ -31,6 +31,14 @@ Some notifications ask you to do something, such as deciding an access request. 
 
 An access request that closes on its own, because the artifact was moved to the bin, the requester's account was deactivated or the requester got access another way, is not marked handled yet. It drops out of the artifact's access requests, so mark its notification as read yourself.
 
+## If you are an admin
+
+Work that waits for an admin also reaches you here: submissions and verification requests for the store, agent shares to approve, Corporate Memory items to review and Studio suggestions. These are the same counts as the decisions on [Admin](/admin), and every admin gets the same items.
+
+You get one notification per queue, such as "3 submissions need review before publishing", never one per item. It keeps its count up to date, comes back as unread when more work arrives, and is marked **Handled** for every admin once the queue is empty, whoever cleared it, or when that feature or its notification is turned off. A smaller count does not make it unread again. Counts are checked every few minutes, so a new item can take that long to show up, and a queue only appears when its feature is on.
+
+To stop the Corporate Memory notification, turn off `notify_on_new_items` in the `corporate_memory` section of [server configuration](/admin/server-config).
+
 ## What you get, and for how long
 
 Notifications are kept for 90 days. You see only your own; nobody else, including admins, can read your notifications. Sync completions are not kept here.

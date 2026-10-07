@@ -491,6 +491,10 @@ _Avoid_: Activity feed, notification center, notification backlog
 A Notification whose work is already done, by its recipient or by someone else, such as an access request another admin decided. It stays in the Notification inbox for the record but no longer counts as unread. Handling comes from the work being done, never from reading the Notification.
 _Avoid_: Resolved notification, dismissed notification, closed notification
 
+**Admin queue notification**:
+The one Notification each admin keeps for an admin queue with work waiting, such as store submissions to review; an admin queue is one of the decisions waiting on the admin overview. It carries the queue's current count, becomes unread again when the queue grows rather than when it shrinks, and is a Handled notification once the queue is empty.
+_Avoid_: Admin alert, digest, admin task
+
 ## Access
 
 Who may reach what in Agnes, and where the groups that decide it come from.
