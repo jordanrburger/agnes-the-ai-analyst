@@ -328,6 +328,21 @@ than silently ranking an arbitrary `LIMIT`-sized slice. At or under the cap,
 behavior is unchanged. `0` has no "unlimited" meaning here (unlike the
 retention knobs below) — a non-positive value clamps to `1`.
 
+### SQL text size
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Largest SQL text accepted, in UTF-8 bytes | `query.max_sql_bytes` | `1048576` (1 MiB) | `src.sql_length.max_sql_bytes()` |
+
+The cap covers `POST /api/query` (and every caller of the same code: the MCP
+`query` tool, artifact live data), `POST /api/query/hybrid` (the statement
+and each `register_bq` sub-query), the `where` and `from_query` of
+`POST /api/v2/scan` and `/api/v2/scan/estimate`, and an access-policy body.
+Longer text is refused with `413 sql_too_long` before it is parsed; a policy
+body over the cap fails validation with `sql_too_long`. Read on every
+request, so a change in `/admin/server-config` applies without a restart. A
+non-positive or non-numeric value falls back to the default.
+
 ### Audit trail
 
 See [`observability.md`](observability.md) for the full audit/activity-trail

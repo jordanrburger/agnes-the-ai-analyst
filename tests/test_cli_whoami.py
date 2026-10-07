@@ -154,3 +154,35 @@ def test_status_json_carries_the_cache_key_fields(monkeypatch):
     assert body["api_url"] == "https://agnes.example.com"
     assert body["account_id"] == "u_1"
     assert body["instance_id"] == "i_1"
+
+
+def _rejected():
+    from cli.auth_errors import CredentialRejected
+
+    raise CredentialRejected()
+
+
+def test_status_asks_to_sign_in_when_the_server_rejects_the_token(monkeypatch):
+    monkeypatch.setattr("cli.commands.auth._fetch_me", _rejected)
+    human = runner.invoke(app, ["status"])
+    assert human.exit_code == 0
+    assert "Signed in : no   (run: agnes auth login)" in human.output
+    body = json.loads(runner.invoke(app, ["status", "--json"]).stdout)
+    assert body["signed_in"] is False and body["account_id"] == ""
+
+
+def test_status_stays_quiet_about_sign_in_when_the_server_accepts_the_token(monkeypatch):
+    monkeypatch.setattr("cli.commands.auth._fetch_me", lambda: _ME)
+    human = runner.invoke(app, ["status"])
+    assert "Signed in" not in human.output
+    body = json.loads(runner.invoke(app, ["status", "--json"]).stdout)
+    assert body["signed_in"] is True and body["account_id"] == _ME["account_id"]
+
+
+def test_status_does_not_claim_signed_out_when_the_server_is_unreachable(monkeypatch):
+    def unreachable():
+        raise OSError("connection refused")
+
+    monkeypatch.setattr("cli.commands.auth._fetch_me", unreachable)
+    human = runner.invoke(app, ["status"])
+    assert human.exit_code == 0 and "Signed in" not in human.output

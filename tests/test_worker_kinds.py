@@ -114,6 +114,7 @@ class TestRegisterAllKinds:
         "agent-job-deliveries",
         "artifacts-refresh",
         "session-facets",
+        "client-session-projection",
         "next-action-mining",
         "support-sync",
         "session-topics-assign",
@@ -151,6 +152,7 @@ class TestRegisterAllKinds:
         assert JOB_KINDS["collections-purge"].lane == HEAVY_LANE
         assert JOB_KINDS["corpus-extraction"].lane == EXTRACTION_LANE
         assert JOB_KINDS["sharepoint-acl-sync"].lane == LIGHT_LANE
+        assert JOB_KINDS["client-session-projection"].lane == LIGHT_LANE
         assert JOB_KINDS["sharepoint-subtree-sweep"].lane == LIGHT_LANE
         # Same lane as corpus-extraction: an LLM-calling document-processing
         # stage, the same cost/resource class, sharing its concurrency

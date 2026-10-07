@@ -56,6 +56,7 @@ from src.access_policy import (
 from src.access_policy_udf import POLICY_UDF_NAMES
 from src.audit_helpers import client_kind_from_user
 from src.db import _open_duckdb, get_analytics_db_readonly
+from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.query_deadline import arm_query_deadline
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 from src.rbac import get_accessible_tables, require_table_access
@@ -76,6 +77,7 @@ from src.repositories import (
 from src.source_access import bq_references
 from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
 from src.sql_ident import quote_ident
+from src.sql_length import SqlTooLongError, check_sql_length
 from src.sql_masking import strip_trailing_statement_separator, terminate_subquery_body
 
 logger = logging.getLogger(__name__)
@@ -526,20 +528,6 @@ def _warn_probe_failure(message: str, **kwargs) -> None:
     logger.warning(message, **kwargs)
 
 
-# Above this many characters the SQL goes to the text scan instead of the
-# parser. Measured expansion for a wide statement: 16k chars -> 1.3 MB of
-# serialized JSON -> 6 MB of Python objects, growing linearly (64k chars ->
-# 24 MB). `sql` has no length limit and the handler runs on the shared anyio
-# threadpool, so the ceiling is per-request memory times whatever is in
-# flight. 16k leaves ~10x headroom over the largest statement seen here
-# (1.6 KB) while bounding one request to single-digit MB.
-#
-# Characters, not bytes — non-ASCII SQL can be up to 4x this in UTF-8, still
-# bounded. And falling back is conservative in PRECISION, not in cost: over a
-# statement this size the text scan burns more CPU than the parse it replaces
-# (~87 ms against 200 view names). Bounding `sql` at the request model and
-# rejecting outright would beat both, but that is a user-visible API change,
-# so it is filed rather than smuggled in here.
 _MAX_ORACLE_SQL_CHARS = 16 * 1024
 
 
@@ -1045,16 +1033,6 @@ _SQL_IDENT_PATH = re.compile(
 )
 
 
-# DuckDB dollar-quoted string literal opener: `$$` or `$tag$`, where a tag
-# must start with a letter/underscore (matching DuckDB's own rule — verified
-# empirically: `$1$…$1$` is a parser error, `$tag1$…$tag1$` is not). Anchored
-# via `.match(sql, i)` (never `.search`), so this is one bounded attempt per
-# `$` encountered, not a scan — no catastrophic backtracking (security
-# playbook rule #5: the body has no nested/overlapping quantifiers, so a
-# failed match backtracks the trailing `\w*` at most once, linearly).
-_DOLLAR_QUOTE_OPEN_RE = re.compile(r"\$([A-Za-z_]\w*)?\$")
-
-
 class _UnterminatedSqlLiteralError(ValueError):
     """A quoted span (string literal, quoted identifier, dollar-quoted
     string) or a block comment never closed before end-of-string.
@@ -1076,6 +1054,46 @@ class _UnterminatedSqlLiteralError(ValueError):
     """
 
 
+def _hidden_offsets(spans, size: int, *, mask_literals: bool, mask_comments: bool) -> bytearray:
+    hidden = bytearray(size)
+    for span in spans:
+        if (span.kind == "literal" and mask_literals) or (span.kind == "comment" and mask_comments):
+            hidden[span.start : span.end] = b"\x01" * (span.end - span.start)
+    return hidden
+
+
+class _AmbiguousSqlQuotingError(ValueError):
+    pass
+
+
+def _assert_sql_within_length_cap(*statements: str | None) -> None:
+    try:
+        for statement in statements:
+            check_sql_length(statement)
+    except SqlTooLongError as exc:
+        raise HTTPException(
+            status_code=413,
+            detail={
+                "error": "sql_too_long",
+                "message": f"Refused: {exc}. Shorten the statement or ask an admin to raise query.max_sql_bytes.",
+                "sql_bytes": exc.size,
+                "max_sql_bytes": exc.limit,
+            },
+        ) from None
+
+
+def _masked_text(lexed: DuckdbLexed, *, mask_literals: bool, mask_comments: bool) -> str:
+    pieces: list[str] = []
+    copied = 0
+    for span in lexed.spans:
+        if (span.kind == "literal" and mask_literals) or (span.kind == "comment" and mask_comments):
+            pieces.append(lexed.text[copied : span.start])
+            pieces.append(" " * (span.end - span.start))
+            copied = span.end
+    pieces.append(lexed.text[copied:])
+    return "".join(pieces)
+
+
 def _scan_and_mask_sql(
     sql: str,
     *,
@@ -1083,163 +1101,27 @@ def _scan_and_mask_sql(
     strict: bool,
     mask_literals: bool = True,
 ) -> str:
-    """One left-to-right, linear-time pass recognizing every span DuckDB
-    itself treats as opaque, blanking the ones each caller (``_mask_sql_noise``,
-    ``_mask_sql_for_guard``) needs blanked while preserving length and offsets.
-
-    Handles, in priority order at each position (order matters — see below):
-
-    * ``"`` / `` ` `` quoted identifiers — stepped over WITHOUT blanking.
-      Never masked, in any mode: an identifier is always a real name (a
-      catalog/schema/table qualifier, or an alias), never data. This is the
-      one property both call sites below share and the reason this function
-      exists in the first place — see ``_mask_sql_for_guard``'s docstring
-      for why that distinction is the crux of the #1394 fix.
-    * ``'`` single-quoted string literals, with ``''`` escape handling —
-      blanked (delimiters included).
-    * ``$$…$$`` / ``$tag$…$tag$`` dollar-quoted string literals (DuckDB
-      supports these; unlike a single-quoted literal, their body can
-      contain an unescaped ``'``) — blanked. Checked BEFORE the plain
-      single-quote branch reaches any of its body: a ``'`` inside a
-      dollar-quoted span must never be read as opening a *different* string,
-      which would desync the rest of the scan (the same class of bug
-      documented on ``connectors/internal/access.py``'s escape-string
-      regex).
-      ``mask_literals=False`` keeps every literal span VISIBLE while still
-      stepping over it correctly (so a ``--`` or ``/*`` inside a literal is
-      never mistaken for a comment). The qualified-path guards
-      (``_bq_guardrail_inputs`` / ``_sf_guardrail_inputs`` /
-      ``_kbc_guardrail_inputs``) need exactly that: they must see through a
-      comment, but a path-shaped string literal is deliberately still refused
-      there — strict-deny on a security boundary, pinned by
-      ``tests/test_api_query_rbac_bq_path.py::test_string_literal_matching_bq_path_rejected_403``.
-    * ``--`` line comments and nested ``/* */`` block comments — blanked
-      only when ``mask_comments`` is true. DuckDB nests block comments
-      (verified empirically: ``/* a /* b */ c */`` parses as ONE comment,
-      ``/* a /* b */`` alone is a parser error), so the depth counter below
-      is required for correctness, not just extra caution — a non-nesting
-      scanner would close on the first inner ``*/`` and un-comment real SQL
-      that DuckDB itself still treats as commented out. DuckDB does NOT
-      treat ``#`` as a comment opener, so this scanner never does either —
-      the BigQuery ``#`` comment style is handled by the engine-accurate
-      lexer in ``src/sql_masking.py`` instead.
-
-    ``strict`` — see ``_UnterminatedSqlLiteralError``.
-    """
-    out = list(sql)
-    i, n = 0, len(sql)
-    while i < n:
-        ch = sql[i]
-        if ch in ('"', "`"):
-            close = sql.find(ch, i + 1)
-            if close == -1:
-                if strict:
-                    raise _UnterminatedSqlLiteralError("unterminated quoted identifier")
-                i = n
-            else:
-                i = close + 1
-        elif (
-            ch in ("E", "e")
-            and i + 1 < n
-            and sql[i + 1] == "'"
-            and (i == 0 or not (sql[i - 1].isalnum() or sql[i - 1] in "_$"))
-        ):
-            # DuckDB E-strings: `E'...'` / `e'...'` accept BACKSLASH escapes
-            # on top of the usual `''` (verified against the engine:
-            # `SELECT E'\''` yields `'`, and `SELECT E'a\'` is a parser
-            # error because the `\'` escapes the quote and the literal
-            # never closes). A scanner that ignored the prefix would read
-            # `E'\''` as an unterminated literal and refuse a valid query,
-            # and would end `E'\'; DROP TABLE x --'` early — exposing text
-            # DuckDB itself treats as data. Both mismatches fail CLOSED
-            # (a 400/403 on a valid query, never a hidden statement), but
-            # false positives are exactly what this masking exists to
-            # remove. The identifier guard on the preceding character keeps
-            # a trailing `e` of some longer word from starting an E-string.
-            j = i + 2
-            closed = False
-            while j < n:
-                if sql[j] == "\\" and j + 1 < n:
-                    j += 2
-                    continue
-                if sql[j] == "'":
-                    if j + 1 < n and sql[j + 1] == "'":
-                        j += 2
-                        continue
-                    closed = True
-                    break
-                j += 1
-            if not closed and strict:
-                raise _UnterminatedSqlLiteralError("unterminated E-string literal")
-            end = j + 1 if closed else n
-            if mask_literals:
-                for k in range(i, end):
-                    out[k] = " "
-            i = end
-        elif ch == "'":
-            j = i + 1
-            closed = False
-            while j < n:
-                if sql[j] == "'":
-                    if j + 1 < n and sql[j + 1] == "'":  # '' escape
-                        j += 2
-                        continue
-                    closed = True
-                    break
-                j += 1
-            if not closed and strict:
-                raise _UnterminatedSqlLiteralError("unterminated string literal")
-            end = j + 1 if closed else n
-            if mask_literals:
-                for k in range(i, end):
-                    out[k] = " "
-            i = end
-        elif (
-            ch == "$"
-            and (i == 0 or not (sql[i - 1].isalnum() or sql[i - 1] in "_$"))
-            and (m := _DOLLAR_QUOTE_OPEN_RE.match(sql, i)) is not None
-        ):
-            delim = m.group(0)
-            close = sql.find(delim, m.end())
-            if close == -1:
-                if strict:
-                    raise _UnterminatedSqlLiteralError("unterminated dollar-quoted string")
-                end = n
-            else:
-                end = close + len(delim)
-            if mask_literals:
-                for k in range(i, end):
-                    out[k] = " "
-            i = end
-        elif ch == "-" and i + 1 < n and sql[i + 1] == "-":
-            j = sql.find("\n", i)
-            j = n if j == -1 else j
-            if mask_comments:
-                for k in range(i, j):
-                    out[k] = " "
-            i = j
-        elif ch == "/" and i + 1 < n and sql[i + 1] == "*":
-            depth = 1
-            j = i + 2
-            while j < n and depth > 0:
-                if sql[j] == "/" and j + 1 < n and sql[j + 1] == "*":
-                    depth += 1
-                    j += 2
-                elif sql[j] == "*" and j + 1 < n and sql[j + 1] == "/":
-                    depth -= 1
-                    j += 2
-                else:
-                    j += 1
-            if depth > 0 and strict:
-                raise _UnterminatedSqlLiteralError("unterminated block comment")
-            end = j if depth == 0 else n
-            if mask_comments:
-                for k in range(i, end):
-                    out[k] = " "
-            i = end
-        else:
-            i += 1
-    return "".join(out)
+    if strict:
+        _assert_sql_within_length_cap(sql)
+    lexed = duckdb_lex(sql)
+    if strict:
+        for span in lexed.spans:
+            if not span.closed:
+                raise _UnterminatedSqlLiteralError(span.unterminated_message)
+    if strict and "`" in sql:
+        hidden = _hidden_offsets(lexed.spans, len(sql), mask_literals=mask_literals, mask_comments=mask_comments)
+        backtick_hidden = _hidden_offsets(
+            duckdb_lex(sql, backtick_identifiers=True).spans,
+            len(sql),
+            mask_literals=mask_literals,
+            mask_comments=mask_comments,
+        )
+        if backtick_hidden != hidden:
+            raise _AmbiguousSqlQuotingError(
+                "backticks enclose a quote or comment marker, which DuckDB and backtick-quoting engines "
+                "read differently"
+            )
+    return _masked_text(lexed, mask_literals=mask_literals, mask_comments=mask_comments)
 
 
 def _mask_sql_noise(sql: str) -> str:
@@ -1249,9 +1131,9 @@ def _mask_sql_noise(sql: str) -> str:
     that live inside quoted values or comments — `SELECT 'extract(' AS tag,
     x FROM orders` used to read that literal `(` as a function-argument list
     and drop the genuine `FROM orders` (Devin Review on #1121). Double-quoted
-    and backticked spans are identifiers, not literals, so they are skipped
-    over intact: their contents stay matchable as part of a table path, and a
-    quote inside them can't open a phantom literal.
+    spans are identifiers, not literals, so they are skipped over intact:
+    their contents stay matchable as part of a table path, and a quote inside
+    them can't open a phantom literal.
 
     Thin, non-strict wrapper over ``_scan_and_mask_sql`` — this caller is
     best-effort audit tagging, not a security guard, so an unterminated span
@@ -1291,8 +1173,8 @@ def _mask_sql_for_guard(sql: str, *, mask_comments: bool) -> str:
       ``test_blocked_keyword_in_leading_comment_still_blocked``).
       ``mask_comments=False``.
 
-    Quoted identifiers (``"..."``, `` `...` ``) are NEVER masked, in either
-    mode — see ``_scan_and_mask_sql``'s docstring. For the catalog gate this
+    Quoted identifiers (``"..."``) are NEVER masked, in either
+    mode. For the catalog gate this
     is the whole point: ``"keboola"."x"`` is a genuine catalog-qualified
     reference (pinned by ``test_quoted_catalog_qualified_ref_is_403``), not
     data, and masking it would trade a false-positive bug for a real bypass.
@@ -1311,11 +1193,8 @@ def _mask_sql_for_guard(sql: str, *, mask_comments: bool) -> str:
     """
     try:
         return _scan_and_mask_sql(sql, mask_comments=mask_comments, strict=True)
-    except _UnterminatedSqlLiteralError:
-        raise HTTPException(
-            status_code=400,
-            detail="Malformed SQL: an unterminated string literal, quoted identifier, or comment",
-        ) from None
+    except (_UnterminatedSqlLiteralError, _AmbiguousSqlQuotingError) as exc:
+        raise HTTPException(status_code=400, detail=f"Malformed SQL: {exc}") from None
 
 
 def _mask_comments_for_path_scan(sql: str) -> str:
@@ -1339,11 +1218,8 @@ def _mask_comments_for_path_scan(sql: str) -> str:
     """
     try:
         return _scan_and_mask_sql(sql, mask_comments=True, strict=True, mask_literals=False)
-    except _UnterminatedSqlLiteralError:
-        raise HTTPException(
-            status_code=400,
-            detail="Malformed SQL: an unterminated string literal, quoted identifier, or comment",
-        ) from None
+    except (_UnterminatedSqlLiteralError, _AmbiguousSqlQuotingError) as exc:
+        raise HTTPException(status_code=400, detail=f"Malformed SQL: {exc}") from None
 
 
 def _enclosing_calls(masked: str, positions: list) -> dict:
@@ -1676,21 +1552,6 @@ _FILE_TABLE_EXTS = frozenset({"parquet", "parq", "csv", "tsv", "json", "ndjson",
 # ``TRIM(' ' FROM 'abc')`` — sqlglot models those correctly, so the primary
 # path never sees the false positive; an unparseable query is almost certainly
 # invalid anyway, so a conservative reject there is acceptable.
-#
-# ReDoS note (security playbook section 5): the pattern used to be
-# ``\b(?:from|join)\s*\(*\s*'`` in full. ``QueryRequest.sql`` has no length
-# cap, so this runs on unbounded caller-supplied text. The keyword-plus-
-# boundary part has no unbounded quantifier and is kept as a regex below
-# (``_FROM_JOIN_RE``); the rest was quadratic, because the two ``\s*`` groups
-# with a ``\(*`` between them that matches nothing whenever there are no
-# parens admit O(k) ways to split a k-length whitespace run between them, and
-# the engine tries all of them before giving up on one keyword occurrence.
-# ``_has_from_string_literal`` below finds the same leftmost-existence answer
-# without backtracking: for each keyword occurrence, one forward pass skips
-# whitespace, then ``(``, then whitespace again, then checks for a quote —
-# work that is never repeated, because the scan for one occurrence always
-# stops at the next non-whitespace, non-``(`` character, which is exactly
-# where a later occurrence (if any) begins.
 _FROM_JOIN_RE = re.compile(r"\b(?:from|join)")
 
 
@@ -2062,6 +1923,7 @@ def run_catalog_query(
     under the A3 ratchet — passes nothing and gets the same ``None`` the
     dependency would have yielded.
     """
+    _assert_sql_within_length_cap(sql)
     request = QueryRequest(sql=sql, limit=max_rows)
     _t0 = time.monotonic()
     sql_lower = request.sql.strip().lower()
@@ -5550,6 +5412,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
             shapes as /api/query), surfaced by the v2_scan endpoint.
         QuotaExceededError — daily-budget / concurrent-slot exhaustion.
     """
+    _assert_sql_within_length_cap(sql)
     sql_lower = (sql or "").strip().lower()
     _assert_select_only(sql_lower)
 

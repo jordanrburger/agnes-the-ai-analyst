@@ -1,7 +1,7 @@
 """Durable agent job protocol: bindings, turn outcomes, delivery outbox
 
-Revision ID: 0212_agent_job_protocol
-Revises: 0205_merge_stored_result_bases
+Revision ID: 0213_agent_job_protocol
+Revises: 0212_session_projection_cols
 Create Date: 2026-10-07
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0212_agent_job_protocol"
-down_revision: str | None = "0205_merge_stored_result_bases"
+revision: str = "0213_agent_job_protocol"
+down_revision: str | None = "0212_session_projection_cols"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

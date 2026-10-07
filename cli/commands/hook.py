@@ -97,4 +97,7 @@ def session_end(client: str = typer.Option(..., "--client", callback=_client_opt
         transcript = payload.get("transcript_path")
         if isinstance(transcript, str) and transcript:
             argv += ["--transcript", transcript]
+        cwd = payload.get("cwd")
+        if isinstance(cwd, str) and cwd:
+            argv += ["--workspace", cwd]
     _spawn_detached(argv)

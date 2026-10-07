@@ -761,7 +761,7 @@ Platform-wide settings live here, including the data source connection configura
 `POST /api/admin/server-config` accepts a `sections` object keyed by section name
 (`instance`, `data_source`, `email`, `telegram`, `theme`, `server`, `auth`,
 `ai`, `corporate_memory`, `materialize`, `marketplace`, `connectors`,
-`extraction`, plus the config section of every editable feature switch —
+`extraction`, `query`, plus the config section of every editable feature switch —
 `access_policies`, `acl_sync`, `chat`, `facts`, `features`, `guardrails`,
 `library`, `mcp`, `session_analysis`, `sharepoint`, `studio`; the exact set is
 `_EDITABLE_SECTIONS` in `app/api/admin.py`). Sections outside this allowlist are
@@ -1502,6 +1502,13 @@ reports what it could NOT read (`candidates`, `scanned`, `unsearched`,
 exhaustive one. `q` needs two characters. See
 [`observability.md`](observability.md) → *Finding a session by what it was
 about*.
+
+`source` accepts `chat|cli|upload|telemetry` on `/list`, `/search` and `/kpis`. `/list` and `/search` rows carry `origin`, `source`, `client`,
+`identity` and `subagent_tokens`. `transcript`, `download` and `search` read
+a telemetry session from the session store when no file exists. The
+`client-session-projection` job builds these rows from the received events.
+An unassigned session is listed and counted by the sessions browser but is
+excluded from adoption and digest reads, which require an owner.
 
 `PUT`/`DELETE …/{username}/{session_file}/annotation` carry the one thing on
 the page a person writes rather than a machine: tags, a note, a review state
@@ -6668,6 +6675,13 @@ with `registered_as` and a hint, are for a policied row the caller is granted.
 A policy that fails on a table the caller is not granted answers like any
 table they cannot read (`403 bq_path_access_denied` for a BigQuery path);
 `500 policy_error` carries `table` only when the caller is granted it.
+
+A statement longer than `query.max_sql_bytes` (UTF-8 bytes, default 1 MiB)
+is refused `413` with `detail.error: "sql_too_long"`, `sql_bytes` and
+`max_sql_bytes`, before it is parsed. The same cap and answer apply to
+`POST /api/query/hybrid` (the statement and each `register_bq` sub-query) and
+to the `where` and `from_query` of `POST /api/v2/scan` and
+`/api/v2/scan/estimate`.
 
 `POST /api/query/hybrid` refuses a statement that calls `bigquery_query`,
 `bigquery_scan`, `bigquery_execute`, `bigquery_jobs`, `query_table` or

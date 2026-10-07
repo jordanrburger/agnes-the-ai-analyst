@@ -713,3 +713,34 @@ def test_gzip_probe_never_builds_a_real_client(tmp_path, monkeypatch):
         "to build a real httpx client — _stub_config no longer sandboxes "
         "_server_accepts_gzip()"
     )
+
+
+def _workspace_with_manifest(root):
+    root.mkdir(parents=True, exist_ok=True)
+    (root / ".agnes").mkdir(exist_ok=True)
+    (root / ".agnes" / "workspace.json").write_text("{}")
+    return root
+
+
+def test_push_uses_the_workspace_containing_the_given_folder(tmp_path, monkeypatch):
+    anchored = _workspace_with_manifest(tmp_path / "second")
+    first = _workspace_with_manifest(tmp_path / "first")
+    _stub_config(monkeypatch, anchored)
+    write_policy(first, enabled=True, recorded_by="test")
+    _record_uploads(monkeypatch)
+    nested = first / "projects" / "demo"
+    nested.mkdir(parents=True)
+    result = runner.invoke(push_app, ["--json", "--workspace", str(nested)])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["workspace_root"] == str(first.resolve())
+
+
+def test_push_falls_back_to_the_anchor_when_the_folder_is_no_workspace(tmp_path, monkeypatch):
+    anchored = _workspace_with_manifest(tmp_path / "anchored")
+    _stub_config(monkeypatch, anchored)
+    _record_uploads(monkeypatch)
+    stray = tmp_path / "stray"
+    stray.mkdir()
+    result = runner.invoke(push_app, ["--json", "--workspace", str(stray)])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["workspace_root"] == str(anchored)

@@ -180,8 +180,12 @@ available to the API as `POST /api/admin/metrics/import` with
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
   tools to people. **+ Connect an MCP server** opens a catalog of popular
   servers; pick one, connect it, choose which of its tools to turn on and
-  grant it to groups in one pass. A server that is not listed is added by its
-  URL from the catalog's footer. A service that signs each person in through
+  grant it to groups in one pass. A list at the top of the panel shows where
+  you are: **Connect**, **Choose tools**, **Who can use it** and **Done**, or
+  **Connect**, **Client details** and **Sign-in ready** for a service that
+  signs people in through OAuth. A step you skip, such as granting access
+  later, stays unticked on the last screen. A server that is not listed is
+  added by its URL from the catalog's footer. A service that signs each person in through
   OAuth needs the instance's public URL first: set `public_url` under
   **Server** in [Server config](/admin/server-config).
 - [Prompts](/admin/prompts): the managed prompts, and the template
@@ -299,6 +303,27 @@ Sessions follow the transcript retention window
 (`retention.session_transcripts_days` in
 [Server config](/admin/server-config)), counted from the last data
 received for a session; raw received batches are kept for 7 days.
+
+### Where telemetry sessions appear
+
+Telemetry sessions appear in [Sessions](/admin/sessions) about half a
+minute after the client sends them. The **Source** column tells where a
+session came from: Web chat, Uploaded or Telemetry (Codex sessions are
+marked). A badge shows whether the session is verified, claimed, assigned
+or unassigned.
+
+- An unassigned session is listed, and counted as a session there, but it
+  counts toward no user and is not in the adoption figures or the digest's
+  session count until its identity is assigned. Assigning it moves it to
+  the account within a minute.
+- Totals of telemetry sessions include the model calls of subagents; the
+  Tokens tooltip shows their share. An uploaded Claude Code session does not
+  include them, so the two are not directly comparable.
+- The **Source** filter, and `agnes admin sessions list --source upload` or
+  `--source telemetry`, narrow the page to one origin.
+- Deleting a telemetry session, through retention or by deleting the
+  account, removes it from these overviews together with its tags, note
+  and review state.
 
 ### From the CLI (technical)
 
