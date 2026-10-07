@@ -1,0 +1,245 @@
+import { render, screen, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { ApiError } from '../api/errors'
+import type { QueryLike } from './IndexPage'
+import { ProseView, type ProseNav } from './ProseView'
+
+interface Doc {
+  title: string
+  markdown: string
+}
+
+function view(
+  markdown: string,
+  extra: Partial<React.ComponentProps<typeof ProseView<Doc>>> = {},
+  query?: QueryLike<Doc>,
+) {
+  return render(
+    <ProseView<Doc>
+      query={query ?? { data: { title: 'Guide', markdown }, isPending: false, isError: false }}
+      header={(doc) => ({ title: doc.title, eyebrow: 'Help' })}
+      source={(doc) => doc.markdown}
+      loading={<p>Loading guide…</p>}
+      failed={<p>Failed to load</p>}
+      notFound={<p>Guide not found</p>}
+      {...extra}
+    />,
+  )
+}
+
+describe('ProseView — states', () => {
+  it('renders only the loading node while pending', () => {
+    view('# x', {}, { isPending: true, isError: false })
+    expect(screen.getByText('Loading guide…')).toBeInTheDocument()
+  })
+
+  it('renders notFound on a 404 and failed on any other error', () => {
+    view('x', {}, { isPending: false, isError: true, error: new ApiError('nope', 404) })
+    expect(screen.getByText('Guide not found')).toBeInTheDocument()
+    expect(screen.queryByText('Failed to load')).not.toBeInTheDocument()
+  })
+
+  it('renders failed for a server error', () => {
+    view('x', {}, { isPending: false, isError: true, error: new ApiError('boom', 500) })
+    expect(screen.getByText('Failed to load')).toBeInTheDocument()
+  })
+
+  it('renders nothing for a failure with no failed node', () => {
+    const { container } = view(
+      'x',
+      { failed: undefined },
+      { isPending: false, isError: true, error: new ApiError('boom', 500) },
+    )
+    expect(container).toBeEmptyDOMElement()
+  })
+})
+
+describe('ProseView — document', () => {
+  it('puts the page title in the only h1 and demotes a Markdown h1', () => {
+    view('# Inside\n\nbody')
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    expect(screen.getByRole('heading', { level: 2, name: 'Inside' })).toBeInTheDocument()
+  })
+
+  it('gives every heading a stable id and a permalink to it', () => {
+    view('## Set up\n\n### Install\n\n## Set up\n')
+    const first = screen.getAllByRole('heading', { level: 2, name: 'Set up' })
+    expect(first.map((h) => h.id)).toEqual(['set-up', 'set-up-1'])
+    expect(within(first[0]!).getByRole('link', { name: 'Set up' })).toHaveAttribute(
+      'href',
+      '#set-up',
+    )
+    expect(screen.getByRole('heading', { level: 3, name: 'Install' }).id).toBe('install')
+  })
+
+  it('does not make a heading out of a # line inside a code fence', () => {
+    view('## Real\n\n```bash\n# comment\nagnes pull\n```\n')
+    expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(1)
+  })
+
+  it('scrolls to the heading the URL hash names once the document is on screen', () => {
+    const scrolled: string[] = []
+    const original = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function () {
+      scrolled.push(this.id)
+    }
+    window.location.hash = '#install'
+    try {
+      view('## Intro\n\n## Install\n')
+      expect(scrolled).toEqual(['install'])
+    } finally {
+      Element.prototype.scrollIntoView = original
+      window.location.hash = ''
+    }
+  })
+
+  it('does not throw on a malformed percent escape in the URL hash', () => {
+    const scrolled: string[] = []
+    const original = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function () {
+      scrolled.push(this.id)
+    }
+    window.location.hash = '#chapter%'
+    try {
+      expect(() => view('## Chapter\n')).not.toThrow()
+      expect(screen.getByRole('heading', { level: 2, name: 'Chapter' })).toBeInTheDocument()
+      expect(scrolled).toEqual([])
+    } finally {
+      Element.prototype.scrollIntoView = original
+      window.location.hash = ''
+    }
+  })
+
+  it('gives every heading a unique id when a heading spells a generated suffix', () => {
+    view('## Setup\n\n## Setup-1\n\n## Setup\n')
+    const ids = screen.getAllByRole('heading', { level: 2 }).map((h) => h.id)
+    expect(ids).toEqual(['setup', 'setup-1', 'setup-2'])
+  })
+
+  it('keeps the outline and the rendered headings in step around an empty heading and a ```js line', () => {
+    view('## One\n\n##\n\n```\n```js\n## inside code\n```\n\n## Two\n', { toc: true })
+    const toc = screen.getByRole('navigation', { name: 'On this page' })
+    const targets = within(toc)
+      .getAllByRole('link')
+      .map((a) => a.getAttribute('href')?.slice(1))
+    expect(targets).toEqual(['one', 'two'])
+    for (const id of targets) expect(document.getElementById(id ?? '')).not.toBeNull()
+  })
+
+  it('renders a table of contents of the h2 and h3 headings when asked', () => {
+    view('## One\n\n### One A\n\n#### Deep\n\n## Two\n', { toc: true })
+    const toc = screen.getByRole('navigation', { name: 'On this page' })
+    expect(
+      within(toc)
+        .getAllByRole('link')
+        .map((a) => a.textContent),
+    ).toEqual(['One', 'One A', 'Two'])
+    expect(within(toc).getByRole('link', { name: 'One A' })).toHaveAttribute('href', '#one-a')
+  })
+
+  it('leaves the table of contents out by default and for a one-heading document', () => {
+    view('## One\n\n## Two\n')
+    expect(screen.queryByRole('navigation', { name: 'On this page' })).not.toBeInTheDocument()
+    view('## Only\n', { toc: true })
+    expect(screen.queryByRole('navigation', { name: 'On this page' })).not.toBeInTheDocument()
+  })
+
+  it('turns a [!WARNING] blockquote into a warn note and a plain one into a neutral note', () => {
+    const { container } = view('> [!WARNING]\n> Do not do this\n\n> Just so you know\n')
+    const warn = container.querySelector('.note--warn')
+    expect(warn).toHaveTextContent('Do not do this')
+    expect(warn).not.toHaveTextContent('[!WARNING]')
+    expect(container.querySelector('.note--neutral')).toHaveTextContent('Just so you know')
+  })
+
+  it('renders an ordered list as numbered steps, honouring its start', () => {
+    const { container } = view('1. First\n2. Second\n\ntext\n\n3. Third\n')
+    const lists = container.querySelectorAll('ol.prose-view__steps')
+    expect(lists).toHaveLength(2)
+    expect((lists[1] as HTMLElement).style.counterReset).toContain('prose-step 2')
+  })
+
+  it('gives a fenced code block a copy button', () => {
+    view('```bash\nagnes pull\n```\n')
+    expect(screen.getByText('agnes pull')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /copy/i })).toBeInTheDocument()
+  })
+
+  it('renders tables through the design system', () => {
+    view('| a | b |\n|---|---|\n| 1 | 2 |\n')
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'a' })).toBeInTheDocument()
+  })
+
+  it('renders the sibling nav with the current page marked, and the footer', () => {
+    const nav: ProseNav = {
+      label: 'Documentation pages',
+      groups: [
+        {
+          heading: 'Getting started',
+          items: [
+            { href: '/documentation/a', label: 'A', current: true },
+            { href: '/documentation/b', label: 'B' },
+          ],
+        },
+      ],
+    }
+    view('body', { nav: () => nav, footer: () => <span>Ask in chat</span> })
+    const sibling = screen.getByRole('navigation', { name: 'Documentation pages' })
+    expect(within(sibling).getByRole('link', { name: 'A' })).toHaveAttribute('aria-current', 'page')
+    expect(within(sibling).getByRole('link', { name: 'B' })).not.toHaveAttribute('aria-current')
+    expect(screen.getByText('Ask in chat')).toBeInTheDocument()
+  })
+
+  it('opens an absolute link in a new tab without an opener', () => {
+    view('[docs](https://example.com/x)')
+    const link = screen.getByRole('link', { name: 'docs' })
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  })
+})
+
+describe('ProseView — untrusted Markdown', () => {
+  const ATTACK = [
+    'before',
+    '<script>window.__pwned = 1</script>',
+    '<img src="x" onerror="window.__pwned = 2">',
+    '<iframe src="https://example.com"></iframe>',
+    '<div onclick="window.__pwned = 3">click</div>',
+    '<a href="javascript:window.__pwned = 4">raw html link</a>',
+    '[markdown link](javascript:window.__pwned=5)',
+    '[data link](data:text/html;base64,PHNjcmlwdD4=)',
+    '[mixed case](JaVaScRiPt:window.__pwned=6)',
+    '![image](javascript:window.__pwned=7)',
+    '[entity](&#106;avascript:window.__pwned=8)',
+    '[angle](<javascript:window.__pwned=9>)',
+    '[vbscript](vbscript:msgbox)',
+    'after',
+  ].join('\n\n')
+
+  it('renders no script, frame, handler or image element from raw HTML or an unsafe image source', () => {
+    const { container } = view(ATTACK)
+    expect(container.querySelector('script')).toBeNull()
+    expect(container.querySelector('iframe')).toBeNull()
+    expect(container.querySelector('img[src]')).toBeNull()
+    expect(container.querySelector('[onerror]')).toBeNull()
+    expect(container.querySelector('[onclick]')).toBeNull()
+    expect((window as unknown as { __pwned?: number }).__pwned).toBeUndefined()
+  })
+
+  it('never emits a link or source whose scheme is javascript or data', () => {
+    const { container } = view(ATTACK)
+    const targets = [...container.querySelectorAll('[href], [src]')].map(
+      (el) => el.getAttribute('href') ?? el.getAttribute('src') ?? '',
+    )
+    for (const target of targets) {
+      expect(target.trim().toLowerCase()).not.toMatch(/^(javascript|data|vbscript):/)
+    }
+  })
+
+  it('still renders the safe text around the attack', () => {
+    view(ATTACK)
+    expect(screen.getByText('before')).toBeInTheDocument()
+    expect(screen.getByText('after')).toBeInTheDocument()
+  })
+})

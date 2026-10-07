@@ -407,7 +407,7 @@ def test_mcp_source_exists_is_scoped_to_the_caller(monkeypatch: pytest.MonkeyPat
 
 
 def test_wallet_purchase_entity_404(monkeypatch: pytest.MonkeyPatch) -> None:
-    import src.repositories as repositories
+    from src import repositories
     from src.repositories import RequiresPostgresBackend
 
     lookup = ENTITIES["wallet_purchase"]
@@ -430,7 +430,7 @@ def test_wallet_purchase_entity_404(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_wallet_detail_entities_404(monkeypatch: pytest.MonkeyPatch) -> None:
-    import src.repositories as repositories
+    from src import repositories
     from src.repositories import RequiresPostgresBackend
 
     user = {"id": "u1", "email": "u1@example.com"}
@@ -1249,5 +1249,33 @@ class TestRecipeShellHidesWhatTheApiHides:
         rid = _create_recipe("shell-granted", "Granted")
         _grant(_group_with("analyst1", "Analysts-shell-granted"), rid)
         r = recipe_shell.get("/catalog/r/shell-granted")
+        assert r.status_code == 200
+        assert r.text.startswith("APP|")
+
+
+class TestDocumentationPageShell:
+    @pytest.fixture
+    def doc_shell(self, seeded_app, shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+        from app import documentation
+
+        monkeypatch.setattr(documentation, "get_page", lambda slug: object() if slug == "quickstart" else None)
+        route = SpaRoute(path="/documentation/{slug}", spa=True, chrome="app", admin=False, entity="doc_page")
+        app = FastAPI()
+        app.include_router(spa.build_spa_router([route]))
+        app.dependency_overrides[spa.get_current_user] = lambda: {
+            "id": "analyst1",
+            "email": "analyst@test.com",
+            "name": "Analyst",
+            "is_admin": False,
+        }
+        return TestClient(app)
+
+    def test_an_unknown_slug_answers_the_jinja_404(self, doc_shell: TestClient) -> None:
+        r = doc_shell.get("/documentation/nope")
+        assert r.status_code == 404
+        assert r.json()["detail"] == "Documentation page not found"
+
+    def test_a_visible_page_serves_the_shell(self, doc_shell: TestClient) -> None:
+        r = doc_shell.get("/documentation/quickstart")
         assert r.status_code == 200
         assert r.text.startswith("APP|")

@@ -8,7 +8,8 @@ paths: ["web/src/**"]
 
 Every SPA page is one of a closed set of archetypes in `web/src/patterns/`:
 `IndexPage` (a filterable, searchable list of records with row actions and a
-primary action — e.g. an admin table like knowledge digests), `DetailPage`
+primary action — e.g. an admin table like knowledge digests; a card that opens a record is an
+`IndexCardLink` plus `onRowActivate`, never a hand-styled `<a>`), `DetailPage`
 (a single record's fields plus its related-record tables) and `FormPage` (a
 settings or edit page that is not a modal over a list: declarative sections
 of text, number, multiline, toggle, select, secret and read-only fields,
@@ -22,7 +23,15 @@ its fields and a `test` action ("Test connection") whose result is announced
 next to the buttons. Import
 `FormPage` from `patterns/FormPage`, not the `patterns` barrel — the barrel
 lands in the shared chunk every page loads, and the form runtime does not
-belong there. The other
+belong there. `ProseView` is the fourth: a page whose body is one Markdown
+document (a guide, a policy, a changelog) with permalinked headings, an
+optional "On this page" outline, `[!NOTE]`-style callouts, numbered steps and
+an optional sibling nav and footer. It renders through the design system's
+`Markdown`, which escapes raw HTML and drops unsafe URLs, so a document that
+reaches it from an author or an API is never a second sanitizer's job; it
+cannot express raw HTML, `<details>` or images from a trusted source. Import
+`ProseView` from `patterns/ProseView`, not the barrel, for the same reason as
+`FormPage`. The other
 missing patterns and the pages they unlock are listed in #3131. A route file
 under `web/src/routes/` is data hooks (queries, mutations, local state) plus
 exactly one archetype — never hand-built layout, and never a `@keboola/design`
