@@ -12,7 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as ArtifactsAccessRouteImport } from './routes/artifacts-access'
 import { Route as ArtifactsFiltersRouteImport } from './routes/artifacts-filters'
 import { Route as ArtifactsPreviewRouteImport } from './routes/artifacts-preview'
-import { Route as NotificationsRouteImport } from './routes/notifications'
+import { Route as InboxRouteImport } from './routes/inbox'
 import { Route as AdminAgentsRouteImport } from './routes/admin/agents'
 import { Route as AdminChatRouteImport } from './routes/admin/chat'
 import { Route as AdminDatabaseRouteImport } from './routes/admin/database'
@@ -77,9 +77,9 @@ const ArtifactsPreviewRoute = ArtifactsPreviewRouteImport.update({
   path: '/artifacts-preview',
   getParentRoute: () => rootRouteImport,
 } as any)
-const NotificationsRoute = NotificationsRouteImport.update({
-  id: '/notifications',
-  path: '/notifications',
+const InboxRoute = InboxRouteImport.update({
+  id: '/inbox',
+  path: '/inbox',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminAgentsRoute = AdminAgentsRouteImport.update({
@@ -335,7 +335,7 @@ export interface FileRoutesByFullPath {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-filters': typeof ArtifactsFiltersRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
-  '/notifications': typeof NotificationsRoute
+  '/inbox': typeof InboxRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/chat': typeof AdminChatRoute
   '/admin/database': typeof AdminDatabaseRoute
@@ -389,7 +389,7 @@ export interface FileRoutesByTo {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-filters': typeof ArtifactsFiltersRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
-  '/notifications': typeof NotificationsRoute
+  '/inbox': typeof InboxRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/chat': typeof AdminChatRoute
   '/admin/database': typeof AdminDatabaseRoute
@@ -444,7 +444,7 @@ export interface FileRoutesById {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-filters': typeof ArtifactsFiltersRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
-  '/notifications': typeof NotificationsRoute
+  '/inbox': typeof InboxRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/chat': typeof AdminChatRoute
   '/admin/database': typeof AdminDatabaseRoute
@@ -500,7 +500,7 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/artifacts-filters'
     | '/artifacts-preview'
-    | '/notifications'
+    | '/inbox'
     | '/admin/agents'
     | '/admin/chat'
     | '/admin/database'
@@ -554,7 +554,7 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/artifacts-filters'
     | '/artifacts-preview'
-    | '/notifications'
+    | '/inbox'
     | '/admin/agents'
     | '/admin/chat'
     | '/admin/database'
@@ -608,7 +608,7 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/artifacts-filters'
     | '/artifacts-preview'
-    | '/notifications'
+    | '/inbox'
     | '/admin/agents'
     | '/admin/chat'
     | '/admin/database'
@@ -663,7 +663,7 @@ export interface RootRouteChildren {
   ArtifactsAccessRoute: typeof ArtifactsAccessRoute
   ArtifactsFiltersRoute: typeof ArtifactsFiltersRoute
   ArtifactsPreviewRoute: typeof ArtifactsPreviewRoute
-  NotificationsRoute: typeof NotificationsRoute
+  InboxRoute: typeof InboxRoute
   AdminAgentsRoute: typeof AdminAgentsRoute
   AdminChatRoute: typeof AdminChatRoute
   AdminDatabaseRoute: typeof AdminDatabaseRoute
@@ -737,11 +737,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ArtifactsPreviewRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/notifications': {
-      id: '/notifications'
-      path: '/notifications'
-      fullPath: '/notifications'
-      preLoaderRoute: typeof NotificationsRouteImport
+    '/inbox': {
+      id: '/inbox'
+      path: '/inbox'
+      fullPath: '/inbox'
+      preLoaderRoute: typeof InboxRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/agents': {
@@ -1087,7 +1087,7 @@ const rootRouteChildren: RootRouteChildren = {
   ArtifactsAccessRoute: ArtifactsAccessRoute,
   ArtifactsFiltersRoute: ArtifactsFiltersRoute,
   ArtifactsPreviewRoute: ArtifactsPreviewRoute,
-  NotificationsRoute: NotificationsRoute,
+  InboxRoute: InboxRoute,
   AdminAgentsRoute: AdminAgentsRoute,
   AdminChatRoute: AdminChatRoute,
   AdminDatabaseRoute: AdminDatabaseRoute,

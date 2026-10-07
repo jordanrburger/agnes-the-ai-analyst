@@ -18,7 +18,7 @@ export interface CellState {
   hideLabel?: (item: NotificationItem) => boolean
 }
 
-function NotificationCell({
+export function NotificationCell({
   item,
   state,
   trailing,

@@ -93,7 +93,7 @@ def test_a_visible_page_refreshes_the_bell_every_minute_and_on_focus():
     assert result["timers"] == [60000]
     assert result["fetched"] == ["/api/notifications/unread-count", "/api/notifications/unread-count"]
     assert result["afterTick"] == "3"
-    assert result["label"] == "Notifications — 3 need you, 3 new"
+    assert result["label"] == "Inbox — 3 need you, 3 new"
     assert result["dot"] is True
 
 
@@ -136,7 +136,7 @@ def test_the_badge_shows_nine_plus_and_disappears_at_zero():
         }));
         """
     )
-    assert result == {"many": "9+", "gone": None, "label": "Notifications", "dot": False, "menu": "Menu"}
+    assert result == {"many": "9+", "gone": None, "label": "Inbox", "dot": False, "menu": "Menu"}
 
 
 def test_the_number_stays_before_the_dot_and_the_phone_dot_is_quiet_for_updates_only():

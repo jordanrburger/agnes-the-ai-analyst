@@ -1041,12 +1041,12 @@
             </div>
         </div>
             {% if can_notifications %}
-            {% set _on_notifications = _path == '/notifications' %}
-            <a class="rail-i rail-bell {% if _on_notifications %}on{% endif %}" href="/notifications" id="nav-notifications"{% if _on_notifications %} aria-current="page"{% endif %}
-               aria-label="{{ _bell.label or 'Notifications' }}">
+            {% set _on_notifications = _path == '/inbox' %}
+            <a class="rail-i rail-bell {% if _on_notifications %}on{% endif %}" href="/inbox" id="nav-notifications"{% if _on_notifications %} aria-current="page"{% endif %}
+               aria-label="{{ _bell.label or 'Inbox' }}">
                 <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2H4.5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M10 20.5a2 2 0 0 0 4 0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-                <span class="rail-i-label">Notifications</span>
-                <span class="rail-icon-tip" aria-hidden="true">Notifications</span>
+                <span class="rail-i-label">Inbox</span>
+                <span class="rail-icon-tip" aria-hidden="true">Inbox</span>
                 {% if _bell.needs_you %}
                 <span class="rail-i-attn{% if not _bell.needs_you_new %} is-quiet{% endif %}" data-rail-badge="notifications" aria-hidden="true">{{ _bell.needs_you if _bell.needs_you < 10 else '9+' }}</span>
                 {% endif %}
@@ -1123,7 +1123,7 @@
 {{ _sp('My connections', '/me/connections', 'Account', 'oauth integrations accounts') }}
 {% if can_mcp_connector_ui %}{{ _sp('Connect editor', '/mcp-connect', 'Account', 'mcp token editor') }}{% endif %}
 {% if can_artifacts %}{{ _sp('My watches', '/me/artifact-watches', 'Account', 'notifications following subscriptions') }}{% endif %}
-{% if can_notifications %}{{ _sp('Notifications', '/notifications', 'Account', 'inbox alerts mentions access requests shares unread') }}{% endif %}
+{% if can_notifications %}{{ _sp('Inbox', '/inbox', 'Account', 'notifications needs you updates alerts mentions access requests shares unread') }}{% endif %}
 {% if can_user_memory %}{{ _sp('What Agnes remembers', '/me/memories', 'Account', 'memory facts about me remembered') }}{% endif %}
 {{ _sp('Take ' ~ instance_brand_short ~ ' to your tools', '/how-it-works#connect', 'Help', 'mcp cli claude code connect integrate') }}
 {{ _sp('How ' ~ instance_brand_short ~ ' works', '/how-it-works', 'Help', 'tour guide onboarding') }}

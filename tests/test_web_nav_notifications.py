@@ -24,14 +24,14 @@ def test_the_rail_shows_the_bell_with_a_capped_badge_only_on_postgres(seeded_app
     monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(12, 2, 0))
     on = client.get("/dashboard", headers=headers)
     assert on.status_code == 200
-    assert 'id="nav-notifications"' in on.text and 'href="/notifications"' in on.text
-    assert 'aria-label="Notifications — 12 need you, 2 new"' in on.text
+    assert 'id="nav-notifications"' in on.text and 'href="/inbox"' in on.text
+    assert 'aria-label="Inbox — 12 need you, 2 new"' in on.text
     assert '<span class="rail-i-attn" data-rail-badge="notifications" aria-hidden="true">9+</span>' in on.text
 
     monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(0, 0, 0))
     quiet = client.get("/dashboard", headers=headers)
     assert 'id="nav-notifications"' in quiet.text
-    assert 'aria-label="Notifications"' in quiet.text
+    assert 'aria-label="Inbox"' in quiet.text
 
     monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: False)
     off = client.get("/dashboard", headers=headers)
@@ -54,8 +54,8 @@ def test_the_bell_is_empty_when_the_read_fails(monkeypatch):
     monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
     monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Boom())
     assert router_mod._notifications_bell({"id": "u1"})["needs_you"] == 0
-    assert router_mod._notifications_bell({"id": "u1"})["label"] == "Notifications"
-    assert router_mod._notifications_bell(None)["label"] == "Notifications"
+    assert router_mod._notifications_bell({"id": "u1"})["label"] == "Inbox"
+    assert router_mod._notifications_bell(None)["label"] == "Inbox"
 
 
 def test_seen_work_shows_a_grey_number_and_unread_updates_a_dot(seeded_app, monkeypatch):
@@ -66,12 +66,12 @@ def test_seen_work_shows_a_grey_number_and_unread_updates_a_dot(seeded_app, monk
     page = seeded_app["client"].get("/dashboard", headers=_auth(seeded_app["analyst_token"])).text
     assert '<span class="rail-i-attn is-quiet" data-rail-badge="notifications" aria-hidden="true">3</span>' in page
     assert 'data-rail-dot="notifications"' in page
-    assert 'aria-label="Notifications — 3 need you, 2 unread updates"' in page
+    assert 'aria-label="Inbox — 3 need you, 2 unread updates"' in page
 
 
 def test_the_page_renders_on_the_duckdb_backend_and_its_api_fails_clean(seeded_app, duckdb_backend_pinned):
     headers = _auth(seeded_app["analyst_token"])
-    page = seeded_app["client"].get("/notifications", headers=headers, follow_redirects=False)
+    page = seeded_app["client"].get("/inbox", headers=headers, follow_redirects=False)
     assert page.status_code == 200
     api = seeded_app["client"].get("/api/notifications", headers=headers)
     assert api.status_code == 501
@@ -97,9 +97,9 @@ def test_the_spa_shell_reads_the_unread_count_off_the_event_loop(seeded_app, mon
     monkeypatch.setitem(spa_mod.GUARDS, "notifications", lambda: True)
     monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
     monkeypatch.setattr("app.notifications.bell_counts", count)
-    resp = seeded_app["client"].get("/notifications", headers=_auth(seeded_app["analyst_token"]))
+    resp = seeded_app["client"].get("/inbox", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200, resp.text
-    assert 'aria-label="Notifications — 3 need you, 1 new"' in resp.text
+    assert 'aria-label="Inbox — 3 need you, 1 new"' in resp.text
     assert on_loop and not any(on_loop)
 
 
@@ -133,3 +133,12 @@ def test_the_bell_is_an_icon_with_its_count_on_the_corner():
     badge = wide.split(".rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell .rail-i-attn {", 1)[1].split("}", 1)[0]
     assert "position: absolute;" in badge
     assert ".rail.rail-icon-mode .rail-account > .rail-bell { order: 1; }" in css, "collapsed, the bell tops the stack"
+
+
+def test_the_old_notifications_address_lands_in_the_inbox(seeded_app):
+    headers = _auth(seeded_app["analyst_token"])
+    plain = seeded_app["client"].get("/notifications", headers=headers, follow_redirects=False)
+    assert plain.status_code == 308
+    assert plain.headers["location"] == "/inbox"
+    kept = seeded_app["client"].get("/notifications?tab=updates", headers=headers, follow_redirects=False)
+    assert kept.headers["location"] == "/inbox?tab=updates"

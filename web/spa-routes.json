@@ -246,13 +246,15 @@
       "admin": false
     },
     {
-      "path": "/notifications",
+      "path": "/inbox",
       "spa": true,
       "legacy": false,
-      "title": "Notifications",
+      "title": "Inbox",
       "chrome": "app",
       "admin": false,
       "private": true,
+      "full_width": true,
+      "sheet": true,
       "stylesheets": ["css/filter_toolbar.css"]
     },
     {

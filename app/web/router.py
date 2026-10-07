@@ -2067,6 +2067,13 @@ async def me_stats_redirect(request: Request):
     return RedirectResponse(url="/me/activity", status_code=301)
 
 
+@router.get("/notifications", response_class=HTMLResponse)
+async def notifications_redirect(request: Request, user: dict = Depends(get_current_user)):
+    """Redirect the Notifications page's old address to the Inbox, keeping its query."""
+    query = request.url.query
+    return RedirectResponse(url="/inbox?" + query if query else "/inbox", status_code=308)
+
+
 @router.get("/activity", response_class=HTMLResponse)
 async def activity_alias(request: Request):
     """``/activity`` → ``/me/activity`` — a plain alias for whoever types the

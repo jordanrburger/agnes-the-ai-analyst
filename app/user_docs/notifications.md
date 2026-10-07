@@ -1,41 +1,54 @@
 ---
-title: Notifications
-summary: Where {{ brand }} keeps what needs you and what happened while you were away — access requests, schedules, expiring artifacts, mentions and shares — and how to act on it.
+title: Inbox
+summary: Where {{ brand }} keeps what needs you and what happened while you were away — access requests, schedules, expiring artifacts, mentions and shares — and how to act on it without leaving the list.
 section: Getting started
 order: 40
 requires: notifications
 ---
 
-[Notifications](/notifications) has two parts:
+Your [Inbox](/inbox) holds your notifications in two tabs:
 
 - **Needs you** is work waiting on you: someone asked for access to an artifact you own, a scheduled agent failed or is asking you something, an artifact you own is about to expire, live data on your artifact is held for review, and, if you are an admin, the admin queues. An item stays here until the work is done, even after you have read it.
 - **Updates** is everything that asks nothing of you: mentions, shares, support replies to problems you reported, store verdicts, Agent Wallet notices and work that has already been handled. They are grouped by day and week, and a handled item sits at the time it was handled.
 
-## What the bell tells you
+Each tab shows its count: how many things need you, and how many updates you have not read. To narrow a tab to one kind of notification, such as access requests or mentions, use **Filter** and pick a type. The filter stays in the page address, so a reload or a shared link keeps it.
 
-The **Notifications** bell beside your account shows how many things need you.
+## What the Inbox entry tells you
 
-- A **highlighted** number means something in Needs you is new since you last opened Notifications.
+The **Inbox** entry with the bell, beside your account, shows how many things need you.
+
+- A **highlighted** number means something in Needs you is new since you last opened the Inbox.
 - A **grey** number means the same work is still waiting, but you have seen all of it.
 - A small **dot** means there are unread updates.
 
-The bell stays current while the page is open. On a phone or tablet, a dot on the menu button tells you there is something new. Opening Notifications counts as having looked: the number turns grey, and what was new stays marked **New** until you leave the page.
+The number stays current while the page is open. On a phone or tablet, a dot on the menu button tells you there is something new. Opening the Inbox counts as having looked: the number turns grey, and what was new stays marked **New** until you leave the page.
 
-## What each notification tells you
+## What each row tells you
 
-- **What kind of thing it is**, for example "Access request", "Scheduled agent", "Expiry" or "Mention", with an icon.
-- **What happened**, for example "Jana requests access to “Q3 plan”".
-- **Why you got it**, for example "You own this artifact" or "You were mentioned".
-- **When** it happened.
+- **What happened**, for example "Jana requests access to “Q3 plan”". A dot and bold text mean it is new.
+- **What kind of thing it is**, for example "Access request", "Scheduled agent", "Expiry" or "Mention", with an icon, and why you got it, for example "You own this artifact". A handled item shows how it ended instead.
+- **When** it happened, and whether it is **New** or **Handled**.
 
 A notification describes the event only. It never repeats the text of a comment, a request message or an agent's answer, so open the item to read those.
 
 ## Acting on a notification
 
-- Each item in Needs you has a button named for what you do there, such as **Review request**, **See run**, **Extend** or **Review data**. It takes you to the page where you act. You can also click anywhere on the row.
-- Updates have a **View** button.
-- **Mark updates as read** marks every update you have so far as read. It never touches Needs you.
+Select a row and it opens on the right, beside the list, so you can act without leaving the Inbox. Opening an item marks it as read.
+
+- When the page where you act is one of the newer {{ brand }} pages, such as Schedules, My reports, Agent Wallet, or the store, Studio suggestion and issue report queues, that page opens right there in the panel and you work in it as usual.
+- Any other item shows a summary: what happened, why you got it, when, and whether it has been handled, with **Open page** to go to the page where you act.
+- **Open full page** opens the item's page on its own. The close button (or Esc) closes the panel.
+- On a phone the list fills the screen. Tapping an item opens it full screen, and **Back** returns to the list.
+- **Mark updates as read**, on the Updates tab, marks every update you have so far as read. It never touches Needs you.
 - **Load more** shows older updates.
+
+### Keyboard
+
+- **↓** and **↑** move through the list. While an item is open, the panel follows.
+- **Enter** opens the highlighted item.
+- **Esc** closes the panel.
+
+These keys do nothing while you are typing in a field or have a dialog open.
 
 Reading a notification does not approve, decline or resolve anything. Pending work, such as an access request, is still decided on its own page.
 
@@ -60,9 +73,9 @@ To stop the Corporate Memory notification, turn off `notify_on_new_items` in the
 
 ## What you get, and for how long
 
-Notifications are kept for 90 days. You see only your own; nobody else, including admins, can read your notifications. Sync completions are not kept here.
+Your Inbox keeps notifications for 90 days. You see only your own; nobody else, including admins, can read your notifications. Sync completions are not kept here.
 
-You still get the same messages by email, Telegram or Slack where your instance sends them. Notifications are the copy that stays in {{ brand }}, so nothing is lost when you are offline or have no chat linked.
+You still get the same messages by email, Telegram or Slack where your instance sends them. The Inbox is the copy that stays in {{ brand }}, so nothing is lost when you are offline or have no chat linked.
 
 ## From the command line or your agent
 

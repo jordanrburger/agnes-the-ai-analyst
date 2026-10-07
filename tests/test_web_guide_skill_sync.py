@@ -67,9 +67,9 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "(app/auth/providers/password.py), outside app/web/router.py's "
         "sweep; linked from the rail's user menu as 'Change password'"
     ),
-    "/notifications": (
+    "/inbox": (
         "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
-        "app/web/router.py; linked from the rail's Notifications row with the unread badge"
+        "app/web/router.py; linked from the rail's Inbox entry with the unread badge"
     ),
     "/me/connections": (
         "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "

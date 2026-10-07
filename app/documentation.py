@@ -285,7 +285,7 @@ GATED_PATHS: dict[str, str] = {
     "/me/issues": "issue_reports",
     "/mcp-connect": "mcp_connector_ui",
     "/news": "news",
-    "/notifications": "notifications",
+    "/inbox": "notifications",
 }
 
 _LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)\)")

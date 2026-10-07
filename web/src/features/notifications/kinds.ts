@@ -50,3 +50,26 @@ export function kindStyle(kind: string): KindStyle {
 export function actionLabel(kind: string, needsYou: boolean): string {
   return needsYou ? kindStyle(kind).verb : 'View'
 }
+
+const QUEUE_AREAS: [string, string][] = [
+  ['/admin/store/lint', 'Store lint'],
+  ['/admin/store', 'Store'],
+  ['/admin/corporate-memory', 'Corporate Memory'],
+  ['/admin/studio', 'Studio'],
+  ['/admin/issues', 'Issue reports'],
+  ['/admin/agents', 'Agents'],
+  ['/admin/access', 'Access'],
+  ['/admin/requests', 'Requests'],
+]
+
+export function queueArea(url: string | null | undefined): string {
+  if (!url) return 'Admin queue'
+  let path: string
+  try {
+    path = new URL(url, 'http://agnes.invalid').pathname
+  } catch {
+    return 'Admin queue'
+  }
+  const hit = QUEUE_AREAS.find(([prefix]) => path === prefix || path.startsWith(prefix + '/'))
+  return hit ? hit[1] : 'Admin queue'
+}

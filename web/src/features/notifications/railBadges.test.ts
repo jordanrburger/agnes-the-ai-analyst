@@ -58,10 +58,10 @@ describe('rail badges', () => {
     rail()
     syncRailBadge(counts(6, 2, 0))
     expect(badge('nav-notifications')?.className).toBe('rail-i-attn')
-    expect(bell()?.getAttribute('aria-label')).toBe('Notifications — 6 need you, 2 new')
+    expect(bell()?.getAttribute('aria-label')).toBe('Inbox — 6 need you, 2 new')
     syncRailBadge(counts(6, 0, 0))
     expect(badge('nav-notifications')?.className).toBe('rail-i-attn is-quiet')
-    expect(bell()?.getAttribute('aria-label')).toBe('Notifications — 6 need you')
+    expect(bell()?.getAttribute('aria-label')).toBe('Inbox — 6 need you')
   })
 
   it('unread updates show a dot, not a number', () => {
@@ -69,10 +69,10 @@ describe('rail badges', () => {
     syncRailBadge(counts(0, 0, 3))
     expect(badge('nav-notifications')).toBeNull()
     expect(dot()).not.toBeNull()
-    expect(bell()?.getAttribute('aria-label')).toBe('Notifications — 3 unread updates')
+    expect(bell()?.getAttribute('aria-label')).toBe('Inbox — 3 unread updates')
     syncRailBadge(counts(0, 0, 0))
     expect(dot()).toBeNull()
-    expect(bell()?.getAttribute('aria-label')).toBe('Notifications')
+    expect(bell()?.getAttribute('aria-label')).toBe('Inbox')
   })
 
   it('the phone menu button shows a dot only while something is new', () => {

@@ -629,7 +629,7 @@
       if (c.needs_you_new > 0) parts.push(c.needs_you_new + " new");
     }
     if (c.updates_unread > 0) parts.push(c.updates_unread + (c.updates_unread === 1 ? " unread update" : " unread updates"));
-    return parts.length ? "Notifications — " + parts.join(", ") : "Notifications";
+    return parts.length ? "Inbox — " + parts.join(", ") : "Inbox";
   }
 
   function marker(row, doc, attr, className) {

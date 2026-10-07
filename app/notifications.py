@@ -205,7 +205,7 @@ def bell_label(counts: dict[str, int]) -> str:
     if counts.get("updates_unread"):
         noun = "update" if counts["updates_unread"] == 1 else "updates"
         parts.append(f"{counts['updates_unread']} unread {noun}")
-    return "Notifications — " + ", ".join(parts) if parts else "Notifications"
+    return "Inbox — " + ", ".join(parts) if parts else "Inbox"
 
 
 def admin_recipients() -> list[dict[str, Any]]:
