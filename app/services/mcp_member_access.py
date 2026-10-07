@@ -142,8 +142,11 @@ def sync_tool_grants(
     group_ids: list[str] | None = None,
     allow_writes: bool | None = None,
     dropped_group_ids: Iterable[str] = (),
+    tool_ids: Iterable[str] | None = None,
+    only_missing: bool = False,
 ) -> GrantSync:
     from src.repositories import tool_registry_repo
+    from src.repositories.tool_registry import PASSTHROUGH
 
     if group_ids is None or allow_writes is None:
         access = get_member_access(source_id)
@@ -152,10 +155,15 @@ def sync_tool_grants(
         group_ids = member_access_group_ids(source_id) if group_ids is None else group_ids
         allow_writes = bool(access["allow_writes"]) if allow_writes is None else allow_writes
     dropped = set(dropped_group_ids) - set(group_ids)
+    wanted_tools = None if tool_ids is None else set(tool_ids)
     repo = tool_registry_repo()
     result = GrantSync()
     for tool in repo.list_for_source(source_id):
         tool_id = tool["tool_id"]
+        if wanted_tools is not None and tool_id not in wanted_tools:
+            continue
+        if tool.get("mode") != PASSTHROUGH:
+            continue
         if dropped:
             held = set(repo.grants_for_tool(tool_id))
             for group_id in dropped & held:
@@ -169,10 +177,27 @@ def sync_tool_grants(
             if group_id not in existing:
                 repo.add_grant(tool_id, group_id, allow_mutating=wanted_mutating)
                 result.added += 1
-            elif bool(existing[group_id]) != wanted_mutating:
+            elif not only_missing and bool(existing[group_id]) != wanted_mutating:
                 repo.add_grant(tool_id, group_id, allow_mutating=wanted_mutating)
                 result.updated += 1
     return result
+
+
+def grant_new_tool(source_id: str, tool_id: str) -> GrantSync:
+    return sync_tool_grants(source_id, tool_ids=[tool_id], only_missing=True)
+
+
+def grant_new_group(source_id: str, group_id: str) -> GrantSync:
+    access = get_member_access(source_id)
+    if access is None:
+        return GrantSync()
+    return sync_tool_grants(
+        source_id, group_ids=[group_id], allow_writes=bool(access["allow_writes"]), only_missing=True
+    )
+
+
+def is_last_group(source_id: str) -> bool:
+    return get_member_access(source_id) is not None and len(member_access_group_ids(source_id)) <= 1
 
 
 def set_member_access(
@@ -189,7 +214,7 @@ def set_member_access(
 def revoke_group(source_id: str, group_id: str) -> GrantSync:
     if get_member_access(source_id) is None:
         return GrantSync()
-    return sync_tool_grants(source_id, dropped_group_ids=[group_id])
+    return sync_tool_grants(source_id, group_ids=[], allow_writes=False, dropped_group_ids=[group_id])
 
 
 def clear_member_access(source_id: str) -> bool:
@@ -263,8 +288,11 @@ async def discover_tools(source_id: str, *, caller_user_id: str | None, actor_id
                 timeout=DISCOVERY_TIMEOUT_SECONDS,
             )
             result.listed = len(tools)
-            result.registered = register_discovered_tools(source_id, tools)
-            sync_tool_grants(source_id)
+            if get_member_access(source_id) is None:
+                result.error = "member_access_cleared"
+            else:
+                result.registered = register_discovered_tools(source_id, tools)
+                sync_tool_grants(source_id, tool_ids=result.registered, only_missing=True)
     except TimeoutError:
         result.error = "timeout"
     except Exception as exc:  # noqa: BLE001

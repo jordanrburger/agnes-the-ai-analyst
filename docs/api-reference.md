@@ -1315,7 +1315,14 @@ when `allow_writes` is true), and keeps doing so for tools found later — the
 first time a member stores a token or completes an OAuth sign-in, Agnes lists
 the source's tools under that member's credential and registers the new ones.
 Discovery only adds: it never re-enables a disabled tool or changes an existing
-one. Members of those groups see the source on My connections and may connect
+one. Member Access grants a tool when it arrives (found on a connect,
+registered with `POST /api/admin/mcp-tools`, or re-enabled) and a group when it
+joins (here, or with `POST /api/admin/grants` on the `mcp_source`); a per-tool
+grant an admin edits or revokes afterwards stays as edited until the next `PUT`
+of Member Access, which re-applies the rule to every tool. Removing a group on
+`/admin/access` removes its tool grants on the source too, and the last group
+cannot be removed there (409 `member_access_last_group`): with no group left the
+source would be visible to everyone. Members of those groups see the source on My connections and may connect
 before any tool exists. The response reports the access, the tool grants
 `added` / `updated` / `removed`, and whether tools were listed now. `GET`
 reads it; `DELETE` stops granting future tools and keeps grants already

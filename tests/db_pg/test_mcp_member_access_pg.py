@@ -297,6 +297,104 @@ class TestGrants:
         assert _grants()["create_issue"] == {sales: False, other: True}
 
 
+class TestLaterChanges:
+    def test_a_tool_the_admin_registers_later_is_granted(self, pg, upstream):
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        c, token = pg["client"], pg["admin_token"]
+        c.put(_url(), json={"group_ids": [sales]}, headers=_h(token))
+        r = c.post(
+            "/api/admin/mcp-tools",
+            json={
+                "tool_id": f"{SOURCE_ID}__list_projects",
+                "source_id": SOURCE_ID,
+                "original_name": "list_projects",
+                "exposed_name": "list_projects",
+                "mode": "passthrough",
+            },
+            headers=_h(token),
+        )
+        assert r.status_code == 201, r.text
+        assert _grants()["list_projects"] == {sales: False}
+
+    def test_a_group_granted_on_the_access_page_gets_the_tools(self, pg, upstream):
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        ops = _group("Ops")
+        c, token = pg["client"], pg["admin_token"]
+        c.put(_url(), json={"group_ids": [sales], "allow_writes": True}, headers=_h(token))
+        r = c.post(
+            "/api/admin/grants",
+            json={"group_id": ops, "resource_type": "mcp_source", "resource_id": SOURCE_ID},
+            headers=_h(token),
+        )
+        assert r.status_code == 201, r.text
+        assert _grants() == {"search_issues": {sales: False, ops: False}, "create_issue": {sales: True, ops: True}}
+
+    def test_the_last_group_cannot_be_revoked_on_the_access_page(self, pg, upstream):
+        from src.repositories import resource_grants_repo
+
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        c, token = pg["client"], pg["admin_token"]
+        c.put(_url(), json={"group_ids": [sales]}, headers=_h(token))
+        row = next(
+            r for r in resource_grants_repo().list_all(resource_type="mcp_source") if r["resource_id"] == SOURCE_ID
+        )
+        r = c.delete(f"/api/admin/grants/{row['id']}", headers=_h(token))
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "member_access_last_group"
+        assert _source_grant_groups() == {sales}
+        assert _grants()["search_issues"] == {sales: False}
+
+    def test_a_per_tool_revoke_survives_the_next_connect(self, pg, upstream):
+        _seed_source()
+        sales = _group("Sales", "analyst1")
+        c = pg["client"]
+        admin, member = _h(pg["admin_token"]), _h(pg["analyst_token"])
+        c.put(_url(), json={"group_ids": [sales]}, headers=admin)
+        c.put(f"/api/mcp/sources/{SOURCE_ID}/my-secret", json={"value": "tok"}, headers=member)
+        r = c.delete(f"/api/admin/mcp-tools/{SOURCE_ID}__create_issue/grants/{sales}", headers=admin)
+        assert r.status_code == 204, r.text
+        upstream["state"]["tools"] = upstream["state"]["tools"] + [_tool("close_issue", read_only=False)]
+        c.put(f"/api/mcp/sources/{SOURCE_ID}/my-secret", json={"value": "tok2"}, headers=member)
+        assert _grants() == {"search_issues": {sales: False}, "create_issue": {}, "close_issue": {sales: False}}
+
+    def test_a_per_tool_write_opt_in_survives_the_next_connect(self, pg, upstream):
+        from src.repositories import tool_registry_repo
+
+        _seed_source()
+        sales = _group("Sales", "analyst1")
+        c = pg["client"]
+        member = _h(pg["analyst_token"])
+        c.put(_url(), json={"group_ids": [sales]}, headers=_h(pg["admin_token"]))
+        c.put(f"/api/mcp/sources/{SOURCE_ID}/my-secret", json={"value": "tok"}, headers=member)
+        tool_registry_repo().add_grant(f"{SOURCE_ID}__create_issue", sales, allow_mutating=True)
+        c.put(f"/api/mcp/sources/{SOURCE_ID}/my-secret", json={"value": "tok2"}, headers=member)
+        assert _grants()["create_issue"] == {sales: True}
+
+    def test_clearing_during_a_slow_listing_registers_nothing(self, pg, monkeypatch):
+        from src.repositories import mcp_source_member_access_repo
+
+        _seed_source()
+        sales = _group("Sales", "analyst1")
+        c = pg["client"]
+        c.put(_url(), json={"group_ids": [sales]}, headers=_h(pg["admin_token"]))
+
+        async def _introspect(src, *, caller_user_id=None):
+            mcp_source_member_access_repo().delete(SOURCE_ID)
+            return [_tool("list_docs", read_only=True)]
+
+        async def _allowed(src):
+            return True
+
+        monkeypatch.setattr("connectors.mcp.extractor.introspect_source_async", _introspect)
+        monkeypatch.setattr("app.services.mcp_member_access._dial_allowed", _allowed)
+        r = c.put(f"/api/mcp/sources/{SOURCE_ID}/my-secret", json={"value": "tok"}, headers=_h(pg["analyst_token"]))
+        assert r.status_code == 204, r.text
+        assert _grants() == {}
+
+
 class TestMemberVisibility:
     def test_a_member_sees_and_may_connect_before_any_tool_exists(self, pg):
         from app.services.per_user_connections import connection_statuses
