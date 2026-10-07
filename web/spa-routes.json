@@ -72,7 +72,7 @@
       "chrome": "admin",
       "guard": "studio",
       "admin": true,
-      "stylesheets": ["css/icon_btn.css", "css/admin_studio_suggestions.css"]
+      "stylesheets": ["css/icon_btn.css"]
     },
     {
       "path": "/admin/issues",
@@ -82,7 +82,7 @@
       "chrome": "admin",
       "guard": "issue_reports",
       "admin": true,
-      "stylesheets": ["css/filter_toolbar.css", "css/issue_pages.css"]
+      "stylesheets": ["css/filter_toolbar.css"]
     },
     {
       "path": "/admin/store",
@@ -124,8 +124,7 @@
       "title": "Access tokens",
       "chrome": "admin",
       "admin": true,
-      "section_tabs": true,
-      "stylesheets": ["css/admin_tokens.css"]
+      "section_tabs": true
     },
     {
       "path": "/agents/schedules",

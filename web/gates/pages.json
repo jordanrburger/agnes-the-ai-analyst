@@ -234,7 +234,10 @@
     {
       "path": "/admin/sync",
       "maxDiffRatio": 0.001,
-      "masks": []
+      "masks": [
+        "#last-refresh"
+      ],
+      "reason": "`#last-refresh` prints `Updated <wall clock>` from `new Date().toLocaleTimeString()`. The gate clock is installed, not frozen, so the seconds digit ticks between the two renders whenever they straddle a second boundary."
     },
     {
       "path": "/admin/tables",

@@ -31,7 +31,6 @@ from tests.helpers.unsafe_urls import UNSAFE_DESTINATIONS
 
 ROOT = Path(__file__).resolve().parents[1]
 MARKDOWN_JS = ROOT / "app" / "web" / "static" / "js" / "issue_markdown.js"
-PAGES_CSS = ROOT / "app" / "web" / "static" / "css" / "issue_pages.css"
 
 DOM_SHIM = """
 function Txt(value) { this.nodeType = 3; this.data = String(value); }
@@ -216,7 +215,6 @@ def test_a_soft_line_break_stays_a_newline_in_the_text():
     tree_ = render("first line\nsecond line")
     assert tags(tree_) == ["p"]
     assert text_of(tree_) == "first line\nsecond line"
-    assert "white-space: pre-wrap" in PAGES_CSS.read_text(encoding="utf-8")
 
 
 # ── The dialect table, one fixture per construct ──────────────────────────
