@@ -302,4 +302,96 @@ describe('MarketplacesPage', () => {
     expect(screen.getByRole('dialog', { name: 'Disable plugin?' })).not.toHaveClass('is-open')
     expect(calls.some((c) => c.method === 'POST' && c.path.includes('/plugins/'))).toBe(false)
   })
+
+  it('warns about plugins granted to no group and drops the warning once granted', async () => {
+    mount({
+      'GET /api/marketplaces/acme/plugins': () => json([PLUGIN]),
+      'GET /api/admin/grants': () => json([]),
+    })
+    const note = await screen.findByText('1 plugin granted to no group')
+    expect(note.closest('#mp-ungranted-note')).not.toBeNull()
+    expect(screen.getByRole('link', { name: 'Grant it to a group →' })).toHaveAttribute(
+      'href',
+      '/admin/access?kind=marketplace_plugin',
+    )
+    expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true)
+  })
+
+  it('shows no warning when every plugin is granted', async () => {
+    mount({
+      'GET /api/marketplaces/acme/plugins': () => json([PLUGIN]),
+      'GET /api/admin/grants': () =>
+        json([
+          {
+            id: 'g1',
+            group_id: 'grp',
+            group_name: 'Everyone',
+            resource_type: 'marketplace_plugin',
+            resource_id: 'acme/my-plugin',
+            requirement: 'available',
+          },
+        ]),
+    })
+    await screen.findByText('Acme Marketplace')
+    await vi.waitFor(() => expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true))
+    expect(screen.queryByText(/granted to no group/)).toBeNull()
+  })
+
+  it('does not count admin-disabled plugins as ungranted', async () => {
+    mount({
+      'GET /api/marketplaces/acme/plugins': () => json([{ ...PLUGIN, admin_disabled: true }]),
+      'GET /api/admin/grants': () => json([]),
+    })
+    await screen.findByText('Acme Marketplace')
+    await vi.waitFor(() => expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true))
+    expect(screen.queryByText(/granted to no group/)).toBeNull()
+  })
+
+  it('refetches plugin grants after a disable that revokes them, so a re-enabled plugin is flagged', async () => {
+    let grantsRevoked = false
+    mount({
+      'GET /api/marketplaces/acme/plugins': () => json([PLUGIN]),
+      'GET /api/admin/grants': () =>
+        json(
+          grantsRevoked
+            ? []
+            : [
+                {
+                  id: 'g1',
+                  group_id: 'grp',
+                  group_name: 'Everyone',
+                  resource_type: 'marketplace_plugin',
+                  resource_id: 'acme/my-plugin',
+                  requirement: 'available',
+                },
+              ],
+        ),
+      'POST /api/marketplaces/acme/plugins/my-plugin/disable': () => {
+        grantsRevoked = true
+        return json({
+          admin_disabled: true,
+          marketplace_id: 'acme',
+          plugin_name: 'my-plugin',
+          revoked_grants: 1,
+        })
+      },
+      'POST /api/marketplaces/acme/plugins/my-plugin/enable': () =>
+        json({ admin_disabled: false, marketplace_id: 'acme', plugin_name: 'my-plugin' }),
+    })
+    await screen.findByText('Acme Marketplace')
+    await vi.waitFor(() => expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true))
+    expect(screen.queryByText(/granted to no group/)).toBeNull()
+    const grantReads = () => calls.filter((c) => c.path === '/api/admin/grants').length
+    const before = grantReads()
+    await userEvent.click(
+      within(rowOf('Acme Marketplace')).getByRole('button', { name: 'Details' }),
+    )
+    await screen.findByText('my-plugin')
+    await userEvent.click(screen.getByRole('radio', { name: 'Off' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Disable plugin?' })
+    await userEvent.click(within(dialog).getByRole('checkbox'))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Disable plugin' }))
+    await screen.findByText('Disabled my-plugin — revoked 1 grant')
+    await vi.waitFor(() => expect(grantReads()).toBeGreaterThan(before))
+  })
 })

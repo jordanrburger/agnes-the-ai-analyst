@@ -2337,7 +2337,8 @@ _PAID_FETCH_DESCRIPTION = (
 )
 _WALLET_STATUS_DESCRIPTION = (
     "Show this run's Spending Mandate: its task, remaining and outstanding USD, and recent Wallet Purchases "
-    "with their states. Free; call it before buying to check what you can still spend."
+    "with their states, and the wallet's network with `funds` real (mainnet, real money) or test. Free; call it "
+    "before buying to check what you can still spend."
 )
 _WALLET_DISCOVER_DESCRIPTION = (
     "Search the public x402 discovery catalog for paid HTTP services the Agent Wallet can pay (its network, "

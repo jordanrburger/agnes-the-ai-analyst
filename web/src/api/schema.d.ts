@@ -662,29 +662,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/database": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Database Page
-         * @description DB backend state machine — current backend, allowed transitions,
-         *     active migration progress. Standalone page (not buried in
-         *     /admin/server-config) so the operator workflow is one click from
-         *     the admin menu.
-         */
-        get: operations["admin_database_page_admin_database_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/datasource-credentials": {
         parameters: {
             query?: never;
@@ -867,38 +844,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/issues": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Issues Page
-         * @description The issue-report queue across every reporter — step 3 of the issue-
-         *     reporting design, pulled forward on its own (see ``/me/issues`` above and
-         *     docs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).
-         *
-         *     Same static-shell shape as ``/me/issues``: list, filter, detail, reply,
-         *     resolve and clearing a report's external-tracker link all run against the
-         *     EXISTING JSON API (``GET /api/admin/issues``, ``GET /api/issues/{id}``,
-         *     ``POST /api/issues/{id}/comments``, ``POST
-         *     /api/admin/issues/{id}/resolve``, ``POST
-         *     /api/admin/issues/{id}/unlink-external``) via ``issue_pages.js`` in its
-         *     admin mode — no new REST surface. Same Postgres-only gate as
-         *     ``/me/issues``: a DuckDB-backed instance redirects home rather than
-         *     rendering a queue that would 501 on load.
-         */
-        get: operations["admin_issues_page_admin_issues_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/linked-apps": {
         parameters: {
             query?: never;
@@ -949,26 +894,6 @@ export interface paths {
          *     — so this lands on the page that does it.
          */
         get: operations["admin_linked_apps_builder_admin_linked_apps_new_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/marketplaces": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Marketplaces Page
-         * @description Admin page for marketplace git repositories (register / sync / delete).
-         */
-        get: operations["admin_marketplaces_page_admin_marketplaces_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1224,26 +1149,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/semantic-sources": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Semantic Sources Page
-         * @description List page for registered semantic sources.
-         */
-        get: operations["admin_semantic_sources_page_admin_semantic_sources_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/server-config": {
         parameters: {
             query?: never;
@@ -1338,46 +1243,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/store": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Moderation Hub Page
-         * @description Moderation & Trust — one admin surface for entity verification,
-         *     submission review, and marketplace curation.
-         *
-         *     Lists Store entities awaiting verification (``verification_state='requested'``)
-         *     with a direct link to each entity's detail page, where the Verify /
-         *     Request changes / Archive / Override actions live. The pre-publish
-         *     submission queue and marketplace curation are surfaced as links (count +
-         *     jump-off), not rebuilt here. ``/admin/store`` is the natural parent of the
-         *     ``/admin/store/submissions`` review queue.
-         *
-         *     Hidden by default (``features.store_moderation_enabled``): the two links
-         *     it surfaces are their own nav rows, and verification has its own switch,
-         *     so the page was a landing spot for doors already in the column. Redirect
-         *     rather than 404 — its entry points were a sidebar row and a palette shortcut,
-         *     and a bookmark from before the flip should land somewhere useful.
-         *
-         *     NOTE: this page is the only UI that renders the queued agent-share
-         *     approvals (Track C6). While it is hidden they are decided through
-         *     ``GET/PATCH /api/admin/share-requests`` only, which is deliberate — owner-
-         *     initiated agent sharing is itself V2-deferred in the agent-profiles spec,
-         *     so on a default instance the queue this page would show is empty.
-         */
-        get: operations["admin_moderation_hub_page_admin_store_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/store/submissions": {
         parameters: {
             query?: never;
@@ -1428,66 +1293,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/studio": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Studio Index
-         * @description Studio landing page — a card grid linking to every authoring domain.
-         *
-         *     When Studio is enabled, available to all signed-in users (same gate as
-         *     ``/admin/studio/{domain}``, not admin-only — most domains route non-admins
-         *     through the suggestions queue instead of blocking them outright); when the
-         *     instance-level toggle is off, every viewer is redirected home.
-         *     Registered as a static path
-         *     alongside (and before) ``/admin/studio/{domain}`` so it does not fall
-         *     through to the dynamic domain matcher.
-         */
-        get: operations["studio_index_admin_studio_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/studio/suggestions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Studio Suggestions Admin
-         * @description Admin moderation queue for authoring-studio suggestions.
-         *
-         *     Registered BEFORE ``/admin/studio/{domain}`` so the static ``suggestions``
-         *     path wins over the dynamic domain matcher. A React build exists for this
-         *     page (``web/src/routes/admin/studio/suggestions.tsx``) but its
-         *     ``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja handler
-         *     is still what answers `/admin/studio/suggestions` in production; the
-         *     ``/_legacy`` mirror above is the pre-flip parity target every other route
-         *     in the manifest already carries (`test_spa_role_parity.py` forces every
-         *     manifest entry to ``spa: True`` and diffs it against this same handler).
-         *     Redirect is an explicit 302, matching the SPA shell's own guard
-         *     (`GUARDS["studio"]`, `app/web/spa.py`) rather than `RedirectResponse`'s
-         *     307 default, so the two twins' status codes agree.
-         */
-        get: operations["studio_suggestions_admin_admin_studio_suggestions_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/studio/{domain}": {
         parameters: {
             query?: never;
@@ -1510,26 +1315,6 @@ export interface paths {
          *     own guardrail/review pipeline instead.
          */
         get: operations["studio_admin_studio__domain__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/sync": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Sync Page
-         * @description Sync status dashboard — per-table extraction state + manual trigger.
-         */
-        get: operations["admin_sync_page_admin_sync_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1571,30 +1356,6 @@ export interface paths {
          *     preload a fixed window's snapshot.
          */
         get: operations["admin_telemetry_page_admin_telemetry_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/tokens": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Tokens Page
-         * @description Admin — list of ALL tokens for incident response + offboarding.
-         *
-         *     Admin-only. No create form here (admins mint their own PATs via /me/profile).
-         *     URL param ?user=<email> pre-fills the owner filter (deep-link from
-         *     /admin/users "Tokens" action).
-         */
-        get: operations["admin_tokens_page_admin_tokens_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1783,48 +1544,6 @@ export interface paths {
          *     ``/api/marketplace/items?tab=my`` (the caller's subscribed plugins).
          */
         get: operations["agents_page_agents_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/agents/schedules": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Agents Activity Page
-         * @description Schedules — what the caller has scheduled, and how it has been going.
-         *
-         *     The second tab on /agents. The builder answers "what should this agent
-         *     be"; this answers "what has been happening", which is a different question
-         *     asked at a different time, and — unlike the builder — one that spans every
-         *     agent at once. Someone arriving in the morning asks "did anything break
-         *     overnight", not "how is agent number four".
-         *
-         *     SERVER-RENDERED from `app.services.agent_activity.owner_schedules`, the
-         *     same assembly `GET /api/v1/agent-schedules` serves, so the first paint is
-         *     already the answer rather than a spinner over a fetch. Run history for one
-         *     schedule loads on demand when a row is opened (`agent_schedules.js`), which
-         *     is the only part that is worth a round trip.
-         *
-         *     A React build exists for this page (`web/src/routes/agents/schedules.tsx`)
-         *     but its `web/spa-routes.json` entry stays `spa: false`, so this Jinja
-         *     handler is still what answers `/agents/schedules` in production; the
-         *     `/_legacy` mirror above is the pre-flip parity target every other route in
-         *     the manifest already carries (`test_spa_role_parity.py` forces every
-         *     manifest entry to `spa: True` and diffs it against this same handler).
-         *     Redirect is an explicit 302, matching the SPA shell's own guard
-         *     (`GUARDS["agent_profiles"]`, `app/web/spa.py`) rather than
-         *     `RedirectResponse`'s 307 default, so the two twins' status codes agree.
-         */
-        get: operations["agents_activity_page_agents_schedules_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -17496,6 +17215,9 @@ export interface paths {
          *     taken from the caller: ``reporter`` when the author filed the report,
          *     ``admin`` otherwise. The third kind, ``support``, is written only by the
          *     inbound push and is never one of these.
+         *
+         *     ``409 replies_closed`` once the support tracker has closed the report:
+         *     neither the reporter nor an admin can reply on it any more.
          */
         post: operations["add_comment_api_issues__issue_id__comments_post"];
         delete?: never;
@@ -17552,6 +17274,9 @@ export interface paths {
          *     comment would attribute it to them. Nothing legitimate does it — a client
          *     uploads onto the comment it has just been handed a 201 for — and the
          *     answer is 404 rather than 403, like every other ownership refusal here.
+         *
+         *     ``409 replies_closed`` once the support tracker has closed the report,
+         *     the same refusal ``add_comment`` gives.
          */
         post: operations["post_comment_upload_api_issues__issue_id__comments__comment_id__uploads_post"];
         delete?: never;
@@ -25241,8 +24966,8 @@ export interface paths {
         };
         /**
          * Wallet Status
-         * @description The calling agent's Spending Mandate: task, remaining and outstanding USD, and recent Wallet
-         *     Purchases. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`).
+         * @description The calling agent's Spending Mandate: task, remaining and outstanding USD, recent Wallet
+         *     Purchases, and the wallet's network with whether it spends real or test funds. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`).
          */
         get: operations["wallet_status_api_v1_wallet_status_get"];
         put?: never;
@@ -25668,27 +25393,6 @@ export interface paths {
         };
         /** Artifacts Content System Detail Page */
         get: operations["artifacts_content_system_detail_page_artifacts_content_systems__ref__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/artifacts/design-systems": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Artifacts Design Systems Page
-         * @description `/artifacts/design-systems` — the versioned token/component
-         *     catalogue (spec §12), readable by every signed-in user.
-         */
-        get: operations["artifacts_design_systems_page_artifacts_design_systems_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -28077,38 +27781,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/me/issues": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Me Issues Page
-         * @description A reporter's own "Report a problem" filings — step 3 of the issue-
-         *     reporting design, pulled forward on its own (see
-         *     docs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).
-         *
-         *     The page itself is a static shell: list, filter and detail are all
-         *     fetched client-side from the EXISTING JSON API (``GET /api/issues/mine``,
-         *     ``GET /api/issues/{id}``, ``POST /api/issues/{id}/comments``) by
-         *     ``issue_pages.js`` — no new REST surface. Gated the same way the rail's
-         *     "Report a problem" button and dialog are: issue reports are a
-         *     Postgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed
-         *     instance redirects home rather than rendering a page that fetches a
-         *     501 on load. Also answers at ``/_legacy/me/issues`` — same mirror
-         *     pattern as ``admin_issues_page`` below.
-         */
-        get: operations["me_issues_page_me_issues_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/me/mcp": {
         parameters: {
             query?: never;
@@ -28124,27 +27796,6 @@ export interface paths {
          *     it would be very hard to walk back if the routing is revisited.
          */
         get: operations["me_mcp_redirect_me_mcp_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/me/memory-mining": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Me Memory Mining
-         * @description User-facing privacy control: opt in/out of having one's own session
-         *     transcripts mined into shared corporate memory (design spec §4.4).
-         */
-        get: operations["me_memory_mining_me_memory_mining_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -36451,6 +36102,11 @@ export interface components {
             external_filed_at?: string | null;
             /** External Key */
             external_key?: string | null;
+            /**
+             * External Replies Closed
+             * @default false
+             */
+            external_replies_closed: boolean;
             /** External Updated At */
             external_updated_at?: string | null;
             /** Id */
@@ -36499,11 +36155,21 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** IssueMirrorGap */
+        IssueMirrorGap: {
+            /** Name */
+            name: string;
+            /** Why */
+            why: string;
+        };
         /**
          * IssueQueueEnvelope
          * @description ``_envelope``'s shape, shared by the admin queue and a caller's own
          *     ``/api/issues/mine`` list. ``categorizes`` says whether the Category
          *     column can ever fill on this instance; ``null`` means unknown.
+         *     ``mirror_gap`` is set on the admin queue only: the settings that stop
+         *     reports reaching an external support tracker while reports are waiting
+         *     to go out.
          */
         IssueQueueEnvelope: {
             /** Categorizes */
@@ -36512,6 +36178,8 @@ export interface components {
             count: number;
             /** Data */
             data: components["schemas"]["IssueQueueRow"][];
+            /** Mirror Gap */
+            mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
             truncated?: components["schemas"]["IssueQueueTruncated"] | null;
         };
         /**
@@ -36547,6 +36215,11 @@ export interface components {
             external_filed_at?: string | null;
             /** External Key */
             external_key?: string | null;
+            /**
+             * External Replies Closed
+             * @default false
+             */
+            external_replies_closed: boolean;
             /** External Updated At */
             external_updated_at?: string | null;
             /** Id */
@@ -44125,8 +43798,28 @@ export interface components {
         };
         /** WalletStatusView */
         WalletStatusView: {
+            /**
+             * Funds
+             * @description `real` when purchases spend real USDC (mainnet), `test` on a testnet.
+             */
+            funds?: string | null;
             /** Mandate Id */
             mandate_id: string | null;
+            /**
+             * Network
+             * @description The instance wallet's network key: `base` or `base-sepolia`.
+             */
+            network?: string | null;
+            /**
+             * Network Caip2
+             * @description The same network as a CAIP-2 id, e.g. `eip155:8453`.
+             */
+            network_caip2?: string | null;
+            /**
+             * Network Label
+             * @description Human-readable network, e.g. `Base mainnet`.
+             */
+            network_label?: string | null;
             /** Outstanding Usd */
             outstanding_usd: string;
             /** Recent */
@@ -45348,37 +45041,6 @@ export interface operations {
             };
         };
     };
-    admin_database_page_admin_database_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     admin_datasource_credentials_page_admin_datasource_credentials_get: {
         parameters: {
             query?: never;
@@ -45567,37 +45229,6 @@ export interface operations {
             };
         };
     };
-    admin_issues_page_admin_issues_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     admin_linked_apps_page_admin_linked_apps_get: {
         parameters: {
             query?: {
@@ -45649,37 +45280,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_marketplaces_page_admin_marketplaces_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */
@@ -45945,37 +45545,6 @@ export interface operations {
             };
         };
     };
-    admin_semantic_sources_page_admin_semantic_sources_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     admin_server_config_page_admin_server_config_get: {
         parameters: {
             query?: never;
@@ -46103,37 +45672,6 @@ export interface operations {
             };
         };
     };
-    admin_moderation_hub_page_admin_store_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     admin_store_submissions_page_admin_store_submissions_get: {
         parameters: {
             query?: {
@@ -46208,68 +45746,6 @@ export interface operations {
             };
         };
     };
-    studio_index_admin_studio_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    studio_suggestions_admin_admin_studio_suggestions_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     studio_admin_studio__domain__get: {
         parameters: {
             query?: never;
@@ -46279,37 +45755,6 @@ export interface operations {
             path: {
                 domain: string;
             };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_sync_page_admin_sync_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -46366,37 +45811,6 @@ export interface operations {
         };
     };
     admin_telemetry_page_admin_telemetry_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_tokens_page_admin_tokens_get: {
         parameters: {
             query?: never;
             header?: {
@@ -46611,37 +46025,6 @@ export interface operations {
         };
     };
     agents_page_agents_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    agents_activity_page_agents_schedules_get: {
         parameters: {
             query?: never;
             header?: {
@@ -94357,37 +93740,6 @@ export interface operations {
             };
         };
     };
-    artifacts_design_systems_page_artifacts_design_systems_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     artifacts_handoff_artifacts_handoff_get: {
         parameters: {
             query?: {
@@ -97409,37 +96761,6 @@ export interface operations {
             };
         };
     };
-    me_issues_page_me_issues_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     me_mcp_redirect_me_mcp_get: {
         parameters: {
             query?: never;
@@ -97456,37 +96777,6 @@ export interface operations {
                 };
                 content: {
                     "text/html": string;
-                };
-            };
-        };
-    };
-    me_memory_mining_me_memory_mining_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

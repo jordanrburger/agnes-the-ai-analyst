@@ -150,6 +150,44 @@ class TestRunSessionProcessor:
         assert resp.json()["ok"] is True
         m.assert_called_once()
 
+    def _usage_run_rollup_kwargs(self, seeded_app, stats):
+        from unittest.mock import MagicMock
+
+        from services.session_processors import _build_registry
+
+        _build_registry.cache_clear()
+        repo = MagicMock()
+        with (
+            patch("services.session_pipeline.runner.run_processor", return_value=stats),
+            patch("app.api.admin.usage_repo", return_value=repo),
+        ):
+            resp = seeded_app["client"].post(
+                "/api/admin/run-session-processor?processor=usage",
+                headers=_auth(seeded_app["admin_token"]),
+            )
+        assert resp.status_code == 200, resp.text
+        return repo.rebuild_rollups.call_args
+
+    def test_usage_history_upgrade_only_after_a_drained_run(self, seeded_app):
+        base = {
+            "processor": "usage",
+            "scanned": 5,
+            "processed": 5,
+            "skipped": 0,
+            "capped": 0,
+            "errors": 0,
+            "items_extracted": 0,
+            "errors_detail": [],
+        }
+        drained = self._usage_run_rollup_kwargs(seeded_app, base)
+        assert drained.kwargs["upgrade_attribution"] is True
+
+        capped = self._usage_run_rollup_kwargs(seeded_app, {**base, "processed": 2, "capped": 3})
+        assert capped.kwargs["upgrade_attribution"] is False
+
+        failed = self._usage_run_rollup_kwargs(seeded_app, {**base, "errors": 1})
+        assert failed is None
+
     def test_passes_configured_cap_to_run_processor(self, seeded_app, monkeypatch):
         """The endpoint must thread SESSION_PROCESSOR_MAX_PER_RUN through to
         run_processor(max_sessions_per_run=...) for the LLM-driven verification

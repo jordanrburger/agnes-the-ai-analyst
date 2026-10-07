@@ -16,7 +16,8 @@ that factory call raises ``RequiresPostgresBackend`` (translated to a
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from datetime import datetime
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -28,7 +29,7 @@ class CorpusFileSourcesPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def resolve(self, corpus_id: str, source_stable_id: str) -> Optional[str]:
+    def resolve(self, corpus_id: str, source_stable_id: str) -> str | None:
         """Return the ``corpus_file_id`` anchored to this stable id, or None."""
         with self._engine.connect() as conn:
             row = (
@@ -44,7 +45,7 @@ class CorpusFileSourcesPgRepository:
             )
         return row["corpus_file_id"] if row else None
 
-    def get(self, corpus_file_id: str) -> Optional[Dict[str, Any]]:
+    def get(self, corpus_file_id: str) -> dict[str, Any] | None:
         """Fetch the mapping row for a given ``corpus_files.id``, or None."""
         with self._engine.connect() as conn:
             row = (
@@ -57,7 +58,7 @@ class CorpusFileSourcesPgRepository:
             )
         return dict(row) if row else None
 
-    def get_by_source_doc_id(self, source_doc_id: str) -> Optional[Dict[str, Any]]:
+    def get_by_source_doc_id(self, source_doc_id: str) -> dict[str, Any] | None:
         """Look up the mapping row for a producer's ``source_doc_id`` (the
         crawler's ``sha256[:16]`` citation key), regardless of which
         collection it currently maps into.
@@ -85,9 +86,7 @@ class CorpusFileSourcesPgRepository:
             )
         return dict(row) if row else None
 
-    def first_corpus_by_doc_id(
-        self, source_doc_ids: list[str], corpus_ids: Optional[list[str]] = None
-    ) -> Dict[str, str]:
+    def first_corpus_by_doc_id(self, source_doc_ids: list[str], corpus_ids: list[str] | None = None) -> dict[str, str]:
         if not source_doc_ids:
             return {}
         scope = "AND corpus_id = ANY(:corpus_ids) " if corpus_ids is not None else ""
@@ -101,7 +100,7 @@ class CorpusFileSourcesPgRepository:
             ).all()
         return {row[0]: row[1] for row in rows}
 
-    def resolve_doc_labels(self, source_doc_ids: list[str]) -> Dict[str, Dict[str, Any]]:
+    def resolve_doc_labels(self, source_doc_ids: list[str]) -> dict[str, dict[str, Any]]:
         """``source_doc_id -> {"name": filename, "collection": collection_name
         | None}`` for every resolvable id, in ONE query.
 
@@ -133,7 +132,7 @@ class CorpusFileSourcesPgRepository:
                 .mappings()
                 .all()
             )
-        out: Dict[str, Dict[str, Any]] = {}
+        out: dict[str, dict[str, Any]] = {}
         for r in rows:
             out.setdefault(r["doc_id"], {"name": r["name"], "collection": r["collection_name"]})
         return out
@@ -157,7 +156,7 @@ class CorpusFileSourcesPgRepository:
             ).all()
         return [r[0] for r in rows]
 
-    def pending_extraction_candidates(self, corpus_ids: list[str]) -> list[Dict[str, Any]]:
+    def pending_extraction_candidates(self, corpus_ids: list[str]) -> list[dict[str, Any]]:
         """Every indexed, source-anchored file across ``corpus_ids``,
         projected to ``{file_id, sha256}`` — ONE query, regardless of how
         many files the corpora hold (TCRD-296 gap #72).
@@ -192,15 +191,35 @@ class CorpusFileSourcesPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def db_now(self) -> datetime:
+        with self._engine.connect() as conn:
+            return conn.execute(sa.text("SELECT CURRENT_TIMESTAMP")).scalar_one()
+
+    def graph_anchored_paths(
+        self, corpus_id: str, root_path: str, *, updated_before: datetime
+    ) -> list[tuple[str, str]]:
+        under_root = "AND (cf.path = :root OR left(cf.path, length(:root) + 1) = :root || '/') " if root_path else ""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT cfs.source_stable_id, cf.path FROM corpus_file_sources cfs "
+                    "JOIN corpus_files cf ON cf.id = cfs.corpus_file_id "
+                    "WHERE cfs.corpus_id = :corpus_id AND cfs.source_stable_id LIKE 'graph:%' "
+                    "AND cf.path IS NOT NULL AND cf.updated_at < :updated_before " + under_root
+                ),
+                {"corpus_id": corpus_id, "root": root_path, "updated_before": updated_before},
+            ).all()
+        return [(row[0], row[1]) for row in rows]
+
     def upsert(
         self,
         *,
         corpus_file_id: str,
         corpus_id: str,
         source_stable_id: str,
-        source_doc_id: Optional[str] = None,
-        source_sha256: Optional[str] = None,
-        source_url: Optional[str] = None,
+        source_doc_id: str | None = None,
+        source_sha256: str | None = None,
+        source_url: str | None = None,
     ) -> None:
         """Insert or refresh the mapping keyed on ``corpus_file_id`` (its PK).
 

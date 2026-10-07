@@ -23,68 +23,6 @@
   ],
   "staged": [
     {
-      "route": "/admin/studio",
-      "heads": {
-        "jinja": ["app/web/templates/admin_studio_index.html"],
-        "react": ["web/src/routes/admin/studio/index.tsx", "web/src/features/studio/"]
-      },
-      "shared": []
-    },
-    {
-      "route": "/admin/studio/suggestions",
-      "heads": {
-        "jinja": [
-          "app/web/templates/admin_studio_suggestions.html",
-          "app/web/static/js/studio_suggestions.js"
-        ],
-        "react": [
-          "web/src/routes/admin/studio/suggestions.tsx",
-          "web/src/features/studio-suggestions/"
-        ]
-      },
-      "shared": [
-        {
-          "path": "app/web/static/css/icon_btn.css",
-          "note": "row-action button styling; both heads must emit the same wrapper markup or the buttons stack instead of sitting inline"
-        },
-        {
-          "path": "app/web/static/css/admin_studio_suggestions.css",
-          "note": "the page stylesheet the React head links through spa-routes.json `stylesheets`; a selector that stops matching one head's markup silently restyles only the other"
-        }
-      ]
-    },
-    {
-      "route": "/admin/issues",
-      "heads": {
-        "jinja": [
-          "app/web/templates/admin_issues.html",
-          "app/web/static/js/issue_editor.js",
-          "app/web/static/js/issue_markdown.js",
-          "app/web/static/js/issue_pages.js",
-          "app/web/static/css/drawer.css"
-        ],
-        "react": ["web/src/routes/admin/issues.tsx", "web/src/features/issues/"]
-      },
-      "shared": [
-        {
-          "path": "app/web/static/css/filter_toolbar.css",
-          "note": "filter toolbar chrome both heads render into; a class renamed on one head drops the toolbar styling on that head only"
-        },
-        {
-          "path": "app/web/static/css/issue_pages.css",
-          "note": "the page stylesheet the React head links through spa-routes.json `stylesheets`; a selector that stops matching one head's markup silently restyles only the other"
-        }
-      ]
-    },
-    {
-      "route": "/admin/store",
-      "heads": {
-        "jinja": ["app/web/templates/admin_moderation_hub.html"],
-        "react": ["web/src/routes/admin/store/index.tsx", "web/src/features/store-moderation/"]
-      },
-      "shared": []
-    },
-    {
       "route": "/admin/store/submissions",
       "heads": {
         "jinja": [
@@ -115,70 +53,6 @@
       "shared": []
     },
     {
-      "route": "/admin/tokens",
-      "heads": {
-        "jinja": [
-          "app/web/templates/admin_tokens.html",
-          "app/web/static/css/ds_dropdown.css",
-          "app/web/static/css/filter_toolbar.css"
-        ],
-        "react": ["web/src/routes/admin/tokens.tsx", "web/src/features/tokens/"]
-      },
-      "shared": [
-        {
-          "path": "app/web/static/css/admin_tokens.css",
-          "note": "the page stylesheet the React head links through spa-routes.json `stylesheets`; a selector that stops matching one head's markup silently restyles only the other"
-        }
-      ]
-    },
-    {
-      "route": "/agents/schedules",
-      "heads": {
-        "jinja": [
-          "app/web/templates/agents_schedules.html",
-          "app/web/static/js/agent_schedules.js",
-          "app/web/static/js/filter_toolbar.js",
-          "app/web/static/css/agent_schedules.css",
-          "app/web/static/css/catalog_card.css",
-          "app/web/static/css/ds_dropdown.css",
-          "app/web/static/css/filter_toolbar.css"
-        ],
-        "react": ["web/src/routes/agents/schedules.tsx", "web/src/features/agent-schedules/"]
-      },
-      "shared": []
-    },
-    {
-      "route": "/artifacts/design-systems",
-      "heads": {
-        "jinja": [
-          "app/web/templates/artifacts_design_systems.html",
-          "app/web/static/js/artifacts.js",
-          "app/web/static/js/artifacts_content_systems.js"
-        ],
-        "react": [
-          "web/src/routes/artifacts/design-systems.tsx",
-          "web/src/features/artifacts-design-systems/"
-        ]
-      },
-      "shared": []
-    },
-    {
-      "route": "/admin/sync",
-      "heads": {
-        "jinja": ["app/web/templates/admin_sync.html", "app/web/static/css/filter_toolbar.css"],
-        "react": ["web/src/routes/admin/sync.tsx", "web/src/features/sync/"]
-      },
-      "shared": []
-    },
-    {
-      "route": "/admin/marketplaces",
-      "heads": {
-        "jinja": ["app/web/templates/admin_marketplaces.html", "app/web/static/css/icon_btn.css"],
-        "react": ["web/src/routes/admin/marketplaces.tsx", "web/src/features/marketplaces/"]
-      },
-      "shared": []
-    },
-    {
       "route": "/documentation",
       "heads": {
         "jinja": ["app/web/templates/documentation.html", "app/web/static/css/documentation.css"],
@@ -198,58 +72,6 @@
           "web/src/features/documentation/",
           "web/src/patterns/ProseView.tsx"
         ]
-      },
-      "shared": []
-    },
-    {
-      "route": "/admin/database",
-      "heads": {
-        "jinja": ["app/web/templates/admin_database.html", "app/web/static/js/admin/db_state.js"],
-        "react": ["web/src/routes/admin/database.tsx", "web/src/features/admin-database/"]
-      },
-      "shared": []
-    },
-    {
-      "route": "/me/memory-mining",
-      "heads": {
-        "jinja": [
-          "app/web/templates/me_memory_mining.html",
-          "app/web/static/js/me_memory_mining.js"
-        ],
-        "react": ["web/src/routes/me/memory-mining.tsx", "web/src/features/memory-mining/"]
-      },
-      "shared": [
-        {
-          "path": "app/web/static/css/section_card.css",
-          "note": "section card chrome both heads render into; a class renamed on one head drops the card frame on that head only"
-        }
-      ]
-    },
-    {
-      "route": "/me/issues",
-      "heads": {
-        "jinja": [
-          "app/web/templates/me_issues.html",
-          "app/web/static/js/issue_editor.js",
-          "app/web/static/js/issue_markdown.js",
-          "app/web/static/js/issue_pages.js",
-          "app/web/static/css/drawer.css",
-          "app/web/static/css/filter_toolbar.css",
-          "app/web/static/css/issue_pages.css"
-        ],
-        "react": ["web/src/routes/me/issues.tsx", "web/src/features/issues/"]
-      },
-      "shared": []
-    },
-    {
-      "route": "/admin/semantic-sources",
-      "heads": {
-        "jinja": [
-          "app/web/templates/admin_semantic_sources.html",
-          "app/web/static/css/ds_dropdown.css",
-          "app/web/static/css/icon_btn.css"
-        ],
-        "react": ["web/src/routes/admin/semantic-sources.tsx", "web/src/features/semantic-sources/"]
       },
       "shared": []
     },

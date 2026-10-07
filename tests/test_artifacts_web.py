@@ -193,6 +193,14 @@ def test_design_systems_page_renders_when_enabled(web_client, owner_headers):
     assert "Design systems" in r.text
 
 
+def test_design_systems_canonical_path_serves_the_spa_shell_and_no_legacy_page(web_client, owner_headers):
+    spa = web_client.get("/artifacts/design-systems", headers=owner_headers)
+    assert spa.status_code == 200
+    assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
+    assert 'id="ds-new-slug"' not in spa.text
+    assert web_client.get("/_legacy/artifacts/design-systems", headers=owner_headers).status_code == 404
+
+
 def test_design_systems_page_redirects_when_disabled(web_client, owner_headers, fake_config, monkeypatch):
     fake_config["enabled"] = False
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
@@ -360,20 +368,6 @@ def test_new_artifact_dialog_uses_design_system_components(web_client, owner_hea
     assert 'class="pub-drop"' in text
     # Selects wear `.fbar-select`, the design system's one styled select.
     assert "fbar-select" in text and "css/filter_toolbar.css" in text
-
-
-def test_design_systems_page_is_a_card_gallery_with_the_admin_import(web_client, seeded_app, fake_service):
-    """Cards, not a five-column table of ids and dates; plus the Admin
-    one-shot while any shipped starter system is missing."""
-    admin = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
-    text = web_client.get("/artifacts/design-systems", headers=admin).text
-    assert 'class="dsg-grid"' in text or "Starter design systems" in text
-    assert 'id="ds-import-examples"' in text, "an Admin with no starter systems gets no way to install them"
-
-
-def test_design_systems_import_button_is_admin_only(web_client, owner_headers):
-    text = web_client.get("/artifacts/design-systems", headers=owner_headers).text
-    assert 'id="ds-import-examples"' not in text
 
 
 # ---------------------------------------------------------------------------
@@ -2526,7 +2520,7 @@ def test_detail_panel_only_for_owner_and_admin(web_client, owner_headers, viewer
 
 
 def test_content_systems_tab_is_on_every_artifacts_page(web_client, owner_headers):
-    for path in ("/artifacts", "/artifacts/design-systems", "/artifacts/content-systems"):
+    for path in ("/artifacts", "/artifacts/content-systems"):
         text = web_client.get(path, headers=owner_headers).text
         assert 'href="/artifacts/content-systems"' in text, path
         assert "Content systems (" in text, path
@@ -2614,20 +2608,6 @@ def test_content_system_detail_without_example_shows_guide_only(web_client, owne
 
 def test_content_system_detail_unknown_is_404(web_client, owner_headers):
     assert web_client.get("/artifacts/content-systems/no-such-thing", headers=owner_headers).status_code == 404
-
-
-def test_design_system_modal_leads_with_ai_guidance_and_keeps_the_form(web_client, owner_headers):
-    text = web_client.get("/artifacts/design-systems", headers=owner_headers).text
-    for needle in (
-        'id="ds-new-ai-prompt"',
-        'id="ds-new-ai-copy"',
-        "agnes design-system version",
-        'id="ds-new-slug"',
-        'id="ds-new-name"',
-        'id="ds-new-submit"',
-        "Or create an empty one",
-    ):
-        assert needle in text, needle
 
 
 def test_content_system_detail_has_example_and_guide_tabs_and_structure_toggle(web_client, owner_headers, monkeypatch):

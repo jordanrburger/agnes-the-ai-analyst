@@ -260,6 +260,33 @@ def test_a_reclaim_after_dispatch_resolves_without_resending(env):
     assert len(_deliveries(env, job_id)) == 2
 
 
+def test_a_queued_run_past_its_start_deadline_is_never_started(env, monkeypatch):
+    from app.chat import agent_start_deadline
+    from app.worker.kinds import _payload_for_handler
+
+    monkeypatch.setattr(agent_start_deadline, "run_start_deadline_seconds", lambda: 60)
+
+    async def run():
+        await _bind_loop(env)
+        claimed = _create_and_claim(env)
+        claimed["created_at"] = datetime.now(UTC) - timedelta(minutes=10)
+        result = await asyncio.to_thread(
+            kinds_agent_run.start_agent_run,
+            _payload_for_handler(claimed),
+            ClaimContext(claimed["id"], claimed["lease_token"]),
+        )
+        return claimed["id"], result
+
+    job_id, result = asyncio.run(run())
+    assert isinstance(result, HandedOff)
+    assert env.provider.spawned == []
+    job = env.jobs.get(job_id)
+    assert job["status"] == "failed"
+    assert "start_deadline_passed" in job["error"]
+    assert env.runs.get("run_1")["error_code"] == "start_deadline_passed"
+    assert job_id not in agent_job_turns.admission.held()
+
+
 def test_a_job_without_a_binding_fails_closed(env):
     queued = env.jobs.enqueue("agent_run", _payload())
     claimed = env.jobs.claim_next(kinds=["agent_run"], worker_id="w1")

@@ -181,6 +181,7 @@ class IssueReport(Base):
     #: make the first local comment newer than every later snapshot and
     #: every inbound change would be ignored from then on.
     external_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    external_replies_closed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
     # -- outbound send scheduling (migration 0126) ---------------------
     #

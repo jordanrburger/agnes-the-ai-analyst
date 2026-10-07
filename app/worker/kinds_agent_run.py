@@ -67,8 +67,20 @@ def start_agent_run(payload: dict, claim: ClaimContext) -> HandedOff | Deferred:
         if binding["state"] == DISPATCHING and agent_jobs.holds_claim(claim.job_id, claim.lease_token):
             agent_jobs.settle_from_outcome(claim.job_id, int(binding["generation"]))
         return HandedOff()
+    from app.chat.agent_start_deadline import start_deadline_error, start_deadline_refusal
     from app.chat.manager import get_current_chat_loop, get_current_chat_manager
+    from app.worker.kinds import JOB_CREATED_AT_PAYLOAD_KEY
 
+    refusal = start_deadline_refusal(payload.get(JOB_CREATED_AT_PAYLOAD_KEY))
+    if refusal is not None:
+        agent_jobs.finalize_job(
+            {"id": claim.job_id, "payload_json": payload},
+            None,
+            "failed",
+            error=start_deadline_error(refusal),
+            lease_token=claim.lease_token,
+        )
+        return HandedOff()
     manager, loop = get_current_chat_manager(), get_current_chat_loop()
     if manager is None or loop is None:
         return _later(CHAT_UNAVAILABLE_RETRY_S)

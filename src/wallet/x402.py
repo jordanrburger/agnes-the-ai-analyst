@@ -13,6 +13,8 @@ from src.wallet.refusals import Refusal, WalletRefused
 SCHEME_EXACT = "exact"
 MAX_UINT256 = 2**256 - 1
 MAX_AMOUNT_DIGITS = 78
+SHOWN_OFFERS = 3
+_PRINTABLE_TOKEN = re.compile(r"[A-Za-z0-9:._-]{1,64}")
 
 
 @dataclass(frozen=True)
@@ -154,7 +156,33 @@ def select_requirement(reqs: list[PaymentRequirement], network: Network) -> Paym
     for r in reqs:
         if r.scheme == SCHEME_EXACT and r.network == network.caip2 and r.asset.lower() == network.usdc.lower():
             return r
-    raise _unsupported(f"no exact USDC requirement on {network.caip2}")
+    raise _unsupported(
+        f"wallet pays {SCHEME_EXACT} USDC on {network.label} ({network.caip2}); merchant offered: {offered_terms(reqs)}"
+    )
+
+
+def _printable(value: str, fallback: str) -> str:
+    return value if _PRINTABLE_TOKEN.fullmatch(value) else fallback
+
+
+def _offer_text(req: PaymentRequirement) -> str:
+    known = network_for_caip2(req.network)
+    if known is None:
+        where = _printable(req.network, "an unrecognized network")
+        asset = "an unrecognized asset"
+    else:
+        where = f"{known.label} ({known.caip2})"
+        asset = "USDC" if req.asset.lower() == known.usdc.lower() else "an unrecognized asset"
+    return f"{_printable(req.scheme, 'an unrecognized scheme')} {asset} on {where}"
+
+
+def offered_terms(reqs: list[PaymentRequirement]) -> str:
+    offers = list(dict.fromkeys(_offer_text(r) for r in reqs))
+    if not offers:
+        return "nothing"
+    shown = ", ".join(offers[:SHOWN_OFFERS])
+    hidden = len(offers) - SHOWN_OFFERS
+    return f"{shown} and {hidden} more" if hidden > 0 else shown
 
 
 def _signed_payee(req: PaymentRequirement) -> str:

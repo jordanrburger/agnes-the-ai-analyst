@@ -79,6 +79,7 @@ from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat import agent_jobs, agent_outcome
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
+from app.chat.agent_start_deadline import START_DEADLINE_ERROR_PREFIX
 from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
@@ -412,6 +413,7 @@ def _serialize_error(raw_error: str | None) -> Any:
         _TURN_FAILED_ERROR_PREFIX,
         _EVALUATOR_UNAVAILABLE_ERROR_PREFIX,
         _MANDATE_REFUSED_ERROR_PREFIX,
+        START_DEADLINE_ERROR_PREFIX,
     ):
         if raw_error is not None and raw_error.startswith(prefix):
             try:
