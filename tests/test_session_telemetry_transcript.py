@@ -1,5 +1,7 @@
+import pytest
+
 from src.session_telemetry.transcript import events_from_transcript
-from tests.session_telemetry_fixtures import transcript_lines
+from tests.session_telemetry_fixtures import fixture_dir, transcript_lines
 
 
 def test_claude_transcript_keys_meet_the_telemetry_keys():
@@ -181,3 +183,19 @@ def test_token_counts_are_clamped_like_telemetry_counts():
     [usage] = [e for e in events_from_transcript(lines)[2] if e.kind == "usage"]
     assert usage.input_tokens == 0 and usage.cache_read_tokens == 0 and usage.cache_write_tokens == 7
     assert usage.output_tokens == as_count(2**70) < 2**63
+
+
+@pytest.mark.parametrize("name", ["codex_basic", "codex_multi"])
+def test_a_converted_codex_rollout_reads_like_the_raw_one(name):
+    from services.session_pipeline.lib import parse_jsonl
+
+    converted = parse_jsonl(fixture_dir(name) / "rollout.jsonl")
+    assert events_from_transcript(converted, client="codex") == events_from_transcript(transcript_lines(name))
+
+
+@pytest.mark.parametrize("name", ["claude_rich", "claude_subagent_tool"])
+def test_naming_the_client_changes_nothing_for_claude(name):
+    from services.session_pipeline.lib import parse_jsonl
+
+    parsed = parse_jsonl(fixture_dir(name) / "transcript.jsonl")
+    assert events_from_transcript(parsed, client="claude_code") == events_from_transcript(transcript_lines(name))

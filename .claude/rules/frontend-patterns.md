@@ -12,11 +12,15 @@ primary action — e.g. an admin table like knowledge digests; a card that opens
 `IndexCardLink` plus `onRowActivate`, never a hand-styled `<a>`), `DetailPage`
 (a single record's fields plus its related-record tables) and `FormPage` (a
 settings or edit page that is not a modal over a list: declarative sections
-of text, number, multiline and toggle fields, each saved on its own, server
-field errors mapped onto their fields, a leave warning while any section is
-dirty, and a danger zone confirmed through `ConfirmAction`). `FormPage` does
-not yet offer select, secret (write-only, set / not set), environment-pinned
-or "test connection" fields: a form that needs one waits for it. Import
+of text, number, multiline, toggle, select, secret and read-only fields,
+each saved on its own, server field errors mapped onto their fields, a leave
+warning while any section is dirty, and a danger zone confirmed through
+`ConfirmAction`). A `secret` field is write-only: it starts empty, shows
+whether a value is stored (`set` / `unset`), is sent only when typed and is
+cleared after a save; `pinned` renders it read-only because an environment
+variable outranks it. A section can carry header `badges`, an `intro` above
+its fields and a `test` action ("Test connection") whose result is announced
+next to the buttons. Import
 `FormPage` from `patterns/FormPage`, not the `patterns` barrel — the barrel
 lands in the shared chunk every page loads, and the form runtime does not
 belong there. `ProseView` is the fourth: a page whose body is one Markdown
@@ -54,6 +58,15 @@ components (`Card`, `Button`, `field.SelectField`, `TextInput`, `Textarea`,
 `web/spa-routes.json`. ESLint and `web/src/design-system-baseline.test.ts`
 enforce this; `web/design-system-baseline.json` holds the pages that predate
 the rule and only shrinks.
+
+## Spacing belongs to the pattern
+
+Do not fix a page's spacing in the page: no `tw:` margin, padding or gap to
+undo a gap, no wrapper `div` around `IndexBody` or `StateView`. A box inside a
+box, an oversized empty state or a default-blue link is a pattern defect —
+fix it in `web/src/patterns/patterns.css` so every page gets it.
+`web/gates/layout.spec.ts` (`pnpm --dir web gates:layout`) fails on all three
+on every React page (`docs/frontend-spa.md` → *Spacing and frames*).
 
 ## Bespoke is rare
 

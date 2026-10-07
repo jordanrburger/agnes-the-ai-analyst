@@ -244,3 +244,9 @@ def test_the_slack_bars_are_configured_per_workflow():
     ):
         assert _workflow(name)["env"]["RC_SLACK_ALERT"] == "#E01E5A"
         assert '--alert-colour "${RC_SLACK_ALERT}"' in _run_of(name, script)
+
+
+@pytest.mark.parametrize("name", ["rc-baseline.yml", "rc-nightly.yml"])
+def test_the_nightly_lanes_leave_out_the_codex_suite(name):
+    markers = _workflow(name)["env"]["RC_PYTEST_MARKERS"]
+    assert markers == "remote and not codex"

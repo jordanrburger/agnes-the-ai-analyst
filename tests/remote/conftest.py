@@ -11,6 +11,7 @@ from tests.remote._artifacts import artifacts_flag_effective
 from tests.remote._client import RemoteClient
 from tests.remote._config import (
     DISPOSABLE_DISABLED_REASON,
+    HEAVY_DISABLED_REASON,
     LLM_DISABLED_REASON,
     MISSING_ENV_REASON,
     SADPATH_DISABLED_REASON,
@@ -64,6 +65,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             continue
         if item.get_closest_marker("llm") and not cfg.llm_enabled:
             item.add_marker(pytest.mark.skip(reason=LLM_DISABLED_REASON))
+        if item.get_closest_marker("heavy") and not cfg.heavy:
+            item.add_marker(pytest.mark.skip(reason=HEAVY_DISABLED_REASON))
         if item.get_closest_marker("sadpath") and not cfg.sadpath_enabled:
             item.add_marker(pytest.mark.skip(reason=SADPATH_DISABLED_REASON))
         if item.get_closest_marker("disposable") and not cfg.disposable:

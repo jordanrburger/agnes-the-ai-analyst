@@ -143,6 +143,8 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/mcp-sources/{source_id}": "mcp_source.update",
     "PUT /api/admin/mcp-sources/{source_id}/oauth/client": "mcp_source.oauth_client_update",
     "PUT /api/admin/mcp-sources/{source_id}/secret": "mcp_source.secret.set",
+    "PUT /api/admin/mcp-sources/{source_id}/member-access": "mcp_source.member_access.set",
+    "DELETE /api/admin/mcp-sources/{source_id}/member-access": "mcp_source.member_access.clear",
     "PUT /api/admin/mcp-tools/{tool_id}": "mcp_tool.update",
     "PUT /api/admin/mcp-tools/{tool_id}/projection-map": "mcp_tool.projection_map",
     # -- app.api.admin_extraction ----------------------------------------------
@@ -1172,6 +1174,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/mcp-catalog": "exempt:ui_support",
     "GET /api/admin/mcp-sources": "exempt:ui_support",
     "GET /api/admin/mcp-sources/{source_id}": "exempt:ui_support",
+    "GET /api/admin/mcp-sources/{source_id}/member-access": "exempt:ui_support",
     "GET /api/admin/mcp-tools": "exempt:ui_support",
     "GET /api/admin/mcp-tools/{tool_id}": "exempt:ui_support",
     "GET /api/admin/mcp-tools/{tool_id}/grants": "exempt:ui_support",
@@ -1906,6 +1909,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/data-sources": "exempt:ui_support",
     "GET /admin/database": "exempt:ui_support",
     "GET /_legacy/admin/database": "exempt:ui_support",
+    "GET /_legacy/admin/datasource-credentials": "exempt:ui_support",
     "GET /admin/datasource-credentials": "exempt:ui_support",
     # The SharePoint extraction fleet dashboard shell (2026-09-02) — the
     # table itself is fetched client-side from the already-exempt
@@ -1927,6 +1931,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/marketplaces": "exempt:ui_support",
     "GET /_legacy/admin/marketplaces": "exempt:ui_support",
     "GET /admin/mcp-sources": "exempt:ui_support",
+    "GET /_legacy/admin/chat": "exempt:ui_support",
     "GET /_legacy/admin/mcp-sources": "exempt:ui_support",
     "GET /admin/mcp-sources/new": "exempt:ui_support",
     "GET /admin/mcp-sources/{source_id}/edit": "exempt:ui_support",

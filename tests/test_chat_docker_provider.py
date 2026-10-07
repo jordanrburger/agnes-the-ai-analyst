@@ -159,6 +159,7 @@ def test_spawn_builds_a_hardened_spec_with_both_mounts(tmp_path: Path):
         ws = tmp_path / "users" / "a@b.com" / "workspace"
         assert spec["mounts"] == [
             {"source": str(sdir), "target": "/work", "mode": "rw"},
+            {"source": str(sdir / "uploads"), "target": "/work/uploads", "mode": "ro"},
             {"source": str(ws), "target": str(ws), "mode": "rw"},
             {"source": str(sdir / "uploads"), "target": str(ws / "uploads"), "mode": "ro"},
         ]
@@ -357,7 +358,27 @@ def test_profile_session_ignores_agent_planted_symlinks(tmp_path: Path):
         handle = await prov.spawn(workdir=sdir, env=dict(ENV), argv=list(ARGV))
         _, spec = client.up.await_args.args
         sources = {m["source"] for m in spec["mounts"]}
-        assert sources == {str(sdir), str(ws / "scripts")}
+        assert sources == {str(sdir), str(sdir / "uploads"), str(ws / "scripts")}
+        await handle.kill(grace_sec=0.01)
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize("profiled", [False, True])
+def test_the_sessions_own_uploads_are_read_only_under_work(tmp_path: Path, profiled: bool):
+    async def _run():
+        sdir = _session_dir(tmp_path)
+        if profiled:
+            (sdir / ".claude").mkdir()
+            (sdir / "CLAUDE.md").write_text("persona")
+
+        client = _fake_client(FakeStream(hold=True))
+        prov = _provider(client)
+        handle = await prov.spawn(workdir=sdir, env=dict(ENV), argv=list(ARGV))
+        _, spec = client.up.await_args.args
+        by_target = {m["target"]: m for m in spec["mounts"]}
+        assert by_target["/work/uploads"] == {"source": str(sdir / "uploads"), "target": "/work/uploads", "mode": "ro"}
+        assert (sdir / "uploads").is_dir()
         await handle.kill(grace_sec=0.01)
 
     asyncio.run(_run())

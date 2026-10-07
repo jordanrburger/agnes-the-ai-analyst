@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Res
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
+from starlette.concurrency import run_in_threadpool
 
 from app.api.me_debug import (
     _decoded_claims,
@@ -1841,7 +1842,7 @@ async def home_page(
 
 
 @router.get("/how-it-works", response_class=HTMLResponse)
-async def how_it_works_page(
+def how_it_works_page(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -2919,10 +2920,10 @@ async def library_page(
     substitutes the narrowed on-state Library destination, or 302s away,
     when that switch is on (see its own docstring)."""
 
-    return await _render_library(request, user, conn, destination=None)
+    return await run_in_threadpool(_render_library, request, user, conn, destination=None)
 
 
-async def _render_library(
+def _render_library(
     request: Request,
     user: dict,
     conn: duckdb.DuckDBPyConnection,
@@ -8037,7 +8038,7 @@ async def marketplace_listing(
     if get_named_browse_destinations_enabled():
         if tab == "my":
             return RedirectResponse(url="/marketplace?stack=in_stack", status_code=302)
-        return await _render_library(request, user, conn, destination=MARKETPLACE)
+        return await run_in_threadpool(_render_library, request, user, conn, destination=MARKETPLACE)
     target = "/library?scope=mine" if tab == "my" else "/library?scope=available"
     return RedirectResponse(url=target, status_code=302)
 
@@ -8058,7 +8059,7 @@ async def data_packages_listing(
     to preserve.
     """
     if get_named_browse_destinations_enabled():
-        return await _render_library(request, user, conn, destination=DATA_PACKAGES)
+        return await run_in_threadpool(_render_library, request, user, conn, destination=DATA_PACKAGES)
     return RedirectResponse(url="/library?section=data_package", status_code=302)
 
 
@@ -8077,7 +8078,7 @@ async def memory_listing(
     `/data-packages` route above.
     """
     if get_named_browse_destinations_enabled():
-        return await _render_library(request, user, conn, destination=MEMORY)
+        return await run_in_threadpool(_render_library, request, user, conn, destination=MEMORY)
     return RedirectResponse(url="/library?section=memory_domain", status_code=302)
 
 
@@ -9378,6 +9379,11 @@ async def admin_server_config_page(
     return templates.TemplateResponse(request, "admin_server_config.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/datasource-credentials",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/datasource-credentials", response_class=HTMLResponse)
 async def admin_datasource_credentials_page(
     request: Request,
@@ -11688,6 +11694,18 @@ async def admin_mcp_sources_page(
     """List page for registered MCP sources."""
     ctx = _build_context(request, user=user)
     return templates.TemplateResponse(request, "admin_mcp_sources.html", ctx)
+
+
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/chat",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+async def admin_chat_legacy_page(
+    request: Request,
+    user: dict = Depends(require_admin),
+):
+    return templates.TemplateResponse(request, "admin_chat.html", _build_context(request, user=user))
 
 
 @router.get("/admin/mcp-sources/{source_id}", response_class=HTMLResponse)

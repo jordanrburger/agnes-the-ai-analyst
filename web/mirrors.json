@@ -471,6 +471,25 @@
         ]
       },
       "shared": []
+    },
+    {
+      "route": "/admin/chat",
+      "heads": {
+        "jinja": ["app/web/templates/admin_chat.html"],
+        "react": ["web/src/routes/admin/chat.tsx", "web/src/features/admin-chat/"]
+      },
+      "shared": []
+    },
+    {
+      "route": "/admin/datasource-credentials",
+      "heads": {
+        "jinja": ["app/web/templates/admin_datasource_credentials.html"],
+        "react": [
+          "web/src/routes/admin/datasource-credentials.tsx",
+          "web/src/features/datasource-credentials/"
+        ]
+      },
+      "shared": []
     }
   ]
 }

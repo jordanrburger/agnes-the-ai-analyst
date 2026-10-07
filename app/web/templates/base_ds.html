@@ -115,18 +115,7 @@
     {# Coach-mark tour engine — inert until a .tour-overlay is injected.
        Loads after design-tokens.css so --ds-* tokens resolve in tour.css. #}
     <link rel="stylesheet" href="{{ static_url('css/tour.css') }}">
-    {# Conversation row menu (Pin/Rename/Delete) — inert until
-       js/components/chat_row_menu.js injects a .chat-rowmenu. Global, not
-       per-host: the panel is appended to <body>, so neither rail.css's
-       rail-scoped selectors nor chat.css (which only /chat loads) can reach
-       it. Same inert-until-used pattern as tour.css above. #}
-    <link rel="stylesheet" href="{{ static_url('css/chat_row_menu.css') }}">
-
-    {# The agent mark on a conversation row (js/components/agent_mark.js, and
-       Jinja on /chats). Global for the same reason as chat_row_menu.css above:
-       all three conversation-list renderers draw it, and two of them live on
-       pages that load neither chat.css nor chats.css. #}
-    <link rel="stylesheet" href="{{ static_url('css/agent_mark.css') }}">
+    {% include "_conversation_list_styles.html" %}
 
     {# Read-only view-as banner (_view_as_banner.html, included at the top of
        <body> below). Loaded unconditionally like dev_preview.css above: the
