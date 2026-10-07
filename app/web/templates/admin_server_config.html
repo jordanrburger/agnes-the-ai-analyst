@@ -1141,6 +1141,10 @@ const SECTION_META = {
     title: "Hosted apps",
     help: "deploy_wait_seconds: how long a hosted-app deploy waits for the new container's health check before answering (0-120; 0 = do not wait). Serving in time answers running, still starting answers 202 deploying, and a container that stays down answers 502. Read fresh on every deploy, so a save applies without a restart. The hosted-apps switches stay locked in the feature-flags table.",
   },
+  knowledge: {
+    title: "Knowledge artifacts",
+    help: "packaging.max_chunks: the largest collection, in chunks, that is packaged into a downloadable knowledge.duckdb artifact for agnes pull (about 3.5 kB per chunk; default 300000, near 1 GB). A bigger collection is skipped, its artifact withdrawn and the reason recorded in the packaging state. Read on every packaging pass, so a save applies without a restart.",
+  },
   query: {
     title: "Queries",
     help: "max_sql_bytes: the largest SQL text, in bytes, that /api/query, /api/query/hybrid, /api/v2/scan and an access-policy body accept. Longer text is refused with 413 sql_too_long before it is parsed. Default 1048576 (1 MiB). Read on every request, so a save applies without a restart.",
@@ -1744,7 +1748,7 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features", "query"] },
-  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "corporate_memory_v2", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability", "data_apps"], bespoke: [
+  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "corporate_memory_v2", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability", "data_apps", "knowledge"], bespoke: [
     { id: "otlp-export-section", title: "Trace export — headers, test & policy" },
   ]},
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually

@@ -588,3 +588,14 @@ def test_the_approvals_switch_hint_says_off_denies():
     hint = _KNOWN_FIELDS["chat"]["approvals_enabled"]["hint"]
     assert "denies" in hint
     assert "auto-allow" not in hint
+
+
+def test_knowledge_packaging_max_chunks_is_declared_and_live():
+    from app.api.admin import _KNOWN_FIELDS, _SECTION_BASELINE_EFFECT, _STATIC_EDITABLE_SECTIONS
+    from src.knowledge_packaging import _DEFAULT_MAX_CHUNKS
+
+    spec = _KNOWN_FIELDS["knowledge"]["packaging"]["fields"]["max_chunks"]
+    assert spec["kind"] == "int"
+    assert spec["default"] == _DEFAULT_MAX_CHUNKS
+    assert "knowledge" in _STATIC_EDITABLE_SECTIONS
+    assert _SECTION_BASELINE_EFFECT["knowledge"] == "live"
