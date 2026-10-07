@@ -139,7 +139,8 @@ def _typed_chat_command(text_parts: list[str]) -> str | None:
 
 def _skills_answering(turns: list[dict], start: int) -> set[str]:
     skills: set[str] = set()
-    for turn in turns[start + 1 :]:
+    for position in range(start + 1, len(turns)):
+        turn = turns[position]
         turn_type = turn.get("type", "")
         content = (turn.get("message") or {}).get("content", [])
         if turn_type == "user" and _user_text_parts(content):
@@ -151,8 +152,18 @@ def _skills_answering(turns: list[dict], start: int) -> set[str]:
                 inp = item.get("input") or {}
                 name = inp.get("skill") or inp.get("name") if isinstance(inp, dict) else None
                 if isinstance(name, str) and name:
-                    skills.add(_command_base(name))
+                    skills.add(name)
     return skills
+
+
+def _answered_by_skill(typed: str, skills: set[str]) -> bool:
+    for skill in skills:
+        if ":" in typed and ":" in skill:
+            if typed == skill:
+                return True
+        elif _command_base(typed) == _command_base(skill):
+            return True
+    return False
 
 
 # Event types to skip entirely
@@ -351,7 +362,7 @@ def iter_events(turns: list[dict], *, chat_origin: bool = False) -> Iterator[Par
                     )
 
             typed = _typed_chat_command(text_parts) if chat_origin else None
-            if typed and _command_base(typed) not in _skills_answering(turns, index):
+            if typed and not _answered_by_skill(typed, _skills_answering(turns, index)):
                 yield ParsedEvent(
                     event_uuid=event_uuid,
                     parent_uuid=parent_uuid,
@@ -394,7 +405,7 @@ class MarketplaceItemLookup:
     """
 
     def __init__(self, bare_index: BareNameIndex | None = None):
-        self._bare_index: BareNameIndex = bare_index or {}
+        self._bare_index = bare_index
         # Routed through the src.repositories factory (not a raw conn read)
         # so both lookups hit the active backend — a raw DuckDB read here
         # silently returned zero rows on Postgres instances.
@@ -753,7 +764,7 @@ def compute_summary(turns: list[dict], events: list[dict]) -> dict:
 WINDOW_30D_REFRESH_SECONDS = 3600
 _MARKETPLACE_30D_TRACKER = "marketplace_rollup_30d"
 _MARKETPLACE_ATTRIBUTION_TRACKER = "marketplace_attribution"
-MARKETPLACE_ATTRIBUTION_VERSION = 1
+MARKETPLACE_ATTRIBUTION_VERSION = USAGE_PROCESSOR_VERSION
 
 
 def _identifier_split(skill_name, subagent_type, command_name, event_type):

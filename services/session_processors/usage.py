@@ -108,7 +108,7 @@ class UsageProcessor:
             summary["session_id"] = session_id
 
         repo = usage_repo()
-        n_written = repo.upsert_events(rows, processor_version=USAGE_PROCESSOR_VERSION)
+        n_written = repo.replace_session_events(session_key, rows, processor_version=USAGE_PROCESSOR_VERSION)
         # Before the summary write: for a chat session this step is what puts
         # the cache totals INTO the summary being written.
         n_turns = self._record_turns(

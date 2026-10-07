@@ -1992,6 +1992,10 @@ class UsagePgRepository:
             _insert_events(conn, rows, processor_version)
         return len(rows)
 
+    def replace_session_events(self, session_file: str, rows: list[dict], *, processor_version: int) -> int:
+        with self._engine.begin() as conn:
+            return self.replace_events_in(conn, session_file, rows, processor_version=processor_version)
+
     def replace_events_in(
         self, conn: sa.Connection, session_file: str, rows: list[dict], *, processor_version: int
     ) -> int:
@@ -2420,7 +2424,12 @@ class UsagePgRepository:
         """
         bare_index = self._bare_name_index()
         with self._engine.begin() as conn:
-            stamp_attribution = upgrade_attribution and bare_index is not None and self._attribution_upgrade_due(conn)
+            stamp_attribution = (
+                upgrade_attribution
+                and bare_index is not None
+                and bare_index.complete
+                and self._attribution_upgrade_due(conn)
+            )
             if stamp_attribution:
                 since_day = None
                 force_30d = True

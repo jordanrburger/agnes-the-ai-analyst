@@ -51,9 +51,9 @@ def test_bare_curated_skill_maps_to_its_plugin(data_dir):
 
     index = build_bare_name_index([("mp", "wallet", None)], [])
 
-    assert index[("skill", "agent-wallet")] == ("curated", "skill", "wallet", "agent-wallet")
-    assert index[("skill", "plain-dir")] == ("curated", "skill", "wallet", "plain-dir")
-    assert ("skill", "folder-name") not in index
+    assert index.get("skill", "agent-wallet") == ("curated", "skill", "wallet", "agent-wallet")
+    assert index.get("skill", "plain-dir") == ("curated", "skill", "wallet", "plain-dir")
+    assert index.candidates("skill", "folder-name") == frozenset()
 
 
 def test_root_level_skill_md_is_discovered(data_dir):
@@ -62,7 +62,7 @@ def test_root_level_skill_md_is_discovered(data_dir):
 
     index = build_bare_name_index([("mp", "solo", None)], [])
 
-    assert index[("skill", "solo-skill")] == ("curated", "skill", "solo", "solo-skill")
+    assert index.get("skill", "solo-skill") == ("curated", "skill", "solo", "solo-skill")
 
 
 def test_agents_and_commands_are_indexed_by_kind(data_dir):
@@ -73,9 +73,9 @@ def test_agents_and_commands_are_indexed_by_kind(data_dir):
 
     index = build_bare_name_index([("mp", "kit", None)], [])
 
-    assert index[("agent", "reviewer")] == ("curated", "agent", "kit", "reviewer")
-    assert index[("agent", "helper")] == ("curated", "agent", "kit", "helper")
-    assert index[("command", "ship")] == ("curated", "skill", "kit", "ship")
+    assert index.get("agent", "reviewer") == ("curated", "agent", "kit", "reviewer")
+    assert index.get("agent", "helper") == ("curated", "agent", "kit", "helper")
+    assert index.get("command", "ship") == ("curated", "skill", "kit", "ship")
 
 
 def test_raw_source_decides_the_curated_plugin_dir(data_dir):
@@ -84,7 +84,7 @@ def test_raw_source_decides_the_curated_plugin_dir(data_dir):
 
     index = build_bare_name_index([("mp", "repo-plugin", '{"source": "./"}')], [])
 
-    assert index[("skill", "whole-repo")] == ("curated", "skill", "repo-plugin", "whole-repo")
+    assert index.get("skill", "whole-repo") == ("curated", "skill", "repo-plugin", "whole-repo")
 
 
 def test_standalone_flea_entities_map_by_synthetic_name(data_dir):
@@ -93,8 +93,8 @@ def test_standalone_flea_entities_map_by_synthetic_name(data_dir):
         [("e1", "xlsx-by-alice", "skill"), ("e2", "critic-by-bob", "agent")],
     )
 
-    assert index[("skill", "xlsx-by-alice")] == ("flea", "skill", "", "xlsx-by-alice")
-    assert index[("agent", "critic-by-bob")] == ("flea", "agent", "", "critic-by-bob")
+    assert index.get("skill", "xlsx-by-alice") == ("flea", "skill", "", "xlsx-by-alice")
+    assert index.get("agent", "critic-by-bob") == ("flea", "agent", "", "critic-by-bob")
 
 
 def test_flea_plugin_inner_items_map_to_the_flea_plugin(data_dir):
@@ -104,8 +104,8 @@ def test_flea_plugin_inner_items_map_to_the_flea_plugin(data_dir):
 
     index = build_bare_name_index([], [("e3", "tools-by-carol", "plugin")])
 
-    assert index[("skill", "inner-skill")] == ("flea", "skill", "tools-by-carol", "inner-skill")
-    assert index[("agent", "inner-agent")] == ("flea", "agent", "tools-by-carol", "inner-agent")
+    assert index.get("skill", "inner-skill") == ("flea", "skill", "tools-by-carol", "inner-skill")
+    assert index.get("agent", "inner-agent") == ("flea", "agent", "tools-by-carol", "inner-agent")
 
 
 def test_ambiguous_name_is_excluded(data_dir):
@@ -115,8 +115,9 @@ def test_ambiguous_name_is_excluded(data_dir):
 
     index = build_bare_name_index([("mp", "one", None), ("mp", "two", None)], [])
 
-    assert ("skill", "shared") not in index
-    assert ("skill", "unique") in index
+    assert index.get("skill", "shared") is None
+    assert len(index.candidates("skill", "shared")) == 2
+    assert index.get("skill", "unique") is not None
 
 
 def test_same_plugin_name_in_two_marketplaces_is_not_ambiguous(data_dir):
@@ -125,7 +126,7 @@ def test_same_plugin_name_in_two_marketplaces_is_not_ambiguous(data_dir):
 
     index = build_bare_name_index([("mp1", "dup", None), ("mp2", "dup", None)], [])
 
-    assert index[("skill", "design")] == ("curated", "skill", "dup", "design")
+    assert index.get("skill", "design") == ("curated", "skill", "dup", "design")
 
 
 def test_skill_and_agent_sharing_a_name_resolve_by_kind(data_dir):
@@ -149,8 +150,102 @@ def test_command_lookup_falls_back_to_skill_kind(data_dir):
     assert lookup_bare_name(index, None, None, "exit") is None
 
 
-def test_missing_marketplace_dir_yields_empty_index(data_dir):
-    assert build_bare_name_index([("mp", "absent", None)], [("e9", "gone", "plugin")]) == {}
+def test_missing_marketplace_dir_yields_empty_partial_index(data_dir):
+    index = build_bare_name_index([("mp", "absent", None)], [("e9", "gone", "plugin")])
+
+    assert index.targets == {}
+    assert index.complete is False
+
+
+def test_missing_flea_plugin_dir_marks_the_index_partial(data_dir):
+    _skill(_curated(data_dir, "mp", "present"), "design")
+
+    index = build_bare_name_index([("mp", "present", None)], [("e9", "gone", "plugin")])
+
+    assert index.get("skill", "design") == ("curated", "skill", "present", "design")
+    assert index.complete is False
+
+
+def test_fully_read_plugins_give_a_complete_index(data_dir):
+    _skill(_curated(data_dir, "mp", "present"), "design")
+    _skill(_flea_plugin(data_dir, "e1"), "inner")
+
+    index = build_bare_name_index([("mp", "present", None)], [("e1", "kit-by-dan", "plugin"), ("e2", "s", "skill")])
+
+    assert index.complete is True
+
+
+def test_metadata_only_external_plugin_keeps_the_index_complete(data_dir):
+    (data_dir / "marketplaces" / "mp").mkdir(parents=True)
+
+    index = build_bare_name_index([("mp", "remote", '{"source": {"source": "github", "repo": "o/r"}}')], [])
+
+    assert index.complete is True
+
+
+def test_unreadable_skill_file_marks_the_index_partial(data_dir, monkeypatch):
+    from src import plugin_components
+
+    _skill(_curated(data_dir, "mp", "p"), "broken")
+    _skill(_curated(data_dir, "mp", "p"), "fine")
+    real = plugin_components.read_skill_md
+
+    def flaky(skill_md):
+        if skill_md.parent.name == "broken":
+            raise OSError("permission denied")
+        return real(skill_md)
+
+    monkeypatch.setattr(plugin_components, "read_skill_md", flaky)
+
+    index = build_bare_name_index([("mp", "p", None)], [])
+
+    assert index.get("skill", "fine") == ("curated", "skill", "p", "fine")
+    assert index.get("skill", "broken") is None
+    assert index.complete is False
+
+
+def test_unreadable_agent_file_marks_the_index_partial(data_dir, monkeypatch):
+    _agent(_curated(data_dir, "mp", "p"), "helper")
+    real_read_text = Path.read_text
+
+    def flaky(self, *args, **kwargs):
+        if self.name == "helper.md":
+            raise OSError("permission denied")
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", flaky)
+
+    index = build_bare_name_index([("mp", "p", None)], [])
+
+    assert index.get("agent", "helper") is None
+    assert index.complete is False
+
+
+def test_command_lookup_refuses_a_name_split_between_a_command_and_a_skill(data_dir):
+    _command(_curated(data_dir, "mp", "p"), "ship")
+    _skill(_curated(data_dir, "mp", "q"), "ship")
+
+    index = build_bare_name_index([("mp", "p", None), ("mp", "q", None)], [])
+
+    assert lookup_bare_name(index, None, None, "ship") is None
+
+
+def test_command_lookup_accepts_a_command_and_skill_of_the_same_plugin(data_dir):
+    _command(_curated(data_dir, "mp", "p"), "ship")
+    _skill(_curated(data_dir, "mp", "p"), "ship")
+
+    index = build_bare_name_index([("mp", "p", None)], [])
+
+    assert lookup_bare_name(index, None, None, "ship") == ("curated", "skill", "p", "ship")
+
+
+def test_command_lookup_refuses_an_ambiguous_command_even_with_a_unique_skill(data_dir):
+    _command(_curated(data_dir, "mp", "p"), "ship")
+    _command(_curated(data_dir, "mp", "q"), "ship")
+
+    index = build_bare_name_index([("mp", "p", None), ("mp", "q", None)], [])
+
+    assert lookup_bare_name(index, None, None, "ship") is None
 
 
 def test_load_degrades_to_none_when_the_walk_fails(data_dir, monkeypatch):
@@ -162,7 +257,7 @@ def test_load_degrades_to_none_when_the_walk_fails(data_dir, monkeypatch):
     assert load_bare_name_index([("mp", "x", None)], []) is None
 
 
-def _index(data_dir: Path) -> dict:
+def _index(data_dir: Path) -> marketplace_item_index.BareNameIndex:
     _skill(_curated(data_dir, "mp", "wallet"), "agent-wallet")
     _agent(_curated(data_dir, "mp", "wallet"), "payer")
     _command(_curated(data_dir, "mp", "wallet"), "pay")

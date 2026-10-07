@@ -1226,6 +1226,121 @@ def test_rebuild_rollups_attributes_bare_skill_names_and_heals_history_once(usag
     assert _query(repo, conn, backend, plugin_daily) == [(1,), (1,)]
 
 
+def test_rebuild_rollups_does_not_stamp_history_marker_from_a_partial_index(usage_repo, tmp_path, monkeypatch):
+    repo, conn, backend = usage_repo
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    skill_md = tmp_path / "marketplaces" / "mp" / "plugins" / "wallet" / "skills" / "agent-wallet" / "SKILL.md"
+    skill_md.parent.mkdir(parents=True)
+    skill_md.write_text("---\nname: agent-wallet\n---\nbody\n", encoding="utf-8")
+    _seed_curated_plugin(repo, conn, backend, "wallet")
+    _insert(
+        repo,
+        conn,
+        backend,
+        "marketplace_plugins",
+        ["marketplace_id", "name"],
+        [{"marketplace_id": "mp", "name": "not-cloned"}],
+    )
+    today = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0)
+    _seed_full_event(
+        repo, conn, backend, event_id="partial-1", occurred_at=today, tool_name="Skill", skill_name="agent-wallet"
+    )
+
+    repo.rebuild_rollups(since_day=today.date(), upgrade_attribution=True)
+
+    marker = (
+        "SELECT items_extracted FROM session_processor_state "
+        "WHERE processor_name = 'marketplace_attribution' AND session_file = '__rollup__'"
+    )
+    assert _query(repo, conn, backend, marker) == []
+    assert _query(
+        repo,
+        conn,
+        backend,
+        "SELECT SUM(count) FROM usage_marketplace_item_daily WHERE type = 'plugin' AND name = 'wallet'",
+    ) == [(1,)]
+
+
+def test_rebuild_rollups_without_upgrade_flag_leaves_the_marker_unset(usage_repo, tmp_path, monkeypatch):
+    repo, conn, backend = usage_repo
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    today = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0)
+
+    repo.rebuild_rollups(since_day=today.date(), upgrade_attribution=False)
+
+    marker = (
+        "SELECT items_extracted FROM session_processor_state "
+        "WHERE processor_name = 'marketplace_attribution' AND session_file = '__rollup__'"
+    )
+    assert _query(repo, conn, backend, marker) == []
+
+
+def _session_event(event_id: str, session_file: str, *, source: str = "builtin", ref_id: str | None = None) -> dict:
+    return {
+        "id": event_id,
+        "session_id": "s",
+        "session_file": session_file,
+        "username": "alice",
+        "event_type": "slash_command",
+        "command_name": "wallet",
+        "is_error": False,
+        "source": source,
+        "ref_id": ref_id,
+        "occurred_at": datetime(2026, 6, 1, tzinfo=UTC),
+        "user_id": "uid-alice",
+    }
+
+
+def test_replace_session_events_makes_the_session_equal_the_new_parse(usage_repo):
+    repo, conn, backend = usage_repo
+    repo.upsert_events(
+        [
+            _session_event("kept", "u/chat-1.jsonl"),
+            _session_event("dropped", "u/chat-1.jsonl"),
+            _session_event("unchanged", "u/chat-1.jsonl"),
+            _session_event("other-session", "u/chat-2.jsonl"),
+        ],
+        processor_version=14,
+    )
+
+    written = repo.replace_session_events(
+        "u/chat-1.jsonl",
+        [
+            _session_event("kept", "u/chat-1.jsonl", source="curated", ref_id="wallet"),
+            _session_event("unchanged", "u/chat-1.jsonl"),
+            _session_event("added", "u/chat-1.jsonl"),
+        ],
+        processor_version=14,
+    )
+
+    assert written == 3
+    assert _event_ids(repo) == {"kept", "unchanged", "added", "other-session"}
+    assert _query(repo, conn, backend, "SELECT source, ref_id FROM usage_events WHERE id = 'kept'") == [
+        ("curated", "wallet")
+    ]
+
+
+def test_replace_session_events_with_no_rows_clears_only_that_session(usage_repo):
+    repo, _, _ = usage_repo
+    repo.upsert_events(
+        [_session_event("a", "u/chat-1.jsonl"), _session_event("b", "u/chat-2.jsonl")],
+        processor_version=13,
+    )
+
+    assert repo.replace_session_events("u/chat-1.jsonl", [], processor_version=14) == 0
+
+    assert _event_ids(repo) == {"b"}
+
+
+def test_replace_session_events_restamps_rows_from_an_older_processor_version(usage_repo):
+    repo, conn, backend = usage_repo
+    repo.upsert_events([_session_event("a", "u/chat-1.jsonl")], processor_version=13)
+
+    repo.replace_session_events("u/chat-1.jsonl", [_session_event("a", "u/chat-1.jsonl")], processor_version=14)
+
+    assert _query(repo, conn, backend, "SELECT processor_version FROM usage_events WHERE id = 'a'") == [(14,)]
+
+
 # ---------------------------------------------------------------------------
 # home_stats — /home status frame counter (cross-engine contract)
 # ---------------------------------------------------------------------------

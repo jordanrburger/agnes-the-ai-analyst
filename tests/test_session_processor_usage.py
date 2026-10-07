@@ -621,3 +621,64 @@ class TestChatTypedSlashCommand:
 
         assert USAGE_PROCESSOR_VERSION >= 14
         assert UsageProcessor.version == USAGE_PROCESSOR_VERSION
+
+    def test_prefixed_command_is_not_answered_by_another_plugins_skill(self):
+        turns = [
+            self._user("u1", "/wallet:pay now"),
+            self._assistant_tool("a1", "Skill", {"skill": "billing:pay"}),
+        ]
+        assert self._slash(turns) == ["wallet:pay"]
+
+    def test_prefixed_command_is_answered_by_the_same_prefixed_skill(self):
+        turns = [
+            self._user("u1", "/wallet:pay now"),
+            self._assistant_tool("a1", "Skill", {"skill": "wallet:pay"}),
+        ]
+        assert self._slash(turns) == []
+
+    def test_answer_scan_never_copies_the_turn_list(self):
+        class _NoSlice(list):
+            def __getitem__(self, key):
+                if isinstance(key, slice):
+                    raise TypeError("turn list sliced")
+                return super().__getitem__(key)
+
+        turns = _NoSlice()
+        for n in range(50):
+            turns.append(self._user(f"u{n}", f"/cmd{n} go"))
+        assert len(self._slash(turns)) == 50
+
+    def test_reprocessing_a_grown_chat_export_drops_the_mid_turn_slash_row(self, tmp_path, monkeypatch):
+        from services.session_processors.usage import UsageProcessor
+
+        conn = _fresh_db(tmp_path, monkeypatch)
+        chat_file = tmp_path / "chat-chat-1.jsonl"
+        chat_file.write_text(json.dumps(self._user("u1", "/agent-wallet go")) + "\n")
+
+        def process():
+            UsageProcessor().process_session(
+                session_path=chat_file,
+                username="test-user",
+                session_key="alice/chat-chat-1.jsonl",
+                conn=conn,
+            )
+            return sorted(
+                conn.execute(
+                    "SELECT event_type, COALESCE(command_name, skill_name) FROM usage_events "
+                    "WHERE session_file = 'alice/chat-chat-1.jsonl'"
+                ).fetchall()
+            )
+
+        assert process() == [("slash_command", "agent-wallet")]
+
+        chat_file.write_text(
+            "".join(
+                json.dumps(t) + "\n"
+                for t in (
+                    self._user("u1", "/agent-wallet go"),
+                    self._assistant_tool("a1", "Skill", {"skill": "agent-wallet"}),
+                )
+            )
+        )
+
+        assert process() == [("tool_use", "agent-wallet")]

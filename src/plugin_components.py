@@ -23,7 +23,9 @@ def read_skill_md(skill_md: Path) -> tuple[str, str | None]:
     return name, description
 
 
-def plugin_skill_entries(plugin_dir: Path) -> list[tuple[str, str | None, Path]]:
+def plugin_skill_entries(
+    plugin_dir: Path, *, unreadable: list[Path] | None = None
+) -> list[tuple[str, str | None, Path]]:
     """``[(name, description, skill_md)]`` for one plugin root.
 
     THE definition of "what skills does this plugin have, and what are they
@@ -54,6 +56,8 @@ def plugin_skill_entries(plugin_dir: Path) -> list[tuple[str, str | None, Path]]
             name, description = read_skill_md(skill_md)
         except OSError:
             logger.warning("plugin components: unreadable SKILL.md %s", skill_md, exc_info=True)
+            if unreadable is not None:
+                unreadable.append(skill_md)
             continue
         out.append((name, description, skill_md))
     return out
@@ -66,7 +70,7 @@ def plugin_command_files(plugin_dir: Path) -> list[Path]:
     return sorted(commands_dir.rglob("*.md"))
 
 
-def plugin_agent_names(plugin_dir: Path) -> list[str]:
+def plugin_agent_names(plugin_dir: Path, *, unreadable: list[Path] | None = None) -> list[str]:
     agents_dir = plugin_dir / "agents"
     if not agents_dir.is_dir():
         return []
@@ -76,6 +80,8 @@ def plugin_agent_names(plugin_dir: Path) -> list[str]:
             fm = parse_frontmatter(md.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             logger.warning("plugin components: unreadable agent %s", md, exc_info=True)
+            if unreadable is not None:
+                unreadable.append(md)
             continue
         names.append((fm.get("name") or "").strip() or md.stem)
     return names

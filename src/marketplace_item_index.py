@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -13,13 +14,26 @@ KIND_SKILL = "skill"
 KIND_AGENT = "agent"
 KIND_COMMAND = "command"
 
-BareNameIndex = dict[tuple[str, str], tuple[str, str, str, str]]
+Target = tuple[str, str, str, str]
 
 
-def _plugin_items(plugin_dir: Path) -> Iterator[tuple[str, str]]:
-    for name, _description, _skill_md in plugin_skill_entries(plugin_dir):
+@dataclass(frozen=True)
+class BareNameIndex:
+    targets: dict[tuple[str, str], frozenset[Target]] = field(default_factory=dict)
+    complete: bool = True
+
+    def candidates(self, kind: str, name: str) -> frozenset[Target]:
+        return self.targets.get((kind, name), frozenset())
+
+    def get(self, kind: str, name: str) -> Target | None:
+        found = self.candidates(kind, name)
+        return next(iter(found)) if len(found) == 1 else None
+
+
+def _plugin_items(plugin_dir: Path, unreadable: list[Path]) -> Iterator[tuple[str, str]]:
+    for name, _description, _skill_md in plugin_skill_entries(plugin_dir, unreadable=unreadable):
         yield KIND_SKILL, name
-    for name in plugin_agent_names(plugin_dir):
+    for name in plugin_agent_names(plugin_dir, unreadable=unreadable):
         yield KIND_AGENT, name
     for md in plugin_command_files(plugin_dir):
         yield KIND_COMMAND, md.stem
@@ -36,9 +50,11 @@ def build_bare_name_index(
     from app.utils import get_marketplaces_dir, get_store_dir
     from src.marketplace_filter import _contained_plugin_dir, _resolve_raw
 
-    targets: dict[tuple[str, str], set[tuple[str, str, str, str]]] = {}
+    targets: dict[tuple[str, str], set[Target]] = {}
+    unreadable: list[Path] = []
+    missing: list[Path] = []
 
-    def add(kind: str, name: str, target: tuple[str, str, str, str]) -> None:
+    def add(kind: str, name: str, target: Target) -> None:
         if name:
             targets.setdefault((kind, name), set()).add(target)
 
@@ -47,9 +63,12 @@ def build_bare_name_index(
         plugin_dir = _contained_plugin_dir(
             marketplaces_root, marketplace_id, plugin_name, source=_resolve_raw(raw).get("source")
         )
-        if plugin_dir is None or not plugin_dir.is_dir():
+        if plugin_dir is None:
             continue
-        for kind, item in _plugin_items(plugin_dir):
+        if not plugin_dir.is_dir():
+            missing.append(plugin_dir)
+            continue
+        for kind, item in _plugin_items(plugin_dir, unreadable):
             add(kind, item, ("curated", _rollup_type(kind), plugin_name, item))
 
     store_root = get_store_dir()
@@ -61,11 +80,21 @@ def build_bare_name_index(
             continue
         plugin_dir = store_root / entity_id / "plugin"
         if not plugin_dir.is_dir():
+            missing.append(plugin_dir)
             continue
-        for kind, item in _plugin_items(plugin_dir):
+        for kind, item in _plugin_items(plugin_dir, unreadable):
             add(kind, item, ("flea", _rollup_type(kind), synthetic_name, item))
 
-    return {key: next(iter(found)) for key, found in targets.items() if len(found) == 1}
+    if missing or unreadable:
+        logger.warning(
+            "marketplace item index: %d plugin directories missing, %d files unreadable; index is partial",
+            len(missing),
+            len(unreadable),
+        )
+    return BareNameIndex(
+        targets={key: frozenset(found) for key, found in targets.items()},
+        complete=not missing and not unreadable,
+    )
 
 
 def load_bare_name_index(
@@ -93,24 +122,33 @@ def load_bare_name_index_from_repos() -> BareNameIndex | None:
     return load_bare_name_index(curated, flea)
 
 
+def _bare(ident: str | None) -> str | None:
+    if not ident or ":" in ident:
+        return None
+    return ident
+
+
 def lookup_bare_name(
     bare_index: BareNameIndex | None,
     skill_name: str | None,
     subagent_type: str | None,
     command_name: str | None,
-) -> tuple[str, str, str, str] | None:
-    if not bare_index:
+) -> Target | None:
+    if bare_index is None or not bare_index.targets:
         return None
-    candidates = (
-        (skill_name, (KIND_SKILL,)),
-        (subagent_type, (KIND_AGENT,)),
-        (command_name, (KIND_COMMAND, KIND_SKILL)),
-    )
-    for ident, kinds in candidates:
-        if not ident or ":" in ident:
-            continue
-        for kind in kinds:
-            hit = bare_index.get((kind, ident))
-            if hit is not None:
-                return hit
+    skill = _bare(skill_name)
+    if skill is not None:
+        hit = bare_index.get(KIND_SKILL, skill)
+        if hit is not None:
+            return hit
+    agent = _bare(subagent_type)
+    if agent is not None:
+        hit = bare_index.get(KIND_AGENT, agent)
+        if hit is not None:
+            return hit
+    command = _bare(command_name)
+    if command is not None:
+        found = bare_index.candidates(KIND_COMMAND, command) | bare_index.candidates(KIND_SKILL, command)
+        if len(found) == 1:
+            return next(iter(found))
     return None

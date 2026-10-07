@@ -1698,6 +1698,35 @@ class UsageRepository:
         )
         return len(rows)
 
+    def replace_session_events(self, session_file: str, rows: list[dict], *, processor_version: int) -> int:
+        self.conn.execute("DROP TABLE IF EXISTS _usage_fresh_events")
+        self.conn.execute(
+            "CREATE TEMP TABLE _usage_fresh_events (id VARCHAR, source VARCHAR, ref_id VARCHAR, processor_version INTEGER)"
+        )
+        try:
+            if rows:
+                self.conn.executemany(
+                    "INSERT INTO _usage_fresh_events VALUES (?, ?, ?, ?)",
+                    [[r.get("id"), r.get("source"), r.get("ref_id"), processor_version] for r in rows],
+                )
+            self.conn.execute(
+                """
+                DELETE FROM usage_events
+                WHERE session_file = ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM _usage_fresh_events f
+                      WHERE f.id = usage_events.id
+                        AND f.source IS NOT DISTINCT FROM usage_events.source
+                        AND f.ref_id IS NOT DISTINCT FROM usage_events.ref_id
+                        AND f.processor_version = usage_events.processor_version
+                  )
+                """,
+                [session_file],
+            )
+        finally:
+            self.conn.execute("DROP TABLE IF EXISTS _usage_fresh_events")
+        return self.upsert_events(rows, processor_version=processor_version)
+
     def upsert_summary(self, summary: dict, *, processor_version: int) -> None:
         """Upsert on session_file PK.
 
@@ -2238,7 +2267,12 @@ class UsageRepository:
             # the same isolation.
             self.conn.execute("BEGIN")
 
-            stamp_attribution = upgrade_attribution and bare_index is not None and self._attribution_upgrade_due()
+            stamp_attribution = (
+                upgrade_attribution
+                and bare_index is not None
+                and bare_index.complete
+                and self._attribution_upgrade_due()
+            )
             if stamp_attribution:
                 since_day = None
                 force_30d = True
