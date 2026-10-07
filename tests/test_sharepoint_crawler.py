@@ -8480,7 +8480,11 @@ class TestCrawlTargetsShardSeam:
         target = crawler.DriveTarget(drive_id="b!drive1", drive_name="Drive")
         exclusions = crawler._exclusion_index_with_extra_prefixes(crawler._ExclusionIndex(), ["Reports/Excluded"])
         ctx = crawler._ScopeContext(
-            source_scope_id="b!drive1", collection_id="col1", anonymize=False, exclusions=exclusions
+            connection_id="conn1",
+            source_scope_id="b!drive1",
+            collection_id="col1",
+            anonymize=False,
+            exclusions=exclusions,
         )
         ingestor = FakeIngestor()
         state = self._minimal_state()
@@ -8503,6 +8507,7 @@ class TestCrawlTargetsShardSeam:
         )
         target = crawler.DriveTarget(drive_id="b!drive1", drive_name="Drive")
         ctx = crawler._ScopeContext(
+            connection_id="conn1",
             source_scope_id="b!drive1",
             collection_id="col1",
             anonymize=False,
@@ -8535,7 +8540,11 @@ class TestFolderShardDeleteGuard:
     def test_skips_the_delete_when_this_shards_own_ctags_never_saw_it(self, crawl_env, monkeypatch):
         target = crawler.DriveTarget(drive_id="b!drive1", drive_name="Drive", root_item_id="folder1")
         ctx = crawler._ScopeContext(
-            source_scope_id="folder1", collection_id="col1", anonymize=False, exclusions=crawler._ExclusionIndex()
+            connection_id="conn1",
+            source_scope_id="folder1",
+            collection_id="col1",
+            anonymize=False,
+            exclusions=crawler._ExclusionIndex(),
         )
         stats = crawler.CrawlStats()
         ingestor = FakeIngestor()
@@ -8562,7 +8571,11 @@ class TestFolderShardDeleteGuard:
     def test_applies_the_delete_when_this_shards_own_ctags_has_it(self, crawl_env, monkeypatch):
         target = crawler.DriveTarget(drive_id="b!drive1", drive_name="Drive", root_item_id="folder1")
         ctx = crawler._ScopeContext(
-            source_scope_id="folder1", collection_id="col1", anonymize=False, exclusions=crawler._ExclusionIndex()
+            connection_id="conn1",
+            source_scope_id="folder1",
+            collection_id="col1",
+            anonymize=False,
+            exclusions=crawler._ExclusionIndex(),
         )
         stats = crawler.CrawlStats()
         ingestor = FakeIngestor()
@@ -8591,7 +8604,11 @@ class TestFolderShardDeleteGuard:
         shards this way — the guard must not change its behaviour."""
         target = crawler.DriveTarget(drive_id="b!drive1", drive_name="Drive")
         ctx = crawler._ScopeContext(
-            source_scope_id="b!drive1", collection_id="col1", anonymize=False, exclusions=crawler._ExclusionIndex()
+            connection_id="conn1",
+            source_scope_id="b!drive1",
+            collection_id="col1",
+            anonymize=False,
+            exclusions=crawler._ExclusionIndex(),
         )
         stats = crawler.CrawlStats()
         ingestor = FakeIngestor()
@@ -8614,6 +8631,195 @@ class TestFolderShardDeleteGuard:
 
         assert ingestor.deleted == ["graph:item1"]
         assert stats.deleted == 1
+
+
+class TestTaglessFileInvariant:
+    FOLDER_DELTA = f"{GRAPH}/drives/b!drive1/items/folder1/delta"
+
+    @staticmethod
+    def _tagless_item() -> Dict[str, Any]:
+        item = _file_item("tagless1", name="salary-review.docx", parent_path="/drives/b!drive1/root:/HR/Private")
+        del item["cTag"]
+        item["lastModifiedDateTime"] = "2026-10-01T08:00:00Z"
+        return item
+
+    @staticmethod
+    def _folder_target() -> "crawler.DriveTarget":
+        return crawler.DriveTarget(drive_id="b!drive1", drive_name="Drive", root_item_id="folder1")
+
+    @staticmethod
+    def _ctx(*, anonymize: bool = False) -> "crawler._ScopeContext":
+        return crawler._ScopeContext(
+            connection_id="conn1",
+            source_scope_id="folder1",
+            collection_id="col1",
+            anonymize=anonymize,
+            exclusions=crawler._ExclusionIndex(),
+        )
+
+    def _crawl_folder(self, monkeypatch, item: Dict[str, Any], state: Dict[str, Any], ingestor) -> tuple:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if str(request.url).endswith("/content"):
+                return _content_response()
+            return httpx.Response(200, json={"value": [item], "@odata.deltaLink": f"{self.FOLDER_DELTA}?t=1"})
+
+        seen = _install_graph(monkeypatch, handler)
+        saved: List[Dict[str, Any]] = []
+        stats = crawler.CrawlStats()
+        coro = crawler._crawl_targets(
+            "conn1",
+            targets_by_scope=[(self._ctx(), [self._folder_target()])],
+            transport=crawler.GraphTransport(
+                crawler.GraphAuth(acquire=lambda: gc.get_app_token("t1", "c1", "pem"), stats=stats), stats
+            ),
+            ingestor=ingestor,
+            stats=stats,
+            max_file_mb=50,
+            anonymization_key=None,
+            recorder=None,
+            detector=None,
+            deadline=None,
+            governor=crawler._ConcurrencyGovernor(1),
+            stop_watcher=None,
+            convert_pool=None,
+            force_reprocess=False,
+            retry_failed=False,
+            retry_empty=False,
+            state_for=lambda _t: state,
+            save_for=lambda _t, s: saved.append(json.loads(json.dumps(s))),
+        )
+        return coro, seen, saved
+
+    def _process(self, item: Dict[str, Any], *, anonymize: bool = False, state=None, ingestor=None) -> None:
+        asyncio.run(
+            crawler._process_item(
+                item,
+                target=self._folder_target(),
+                ctx=self._ctx(anonymize=anonymize),
+                transport=None,
+                ingestor=ingestor or FakeIngestor(),
+                state=state or {"delta_links": {}, "ctags": {}, "failed_items": {}, "empty_items": {}},
+                stats=crawler.CrawlStats(),
+                max_file_mb=50,
+                anonymization_key=None,
+            )
+        )
+
+    def test_a_file_without_ctag_or_etag_fails_the_crawl_before_any_side_effect(self, crawl_env, monkeypatch):
+        ingestor = FakeIngestor()
+        state = {"delta_links": {}, "ctags": {"graph:other": "ctag-9"}, "failed_items": {}, "empty_items": {}}
+        coro, seen, saved = self._crawl_folder(monkeypatch, self._tagless_item(), state, ingestor)
+
+        with pytest.raises(crawler.CrawlInvariantViolated):
+            asyncio.run(coro)
+
+        assert ingestor.ingested == []
+        assert not any(url.endswith("/content") for url in seen)
+        assert state["delta_links"] == {}
+        assert all(not row["delta_links"] for row in saved)
+        assert state["ctags"] == {"graph:other": "ctag-9"}
+
+    def test_a_file_with_only_an_etag_is_ingested_and_recorded(self, crawl_env, monkeypatch):
+        item = self._tagless_item()
+        item["eTag"] = '"{ABC},3"'
+        ingestor = FakeIngestor()
+        state = {"delta_links": {}, "ctags": {}, "failed_items": {}, "empty_items": {}}
+        coro, _seen, _saved = self._crawl_folder(monkeypatch, item, state, ingestor)
+
+        asyncio.run(coro)
+
+        assert [row["stable_id"] for row in ingestor.ingested] == ["graph:tagless1"]
+        assert state["ctags"] == {"graph:tagless1": '"{ABC},3"'}
+        assert state["delta_links"] == {"b!drive1:folder1": f"{self.FOLDER_DELTA}?t=1"}
+
+    def test_a_folder_and_a_deleted_row_without_tags_do_not_trip_the_check(self, crawl_env, monkeypatch):
+        ingestor = FakeIngestor()
+        FakeIngestor._collection_of["graph:gone1"] = "col1"
+        state = {"delta_links": {}, "ctags": {"graph:gone1": "ctag-1"}, "failed_items": {}, "empty_items": {}}
+
+        self._process({"id": "sub1", "name": "Sub", "folder": {"childCount": 0}}, state=state, ingestor=ingestor)
+        self._process({"id": "gone1", "deleted": {"state": "deleted"}}, state=state, ingestor=ingestor)
+
+        assert ingestor.deleted == ["graph:gone1"]
+        assert state["ctags"] == {}
+
+    def test_the_message_names_the_item_and_its_keys(self, crawl_env, caplog):
+        with caplog.at_level("ERROR", logger="connectors.sharepoint.crawler"):
+            with pytest.raises(crawler.CrawlInvariantViolated) as raised:
+                self._process(self._tagless_item())
+
+        message = str(raised.value)
+        for expected in (
+            "connection=conn1",
+            "scope=folder1",
+            "target=b!drive1:folder1",
+            "item=tagless1",
+            "keys=['file', 'id', 'lastModifiedDateTime', 'name', 'parentReference', 'size']",
+            "size=1024",
+            "lastModifiedDateTime=2026-10-01T08:00:00Z",
+            "mimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "name='salary-review.docx'",
+            "path='HR/Private/salary-review.docx'",
+        ):
+            assert expected in message
+        assert message in caplog.text
+
+    def test_an_anonymized_scope_keeps_the_name_and_path_out_of_the_message(self, crawl_env, caplog):
+        with caplog.at_level("ERROR", logger="connectors.sharepoint.crawler"):
+            with pytest.raises(crawler.CrawlInvariantViolated) as raised:
+                self._process(self._tagless_item(), anonymize=True)
+
+        assert "item=tagless1" in str(raised.value)
+        for leaked in ("salary-review", "HR/Private", "HR"):
+            assert leaked not in str(raised.value)
+            assert leaked not in caplog.text
+
+    def test_a_concurrent_page_reports_the_invariant_over_a_throttle(self, crawl_env, monkeypatch):
+        async def _fail(item: Dict[str, Any], **_kwargs: Any) -> None:
+            await asyncio.sleep(0)
+            if item["id"] == "throttled1":
+                raise crawler.GraphThrottled("429 budget spent")
+            raise crawler.CrawlInvariantViolated("tagless")
+
+        monkeypatch.setattr(crawler, "_process_item", _fail)
+
+        with pytest.raises(crawler.CrawlInvariantViolated):
+            asyncio.run(
+                crawler._process_page(
+                    [{"id": "throttled1"}, {"id": "tagless1"}],
+                    target=self._folder_target(),
+                    ctx=self._ctx(),
+                    transport=None,
+                    ingestor=FakeIngestor(),
+                    state={"delta_links": {}, "ctags": {}, "failed_items": {}, "empty_items": {}},
+                    stats=crawler.CrawlStats(),
+                    max_file_mb=50,
+                    anonymization_key=None,
+                    concurrency=2,
+                )
+            )
+
+    def test_the_run_is_recorded_failed_with_the_invariant_error(self, crawl_env, monkeypatch):
+        runs = _install_runs_repo(monkeypatch)
+        item = self._tagless_item()
+        item["parentReference"] = {"path": "/drives/b!drive1/root:/Reports"}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if str(request.url).endswith("/content"):
+                return _content_response()
+            return httpx.Response(200, json={"value": [item], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
+
+        seen = _install_graph(monkeypatch, handler)
+
+        with pytest.raises(crawler.CrawlInvariantViolated):
+            _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert len(runs.finished) == 1
+        assert runs.finished[0]["status"] == "failed"
+        assert runs.finished[0]["error"].startswith("CrawlInvariantViolated:")
+        assert "item=tagless1" in runs.finished[0]["error"]
+        assert all(not instance.ingested for instance in FakeIngestor.instances)
+        assert not any(url.endswith("/content") for url in seen)
 
 
 # --------------------------------------------------------------------------
