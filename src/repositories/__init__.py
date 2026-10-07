@@ -238,8 +238,11 @@ __all__ = [
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
     "google_group_sync_state_repo",
+    "source_user_credentials_repo",
+    "source_oauth_flows_repo",
     "group_sync_state_repo",
     "source_enforcement_snapshot_repo",
+    "materialized_result_bases_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_tables_repo",
@@ -912,11 +915,20 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "google_group_sync_state": {
         PG: ("src.repositories.google_group_sync_state_pg", "GoogleGroupSyncStatePgRepository"),
     },
+    "source_user_credentials": {
+        PG: ("src.repositories.source_user_credentials_pg", "SourceUserCredentialsPgRepository"),
+    },
+    "source_oauth_flows": {
+        PG: ("src.repositories.source_oauth_flows_pg", "SourceOAuthFlowsPgRepository"),
+    },
     "group_sync_state": {
         PG: ("src.repositories.group_sync_state_pg", "GroupSyncStatePgRepository"),
     },
     "source_enforcement_snapshot": {
         PG: ("src.repositories.source_enforcement_snapshot_pg", "SourceEnforcementSnapshotPgRepository"),
+    },
+    "materialized_result_bases": {
+        PG: ("src.repositories.materialized_result_bases_pg", "MaterializedResultBasesPgRepository"),
     },
     # App-owned tables for hosted data apps (write-back declarations,
     # migration 0120_data_app_tables) — POSTGRES-ONLY, A3 ratchet: brand-new
@@ -1639,12 +1651,24 @@ def google_group_sync_state_repo() -> Any:
     return _build("google_group_sync_state")
 
 
+def source_user_credentials_repo() -> Any:
+    return _build("source_user_credentials")
+
+
+def source_oauth_flows_repo() -> Any:
+    return _build("source_oauth_flows")
+
+
 def group_sync_state_repo() -> Any:
     return _build("group_sync_state")
 
 
 def source_enforcement_snapshot_repo() -> Any:
     return _build("source_enforcement_snapshot")
+
+
+def materialized_result_bases_repo() -> Any:
+    return _build("materialized_result_bases")
 
 
 # App-owned tables for hosted data apps (write-back declarations) —

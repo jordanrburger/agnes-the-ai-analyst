@@ -1,7 +1,14 @@
 import { FactList, type Fact } from '../../../patterns'
 import type { ReconciliationNow } from '../api/reconciliation'
 import { AsOf, money, utcText } from '../ui'
-import { STATUS_TEXT, amountOrUnknown, countText, reasonText, unknownText } from './text'
+import {
+  STATUS_TEXT,
+  amountOrUnknown,
+  countText,
+  reasonText,
+  scanFailureText,
+  unknownText,
+} from './text'
 
 function chainFact(now: ReconciliationNow): Fact {
   const observed = now.chain_observed_at ? utcText(now.chain_observed_at) : null
@@ -54,8 +61,13 @@ function reconciliationFact(now: ReconciliationNow): Fact {
     block,
     checked ? `last checked ${checked}` : 'not checked yet',
   ]
+  if (now.checked_through) parts.push(`payments checked through ${utcText(now.checked_through)}`)
   if (now.reconciliation_status === 'halted' && now.halted_reason)
     parts.push(`reason: ${reasonText(now.halted_reason)}`)
+  if (now.scan_failure) {
+    const since = now.scan_failed_at ? ` (since ${utcText(now.scan_failed_at)})` : ''
+    parts.push(`last scan failed: ${scanFailureText(now.scan_failure)}${since}`)
+  }
   return {
     label: 'Wallet Reconciliation',
     value: parts.join(', '),

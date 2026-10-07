@@ -2345,3 +2345,54 @@ class TestDisplayNameParity:
         assert delta_api == delta_cli
         assert delta_api[0] == "Alex Doe"
         assert len(delta_api[1]) == 1
+
+
+class TestSourceCredentialDisconnectParity:
+    def _fake_store(self, monkeypatch):
+        rows: dict[tuple[str, str], dict] = {}
+
+        class _Store:
+            def get(self, connection, user_id):
+                return rows.get((connection, user_id))
+
+            def delete(self, connection, user_id):
+                return rows.pop((connection, user_id), None) is not None
+
+        import app.api.source_credentials as sc
+
+        monkeypatch.setattr(sc, "source_user_credentials_repo", lambda: _Store())
+        revoked: list[str] = []
+        monkeypatch.setattr(sc.google_oauth, "revoke", lambda token: revoked.append(token) or True)
+        return rows, revoked
+
+    def _audit(self):
+        conn = get_system_db()
+        try:
+            found = conn.execute(
+                "SELECT resource, params FROM audit_log WHERE action = 'source_access.disconnect' ORDER BY timestamp"
+            ).fetchall()
+        finally:
+            conn.close()
+        return [(r[0], json.loads(r[1]) if isinstance(r[1], str) else r[1]) for r in found]
+
+    def test_disconnect_parity(self, parity_env, monkeypatch):
+        rows, revoked = self._fake_store(monkeypatch)
+        _patch_cli_to_testclient(monkeypatch, ["cli.commands.sources"], parity_env["client"], parity_env["admin_token"])
+        before = len(self._audit())
+
+        rows[("bigquery", "admin1")] = {"refresh_token": "rt-api"}
+        r = parity_env["client"].delete("/api/source-credentials/bigquery", headers=_auth(parity_env["admin_token"]))
+        assert r.status_code == 204, r.text
+        delta_api = (dict(rows), list(revoked), self._audit()[before:])
+
+        revoked.clear()
+        rows[("bigquery", "admin1")] = {"refresh_token": "rt-api"}
+        parity_env["run_cli"](["sources", "disconnect", "bigquery", "--yes"])
+        delta_cli = (dict(rows), list(revoked), self._audit()[before + 1 :])
+
+        assert delta_api == delta_cli
+        assert delta_api[0] == {}
+        assert delta_api[1] == ["rt-api"]
+        assert delta_api[2] == [
+            ("source_connection:bigquery", {"connection": "bigquery", "deleted": True, "revoked": True})
+        ]

@@ -4294,7 +4294,9 @@ page.
 Postgres-only (typed `501 requires_postgres_backend` on DuckDB), person-only
 (`403 person_required` for an agent or co-session credential), gated by the
 `features.artifacts_list_preview` switch (`404 preview_disabled`; an unknown
-key is `404 unknown_preview` and wins). The only key today is `artifacts-list`.
+key is `404 unknown_preview` and wins). The keys are `artifacts-list` (the sidebar
+version at `/artifacts-preview`) and `artifacts-filters` (the search and filters
+version at `/artifacts-filters`); both follow the same switch and keep separate votes.
 
 `GET /api/ui-previews/{key}` is read-only and returns
 `{key, enabled, my_feedback}`. `POST /api/ui-previews/{key}/visit` records the
@@ -5773,6 +5775,23 @@ the `403` as "skip the `.env`", and the connector-gws skill falls back to
 its interactive setup. `POST /cli/auth/rescope-surface` applies the same
 rule.
 
+### `POST /auth/tokens/telemetry` — telemetry-only token
+
+`POST /auth/tokens/telemetry` with `{"device": "<1-60 printable ASCII characters>"}`
+mints a `telemetry`-scoped personal access token for the caller and returns
+`201` with the usual token response (`expires_at` is `null`; the token is shown
+once). The scope reaches only the OTLP ingest endpoints, so a leaked copy
+cannot read data. Minting again for the same device revokes the earlier active
+token named `telemetry · <device>`. The device name is stripped of leading
+and trailing spaces; a name that is empty after that, or outside printable
+ASCII, is `422`. A person may hold at most 20 active telemetry tokens; a
+request that would add a 21st for a new device answers `409` and mints nothing
+(minting again for an existing device still replaces it). Only a signed-in person's own session or
+personal access token may call it: a telemetry token, a service account or any
+other credential gets `401`/`403`. Audited as `token.create` with
+`{name, scope: "telemetry", replaced}`. CLI: `agnes telemetry enable`; no MCP
+tool by design, since minting a credential is never MCP-exposed.
+
 ### `/api/data-apps` — Hosted data apps control plane
 
 Control-plane REST for hosted user web apps (`data_apps` registry, v96) — a
@@ -6683,9 +6702,7 @@ applies to the `where` of `POST /api/v2/scan` and `/api/v2/scan/estimate`.
 BigQuery pipe syntax (`|>`) is refused on that path for everyone, admins and
 `/api/query/hybrid` included (`403 passthrough_path_unsupported`). A
 materialized table built from tables that now read as passthrough, or with no
-record of what it read, is refused the same way. A statement over a
-passthrough table alone is refused `409 passthrough_reads_unavailable`:
-reading as each person is not enabled on this release. See
+record of what it read, is refused the same way. See
 [`source-permissions.md`](source-permissions.md#service-statements-while-any-table-reads-as-passthrough).
 
 - /api/query
@@ -6722,6 +6739,60 @@ reading as each person is not enabled on this release. See
 - /api/slack/commands
 - /api/slack/events
 - /api/slack/interactivity
+
+### `/api/source-credentials` — Your own source accounts
+
+When a source reads with each person's own credential (a BigQuery connection
+or table in `passthrough` enforcement mode, Postgres app-state only;
+the DuckDB backend answers the typed `501`), a person connects their own
+Google account here. Every route acts for the signed-in person only: service
+accounts, system identities, agent and data-app PATs, Keboola header users
+and view-as are refused.
+
+Modes, prerequisites, which paths serve passthrough data and every refusal
+reason (`credential_missing`, `protected_in_source`, `session_not_private`,
+`session_private`, …) with its next step:
+[`source-permissions.md`](source-permissions.md).
+
+- `GET /api/source-credentials/{connection}/connect` — browser navigation;
+  302 to Google's consent screen (offline access, PKCE, `login_hint` = your
+  email). Without a session it bounces through `/login`. This is the
+  `connect_url` a `credential_missing` / `credential_expired` refusal carries.
+  Only `bigquery` in Phase 1 (else 404). Lands on `/me/connections` with
+  `connect_error=passthrough_not_enabled` (or `enforcement_unresolvable`) and
+  parks nothing when no BigQuery table reads as passthrough; six starts a
+  minute per person, counted through the coordination backend
+  (`rate_limited`). Optional `next` (a same-origin path, signed into `state`):
+  the callback returns there on success and on every failure instead of
+  `/me/connections`; sign-in through a provider other than Google redirects
+  here with it.
+- `GET /api/source-credentials/callback` — Google's redirect target
+  (`<public URL>/api/source-credentials/callback` must be an authorized
+  redirect URI of the instance's Google sign-in client). Verifies the signed
+  `state` (600 s, bound to the signed-in user) and consumes its single-use
+  flow, exchanges the code, and requires the verified id_token `email` to
+  equal your Agnes email (`email_verified` true; domain exact, non-ASCII in
+  IDNA form, the part before `@` case-insensitive only when ASCII) and the
+  granted scopes to include the BigQuery scope. 303 to
+  `/me/connections?connected=bigquery`, or `?connect_error=<code>` with a fixed
+  code (`state_invalid`, `flow_consumed`, `session_mismatch`,
+  `identity_mismatch`, `scope_not_granted`, `public_url_unset`, …); nothing is
+  stored on failure.
+- `GET /api/source-credentials` — `[{"connection", "connected", "status"
+  (active|expired|not_connected), "display_key", "updated_at", "required"}]`;
+  never token material. CLI `agnes sources status [--json]`, MCP
+  `source_credentials_status`.
+- `DELETE /api/source-credentials/{connection}` — 204; revokes at Google
+  (best effort, never blocks) and deletes your credential. CLI
+  `agnes sources disconnect bigquery`.
+
+`agnes sources connect bigquery` prints the connect URL and, in a terminal,
+opens it and waits for the connection.
+
+- /api/source-credentials
+- /api/source-credentials/callback
+- /api/source-credentials/{connection}
+- /api/source-credentials/{connection}/connect
 
 ### `/api/stack` — Stack subscriptions
 
@@ -7227,6 +7298,8 @@ There is no artifact event on this stream. Sandbox artifacts are harvested by a 
 While the response is open the server emits an SSE comment line `: keepalive` every 15 s of silence — transport liveness only (proxies, the CLI's 320 s read timeout); it never counts as runner progress. A turn with a card pending gets its idle allowance stretched to that card's `timeout_seconds` plus a 30 s grace, never shortened below the default idle window.
 
 `GET /api/v1/sessions/{id}` — `{session_id, agent_id, state, messages: [...]}` — session state (`active`/`archived`) plus full message history.
+
+A session that has read BigQuery under its starter's own credential is private to the starter: every `/api/v1/sessions/{id}` route answers anyone else (the agent's owner, an agent PAT of an agent the starter does not own) `404 session_not_found`, and its runs store no `summary`. A delegated read in a session that cannot be private (someone else's agent, a shared or co-driven conversation) answers `403 session_not_private`. See [`source-permissions.md`](source-permissions.md#private-sessions).
 
 `POST /api/v1/sessions/{id}/cancel` — `202 {}` — cancels the in-flight turn (if any); the session itself is preserved (contrast `DELETE`, which archives it).
 

@@ -1,2 +1,0 @@
-### Fixed
-- **Unregistering a table that came from a collection file no longer leaves it queryable.** `DELETE /api/admin/registry/{id}` on a `source_type='collection'` row used to answer 204 while the table kept answering `/api/query`, because the collection's extract still carried its view. The call is now refused with `409 collection_owned_table` naming the collection and pointing to the fix: delete the file from the collection, which removes the registry row, parquet and view together.

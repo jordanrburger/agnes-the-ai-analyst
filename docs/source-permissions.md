@@ -9,17 +9,21 @@ table (see [Where the mode is set](#where-the-mode-is-set)):
 | `service` (default) | the connection's service identity, for every request | Agnes alone: groups, grants, table access policies. Everyone with access to a table sees what the service identity sees. |
 | `passthrough` | each person, under their own Google credential | BigQuery first (dataset and table IAM, policy tags, data masking, row access policies), then Agnes, which can only narrow. |
 
-For a passthrough table, BigQuery's own permissions are to decide what each
-person reads: one row they may read in BigQuery is one row they get through
-Agnes, and a masked column stays masked. This release adds the modes and the
-fence that keeps the service identity away from passthrough data; reading a
-passthrough table under the person's own credential is not part of it yet.
-Until it is, every Agnes path refuses a passthrough table, and none falls back
-to the service identity: the paths that read live answer
-`409 passthrough_reads_unavailable`, and the paths that would copy or share the
-data answer as listed under
-[Which paths serve passthrough data](#which-paths-serve-passthrough-data).
+For a passthrough table, a person who may read one row of it in BigQuery gets
+that one row through Agnes too, a masked column stays masked, and a column
+protected by a policy tag the person cannot read is refused rather than
+returned. Agnes's data paths keep no shared or materialized copy of
+passthrough data (no snapshot, scan, materialized table or cache shared
+between people) and never fall back to the service identity: every case they
+cannot serve under the person's own credential is a structured refusal (see
+[Refusals](#refusals)). What a person was shown does persist in places scoped
+to that person. A chat session becomes private to its starter before its
+first read as them (see [Private sessions](#private-sessions)); agent memory
+and what an agent publishes can still carry rows on to other people; see
+[Limits and trade-offs](#limits-and-trade-offs).
 
+This page is the operator and user reference. The formal model is
+[`formal/source_permissions/`](../formal/source_permissions/README.md).
 Phase 1 covers BigQuery only.
 
 ## Where the mode is set
@@ -47,7 +51,9 @@ Phase 1 covers BigQuery only.
   reads as `inherit`, and writing any other value answers the typed
   `501 requires_postgres_backend`. Switching a connection to `passthrough`
   (creating one in that mode, or changing its mode) answers the same `501`
-  on the DuckDB backend.
+  on the DuckDB backend: the personal credentials and the record of what a
+  stored result was built from live only in Postgres, so every passthrough
+  read would be refused there.
 
 A table's **effective mode** is, in order: its own override; else the mode of
 the connection it is pinned to (`connection_id`); else the mode of the
@@ -124,12 +130,36 @@ Only the default BigQuery connection is queried. A table pinned to another
 BigQuery connection takes that connection's mode, but still reads from the
 default connection's project, or its own `bq_fqn`.
 
+Three things have no table to decide from, so they turn on as soon as any
+BigQuery connection or table is `passthrough`, including a passthrough
+connection with no tables yet: the BigQuery data scope in the Google sign-in
+consent, the BigQuery card on [My connections](/me/connections), and the
+user guide's page on connecting a BigQuery account.
+
 ## Turning passthrough on
 
 Prerequisites:
 
-1. **Postgres app-state.** The modes are written only there (see above).
-2. **No `materialized` table would become passthrough.** A materialized table
+1. **Postgres app-state.** Personal source credentials and the chat-session
+   origin live in Postgres only. On the DuckDB app-state backend the
+   `/api/source-credentials` routes answer the typed `501
+   requires_postgres_backend`.
+2. **Google sign-in is configured** (`GOOGLE_CLIENT_ID` /
+   `GOOGLE_CLIENT_SECRET`). Passthrough reuses that OAuth client; there is no
+   second client and no new secret. On the client, add the redirect URI
+   `https://<your-host>/api/source-credentials/callback` (built from the
+   instance's public URL, which must be set) and, on a Google
+   Workspace domain, mark the app **Trusted** so session control does not
+   revoke the refresh tokens. Details:
+   [`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials).
+3. **Every person who will query has, in Google Cloud:** `roles/bigquery.jobUser`
+   on the billing project Agnes uses (`data_source.bigquery.billing_project`,
+   or `project` when unset) and read access to the data itself. Without the
+   job role, every query is refused `protected_in_source` naming the billing
+   project and the role. Results download through the BigQuery REST API,
+   never the Storage Read API, which refuses a `cloud-platform.read-only`
+   token; `roles/bigquery.readSessionUser` is therefore not needed.
+4. **No `materialized` table would become passthrough.** A materialized table
    is a server-side copy, which passthrough forbids. A change that would make
    one passthrough (a connection's mode, a table's override, a table moved to
    another connection) is refused with `409 passthrough_blocked_by_materialized`
@@ -141,7 +171,7 @@ Prerequisites:
    every read of it (`/api/query`, scan, estimate, sample, download, the
    per-table MCP lookup) is refused `passthrough_path_unsupported`, and the
    manifest withholds its parquet.
-3. **The analytics backend is not DuckLake with a DuckDB-file catalog.** That
+5. **The analytics backend is not DuckLake with a DuckDB-file catalog.** That
    topology shares one DuckDB connection between the reader and the writer,
    and the writer holds the service identity. Making a connection or a table
    passthrough is refused with `409 passthrough_blocked_by_ducklake_file_catalog`;
@@ -439,42 +469,210 @@ What this means in practice, measured against the sandbox project:
   `/api/query` refuses a backtick path to anything unregistered before asking
   BigQuery: a wildcard, a routine (`bq_path_not_registered`).
 
-## Reading a passthrough table
+## Connecting your own Google account
 
-A read of a passthrough table that would run live (`POST /api/query`,
-`agnes query`, MCP `query`, a sample through `GET /api/v2/sample/{table_id}`
-or `agnes describe`, artifact live data in viewer mode, a data app in viewer
-identity) is refused `409 passthrough_reads_unavailable` before any BigQuery
-job runs, with a hint to ask an admin to switch the table or its connection
-back to `service`. A statement that also reads service BigQuery tables is
-refused `mixed_enforcement_unsupported` first (see
-[Statements that read both modes](#statements-that-read-both-modes)).
+Each person connects once. Signing in to Agnes with Google connects
+automatically: while any BigQuery connection or table is passthrough, the
+Google sign-in consent also asks for the
+BigQuery scope (`https://www.googleapis.com/auth/cloud-platform.read-only`)
+with offline access, and the sign-in callback stores the credential under the
+same rules as the connect flow below. Sign-in does not force the consent
+screen: Google returns a refresh token on the first grant of the scope, and
+again on the first sign-in after a Disconnect (which revokes the grant). This
+was verified live: a sign-in with passthrough on stored the credential with
+its refresh token, a BigQuery query ran as the person, and a forced refresh
+succeeded. A sign-in without a refresh token leaves an existing credential
+untouched. If the person unticks the BigQuery box, Google may still return a
+refresh token for the remaining scopes, but the granted scopes lack the
+BigQuery one, so nothing is stored (audited `connect_refused`,
+`scope_not_granted`). While the modes cannot be worked out
+(`enforcement_unresolvable`), sign-in asks for the sign-in scopes only. If the
+scope was not granted, no refresh
+token came back and none is stored yet, or the Google identity does not match
+(audited `connect_refused`, `identity_mismatch`), sign-in still succeeds and
+the person stays unconnected. A failure to store the credential never fails
+the sign-in. If Google refuses the sign-in request itself because of the
+BigQuery scope (`access_denied`, `admin_policy_enforced`, `consent_required`
+or `invalid_scope` on the callback, for example when Workspace blocks the
+scope for an untrusted client), Agnes retries the sign-in once with only
+`openid email profile`, so the person still signs in and can connect later.
+A second refusal fails the sign-in as before; the retry never loops. Sign-in
+revokes nothing.
 
-A passthrough table gets no view in the server's analytics database, and the
-analytics readers refuse a statement that names one
-(`passthrough_path_unsupported`) by its catalog name or by its BigQuery path,
-quoted or not and with comments between the parts, so the service identity's
-BigQuery attachment, which stays loaded while any service table needs it,
-cannot read it. A statement DuckDB cannot serialize (a `PIVOT` inside a
-subquery) is read with DuckDB's own tokenizer, and also as BigQuery SQL; when
-one of those readings cannot be produced (an unterminated literal in either
-dialect, such as `'a\'` in BigQuery) and the statement mentions a passthrough
-table's name, dataset or table, it is refused rather than read partially. When every BigQuery table reads as passthrough, the attachment is not
-loaded at all.
+A browser sign-in through any other provider (single sign-on, including the
+Okta preset, Microsoft, Keboola, an email link or a password) continues
+straight into the connect flow below when some BigQuery table reads as
+passthrough (an unresolvable mode does not count) and the person has no
+active BigQuery credential: the sign-in redirects to
+`/api/source-credentials/bigquery/connect?next=<target>`, and the callback
+returns to the original target. Where the Google Workspace domain signs in
+through the same identity provider (for example Google federated to Okta over
+SAML), a person already signed in there reaches Google's consent screen
+without a password. Declining consent, or any failure of the step, lands on
+the original target without a credential; sign-in itself never fails because
+of it. The step is offered once per browser session within ten minutes, so it
+never loops.
+
+Anyone reconnecting, or who skipped that step, uses the explicit connect flow:
+
+- **Web:** [My connections](/me/connections) → the BigQuery card →
+  **Connect Google account**. The card shows *Connected*, *Expired* or *Not
+  connected*, the connected account, and a **Disconnect** button.
+- **CLI:** `agnes sources connect bigquery` prints the connect URL and, in a
+  terminal, opens it and waits. `agnes sources status [--json]` and
+  `agnes sources disconnect bigquery` complete the set.
+- **MCP:** `source_credentials_status` (read-only; connecting needs a browser,
+  and disconnecting is deliberately not an agent action).
+- **From a refusal:** `credential_missing` and `credential_expired` carry a
+  `connect_url`, which an agent passes on to the person.
+
+Google asks for consent to `openid`, `email` and
+`https://www.googleapis.com/auth/cloud-platform.read-only` with offline access.
+The callback requires the Google account's verified email to equal the
+person's Agnes email: the domain exactly (letter case aside; a non-ASCII
+domain compared in its IDNA form, and only when it is already in canonical
+form), and the part before `@` ignoring letter case only when it is plain
+ASCII, so a lookalike such as the Kelvin sign `K` never matches `k`; otherwise nothing is stored and the
+page shows `identity_mismatch`. The granted scopes must include the BigQuery
+scope (Google lets a person untick it on the consent screen); otherwise nothing
+is stored, `source_access.connect_refused` is audited with
+`scope_not_granted`, and the page asks the person to connect again and tick
+the BigQuery box. Sign-in applies the same check. The tokens are stored encrypted with the
+instance vault key, are never returned by any API, and are never logged.
+Disconnecting deletes them and revokes the grant at Google (best effort).
+Reconnecting replaces the stored tokens and revokes nothing: Google's revoke
+ends the person's whole grant to the client, which would kill the tokens just
+stored.
+
+The connect flow starts only while some BigQuery connection or table reads
+as passthrough; otherwise it parks nothing and lands on My connections with
+`passthrough_not_enabled` (`enforcement_unresolvable` while the modes cannot
+be worked out). A person can start it six times a minute, counted through the
+coordination backend, so the limit holds across replicas that share it
+(per process with the in-memory backend).
+
+Start the connect flow on the instance's canonical host. A browser that
+arrived through a `DOMAIN_ALIAS` name holds its session cookie on the old host,
+and the callback on the canonical host does not see it.
+
+## How a passthrough read runs
+
+- For every request Agnes resolves the **person** behind it (see
+  [Who counts as a person](#who-counts-as-a-person)), fetches that person's
+  own access token and builds a fresh BigQuery client for that one request.
+  A token is handed out only with at least the read deadline
+  (`data_source.bigquery.query_timeout_ms`, 600 s when it is `0`) plus 60
+  seconds of life left, capped at 30 minutes; otherwise it is refreshed first.
+  A credential stored without a refresh token cannot be refreshed, so once its
+  token has less life left than that it is refused `credential_expired` and
+  the person reconnects, rather than starting a query the token cannot finish.
+  A token that still lapses while the query runs is renewed in place: the
+  client refreshes it through Agnes's single-flight refresh and keeps polling
+  the same job. A renewed token always has at least 5 minutes of life left,
+  because the Google client refuses one with less than 3 minutes 45 seconds;
+  when no such token can be had the read answers `source_unavailable`. A
+  renewal for a read that started before the person reconnected answers
+  `source_unavailable` ("connection was replaced") and never uses the new
+  connection's token. One refresh runs at a time per person and connection, across
+  replicas when coordination is shared: the refreshing process holds a lease
+  of the token-endpoint timeout plus 10 seconds and renews it while Google
+  answers, so a crashed holder blocks the others for at most about 40
+  seconds. Other requests wait for its result with backoff for up to 15
+  seconds, or the read deadline when that is shorter, and then answer
+  `source_unavailable`. Nothing person-scoped is
+  cached in a process-wide client, the BigQuery DuckDB session pool, the
+  analytics connection or the DuckLake reader.
+- The statement runs through BigQuery `jobs.query`. The consent scope is
+  read-only, which `jobs.insert` refuses, so passthrough has no dry run and no
+  byte estimate before execution. Instead BigQuery enforces
+  `maximumBytesBilled` = `data_source.bigquery.bq_max_scan_bytes` (default
+  5 GiB); a query over the cap answers `400 remote_scan_too_large` with no
+  snapshot suggestion. Setting `bq_max_scan_bytes` to `0` disables the cap,
+  and passthrough then has no per-query cost bound at all. The daily byte
+  quota is still checked before the query and charged from the job's
+  statistics afterwards.
+- Every passthrough job is bounded by `data_source.bigquery.query_timeout_ms`
+  (default 600 000 ms; `0` disables it); a shorter deadline from the caller
+  (artifact live data) wins.
+- BigQuery withholds byte statistics for queries over tables with row access
+  policies. Such a query charges nothing to the daily quota and is recorded
+  with `bytes_scanned: null`, never `0`; the per-query cap still applies.
+- Only Google decides that a credential is dead. When Google refuses a
+  refresh as revoked (`invalid_grant`), Agnes marks the stored credential
+  expired, writes `source_access.token_refresh_failed` and answers
+  `credential_expired`. The mark is a compare-and-set on the credential
+  generation the read used, so a credential the person reconnected in the
+  meantime survives: every connect, sign-in capture and reconnect takes a new
+  generation from a database sequence, so a generation never repeats, not
+  even after a Disconnect deletes the row. The mark starts a 60-second
+  cooldown for that generation, kept in memory by each server process
+  (another process or replica does not see it), during which that process
+  refuses it `credential_expired` even if the mark could not be written. An
+  expired credential is refused without calling Google or BigQuery until the
+  person reconnects.
+- A 401 from BigQuery never expires the credential. The client first renews
+  the token and retries; a 401 that survives the renewal moves the stored
+  token's expiry to now (compare-and-set on the generation and on the token
+  BigQuery rejected, so a newer token another replica stored is kept), writes
+  `source_access.credential_rejected` and answers `source_unavailable`, so the
+  next request refreshes the token, and a revoked grant then shows up as
+  `invalid_grant`. A transient
+  refresh failure (Google unreachable) writes `token_refresh_failed` without
+  marking anything; the person gets `source_unavailable` or, while the old
+  token is still valid, their answer.
+- A statement that mixes a passthrough table with another source (a local
+  table, another engine) is refused `cross_source_passthrough_unsupported`:
+  the join would need the service identity's ATTACH. One that mixes it with a
+  service BigQuery table is refused `mixed_enforcement_unsupported` (above).
+- A passthrough table gets no view in the server's analytics database, and
+  the analytics readers refuse a statement that names one
+  (`passthrough_path_unsupported`) by its catalog name or by its BigQuery
+  path, quoted or not and with comments between the parts, so the service
+  identity's BigQuery attachment, which stays loaded while any service table
+  needs it, cannot read it. A statement DuckDB cannot serialize (a `PIVOT`
+  inside a subquery) is read with DuckDB's own tokenizer, and also as
+  BigQuery SQL; when one of those readings cannot be produced (an
+  unterminated literal in either dialect, such as `'a\'` in BigQuery) and the
+  statement mentions a passthrough table's name, dataset or table, it is
+  refused rather than read partially. When every BigQuery table reads as
+  passthrough, the attachment is not loaded at all.
 
 ### Stored results computed under the service identity
 
-While any BigQuery table reads as passthrough, Agnes cannot tell which tables a
-stored result was built from, so it serves none that read BigQuery:
+A materialized parquet of a `service` table, a shared artifact snapshot and a
+service-mode viewer cache entry each record the BigQuery tables they were
+built from: the base tables the service dry run reported and the objects the
+statement named, by physical location. The record is taken from the dry runs
+the build already makes; with no passthrough table anywhere, the materialize
+pass and an artifact refresh dry-run the statement once more to take it. While
+any BigQuery table reads as passthrough, such a result is not served when one
+of the recorded tables is now the physical location of a passthrough row, or
+when it has no record (stored before this check existed, built when a dry run
+failed or could not list its tables, or on the DuckDB app-state backend,
+which keeps no record). A result that read no BigQuery table is unaffected.
 
-| Stored result | While any table reads as passthrough |
+A shared or viewer query over `materialized` BigQuery tables runs on the
+local parquet, so no dry run happens. Its record is the union of those
+materialized tables' own records (plus the dry run's, if it also read a
+`remote` BigQuery table), and it is unknown when any of them is. While the
+query is served, each materialized table it reads must itself still be
+servable. The refusal's hint says "Refresh it" only when a refresh can clear
+it, that is when the result simply has no record yet; when a recorded table
+now reads as passthrough, or a materialized input has no record, the hint says
+a refresh cannot rebuild it. A throttled refresh's answer withholds the row
+counts, truncation flags and errors of withheld results the same way the data
+listing does.
+
+| Stored result | When withheld |
 |---|---|
-| Materialized BigQuery parquet | download, `check-access`, scan, estimate, sample, stored profile, `/api/query` and the MCP per-table lookup (`POST /api/mcp/query-table/{id}`) refuse `passthrough_path_unsupported`; the analytics readers carry the table in the same protected set as a passthrough table, so any other read through them is refused too, and the admin effective-access view does not count its rows. The manifest marks it `server_only`, so `agnes pull` stops downloading it |
-| Shared artifact snapshot that read BigQuery | refused `passthrough_path_unsupported` on the reader host, public and password links, REST and MCP; the data listing withholds its row counts, truncation flags and errors |
-| Viewer cache entry computed in service mode | not served; the viewer's next refresh recomputes it |
+| Materialized parquet | download, `check-access`, scan, estimate, sample, stored profile, `/api/query` and the MCP per-table lookup (`POST /api/mcp/query-table/{id}`) refuse `passthrough_path_unsupported`; the analytics readers (legacy and DuckLake) carry the table in the same protected set as a passthrough table, so any other read through them, hybrid queries included, is refused too, and the admin effective-access view does not count its rows. Built from a passthrough table, the manifest marks it `server_only` and `source_passthrough` and `agnes pull` deletes the local copy; one Agnes has no record for is marked `stored_withheld` but not `server_only`, and `agnes pull` only stops downloading it. When the record cannot be read (a database error), the table is treated as having no record: withheld, never marked `source_passthrough`, and that run of the mirror uploads no BigQuery parquet and deletes nothing. The object-store distribution mirror does not upload a withheld parquet and deletes the object it uploaded earlier, so no signed URL serves it; while the modes cannot be read it mirrors no BigQuery parquet and deletes nothing. Before it publishes a new parquet the materialize pass records the tables the new result reads together with those the current record names, and after the publish it narrows the record to the new ones; if the first write fails the parquet is not published. A run that is refused or fails keeps the previous parquet and record, so a table built only from service tables and already recorded stays served while it runs and after a failure, and a crash between the two writes withholds more, never less. A table with no record yet (its first run after this release) gets none from the first write, so it stays withheld until the second write, or the next good run if that write fails |
+| Shared artifact snapshot | refused `passthrough_path_unsupported` on the reader host, public and password links, REST and MCP; the data listing withholds its counts. The next refresh rebuilds it, or is refused if the statement still reads passthrough data |
+| Viewer cache entry (service mode) | not served; the viewer's next refresh recomputes it |
 
-A result that read no BigQuery table is unaffected. All of them are served
-again once no BigQuery table reads as passthrough.
+The record is Postgres-only (`artifact_data_snapshots.source_bases` and the
+`materialized_result_bases` table, migration `0189_stored_result_bases`, joined
+to the rest of the chain by the empty merge revision
+`0205_merge_stored_result_bases`).
 
 ### Which paths serve passthrough data
 
@@ -483,15 +681,20 @@ whatever mode its neighbours have.
 
 | Path | For a passthrough table |
 |---|---|
-| `POST /api/query`, `agnes query`, MCP `query`, artifact live data in viewer mode, data apps in viewer identity | refused `409 passthrough_reads_unavailable` |
-| `GET /api/v2/sample/{table_id}` (`agnes describe`, MCP `describe`) | refused `409 passthrough_reads_unavailable`; never cached |
+| `POST /api/query`, `agnes query`, MCP `query` | runs as the person |
+| Artifact live data, viewer mode | runs as the viewer |
+| Data apps in viewer identity | run as the viewer inside Agnes; the app receives the rows, never the credential (refused inside a refused session and under view-as, below) |
+| `GET /api/v2/sample/{table_id}` (`agnes describe`, MCP `describe`) | runs as the person; a billed `jobs.query` with the same cap, never cached |
 | `POST /api/v2/scan`, `/api/v2/scan/estimate`, `agnes snapshot create`, `agnes query --remote --auto-snapshot` | refused `local_copy_forbidden`: a snapshot is a copy |
-| Artifact live data, shared (owner) mode | refused `passthrough_path_unsupported` when the artifact reads a passthrough table: shared data needs a service account (a later phase) |
-| A `materialized` BigQuery table that reads as passthrough (only present if the write check was bypassed) | not materialized; every read refused `passthrough_path_unsupported`, including its stored profile (`agnes explore`), re-profiling and the access-policy builder's sample values |
-| `POST /api/mcp/query-table/{id}` | refused `passthrough_path_unsupported` |
-| `POST /api/query/hybrid` with `register_bq` | a sub-query that reads a passthrough table, `INFORMATION_SCHEMA` or a dataset metadata table (`__TABLES__`, `__TABLES_SUMMARY__`) is refused `passthrough_path_unsupported`; service sub-queries run, checked as under [Service statements](#service-statements-while-any-table-reads-as-passthrough). If the modes cannot be read, every `register_bq` is refused. The main `sql` is refused `passthrough_path_unsupported` before the analytics database is opened when it names a passthrough table by catalog name or BigQuery path (read as described under [Reading a passthrough table](#reading-a-passthrough-table)), or, while any table reads as passthrough, a BigQuery path (`bq.<dataset>.<table>`) that no `remote` BigQuery table reads in the data project the `bq` catalog is attached to, such as an unregistered view over a passthrough table (a table's `bucket` label, a `materialized` table or a table pinned to another project does not count); through the BigQuery extract's catalog (`bigquery.<name>`, `bigquery.main.<name>`) only a table that may be read now: a service `remote` table, or a `materialized` table whose stored result is not withheld (while any table reads as passthrough, no BigQuery `materialized` table is), each by its catalog name. A registry id (`bigquery.<id>`) and every other `bigquery.` name are refused, and the read guard refuses a passthrough or withheld table's id under `bigquery.` on its own |
-| Admin access-policy preview (`/policy/preview`, `/preview-groups`, `/preview-matrix`) | refused; preview runs under the service identity |
-| Schema and catalog metadata (`/api/v2/schema`, catalog pages) | still the service identity: metadata, not rows |
+| Artifact live data, shared (owner) mode | refused `passthrough_path_unsupported` when the artifact reads a passthrough table: shared data needs a service account (a later phase); use viewer mode. A snapshot stored before the change is refused too, on the reader host, public and password links, REST and MCP, and the reader host's data listing (`GET /p/{share_id}/data`) withholds its row counts, truncation flags and errors |
+| Artifact viewer-mode cache | an entry cached while the artifact's tables read as `service` is not served once one of them reads as passthrough; the viewer's next refresh recomputes it as the viewer |
+| A `materialized` BigQuery table that reads as passthrough (only present if the write check was bypassed) | not materialized; every read refused `passthrough_path_unsupported`, including its stored profile (`agnes explore`), re-profiling and the access-policy builder's sample values; a shared artifact over it is refused like one over a remote table |
+| Data apps in owner identity, agent PATs | refused `principal_unresolvable`: a service credential, not a person |
+| `POST /api/mcp/query-table/{id}` | refused `passthrough_path_unsupported`; use `/api/query` or MCP `query` |
+| `POST /api/query/hybrid` with `register_bq` | a sub-query that reads a passthrough table, `INFORMATION_SCHEMA` or a dataset metadata table (`__TABLES__`, `__TABLES_SUMMARY__`) is refused `passthrough_path_unsupported`; service sub-queries run, checked as under [Service statements](#service-statements-while-any-table-reads-as-passthrough). If the modes cannot be read, every `register_bq` is refused. The main `sql` is refused `passthrough_path_unsupported` before the analytics database is opened when it names a passthrough table by catalog name or BigQuery path (read as described under [How a passthrough read runs](#how-a-passthrough-read-runs)), or, while any table reads as passthrough, a BigQuery path (`bq.<dataset>.<table>`) that no `remote` BigQuery table reads in the data project the `bq` catalog is attached to, such as an unregistered view over a passthrough table (a table's `bucket` label, a `materialized` table or a table pinned to another project does not count); through the BigQuery extract's catalog (`bigquery.<name>`, `bigquery.main.<name>`) only a table that may be read now: a service `remote` table, or a `materialized` table whose stored result is not withheld (see [Stored results computed under the service identity](#stored-results-computed-under-the-service-identity)), each by its catalog name. A registry id (`bigquery.<id>`) and every other `bigquery.` name are refused, and the read guard refuses a passthrough or withheld table's id under `bigquery.` on its own |
+| Admin access-policy preview (`/policy/preview`, `/preview-groups`, `/preview-matrix`) | refused; preview runs under the service identity. Run `agnes query` (or ask in chat) as that user |
+| `agnes pull` (and `agnes update`) | removes local copies of BigQuery data; see below |
+| Schema and catalog metadata (`/api/v2/schema`, catalog pages) | still the service identity in Phase 1: metadata, not rows |
 
 `/api/query/hybrid` additionally refuses, in every mode, any statement that
 calls `bigquery_query`, `bigquery_scan`, `query` or `query_table`, because a
@@ -501,6 +704,200 @@ admins too, any call to a BigQuery extension function (`bigquery_query`,
 `bigquery_scan`, `bigquery_execute`, `bigquery_jobs` and every other
 `bigquery_*` function): it would run under the service identity without the
 checks above.
+
+### Local copies on analysts' machines
+
+The manifest marks every table the caller may read whose local copy would
+hold passthrough data: a passthrough table, and a `materialized` one built
+from a passthrough table, by its lineage record or, when it has none, because
+its query names one (`source_passthrough: true` on its entry, and a
+top-level `source_passthrough: {"bigquery": [ids and names]}`, absent when
+there are none). A `materialized` table that is withheld only because Agnes
+has no record of which tables it was built from, and whose query names no
+passthrough table, is marked separately
+(`stored_withheld: true` on its entry, top-level `withheld_stored: [ids and
+names]`): `agnes pull` does not download it and does not delete the copy it
+already has. On its next run `agnes pull` (also run by `agnes update` at
+session start) deletes:
+
+- local parquets of the tables marked `source_passthrough`;
+- snapshots of those tables;
+
+and moves snapshots it cannot attribute to a table in the manifest (such as
+one made with `agnes snapshot create --from-query`, which may hold BigQuery
+rows) into `user/snapshots/.passthrough-quarantine/<UTC timestamp>/`. Nothing
+there is deleted; move a snapshot back into `user/snapshots/` if it came
+from another source. The move runs on the first pull that sees a passthrough
+table, on the first pull that sees one after a pull that saw none (service
+mode was back, so BigQuery snapshots could be made again), and on a pull
+whose set of passthrough tables is larger than the previous pull's. Each move
+takes only unattributed snapshots fetched since the previous move
+(`bigquery_passthrough_swept_at` in the sync state, with
+`bigquery_passthrough_seen` and `bigquery_passthrough_keys`), so a snapshot
+moved back by hand is not moved again. While the passthrough set stays the
+same, BigQuery snapshots are refused, so a new unattributed one comes from
+another source and stays. A switch to service mode and back with no pull in
+between leaves no trace the workspace can see; the next pull deletes the
+snapshots of passthrough tables it can attribute, but not an unattributed one
+made in that window.
+
+`agnes pull` changes nothing locally unless the server decided: when the
+server cannot read the modes, or cannot build any of the manifest's
+`data_packages`, `direct_tables`, `memory_domains` or `knowledge_artifacts`
+sections, `GET /api/sync/manifest` answers `503` (`enforcement_unresolvable`
+or `manifest_unavailable`, with `Retry-After`), and `agnes pull` exits
+non-zero, deletes and moves nothing (parquets, snapshots, knowledge corpora
+and digests alike), and says to retry.
+
+A CLI older than this release does not know `stored_withheld`. Because such
+a table is not marked `server_only`, the older CLI does not delete its local
+copy; when that copy is out of date it tries to download the new one, the
+download is refused, and the pull exits non-zero until `agnes update` brings
+the CLI up to date.
+
+Each move of unattributed snapshots goes into a folder of its own,
+`user/snapshots/.passthrough-quarantine/<UTC timestamp>-<random suffix>/`,
+holding each snapshot's `.parquet` and `.meta.json`; a later move never
+writes into an earlier folder. Nothing reads from it: `agnes snapshot list`
+does not show those snapshots and queries cannot reach them, though
+`agnes disk-info` counts their size. To keep one, move both of its files back
+into `user/snapshots/`; the next `agnes pull` registers it again. To discard
+them, delete the folder.
+
+It prints one line naming what it removed and, separately, the snapshots it
+moved and where. The same names appear in `agnes pull --json`
+(`passthrough_removed`, with the moved ones also in
+`passthrough_unattributed`, and `passthrough_quarantine` naming the
+directory), the `agnes update` run report and the stdio MCP `pull` result.
+Copies made outside the workspace (an export, a CSV, a file an agent wrote)
+are not found; neither is anything on a machine that never runs the CLI
+again.
+
+## Who counts as a person
+
+A passthrough read needs exactly one person. These are refused
+`principal_unresolvable`:
+
+- service accounts and system identities;
+- agent PATs and hosted data-app (`data-app:<slug>`) tokens;
+- users authenticated by the Keboola `X-StorageApi-Token` header;
+- an admin using view-as, on the main host and on the artifact reader host
+  alike: the view-as actor travels with the request (the main host's
+  identity, the reader host's data token) to the check, cached viewer rows of
+  a passthrough artifact are not served under view-as, and no data-app
+  viewer token is minted while any BigQuery table reads as passthrough;
+- a co-session (shared) credential.
+
+A plain user PAT and a browser session are the person. An agent run by
+someone other than its owner reads with the **running** person's credential;
+a scheduled run reads as the schedule's owner.
+
+### Chat sessions
+
+Every chat session records the credential that started it. Reads inside a
+session whose origin is refused answer `principal_unresolvable` with a
+`session_origin` field and a hint:
+
+| Origin | Passthrough reads |
+|---|---|
+| web chat (`session`), user PAT (`user_pat`), schedule (`schedule`), a Slack direct message (`slack_dm`) | allowed, as the person |
+| started by an agent PAT (`agent_pat`) | refused |
+| routed or service Slack thread (`slack_routed`), which answers everyone in a channel as the agent's owner | refused; ask in a direct message |
+| a Slack channel thread (`slack_thread`), even one a person started: everyone in the channel reads it | refused; ask in a direct message |
+| driven by anyone other than the person who started it (`foreign_driver`) | refused from then on, including the starter's own later turns |
+| shared by its starter with someone else (`shared`, set by an invite) | refused from then on |
+| started by an agent webhook trigger (`webhook`) or an artifact watch (`artifact_watch`) | refused; nobody is asking in person. Ask the question yourself in a new conversation |
+| service credential (`service`) | refused |
+| sessions with no recorded origin | mapped by surface: web chat reads as `session`, a Slack direct message as `slack_dm`; agent-API and other API sessions, Teams and Slack threads are refused |
+| any other value (`unknown`), including an origin a background job carried that is not in this table | refused |
+
+The origin only moves toward refused: an agent PAT that posts a turn,
+approval or answer into a person's session marks it `agent_pat`, and it stays
+so. A delegated child session inherits its parent's origin, and so do a co-session forked from a conversation and a private copy forked from a co-session.
+The allowed origins are a fixed list; anything not on it is refused, so a
+new surface or a new way of starting a session reads nothing as a person
+until it is added.
+
+Related guards:
+
+- A credential minted for one chat session cannot drive a different session
+  (`403 session_credential_mismatch` on messages, approvals, questions, chat
+  tickets and join tickets).
+- The artifact reader-host handoff and embed codes refuse chat-session and
+  MCP-connector tokens (`403 handoff_needs_session`,
+  `403 embed_codes_interactive_only`); open the artifact in your own browser.
+- A viewer-identity data app previewed from inside a refused session is
+  refused, and the viewer token carries the session so a session refused later
+  is refused at read time too.
+- Artifact viewer-mode data backed by BigQuery, cached rows included, is
+  checked against the session before it is served.
+
+### Private sessions
+
+A read under a person's delegated credential is allowed outside any chat
+session for a caller who is that person (`/api/query`, `agnes query`, MCP
+`query` outside chat, `/api/v2/sample`), and inside a chat session only when
+the session is **private**: only its starter can read it, drive it or receive
+its results. One `UPDATE … RETURNING` marks the session private
+(`chat_sessions.private_since`) once the credential's token is in hand and
+before any BigQuery job starts, so before any result exists, and the mark is
+never removed. A read refused before that point (no credential, an expired
+one) leaves the session as it was, so it can still be shared. The read is allowed
+only when, in that same statement:
+
+1. the person reading is the session's starter;
+2. the session's origin reads as a person (the allowed list above);
+3. it is not a co-session and nobody but the starter is a live participant;
+4. it has no agent, or the agent's owner is the starter (a grantee's session
+   on someone else's agent is readable by that owner and its agent PAT, so it
+   is never private);
+5. it is not a Slack channel thread;
+6. it is not a delegated child (`@delegate`), or the session it was delegated
+   from is itself private to the same starter. A child's read claims an
+   eligible parent in the same transaction, so the answer it hands back lands
+   in a session only the starter can read; a child under a parent that can
+   never be private (someone else's shared agent, a shared or co-driven
+   conversation) cannot read as the person at all. A child whose parent is
+   not recorded (created before this rule) is refused.
+
+Otherwise the read is refused `403 session_not_private`. The claim is checked
+again when BigQuery returns, before the rows are released. When two first
+reads race, exactly one marks the session and writes the
+`source_access.session_private` audit row.
+
+Delegation (`POST /api/v1/agents/{slug}/delegate`, the in-session
+`@delegate` tool) follows the same rule in both directions:
+
+- A private session may delegate only to the starter's own agent. Delegating
+  to someone else's agent is refused before the child is created, with
+  `status: "denied"` and `reason: "session_private"` in the result body, so
+  no message written from the private transcript reaches a session that
+  agent's owner or its PAT can read.
+- The child of a private session is created private, in the same insert,
+  before any message is written to it.
+- The delegated answer is handed back only while the relation still holds:
+  a child that is private returns its answer only to a parent private to the
+  same starter; otherwise the result is `denied` with
+  `reason: "session_not_private"` and no answer.
+
+| Entry point | Private session | Answer |
+|---|---|---|
+| `GET /api/v1/sessions/{id}`, `/artifacts`, `/artifacts/{aid}`, and every drive route (`/messages`, approvals, questions, cancel, delete) | caller is not the starter (an agent PAT counts as its agent's owner), or an admin viewing as the starter | `404 session_not_found`, as for any session the caller cannot see |
+| `GET /api/chat/sessions/{id}/messages`, `/next-actions/memory`, and every session file route under `/api/chat/sessions/{id}/files` | an admin viewing as the starter | `404` |
+| `POST /api/chat/{id}/invite` | the conversation to share | `403 session_private`; sharing a conversation that is not private first marks it `shared`, so a later delegated read in it is refused |
+| `POST /api/chat/{id}/join-ticket`, WebSocket `/api/chat/sessions/{id}/join`, `POST /api/chat/{id}/fork` by anyone but the starter | | `403 session_private` (the WebSocket closes `4403 session_private`). These routes act on a co-session, which can never be private, so they are a second line behind the claim |
+| `POST /api/v1/agents/{slug}/delegate` | the target agent is not the starter's own | `200` with `status: "denied"`, `reason: "session_private"`; no child session is created |
+| Agent run close (web chat, `/responses`, background jobs) | | the run's `summary` and its `outcome` (the validated `response_format` answer) are not stored; status, tokens and cost are |
+| Conversation corpus (`GET /api/admin/conversations/corpus`, the push sink, session facets) | | the session is left out |
+
+A web co-drive participant's turn marks the session `foreign_driver`, as the
+API drive path does, so a delegated read in it is refused from then on; the
+participant's existence already keeps the session from becoming private.
+The mark is one conditional update that leaves a private session alone: a
+drive that races the first delegated read either marks the session first (and
+the read is refused `session_not_private`) or finds it private and is refused
+`403 session_private` (the WebSocket closes `4403 session_private`) before its
+turn is delivered.
 
 ## Refusals
 
@@ -512,15 +909,29 @@ Every refusal has the same shape (HTTP 403 unless noted):
 
 REST returns it as `detail`; the CLI and MCP tools show the reason and the
 hint. Each refusal returned to an API caller writes a `source_access.refused`
-audit row.
+audit row. Two places consume a refusal without that row: a data-app
+WebSocket closes with code 4403, and chat selection grounding drops the
+query.
 
 | Reason | When | Next step |
 |---|---|---|
+| `credential_missing` | the person never connected | connect (`connect_url` in the body), then retry |
+| `credential_expired` | Google refused to refresh the grant (revoked, or killed by session control) | reconnect (`connect_url`), then retry |
+| `principal_unresolvable` | no single person behind the request (service credential, agent PAT, refused chat session, view-as) | make the request as a signed-in person, or start a new conversation of your own |
+| `session_not_private` | a delegated read inside a chat session that cannot be private to the reader: shared, co-driven, joined, someone else's agent, a Slack channel thread, a delegated child whose parent cannot be private to the same person, or a reader who is not the starter (see [Private sessions](#private-sessions)) | start your own conversation and ask there |
+| `session_private` | sharing, joining or forking a conversation that already read data as its starter, or delegating from it to someone else's agent (a `denied` delegation result, not an HTTP error) | only the starter can use it; start a new conversation to share or to ask that agent |
+| `identity_mismatch` | at connect: the Google account is not the Agnes account (shown on [My connections](/me/connections) as `connect_error=identity_mismatch`, not as a JSON body) | connect the Google account that matches your sign-in |
+| `cross_source_passthrough_unsupported` (400) | a passthrough table mixed with another source in one statement | query the BigQuery tables on their own |
 | `enforcement_unresolvable` (503, `Retry-After`) | Agnes cannot work out the table's mode right now (see [When a mode cannot be worked out](#when-a-mode-cannot-be-worked-out)); nothing ran | retry; if it persists, an admin checks the BigQuery connections and the table's mode |
-| `passthrough_reads_unavailable` (409) | a live read of a passthrough table; reading as the person is not enabled on this instance | ask an admin to switch the table or its connection back to `service` |
 | `mixed_enforcement_unsupported` (400) | passthrough and service BigQuery tables in one statement; `passthrough_tables` and `service_tables` name them | split the query, or ask an admin to give the tables one mode |
-| `local_copy_forbidden` | a snapshot, scan or estimate of passthrough data (409 when registering a `materialized` table that would read as passthrough) | use `agnes query` |
-| `passthrough_path_unsupported` | a path that would read a passthrough table as the service identity (per-table MCP lookup, hybrid registration, policy preview, shared artifact data, a `materialized` BigQuery table, a stored result, a DuckLake file catalog, a statement the analytics reader would serve), or a service statement BigQuery reports reading one (`tables` names it) or cannot list the tables of | the hint names the supported path |
+| `local_copy_forbidden` | a snapshot, scan or estimate of passthrough data (409 when registering a `materialized` table that would read as passthrough) | use `agnes query`; results are not stored on your machine |
+| `passthrough_path_unsupported` | a path that would read a passthrough table as the service identity (per-table MCP lookup, hybrid registration, policy preview, shared artifact data, a `materialized` BigQuery table, a DuckLake file catalog, a statement the analytics reader would serve), or a service statement BigQuery reports reading one (`tables` names it) or cannot list the tables of | the hint names the supported path |
+| `protected_in_source` | BigQuery denied the read; `object` names the table, `columns` the policy-tagged columns, `required_role` a missing project role | drop the named columns (`SELECT * EXCEPT (…)`), or ask the data owner for access |
+| `source_unavailable` (502) | BigQuery or Google's token endpoint could not be reached, or another request's refresh of the same credential did not finish in time, or BigQuery still rejected the token after renewing it (the next request refreshes it); or Google refused the read because the connection's scope does not cover it (`ACCESS_TOKEN_SCOPE_INSUFFICIENT`, hint says so) | retry later; for a scope refusal ask the administrator (connect and sign-in store a credential only when the BigQuery scope was granted) |
+
+`protected_in_source` is what lets an agent recover from a `SELECT *` over a
+policy-tagged column: the body names the column, and the retry with
+`EXCEPT (…)` returns the rows the person may see.
 
 Admin writes that change a mode answer `409` with the same shape:
 `passthrough_blocked_by_materialized` (`tables`),
@@ -545,13 +956,45 @@ id.
 
 ## Limits and trade-offs
 
-- **No reads as the person yet.** A passthrough table is refused on every
-  path until delegated reads are enabled.
 - **No shared or materialized copies.** Snapshots, scans and `materialized`
-  BigQuery tables are unavailable for passthrough tables, and stored results
-  that read BigQuery are withheld while any table reads as passthrough.
-- **No statement that reads passthrough and service BigQuery tables
-  together.**
+  BigQuery tables are unavailable. Large analyses run in BigQuery, bounded by
+  the per-query cap.
+- **What a person was shown persists per person.** Passthrough reads are
+  not copied anywhere shared, but these person-scoped stores keep them:
+  - **Chat history.** The rows a person was shown stay in the tool results
+    of their chat messages on the server. Later BigQuery revocations do not
+    remove them.
+  - **Server-side session corpora.** Session analysis and other features
+    that read chat history read these rows as well, except that a private
+    session is left out of the conversation corpus export and the session
+    facet walk.
+  - **The per-viewer artifact cache.** Viewer-mode live data is cached per
+    viewer for two refresh intervals of the artifact. Until the entry
+    expires it can still be served to that viewer, even after BigQuery
+    revoked them.
+  - **Uploaded Claude Code transcripts.** `agnes push` uploads them, and
+    they can hold a person's passthrough results. This is an accepted limit
+    of this phase.
+- **Delegated reads only in private sessions.** A shared conversation,
+  someone else's shared agent, a Slack channel thread and a delegated child
+  of any of these cannot read as a person at all (`session_not_private`); a
+  session that did read as its starter stays private to them for good, and
+  can delegate only to the starter's own agents. An admin viewing as the
+  starter cannot open it either. See [Private sessions](#private-sessions).
+- **Two features can still carry one person's rows to other people.** Neither
+  is refused in this phase; tracking where a row came from (provenance) is a
+  later phase:
+  - **Agent memory notebooks.** In a private session on the starter's own
+    agent, with `memory_write_mode` `auto` or `propose`, the run can write a
+    note holding those rows, and active notes are put into every later run of
+    the agent, for every other caller the owner shares it with.
+  - **Published artifacts and static content.** An agent can build an
+    artifact from the person's rows in their private session and publish it
+    to groups or a public link.
+- **No pre-execution estimate.** The cost guard is BigQuery's own
+  `maximumBytesBilled`. A sample bills a real query.
+- **No cross-source joins** with a passthrough table in one statement, and no
+  statement that reads passthrough and service BigQuery tables together.
 - **A service view over a passthrough table is refused.** BigQuery reports a
   view as its base tables, so a service view cannot serve a table that reads
   as passthrough. A service view over another passthrough *view*'s base
@@ -559,6 +1002,18 @@ id.
 - **One BigQuery project is queried.** A table pinned to a non-default
   BigQuery connection takes that connection's mode but reads the default
   connection's project or its own `bq_fqn`.
+- **No shared identity.** Shared artifact live data, owner-identity data
+  apps, agent PATs and routed Slack threads cannot read passthrough BigQuery
+  until service accounts granted by an admin arrive in a later phase.
+- **Schema metadata** is still read under the service identity, so table and
+  column names are visible to anyone Agnes grants the table to.
+- **Viewer-identity data apps** read passthrough tables with the viewer's own
+  login, through Agnes: the delegated credential never reaches the container,
+  but the app's code receives exactly the rows the viewer may read and
+  decides where they go. That is inherent to viewer mode; publish only apps
+  you trust.
+- **Daily byte quota** under-counts queries over row-level-security tables,
+  because BigQuery does not report their bytes.
 - **Non-admins name tables by catalog name** on the service path while any
   table reads as passthrough: backticks, multi-part table names and project
   numbers are refused, and so is a correlated array path written as a table.
@@ -567,13 +1022,60 @@ id.
   `CHANGES`, `ML.EVALUATE`, `ML.TRANSFORM`, `ML.ENTITY_FEATURES_AT_TIME`,
   `OBJ.FETCH_METADATA`, `EXTERNAL_OBJECT_TRANSFORM`, and a table-valued
   function given a `TABLE x` argument it cannot read.
+- **Results stored before passthrough was turned on are withheld** until the
+  next materialize or refresh records what they were built from. A
+  materialized table's first run after this release keeps it withheld until
+  the run's record is written after the publish.
+- **A statement can straddle a publish.** The read-time gate checks a
+  materialized table's record before the statement reads its parquet, and
+  the two are not one atomic step, so a statement checked just before a
+  materialize run publishes can read the new parquet by milliseconds. The new
+  SQL is itself refused if it reads a passthrough table, so this matters only
+  when a base table changes mode during that run.
 
 ## Audit
 
 | Action | Written when |
 |---|---|
+| `source_access.connect` / `source_access.connect_refused` | a person connected, or a connect callback or Google sign-in was refused for a security reason; `params.source` on `connect` is `connect` or `google_sign_in` |
+| `source_access.disconnect` | a person disconnected |
+| `source_access.session_private` | a chat session became private to its starter before its first delegated read (`resource` names the session) |
+| `source_access.token_refresh_failed` | a refresh failed: a revoked grant (the credential is marked expired) or a transient failure (nothing is marked) |
+| `source_access.credential_rejected` | BigQuery rejected the person's token during a read even after renewing it; `params.invalidated` says whether the stored token's expiry was moved to now so the next request refreshes it (false when a reconnect won the race, another replica had already stored a newer token, or the write failed). The credential is never marked expired by this |
 | `source_access.materialize_skipped` | the materialize pass skipped a `materialized` BigQuery table because it reads as passthrough |
 | `source_connection.create` / `.update` / `.delete` | a BigQuery connection change; `params.enforcement_mode` holds `{before, after}` when the mode changed, `params.tables_widened` how many tables moved from passthrough to service |
 | `instance_config.update` / `instance.configure` | a `/admin/server-config` save or a `/api/admin/configure` call that moved the BigQuery data project and tables from passthrough to service (confirmed with `confirm_widen`) also records `params.tables_widened` |
 | `update_table` / `unregister_table` | a table edit or unregistration that moved tables from passthrough to service (confirmed with `confirm_widen`) also records `params.tables_widened` and `params.widened_tables` |
 | `source_access.refused` | any refusal above |
+
+A passthrough query's `query.remote` row carries `credential: "delegated"`,
+the BigQuery job id and the bytes billed.
+
+## Verification
+
+`tests/e2e/source_permissions/test_bigquery_passthrough_e2e.py` runs against a
+provisioned sandbox project (five persona service accounts, row access
+policies, policy tags, masking and authorized views; scripts under
+`docs/superpowers/maps/source-permissions/sandbox/bigquery/`). It checks every
+persona against the expected matrix, the `SELECT *` → `EXCEPT` recovery, 60
+concurrent mixed queries from all personas on eight threads with no cross-persona
+result, and an expired credential refused without touching the service
+identity. With a second and third BigQuery connection (one `service`, one
+`passthrough`) it also checks: a statement over both modes refused before any
+job runs; a passthrough table under a `service` default read as each person;
+a service view over an unregistered base table, and one sharing its base
+table with a passthrough view, run on the service identity; a passthrough
+view named by its physical path next to a service view refused in three
+spellings; a project number in place of the project ID refused in three
+spellings (after a live dry run proves BigQuery resolves it); a backticked
+path after a range variable of the same name refused as the table BigQuery
+reads; a non-admin reading a service view by its catalog name, and refused for
+physical paths; a service view over a passthrough base table refused, both when the
+statement names that table and when only the dry run reports it (with a live
+object-type lookup); and a wildcard path refused. The service identity there is the `shared` persona with the
+`cloud-platform` scope, since the service path dry-runs. It runs only when `AGNES_E2E_BQ_SANDBOX_PROJECT` names the sandbox
+project (`AGNES_E2E_BQ_SANDBOX_LOCATION` defaults to `us-central1`) and mints
+persona tokens through the IAM Credentials `generateAccessToken` call with the
+production scope, `cloud-platform.read-only`, authorized by the controller's
+`gcloud auth print-access-token` (the controller needs
+`roles/iam.serviceAccountTokenCreator` on the persona accounts).

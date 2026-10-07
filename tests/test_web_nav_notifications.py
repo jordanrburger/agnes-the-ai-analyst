@@ -80,3 +80,35 @@ def test_the_spa_shell_reads_the_unread_count_off_the_event_loop(seeded_app, mon
     assert resp.status_code == 200, resp.text
     assert 'aria-label="Notifications — 3 unread"' in resp.text
     assert on_loop and not any(on_loop)
+
+
+def test_the_bell_sits_in_the_account_row_between_the_name_and_help(seeded_app, monkeypatch):
+    import app.web.router as router_mod
+
+    monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
+    monkeypatch.setattr(router_mod, "_notifications_unread_count", lambda user: 3)
+    page = seeded_app["client"].get("/dashboard", headers=_auth(seeded_app["analyst_token"])).text
+    rail = page.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
+    account = rail.split('class="rail-account"', 1)[1]
+    assert account.index('id="userMenu"') < account.index('id="nav-notifications"') < account.index('id="railHelpMenu"')
+    assert "nav-notifications" not in rail.split('class="rail-foot"', 1)[0], "the bell is not a row in the main list"
+    assert 'class="rail-collapse-toggle has-unread"' in rail, "the closed phone bar shows that something is unread"
+    assert 'aria-label="Menu — unread notifications"' in rail, "screen readers hear the dot too"
+
+    monkeypatch.setattr(router_mod, "_notifications_unread_count", lambda user: 0)
+    quiet = seeded_app["client"].get("/dashboard", headers=_auth(seeded_app["analyst_token"])).text
+    assert 'class="rail-collapse-toggle has-unread"' not in quiet
+
+
+def test_the_bell_is_an_icon_with_its_count_on_the_corner():
+    from pathlib import Path
+
+    css = Path("app/web/static/css/rail.css").read_text(encoding="utf-8")
+    wide = css.split("@media (min-width: 1025px) {", 1)[1].split("\n}\n", 1)[0]
+    bell = wide.split(".rail:not(.rail-icon-mode):not(.rail-topbar) .rail-account > .rail-bell {", 1)[1].split("}", 1)[
+        0
+    ]
+    assert "order: 1;" in bell and "width: 26px;" in bell
+    badge = wide.split(".rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell .rail-i-attn {", 1)[1].split("}", 1)[0]
+    assert "position: absolute;" in badge
+    assert ".rail.rail-icon-mode .rail-account > .rail-bell { order: 1; }" in css, "collapsed, the bell tops the stack"

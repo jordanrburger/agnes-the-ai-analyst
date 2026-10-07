@@ -116,6 +116,7 @@ from cli.commands.explore import explore_app
 from cli.commands.graph import graph_app
 from cli.commands.hook import hook_app
 from cli.commands.global_scope import global_app
+from cli.commands.telemetry import telemetry_app
 from cli.commands.glossary import glossary_app
 from cli.commands.init import init_app
 from cli.commands.issue import issue_app
@@ -139,6 +140,7 @@ from cli.commands.semantic_model import semantic_model_app
 from cli.commands.setup import setup_app
 from cli.commands.skills import skills_app
 from cli.commands.snapshot import snapshot_app
+from cli.commands.sources import sources_app
 from cli.commands.stack import stack_app
 from cli.commands.status import status_app
 from cli.commands.statusline import statusline_app
@@ -562,6 +564,7 @@ app.add_typer(disk_info_app, name="disk-info", rich_help_panel=_PANEL_DATA_QUERI
 # of #412). Bare top-level command, same shape as `query`/`describe`/`sample`.
 app.command("watch", rich_help_panel=_PANEL_DATA_QUERIES)(watch_command)
 app.add_typer(pull_app, name="pull", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(sources_app, name="sources", rich_help_panel=_PANEL_DATA_QUERIES)
 
 # --- Semantics & Knowledge ---
 app.add_typer(semantic_model_app, name="semantic-model", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
@@ -603,6 +606,7 @@ app.add_typer(my_stack_app, name="my-stack", rich_help_panel=_PANEL_LIBRARY_STAC
 app.add_typer(store_app, name="store", rich_help_panel=_PANEL_LIBRARY_STACK)
 app.add_typer(refresh_marketplace_app, name="refresh-marketplace", rich_help_panel=_PANEL_LIBRARY_STACK)
 app.add_typer(global_app, name="global", rich_help_panel=_PANEL_LIBRARY_STACK)
+app.add_typer(telemetry_app, name="telemetry", rich_help_panel=_PANEL_LIBRARY_STACK)
 
 # --- Publishing & Apps ---
 app.add_typer(artifact_app, name="artifact", rich_help_panel=_PANEL_PUBLISHING_APPS)

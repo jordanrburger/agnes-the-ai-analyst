@@ -155,6 +155,18 @@ The Overview separates what needs a person from what only informs.
   purchase that stays unresolved past `wallet.unresolved_alert_minutes`
   (overdue settlement). It cannot be dismissed. It leaves the list when the
   condition ends, and it says what to do next.
+- **While reconciliation is delayed or halted** there is one item for it, not
+  one per consequence: it says how long {{ brand }} has not checked the
+  wallet's payments, how many signed purchases (and how much) it cannot
+  confirm in the meantime, why the last check failed when it knows, and that
+  an {{ brand }} administrator must restore checking. Not being able to
+  confirm a payment says nothing about whether it succeeded or failed. The
+  item turns urgent once the delay exceeds
+  `wallet.reconciliation_urgent_minutes` (240 by default) or when a purchase
+  was already overdue before checking stopped. A separate overdue-settlement
+  item ("N purchases not confirmed on chain") appears only while
+  reconciliation is current, because only then is a missing payment a real
+  payment problem.
 - **A notice about a condition** is the message {{ brand }} raised when such a
   state began: a low balance, a purchase that stays signed, a halted
   reconciliation, an RPC that points at the wrong chain, a paid Purchased
@@ -316,8 +328,15 @@ The same for the current calendar month, UTC.
 The check that {{ brand }}'s books and the chain agree. Opening balance, plus
 deposits, minus settled purchases and outflows nobody can explain, plus or
 minus adjustments, gives the closing balance, which is compared with the
-balance the chain reports. The status is current, delayed (the last check is
-older than `wallet.reconciliation_stale_minutes`, 30 by default) or halted.
+balance the chain reports. The status is current, delayed (the last check, or
+the last block it has read, is older than `wallet.reconciliation_stale_minutes`,
+30 by default) or halted. "Payments checked through" is the time of that last
+block: a check that runs but is still catching up with the chain is delayed,
+not current. When the last check failed, the page says why in plain words:
+the blockchain data provider refuses the queries as too large, accepts
+queries too small to catch up, is not answering, is not configured, or the
+job failed internally. These are causes for an {{ brand }} administrator to
+fix on the server, not something to change in the wallet.
 
 The unreconciled difference (chain minus ledger) is shown only while the
 status is current. A non-zero difference then usually means movements

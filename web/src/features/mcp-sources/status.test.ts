@@ -12,6 +12,7 @@ function source(patch: Partial<MCPSource>): MCPSource {
     enabled_tool_count: 0,
     auth_method: 'none',
     has_vault_secret: false,
+    has_env_secret: false,
     has_credential: false,
     url_policy_verdict: null,
     ...patch,

@@ -37,10 +37,16 @@ def _enqueue(env, key, kind, payload):
     return _rows(env, "SELECT id FROM wallet_notices WHERE dedupe_key = :k", k=key)[0]["id"]
 
 
+
+def _run_with_chain_at(env, now):
+    chain = env["chain"]
+    chain.add_block(chain.finalized + 1, timestamp=int(now.timestamp()))
+    _run(env, now=now)
+
 def test_purchase_notice_resolves_itself_when_the_purchase_leaves_signed(env):
     _run(env)
     purchase = _signed(env)
-    _run(env, now=datetime.now(UTC) + timedelta(minutes=16))
+    _run_with_chain_at(env, datetime.now(UTC) + timedelta(minutes=16))
     assert len(_unresolved(env, "purchase.unresolved")) == 1
     assert env["repo"].mark_released(purchase["id"], "canceled")
     _run(env)
@@ -201,7 +207,7 @@ def test_signed_alert_clock_starts_at_signing_not_reservation(env):
     assert _all(env, "purchase.unresolved") == []
     with env["engine"].begin() as conn:
         conn.execute(sa.text("UPDATE wallet_purchases SET signed_at = NULL WHERE id = :i"), {"i": purchase["id"]})
-    _run(env, now=datetime.now(UTC) + timedelta(minutes=1))
+    _run_with_chain_at(env, datetime.now(UTC) + timedelta(minutes=1))
     assert len(_all(env, "purchase.unresolved")) == 1
 
 
@@ -210,7 +216,7 @@ def test_alert_message_names_the_merchant_and_tolerates_old_payloads(env):
 
     _run(env)
     purchase = _signed(env)
-    _run(env, now=datetime.now(UTC) + timedelta(minutes=16))
+    _run_with_chain_at(env, datetime.now(UTC) + timedelta(minutes=16))
     payload = _all(env, "purchase.unresolved")[0]["payload"]
     assert payload["merchant_origin"] == "https://merchant.example.com"
     assert "https://merchant.example.com" in render("purchase.unresolved", payload)[1]

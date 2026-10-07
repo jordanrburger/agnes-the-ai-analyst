@@ -114,10 +114,19 @@ def _jobs(env):
     import sqlalchemy as sa
 
     with env["engine"].connect() as conn:
-        rows = conn.execute(sa.text("SELECT kind, payload_json, idempotency_key FROM jobs ORDER BY created_at")).all()
+        rows = conn.execute(
+            sa.text("SELECT kind, payload_json, idempotency_key, max_attempts FROM jobs ORDER BY created_at")
+        ).all()
     out = []
-    for kind, payload, key in rows:
-        out.append({"kind": kind, "payload": payload if isinstance(payload, dict) else json.loads(payload), "key": key})
+    for kind, payload, key, max_attempts in rows:
+        out.append(
+            {
+                "kind": kind,
+                "payload": payload if isinstance(payload, dict) else json.loads(payload),
+                "key": key,
+                "max_attempts": max_attempts,
+            }
+        )
     return [j for j in out if j["kind"] == "agent_response"]
 
 
@@ -377,7 +386,9 @@ class TestFire:
         assert p["owner_email"] == "owner@test.com"
         assert p["agent_id"] == "ag_coder"
         assert p["mode"] == "fresh"
+        assert p["origin"] == "webhook"
         assert "T-42" in p["prompt"]
+        assert jobs[0]["max_attempts"] == 1
         assert "<untrusted_external_content>T-42</untrusted_external_content>" in p["prompt"]
         assert p["metadata"] == {
             "trigger": "agent_trigger",

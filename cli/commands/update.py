@@ -725,6 +725,80 @@ def _step_global(*, report: list[dict], quiet: bool = False) -> None:
     )
 
 
+def _step_telemetry(*, report: list[dict]) -> None:
+    from cli.config import resolve_server_url, save_config
+    from cli.lib import telemetry_setup, telemetry_token
+    from cli.profile import is_default
+
+    cfg = load_config()
+    if not cfg.get("telemetry_enabled"):
+        report.append({"stage": "telemetry", "status": "skipped", "detail": "telemetry not enabled"})
+        return
+    granted = cfg.get("telemetry_grant")
+    grants = dict(granted) if isinstance(granted, dict) else {}
+    server = (resolve_server_url() or "").rstrip("/")
+    if not server:
+        report.append({"stage": "telemetry", "status": "warning", "detail": "no server configured"})
+        return
+    record = telemetry_token.load()
+    token_ok = record is not None and str(record.get("server") or "").rstrip("/") == server
+    rows: list[dict] = []
+    if isinstance(grants.get("claude-code"), dict):
+        row = telemetry_setup.apply_claude(server, force=False, previous=grants["claude-code"])
+        if not token_ok and row["status"] in ("installed", "unchanged"):
+            owner = (
+                f"the token belongs to {record.get('server') or 'another server'}"
+                if record is not None
+                else "no telemetry token is stored"
+            )
+            row = {
+                **row,
+                "status": "no_token",
+                "detail": f"the helper refuses: {owner}; run `agnes telemetry enable --replace`",
+            }
+        rows.append(row)
+    if isinstance(grants.get("codex"), dict):
+        if not is_default():
+            rows.append(
+                {
+                    "stage": "codex",
+                    "status": "skipped",
+                    "detail": "Codex follows only the default agnes profile",
+                    "grant": None,
+                }
+            )
+        elif token_ok:
+            rows.append(telemetry_setup.apply_codex(server, record["token"], force=False, previous=grants["codex"]))
+        else:
+            rows.append(
+                {
+                    "stage": "codex",
+                    "status": "no_token",
+                    "detail": "no telemetry token stored for this server; run `agnes telemetry enable`",
+                    "grant": None,
+                }
+            )
+    if not rows:
+        report.append({"stage": "telemetry", "status": "ok", "detail": "nothing set up by `agnes telemetry enable`"})
+        return
+    updated = dict(grants)
+    for row in rows:
+        if row["grant"] is not None:
+            updated[row["stage"]] = row["grant"]
+    if updated != grants:
+        save_config({"telemetry_grant": updated})
+    good = {"installed", "unchanged", "skipped"}
+    report.append(
+        {
+            "stage": "telemetry",
+            "status": "ok" if all(r["status"] in good for r in rows) else "warning",
+            "detail": "; ".join(
+                f"{r['stage']}={r['status']}" + (f" ({r['detail']})" if r["detail"] else "") for r in rows
+            ),
+        }
+    )
+
+
 def _step_content_export_policy(workspace: Path, *, report: list[dict]) -> None:
     from cli.lib.content_export import POLICY_REL, describe, ensure_policy, predates_policy, read_policy
 
@@ -802,6 +876,13 @@ def _step_pull(workspace: Path, *, server_url: str, token: str, quiet: bool, rep
         # Without this, a cost-cap skip is silently invisible on the one
         # surface where nothing printed to a terminal could ever be read
         # (Devin review, PR #2618, round 2 finding 2).
+        passthrough_removed = list(getattr(result, "passthrough_removed", []) or [])
+        if passthrough_removed:
+            from cli.query_hints import passthrough_copies_removed_notice
+
+            unattributed = list(getattr(result, "passthrough_unattributed", []) or [])
+            quarantine = getattr(result, "passthrough_quarantine", None)
+            detail += f"; {passthrough_copies_removed_notice(passthrough_removed, unattributed, quarantine)}"
         auto_snapshotted = list(getattr(result, "access_policy_auto_snapshots", []) or [])
         if auto_snapshotted:
             detail += f"; auto-fetched your own filtered slice of {len(auto_snapshotted)} access-policied table(s)"
@@ -984,6 +1065,7 @@ def update(
         # runs from the LAUNCHING cwd (safe: the user target performs no
         # cwd writes) and also when workspace is None.
         _run_step("global", lambda: _step_global(report=report, quiet=step_quiet), report)
+        _run_step("telemetry", lambda: _step_telemetry(report=report), report)
 
         entry = {
             "ts": _utc_stamp(),
