@@ -251,11 +251,13 @@ soon as the server accepts the run. `agnes agent job <job-id> --wait` stops wait
 
 `list`, `show`, `ask` and `chat` work with your normal CLI login.
 Changing settings with `agnes agent update` needs a full-surface personal
-token loaded with `agnes auth import-token` (or an interactive session).
-Reading memories also needs a full-surface token. Creating or deleting an
-agent, changing scope, approving or archiving memories, and issuing tokens
-need an interactive sign-in: the server refuses those for a personal access
-token. If one of these answers with a 403, that is why; make the change at
+token loaded with `agnes auth import-token` (or an interactive sign-in). That
+includes the scope modes (`--plugins-mode`, `--tables-mode` and the rest),
+within the same limits the [Agents](/agents) page applies. Reading memories
+also needs a full-surface token. Creating or deleting an agent, replacing its
+scope grants with `agnes agent scope set`, approving or archiving memories, and
+issuing tokens need an interactive sign-in: the server refuses those for a
+personal access token. If one of these answers with a 403, that is why; make the change at
 [Agents](/agents) where you can, or ask your admin.
 
 **Scheduled structured output.** A schedule can be given a JSON Schema to check and store
