@@ -56,7 +56,7 @@ def test_install_creates_settings_file(tmp_path):
     ends = _commands_for(cfg, "SessionEnd")
     assert len(ends) == 1
     assert "agnes push --quiet --client claude-code" in ends[0]
-    assert '--workspace \\"${CLAUDE_PROJECT_DIR:-.}\\"' in ends[0]
+    assert "--workspace . " in ends[0] and "$" not in ends[0]
 
 
 def test_session_end_has_no_capture_prefix(tmp_path):

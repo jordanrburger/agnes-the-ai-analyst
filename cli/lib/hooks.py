@@ -89,8 +89,7 @@ from pathlib import Path
 # background update. Matched by the "agnes statusline" marker below.
 SESSION_START_CONTEXT_HOOK_CMD = 'bash -c "agnes statusline --session-start 2>/dev/null ; true"'
 SESSION_END_PUSH_HOOK_CMD = (
-    'bash -c "( nohup agnes push --quiet --client claude-code --workspace \\"${CLAUDE_PROJECT_DIR:-.}\\" '
-    '</dev/null >/dev/null 2>&1 & ) ; true"'
+    'bash -c "( nohup agnes push --quiet --client claude-code --workspace . </dev/null >/dev/null 2>&1 & ) ; true"'
 )
 
 _OUR_COMMAND_MARKERS = (

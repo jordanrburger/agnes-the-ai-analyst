@@ -392,7 +392,7 @@ you don't ship the Agnes entries:
         "hooks": [
           {
             "type": "command",
-            "command": "bash -c \"( nohup agnes push --quiet --client claude-code --workspace \\\"${CLAUDE_PROJECT_DIR:-.}\\\" </dev/null >/dev/null 2>&1 & ) ; true\""
+            "command": "bash -c \"( nohup agnes push --quiet --client claude-code --workspace . </dev/null >/dev/null 2>&1 & ) ; true\""
           }
         ]
       }

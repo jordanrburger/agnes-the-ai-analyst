@@ -213,7 +213,7 @@ warns (`instruction-budget`) when the root `AGENTS.md` leaves less than 8 KiB.
 `agnes hook session-end` avoids a scan). The workspace is the one `agnes init` set
 up last, unless `--workspace <folder>` names a folder inside another workspace: the
 SessionEnd hook of both clients passes the session's folder (Codex from the hook
-payload's `cwd`, Claude Code from `$CLAUDE_PROJECT_DIR`), so a session uploads to
+payload's `cwd`, Claude Code as `.`, the folder the hook runs in), so a session uploads to
 its own workspace even after a second workspace was set up. A moved workspace is
 not followed: its profile binding records the old path and refuses a marker found
 elsewhere (the copied-marker protection), so run `agnes onboard` again in the new

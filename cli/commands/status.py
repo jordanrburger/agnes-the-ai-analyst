@@ -29,12 +29,29 @@ _INIT_MARKER = "AI Data Analyst"
 status_app = typer.Typer(help="Show workspace status (initialized? data fresh? hooks active?)")
 
 
+def _brokered_identity() -> dict:
+    from cli.commands.auth import BEST_EFFORT_TIMEOUT
+    from cli.v2_client import api_get_json
+
+    try:
+        body = api_get_json("/api/me", timeout=BEST_EFFORT_TIMEOUT)
+    except Exception:  # noqa: BLE001
+        body = {}
+    return {
+        "signed_in": True,
+        "account_id": body.get("account_id"),
+        "instance_id": (body.get("instance") or {}).get("id"),
+    }
+
+
 def _identity_for_status() -> dict:
+    import os
+
     from cli.commands.auth import _auth_status_payload
     from cli.config import get_server_url
 
     try:
-        auth = _auth_status_payload()
+        auth = _brokered_identity() if os.environ.get("AGNES_SESSION_ID") else _auth_status_payload()
     except Exception:  # noqa: BLE001
         auth = {"signed_in": True}
     return {

@@ -186,3 +186,13 @@ def test_status_does_not_claim_signed_out_when_the_server_is_unreachable(monkeyp
     monkeypatch.setattr("cli.commands.auth._fetch_me", unreachable)
     human = runner.invoke(app, ["status"])
     assert human.exit_code == 0 and "Signed in" not in human.output
+
+
+def test_status_in_a_chat_sandbox_does_not_ask_to_sign_in(monkeypatch):
+    monkeypatch.setenv("AGNES_SESSION_ID", "sess-1")
+    monkeypatch.setattr("cli.commands.auth.get_token", lambda: None)
+    monkeypatch.setattr("cli.v2_client.api_get_json", lambda path, **kw: _ME)
+    human = runner.invoke(app, ["status"])
+    assert human.exit_code == 0 and "Signed in" not in human.output
+    body = json.loads(runner.invoke(app, ["status", "--json"]).stdout)
+    assert body["signed_in"] is True and body["account_id"] == _ME["account_id"]
