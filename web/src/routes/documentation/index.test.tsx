@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import { handoff } from '../__root'
 
 const PILOT = '/documentation'
 
@@ -134,6 +135,17 @@ describe('DocumentationRoute', () => {
       'href',
       '/documentation/quickstart',
     )
+  })
+
+  it('opens the page when anywhere on its card is clicked', async () => {
+    const user = userEvent.setup()
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => undefined)
+    mount()
+    const card = (await screen.findByText('Quickstart')).closest('.index-card--activatable')
+    expect(card).not.toBeNull()
+    await user.click(card as HTMLElement)
+    expect(go).toHaveBeenCalledWith('/documentation/quickstart')
+    go.mockRestore()
   })
 
   it('lands on the same results as the Jinja page from a bookmarked ?q=', async () => {

@@ -6,6 +6,7 @@ import { documentationApi } from '../../features/documentation/api'
 import { SearchForm } from '../../features/documentation/SearchForm'
 import { docCard } from '../../features/documentation/columns'
 import { groupBySection } from '../../features/documentation/sections'
+import { handoff } from '../__root'
 import type { DocumentationEntry } from '../../features/documentation/types'
 
 type DocumentationSearch = { q?: string }
@@ -23,6 +24,10 @@ const rowKey = (page: DocumentationEntry) => page.slug
 
 function resultsTitle(count: number, term: string): string {
   return `${count} result${count === 1 ? '' : 's'} for “${term}”`
+}
+
+function openPage(page: DocumentationEntry) {
+  handoff.go(`/documentation/${page.slug}`)
 }
 
 function NothingMatched({ brandShort }: { brandShort: string }) {
@@ -66,6 +71,7 @@ function SearchResults({
         },
         view: 'cards',
         card: docCard,
+        onRowActivate: openPage,
       }}
     />
   )
@@ -91,6 +97,7 @@ function BrowseSections({ query }: { query: QueryLike<DocumentationEntry[]> }) {
           },
           view: 'cards',
           card: docCard,
+          onRowActivate: openPage,
         }}
       />
     )
@@ -108,6 +115,7 @@ function BrowseSections({ query }: { query: QueryLike<DocumentationEntry[]> }) {
             messages: { loading: '', empty: '' },
             view: 'cards',
             card: docCard,
+            onRowActivate: openPage,
           }}
         />
       ))}
