@@ -50,6 +50,7 @@ import base64
 import logging
 import time
 from collections.abc import Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from threading import Lock
@@ -887,10 +888,9 @@ def _uploads_still_coming(comment: dict[str, Any], repo: Any) -> bool:
     expected = int(comment.get("attachments_expected") or 0)
     if expected <= 0:
         return False
-    if not _within_send_grace(comment.get("created_at")):
-        return False
     try:
         landed = int(repo.count_uploads(str(comment["id"])))
+        latest = repo.latest_upload_at(str(comment["id"])) if 0 < landed < expected else None
     except Exception:
         # Sending costs a comment with words at most a picture. One with none
         # would be stamped as having nothing to send, over a blip, so it waits.
@@ -901,7 +901,7 @@ def _uploads_still_coming(comment: dict[str, Any], repo: Any) -> bool:
             "sending rather than deferring" if words else "deferring: it has no text to send without them",
         )
         return not words
-    return landed < expected
+    return landed < expected and _within_send_grace(latest or comment.get("created_at"))
 
 
 #: How many transient failures one file may cost before it stops holding its
@@ -1041,8 +1041,6 @@ def _send_comment_files(
 ) -> _CommentFiles | None:
     """Phase 1: make sure the tracker holds every file this comment is owed.
 
-    Returns the tracker ids to name on the comment and the files too large
-    to attach, which go in its body as links; or ``None`` to defer it.
 
     **What happens when ONE file fails for good: the comment goes anyway,
     with the files that worked.** A reporter's words are the thing support
@@ -1115,11 +1113,16 @@ def _send_comment_files(
     return _CommentFiles(named=sent[:_MAX_COMMENT_ATTACHMENTS], linked=linked)
 
 
-def _mint_links(linked: list[dict[str, Any]]) -> list[tuple[str, str]]:
+def _hold_and_mint_links(linked: list[dict[str, Any]], repo: Any, held: ExitStack) -> list[tuple[str, str]] | None:
     from app.services.issue_file_links import link_line, mint
 
     minted: list[tuple[str, str]] = []
     for upload in linked:
+        if not held.enter_context(repo.claim_upload_send(str(upload["id"]))):
+            return None
+        fresh = repo.get_upload(str(upload["issue_id"]), str(upload["id"]))
+        if fresh is None or fresh.get("removed_at"):
+            continue
         link = mint(str(upload["issue_id"]), str(upload["id"]))
         if link is None:
             logger.warning(
@@ -1279,8 +1282,17 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
     if files is None:
         logger.info("comment %s: its files are not all on the tracker yet; not sending", comment["id"])
         return False
-    named = files.named
-    links = _mint_links(files.linked)
+    with ExitStack() as held:
+        links = _hold_and_mint_links(files.linked, repo, held)
+        if links is None:
+            logger.info("comment %s: one of its linked files is held elsewhere; not sending", comment["id"])
+            return False
+        return _post_comment_with_files(comment, repo, issue_key=issue_key, named=files.named, links=links)
+
+
+def _post_comment_with_files(
+    comment: dict[str, Any], repo: Any, *, issue_key: str, named: list[str], links: list[tuple[str, str]]
+) -> bool:
     if not named and not links and not _has_words(comment):
         _refuse_wordless_comment(repo, str(comment["id"]), issue_key=issue_key)
         return False

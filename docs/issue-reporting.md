@@ -170,7 +170,11 @@ starts with one line per such file:
 The lines come before the reporter's words because the tracker shortens a
 comment that is too long by cutting its tail, so a link can never be the part
 that is cut. A reply that is only such files is sent with the link lines as
-its whole text. Once the comment has gone the file counts as sent, and the
+its whole text. A comment waits for the files its reply box announced for up
+to 15 minutes after the latest of them landed (not after the comment was
+written), so a slow 50 MB upload does not miss its comment. While the comment
+carrying a link is on its way to the tracker, the file cannot be deleted
+(`409 upload_in_flight`). Once the comment has gone the file counts as sent, and the
 reporter can no longer delete it (`409 already_sent`, saying a copy support
 saved would not be removed).
 

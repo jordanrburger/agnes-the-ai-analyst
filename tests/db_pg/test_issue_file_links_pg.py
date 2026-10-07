@@ -97,6 +97,16 @@ def _row(upload_id: str) -> dict:
         )
 
 
+def _backdate_uploads(comment_id: str, when: datetime) -> None:
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_comment_uploads SET created_at = :t WHERE comment_id = :id"),
+            {"t": when, "id": comment_id},
+        )
+
+
 def _audit(action: str) -> list[dict]:
     from src.db_pg import get_engine
 
@@ -288,13 +298,60 @@ class TestTheLinkedFileStaysAccountedFor:
         row = _filed(c, tok)
         comment = _comment(c, tok, row["id"], expect=2, body="")
         big = _upload(c, tok, row["id"], comment["id"], name="big.bin", size=WIRE + 1)
-        _backdate_comment(comment["id"], datetime.now(UTC) - timedelta(seconds=sender._SCREENSHOT_GIVE_UP_SECONDS + 60))
+        past = datetime.now(UTC) - timedelta(seconds=sender._SCREENSHOT_GIVE_UP_SECONDS + 60)
+        _backdate_comment(comment["id"], past)
+        _backdate_uploads(comment["id"], past)
         monkeypatch.setattr("app.instance_config.get_public_url", lambda: "")
 
         sender.deliver_comment_after_upload(comment["id"])
         assert wired.ops("comment") == []
         assert "no text" in (_repo().get_comment(comment["id"])["external_error"] or "")
         assert _row(big["id"])["external_error"] == "not in the thread: its comment had no text and was never sent"
+
+    def test_the_reporter_cannot_delete_a_linked_file_while_its_comment_is_on_the_wire(
+        self, state_backend, seeded_app_both, wired
+    ):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        comment = _comment(c, tok, row["id"], expect=1)
+        answers: list[int] = []
+        big_id: list[str] = []
+
+        def _delete_during():
+            [upload] = _repo().list_comment_uploads(comment["id"])
+            big_id.append(upload["id"])
+            r = c.delete(f"/api/issues/{row['id']}/uploads/{upload['id']}", headers=_auth(tok))
+            answers.append(r.status_code)
+            assert r.json()["detail"]["error"] == "upload_in_flight"
+
+        wired.before_comment = _delete_during
+        _upload(c, tok, row["id"], comment["id"], name="big.bin", size=WIRE + 1)
+
+        assert answers == [409]
+        linked = _row(big_id[0])
+        assert linked["removed_at"] is None and linked["link_sent_at"] is not None
+        assert c.get(_link_path(wired.comment_body())).status_code == 200
+
+    def test_a_file_still_arriving_holds_its_comment_past_the_window_from_the_comment(
+        self, state_backend, seeded_app_both, wired
+    ):
+        _pg_only(state_backend)
+        import app.services.support_sender as sender
+
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        comment = _comment(c, tok, row["id"], expect=2)
+        _upload(c, tok, row["id"], comment["id"], name="first.bin", size=WIRE + 1)
+        past = datetime.now(UTC) - timedelta(seconds=sender._SCREENSHOT_GIVE_UP_SECONDS + 60)
+        _backdate_comment(comment["id"], past)
+
+        assert sender.deliver_comment(_repo().get_comment(comment["id"])) is False
+        assert wired.ops("comment") == []
+
+        _backdate_uploads(comment["id"], past)
+        assert sender.deliver_comment(_repo().get_comment(comment["id"])) is True
+        assert wired.comment_body().startswith("[first.bin (")
 
     def test_the_thread_reports_the_upload_limit_this_instance_takes(
         self, state_backend, seeded_app_both, wired, monkeypatch

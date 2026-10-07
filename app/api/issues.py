@@ -586,35 +586,39 @@ def _serve_stored_file(
     # chosen by whoever uploaded the file.
     resolved = _declared_media_type(media_type)
     inline = resolved in _INLINE_MEDIA_TYPES and not download_only
-    headers = {
-        "Content-Disposition": _content_disposition(filename, inline=inline),
-        # The load-bearing one: the media type is a string somebody
-        # outside this instance chose about a file they uploaded, so a
-        # browser must not be free to decide it knows better.
-        "X-Content-Type-Options": "nosniff",
-        "X-Frame-Options": "SAMEORIGIN",
-        # **`no-cache`, not `no-store`, and the difference is one fetch per
-        # image per drawer open.** These bytes are immutable: each file is
-        # written once under an id nothing rewrites. `no-store` would
-        # re-download every screenshot in a thread every time it is
-        # opened. `no-cache` still revalidates on each view — the response
-        # stays private and the check still runs — and `FileResponse`
-        # answers a matching `If-None-Match` with a 304. `get_screenshot`
-        # keeps `no-store` correctly: it serves a fixed filename that a
-        # re-upload really does replace.
-        "Cache-Control": "private, no-cache",
-        "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'",
-    }
-    if download_only:
-        headers |= {
-            "X-Frame-Options": "DENY",
-            "Cache-Control": "private, no-store",
-            "Content-Security-Policy": "default-src 'none'; sandbox",
-            "Referrer-Policy": "no-referrer",
-        }
-    return DisconnectAwareFileResponse(
-        path, media_type=resolved if inline else "application/octet-stream", headers=headers
+    response = DisconnectAwareFileResponse(
+        path,
+        media_type=resolved if inline else "application/octet-stream",
+        headers={
+            "Content-Disposition": _content_disposition(filename, inline=inline),
+            # The load-bearing one: the media type is a string somebody
+            # outside this instance chose about a file they uploaded, so a
+            # browser must not be free to decide it knows better.
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "SAMEORIGIN",
+            # **`no-cache`, not `no-store`, and the difference is one fetch per
+            # image per drawer open.** These bytes are immutable: each file is
+            # written once under an id nothing rewrites. `no-store` would
+            # re-download every screenshot in a thread every time it is
+            # opened. `no-cache` still revalidates on each view — the response
+            # stays private and the check still runs — and `FileResponse`
+            # answers a matching `If-None-Match` with a 304. `get_screenshot`
+            # keeps `no-store` correctly: it serves a fixed filename that a
+            # re-upload really does replace.
+            "Cache-Control": "private, no-cache",
+            "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'",
+        },
     )
+    if download_only:
+        response.headers.update(
+            {
+                "X-Frame-Options": "DENY",
+                "Cache-Control": "private, no-store",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+                "Referrer-Policy": "no-referrer",
+            }
+        )
+    return response
 
 
 @contextmanager

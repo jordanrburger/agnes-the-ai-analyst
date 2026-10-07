@@ -28,7 +28,17 @@ class TestMinting:
         assert link.expires_at == NOW.replace(microsecond=0) + timedelta(days=30)
         assert _parts(link.url)[2] == str(int(link.expires_at.timestamp()))
 
-    @pytest.mark.parametrize("base", ["", "http://agnes.example.com", "agnes.example.com", "https://"])
+    @pytest.mark.parametrize(
+        "base",
+        [
+            "",
+            "http://agnes.example.com",
+            "agnes.example.com",
+            "https://",
+            "https://agnes.example.com@evil.example",
+            "https://user:pass@agnes.example.com",
+        ],
+    )
     def test_no_link_without_an_https_public_url(self, monkeypatch, base):
         monkeypatch.setattr("app.instance_config.get_public_url", lambda: base)
         assert links.mint("iss_abc", "u1", now=NOW) is None

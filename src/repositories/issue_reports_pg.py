@@ -1225,6 +1225,12 @@ class IssueReportsPgRepository:
                 or 0
             )
 
+    def latest_upload_at(self, comment_id: str) -> datetime | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT MAX(created_at) FROM issue_comment_uploads WHERE comment_id = :id"), {"id": comment_id}
+            ).scalar()
+
     def get_comment(self, comment_id: str) -> dict[str, Any] | None:
         """One comment by id. The upload route needs the comment it is
         binding to — that it exists, and that it belongs to the report the

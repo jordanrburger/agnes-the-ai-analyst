@@ -29,7 +29,7 @@ def link_base_url() -> str | None:
         parts = urlsplit(base)
     except Exception:  # noqa: BLE001
         return None
-    if parts.scheme != "https" or not parts.netloc or parts.query or parts.fragment:
+    if parts.scheme != "https" or not parts.hostname or "@" in parts.netloc or parts.query or parts.fragment:
         return None
     return base
 
