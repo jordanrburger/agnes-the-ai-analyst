@@ -6511,15 +6511,15 @@ async def get_server_config_overlay(
       dropped, so the operator knows what to set via env/``${VAR}`` on the
       target instead of silently losing it — `agnes admin config export`
       surfaces this as a YAML comment header and a stderr note.
-    - ``null_keys`` lists the dotted path of every ``null`` leaf the
-      overlay holds at an editable path, including the editable leaves of a
-      partially editable section that ``sections`` leaves out.
-      ``masked_static_keys`` is the subset whose removal would change the
-      configuration in effect, because the static ``instance.yaml`` (or a
-      deployment lock) holds a value the null hides. Only paths are
-      reported, never values. A null leaf missing from
-      ``masked_static_keys`` can be removed (POST ``null``) without changing
-      what the instance runs.
+    - ``null_leaves`` describes every ``null`` leaf the overlay holds at or
+      above an editable path, including those of a partially editable
+      section that ``sections`` leaves out: ``path`` (the key segments, so a
+      key containing a dot stays unambiguous), ``removable`` (whether a
+      POST of ``null`` at that path is accepted; a null parent of a
+      partially editable section's leaves is not) and ``masks_static``
+      (whether removing it would change the configuration in effect,
+      because the static ``instance.yaml`` or a deployment lock holds a
+      value the null hides). Only paths are reported, never values.
 
     Deliberately REST+CLI only, never MCP-exposed — see CONTRIBUTING.md's
     "operator security-posture diagnostics" standing exemption: a one-call
@@ -6539,7 +6539,6 @@ async def get_server_config_overlay(
         for section in _EDITABLE_SECTIONS
         if isinstance(raw.get(section), dict) and _project_partial_section(section, raw[section])
     }
-    null_keys = _overlay_null_keys(raw)
     log_safe(
         user_id=user.get("id"),
         action="server_config.read",
@@ -6550,8 +6549,7 @@ async def get_server_config_overlay(
         "sections": sections,
         "editable_sections": list(_EDITABLE_SECTIONS),
         "omitted_keys": sorted(omitted),
-        "null_keys": [".".join(path) for path in null_keys],
-        "masked_static_keys": _masked_static_keys(raw, null_keys),
+        "null_leaves": _overlay_null_leaves(raw),
     }
 
 
@@ -6581,24 +6579,25 @@ def _config_leaf(tree: Any, path: tuple[str, ...]) -> Any:
     return tree
 
 
-def _overlay_null_keys(raw: dict) -> list[tuple[str, ...]]:
-    return sorted(
+def _overlay_null_leaves(raw: dict) -> list[dict[str, Any]]:
+    paths = sorted(
         path
         for section in _EDITABLE_SECTIONS
         if isinstance(raw.get(section), dict)
         for path in _null_leaf_paths(_project_partial_section(section, raw[section], keep_null=True), (section,))
     )
-
-
-def _masked_static_keys(raw: dict, null_paths: list[tuple[str, ...]]) -> list[str]:
-    if not null_paths:
+    if not paths:
         return []
     current = _effective_config_for_overlay(raw)
-    return sorted(
-        ".".join(path)
-        for path in null_paths
-        if _config_leaf(_effective_config_for_overlay(_without_leaf(raw, path)), path) != _config_leaf(current, path)
-    )
+    return [
+        {
+            "path": list(path),
+            "removable": path[0] not in _PARTIAL_SECTION_LEAVES or path[1:] in _PARTIAL_SECTION_LEAVES[path[0]],
+            "masks_static": _config_leaf(_effective_config_for_overlay(_without_leaf(raw, path)), path)
+            != _config_leaf(current, path),
+        }
+        for path in paths
+    ]
 
 
 def _write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any]]) -> None:

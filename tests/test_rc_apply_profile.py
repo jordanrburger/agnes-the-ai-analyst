@@ -82,6 +82,7 @@ class FakeInstance:
         post_detail: str = "",
         section_effects: dict[str, str] | None = None,
         reports_masked: bool = True,
+        unremovable: tuple[tuple[str, ...], ...] = (),
     ) -> None:
         self.flags = flags or []
         self.static = static or {}
@@ -92,6 +93,7 @@ class FakeInstance:
         self.post_detail = post_detail
         self.section_effects = SECTION_EFFECTS if section_effects is None else section_effects
         self.reports_masked = reports_masked
+        self.unremovable = unremovable
         self.posts: list[dict[str, Any]] = []
         self.auth_headers: set[str] = set()
 
@@ -147,10 +149,14 @@ class FakeInstance:
         if request.method == "GET" and path == ap.OVERLAY_PATH:
             body = {"sections": copy.deepcopy(self.overlay), "omitted_keys": []}
             if self.reports_masked:
-                body["null_keys"] = sorted(".".join(path) for path in _null_paths(self.overlay))
-                body["masked_static_keys"] = sorted(
-                    ".".join(path) for path in _null_paths(self.overlay) if ap._leaf(self.static, path)[1] is not None
-                )
+                body["null_leaves"] = [
+                    {
+                        "path": list(leaf),
+                        "removable": leaf not in self.unremovable,
+                        "masks_static": ap._leaf(self.static, leaf)[1] is not None,
+                    }
+                    for leaf in sorted(_null_paths(self.overlay))
+                ]
             return httpx.Response(200, json=body)
         if request.method == "GET" and path == ap.GROUPS_PATH:
             return httpx.Response(200, json=[{"id": n.lower(), "name": n} for n in self.groups])
@@ -579,7 +585,7 @@ def test_a_null_leaf_is_left_when_the_instance_cannot_tell_what_it_hides(tmp_pat
     code, out = _run(instance, _profile(tmp_path, {}), "--apply")
     assert code == ap.EXIT_DRIFT
     assert instance.posts == []
-    assert "does not report whether instance.yaml holds a value under it" in out
+    assert "does not report whether instance.yaml holds a value under it (no null_leaves)" in out
 
 
 @pytest.mark.parametrize(
@@ -684,3 +690,42 @@ def test_a_null_leaf_the_export_leaves_out_is_still_reported_and_unset(tmp_path)
     assert code == ap.EXIT_OK, out.getvalue()
     assert "x null-leaf artifacts.chat.selection_images" in out.getvalue()
     assert instance.posts == [{"sections": {"artifacts": {"chat": {"selection_images": None}}}}]
+
+
+def test_a_null_parent_the_server_cannot_unset_is_reported_not_posted(tmp_path):
+    instance = FakeInstance(overlay={"artifacts": {"chat": None}}, unremovable=(("artifacts", "chat"),))
+    code, out = _run(instance, _profile(tmp_path, {}), "--apply")
+    assert code == ap.EXIT_DRIFT
+    assert instance.posts == []
+    assert "! null-leaf artifacts.chat: overlay null [left in place: the server refuses a null at this path" in out
+
+
+def test_a_null_parent_the_server_cannot_unset_is_replaced_by_a_declared_value_below_it(tmp_path):
+    instance = FakeInstance(overlay={"artifacts": {"chat": None}}, unremovable=(("artifacts", "chat"),))
+    code, out = _run(instance, _profile(tmp_path, {"settings": {"artifacts.chat.enabled": False}}), "--apply")
+    assert code == ap.EXIT_OK, out
+    assert instance.posts == [{"sections": {"artifacts": {"chat": {"enabled": False}}}}]
+
+
+def test_a_null_leaf_whose_key_contains_a_dot_is_unset_at_its_own_path(tmp_path):
+    instance = FakeInstance(overlay={"connectors": {"connector-x": {"FOO.BAR": None}}})
+    original = instance.handler
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        response = original(request)
+        if request.method == "GET" and request.url.path == ap.SERVER_CONFIG_PATH:
+            body = response.json()
+            body["editable_sections"].append("connectors")
+            return httpx.Response(200, json=body)
+        return response
+
+    out = io.StringIO()
+    code = ap.main(
+        ["--profile", str(_profile(tmp_path, {})), "--apply"],
+        environ=ENV,
+        transport=httpx.MockTransport(handler),
+        out=out,
+    )
+    assert code == ap.EXIT_OK, out.getvalue()
+    assert instance.posts == [{"sections": {"connectors": {"connector-x": {"FOO.BAR": None}}}}]
+    assert instance.overlay == {}

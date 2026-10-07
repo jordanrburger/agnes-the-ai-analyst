@@ -634,7 +634,11 @@ class TestGetServerConfigOverlayMaskedStaticKeys:
         monkeypatch.setattr(_loader_mod, "CONFIG_DIR", _Path(static_dir))
         reset_cache()
 
-    def test_lists_only_null_leaves_that_hide_a_static_value(self, seeded_app, tmp_path, monkeypatch):
+    def _leaves(self, seeded_app):
+        c = seeded_app["client"]
+        return c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"]))
+
+    def test_flags_only_null_leaves_that_hide_a_static_value(self, seeded_app, tmp_path, monkeypatch):
         self._write(
             tmp_path,
             monkeypatch,
@@ -645,10 +649,13 @@ class TestGetServerConfigOverlayMaskedStaticKeys:
                 "features": {"news_enabled": False},
             },
         )
-        c = seeded_app["client"]
-        data = c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"])).json()
+        data = self._leaves(seeded_app).json()
         assert data["sections"]["instance"] == {"brand": None, "subtitle": None, "name": "Overlay"}
-        assert data["masked_static_keys"] == ["instance.brand"]
+        assert data["null_leaves"] == [
+            {"path": ["instance", "brand"], "removable": True, "masks_static": True},
+            {"path": ["instance", "subtitle"], "removable": True, "masks_static": False},
+            {"path": ["theme", "primary"], "removable": True, "masks_static": False},
+        ]
 
     def test_reports_the_path_never_the_hidden_value(self, seeded_app, tmp_path, monkeypatch):
         self._write(
@@ -657,9 +664,10 @@ class TestGetServerConfigOverlayMaskedStaticKeys:
             static={"instance": {"name": "Acme", "subtitle": "hidden-static-subtitle"}},
             overlay={"instance": {"subtitle": None}},
         )
-        c = seeded_app["client"]
-        resp = c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"]))
-        assert resp.json()["masked_static_keys"] == ["instance.subtitle"]
+        resp = self._leaves(seeded_app)
+        assert resp.json()["null_leaves"] == [
+            {"path": ["instance", "subtitle"], "removable": True, "masks_static": True}
+        ]
         assert "hidden-static-subtitle" not in resp.text
 
     def test_empty_without_null_leaves(self, seeded_app, tmp_path, monkeypatch):
@@ -669,36 +677,43 @@ class TestGetServerConfigOverlayMaskedStaticKeys:
             static={"instance": {"name": "Acme", "brand": "Acme Brand"}},
             overlay={"instance": {"brand": "Overlay Brand"}},
         )
-        c = seeded_app["client"]
-        data = c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"])).json()
-        assert data["masked_static_keys"] == []
+        assert self._leaves(seeded_app).json()["null_leaves"] == []
 
-    def test_names_a_null_leaf_of_a_partially_editable_section_without_exporting_it(
-        self, seeded_app, tmp_path, monkeypatch
-    ):
+    def test_names_partial_section_nulls_without_exporting_them(self, seeded_app, tmp_path, monkeypatch):
         self._write(
             tmp_path,
             monkeypatch,
             static={"instance": {"name": "Acme"}, "artifacts": {"chat": {"selection_images": 2}}},
             overlay={
                 "artifacts": {"enabled": None, "chat": {"enabled": False, "selection_images": None}},
-                "data_apps": {"deploy_wait_seconds": None},
+                "data_apps": None,
+                "observability": {"datadog": None},
             },
         )
-        c = seeded_app["client"]
-        data = c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"])).json()
+        data = self._leaves(seeded_app).json()
         assert data["sections"]["artifacts"] == {"chat": {"enabled": False}}
-        assert data["null_keys"] == ["artifacts.chat.selection_images", "data_apps.deploy_wait_seconds"]
-        assert data["masked_static_keys"] == ["artifacts.chat.selection_images"]
+        assert data["null_leaves"] == [
+            {"path": ["artifacts", "chat", "selection_images"], "removable": True, "masks_static": True}
+        ]
 
-    def test_null_keys_covers_every_null_leaf_of_a_fully_editable_section(self, seeded_app, tmp_path, monkeypatch):
+    def test_a_null_parent_of_partial_leaves_is_not_removable(self, seeded_app, tmp_path, monkeypatch):
         self._write(
             tmp_path,
             monkeypatch,
             static={"instance": {"name": "Acme"}},
-            overlay={"instance": {"subtitle": None}, "theme": {"primary": None}},
+            overlay={"artifacts": {"chat": None}},
         )
-        c = seeded_app["client"]
-        data = c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"])).json()
-        assert data["null_keys"] == ["instance.subtitle", "theme.primary"]
-        assert data["masked_static_keys"] == []
+        assert self._leaves(seeded_app).json()["null_leaves"] == [
+            {"path": ["artifacts", "chat"], "removable": False, "masks_static": False}
+        ]
+
+    def test_a_key_containing_a_dot_keeps_its_segments(self, seeded_app, tmp_path, monkeypatch):
+        self._write(
+            tmp_path,
+            monkeypatch,
+            static={"instance": {"name": "Acme"}},
+            overlay={"connectors": {"connector-x": {"FOO.BAR": None}}},
+        )
+        assert self._leaves(seeded_app).json()["null_leaves"] == [
+            {"path": ["connectors", "connector-x", "FOO.BAR"], "removable": True, "masks_static": False}
+        ]

@@ -102,6 +102,13 @@ class Target:
 
 
 @dataclass(frozen=True)
+class NullLeaf:
+    path: ConfigPath
+    removable: bool
+    masks_static: bool | None
+
+
+@dataclass(frozen=True)
 class Snapshot:
     flags: dict[str, dict[str, Any]]
     merged: dict[str, Any]
@@ -112,8 +119,7 @@ class Snapshot:
     danger_fields: dict[str, frozenset[str]]
     secret_patterns: tuple[str, ...]
     groups: frozenset[str]
-    masked_static: frozenset[str] | None = None
-    null_leaves: tuple[ConfigPath, ...] = ()
+    null_leaves: tuple[NullLeaf, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -269,8 +275,7 @@ def fetch_snapshot(client: httpx.Client) -> Snapshot:
     config = _get_json(client, SERVER_CONFIG_PATH)
     overlay = _get_json(client, OVERLAY_PATH)
     groups = _get_json(client, GROUPS_PATH)
-    masked_static = overlay.get("masked_static_keys") if isinstance(overlay, dict) else None
-    null_keys = overlay.get("null_keys") if isinstance(overlay, dict) else None
+
     if not isinstance(config, dict) or not isinstance(overlay, dict) or not isinstance(groups, list):
         raise InstanceError("the admin API answered with an unexpected shape")
     patterns = config.get("secret_key_patterns")
@@ -294,13 +299,22 @@ def fetch_snapshot(client: httpx.Client) -> Snapshot:
         danger_fields=danger_fields,
         secret_patterns=tuple(str(p).lower() for p in patterns),
         groups=frozenset(str(g.get("name")) for g in groups if isinstance(g, dict)),
-        masked_static=frozenset(str(k) for k in masked_static) if isinstance(masked_static, list) else None,
-        null_leaves=(
-            tuple(tuple(str(k).split(".")) for k in null_keys)
-            if isinstance(null_keys, list)
-            else tuple(null_leaf_paths(overlay.get("sections") or {}))
-        ),
+        null_leaves=_null_leaves(overlay),
     )
+
+
+def _null_leaves(overlay: dict[str, Any]) -> tuple[NullLeaf, ...]:
+    reported = overlay.get("null_leaves")
+    if not isinstance(reported, list):
+        return tuple(NullLeaf(path, True, None) for path in null_leaf_paths(overlay.get("sections") or {}))
+    leaves = []
+    for row in reported:
+        path = row.get("path") if isinstance(row, dict) else None
+        if not isinstance(path, list) or not path or not all(isinstance(key, str) for key in path):
+            raise InstanceError(f"GET {OVERLAY_PATH} reported a malformed null_leaves entry")
+        masks = row.get("masks_static")
+        leaves.append(NullLeaf(tuple(path), row.get("removable") is True, masks if isinstance(masks, bool) else None))
+    return tuple(leaves)
 
 
 def _leaf(tree: Any, path: ConfigPath) -> tuple[bool, Any]:
@@ -418,7 +432,8 @@ def null_leaf_paths(tree: Any, prefix: ConfigPath = ()) -> list[ConfigPath]:
     return [path for key, child in tree.items() for path in null_leaf_paths(child, (*prefix, str(key)))]
 
 
-def _unset_refusal(path: ConfigPath, snapshot: Snapshot) -> str | None:
+def _masking_reason(leaf: NullLeaf, snapshot: Snapshot) -> str | None:
+    path = leaf.path
     if path[-1] in NEVER_WRITTEN_LEAVES:
         return "per-instance infrastructure; the profile never writes it"
     if path[0] in snapshot.danger_sections or path[-1] in snapshot.danger_fields.get(path[0], frozenset()):
@@ -427,27 +442,38 @@ def _unset_refusal(path: ConfigPath, snapshot: Snapshot) -> str | None:
         return "secret-shaped; secrets go through the write-only vault endpoints, not a profile"
     if path[0] not in snapshot.editable_sections:
         return f"section {path[0]!r} is not editable here"
-    if snapshot.masked_static is None:
-        return "this instance does not report whether instance.yaml holds a value under it (no masked_static_keys)"
-    if dotted(path) in snapshot.masked_static:
+    if leaf.masks_static is None:
+        return "this instance does not report whether instance.yaml holds a value under it (no null_leaves)"
+    if leaf.masks_static:
         return "removing it would let the static instance.yaml value take effect"
     return None
 
 
+def _unset_refusal(leaf: NullLeaf, snapshot: Snapshot) -> str | None:
+    if reason := _masking_reason(leaf, snapshot):
+        return reason
+    if not leaf.removable:
+        return "the server refuses a null at this path; only a value below it can replace it"
+    return None
+
+
 def masking_null_parent(path: ConfigPath, snapshot: Snapshot) -> str | None:
+    parents = {leaf.path: leaf for leaf in snapshot.null_leaves}
     for depth in range(1, len(path)):
-        parent = path[:depth]
-        if parent in snapshot.null_leaves:
-            reason = _unset_refusal(parent, snapshot)
+        leaf = parents.get(path[:depth])
+        if leaf is not None:
+            reason = _masking_reason(leaf, snapshot)
             if reason:
-                return f"{dotted(parent)} is a null overlay leaf ({reason}); writing below it would undo what it hides"
+                return (
+                    f"{dotted(leaf.path)} is a null overlay leaf ({reason}); writing below it would undo what it hides"
+                )
             return None
     return None
 
 
-def plan_null_leaf(path: ConfigPath, snapshot: Snapshot) -> Item:
-    base = {"kind": "null-leaf", "label": dotted(path), "path": path, "current": "overlay null"}
-    reason = _unset_refusal(path, snapshot)
+def plan_null_leaf(leaf: NullLeaf, snapshot: Snapshot) -> Item:
+    base = {"kind": "null-leaf", "label": dotted(leaf.path), "path": leaf.path, "current": "overlay null"}
+    reason = _unset_refusal(leaf, snapshot)
     if reason:
         return Item(action=BLOCKED, reason=f"left in place: {reason}", **base)
     return Item(action=UNSET, reason="nothing below it, so removing it changes nothing in effect", **base)
@@ -456,10 +482,12 @@ def plan_null_leaf(path: ConfigPath, snapshot: Snapshot) -> Item:
 def plan_null_leaves(profile: Profile, snapshot: Snapshot) -> list[Item]:
     declared = [entry.path for entry in profile.switches] + [entry.path for entry in profile.settings]
     return [
-        plan_null_leaf(path, snapshot)
-        for path in snapshot.null_leaves
-        if path not in declared
-        and not (any(other[: len(path)] == path for other in declared) and _unset_refusal(path, snapshot) is None)
+        plan_null_leaf(leaf, snapshot)
+        for leaf in snapshot.null_leaves
+        if leaf.path not in declared
+        and not (
+            any(other[: len(leaf.path)] == leaf.path for other in declared) and _masking_reason(leaf, snapshot) is None
+        )
     ]
 
 
@@ -593,7 +621,7 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
             "writes the differences through POST /api/admin/server-config, never a danger-zone edit, a secret or a "
             "project_id, then re-reads the instance to verify. A null leaf left in the overlay is reported as drift; "
             "--apply removes it (posts null) only when the instance reports that nothing below it would take effect "
-            "(masked_static_keys), and otherwise leaves it in place. Exit 0 in sync (or plan computed), 1 drift that the "
+            "(null_leaves), and otherwise leaves it in place. Exit 0 in sync (or plan computed), 1 drift that the "
             "profile cannot fix, 2 bad profile or configuration, 3 written but a restart is pending. The server "
             "reports a value as effective as soon as it is written, so only the run that writes it can report the "
             "pending restart; a later run exits 0 even when that restart has not happened yet."
