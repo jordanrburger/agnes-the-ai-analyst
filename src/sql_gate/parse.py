@@ -115,7 +115,7 @@ def _classify_unserializable(sql: str, error_message: str) -> Refusal:
     return Refusal("sql_not_select", 400, _NOT_SELECT_MESSAGE)
 
 
-def _cte_entries(node: dict[str, Any]) -> list[tuple[str, dict[str, Any], bool]]:
+def _cte_entries(node: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     cte_map = node.get("cte_map")
     if not isinstance(cte_map, dict):
         return []
@@ -123,9 +123,7 @@ def _cte_entries(node: dict[str, Any]) -> list[tuple[str, dict[str, Any], bool]]
     for item in cte_map.get("map") or []:
         name = str(item.get("key") or "").lower()
         query = (item.get("value") or {}).get("query") or {}
-        inner = query.get("node") if isinstance(query, dict) else None
-        recursive = isinstance(inner, dict) and inner.get("type") == "RECURSIVE_CTE_NODE"
-        entries.append((name, query, recursive))
+        entries.append((name, query))
     return entries
 
 
@@ -148,9 +146,8 @@ def _walk(document: dict[str, Any]) -> ParsedSql:
         entries = _cte_entries(node)
         if entries:
             earlier: set[str] = set()
-            for name, query, recursive in entries:
-                own = {name} if recursive else set()
-                stack.append((query, visible | frozenset(earlier) | frozenset(own), False))
+            for name, query in entries:
+                stack.append((query, visible | frozenset(earlier), False))
                 earlier.add(name)
             visible = visible | frozenset(earlier)
         node_type = node.get("type")
@@ -164,10 +161,12 @@ def _walk(document: dict[str, Any]) -> ParsedSql:
         name = node.get("function_name")
         if isinstance(name, str) and name:
             functions.append(FunctionRef(name.lower(), "table" if in_table_function else "scalar"))
+        recursive_name = str(node.get("cte_name") or "").lower() if node_type == "RECURSIVE_CTE_NODE" else ""
         for key, value in node.items():
             if key == "cte_map":
                 continue
-            stack.append((value, visible, node_type == "TABLE_FUNCTION" and key == "function"))
+            scope = visible | {recursive_name} if recursive_name and key == "right" else visible
+            stack.append((value, scope, node_type == "TABLE_FUNCTION" and key == "function"))
     return ParsedSql(tuple(relations), tuple(functions), show_unqualified)
 
 

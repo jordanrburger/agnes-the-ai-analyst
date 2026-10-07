@@ -14,6 +14,11 @@ from tests.test_query_scanner_matches_duckdb_lexer import (
     LOCAL_CATALOG_HIDDEN_REFERENCE_PAYLOADS,
 )
 
+RECURSIVE_ANCHOR = (
+    "WITH RECURSIVE secret_view AS (SELECT * FROM secret_view UNION ALL "
+    "SELECT * FROM secret_view WHERE false) SELECT * FROM secret_view"
+)
+
 HIDDEN = [
     "SELECT * FROM 'x.parquet'",
     "SELECT * FROM read_csv('x.csv')",
@@ -25,6 +30,7 @@ HIDDEN = [
     "SELECT * FROM secret_view",
     'SELECT * FROM "SECRET_VIEW"',
     "WITH x AS (SELECT * FROM secret_view), secret_view AS (SELECT 1) SELECT * FROM x",
+    RECURSIVE_ANCHOR,
 ]
 
 
@@ -101,6 +107,17 @@ def test_refused_through_api_query(analyst_client, sql):
 def test_granted_view_runs(analyst_client):
     response = analyst_client.post("/api/query", json={"sql": "SELECT count(*) FROM granted_view"})
     assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("extra_layers", [True, False])
+def test_recursive_cte_anchor_cannot_read_an_ungranted_view(analyst_client, monkeypatch, extra_layers):
+    from app.api import query as query_module
+
+    if not extra_layers:
+        monkeypatch.setattr(query_module, "_extra_deny", lambda layer, sql, check: None)
+    response = analyst_client.post("/api/query", json={"sql": RECURSIVE_ANCHOR})
+    assert response.status_code == 403, response.text
+    assert "classified" not in response.text
 
 
 def test_over_inspection_limit_is_413(analyst_client, monkeypatch):
@@ -389,6 +406,7 @@ def _bypass_corpus() -> list[str]:
         "SELECT * FROM bigquery_scan('p.d.t')",
         "SELECT * FROM query_table('secret_view')",
         "SELECT json_execute_serialized_sql('')",
+        RECURSIVE_ANCHOR,
     ]
 
 
@@ -396,7 +414,7 @@ BYPASS_CORPUS = _bypass_corpus()
 
 
 def test_corpus_maps_every_hidden_reference_onto_the_ungranted_view():
-    mapped = BYPASS_CORPUS[: len(BYPASS_CORPUS) - 11]
+    mapped = BYPASS_CORPUS[: len(BYPASS_CORPUS) - 12]
     assert len(mapped) == 42
     assert all("secret_view" in sql for sql in mapped)
     assert not any("ue_src" in sql or "bq" in sql or "users" in sql for sql in mapped)

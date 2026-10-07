@@ -45,6 +45,49 @@ def test_recursive_cte_sees_itself():
     assert _rel(parse_sql(sql, max_bytes=BIG)) == set()
 
 
+def test_recursive_anchor_self_reference_is_the_real_table():
+    sql = (
+        "WITH RECURSIVE secret_view AS (SELECT * FROM secret_view UNION ALL "
+        "SELECT * FROM secret_view WHERE false) SELECT * FROM secret_view"
+    )
+    assert _rel(parse_sql(sql, max_bytes=BIG)) == {("", "", "secret_view")}
+
+
+def test_recursive_branch_self_reference_is_the_cte():
+    sql = "WITH RECURSIVE r AS (SELECT * FROM t UNION ALL SELECT * FROM r JOIN (SELECT * FROM r) USING (n)) SELECT 1"
+    assert _rel(parse_sql(sql, max_bytes=BIG)) == {("", "", "t")}
+
+
+def test_recursive_left_set_operation_is_all_anchor():
+    sql = "WITH RECURSIVE r AS (SELECT * FROM r UNION ALL SELECT * FROM r UNION ALL SELECT * FROM r) SELECT * FROM r"
+    assert [rel.name for rel in parse_sql(sql, max_bytes=BIG).relations] == ["r", "r"]
+
+
+def test_with_recursive_without_union_is_the_real_table():
+    sql = "WITH RECURSIVE r AS (SELECT * FROM r) SELECT * FROM r"
+    assert _rel(parse_sql(sql, max_bytes=BIG)) == {("", "", "r")}
+
+
+def test_cte_on_a_set_operation_covers_both_branches():
+    sql = "WITH t AS (SELECT 1 AS a) SELECT * FROM t UNION ALL SELECT * FROM t"
+    assert _rel(parse_sql(sql, max_bytes=BIG)) == set()
+
+
+def test_cte_inside_a_set_operation_branch_stays_there():
+    sql = "SELECT * FROM t UNION ALL (WITH t AS (SELECT 1 AS a) SELECT * FROM t)"
+    assert [rel.name for rel in parse_sql(sql, max_bytes=BIG).relations] == ["t"]
+
+
+def test_cte_in_an_expression_subquery_stays_there():
+    sql = "SELECT (WITH t AS (SELECT 1 AS a) SELECT a FROM t), (SELECT a FROM t)"
+    assert [rel.name for rel in parse_sql(sql, max_bytes=BIG).relations] == ["t"]
+
+
+def test_materialized_cte_body_is_checked():
+    sql = "WITH t AS MATERIALIZED (SELECT * FROM t) SELECT * FROM t"
+    assert _rel(parse_sql(sql, max_bytes=BIG)) == {("", "", "t")}
+
+
 def test_qualified_name_is_never_a_cte():
     parsed = parse_sql("WITH t AS (SELECT 1) SELECT * FROM main.t", max_bytes=BIG)
     assert _rel(parsed) == {("", "main", "t")}
