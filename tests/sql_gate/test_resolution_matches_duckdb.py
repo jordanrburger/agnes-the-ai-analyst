@@ -160,39 +160,61 @@ def _scanned_tables(conn, sql):
 
 
 CTE_CASES = [
-    "WITH RECURSIVE secret_view AS (SELECT * FROM secret_view UNION ALL "
-    "SELECT * FROM secret_view WHERE false) SELECT * FROM secret_view",
+    (
+        "WITH RECURSIVE secret_view AS (SELECT * FROM secret_view UNION ALL "
+        "SELECT * FROM secret_view WHERE false) SELECT * FROM secret_view"
+    ),
     "WITH RECURSIVE r AS (SELECT * FROM orders UNION ALL SELECT * FROM r WHERE a IN (SELECT a FROM r)) SELECT * FROM r",
-    "WITH RECURSIVE r AS (SELECT * FROM r UNION ALL SELECT * FROM r WHERE false UNION ALL "
-    "SELECT * FROM r WHERE false) SELECT * FROM r",
-    "WITH RECURSIVE r AS (SELECT * FROM (SELECT * FROM r) UNION ALL SELECT * FROM (SELECT * FROM r) WHERE false) "
-    "SELECT * FROM r",
+    (
+        "WITH RECURSIVE r AS (SELECT * FROM r UNION ALL SELECT * FROM r WHERE false UNION ALL "
+        "SELECT * FROM r WHERE false) SELECT * FROM r"
+    ),
+    (
+        "WITH RECURSIVE r AS (SELECT * FROM (SELECT * FROM r) UNION ALL SELECT * FROM (SELECT * FROM r) WHERE false) "
+        "SELECT * FROM r"
+    ),
     "WITH RECURSIVE r AS ((SELECT * FROM r LIMIT 1) UNION ALL SELECT * FROM r WHERE false) SELECT * FROM r",
-    "WITH RECURSIVE r AS (SELECT * FROM orders UNION ALL (SELECT * FROM r WHERE false UNION ALL "
-    "SELECT * FROM r WHERE false)) SELECT * FROM r",
+    (
+        "WITH RECURSIVE r AS (SELECT * FROM orders UNION ALL (SELECT * FROM r WHERE false UNION ALL "
+        "SELECT * FROM r WHERE false)) SELECT * FROM r"
+    ),
     "WITH RECURSIVE r AS (SELECT * FROM r) SELECT * FROM r",
     "WITH RECURSIVE r AS (SELECT * FROM orders INTERSECT SELECT * FROM r) SELECT * FROM r",
     "WITH RECURSIVE r AS (SELECT * FROM r UNION ALL BY NAME SELECT * FROM r WHERE false) SELECT * FROM r",
-    "WITH RECURSIVE r AS (SELECT * FROM orders UNION ALL (WITH RECURSIVE r AS (SELECT * FROM r UNION ALL "
-    "SELECT * FROM r WHERE false) SELECT * FROM r)) SELECT * FROM r",
-    "WITH RECURSIVE r AS (SELECT * FROM r UNION ALL SELECT * FROM (WITH RECURSIVE x AS (SELECT * FROM r "
-    "UNION ALL SELECT * FROM x WHERE false) SELECT * FROM x) WHERE false) SELECT * FROM r",
-    "WITH RECURSIVE x AS (SELECT * FROM orders UNION ALL SELECT * FROM x WHERE false) SELECT * FROM x, "
-    "LATERAL (WITH RECURSIVE x AS (SELECT * FROM x UNION ALL SELECT * FROM x WHERE false) SELECT * FROM x) y",
-    "WITH RECURSIVE r AS (SELECT * FROM x UNION ALL SELECT * FROM r WHERE false), x AS (SELECT * FROM r) "
-    "SELECT * FROM x",
-    "WITH RECURSIVE x AS (SELECT * FROM orders), r AS (SELECT * FROM x UNION ALL SELECT * FROM r WHERE false) "
-    "SELECT * FROM r",
-    "WITH RECURSIVE orders AS MATERIALIZED (SELECT * FROM orders UNION ALL SELECT * FROM orders WHERE false) "
-    "SELECT * FROM orders",
+    (
+        "WITH RECURSIVE r AS (SELECT * FROM orders UNION ALL (WITH RECURSIVE r AS (SELECT * FROM r UNION ALL "
+        "SELECT * FROM r WHERE false) SELECT * FROM r)) SELECT * FROM r"
+    ),
+    (
+        "WITH RECURSIVE r AS (SELECT * FROM r UNION ALL SELECT * FROM (WITH RECURSIVE x AS (SELECT * FROM r "
+        "UNION ALL SELECT * FROM x WHERE false) SELECT * FROM x) WHERE false) SELECT * FROM r"
+    ),
+    (
+        "WITH RECURSIVE x AS (SELECT * FROM orders UNION ALL SELECT * FROM x WHERE false) SELECT * FROM x, "
+        "LATERAL (WITH RECURSIVE x AS (SELECT * FROM x UNION ALL SELECT * FROM x WHERE false) SELECT * FROM x) y"
+    ),
+    (
+        "WITH RECURSIVE r AS (SELECT * FROM x UNION ALL SELECT * FROM r WHERE false), x AS (SELECT * FROM r) "
+        "SELECT * FROM x"
+    ),
+    (
+        "WITH RECURSIVE x AS (SELECT * FROM orders), r AS (SELECT * FROM x UNION ALL SELECT * FROM r WHERE false) "
+        "SELECT * FROM r"
+    ),
+    (
+        "WITH RECURSIVE orders AS MATERIALIZED (SELECT * FROM orders UNION ALL SELECT * FROM orders WHERE false) "
+        "SELECT * FROM orders"
+    ),
     "WITH RECURSIVE r(a, n) USING KEY (a) AS (SELECT * FROM r UNION SELECT * FROM r WHERE false) SELECT * FROM r",
     "WITH orders AS MATERIALIZED (SELECT * FROM orders) SELECT * FROM orders",
     "SELECT * FROM (WITH orders AS (SELECT 1 a, 1 n) SELECT * FROM orders) JOIN orders USING (a)",
     "WITH orders AS (SELECT 1 a) SELECT * FROM orders UNION ALL SELECT a FROM orders",
     "SELECT a FROM orders UNION ALL (WITH orders AS (SELECT 1 a) SELECT * FROM orders)",
     "SELECT (WITH orders AS (SELECT 1 a) SELECT a FROM orders), (SELECT a FROM orders LIMIT 1)",
-    "SELECT * FROM orders WHERE a IN (WITH RECURSIVE x AS (SELECT * FROM x UNION ALL SELECT * FROM x WHERE false) "
-    "SELECT a FROM x)",
+    (
+        "SELECT * FROM orders WHERE a IN (WITH RECURSIVE x AS (SELECT * FROM x UNION ALL SELECT * FROM x WHERE false) "
+        "SELECT a FROM x)"
+    ),
 ]
 
 
