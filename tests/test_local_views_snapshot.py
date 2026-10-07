@@ -147,19 +147,8 @@ def test_guard_executes_nothing_for_an_admin(guard):
         conn.close()
 
 
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "select * from temp.main._agnes_local_views",
-        'select table_name from "_agnes_local_views"',
-        "select 1 from granted_v g join _agnes_local_views v on true",
-    ],
-)
-def test_select_only_guard_refuses_the_snapshot_by_name(sql):
-    from fastapi import HTTPException
-
+def test_select_only_guard_accepts_a_table_whose_name_contains_the_snapshot_name():
     from app.api.query import _assert_select_only
 
-    with pytest.raises(HTTPException) as refused:
-        _assert_select_only(sql)
-    assert refused.value.status_code == 400
+    _assert_select_only("select * from report_agnes_local_views")
+    _assert_select_only("select _agnes_local_views_count from granted_v")

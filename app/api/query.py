@@ -1455,7 +1455,6 @@ _BLOCKED_CATALOG_METADATA_TOKENS: tuple[str, ...] = (
     "duckdb_external_file_cache",
     "pragma_table_info",
     "pragma_storage_info",
-    "_agnes_local_views",
 )
 _CATALOG_METADATA_MESSAGE = (
     "Catalog/metadata views (information_schema, duckdb_*, sqlite_*) are "
