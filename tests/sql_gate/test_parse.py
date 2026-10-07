@@ -1,6 +1,6 @@
 import pytest
 
-from src.sql_gate.parse import ParsedSql, Refusal, parse_sql
+from src.sql_gate.parse import ParsedSql, Refusal, all_base_table_names, parse_sql
 
 BIG = 256 * 1024
 
@@ -200,3 +200,18 @@ def test_walk_failure_is_a_refusal(monkeypatch):
     monkeypatch.setattr(parse_module, "_walk", lambda document: (_ for _ in ()).throw(RuntimeError("boom")))
     refusal = parse_sql("SELECT 1", max_bytes=BIG)
     assert isinstance(refusal, Refusal) and refusal.code == "sql_not_inspectable"
+
+
+def test_all_base_table_names_ignores_cte_scoping():
+    sql = "WITH secret AS (SELECT * FROM a) SELECT * FROM secret JOIN main.b USING (id), (SELECT 1) WHERE x IN (TABLE c)"
+    assert all_base_table_names(sql, max_bytes=BIG) == {"secret", "a", "b", "c"}
+    assert _rel(parse_sql(sql, max_bytes=BIG)) == {("", "", "a"), ("", "main", "b"), ("", "", "c")}
+
+
+@pytest.mark.parametrize("sql", ["SELEC 1", "PIVOT t ON b USING sum(a)", "INSERT INTO t VALUES (1)"])
+def test_all_base_table_names_is_none_when_the_statement_does_not_serialize(sql):
+    assert all_base_table_names(sql, max_bytes=BIG) is None
+
+
+def test_all_base_table_names_is_none_over_the_limit():
+    assert all_base_table_names("SELECT * FROM t", max_bytes=8) is None

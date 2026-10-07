@@ -149,6 +149,41 @@ def test_describe_and_summarize_of_a_granted_view_run(analyst_client, sql):
     assert response.status_code == 200, response.text
 
 
+CTE_NAMED_LIKE_SECRET = "WITH secret_view AS (SELECT 1 AS id) SELECT * FROM secret_view"
+
+
+def test_cte_named_like_an_ungranted_view_is_refused_by_the_extra_layer(analyst_client, caplog):
+    import logging
+
+    with caplog.at_level(logging.WARNING):
+        response = analyst_client.post("/api/query", json={"sql": CTE_NAMED_LIKE_SECRET})
+    assert response.status_code == 403, response.text
+    assert any("layer=view_names" in r.getMessage() for r in caplog.records if "sql_gate_disagreement" in r.getMessage())
+
+
+def test_cte_named_like_an_ungranted_view_passes_the_gate_alone(analyst_client, monkeypatch):
+    from app.api import query as query_module
+
+    monkeypatch.setattr(query_module, "_extra_deny", lambda layer, sql, check: None)
+    response = analyst_client.post("/api/query", json={"sql": CTE_NAMED_LIKE_SECRET})
+    assert response.status_code == 200, response.text
+
+
+def test_extra_layer_falls_back_to_the_gate_reading_when_unparseable():
+    from app.api import query as query_module
+
+    gate = {"secret_view"}.__contains__
+    references = query_module._unscoped_reference_test("select * from `p.d.secret_view`", gate)
+    assert references is gate
+
+
+def test_extra_layer_reading_keeps_every_gate_name():
+    from app.api import query as query_module
+
+    references = query_module._unscoped_reference_test("select 1", {"bq_only"}.__contains__)
+    assert references("bq_only") and not references("other")
+
+
 def test_over_inspection_limit_is_413(analyst_client, monkeypatch):
     monkeypatch.setattr("src.sql_length.max_inspected_sql_bytes", lambda: 64)
     response = analyst_client.post("/api/query", json={"sql": "SELECT " + ", ".join(["1"] * 40)})

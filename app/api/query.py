@@ -501,6 +501,16 @@ def _relation_names_test(parsed):
     return frozenset(r.name.lower() for r in parsed.relations).__contains__
 
 
+def _unscoped_reference_test(sql_lower: str, gate_references):
+    from src.sql_gate.parse import all_base_table_names
+    from src.sql_length import max_inspected_sql_bytes
+
+    names = all_base_table_names(sql_lower, max_bytes=max_inspected_sql_bytes())
+    if names is None:
+        return gate_references
+    return lambda name: name in names or gate_references(name)
+
+
 def _refuse_materialized_bigquery_reference(sql_lower: str, user, references) -> None:
     _extra_deny("materialized_bq", sql_lower, lambda: _materialized_bigquery_check(user, references))
 
@@ -593,6 +603,8 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references) 
     if allowed is None:  # admin — sees all
         return
     from src.rbac import table_not_in_stack_message
+
+    references = _unscoped_reference_test(sql_lower, references)
 
     # Layer (a)'s regex scans raw text, so it must run over a copy with
     # string/dollar-quoted literals and comments blanked first — otherwise a

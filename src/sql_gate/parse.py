@@ -170,6 +170,31 @@ def _walk(document: dict[str, Any]) -> ParsedSql:
     return ParsedSql(tuple(relations), tuple(functions), catalog_listing)
 
 
+def all_base_table_names(sql: str, *, max_bytes: int) -> set[str] | None:
+    if len(sql.encode("utf-8", "surrogatepass")) > max_bytes:
+        return None
+    try:
+        document = _serialize(sql)
+    except Exception as exc:  # noqa: BLE001
+        _warn_serialize_failure(exc)
+        return None
+    if not isinstance(document, dict) or document.get("error") or not document.get("statements"):
+        return None
+    names: set[str] = set()
+    stack: list[Any] = [document.get("statements")]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, list):
+            stack.extend(node)
+        elif isinstance(node, dict):
+            if node.get("type") == "BASE_TABLE":
+                name = str(node.get("table_name") or "").lower()
+                if name:
+                    names.add(name)
+            stack.extend(node.values())
+    return names
+
+
 def parse_sql(sql: str, *, max_bytes: int) -> ParsedSql | Refusal:
     if len(sql.encode("utf-8", "surrogatepass")) > max_bytes:
         return Refusal(
