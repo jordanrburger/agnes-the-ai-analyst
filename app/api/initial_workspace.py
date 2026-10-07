@@ -324,7 +324,7 @@ async def admin_get(
 ):
     """Return the current ``initial_workspace:`` config + sync state."""
     section = _read_section()
-    file_count = len(list_template_files()) if section.get("last_commit_sha") else 0
+    file_count = len(await run_in_threadpool(list_template_files)) if section.get("last_commit_sha") else 0
     return _section_to_admin_response(section, file_count=file_count)
 
 
@@ -422,7 +422,7 @@ async def admin_post(
         },
     )
 
-    file_count = len(list_template_files()) if merged.get("last_commit_sha") else 0
+    file_count = len(await run_in_threadpool(list_template_files)) if merged.get("last_commit_sha") else 0
     return _section_to_admin_response(merged, file_count=file_count)
 
 

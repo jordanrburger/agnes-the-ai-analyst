@@ -1588,4 +1588,8 @@ def test_analyst_zip_and_status_build_off_the_event_loop(web_client, fake_remote
     headers = _make_user(web_client)
     assert web_client.get("/api/initial-workspace.zip", headers=headers).status_code == 200
     assert web_client.get("/api/initial-workspace", headers=headers).status_code == 200
+    admin_headers = _make_admin(web_client)
+    admin = web_client.get("/api/admin/initial-workspace", headers=admin_headers)
+    assert admin.status_code == 200
+    assert admin.json()["file_count"] > 0
     assert on_loop == []
