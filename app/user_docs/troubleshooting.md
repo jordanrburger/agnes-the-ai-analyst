@@ -179,6 +179,8 @@ own reporting form instead, and it collects the same details.
 
 To follow up, open [My reports](/me/issues). It shows each report's status,
 any replies and the full comment thread, where you can add more details.
+When support replies, you also get a [notification](/notifications) that
+opens the report.
 
 From the CLI:
 

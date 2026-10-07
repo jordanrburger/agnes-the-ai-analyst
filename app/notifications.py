@@ -51,6 +51,7 @@ _REASONS: dict[str, str] = {
     "store_verification": "You published this item",
     "store_submission": "You submitted this item",
     "corporate_memory_pending": "You review Corporate Memory as an admin",
+    "issue_support_reply": "You reported this issue",
 }
 _WALLET_KIND_PREFIXES = ("access.", "purchase.", "wallet.", "allowance.", "merchant.")
 _DEFAULT_REASON = "Agnes sent this to you"
@@ -108,7 +109,7 @@ def safe_inbox_url(url: Any) -> str | None:
     return url if origin in _agnes_https_origins() else None
 
 
-def _clip(value: Any, limit: int) -> str | None:
+def clip_text(value: Any, limit: int) -> str | None:
     if not isinstance(value, str):
         return None
     text = " ".join(value.split())
@@ -127,7 +128,7 @@ def _optional_str(value: Any) -> str | None:
 def inbox_envelope(payload: dict) -> dict[str, Any] | None:
     kind = payload.get("kind")
     event_key = payload.get("event_key")
-    title = _clip(payload.get("title"), INBOX_TITLE_MAX)
+    title = clip_text(payload.get("title"), INBOX_TITLE_MAX)
     if not isinstance(kind, str) or not kind or len(kind) > INBOX_KEY_MAX or not title:
         return None
     if not isinstance(event_key, str) or not event_key or len(event_key) > INBOX_KEY_MAX:
@@ -136,7 +137,7 @@ def inbox_envelope(payload: dict) -> dict[str, Any] | None:
         "kind": kind,
         "title": title,
         "event_key": event_key,
-        "body": _clip(payload.get("body"), INBOX_BODY_MAX),
+        "body": clip_text(payload.get("body"), INBOX_BODY_MAX),
         "url": safe_inbox_url(payload.get("url")),
         "target_type": _optional_str(payload.get("target_type")),
         "target_id": _optional_str(payload.get("target_id")),
