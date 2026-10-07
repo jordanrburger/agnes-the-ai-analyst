@@ -16590,12 +16590,14 @@ async def admin_download_store_submission_bundle(
             zf.write(f, arcname)
     buf.seek(0)
 
+    from app.api.chat_session_files import _attachment_headers
+
     safe_name = (sub.get("name") or "bundle").replace("/", "_")
     filename = f"{safe_name}-{submission_id[:8]}.zip"
     return StreamingResponse(
         buf,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers=_attachment_headers(filename),
     )
 
 

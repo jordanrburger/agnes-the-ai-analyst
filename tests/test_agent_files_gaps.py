@@ -2197,6 +2197,27 @@ def test_open_outputs_file_closes_the_descriptor_it_refuses(env):
     assert session_dir_for(OWNER_EMAIL, session_id).exists()
 
 
+def test_open_outputs_file_fails_closed_when_proc_fd_is_unavailable(env):
+    from app.api.chat_session_files import _open_outputs_file
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+
+    real_islink = os.path.islink
+    env["monkeypatch"].setattr(
+        os.path,
+        "islink",
+        lambda p: False if str(p).startswith("/proc/self/fd/") else real_islink(p),
+    )
+
+    from pathlib import Path
+
+    from app.chat.workdir import session_dir_for
+
+    deck = Path(session_dir_for(OWNER_EMAIL, session_id)) / "outputs" / "deck.pptx"
+    assert _open_outputs_file(OWNER_EMAIL, session_id, deck) is None
+
+
 def test_redact_secret_path_hides_only_the_shared_link_token():
     from app.logging_config import redact_secret_path
 

@@ -17,3 +17,6 @@
   it,** so a file swapped for an outward symlink after the check is refused.
 - **`cli/commands/agent.py` keeps its `noqa: E402` markers,** so the lint check
   passes again.
+- **The descriptor re-check behind a signed link now fails closed when `/proc`
+  is unreachable,** instead of silently falling back to the path-based
+  resolution the check exists to replace.

@@ -93,6 +93,7 @@ from app.chat.kai_engine_files import (
     open_engine_download,
 )
 from app.chat.sandbox_uploads import visible_upload_paths
+from app.chat.session_files import OUTPUTS_PREFIX
 from app.chat.thumbnail_gate import GateSaturated, ThumbnailGate
 from app.chat.types import validate_chat_session_id
 from app.chat.workdir import (
@@ -224,7 +225,7 @@ _TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES)
 #: Deliverables live here by convention (the workspace prompt says so, and the
 #: agent-API harvest scans the same directory). Sorted ahead of everything
 #: else so the thing the user asked for is never below incidental scratch.
-_OUTPUTS_PREFIX = "outputs/"
+_OUTPUTS_PREFIX = OUTPUTS_PREFIX
 
 #: Hard ceiling on files examined per listing — a runaway tree (a vendored
 #: dependency, an extracted archive) stops here instead of stat-ing forever.
@@ -1228,7 +1229,8 @@ def _in_outputs_tree(email: str, chat_id: str, resolved: Path) -> bool:
 def _fd_real_path(fd: int, fallback: Path) -> Path | None:
     proc_path = f"/proc/self/fd/{fd}"
     if not os.path.islink(proc_path):
-        return Path(os.path.realpath(fallback))
+        logger.warning("chat_session_files: /proc/self/fd unavailable, refusing descriptor re-check for %s", fallback)
+        return None
     try:
         return Path(os.readlink(proc_path))
     except OSError:
@@ -1373,9 +1375,7 @@ class _TooLargeToPreview(Exception):
     an error: the row still downloads, and saying so is the useful answer."""
 
 
-async def _preview_bytes(
-    user: dict, chat_id: str, rel: str, cfg: object, max_bytes: int | None = None
-) -> bytes | None:
+async def _preview_bytes(user: dict, chat_id: str, rel: str, cfg: object, max_bytes: int | None = None) -> bytes | None:
     """The file's bytes for preview purposes, from whichever sandbox holds
     them — or from the harvested copy when neither does (#2268). ``None``
     when the path does not resolve to a readable file anywhere: the same
