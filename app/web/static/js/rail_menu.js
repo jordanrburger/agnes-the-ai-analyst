@@ -444,8 +444,15 @@
     var root = document.documentElement;
     function publish() {
       if (rail.classList.contains("is-nav-open")) return;
-      if (narrow.matches) root.style.setProperty("--rail-bar-h", rail.getBoundingClientRect().height + "px");
-      else root.style.removeProperty("--rail-bar-h");
+      if (narrow.matches) {
+        var height = rail.getBoundingClientRect().height;
+        var top = parseFloat(getComputedStyle(rail).top) || 0;
+        root.style.setProperty("--rail-bar-h", height + "px");
+        root.style.setProperty("--rail-bar-bottom", top + height + "px");
+      } else {
+        root.style.removeProperty("--rail-bar-h");
+        root.style.removeProperty("--rail-bar-bottom");
+      }
     }
     publish();
     if (typeof ResizeObserver === "function") new ResizeObserver(publish).observe(rail, { box: "border-box" });
