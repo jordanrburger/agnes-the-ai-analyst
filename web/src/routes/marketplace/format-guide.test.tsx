@@ -39,6 +39,10 @@ const GUIDE = {
     '```json',
     '{"version": 1}',
     '```',
+    '',
+    '| Field | Required |',
+    '| --- | --- |',
+    '| `version` | yes |',
   ].join('\n'),
 }
 
@@ -64,15 +68,19 @@ function mount() {
 }
 
 describe('/marketplace/format-guide', () => {
-  it('renders the guide: title, back link, callout, sections and code', async () => {
+  it('renders the guide: title, back link, callout, sections, code and tables', async () => {
     response = () => json(GUIDE)
-    mount()
+    const { container } = mount()
     expect(await screen.findByRole('heading', { level: 1, name: GUIDE.title })).toBeTruthy()
     const back = screen.getByText('Marketplace', { selector: '.page-header__back' })
     expect(back.closest('a')?.getAttribute('href')).toBe('/marketplace')
     expect(screen.getByText(/Curated Marketplace channel only/)).toBeTruthy()
     expect(screen.getByRole('heading', { level: 2, name: 'The schema' }).id).toBe('the-schema')
     expect(screen.getByText('marketplace-metadata.json').tagName).toBe('CODE')
+    expect(container.querySelector('pre code')?.textContent).toContain('{"version": 1}')
+    const table = screen.getByRole('table')
+    expect(within(table).getByRole('columnheader', { name: 'Required' })).toBeTruthy()
+    expect(within(table).getByRole('cell', { name: 'version' })).toBeTruthy()
   })
 
   it('lists the sections on this page', async () => {
