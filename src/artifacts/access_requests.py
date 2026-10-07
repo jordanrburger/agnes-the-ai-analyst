@@ -132,12 +132,14 @@ def create_request(share_id: str, user: Any, message: str, *, notify: bool = Tru
     artifacts = _artifacts()
     uid = str(user["id"])
     created: dict | None = None
+    replaced: str | None = None
     with artifacts.engine.begin() as conn:
         existing = repo.pending_for(artifact["id"], uid, conn=conn)
         if existing is not None and not _stale(existing):
             return existing, False
         if existing is not None:
             repo.transition(conn, existing["id"], to="cancelled", decided_by=None)
+            replaced = existing["id"]
         if _within_cooldown(repo.latest_for(artifact["id"], uid, status="declined", conn=conn)):
             raise RequestDeclinedRecently(
                 "this request was declined recently", hint="you can ask again after a few days"
@@ -151,6 +153,8 @@ def create_request(share_id: str, user: Any, message: str, *, notify: bool = Tru
             if existing is None:
                 raise RequestClosed("the request could not be created, try again")
             return existing, False
+    if replaced:
+        resolve_owner_notice(replaced)
     if notify:
         _notify_owner_of(created)
     return created, True
@@ -160,6 +164,37 @@ def _notify_owner_of(row: dict) -> None:
     from src.artifacts import access_request_notify
 
     access_request_notify.notify_owner(row["id"])
+
+
+_OUTCOME = {
+    "approved": "Approved by {who}",
+    "declined": "Declined by {who}",
+    "resolved": "They already had access",
+    "cancelled": "No longer needed",
+}
+
+
+def _decider_name(decider: Any) -> str:
+    if not decider:
+        return "someone"
+    return str(decider.get("name") or decider.get("email") or "someone")
+
+
+def resolve_owner_notice(request_id: str, decider: Any = None) -> None:
+    from app.notifications import resolve_notifications
+
+    outcome = None
+    try:
+        row = _repo().get(request_id)
+        template = _OUTCOME.get(str(row.get("status"))) if row else None
+        if decider is None and row and row.get("decided_by"):
+            from src.repositories import users_repo
+
+            decider = users_repo().get_by_id(row["decided_by"])
+        outcome = template.format(who=_decider_name(decider)) if template else None
+    except Exception:
+        logger.warning("access-request: could not describe how %s ended", request_id, exc_info=True)
+    resolve_notifications(f"access_request:{request_id}:created", outcome)
 
 
 def _notify_requester_declined(row: dict) -> None:
@@ -264,6 +299,7 @@ def _close(request_id: str, to: str, decider: Any) -> dict:
     with _artifacts().engine.begin() as conn:
         if not repo.transition(conn, request_id, to=to, decided_by=str(decider["id"])):
             raise RequestClosed("this request was already answered")
+    resolve_owner_notice(request_id, decider)
     return repo.get(request_id)
 
 
@@ -334,6 +370,7 @@ def approve(request_id: str, decider: Any) -> dict:
             _close(request_id, "cancelled", decider)
             raise RequestClosed("this request is no longer open") from exc
         raise _as_artifact_error(exc) from exc
+    resolve_owner_notice(request_id, decider)
     updated = repo.get(request_id)
     try:
         from src.artifacts.share_notify import notify_new_grantees

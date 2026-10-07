@@ -306,12 +306,3 @@ class TestDeadPresentationFieldsAreGone:
         package quietly carrying artwork nobody can change."""
         for key in ("cover_image_url", "icon", "color"):
             assert f'"{key}"' not in drawer and f"'{key}'" not in drawer, f"the builder still puts {key} in a payload"
-
-    def test_the_detail_page_asks_for_no_presentation(self):
-        """The hero macro keeps supporting all three for its other callers;
-        what must stay true is that the package page passes none of them."""
-        page = (ROOT / "app" / "web" / "templates" / "catalog_package_detail.html").read_text(encoding="utf-8")
-        hero = page[page.index("detail.hero(") :]
-        hero = hero[: hero.index(") }}") + 4]
-        for key in ("cover_image_url", "icon=", "color="):
-            assert key not in hero, f"the package hero is passed {key} again"

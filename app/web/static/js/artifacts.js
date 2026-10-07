@@ -1129,7 +1129,7 @@
         tr.dataset.accessGroup = target.id;
         tr.dataset.accessName = target.name;
         const name = cell(String(target.name));
-        name.appendChild(el("span", "pd-sub", "added — saved with Save access"));
+        name.appendChild(el("span", "pd-sub", "added — not saved yet, click Save access"));
         tr.appendChild(name);
         tr.appendChild(cell("—", "num pd-access__members"));
         const wrap = el("span", "fbar-select");
@@ -1318,8 +1318,8 @@
         tr.dataset.peopleUser = target.user_id;
         tr.dataset.peopleEmail = target.email;
         const name = cell(String(target.name || target.email), "pd-people-name");
-        if (target.name) name.appendChild(el("span", "pd-sub", target.email + " — added, saved with Save access"));
-        else name.appendChild(el("span", "pd-sub", "added — saved with Save access"));
+        if (target.name) name.appendChild(el("span", "pd-sub", target.email + " — added, not saved yet, click Save access"));
+        else name.appendChild(el("span", "pd-sub", "added — not saved yet, click Save access"));
         tr.appendChild(name);
         const wrap = el("span", "fbar-select");
         const sel = document.createElement("select");

@@ -100,18 +100,16 @@ _MAX_UPLOADS_PER_COMMENT = 5
 #: needs no CSRF token. See :func:`post_comment_upload`.
 _UPLOAD_CONTENT_TYPE = "application/octet-stream"
 
-#: What a refused upload says. The cap is named in neither string, on
-#: purpose: the number is a transport detail nobody can act on, and the thing
-#: they CAN do is send the file the way that has always worked and reaches the
-#: same ticket. No address is named either — this file ships to every
-#: customer and the address is theirs, not this repository's.
-#:
-#: And no claim about how large a file email WOULD take. The obvious sentence
-#: to write there cites a ceiling nobody has measured: it is a per-site
-#: setting no API reports, and the largest anybody has actually put through is
-#: an order of magnitude below the figure that was being repeated.
-_TOO_LARGE_MESSAGE = "that file is too large to attach here"
-_TOO_LARGE_HINT = "email it to support instead — it reaches the same ticket"
+#: What a refused upload says. The limit is named because people can act on
+#: it: shrink a screenshot, trim a log, split a file. The way past it is a
+#: link, because a link needs no mail route and works on every instance. No
+#: address is named, since this file ships to every customer and the address
+#: is theirs, and nothing is claimed about what email would accept. Accepted
+#: downside: on a customer-run instance a link may point somewhere the support
+#: team cannot open.
+_MAX_UPLOAD_MB = f"{_MAX_UPLOAD_BYTES / 1_000_000:.1f}".removesuffix(".0")
+_TOO_LARGE_MESSAGE = f"that file is over {_MAX_UPLOAD_MB} MB, too large to attach here"
+_TOO_LARGE_HINT = "share a link to it in your reply instead"
 
 #: A media type this instance is willing to record. Deliberately narrow: the
 #: value is a query parameter chosen by whoever is uploading, it is stored,

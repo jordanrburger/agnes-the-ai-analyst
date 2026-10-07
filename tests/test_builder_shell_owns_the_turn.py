@@ -47,7 +47,7 @@ def test_the_shell_exports_the_turn_helpers(shell):
 
 def test_the_caps_are_declared_once(shell):
     """Four copies of a number is four chances for one to drift."""
-    assert "var MAX_MSG_CHARS = 4000;" in shell
+    assert "var MAX_MSG_CHARS = 20000;" in shell
     assert "var MAX_HISTORY = 40;" in shell
     assert "var TURN_TIMEOUT_MS = 60000;" in shell
 

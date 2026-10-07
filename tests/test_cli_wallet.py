@@ -372,6 +372,50 @@ def test_buy_quote_json_prints_terms():
     assert json.loads(result.stdout)["quoted"] is True
 
 
+def _buy_without_max(*extra):
+    return [
+        "wallet",
+        "buy",
+        "https://merchant.example/data",
+        "--purpose",
+        "price a dataset",
+        "--expect",
+        "json rows",
+        *extra,
+    ]
+
+
+def test_buy_quote_without_max_usd_sends_an_empty_maximum():
+    with patch("cli.commands.wallet.api_post", return_value=_resp(200, QUOTE)) as post:
+        result = runner.invoke(app, _buy_without_max("--quote"))
+    assert result.exit_code == 0, result.output
+    sent = post.call_args.kwargs["json"]
+    assert sent["quote_only"] is True and sent["max_amount_usd"] == ""
+
+
+def test_buy_without_max_usd_is_refused_before_any_request():
+    with patch("cli.commands.wallet.api_post") as post:
+        result = runner.invoke(app, _buy_without_max())
+    assert result.exit_code == 2
+    assert "--max-usd" in result.stderr
+    post.assert_not_called()
+
+
+def test_buy_quote_over_a_cap_exits_2_with_the_purchase_code():
+    with patch("cli.commands.wallet.api_post", return_value=_resp(402, {"error": "over_purchase_cap"})):
+        result = runner.invoke(app, _buy("--quote"))
+    assert result.exit_code == 2
+    assert "refused: over_purchase_cap" in result.stderr
+
+
+def test_buy_intent_rejected_prints_the_reason_and_task():
+    detail = 'nothing ties this purchase to the task. Judged against the mandate task: "Hackathon".'
+    with patch("cli.commands.wallet.api_post", return_value=_resp(402, {"error": "intent_rejected", "detail": detail})):
+        result = runner.invoke(app, _buy())
+    assert result.exit_code == 2
+    assert f"refused: intent_rejected — {detail}" in result.stderr
+
+
 def test_buy_without_quote_sends_quote_only_false():
     with patch("cli.commands.wallet.api_post", return_value=_resp(200, OUTCOME)) as post:
         runner.invoke(app, _buy())

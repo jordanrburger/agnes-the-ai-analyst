@@ -182,12 +182,17 @@ class TestTheContentTypeIsTheCsrfDefence:
 
 
 class TestTheLimits:
-    def test_a_file_over_the_cap_is_refused_and_points_at_email(
+    def test_the_user_guide_names_the_same_limit_the_refusal_does(self):
+        from pathlib import Path
+
+        from app.api.issues import _MAX_UPLOAD_MB
+
+        guide = Path(__file__).resolve().parents[2] / "app" / "user_docs" / "troubleshooting.md"
+        assert f"Each file can be up to {_MAX_UPLOAD_MB} MB." in guide.read_text(encoding="utf-8")
+
+    def test_a_file_over_the_cap_is_refused_naming_the_limit_and_suggesting_a_link(
         self, state_backend, seeded_app_both, tmp_path, monkeypatch
     ):
-        """The cap is the SUPPORT TRANSPORT's, not this instance's, and the
-        message says what to do rather than naming a number nobody can act
-        on. No address is named: this file ships to every customer."""
         _pg_only(state_backend)
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
@@ -198,8 +203,9 @@ class TestTheLimits:
         r = _upload(c, tok, row["id"], comment["id"], data=b"x" * (_MAX_UPLOAD_BYTES + 1))
         assert r.status_code == 413, r.text
         assert r.json()["detail"]["error"] == "upload_too_large"
-        assert "email" in r.json()["detail"]["hint"]
-        assert "@" not in r.json()["detail"]["hint"], "no customer's support address ships in this repo"
+        detail = r.json()["detail"]
+        assert detail["message"] == "that file is over 3.5 MB, too large to attach here"
+        assert detail["hint"] == "share a link to it in your reply instead"
 
     def test_the_sixth_file_on_one_comment_is_refused(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
         _pg_only(state_backend)
