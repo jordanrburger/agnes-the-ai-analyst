@@ -99,10 +99,9 @@ def test_own_file_summaries_pick_the_sessions_own_upload_rows(usage):
     _upload(usage, "u1/resumed.jsonl", sid)
     _upload(usage, f"telemetry/{sid}.jsonl", sid, origin="telemetry")
     _upload(usage, f"u3/{sid}.jsonl", sid, user_id=None)
-    assert usage.own_file_summaries("claude_code", sid) == [
-        {"session_file": f"u1/{sid}.jsonl", "user_id": "u1"},
-        {"session_file": f"u2/{sid}.jsonl", "user_id": "u2"},
-    ]
+    rows = usage.own_file_summaries("claude_code", sid)
+    assert [(r["session_file"], r["user_id"]) for r in rows] == [(f"u1/{sid}.jsonl", "u1"), (f"u2/{sid}.jsonl", "u2")]
+    assert all(r["uploaded_at"] is not None for r in rows)
     assert usage.own_file_summaries("codex", sid) == []
 
 
