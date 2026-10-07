@@ -157,6 +157,7 @@ class TestRegistration:
             "admin-queue-notifications",
             "wallet-catalog-sync",
             "agent-job-deliveries",
+            "agent-job-sweep",
             "artifacts-refresh",
             "artifact-webhook-deliver",
             "artifact-watch-deliver",

@@ -2166,6 +2166,24 @@ class ChatManager:
         if row is not None and row["state"] in agent_job_turns.LIVE_BINDING_STATES:
             self._agent_job_turns.remember(agent_job_turns.bound_turn_from_row(row))
 
+    async def _refuse_foreign_turn_at_delivery(self, chat_id: str, turn_id: str | None) -> None:
+        if self._agent_job_turns.get(chat_id, turn_id) is not None:
+            return
+        try:
+            row = await agent_job_turns.open_binding_for_chat(chat_id)
+        except Exception:
+            logger.warning("agent job binding lookup for %s failed at delivery; delivering", chat_id, exc_info=True)
+            return
+        if row is None or row["state"] not in agent_job_turns.LIVE_BINDING_STATES:
+            return
+        if row["turn_id"] != turn_id:
+            raise agent_job_turns.JobSessionBusy(chat_id, row["job_id"])
+        self._agent_job_turns.remember(agent_job_turns.bound_turn_from_row(row))
+
+    async def holds_user_message(self, chat_id: str) -> bool:
+        messages = await asyncio.to_thread(self._repo.list_messages, chat_id)
+        return any(message.role == "user" for message in messages)
+
     async def _forwarded_turn_refused(self, chat_id: str, turn_id: str | None) -> bool:
         try:
             await self._refuse_if_job_session_busy(chat_id, turn_id)
@@ -2227,6 +2245,7 @@ class ChatManager:
                 continue
             if not renewed:
                 self._agent_job_turns.forget(bound.chat_id, bound.turn_id)
+                agent_job_turns.admission.release(bound.job_id)
 
     async def _settle_bound_outcomes(self, remaining: float | None) -> None:
         tasks = [t for t in self._agent_job_turns.tasks.values() if not t.done()]
@@ -3939,10 +3958,30 @@ class ChatManager:
 
     def _on_all_sinks_gone(self, live: LiveSession) -> None:
         if self._config.on_detach == "kill":
-            asyncio.create_task(self.kill(live.chat_id, reason="ws_disconnect"))
+            if not self._agent_job_turns.holds_chat(live.chat_id):
+                asyncio.create_task(self.kill(live.chat_id, reason="ws_disconnect"))
+                return
+            self._cancel_linger(live)
+            live.linger_task = asyncio.create_task(self._kill_after_bound_turns(live))
             return
         self._cancel_linger(live)
         live.linger_task = asyncio.create_task(self._linger_then_pause(live))
+
+    async def _wait_for_bound_turns(self, live: LiveSession) -> bool:
+        delay = 0.05
+        while live.turn_in_flight or self._agent_job_turns.holds_chat(live.chat_id):
+            if live.state != SessionState.ACTIVE:
+                return False
+            await asyncio.sleep(delay)
+            delay = min(delay * 1.5, 1.0)
+        return True
+
+    async def _kill_after_bound_turns(self, live: LiveSession) -> None:
+        if not await self._wait_for_bound_turns(live):
+            return
+        if live.sinks or live.state != SessionState.ACTIVE:
+            return
+        await self.kill(live.chat_id, reason="ws_disconnect")
 
     async def _linger_then_pause(self, live: LiveSession) -> None:
         # Wait for any in-flight turn to complete first. The spin must
@@ -3957,12 +3996,8 @@ class ChatManager:
         # for a session nobody is watching (review finding on #1145). Whether
         # such a turn should keep the sandbox warm at all is the separate
         # question of making approvals follow the attached client.
-        delay = 0.05
-        while live.turn_in_flight:
-            if live.state != SessionState.ACTIVE:
-                return
-            await asyncio.sleep(delay)
-            delay = min(delay * 1.5, 1.0)
+        if not await self._wait_for_bound_turns(live):
+            return
         # Tier 1 grace window (docs/brainstorms/2026-07-23-chat-e2b-architecture-
         # comparison.md §5): keeps the sandbox warm for idle_grace_seconds after
         # the last sink detaches so a within-window follow-up (a new attach()
@@ -6644,6 +6679,7 @@ class ChatManager:
         queued_turn_id: str | None = None
         try:
             async with live._stdin_lock:
+                await self._refuse_foreign_turn_at_delivery(live.chat_id, turn_id)
                 # Turn bookkeeping runs INSIDE the lock, immediately before
                 # the write it describes. `LiveSession` holds exactly one
                 # turn — one id, one span, one `agent_runs` row — so
@@ -6724,6 +6760,8 @@ class ChatManager:
                 # actually landing. Accepted: worst case is one redundant
                 # "continue" reminder, never a missed one.
                 live.pending_confirmation = None
+        except agent_job_turns.JobSessionBusy:
+            raise
         except Exception:
             # The message never reached the runner. `turn_in_flight` and
             # `turn_buffer` were never touched (they are only set below,
