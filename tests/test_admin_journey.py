@@ -207,7 +207,11 @@ class TestChainShape:
 
     def test_verify_detail_counts_the_people_a_package_reaches(self, seeded_app):
         assert self._delivers_after_adding("analyst1") is True
-        assert self._verify_detail().startswith("1 person besides admins gets 1 package")
+        assert self._verify_detail().startswith("1 package reaches 1 person besides admins")
+
+    def test_verify_detail_reads_as_totals_not_a_per_person_entitlement(self, monkeypatch):
+        self._areas(monkeypatch, people={"reached_people": 2, "reached_packages": 2})
+        assert self._verify_detail() == "2 packages reach 2 people besides admins."
 
     def test_verify_detail_does_not_claim_a_draft_reaches_anyone(self, seeded_app):
         assert self._delivers_after_adding("analyst1", status="draft") is False

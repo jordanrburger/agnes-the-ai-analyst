@@ -879,9 +879,8 @@ def _build_steps(data: Optional[dict], people: Optional[dict], access: Optional[
             area=(access if None not in (data, people, access) else None),
             done=chain_ok,
             detail=(
-                f"{reached_people} {_plural(reached_people, 'person', 'people')} besides admins "
-                f"{_plural(reached_people, 'gets', 'get')} "
-                f"{reached_packages} {_plural(reached_packages, 'package', 'packages')}"
+                f"{reached_packages} {_plural(reached_packages, 'package reaches', 'packages reach')} "
+                f"{reached_people} {_plural(reached_people, 'person', 'people')} besides admins"
                 f"{'.' if chain_ok else ' so far.'}"
                 if p.get("delivers_to_person")
                 else "No package has reached anyone besides admins yet."
