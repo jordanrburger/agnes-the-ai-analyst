@@ -673,6 +673,15 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 The codes for buying, sharing and calling prepaid access are listed on
 [Purchased Access](/documentation/purchased-access#refusals).
 
+A merchant's own published maximum comes from its manifest, which the wallet
+reads when the merchant is first used and again a day later. When a price is
+above the maximum read earlier, the wallet reads the manifest again before it
+refuses, at most once a minute per merchant (`manifest_refetch_seconds` in the
+`wallet` section of [Server configuration](/admin/server-config)). A merchant
+that raised its maximum is therefore paid on the next purchase; one that
+still asks more than it publishes, or cannot be reached, is refused
+`over_purchase_cap`.
+
 ## Buying prepaid access
 
 Some services sell a prepaid token instead of charging per call. An agent buys
