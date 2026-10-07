@@ -313,6 +313,25 @@ def _replies_closed() -> HTTPException:
     return _err(409, "replies_closed", _REPLIES_CLOSED_MESSAGE)
 
 
+def _add_comment(repo: Any, issue_id: str, **fields: Any) -> dict:
+    from src.repositories.issue_reports_pg import IssueRepliesClosed
+
+    try:
+        return repo.add_comment(issue_id, **fields)
+    except IssueRepliesClosed:
+        raise _replies_closed() from None
+
+
+def _create_upload(repo: Any, **fields: Any) -> dict | None:
+    from src.repositories.issue_reports_pg import IssueRepliesClosed
+
+    try:
+        return repo.create_upload(**fields)
+    except IssueRepliesClosed:
+        (upload_dir(fields["issue_id"]) / fields["upload_id"]).unlink(missing_ok=True)
+        raise _replies_closed() from None
+
+
 def _clean(value: str | None) -> str | None:
     """Trim; treat whitespace-only as absent."""
     if value is None:
@@ -1150,22 +1169,17 @@ async def post_comment_upload(
         if not size:
             raise _err(400, "empty_upload", "the upload body is empty")
 
-    from src.repositories.issue_reports_pg import IssueRepliesClosed
-
-    try:
-        upload = repo.create_upload(
-            upload_id=upload_id,
-            comment_id=comment_id,
-            issue_id=row["id"],
-            filename=name,
-            media_type=_declared_media_type(media_type),
-            size_bytes=size,
-            stored_path=upload_rel_path(row["id"], upload_id),
-            max_uploads=_MAX_UPLOADS_PER_COMMENT,
-        )
-    except IssueRepliesClosed:
-        (upload_dir(row["id"]) / upload_id).unlink(missing_ok=True)
-        raise _replies_closed() from None
+    upload = _create_upload(
+        repo,
+        upload_id=upload_id,
+        comment_id=comment_id,
+        issue_id=row["id"],
+        filename=name,
+        media_type=_declared_media_type(media_type),
+        size_bytes=size,
+        stored_path=upload_rel_path(row["id"], upload_id),
+        max_uploads=_MAX_UPLOADS_PER_COMMENT,
+    )
     if upload is None:
         # The cap, decided under the comment's own row lock rather than by a
         # count this route took a moment earlier: two concurrent uploads both
@@ -1421,22 +1435,18 @@ async def add_comment(
         raise _err(400, "missing_body", "comment body is required")
     author_id, author_email = _reporter(user)
     kind = "reporter" if row["created_by"] == author_id else "admin"
-    from src.repositories.issue_reports_pg import IssueRepliesClosed
-
-    try:
-        comment = repo.add_comment(
-            row["id"],
-            author_id=author_id,
-            author_email=author_email,
-            author_kind=kind,
-            body=text,
-            # Persisted for the same reason `screenshot_expected` is on the
-            # report: the send queue is the other reader, and without it a worker
-            # tick cannot tell a comment awaiting its uploads from any other.
-            attachments_expected=body.attachment_count,
-        )
-    except IssueRepliesClosed:
-        raise _replies_closed() from None
+    comment = _add_comment(
+        repo,
+        row["id"],
+        author_id=author_id,
+        author_email=author_email,
+        author_kind=kind,
+        body=text,
+        # Persisted for the same reason `screenshot_expected` is on the
+        # report: the send queue is the other reader, and without it a worker
+        # tick cannot tell a comment awaiting its uploads from any other.
+        attachments_expected=body.attachment_count,
+    )
 
     from src.audit_helpers import log_safe
 
