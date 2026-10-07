@@ -484,6 +484,62 @@ def test_g4_cli_file_download_streams_to_disk_instead_of_buffering(env, tmp_path
     assert f"Saved {len(LARGE_BYTES)} bytes" in res.stdout
 
 
+def test_cli_file_refuses_to_overwrite_an_existing_file_without_force(env, tmp_path):
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    out = tmp_path / "notes.csv"
+    out.write_bytes(b"precious")
+    res = _run_cli(env, ["agent", "file", session_id, "outputs/notes.csv", "--out", str(out)])
+    assert res.exit_code == 1
+    assert out.read_bytes() == b"precious"
+    assert str(out) in res.stderr
+    assert "--force" in res.stderr
+    assert res.stdout == ""
+
+
+def test_cli_file_refuses_to_overwrite_a_default_named_file_in_the_cwd(env, tmp_path, monkeypatch):
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "notes.csv").write_bytes(b"precious")
+    res = _run_cli(env, ["agent", "file", session_id, "outputs/notes.csv"])
+    assert res.exit_code == 1
+    assert (tmp_path / "notes.csv").read_bytes() == b"precious"
+    assert "--force" in res.stderr
+
+
+def test_cli_file_force_overwrites_an_existing_file(env, tmp_path):
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    out = tmp_path / "notes.csv"
+    out.write_bytes(b"precious")
+    res = _run_cli(env, ["agent", "file", session_id, "outputs/notes.csv", "--out", str(out), "--force"])
+    assert res.exit_code == 0, res.output
+    assert out.read_bytes() == SMALL_BYTES
+
+
+def test_cli_file_out_dash_streams_the_bytes_to_stdout_and_the_status_to_stderr(env, tmp_path, monkeypatch):
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    workdir = tmp_path / "cwd"
+    workdir.mkdir()
+    monkeypatch.chdir(workdir)
+    res = _run_cli(env, ["agent", "file", session_id, "outputs/deck.pptx", "--out", "-"])
+    assert res.exit_code == 0, res.output
+    assert res.stdout_bytes == LARGE_BYTES
+    assert f"Wrote {len(LARGE_BYTES)} bytes to stdout" in res.stderr
+    assert list(workdir.iterdir()) == []
+
+
+def test_cli_file_out_dash_with_json_keeps_stdout_for_the_bytes(env):
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    res = _run_cli(env, ["agent", "file", session_id, "outputs/notes.csv", "--out", "-", "--json"])
+    assert res.exit_code == 0, res.output
+    assert res.stdout_bytes == SMALL_BYTES
+    assert json.loads(res.stderr)["size_bytes"] == len(SMALL_BYTES)
+
+
 def test_g4_cli_stream_error_is_rendered_and_leaves_no_file(env, tmp_path):
     _install_producing_turn(env)
     session_id = _ask_sync(env)["session_id"]
@@ -682,7 +738,8 @@ def test_mcp_large_workspace_file_outside_outputs_gets_an_authenticated_path_not
     assert body["inline"] is False
     assert body["download_url"] is None
     assert body["authenticated_path"] == f"/api/v1/sessions/{session_id}/files/download?path=scratch%2Fnotes.csv"
-    assert "outputs/" in body["note"]
+    assert "a signed link could not be made for this path" in body["note"]
+    assert "not under outputs/" not in body["note"]
     for internal in ("localhost", "testserver", "http"):
         assert internal not in json.dumps(body)
     fetched = env["client"].get(body["authenticated_path"], headers=_auth(env["owner_token"]))
@@ -1445,6 +1502,77 @@ def test_slack_sink_announces_each_file_once_across_turns(monkeypatch):
     assert posts.replies[1]["blocks"][0]["text"]["text"] == "*1 file from this run*"
 
 
+def _link_texts(reply):
+    return [
+        b["text"]["text"]
+        for b in reply["blocks"]
+        if b["type"] == "section" and "api/v1/files/shared" in b["text"]["text"]
+    ]
+
+
+def test_slack_sink_offers_the_files_beyond_the_link_cap_on_the_next_turn(monkeypatch):
+    bridge, posts, _ = _sink(monkeypatch, [_file(i) for i in range(13)])
+    asyncio.run(_done_frame(bridge))
+    assert len(_link_texts(posts.replies[0])) == 10
+    asyncio.run(_done_frame(bridge))
+    assert len(posts.replies) == 2
+    second = _link_texts(posts.replies[1])
+    assert len(second) == 3
+    assert all(f"f{i}.csv" in "".join(second) for i in (10, 11, 12))
+    asyncio.run(_done_frame(bridge))
+    assert len(posts.replies) == 2
+
+
+def test_slack_sink_marks_every_file_announced_by_a_channel_note(monkeypatch):
+    bridge, posts, _ = _sink(monkeypatch, [_file(i) for i in range(13)], is_dm=False)
+    asyncio.run(_done_frame(bridge))
+    asyncio.run(_done_frame(bridge))
+    assert len(posts.replies) == 1
+
+
+def test_slack_sink_marks_every_file_announced_by_the_unavailable_note(monkeypatch):
+    bridge, posts, _ = _sink(monkeypatch, [_file(i) for i in range(13)], links=None)
+    asyncio.run(_done_frame(bridge))
+    asyncio.run(_done_frame(bridge))
+    assert len(posts.replies) == 1
+
+
+def test_slack_sink_close_returns_promptly_while_a_delivery_is_blocked(monkeypatch):
+    from app.chat import session_file_delivery as delivery
+
+    bridge, posts, _ = _sink(monkeypatch, [_file(0)])
+    release = asyncio.Event()
+    original = delivery.deliverable_files
+
+    async def hung(chat_id, owner):
+        await release.wait()
+        return await original(chat_id, owner)
+
+    monkeypatch.setattr(delivery, "deliverable_files", hung)
+
+    async def scenario():
+        await bridge.send_json({"type": "done"})
+        await asyncio.sleep(0)
+        await asyncio.wait_for(bridge.close(), timeout=1)
+        release.set()
+        await asyncio.sleep(0)
+        await bridge.drain_file_delivery()
+
+    asyncio.run(scenario())
+    assert posts.replies == []
+
+
+def test_slack_sink_posts_nothing_once_closed_even_if_the_listing_returns(monkeypatch):
+    bridge, posts, _ = _sink(monkeypatch, [_file(0)])
+
+    async def scenario():
+        await bridge.close()
+        await bridge._post_session_files()
+
+    asyncio.run(scenario())
+    assert posts.replies == []
+
+
 def test_slack_sink_done_frame_returns_before_file_delivery_finishes(monkeypatch):
     from app.chat import session_file_delivery as delivery
 
@@ -1756,3 +1884,65 @@ def test_agent_ask_without_files_when_the_listing_fails_for_a_reason_other_than_
     assert body["session_id"] == SYNC_SESSION
     assert "files" not in body
     assert len(seen) == 1
+
+
+class _ListingCalls:
+    def __init__(self, outcomes):
+        self.outcomes = list(outcomes)
+        self.calls = []
+
+    def __call__(self, path, **kwargs):
+        self.calls.append({"path": path, **kwargs})
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def test_cli_session_files_asks_for_the_live_listing_first():
+    from cli.session_handoff import session_files
+
+    listing = {"files": [{"path": "outputs/a.csv", "name": "a.csv", "size_bytes": 3}]}
+    fetch = _ListingCalls([_Resp(200, listing)])
+    assert [f["path"] for f in session_files("sess-1", fetch)] == ["outputs/a.csv"]
+    assert len(fetch.calls) == 1
+    assert "params" not in fetch.calls[0]
+    assert fetch.calls[0]["timeout"] > 30
+
+
+def test_cli_session_files_falls_back_to_the_harvested_listing_on_a_timeout():
+    from cli.session_handoff import session_files
+
+    listing = {"files": [{"path": "outputs/a.csv", "name": "a.csv", "size_bytes": 3}]}
+    fetch = _ListingCalls([httpx.ReadTimeout("slow engine"), _Resp(200, listing)])
+    assert [f["path"] for f in session_files("sess-1", fetch)] == ["outputs/a.csv"]
+    assert "params" not in fetch.calls[0]
+    assert fetch.calls[1]["params"] == {"live": "false"}
+
+
+def test_cli_session_files_falls_back_when_the_client_wraps_the_timeout():
+    from cli.client import AgnesTransportError
+    from cli.session_handoff import session_files
+
+    listing = {"files": [{"path": "outputs/a.csv", "name": "a.csv", "size_bytes": 3}]}
+    wrapped = AgnesTransportError("Server didn't respond", hint="", logfile_path=None)
+    wrapped.__cause__ = httpx.ReadTimeout("slow engine")
+    fetch = _ListingCalls([wrapped, _Resp(200, listing)])
+    assert [f["path"] for f in session_files("sess-1", fetch)] == ["outputs/a.csv"]
+    assert fetch.calls[1]["params"] == {"live": "false"}
+
+
+def test_cli_session_files_gives_no_files_when_the_listing_fails_for_another_reason():
+    from cli.session_handoff import session_files
+
+    fetch = _ListingCalls([httpx.ConnectError("refused")])
+    assert session_files("sess-1", fetch) == []
+    assert len(fetch.calls) == 1
+
+
+def test_cli_session_files_gives_no_files_when_the_fallback_also_fails():
+    from cli.session_handoff import session_files
+
+    fetch = _ListingCalls([httpx.ReadTimeout("slow"), httpx.ReadTimeout("slower")])
+    assert session_files("sess-1", fetch) == []
+    assert len(fetch.calls) == 2

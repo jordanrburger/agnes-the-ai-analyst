@@ -200,6 +200,9 @@ def _stream_bridge(env, token: str):
         r = client.get(path, headers=_auth(token), params=params or None)
         if r.status_code >= 400:
             raise V2ClientError(status_code=r.status_code, body=r.json())
+        if not isinstance(dest, str):
+            dest.write(r.content)
+            return len(r.content)
         with open(dest, "wb") as handle:
             handle.write(r.content)
         return len(r.content)

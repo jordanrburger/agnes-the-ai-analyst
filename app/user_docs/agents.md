@@ -288,7 +288,9 @@ A file larger than `chat.agent_api_artifact_max_bytes` (25 MB by default) is
 not kept once the run's sandbox ends. The same from a terminal:
 `agnes agent ask` prints the session id and the produced files on stderr after
 the answer, `agnes agent files <session_id>`,
-`agnes agent file <session_id> <path> --out <file>` (streamed to disk), and
+`agnes agent file <session_id> <path> --out <file>` (streamed to disk; it
+refuses to replace an existing file unless you add `--force`, and `--out -`
+streams the bytes to stdout so you can pipe them), and
 `--link` to print the signed link instead of downloading (add `--job` when you
 have a job id). In Slack, a direct-message reply that produced files is
 followed by a message with a signed link per file (up to ten); a channel

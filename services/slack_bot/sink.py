@@ -368,10 +368,13 @@ class SlackSinkBridge:
     async def _post_session_files(self) -> None:
         async with self._file_lock:
             try:
+                if self._closed.is_set():
+                    return
                 files = await session_file_delivery.deliverable_files(self._chat_id, self._owner)
                 fresh = [f for f in files if f.key not in self._announced_files]
-                if not fresh:
+                if not fresh or self._closed.is_set():
                     return
+                announced = fresh
                 if not self._is_dm:
                     text, blocks = files_note_blocks(len(fresh), web_base=self._web_base, chat_id=self._chat_id)
                 else:
@@ -380,8 +383,9 @@ class SlackSinkBridge:
                         text, blocks = files_unavailable_blocks(len(fresh))
                     else:
                         text, blocks = file_link_blocks(links)
+                        announced = [entry.file for entry in links.linked]
                 await post_thread_reply_with_blocks(self._channel, self._thread_ts, text, blocks)
-                self._announced_files.update(f.key for f in fresh)
+                self._announced_files.update(f.key for f in announced)
             except Exception:
                 logger.warning("could not post session files for %s", self._chat_id, exc_info=True)
 
@@ -411,7 +415,10 @@ class SlackSinkBridge:
 
     async def close(self) -> None:
         self._closed.set()
-        await self.drain_file_delivery()
+        tasks = list(self._file_tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 class EphemeralCommandSink:

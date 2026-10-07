@@ -3,16 +3,33 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+import httpx
 import typer
+
+LIVE_LISTING_TIMEOUT_S = 40.0
+
+
+def _is_timeout(exc: BaseException) -> bool:
+    return isinstance(exc, httpx.TimeoutException) or isinstance(exc.__cause__, httpx.TimeoutException)
+
+
+def _fetch_listing(session_id: str, fetch: Callable[..., Any]) -> Any:
+    path = f"/api/v1/sessions/{session_id}/files"
+    try:
+        return fetch(path, timeout=LIVE_LISTING_TIMEOUT_S)
+    except Exception as exc:
+        if not _is_timeout(exc):
+            raise
+    return fetch(path, params={"live": "false"})
 
 
 def session_files(session_id: str, fetch: Callable[..., Any]) -> list[dict]:
     try:
-        resp = fetch(f"/api/v1/sessions/{session_id}/files", params={"live": "false"})
+        resp = _fetch_listing(session_id, fetch)
         if resp.status_code != 200:
             return []
         files = resp.json().get("files") or []
-    except Exception:
+    except Exception:  # noqa: BLE001
         return []
     return [f for f in files if isinstance(f, dict) and f.get("path")]
 

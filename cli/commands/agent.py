@@ -50,11 +50,11 @@ from __future__ import annotations
 
 import json
 import shlex
+import sys
 import time
 import uuid
-from urllib.parse import quote
 from pathlib import Path
-from typing import Optional
+from urllib.parse import quote
 
 import typer
 from typer.core import TyperGroup
@@ -75,13 +75,13 @@ schedule_app = typer.Typer(help="Manage an agent's scheduled runs")
 agent_app.add_typer(schedule_app, name="schedule")
 # Inbound webhook triggers live in their own module (one sub-typer per
 # concern keeps this file from growing a section per feature).
-from cli.commands.agent_trigger import trigger_app  # noqa: E402
+from cli.commands.agent_trigger import trigger_app
 
 agent_app.add_typer(trigger_app, name="trigger")
 
 # Execution profile (sandbox template, egress, turn/tool-timeout/USD limits) --
 # its own module (no import back into this one, so no cycle).
-from cli.commands.agent_profile import profile_app  # noqa: E402
+from cli.commands.agent_profile import profile_app
 
 agent_app.add_typer(profile_app, name="profile")
 
@@ -775,8 +775,8 @@ def agent_run_outcome(
     run_id: str = typer.Argument(..., help="Run id (from `agnes agent runs`)"),
     result: str = typer.Option(..., "--result", help="success | failure"),
     kind: str = typer.Option(..., "--kind", help=" | ".join(_RUN_OUTCOME_KINDS)),
-    url: Optional[str] = typer.Option(None, "--url", help="http(s) reference, e.g. the pull request URL"),
-    note: Optional[str] = typer.Option(None, "--note", help="Short explanation (at most 2000 characters)"),
+    url: str | None = typer.Option(None, "--url", help="http(s) reference, e.g. the pull request URL"),
+    note: str | None = typer.Option(None, "--note", help="Short explanation (at most 2000 characters)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Report what became of a run's work — its PR merged, closed, reverted.
@@ -1099,7 +1099,10 @@ def agent_files(
 def agent_file(
     ref: str = typer.Argument(..., help="Session id from `agnes agent ask` (or a job id with --job)"),
     path: str = typer.Argument(..., help="File path from `agnes agent files`"),
-    out: Optional[Path] = typer.Option(None, "--out", help="Where to write the file (default: its name, here)"),
+    out: Path | None = typer.Option(
+        None, "--out", help="Where to write the file (default: its name, here); `-` streams it to stdout"
+    ),
+    force: bool = typer.Option(False, "--force", help="Overwrite the destination file if it already exists"),
     link: bool = typer.Option(False, "--link", help="Print a signed link a browser can open instead of downloading"),
     job: bool = typer.Option(False, "--job", help="Treat REF as a background job id"),
     as_json: bool = typer.Option(False, "--json"),
@@ -1107,7 +1110,9 @@ def agent_file(
     """Download one file an agent run produced, or mint a shareable signed link.
 
     `--link` prints a short-lived URL that opens in a browser with no token
-    (`POST /api/v1/sessions/{id}/files/link`). The download streams to disk.
+    (`POST /api/v1/sessions/{id}/files/link`). The download streams to disk and
+    refuses to replace an existing file unless `--force` is given. `--out -`
+    streams the bytes to stdout and prints the status line to stderr.
     """
     session_id = _files_session_id(ref, job)
     if link:
@@ -1121,12 +1126,28 @@ def agent_file(
             typer.echo(body["url"])
             typer.echo(f"expires: {body['expires_at']}", err=True)
         return
+    download_path = f"/api/v1/sessions/{session_id}/files/download"
+    if out is not None and str(out) == "-":
+        try:
+            written = api_get_stream(download_path, sys.stdout.buffer, path=path)  # type: ignore[arg-type]
+            sys.stdout.buffer.flush()
+        except V2ClientError as exc:
+            _fail_stream(exc)
+            return
+        if as_json:
+            typer.echo(json.dumps({"path": "-", "size_bytes": written}, indent=2), err=True)
+        else:
+            typer.echo(f"Wrote {written} bytes to stdout", err=True)
+        return
     name = Path(path).name or "download"
     target = Path(out) if out is not None else Path(name)
     if target.is_dir():
         target = target / name
+    if target.exists() and not force:
+        typer.echo(f"{target} already exists; pass --force to overwrite it.", err=True)
+        raise typer.Exit(1)
     try:
-        written = api_get_stream(f"/api/v1/sessions/{session_id}/files/download", str(target), path=path)
+        written = api_get_stream(download_path, str(target), path=path)
     except V2ClientError as exc:
         _fail_stream(exc)
         return
@@ -1445,7 +1466,7 @@ def memory_delete(
 # ---------------------------------------------------------------------------
 
 
-def _credential_target(mcp_source: Optional[str], git_host: Optional[str]) -> tuple[str, str]:
+def _credential_target(mcp_source: str | None, git_host: str | None) -> tuple[str, str]:
     """``(kind, ref)`` from the two mutually exclusive target flags; exits 2
     unless exactly one is given."""
     if bool(mcp_source) == bool(git_host):
@@ -1499,12 +1520,12 @@ def credential_list(
 @credential_app.command("set")
 def credential_set(
     slug: str = typer.Argument(..., help="Agent slug"),
-    mcp_source: Optional[str] = typer.Option(None, "--mcp-source", help="MCP source id to bind the credential to"),
-    git_host: Optional[str] = typer.Option(None, "--git-host", help="Git host alias (github.com)"),
-    allow_repo: Optional[list[str]] = typer.Option(
+    mcp_source: str | None = typer.Option(None, "--mcp-source", help="MCP source id to bind the credential to"),
+    git_host: str | None = typer.Option(None, "--git-host", help="Git host alias (github.com)"),
+    allow_repo: list[str] | None = typer.Option(
         None, "--allow-repo", help="owner/repo or owner/* the git credential may reach (repeatable)"
     ),
-    value: Optional[str] = typer.Option(
+    value: str | None = typer.Option(
         None,
         "--value",
         help="Credential value. Omit to read it from stdin or a hidden prompt (keeps it out of shell history).",
@@ -1541,8 +1562,8 @@ def credential_set(
 @credential_app.command("remove")
 def credential_remove(
     slug: str = typer.Argument(..., help="Agent slug"),
-    mcp_source: Optional[str] = typer.Option(None, "--mcp-source", help="MCP source id"),
-    git_host: Optional[str] = typer.Option(None, "--git-host", help="Git host alias (github.com)"),
+    mcp_source: str | None = typer.Option(None, "--mcp-source", help="MCP source id"),
+    git_host: str | None = typer.Option(None, "--git-host", help="Git host alias (github.com)"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
     """Remove one of the agent's credentials; its calls fall back to yours."""
@@ -1961,7 +1982,7 @@ def approvals_list(
 @approvals_app.command("set")
 def approvals_set(
     slug: str = typer.Argument(..., help="Agent slug"),
-    keys: Optional[list[str]] = typer.Argument(None, help="Grant keys; none clears every approval"),
+    keys: list[str] | None = typer.Argument(None, help="Grant keys; none clears every approval"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Replace the agent's unattended approvals with exactly KEYS."""
