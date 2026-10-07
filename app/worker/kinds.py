@@ -2095,6 +2095,12 @@ def _run_session_facets(payload: dict) -> dict:
     return run_session_facets(payload)
 
 
+def _run_chat_upload_pdf_convert(payload: dict) -> dict:
+    from app.worker.kinds_chat_pdf_convert import run_chat_upload_pdf_convert
+
+    return run_chat_upload_pdf_convert(payload)
+
+
 def _run_next_action_mining(payload: dict) -> dict:
     """``next-action-mining`` (spec 2026-09-16 §3) — lazy import, same
     posture as ``_run_session_facets``."""
@@ -2782,6 +2788,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="chat-upload-pdf-convert",
+            handler=_run_chat_upload_pdf_convert,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
         )
     )
     register_kind(

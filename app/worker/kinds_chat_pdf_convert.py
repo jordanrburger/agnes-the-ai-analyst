@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+from pathlib import Path
+from typing import Any
+
+from app.chat import pdf_conversion
+from app.chat.workdir import contained_upload_path
+from src.ingest.convert import ConversionError, convert_office_to_pdf
+from src.repositories import chat_upload_conversions_repo, chat_uploads_repo
+from src.repository_errors import RequiresPostgresBackend
+
+logger = logging.getLogger(__name__)
+
+
+def _skipped(reason: str) -> dict[str, Any]:
+    return {"status": "skipped", "reason": reason}
+
+
+def _finish(
+    repo,
+    owner_email: str,
+    upload_id: str,
+    filename: str,
+    status: str,
+    error_class: str | None = None,
+    derived_name: str | None = None,
+) -> dict[str, Any]:
+    repo.finish(upload_id, status, error_class=error_class, derived_name=derived_name)
+    pdf_conversion.record_outcome(owner_email, upload_id, filename, status, error_class)
+    return {"status": status, "error_class": error_class, "upload_id": upload_id}
+
+
+def _install_derived(converted: Path, target: Path) -> None:
+    partial = target.with_name(f".{target.name}.part")
+    try:
+        shutil.copyfile(converted, partial)
+        os.replace(partial, target)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def run_chat_upload_pdf_convert(payload: dict) -> dict:
+    upload_id = str(payload.get("upload_id") or "")
+    owner_email = str(payload.get("owner_email") or "")
+    if not upload_id or not owner_email:
+        return _skipped("payload incomplete")
+    try:
+        repo = chat_upload_conversions_repo()
+        uploads = chat_uploads_repo()
+    except RequiresPostgresBackend:
+        return _skipped("requires the Postgres app-state backend")
+    row = repo.get(upload_id)
+    if row is None or row["status"] != pdf_conversion.STATUS_PENDING or row["owner_email"] != owner_email:
+        return _skipped("no pending conversion")
+    upload = uploads.get(upload_id)
+    source = contained_upload_path(owner_email, upload) if upload and upload["owner_email"] == owner_email else None
+    if upload is None or source is None or not source.is_file():
+        return _finish(repo, owner_email, upload_id, "", pdf_conversion.STATUS_FAILED, "source_missing")
+    filename = str(upload["filename"])
+    cfg = pdf_conversion.settings()
+    if not cfg.enabled:
+        return _finish(repo, owner_email, upload_id, filename, pdf_conversion.STATUS_UNAVAILABLE, "disabled")
+    refusal = pdf_conversion.check_source(source, filename, cfg)
+    if refusal is not None:
+        return _finish(repo, owner_email, upload_id, filename, *refusal)
+    if not pdf_conversion.soffice_available():
+        return _finish(repo, owner_email, upload_id, filename, pdf_conversion.STATUS_UNAVAILABLE, "soffice_missing")
+    converted: Path | None = None
+    try:
+        converted = convert_office_to_pdf(source, filename, timeout=cfg.timeout_s)
+        if converted.stat().st_size > cfg.max_output_bytes:
+            return _finish(repo, owner_email, upload_id, filename, pdf_conversion.STATUS_FAILED, "output_too_large")
+        derived_name = pdf_conversion.derived_pdf_name(filename)
+        _install_derived(converted, source.parent / derived_name)
+    except ConversionError as exc:
+        return _finish(
+            repo,
+            owner_email,
+            upload_id,
+            filename,
+            pdf_conversion.STATUS_FAILED,
+            exc.error_class or "conversion_error",
+        )
+    except OSError:
+        logger.warning("chat pdf conversion: could not store the derived PDF for %s", upload_id, exc_info=True)
+        return _finish(repo, owner_email, upload_id, filename, pdf_conversion.STATUS_FAILED, "store_failed")
+    finally:
+        if converted is not None:
+            shutil.rmtree(converted.parent, ignore_errors=True)
+    return _finish(
+        repo,
+        owner_email,
+        upload_id,
+        filename,
+        pdf_conversion.STATUS_READY,
+        None,
+        derived_name=derived_name,
+    )

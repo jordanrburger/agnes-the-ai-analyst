@@ -13843,6 +13843,9 @@ const ChatAttachments = (() => {
     label.setAttribute("data-tip", item.error || item.uploadName);
     chip.appendChild(label);
 
+    const conversion = typeof ChatConversionBadge !== "undefined" ? ChatConversionBadge.render(item.conversion) : null;
+    if (conversion) chip.appendChild(conversion);
+
     if (item.status === "uploading") {
       const spin = document.createElement("span");
       spin.className = "cloud-chat-upload-spinner";
@@ -15254,6 +15257,8 @@ if (_recoveredDraftAttachments.length) {
     name.className = "cloud-chat-existing-upload-name";
     name.textContent = upload.filename;
     info.appendChild(name);
+    const conversion = typeof ChatConversionBadge !== "undefined" ? ChatConversionBadge.render(upload.conversion) : null;
+    if (conversion) info.appendChild(conversion);
 
     const meta = document.createElement("span");
     meta.className = "cloud-chat-existing-upload-meta";
@@ -15380,6 +15385,7 @@ if (_recoveredDraftAttachments.length) {
           previewUrl: null,
           error: null,
           deliveryWarning: data.delivery_warning || null,
+          conversion: upload.conversion || null,
           warningShown: true,
         },
       ]);

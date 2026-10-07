@@ -217,6 +217,17 @@ Good to know:
   original file. Images, charts and layout in the document are not included,
   and the assistant says so. Start a new conversation if you need it to see
   the original.
+- When a large Word, PowerPoint, OpenDocument or RTF file cannot be read, or
+  is a format with no text reader (`.doc`, `.ppt`, `.odt`, `.odp`, `.rtf`,
+  `.potx`), {{ brand }} converts a copy to PDF and gives the assistant the
+  text of that PDF in a following message. Your original is never changed;
+  the copy sits beside it as `<name>.pdf`. The file shows a small status next
+  to its name (Converting to PDF, Converted to PDF, or a note that conversion
+  failed, was refused or is unavailable). A document whose contents expand
+  to an unusually large size is refused, and Excel files are not converted.
+  When conversion does not happen, the assistant asks you to export the file
+  as a PDF and upload that. An administrator can turn the conversion off or
+  change its limits in server configuration.
 - Two conversations can each have their own file with the same name, for
   example `data.csv`. Each conversation reads its own, and adding a file in
   one never changes the other's. Adding a file with the same name to the

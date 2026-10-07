@@ -32352,6 +32352,8 @@ export interface components {
         };
         /** ChatUploadListItem */
         ChatUploadListItem: {
+            /** Conversion */
+            conversion?: string | null;
             /** Created At */
             created_at?: string | null;
             /** Filename */

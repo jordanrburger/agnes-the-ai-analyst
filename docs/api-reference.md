@@ -5231,7 +5231,9 @@ field ever being non-empty.
   another chat is a separate file (its own `id` and bytes), uploading it into
   the same chat replaces that chat's file, and `workspace_path` is always the
   sandbox path `uploads/<filename>`; `GET` lists the caller's own uploads
-  across every one of their own chats. A `POST` with `register_as_table`
+  across every one of their own chats, each with a `conversion` status
+  (`pending`, `ready`, `failed`, `refused`, `unavailable`, or `null` when no
+  PDF conversion was ever requested for it). A `POST` with `register_as_table`
   whose file lands but cannot be read as a table still answers `200` with
   the file kept: `table_name` is `null` and `registration_error` says why
   (`agnes chat upload --as-table` exits non-zero on that answer)

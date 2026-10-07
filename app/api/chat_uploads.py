@@ -60,6 +60,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from pydantic import BaseModel
 
 from app.auth.access import require_chat_access
+from app.chat.pdf_conversion import conversion_statuses
 from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES, has_text_sidecar_extension
 from app.chat.workdir import (
     UPLOAD_STORAGE_BY_ID,
@@ -706,6 +707,10 @@ async def chat_upload(
         if recorded and superseded:
             with contextlib.suppress(OSError):
                 remove_upload_storage(email, superseded)
+            with contextlib.suppress(Exception):
+                from src.repositories import chat_upload_conversions_repo
+
+                chat_upload_conversions_repo().delete(str(superseded["id"]))
 
         # --- optional table registration ------------------------------------
         resolved_table_name: str | None = None
@@ -851,6 +856,7 @@ class ChatUploadListItem(BaseModel):
     owner_chat_id: str | None
     visible_chat_ids: list[str]
     created_at: str | None = None
+    conversion: str | None = None
 
 
 class AttachUploadRequest(BaseModel):
@@ -960,6 +966,7 @@ async def list_chat_uploads(
     # list here — the picker should say the feature is unavailable, not
     # silently claim the caller has never uploaded anything.
     rows = chat_uploads_repo().list_for_user(user["email"])
+    conversions = conversion_statuses(user["email"], [str(row["id"]) for row in rows])
     return [
         ChatUploadListItem(
             id=row["id"],
@@ -967,6 +974,7 @@ async def list_chat_uploads(
             owner_chat_id=row.get("owner_chat_id"),
             visible_chat_ids=list(row.get("visible_chat_ids") or []),
             created_at=str(row["created_at"]) if row.get("created_at") else None,
+            conversion=conversions.get(str(row["id"])),
         )
         for row in rows
         # The metadata row can outlive the physical file (workspace cleanup,

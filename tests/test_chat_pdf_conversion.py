@@ -1,0 +1,552 @@
+from __future__ import annotations
+
+import shutil
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from app.chat import pdf_conversion, sandbox_uploads
+from app.chat.pdf_conversion import ConversionOutcome, UploadConversions
+from app.chat.sandbox_uploads import UploadEntry, text_sidecars
+from src.ingest import convert
+
+UPLOAD_ID = "cup_0123456789abcdef"
+OWNER = "alice@example.com"
+
+
+class _FakeConversionsRepo:
+    def __init__(self):
+        self.rows: dict[str, dict] = {}
+        self.pending_total = 0
+
+    def get(self, upload_id):
+        return self.rows.get(upload_id)
+
+    def start(self, *, upload_id, owner_email, chat_id):
+        self.rows.setdefault(
+            upload_id,
+            {
+                "upload_id": upload_id,
+                "owner_email": owner_email,
+                "chat_id": chat_id,
+                "status": "pending",
+                "error_class": None,
+                "derived_name": None,
+            },
+        )
+        return self.rows[upload_id]
+
+    def reset(self, upload_id):
+        self.rows[upload_id].update(status="pending", error_class=None, derived_name=None)
+
+    def finish(self, upload_id, status, *, error_class=None, derived_name=None):
+        self.rows[upload_id].update(status=status, error_class=error_class, derived_name=derived_name)
+
+    def pending_count(self, owner_email, *, since):
+        return self.pending_total
+
+    def statuses(self, owner_email, upload_ids):
+        return {i: r["status"] for i, r in self.rows.items() if i in upload_ids}
+
+
+class _FakeJobsRepo:
+    def __init__(self):
+        self.enqueued: list[tuple[str, dict, str | None]] = []
+
+    def enqueue(self, kind, payload, *, idempotency_key=None, **_):
+        self.enqueued.append((kind, payload, idempotency_key))
+        return {"deduped": False}
+
+
+@pytest.fixture
+def repos(monkeypatch):
+    import src.repositories as repositories
+
+    conversions = _FakeConversionsRepo()
+    jobs = _FakeJobsRepo()
+    monkeypatch.setattr(repositories, "chat_upload_conversions_repo", lambda: conversions)
+    monkeypatch.setattr(repositories, "jobs_repo", lambda: jobs)
+    monkeypatch.setattr(pdf_conversion, "record_outcome", lambda *a, **k: None)
+    monkeypatch.setattr(pdf_conversion, "soffice_available", lambda: True)
+    return SimpleNamespace(conversions=conversions, jobs=jobs)
+
+
+@pytest.fixture
+def objects_dir(tmp_path):
+    directory = tmp_path / "uploads" / ".objects" / UPLOAD_ID
+    directory.mkdir(parents=True)
+    return directory
+
+
+def _entry(directory: Path, name: str, payload: bytes = b"x" * 2048) -> UploadEntry:
+    path = directory / name
+    path.write_bytes(payload)
+    stat = path.stat()
+    return UploadEntry(name=name, path=path, size=stat.st_size, mtime_ns=stat.st_mtime_ns, inode=stat.st_ino)
+
+
+def _docx(directory: Path, name: str = "report.docx", markup: bytes = b"<w:document/>") -> UploadEntry:
+    path = directory / name
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("word/document.xml", markup)
+    stat = path.stat()
+    return UploadEntry(name=name, path=path, size=stat.st_size, mtime_ns=stat.st_mtime_ns, inode=stat.st_ino)
+
+
+class _Conversions:
+    def __init__(self, outcome: ConversionOutcome):
+        self.outcome = outcome
+        self.asked: list[str] = []
+
+    def resolve(self, entry):
+        self.asked.append(entry.name)
+        return self.outcome
+
+
+def _room() -> int:
+    return sandbox_uploads._NOTE_ALLOWANCE_BYTES + 100_000
+
+
+@pytest.fixture(autouse=True)
+def _fresh_extractions():
+    sandbox_uploads._extractions.clear()
+    yield
+    sandbox_uploads._extractions.clear()
+
+
+class TestTriggerClassification:
+    def test_a_convertible_format_without_a_text_reader_goes_to_conversion(self, objects_dir):
+        entry = _entry(objects_dir, "old.doc")
+        conversions = _Conversions(pdf_conversion.PENDING)
+
+        plan = text_sidecars([entry], _room(), frozenset(), conversions)
+
+        assert plan.converting == [entry]
+        assert plan.failed == [] and plan.unreadable == []
+        assert conversions.asked == ["old.doc"]
+
+    def test_without_a_conversions_object_nothing_changes(self, objects_dir):
+        entry = _entry(objects_dir, "old.doc")
+
+        assert text_sidecars([entry], _room()).failed == [entry]
+
+    def test_a_spreadsheet_is_never_converted(self, objects_dir):
+        entry = _entry(objects_dir, "sales.xlsx")
+        conversions = _Conversions(pdf_conversion.PENDING)
+
+        plan = text_sidecars([entry], _room(), frozenset(), conversions)
+
+        assert plan.failed == [entry]
+        assert conversions.asked == []
+
+    def test_a_docx_with_extractable_text_is_not_converted(self, objects_dir, monkeypatch):
+        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "hello")
+        entry = _entry(objects_dir, "report.docx")
+        conversions = _Conversions(pdf_conversion.PENDING)
+
+        plan = text_sidecars([entry], _room(), frozenset(), conversions)
+
+        assert [s.name for s in plan.sidecars] == ["report.docx.txt"]
+        assert conversions.asked == []
+
+    def test_an_unreadable_docx_goes_to_conversion(self, objects_dir, monkeypatch):
+        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "")
+        entry = _entry(objects_dir, "report.docx")
+        conversions = _Conversions(pdf_conversion.PENDING)
+
+        plan = text_sidecars([entry], _room(), frozenset(), conversions)
+
+        assert plan.converting == [entry]
+        assert plan.unreadable == []
+
+    def test_a_pdf_is_never_converted(self, objects_dir, monkeypatch):
+        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "")
+        entry = _entry(objects_dir, "scan.pdf")
+        conversions = _Conversions(pdf_conversion.PENDING)
+
+        assert text_sidecars([entry], _room(), frozenset(), conversions).unreadable == [entry]
+        assert conversions.asked == []
+
+    def test_a_blocked_conversion_reads_as_unreadable(self, objects_dir):
+        entry = _entry(objects_dir, "old.doc")
+
+        plan = text_sidecars([entry], _room(), frozenset(), _Conversions(pdf_conversion.BLOCKED))
+
+        assert plan.unreadable == [entry]
+
+    def test_an_unsupported_outcome_keeps_the_old_undeliverable_path(self, objects_dir):
+        entry = _entry(objects_dir, "old.doc")
+
+        plan = text_sidecars([entry], _room(), frozenset(), _Conversions(pdf_conversion.UNSUPPORTED))
+
+        assert plan.failed == [entry]
+
+    def test_a_deferred_outcome_waits_for_a_later_turn(self, objects_dir):
+        entry = _entry(objects_dir, "old.doc")
+
+        plan = text_sidecars([entry], _room(), frozenset(), _Conversions(pdf_conversion.DEFERRED))
+
+        assert plan.deferred == [entry]
+
+    def test_a_ready_conversion_delivers_the_text_of_the_derived_pdf(self, objects_dir, monkeypatch):
+        entry = _entry(objects_dir, "old.doc")
+        derived = _entry(objects_dir, "old.doc.pdf")
+        seen = []
+        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: seen.append(path) or "converted text")
+
+        plan = text_sidecars([entry], _room(), frozenset(), _Conversions(ConversionOutcome("ready", derived)))
+
+        (sidecar,) = plan.sidecars
+        assert seen == [derived.path]
+        assert sidecar.source is entry
+        assert sidecar.name == "old.doc.pdf.txt"
+        note = sandbox_uploads.sidecar_note([sidecar])
+        assert "old.doc" in note and "converted to old.doc.pdf" in note
+
+    def test_a_ready_conversion_with_no_text_is_unreadable(self, objects_dir, monkeypatch):
+        entry = _entry(objects_dir, "old.doc")
+        derived = _entry(objects_dir, "old.doc.pdf")
+        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "")
+
+        plan = text_sidecars([entry], _room(), frozenset(), _Conversions(ConversionOutcome("ready", derived)))
+
+        assert plan.unreadable == [entry]
+
+    def test_the_converting_note_promises_a_following_message(self):
+        note = sandbox_uploads.converting_note(["old.doc"])
+
+        assert "being converted to PDF" in note and "following message" in note
+
+
+class TestSettings:
+    def test_defaults(self, monkeypatch):
+        monkeypatch.setattr(pdf_conversion, "get_value", lambda *keys, default=None: default)
+
+        cfg = pdf_conversion.settings()
+
+        assert cfg.enabled is True
+        assert cfg.max_input_bytes == 48 * 1024 * 1024
+        assert cfg.timeout_s == 120
+        assert cfg.max_output_bytes == 64 * 1024 * 1024
+        assert cfg.max_pending_per_user == 3
+
+    def test_values_are_read_on_every_call(self, monkeypatch):
+        current = {"timeout_s": 10}
+        monkeypatch.setattr(pdf_conversion, "get_value", lambda *keys, default=None: current.get(keys[-1], default))
+
+        assert pdf_conversion.settings().timeout_s == 10
+        current["timeout_s"] = 45
+        assert pdf_conversion.settings().timeout_s == 45
+
+    def test_a_bad_value_falls_back_to_the_default(self, monkeypatch):
+        values = {"timeout_s": "soon", "max_pending_per_user": -2, "enabled": "off", "max_input_bytes": True}
+        monkeypatch.setattr(pdf_conversion, "get_value", lambda *keys, default=None: values.get(keys[-1], default))
+
+        cfg = pdf_conversion.settings()
+
+        assert cfg.timeout_s == 120
+        assert cfg.max_pending_per_user == 3
+        assert cfg.max_input_bytes == 48 * 1024 * 1024
+        assert cfg.enabled is False
+
+    def test_the_keys_are_declared_in_the_admin_panel(self):
+        from app.api.admin import _KNOWN_FIELDS
+
+        fields = _KNOWN_FIELDS["chat"]["pdf_conversion"]["fields"]
+        assert set(fields) == {"enabled", "max_input_bytes", "timeout_s", "max_output_bytes", "max_pending_per_user"}
+
+
+def test_the_idempotency_key_names_the_exact_file_version():
+    assert pdf_conversion.idempotency_key(UPLOAD_ID, 10, 99) == f"chat-pdf:{UPLOAD_ID}:10:99"
+
+
+def test_the_upload_id_is_read_from_the_by_id_layout_only(objects_dir, tmp_path):
+    assert pdf_conversion.upload_id_for(objects_dir / "a.doc") == UPLOAD_ID
+    assert pdf_conversion.upload_id_for(tmp_path / "uploads" / "a.doc") is None
+
+
+class TestSourceChecks:
+    def test_a_markup_bomb_is_refused(self, objects_dir, monkeypatch):
+        monkeypatch.setattr(convert, "MAX_OOXML_MARKUP_BYTES", 10)
+        entry = _docx(objects_dir, markup=b"<w:document>" + b"a" * 100 + b"</w:document>")
+
+        refusal = pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings())
+
+        assert refusal == ("refused", "markup_too_large")
+
+    def test_a_potx_is_checked_like_a_pptx(self, objects_dir, monkeypatch):
+        monkeypatch.setattr(convert, "MAX_OOXML_MARKUP_BYTES", 10)
+        entry = _docx(objects_dir, name="template.potx", markup=b"<p:presentation>" + b"a" * 100)
+
+        assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) == (
+            "refused",
+            "markup_too_large",
+        )
+
+    def test_a_docx_that_is_not_an_archive_is_refused(self, objects_dir):
+        entry = _entry(objects_dir, "fake.docx", b"not a zip")
+
+        assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) == (
+            "refused",
+            "invalid_archive",
+        )
+
+    def test_a_clean_document_passes(self, objects_dir):
+        entry = _docx(objects_dir)
+
+        assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) is None
+
+    def test_a_legacy_binary_is_not_markup_checked(self, objects_dir):
+        entry = _entry(objects_dir, "old.doc", b"binary")
+
+        assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) is None
+
+    def test_an_oversized_input_is_refused(self, objects_dir, monkeypatch):
+        entry = _entry(objects_dir, "old.doc", b"x" * 100)
+        cfg = pdf_conversion.PdfConversionSettings(True, 50, 120, 1000, 3)
+
+        assert pdf_conversion.check_source(entry.path, entry.name, cfg) == ("refused", "input_too_large")
+
+
+class TestResolve:
+    def test_a_fresh_document_is_recorded_and_enqueued_with_its_idempotency_key(self, objects_dir, repos):
+        entry = _docx(objects_dir)
+
+        outcome = UploadConversions(OWNER, "chat-1").resolve(entry)
+
+        assert outcome.kind == "pending"
+        assert repos.conversions.rows[UPLOAD_ID]["status"] == "pending"
+        ((kind, payload, key),) = repos.jobs.enqueued
+        assert kind == "chat-upload-pdf-convert"
+        assert payload == {"upload_id": UPLOAD_ID, "owner_email": OWNER, "chat_id": "chat-1"}
+        assert key == f"chat-pdf:{UPLOAD_ID}:{entry.size}:{entry.mtime_ns}"
+
+    def test_a_markup_bomb_is_refused_before_anything_is_enqueued(self, objects_dir, repos, monkeypatch):
+        monkeypatch.setattr(convert, "MAX_OOXML_MARKUP_BYTES", 10)
+        entry = _docx(objects_dir, markup=b"<w:document>" + b"a" * 100)
+
+        outcome = UploadConversions(OWNER, "chat-1").resolve(entry)
+
+        assert outcome.kind == "blocked"
+        assert repos.conversions.rows[UPLOAD_ID]["status"] == "refused"
+        assert repos.jobs.enqueued == []
+
+    def test_a_missing_soffice_is_unavailable_and_enqueues_nothing(self, objects_dir, repos, monkeypatch):
+        monkeypatch.setattr(pdf_conversion, "soffice_available", lambda: False)
+        entry = _docx(objects_dir)
+
+        outcome = UploadConversions(OWNER, "chat-1").resolve(entry)
+
+        assert outcome.kind == "blocked"
+        assert repos.conversions.rows[UPLOAD_ID]["status"] == "unavailable"
+        assert repos.conversions.rows[UPLOAD_ID]["error_class"] == "soffice_missing"
+        assert repos.jobs.enqueued == []
+
+    def test_an_unavailable_conversion_is_retried_once_soffice_appears(self, objects_dir, repos, monkeypatch):
+        monkeypatch.setattr(pdf_conversion, "soffice_available", lambda: False)
+        entry = _docx(objects_dir)
+        conversions = UploadConversions(OWNER, "chat-1")
+        conversions.resolve(entry)
+        monkeypatch.setattr(pdf_conversion, "soffice_available", lambda: True)
+
+        assert conversions.resolve(entry).kind == "pending"
+        assert len(repos.jobs.enqueued) == 1
+
+    def test_the_per_user_cap_defers_without_recording(self, objects_dir, repos):
+        repos.conversions.pending_total = 3
+        entry = _docx(objects_dir)
+
+        outcome = UploadConversions(OWNER, "chat-1").resolve(entry)
+
+        assert outcome.kind == "deferred"
+        assert repos.conversions.rows == {}
+        assert repos.jobs.enqueued == []
+
+    def test_a_disabled_feature_changes_nothing(self, objects_dir, repos, monkeypatch):
+        monkeypatch.setattr(
+            pdf_conversion, "get_value", lambda *keys, default=None: False if keys[-1] == "enabled" else default
+        )
+
+        assert UploadConversions(OWNER, "chat-1").resolve(_docx(objects_dir)).kind == "unsupported"
+        assert repos.conversions.rows == {}
+
+    def test_a_legacy_flat_upload_is_unsupported(self, tmp_path, repos):
+        flat = tmp_path / "uploads"
+        flat.mkdir()
+
+        assert UploadConversions(OWNER, "chat-1").resolve(_docx(flat)).kind == "unsupported"
+
+    def test_a_pending_row_is_re_enqueued_idempotently(self, objects_dir, repos):
+        entry = _docx(objects_dir)
+        conversions = UploadConversions(OWNER, "chat-1")
+        conversions.resolve(entry)
+        conversions.resolve(entry)
+
+        keys = {key for _, _, key in repos.jobs.enqueued}
+        assert len(repos.jobs.enqueued) == 2 and len(keys) == 1
+
+    def test_a_ready_row_returns_the_derived_pdf(self, objects_dir, repos):
+        entry = _docx(objects_dir)
+        derived = _entry(objects_dir, "report.docx.pdf")
+        repos.conversions.start(upload_id=UPLOAD_ID, owner_email=OWNER, chat_id="chat-1")
+        repos.conversions.finish(UPLOAD_ID, "ready", derived_name="report.docx.pdf")
+
+        outcome = UploadConversions(OWNER, "chat-1").resolve(entry)
+
+        assert outcome.kind == "ready"
+        assert outcome.derived.path == derived.path
+
+    def test_a_ready_row_whose_pdf_vanished_converts_again(self, objects_dir, repos):
+        entry = _docx(objects_dir)
+        repos.conversions.start(upload_id=UPLOAD_ID, owner_email=OWNER, chat_id="chat-1")
+        repos.conversions.finish(UPLOAD_ID, "ready", derived_name="report.docx.pdf")
+
+        assert UploadConversions(OWNER, "chat-1").resolve(entry).kind == "pending"
+        assert len(repos.jobs.enqueued) == 1
+
+    def test_a_failed_row_stays_failed(self, objects_dir, repos):
+        entry = _docx(objects_dir)
+        repos.conversions.start(upload_id=UPLOAD_ID, owner_email=OWNER, chat_id="chat-1")
+        repos.conversions.finish(UPLOAD_ID, "failed", error_class="timeout")
+
+        assert UploadConversions(OWNER, "chat-1").resolve(entry).kind == "blocked"
+        assert repos.jobs.enqueued == []
+
+    def test_a_postgres_only_backend_failure_degrades_to_unsupported(self, objects_dir, monkeypatch):
+        import src.repositories as repositories
+        from src.repository_errors import RequiresPostgresBackend
+
+        def _raise():
+            raise RequiresPostgresBackend("chat_upload_conversions")
+
+        monkeypatch.setattr(repositories, "chat_upload_conversions_repo", _raise)
+
+        assert UploadConversions(OWNER, "chat-1").resolve(_docx(objects_dir)).kind == "unsupported"
+
+
+class TestJobHandler:
+    @pytest.fixture
+    def job(self, objects_dir, repos, monkeypatch):
+        from app.worker import kinds_chat_pdf_convert as module
+
+        entry = _docx(objects_dir)
+        upload = {"id": UPLOAD_ID, "owner_email": OWNER, "filename": entry.name, "storage": "by_id"}
+        uploads = SimpleNamespace(get=lambda upload_id: upload if upload_id == UPLOAD_ID else None)
+        monkeypatch.setattr(module, "chat_upload_conversions_repo", lambda: repos.conversions)
+        monkeypatch.setattr(module, "chat_uploads_repo", lambda: uploads)
+        monkeypatch.setattr(module, "contained_upload_path", lambda email, row: entry.path)
+        repos.conversions.start(upload_id=UPLOAD_ID, owner_email=OWNER, chat_id="chat-1")
+        outdir = objects_dir.parent / "converted"
+        outdir.mkdir()
+
+        def _fake_convert(path, filename, *, timeout=None):
+            result = outdir / "report.pdf"
+            result.write_bytes(b"%PDF-1.4 fake")
+            return result
+
+        monkeypatch.setattr(module, "convert_office_to_pdf", _fake_convert)
+        return SimpleNamespace(module=module, entry=entry, repos=repos, outdir=outdir, objects_dir=objects_dir)
+
+    def _payload(self):
+        return {"upload_id": UPLOAD_ID, "owner_email": OWNER, "chat_id": "chat-1"}
+
+    def test_a_conversion_writes_the_pdf_beside_the_original(self, job):
+        result = job.module.run_chat_upload_pdf_convert(self._payload())
+
+        assert result["status"] == "ready"
+        assert (job.objects_dir / "report.docx.pdf").read_bytes() == b"%PDF-1.4 fake"
+        assert job.entry.path.exists()
+        row = job.repos.conversions.rows[UPLOAD_ID]
+        assert row["status"] == "ready" and row["derived_name"] == "report.docx.pdf"
+        assert not job.outdir.exists()
+        assert not list(job.objects_dir.glob(".*.part"))
+
+    def test_the_configured_timeout_reaches_the_converter(self, job, monkeypatch):
+        seen = {}
+
+        def _fake_convert(path, filename, *, timeout=None):
+            seen["timeout"] = timeout
+            result = job.outdir / "report.pdf"
+            result.write_bytes(b"%PDF")
+            return result
+
+        monkeypatch.setattr(job.module, "convert_office_to_pdf", _fake_convert)
+        monkeypatch.setattr(
+            pdf_conversion, "get_value", lambda *keys, default=None: 7 if keys[-1] == "timeout_s" else default
+        )
+
+        job.module.run_chat_upload_pdf_convert(self._payload())
+
+        assert seen["timeout"] == 7
+
+    def test_a_converter_failure_is_recorded_not_raised(self, job, monkeypatch):
+        def _boom(path, filename, *, timeout=None):
+            raise convert.ConversionError(filename, "too slow", error_class=convert.ERROR_CLASS_TIMEOUT)
+
+        monkeypatch.setattr(job.module, "convert_office_to_pdf", _boom)
+
+        result = job.module.run_chat_upload_pdf_convert(self._payload())
+
+        assert result["status"] == "failed" and result["error_class"] == "timeout"
+        assert job.repos.conversions.rows[UPLOAD_ID]["status"] == "failed"
+        assert not (job.objects_dir / "report.docx.pdf").exists()
+
+    def test_an_oversized_output_is_not_kept(self, job, monkeypatch):
+        monkeypatch.setattr(
+            pdf_conversion, "get_value", lambda *keys, default=None: 4 if keys[-1] == "max_output_bytes" else default
+        )
+
+        result = job.module.run_chat_upload_pdf_convert(self._payload())
+
+        assert result["error_class"] == "output_too_large"
+        assert not (job.objects_dir / "report.docx.pdf").exists()
+
+    def test_a_bomb_is_refused_before_soffice_runs(self, job, monkeypatch):
+        monkeypatch.setattr(convert, "MAX_OOXML_MARKUP_BYTES", 5)
+        monkeypatch.setattr(
+            job.module, "convert_office_to_pdf", lambda *a, **k: pytest.fail("soffice must not run on a bomb")
+        )
+
+        result = job.module.run_chat_upload_pdf_convert(self._payload())
+
+        assert result["status"] == "refused"
+
+    def test_a_missing_soffice_is_unavailable(self, job, monkeypatch):
+        monkeypatch.setattr(pdf_conversion, "soffice_available", lambda: False)
+
+        assert job.module.run_chat_upload_pdf_convert(self._payload())["status"] == "unavailable"
+
+    def test_a_row_that_is_not_pending_is_skipped(self, job):
+        job.repos.conversions.finish(UPLOAD_ID, "failed", error_class="timeout")
+
+        assert job.module.run_chat_upload_pdf_convert(self._payload())["status"] == "skipped"
+
+    def test_another_owners_payload_is_skipped(self, job):
+        payload = {**self._payload(), "owner_email": "mallory@example.com"}
+
+        assert job.module.run_chat_upload_pdf_convert(payload)["status"] == "skipped"
+
+    def test_the_job_kind_is_registered_on_the_light_lane(self):
+        from app.worker.kinds import LIGHT_LANE, register_all_kinds
+        from app.worker.registry import JOB_KINDS
+
+        register_all_kinds()
+
+        assert JOB_KINDS["chat-upload-pdf-convert"].lane == LIGHT_LANE
+
+
+@pytest.mark.skipif(shutil.which("soffice") is None, reason="LibreOffice is not installed")
+def test_a_real_conversion_produces_a_pdf(objects_dir):
+    docx = pytest.importorskip("docx")
+    path = objects_dir / "real.docx"
+    document = docx.Document()
+    document.add_paragraph("Quarterly revenue grew twelve percent")
+    document.save(path)
+
+    converted = convert.convert_office_to_pdf(path, "real.docx", timeout=120)
+    try:
+        assert converted.read_bytes().startswith(b"%PDF")
+    finally:
+        shutil.rmtree(converted.parent, ignore_errors=True)

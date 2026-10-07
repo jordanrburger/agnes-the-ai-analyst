@@ -2939,6 +2939,41 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         # per-SECTION statement and stays as it is — conservative, never
         # under-claiming — so the honest per-KEY answer lives in the hint the
         # operator reads next to the input.
+        "pdf_conversion": {
+            "kind": "object",
+            "hint": (
+                "Fallback for an upload the chat agent cannot read: Word, PowerPoint, OpenDocument and RTF "
+                "files are rendered to a PDF next to the original, whose text then reaches the agent. "
+                "The original is never changed. Read per call; a save applies without a restart."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": True,
+                    "hint": "ON by default. Turning it OFF leaves unreadable uploads with the plain export-as-PDF advice.",
+                },
+                "max_input_bytes": {
+                    "kind": "int",
+                    "default": 48 * 1024 * 1024,
+                    "hint": "Largest upload, in bytes, that is converted. Larger files are refused.",
+                },
+                "timeout_s": {
+                    "kind": "int",
+                    "default": 120,
+                    "hint": "Seconds one conversion may run before it is stopped and reported as failed.",
+                },
+                "max_output_bytes": {
+                    "kind": "int",
+                    "default": 64 * 1024 * 1024,
+                    "hint": "Largest generated PDF, in bytes, that is kept.",
+                },
+                "max_pending_per_user": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": "Conversions one person may have waiting or running at once; further files wait for a later message.",
+                },
+            },
+        },
         "companion_copy_stale_after_seconds": {
             "kind": "int",
             "default": 1800,

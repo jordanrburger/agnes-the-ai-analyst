@@ -1176,7 +1176,9 @@ def _libreoffice_exit_error_class(returncode: int) -> str:
     return ERROR_CLASS_LIBREOFFICE_NO_OUTPUT
 
 
-def _run_libreoffice_convert(path: Path, filename: str, target_format: str, *, engine: str) -> Path:
+def _run_libreoffice_convert(
+    path: Path, filename: str, target_format: str, *, engine: str, timeout: float | None = None
+) -> Path:
     """Shell out to headless LibreOffice (``soffice --headless --convert-to
     <target> --outdir <tmpdir> <file>``) and return the path to the
     converted file, inside a throwaway temp directory.
@@ -1202,6 +1204,7 @@ def _run_libreoffice_convert(path: Path, filename: str, target_format: str, *, e
     if shutil.which("soffice") is None:
         raise MissingConversionDependency(filename, "libreoffice", engine=engine)
 
+    effective_timeout = LIBREOFFICE_TIMEOUT_SECONDS if timeout is None else timeout
     tmpdir = tempfile.mkdtemp(prefix="agnes-libreoffice-")
     try:
         try:
@@ -1226,13 +1229,13 @@ def _run_libreoffice_convert(path: Path, filename: str, target_format: str, *, e
                         str(path),
                     ],
                     capture_output=True,
-                    timeout=LIBREOFFICE_TIMEOUT_SECONDS,
+                    timeout=effective_timeout,
                     check=False,
                 )
         except subprocess.TimeoutExpired as exc:
             raise ConversionError(
                 filename,
-                f"libreoffice conversion timed out after {LIBREOFFICE_TIMEOUT_SECONDS}s",
+                f"libreoffice conversion timed out after {effective_timeout}s",
                 engine=engine,
                 error_class=ERROR_CLASS_TIMEOUT,
             ) from exc
@@ -1259,7 +1262,7 @@ def _run_libreoffice_convert(path: Path, filename: str, target_format: str, *, e
         raise
 
 
-def convert_office_to_pdf(path: Path, filename: str) -> Path:
+def convert_office_to_pdf(path: Path, filename: str, *, timeout: float | None = None) -> Path:
     """Convert one Office document to PDF with this process's LibreOffice.
 
     The public face of ``_run_libreoffice_convert`` for callers that want the
@@ -1268,7 +1271,7 @@ def convert_office_to_pdf(path: Path, filename: str) -> Path:
     The returned PDF lives in a fresh temp directory the CALLER must remove
     (``shutil.rmtree(result.parent)``).
     """
-    return _run_libreoffice_convert(path, filename, "pdf", engine=ENGINE_DECK_PREVIEW)
+    return _run_libreoffice_convert(path, filename, "pdf", engine=ENGINE_DECK_PREVIEW, timeout=timeout)
 
 
 def _convert_legacy_office(path: Path, filename: str, suffix: str, *, max_chars: int) -> tuple[str, str, str]:
@@ -1633,6 +1636,13 @@ def _refuse_oversized_markup(path: Path, filename: str, suffix: str) -> None:
             f"document markup expands to {markup_bytes // (1024 * 1024)} MiB, "
             f"over the {MAX_OOXML_MARKUP_BYTES // (1024 * 1024)} MiB limit",
         )
+
+
+def refuse_oversized_office_markup(path: Path, filename: str) -> None:
+    suffix = Path(filename).suffix.lower()
+    if suffix == ".potx":
+        suffix = ".pptx"
+    _refuse_oversized_markup(path, filename, suffix)
 
 
 def _file_size(path: Path) -> int:
