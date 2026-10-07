@@ -17,7 +17,6 @@ Steps, in order:
                     can work without a credential and a workspace.
   2. catalog      — smoke-test the data surface. An empty list is a healthy
                     outcome (no grants yet), not an error.
-  3. preflight    — `git` + the selected clients installed, with per-OS install hints.
   4. marketplace  — `agnes refresh-marketplace --bootstrap`.
   5. diagnose     — overall health.
   6. summary      — a recap of every step, the connectors this instance
