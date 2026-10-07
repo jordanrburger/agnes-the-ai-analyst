@@ -570,6 +570,19 @@ class TestJobHandler:
         assert result["error_class"] == "store_failed"
         assert list(elsewhere.iterdir()) == []
 
+    def test_a_symlinked_upload_directory_is_refused_by_the_write_itself(self, job, monkeypatch, tmp_path):
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "report.docx").write_bytes(job.entry.path.read_bytes())
+        link = tmp_path / "link"
+        link.symlink_to(elsewhere, target_is_directory=True)
+        monkeypatch.setattr(job.module, "contained_upload_path", lambda email, row: link / "report.docx")
+
+        result = job.module.run_chat_upload_pdf_convert(self._payload())
+
+        assert result["error_class"] == "store_failed"
+        assert [p.name for p in elsewhere.iterdir()] == ["report.docx"]
+
     def test_a_missing_soffice_is_unavailable(self, job, monkeypatch):
         monkeypatch.setattr(pdf_conversion, "soffice_available", lambda: False)
 

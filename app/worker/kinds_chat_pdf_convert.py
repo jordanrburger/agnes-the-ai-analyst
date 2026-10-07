@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import shutil
@@ -34,16 +35,26 @@ def _finish(
 
 
 def _install_derived(converted: Path, parent: Path, name: str) -> None:
-    partial = parent / f".{name}.part"
-    partial.unlink(missing_ok=True)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    partial = f".{name}.part"
+    dir_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        fd = os.open(partial, flags, 0o600)
-        with os.fdopen(fd, "wb") as out, converted.open("rb") as src:
-            shutil.copyfileobj(src, out)
-        os.replace(partial, parent / name)
+        opened = os.fstat(dir_fd)
+        expected = os.stat(parent)
+        if (opened.st_dev, opened.st_ino) != (expected.st_dev, expected.st_ino):
+            raise OSError("upload directory changed during conversion")
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(partial, dir_fd=dir_fd)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        fd = os.open(partial, flags, 0o600, dir_fd=dir_fd)
+        try:
+            with os.fdopen(fd, "wb") as out, converted.open("rb") as src:
+                shutil.copyfileobj(src, out)
+            os.replace(partial, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(partial, dir_fd=dir_fd)
     finally:
-        partial.unlink(missing_ok=True)
+        os.close(dir_fd)
 
 
 def run_chat_upload_pdf_convert(payload: dict) -> dict:
