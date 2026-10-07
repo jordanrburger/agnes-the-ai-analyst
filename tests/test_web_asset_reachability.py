@@ -4,7 +4,7 @@ The 2026-09-23 liveness census found three orphaned web files that survived
 for months because nothing enforced reachability. This guard is the coarse
 version of the census method: a file is "reachable" when its basename
 appears in at least one OTHER file of the corpus (Python under app/, src/,
-services/; templates; static JS/CSS). ``tests/`` is deliberately NOT part of
+services/; templates; static JS/CSS; web/spa-routes.json). ``tests/`` is deliberately NOT part of
 the corpus — a test that asserts a file is *absent* must not count as a
 reference (that is exactly how ``metric_modal.js`` survived).
 
@@ -45,18 +45,13 @@ CORPUS_GLOBS = (
     (WEB / "templates", "**/*.html"),
     (WEB / "static" / "js", "**/*.js"),
     (WEB / "static" / "css", "**/*.css"),
+    (REPO_ROOT / "web", "spa-routes.json"),
 )
 SKIP_PARTS = frozenset({"vendor", "spa"})
 
 # relative-to-app/web path -> where the name is built dynamically
 _CONNECT_GUIDE_SITE = "app/web/agent_registry.py::_guide_if_exists builds f'_connect/{agent_id}.html'"
-_SPA_STYLESHEET_SITE = "app/web/spa.py links the stylesheets named by web/spa-routes.json"
 DYNAMIC_ASSET_ALLOWLIST: dict[str, str] = {
-    "static/css/admin_data_packages.css": _SPA_STYLESHEET_SITE,
-    "static/css/admin_mcp_sources.css": _SPA_STYLESHEET_SITE,
-    "static/css/admin_package_detail.css": _SPA_STYLESHEET_SITE,
-    "static/css/admin_store_lint.css": _SPA_STYLESHEET_SITE,
-    "static/css/knowledge_digests.css": _SPA_STYLESHEET_SITE,
     "templates/_connect/chatgpt.html": _CONNECT_GUIDE_SITE,
     "templates/_connect/claude-ai.html": _CONNECT_GUIDE_SITE,
     "templates/_connect/claude-code.html": _CONNECT_GUIDE_SITE,
@@ -129,7 +124,7 @@ def test_every_web_asset_is_named_somewhere(corpus_text: dict[Path, str]) -> Non
         if not any(name in text for other, text in corpus_text.items() if other != asset):
             offenders.append(rel)
     assert not offenders, (
-        "Unreferenced web assets (nothing under app/, src/, services/ or app/web names them "
+        "Unreferenced web assets (nothing under app/, src/, services/, app/web or web/spa-routes.json names them "
         "outside a comment):\n  - "
         + "\n  - ".join(offenders)
         + "\nEither delete the file, reference it, or — if its name is built at runtime — add it to "
