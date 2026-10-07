@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 from typing import List, Optional
 
 import duckdb
@@ -12,11 +13,12 @@ from pydantic import BaseModel
 from app.api.v2_catalog import invalidate_for_table
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
-
+from cli.api_paths import encode_segment
 from src.repositories import (
     column_metadata_repo,
     table_registry_repo,
 )
+
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["metadata"])
 
@@ -116,6 +118,9 @@ async def push_metadata_to_source(
     async with httpx.AsyncClient() as client:
         for col in columns:
             column_name = col["column_name"]
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", column_name):
+                errors.append(f"{column_name}: not a valid Keboola column name")
+                continue
             metadata_payload = []
 
             if col.get("basetype"):
@@ -126,7 +131,10 @@ async def push_metadata_to_source(
             if not metadata_payload:
                 continue
 
-            endpoint = f"{stack_url}/v2/storage/tables/{source_table}/columns/{column_name}/metadata"
+            endpoint = (
+                f"{stack_url}/v2/storage/tables/{encode_segment(source_table)}"
+                f"/columns/{encode_segment(column_name)}/metadata"
+            )
             try:
                 resp = await client.post(
                     endpoint,

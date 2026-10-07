@@ -1,5 +1,7 @@
 """Tests for admin metadata API — column metadata CRUD and push."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 
@@ -11,8 +13,13 @@ def _register_table(c, token, table_name="test_table"):
     """Helper to register a table in the registry."""
     resp = c.post(
         "/api/admin/register-table",
-        json={"name": table_name, "source_type": "keboola", "bucket": "in.c-test",
-              "source_table": table_name, "query_mode": "local"},
+        json={
+            "name": table_name,
+            "source_type": "keboola",
+            "bucket": "in.c-test",
+            "source_table": table_name,
+            "query_mode": "local",
+        },
         headers=_auth(token),
     )
     return resp.json().get("id", table_name.lower())
@@ -200,6 +207,126 @@ class TestPushMetadata:
         c = seeded_app["client"]
         resp = c.post("/api/admin/metadata/some_table/push")
         assert resp.status_code == 401
+
+    @pytest.mark.parametrize("column_name", ["../../buckets/x", "a?b", "a#b"])
+    def test_push_rejects_invalid_keboola_column_names_before_request(self, seeded_app, monkeypatch, column_name):
+        import app.api.metadata as metadata_api
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        table_id = _register_table(c, token, "invalid_column_push")
+        saved = c.post(
+            f"/api/admin/metadata/{table_id}",
+            json={"columns": [{"column_name": column_name, "description": "Column"}]},
+            headers=_auth(token),
+        )
+        assert saved.status_code == 200
+        monkeypatch.setenv("KBC_STACK_URL", "https://kbc.example")
+        monkeypatch.setenv("KBC_STORAGE_TOKEN", "storage-token")
+        post = AsyncMock()
+
+        class FakeAsyncClient:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, traceback):
+                return None
+
+            async def post(self, *args, **kwargs):
+                return await post(*args, **kwargs)
+
+        monkeypatch.setattr(metadata_api.httpx, "AsyncClient", FakeAsyncClient)
+        post.return_value = type("Response", (), {"status_code": 200, "text": ""})()
+
+        response = c.post(f"/api/admin/metadata/{table_id}/push", headers=_auth(token))
+
+        assert response.status_code == 200
+        assert response.json()["pushed"] == 0
+        assert response.json()["errors"] == [f"{column_name}: not a valid Keboola column name"]
+        post.assert_not_awaited()
+
+    def test_push_metadata_encodes_source_table_segment_and_preserves_valid_names(self, seeded_app, monkeypatch):
+        import app.api.metadata as metadata_api
+        from src.db import get_system_db
+        from src.repositories.table_registry import TableRegistryRepository
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            registry = TableRegistryRepository(conn)
+            registry.register(
+                id="slash_source_table",
+                name="slash_source_table",
+                source_type="keboola",
+                bucket="in.c-main",
+                source_table="folder/orders",
+                query_mode="local",
+                profile_after_sync=False,
+            )
+            registry.register(
+                id="normal_source_table",
+                name="normal_source_table",
+                source_type="keboola",
+                bucket="in.c-main",
+                source_table="orders",
+                query_mode="local",
+                profile_after_sync=False,
+            )
+        finally:
+            conn.close()
+        saved = c.post(
+            "/api/admin/metadata/slash_source_table",
+            json={
+                "columns": [
+                    {"column_name": "order_id", "description": "ID"},
+                    {"column_name": "net-amount", "description": "Amount"},
+                ]
+            },
+            headers=_auth(token),
+        )
+        assert saved.status_code == 200
+        saved = c.post(
+            "/api/admin/metadata/normal_source_table",
+            json={
+                "columns": [
+                    {"column_name": "order_id", "description": "ID"},
+                    {"column_name": "net-amount", "description": "Amount"},
+                ]
+            },
+            headers=_auth(token),
+        )
+        assert saved.status_code == 200
+        monkeypatch.setenv("KBC_STACK_URL", "https://kbc.example")
+        monkeypatch.setenv("KBC_STORAGE_TOKEN", "storage-token")
+        requested_urls = []
+
+        class FakeAsyncClient:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, traceback):
+                return None
+
+            async def post(self, url, **kwargs):
+                requested_urls.append(url)
+                return type("Response", (), {"status_code": 201, "text": ""})()
+
+        monkeypatch.setattr(metadata_api.httpx, "AsyncClient", FakeAsyncClient)
+
+        response = c.post("/api/admin/metadata/slash_source_table/push", headers=_auth(token))
+        normal_response = c.post("/api/admin/metadata/normal_source_table/push", headers=_auth(token))
+
+        assert response.status_code == 200
+        assert normal_response.status_code == 200
+        assert response.json()["pushed"] == 2
+        assert normal_response.json()["pushed"] == 2
+        assert sorted(requested_urls) == [
+            "https://kbc.example/v2/storage/tables/in.c-main.folder%2Forders/columns/net-amount/metadata",
+            "https://kbc.example/v2/storage/tables/in.c-main.folder%2Forders/columns/order_id/metadata",
+            "https://kbc.example/v2/storage/tables/in.c-main.orders/columns/net-amount/metadata",
+            "https://kbc.example/v2/storage/tables/in.c-main.orders/columns/order_id/metadata",
+        ]
 
     def test_push_keboola_table_without_env_vars_returns_500(self, seeded_app):
         """Keboola table without env vars configured should return 500."""

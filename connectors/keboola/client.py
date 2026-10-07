@@ -22,6 +22,7 @@ import pyarrow as pa
 import requests
 from kbcstorage.client import Client
 
+from cli.api_paths import encode_segment
 from connectors.keboola.storage_api import _coerce_rows_count, check_empty_sliced_manifest
 
 from dataclasses import dataclass, field
@@ -577,7 +578,7 @@ class KeboolaClient:
 
         try:
             # 1. Start async export job
-            export_url = f"{self.url}/v2/storage/tables/{table_id}/export-async"
+            export_url = f"{self.url}/v2/storage/tables/{encode_segment(table_id)}/export-async"
             logger.debug(f"Starting async export: {export_url}")
 
             response = requests.post(export_url, headers=headers, data=payload)
@@ -592,7 +593,7 @@ class KeboolaClient:
             logger.debug(f"Export job started: {job_id}")
 
             # 2. Poll for job completion
-            job_url = f"{self.url}/v2/storage/jobs/{job_id}"
+            job_url = f"{self.url}/v2/storage/jobs/{encode_segment(str(job_id))}"
             max_wait = 600  # 10 minutes
             poll_interval = 2  # seconds
             elapsed = 0
@@ -628,7 +629,7 @@ class KeboolaClient:
                 raise ValueError(f"No file ID in job results: {job_status}")
 
             # Get file download URL with federation token for GCS credentials
-            file_url = f"{self.url}/v2/storage/files/{file_id}?federationToken=1"
+            file_url = f"{self.url}/v2/storage/files/{encode_segment(str(file_id))}?federationToken=1"
             file_response = requests.get(file_url, headers=headers)
             file_response.raise_for_status()
             file_data = file_response.json()

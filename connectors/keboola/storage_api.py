@@ -49,6 +49,8 @@ from typing import Any, List, Optional, assert_never
 
 import requests
 
+from cli.api_paths import encode_segment
+
 try:  # pragma: no cover - import guard mirrors src/object_store.py
     from botocore.auth import S3SigV4Auth
     from botocore.awsrequest import AWSRequest
@@ -871,7 +873,7 @@ class KeboolaStorageClient:
         """POST /v2/storage/tables/{table_id}/export-async — kicks off the
         async export and returns the job resource. Caller polls `job.id`
         via `wait_for_job` to find the file id when status='success'."""
-        return self._post(f"/tables/{table_id}/export-async", data=params)
+        return self._post(f"/tables/{encode_segment(table_id)}/export-async", data=params)
 
     def get_table_info(self, table_id: str) -> dict:
         """GET /v2/storage/tables/{table_id} — full table metadata.
@@ -881,7 +883,7 @@ class KeboolaStorageClient:
         consumed by the metadata provider today. Raises `StorageApiError`
         on 4xx/5xx — caller decides whether to soften to `None`.
         """
-        return self._get(f"/tables/{table_id}")
+        return self._get(f"/tables/{encode_segment(table_id)}")
 
     def verify_token(self) -> dict:
         """GET /v2/storage/tokens/verify — token metadata including
@@ -899,7 +901,7 @@ class KeboolaStorageClient:
         can read; the admin table-picker's fallback listing uses it to render
         bucket name/stage when the project-wide ``/buckets`` listing is not
         available to the token."""
-        return self._get(f"/buckets/{bucket_id}")
+        return self._get(f"/buckets/{encode_segment(bucket_id)}")
 
     # ---- discovery: buckets + tables ---------------------------------------
     #
@@ -921,7 +923,7 @@ class KeboolaStorageClient:
         when `bucket_id` is given) — table metadata including nested
         `bucket` info, `rowsCount`, `dataSizeBytes`.
         """
-        path = f"/buckets/{bucket_id}/tables" if bucket_id else "/tables"
+        path = f"/buckets/{encode_segment(bucket_id)}/tables" if bucket_id else "/tables"
         return self._get_list(path)
 
     def _get_list(self, path: str) -> List[dict]:
@@ -966,7 +968,7 @@ class KeboolaStorageClient:
         deadline = time.monotonic() + timeout
         interval = poll_interval
         while time.monotonic() < deadline:
-            job = self._get(f"/jobs/{job_id}")
+            job = self._get(f"/jobs/{encode_segment(str(job_id))}")
             status = job.get("status")
             if status == "success":
                 return job
@@ -989,7 +991,7 @@ class KeboolaStorageClient:
         file metadata plus a presigned URL (`url`) usable directly via HTTP
         without any cloud SDK. For sliced exports the `url` resolves to a
         manifest JSON listing the per-slice signed URLs."""
-        return self._get(f"/files/{file_id}", params={"federationToken": 1})
+        return self._get(f"/files/{encode_segment(str(file_id))}", params={"federationToken": 1})
 
     def download_file(
         self,
