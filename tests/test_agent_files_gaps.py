@@ -631,6 +631,14 @@ def test_g5b_internal_hosts_never_become_a_link(env, base_url):
         (b"[::]:8000", None),
         (b"[fe80::1]:8000", None),
         (b"[2001:db8::1]:8000", "http://[2001:db8::1]:8000"),
+        (b"localhost.:8000", None),
+        (b"foo.localhost.", None),
+        (b"127.1:8000", None),
+        (b"0x7f.1", None),
+        (b"10.1", None),
+        (b"agnes", None),
+        (b"agnes.example.com", "http://agnes.example.com"),
+        (b"agnes.example.com.", "http://agnes.example.com."),
     ],
 )
 def test_g5b_ipv6_hosts_are_judged_by_address_not_by_test_client(env, host_header, expected):

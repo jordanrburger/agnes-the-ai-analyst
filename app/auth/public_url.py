@@ -41,13 +41,14 @@ def public_base_url(*, request: Request | None = None) -> str:
 
 
 def _is_routable_host(hostname: str | None) -> bool:
-    host = (hostname or "").strip().lower()
+    host = (hostname or "").strip().lower().rstrip(".")
     if not host or host == "localhost" or host.endswith(".localhost"):
         return False
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
-        return "." in host
+        labels = host.split(".")
+        return len(labels) >= 2 and not labels[-1].isdigit()
     return not (address.is_loopback or address.is_unspecified or address.is_link_local or address.is_multicast)
 
 
