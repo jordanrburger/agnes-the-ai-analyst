@@ -298,6 +298,9 @@ Each session is attributed to an account in one of three ways:
   (an account id, an e-mail or an install id) has no account yet, and you
   assign it to one. Its unassigned sessions move to that account.
 
+To create a shared token, open [Users](/admin/users), choose Mint token on a
+service account and set the kind to Session telemetry.
+
 Permanently deleting an account deletes the telemetry sessions it owns.
 Sessions follow the transcript retention window
 (`retention.session_transcripts_days` in
