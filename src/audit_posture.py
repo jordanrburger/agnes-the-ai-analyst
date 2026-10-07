@@ -1803,6 +1803,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.store --
     "GET /api/store/bundle.zip": "store.bundle_download",
     "GET /api/store/categories": "exempt:ui_support",
+    "GET /api/store/guardrails": "exempt:ui_support",
     "GET /api/store/entities": "exempt:ui_support",
     "GET /api/store/entities/{entity_id}": "exempt:ui_support",
     "GET /api/store/entities/{entity_id}/docs/{filename}": "exempt:ui_support",

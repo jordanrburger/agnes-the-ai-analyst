@@ -7081,6 +7081,7 @@ a stored vault secret is never borrowed.
 - /api/store/entities/{entity_id}/verification
 - /api/store/entities/{entity_id}/verification/request
 - /api/store/entities/{entity_id}/versions/{version_no}/restore
+- /api/store/guardrails
 - /api/store/import-bundle
 - /api/store/owners
 

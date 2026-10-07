@@ -63,6 +63,10 @@ from app.auth.human_witnessed import deny_non_human
 from app.instance_config import (
     get_guardrails_enabled,
     get_guardrails_llm_provider_ready,
+    get_guardrails_min_body_chars,
+    get_guardrails_min_command_description_chars,
+    get_guardrails_min_description_chars,
+    get_guardrails_min_distinct_words,
     get_guardrails_review_model,
 )
 from app.services.journey import mark_journey
@@ -1715,6 +1719,24 @@ async def my_categories(
 ):
     """Caller's group names — populates the upload form's category select."""
     return _categories_for_user(conn, user["id"])
+
+
+class GuardrailThresholds(BaseModel):
+    min_description_chars: int
+    min_command_description_chars: int
+    min_distinct_words: int
+    min_body_chars: int
+
+
+@router.get("/guardrails", response_model=GuardrailThresholds)
+async def guardrail_thresholds(user: dict = Depends(get_current_user)) -> GuardrailThresholds:
+    """The content guardrail's length and word-count floors a submission must clear."""
+    return GuardrailThresholds(
+        min_description_chars=get_guardrails_min_description_chars(),
+        min_command_description_chars=get_guardrails_min_command_description_chars(),
+        min_distinct_words=get_guardrails_min_distinct_words(),
+        min_body_chars=get_guardrails_min_body_chars(),
+    )
 
 
 class OwnerOption(BaseModel):
