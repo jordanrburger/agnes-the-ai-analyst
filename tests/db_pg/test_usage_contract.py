@@ -1258,7 +1258,7 @@ def test_rebuild_rollups_does_not_stamp_history_marker_from_a_partial_index(usag
         conn,
         backend,
         "SELECT SUM(count) FROM usage_marketplace_item_daily WHERE type = 'plugin' AND name = 'wallet'",
-    ) == [(1,)]
+    ) == [(None,)]
 
 
 def test_rebuild_rollups_without_upgrade_flag_leaves_the_marker_unset(usage_repo, tmp_path, monkeypatch):
