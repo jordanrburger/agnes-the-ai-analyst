@@ -168,7 +168,10 @@ writes such a rule itself, unpinned to a path.
 
 A workspace that is not a git repository has no project root for Codex. Agnes
 adds `.agnes/workspace.json` to `project_root_markers` in the Codex user config
-(`[".git", …, ".agnes/workspace.json"]`) and records that it did. It is shared by
+(`[".git", …, ".agnes/workspace.json"]`) and records that it did in
+`$CODEX_HOME/agnes-root-marker.json`, beside the config it edited, so every CLI
+profile sees the same record. A marker that was already there (set by hand, or by
+an Agnes version from before the record existed) is never claimed. It is shared by
 every Codex workspace, so removing Codex from one workspace leaves it;
 `agnes global disable --client codex` takes it back only when Agnes added it, and
 drops `project_root_markers` only when Agnes created the key and `.git` alone
