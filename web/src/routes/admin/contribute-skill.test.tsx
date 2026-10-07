@@ -129,6 +129,27 @@ describe('ContributeSkillPage', () => {
     expect((await form()).getByRole('textbox', { name: /SKILL\.md/ })).toHaveValue('')
   })
 
+  it('keeps a draft edited after publishing when the skill is removed', async () => {
+    const user = userEvent.setup()
+    mount({
+      [`POST ${SKILLS}`]: () => json(published, 201),
+      [`DELETE ${SKILLS}/weekly-report`]: () => json({ deleted: true }),
+    })
+    const source = await form()
+    const textbox = source.getByRole('textbox', { name: /SKILL\.md/ })
+    await user.type(textbox, 'body')
+    await user.click(source.getByRole('button', { name: 'Publish to Acme' }))
+    expect(await screen.findByRole('link', { name: 'Open in Acme →' })).toBeInTheDocument()
+    expect(textbox).toHaveValue('body')
+    await user.type(textbox, ' next')
+
+    await user.click(screen.getByRole('button', { name: 'Remove this skill' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Remove “weekly-report”?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Open in Acme →' })).toBeNull())
+    expect((await form()).getByRole('textbox', { name: /SKILL\.md/ })).toHaveValue('body next')
+  })
+
   it('shows the server error when publishing fails', async () => {
     const user = userEvent.setup()
     mount({ [`POST ${SKILLS}`]: () => json({ detail: 'SKILL.md has no name' }, 400) })

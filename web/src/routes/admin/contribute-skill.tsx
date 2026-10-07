@@ -9,7 +9,12 @@ import {
   type ContributeSkillPage,
 } from '../../features/contribute-skill/api'
 import { Note, StateView } from '../../patterns'
-import { FormPage, type DangerAction, type FormSection } from '../../patterns/FormPage'
+import {
+  FormPage,
+  type DangerAction,
+  type FormSection,
+  type FormValues,
+} from '../../patterns/FormPage'
 
 const PLACEHOLDER = '---\nname: my-skill\ndescription: ...\n---\n\n# My skill ...'
 
@@ -23,7 +28,7 @@ function ContributeSkillRoute() {
   const client = useMemo(() => contributeSkillApi(api), [api])
   const { toasts, toast } = useToasts()
   const [published, setPublished] = useState<ContributedSkill | null>(null)
-  const [cleared, setCleared] = useState(false)
+  const [baseline, setBaseline] = useState<FormValues | null>(null)
   const page = useQuery({
     queryKey: ['contribute-skill'],
     queryFn: () => loadContributeSkillPage(client),
@@ -57,13 +62,14 @@ function ContributeSkillRoute() {
         placeholder: PLACEHOLDER,
       },
     ],
-    values: {
+    values: baseline ?? {
       grant_group: data.groups.includes('Admin') ? 'Admin' : (data.groups[0] ?? ''),
-      skill_md: cleared ? '' : data.prefill,
+      skill_md: data.prefill,
     },
     submitLabel: `Publish to ${brand}`,
     onSubmit: async (values) => {
       const result = await client.publish(String(values.skill_md ?? ''), String(values.grant_group))
+      setBaseline(values)
       setPublished(result)
       toast(`Published “${result.skill_name}”.`, 'success')
     },
@@ -77,10 +83,9 @@ function ContributeSkillRoute() {
     confirmTitle: `Remove “${skill.skill_name}”?`,
     confirmLabel: 'Remove',
     busyLabel: 'Removing…',
-    resetSections: ['skill-source'],
     onConfirm: async () => {
       await client.remove(skill.plugin_name)
-      setCleared(true)
+      setBaseline((prev) => (prev ? { ...prev, skill_md: '' } : prev))
       setPublished(null)
       toast(`Removed “${skill.skill_name}”.`, 'success')
     },
