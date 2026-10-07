@@ -502,6 +502,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         r"current_location = f\'in section \"\{current_heading\}\"\'",
         "ingest image-loss disclosure text (src/ingest/convert.py's _disclose_image_placeholders) — a markdown section heading quoted for a human-readable message, never a SQL identifier",
     ),
+    (
+        r"src/data_apps/files\.py:\d+:\s*return f\'\"\{sha256\}\"\'",
+        "data-app files: the ETag value built from a file's content hash (RFC 7232 quoting), not a SQL identifier — see etag_for",
+    ),
 ]
 
 
