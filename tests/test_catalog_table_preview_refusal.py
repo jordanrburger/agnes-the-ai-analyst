@@ -30,8 +30,3 @@ def test_preview_shows_protected_columns_via_text_content():
     assert "Protected columns: " in src
     assert "cols.textContent = 'Protected columns: ' + protectedCols.join(', ')" in src
     assert "innerHTML" not in src.split("if (protectedCols.length)")[1].split("return;")[0]
-
-
-def test_preview_links_a_root_relative_connect_url():
-    src = _preview_source()
-    assert "/^(https?:\\/\\/|\\/(?!\\/))/i.test(d.connect_url)" in src

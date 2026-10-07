@@ -933,9 +933,11 @@ query.
 else `server.public_url` in `instance.yaml`, else a pinned `AGNES_BASE_URL` /
 `SERVER_URL` origin — the same value the Google callback's `redirect_uri` is
 built from) and root-relative (`/api/source-credentials/bigquery/connect`)
-otherwise; it never falls back to a localhost address. `agnes query` prefixes a
-root-relative link with the server it is talking to, and the catalog page's
-table preview links it as-is.
+otherwise; it never falls back to a localhost address. A root-relative link
+means the instance has no public URL, and until an administrator sets one the
+connect flow itself answers `public_url_unset`. `agnes query` prefixes such a
+link with the server it is talking to; the catalog page's table preview links
+only an absolute `connect_url`.
 
 `protected_in_source` is what lets an agent recover from a `SELECT *` over a
 policy-tagged column: the body names the column, and the retry with
