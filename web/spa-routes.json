@@ -191,6 +191,14 @@
       "admin": false
     },
     {
+      "path": "/documentation/{slug}",
+      "spa": false,
+      "title": "Documentation",
+      "chrome": "app",
+      "admin": false,
+      "entity": "doc_page"
+    },
+    {
       "path": "/admin/database",
       "spa": false,
       "title": "Database backend",

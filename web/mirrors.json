@@ -344,7 +344,22 @@
       "route": "/documentation",
       "heads": {
         "jinja": ["app/web/templates/documentation.html", "app/web/static/css/documentation.css"],
-        "react": ["web/src/routes/documentation.tsx", "web/src/features/documentation/"]
+        "react": ["web/src/routes/documentation/index.tsx", "web/src/features/documentation/"]
+      },
+      "shared": []
+    },
+    {
+      "route": "/documentation/{slug}",
+      "heads": {
+        "jinja": [
+          "app/web/templates/documentation_page.html",
+          "app/web/static/css/documentation.css"
+        ],
+        "react": [
+          "web/src/routes/documentation/$slug.tsx",
+          "web/src/features/documentation/",
+          "web/src/patterns/ProseView.tsx"
+        ]
       },
       "shared": []
     },

@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest'
+import { headingLabel, headingSlug, outlineOf, proseRemarkPlugin, type MdNode } from './prose'
+
+describe('headingSlug', () => {
+  it('lowercases and collapses everything but letters and digits into hyphens', () => {
+    expect(headingSlug('Using `agnes pull` daily')).toBe('using-agnes-pull-daily')
+  })
+
+  it('falls back to "section" for a heading with nothing sluggable', () => {
+    expect(headingSlug('???')).toBe('section')
+  })
+})
+
+describe('headingLabel', () => {
+  it('drops inline markup and keeps link text', () => {
+    expect(headingLabel('Run **`agnes pull`** and [read more](/x)')).toBe(
+      'Run agnes pull and read more',
+    )
+  })
+})
+
+describe('outlineOf', () => {
+  it('lists ATX headings with level, line and a deduplicated id', () => {
+    const outline = outlineOf('# Title\n\n## Setup\n\ntext\n\n## Setup\n\n### Deep dive\n')
+    expect(outline.map((h) => [h.level, h.line, h.id, h.text])).toEqual([
+      [1, 1, 'title', 'Title'],
+      [2, 3, 'setup', 'Setup'],
+      [2, 7, 'setup-1', 'Setup'],
+      [3, 9, 'deep-dive', 'Deep dive'],
+    ])
+  })
+
+  it('ignores a # line inside a fenced code block', () => {
+    const outline = outlineOf('## Real\n\n```bash\n# not a heading\n```\n\n## After\n')
+    expect(outline.map((h) => h.id)).toEqual(['real', 'after'])
+  })
+
+  it('keeps a longer fence open until a fence at least as long closes it', () => {
+    const outline = outlineOf('````\n```\n# inside\n````\n## Out\n')
+    expect(outline.map((h) => h.id)).toEqual(['out'])
+  })
+
+  it('strips a closing run of hashes', () => {
+    expect(outlineOf('## Heading ##\n')[0]?.text).toBe('Heading')
+  })
+
+  it('returns nothing for a document without headings', () => {
+    expect(outlineOf('just text')).toEqual([])
+  })
+})
+
+describe('proseRemarkPlugin', () => {
+  const heading = (line: number, text: string): MdNode => ({
+    type: 'heading',
+    depth: 2,
+    position: { start: { line } },
+    children: [{ type: 'text', value: text }],
+  })
+
+  it('stamps each heading with the id the outline gave its line', () => {
+    const tree: MdNode = { type: 'root', children: [heading(1, 'Setup'), heading(5, 'Setup')] }
+    proseRemarkPlugin(outlineOf('## Setup\n\n\n\n## Setup\n'))()(tree)
+    expect(tree.children?.map((n) => n.data?.hProperties?.id)).toEqual(['setup', 'setup-1'])
+  })
+
+  it('gives a heading the outline did not see a fresh id that collides with none', () => {
+    const tree: MdNode = { type: 'root', children: [heading(1, 'Setup'), heading(9, 'Setup')] }
+    proseRemarkPlugin(outlineOf('## Setup\n'))()(tree)
+    expect(tree.children?.map((n) => n.data?.hProperties?.id)).toEqual(['setup', 'setup-1'])
+  })
+
+  it('turns a [!WARNING] marker into a warn callout and removes the marker', () => {
+    const paragraph: MdNode = {
+      type: 'paragraph',
+      children: [{ type: 'text', value: '[!WARNING]\nDo not do this' }],
+    }
+    const quote: MdNode = { type: 'blockquote', children: [paragraph] }
+    proseRemarkPlugin([])()({ type: 'root', children: [quote] })
+    expect(quote.data?.hProperties?.['data-callout']).toBe('warn')
+    expect(paragraph.children?.[0]?.value).toBe('Do not do this')
+  })
+
+  it('treats [!NOTE] as neutral and leaves an unmarked blockquote alone', () => {
+    const note: MdNode = {
+      type: 'blockquote',
+      children: [{ type: 'paragraph', children: [{ type: 'text', value: '[!note] hello' }] }],
+    }
+    const plain: MdNode = {
+      type: 'blockquote',
+      children: [{ type: 'paragraph', children: [{ type: 'text', value: 'hello' }] }],
+    }
+    proseRemarkPlugin([])()({ type: 'root', children: [note, plain] })
+    expect(note.data?.hProperties?.['data-callout']).toBe('neutral')
+    expect(plain.data).toBeUndefined()
+  })
+})

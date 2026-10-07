@@ -70,12 +70,14 @@ PR rather than letting it land ungated.
    produce is a pattern change (`.claude/rules/frontend-patterns.md`) and is
    reported to #3131, not hand-styled in the feature.
 4. **Compose the route from an archetype** in `web/src/patterns/`
-   (`IndexPage`, `DetailPage`, `FormPage`) — a route file is data hooks plus
-   one archetype, never hand-built layout (`.claude/rules/frontend-patterns.md`).
+   (`IndexPage`, `DetailPage`, `FormPage`, `ProseView`) — a route file is data
+   hooks plus one archetype, never hand-built layout
+   (`.claude/rules/frontend-patterns.md`).
    `IndexPage` and `DetailPage` come from the `patterns` barrel; `FormPage` is
-   imported from `patterns/FormPage`, so the DS form runtime it carries stays
-   in the form page's own lazy chunk instead of the shared `patterns-*.js`
-   chunk every flipped page loads (see *Bundle budget* below).
+   imported from `patterns/FormPage` and `ProseView` from `patterns/ProseView`,
+   so the DS form and Markdown runtimes they carry stay in their own lazy
+   chunks instead of the shared `patterns-*.js` chunk every flipped page loads
+   (see *Bundle budget* below).
    Page-specific parts (columns, forms, API calls) live under
    `web/src/features/<page>/`. The archetype guard
    (`web/src/patterns/archetype-guard.test.ts`) fails a route whose root is
@@ -426,6 +428,21 @@ archetype guard accepts `patterns/FormPage` for that reason. Note that the
 before this change (`patterns-*.js` at 43.35 kB, not the 31.55 kB above), so
 the 150 KB guard is exceeded independently of `FormPage` and the figures above
 are out of date.
+
+**`ProseView` stays out of the barrel (2026-10-07, #3131).** Same reason: it
+carries `react-markdown` and `remark-gfm` through the DS `Markdown`, which a
+page without a document must not download. The archetype guard accepts
+`patterns/ProseView`.
+
+**`ProseView` and untrusted Markdown.** The DS `Markdown` is `react-markdown`
+v10 with `remark-gfm`, no `rehype-raw` and the default URL transform: raw
+`<script>`, `<iframe>` and event-handler HTML render as escaped text, and
+`javascript:`, `vbscript:` and `data:` URLs (also entity-encoded) lose their
+`href`/`src`. `ProseView.test.tsx` pins that. A page that needs raw HTML in
+its document therefore cannot use the pattern; that is a pattern decision, not
+a reason to add a second sanitizer. Headings get their ids from the ATX lines
+of the source (`patterns/prose.ts`, the same slugging as the server's
+`app/documentation.py`), and callouts rely on the `> [!NOTE]` convention.
 
 ## Gotchas
 

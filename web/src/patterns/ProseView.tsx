@@ -1,0 +1,182 @@
+import { Markdown, TooltipProvider } from '@keboola/design'
+import { useEffect, useMemo, type ComponentProps, type ReactNode } from 'react'
+import { ApiError } from '../api/errors'
+import { Note } from './Note'
+import { PageHeader, type PageHeaderProps } from './PageHeader'
+import type { QueryLike } from './IndexPage'
+import { outlineOf, proseRemarkPlugin, type ProseHeading } from './prose'
+import './patterns.css'
+import './ProseView.css'
+
+type MarkdownComponents = NonNullable<ComponentProps<typeof Markdown>['components']>
+
+export interface ProseNavItem {
+  href: string
+  label: string
+  current?: boolean
+}
+
+export interface ProseNavGroup {
+  heading?: string
+  items: ProseNavItem[]
+}
+
+export interface ProseNav {
+  label: string
+  groups: ProseNavGroup[]
+}
+
+export interface ProseViewProps<T> {
+  query: QueryLike<T>
+  header: (entity: T) => PageHeaderProps
+  source: (entity: T) => string
+  toc?: boolean
+  nav?: (entity: T) => ProseNav
+  notes?: (entity: T) => ReactNode
+  footer?: (entity: T) => ReactNode
+  loading: ReactNode
+  failed?: ReactNode
+  notFound: ReactNode
+}
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404
+}
+
+type HeadingTag = 'h2' | 'h3' | 'h4'
+
+function heading(Tag: HeadingTag) {
+  return function ProseHeadingElement({ id, children }: { id?: string; children?: ReactNode }) {
+    return (
+      <Tag id={id} className="prose-view__heading">
+        {id ? (
+          <a className="prose-view__anchor" href={`#${id}`}>
+            {children}
+          </a>
+        ) : (
+          children
+        )}
+      </Tag>
+    )
+  }
+}
+
+function Callout({ children, ...props }: { children?: ReactNode; 'data-callout'?: string }) {
+  return <Note tone={props['data-callout'] === 'warn' ? 'warn' : 'neutral'}>{children}</Note>
+}
+
+function Steps({ children, start }: { children?: ReactNode; start?: number }) {
+  const style =
+    start !== undefined && start !== 1 ? { counterReset: `prose-step ${start - 1}` } : undefined
+  return (
+    <ol className="prose-view__steps" style={style}>
+      {children}
+    </ol>
+  )
+}
+
+const COMPONENTS: MarkdownComponents = {
+  h1: heading('h2'),
+  h2: heading('h2'),
+  h3: heading('h3'),
+  h4: heading('h4'),
+  h5: heading('h4'),
+  h6: heading('h4'),
+  blockquote: Callout,
+  ol: Steps,
+}
+
+function Toc({ outline }: { outline: ProseHeading[] }) {
+  return (
+    <nav className="prose-view__toc" aria-label="On this page">
+      <h2 className="prose-view__toc-title">On this page</h2>
+      <ul>
+        {outline.map((entry) => (
+          <li key={entry.id} className={entry.level > 2 ? 'prose-view__toc-sub' : undefined}>
+            <a href={`#${entry.id}`}>{entry.text}</a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  )
+}
+
+function SiblingNav({ nav }: { nav: ProseNav }) {
+  return (
+    <nav className="prose-view__nav" aria-label={nav.label}>
+      {nav.groups.map((group, index) => (
+        <div key={group.heading ?? index} className="prose-view__nav-group">
+          {group.heading && <h2 className="prose-view__nav-heading">{group.heading}</h2>}
+          <ul>
+            {group.items.map((item) => (
+              <li key={item.href}>
+                <a href={item.href} aria-current={item.current ? 'page' : undefined}>
+                  {item.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </nav>
+  )
+}
+
+function ScrollToHash({ source }: { source: string }) {
+  useEffect(() => {
+    const id = decodeURIComponent(window.location.hash.slice(1))
+    if (id) document.getElementById(id)?.scrollIntoView()
+  }, [source])
+  return null
+}
+
+const MIN_TOC_ENTRIES = 2
+
+function Prose({ source, toc }: { source: string; toc: boolean }) {
+  const outline = useMemo(() => outlineOf(source), [source])
+  const plugins = useMemo(() => [proseRemarkPlugin(outline)], [outline])
+  const tocEntries = outline.filter((entry) => entry.level === 2 || entry.level === 3)
+  return (
+    <TooltipProvider>
+      {toc && tocEntries.length >= MIN_TOC_ENTRIES && <Toc outline={tocEntries} />}
+      <div className="prose-view__body">
+        <Markdown remarkPlugins={plugins} components={COMPONENTS}>
+          {source}
+        </Markdown>
+      </div>
+      <ScrollToHash source={source} />
+    </TooltipProvider>
+  )
+}
+
+export function ProseView<T>({
+  query,
+  header,
+  source,
+  toc = false,
+  nav,
+  notes,
+  footer,
+  loading,
+  failed,
+  notFound,
+}: ProseViewProps<T>) {
+  if (query.isPending) return <>{loading}</>
+  if (query.isError) {
+    if (isNotFound(query.error)) return <>{notFound}</>
+    return failed !== undefined ? <>{failed}</> : null
+  }
+  const entity = query.data as T
+  const sibling = nav?.(entity)
+  return (
+    <div className={`prose-view${sibling ? ' prose-view--with-nav' : ''}`}>
+      {sibling && <SiblingNav nav={sibling} />}
+      <article className="prose-view__article">
+        <PageHeader {...header(entity)} />
+        {notes?.(entity)}
+        <Prose source={source(entity)} toc={toc} />
+        {footer && <footer className="prose-view__footer">{footer(entity)}</footer>}
+      </article>
+    </div>
+  )
+}

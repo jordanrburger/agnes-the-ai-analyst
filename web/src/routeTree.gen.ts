@@ -12,7 +12,6 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as ArtifactsAccessRouteImport } from './routes/artifacts-access'
 import { Route as ArtifactsFiltersRouteImport } from './routes/artifacts-filters'
 import { Route as ArtifactsPreviewRouteImport } from './routes/artifacts-preview'
-import { Route as DocumentationRouteImport } from './routes/documentation'
 import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as AdminAgentsRouteImport } from './routes/admin/agents'
 import { Route as AdminDatabaseRouteImport } from './routes/admin/database'
@@ -27,6 +26,8 @@ import { Route as AgentsSchedulesRouteImport } from './routes/agents/schedules'
 import { Route as AppsIndexRouteImport } from './routes/apps/index'
 import { Route as ArtifactsDesignSystemsRouteImport } from './routes/artifacts/design-systems'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
+import { Route as DocumentationIndexRouteImport } from './routes/documentation/index'
+import { Route as DocumentationSlugRouteImport } from './routes/documentation/$slug'
 import { Route as MeConnectionsRouteImport } from './routes/me/connections'
 import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoriesRouteImport } from './routes/me/memories'
@@ -72,11 +73,6 @@ const ArtifactsFiltersRoute = ArtifactsFiltersRouteImport.update({
 const ArtifactsPreviewRoute = ArtifactsPreviewRouteImport.update({
   id: '/artifacts-preview',
   path: '/artifacts-preview',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const DocumentationRoute = DocumentationRouteImport.update({
-  id: '/documentation',
-  path: '/documentation',
   getParentRoute: () => rootRouteImport,
 } as any)
 const NotificationsRoute = NotificationsRouteImport.update({
@@ -147,6 +143,16 @@ const ArtifactsDesignSystemsRoute = ArtifactsDesignSystemsRouteImport.update({
 const ConnectionsSource_idRoute = ConnectionsSource_idRouteImport.update({
   id: '/connections/$source_id',
   path: '/connections/$source_id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DocumentationIndexRoute = DocumentationIndexRouteImport.update({
+  id: '/documentation/',
+  path: '/documentation/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DocumentationSlugRoute = DocumentationSlugRouteImport.update({
+  id: '/documentation/$slug',
+  path: '/documentation/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MeConnectionsRoute = MeConnectionsRouteImport.update({
@@ -316,7 +322,6 @@ export interface FileRoutesByFullPath {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-filters': typeof ArtifactsFiltersRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
-  '/documentation': typeof DocumentationRoute
   '/notifications': typeof NotificationsRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/database': typeof AdminDatabaseRoute
@@ -330,6 +335,7 @@ export interface FileRoutesByFullPath {
   '/agents/schedules': typeof AgentsSchedulesRoute
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
+  '/documentation/$slug': typeof DocumentationSlugRoute
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
@@ -339,6 +345,7 @@ export interface FileRoutesByFullPath {
   '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps/': typeof AppsIndexRoute
+  '/documentation/': typeof DocumentationIndexRoute
   '/wallet/': typeof WalletIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
@@ -367,7 +374,6 @@ export interface FileRoutesByTo {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-filters': typeof ArtifactsFiltersRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
-  '/documentation': typeof DocumentationRoute
   '/notifications': typeof NotificationsRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/database': typeof AdminDatabaseRoute
@@ -381,6 +387,7 @@ export interface FileRoutesByTo {
   '/agents/schedules': typeof AgentsSchedulesRoute
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
+  '/documentation/$slug': typeof DocumentationSlugRoute
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
@@ -390,6 +397,7 @@ export interface FileRoutesByTo {
   '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps': typeof AppsIndexRoute
+  '/documentation': typeof DocumentationIndexRoute
   '/wallet': typeof WalletIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
@@ -419,7 +427,6 @@ export interface FileRoutesById {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-filters': typeof ArtifactsFiltersRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
-  '/documentation': typeof DocumentationRoute
   '/notifications': typeof NotificationsRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/database': typeof AdminDatabaseRoute
@@ -433,6 +440,7 @@ export interface FileRoutesById {
   '/agents/schedules': typeof AgentsSchedulesRoute
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
+  '/documentation/$slug': typeof DocumentationSlugRoute
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
@@ -442,6 +450,7 @@ export interface FileRoutesById {
   '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps/': typeof AppsIndexRoute
+  '/documentation/': typeof DocumentationIndexRoute
   '/wallet/': typeof WalletIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
@@ -472,7 +481,6 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/artifacts-filters'
     | '/artifacts-preview'
-    | '/documentation'
     | '/notifications'
     | '/admin/agents'
     | '/admin/database'
@@ -486,6 +494,7 @@ export interface FileRouteTypes {
     | '/agents/schedules'
     | '/artifacts/design-systems'
     | '/connections/$source_id'
+    | '/documentation/$slug'
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
@@ -495,6 +504,7 @@ export interface FileRouteTypes {
     | '/wallet/reconciliation'
     | '/wallet/settings'
     | '/apps/'
+    | '/documentation/'
     | '/wallet/'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
@@ -523,7 +533,6 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/artifacts-filters'
     | '/artifacts-preview'
-    | '/documentation'
     | '/notifications'
     | '/admin/agents'
     | '/admin/database'
@@ -537,6 +546,7 @@ export interface FileRouteTypes {
     | '/agents/schedules'
     | '/artifacts/design-systems'
     | '/connections/$source_id'
+    | '/documentation/$slug'
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
@@ -546,6 +556,7 @@ export interface FileRouteTypes {
     | '/wallet/reconciliation'
     | '/wallet/settings'
     | '/apps'
+    | '/documentation'
     | '/wallet'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
@@ -574,7 +585,6 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/artifacts-filters'
     | '/artifacts-preview'
-    | '/documentation'
     | '/notifications'
     | '/admin/agents'
     | '/admin/database'
@@ -588,6 +598,7 @@ export interface FileRouteTypes {
     | '/agents/schedules'
     | '/artifacts/design-systems'
     | '/connections/$source_id'
+    | '/documentation/$slug'
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
@@ -597,6 +608,7 @@ export interface FileRouteTypes {
     | '/wallet/reconciliation'
     | '/wallet/settings'
     | '/apps/'
+    | '/documentation/'
     | '/wallet/'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
@@ -626,7 +638,6 @@ export interface RootRouteChildren {
   ArtifactsAccessRoute: typeof ArtifactsAccessRoute
   ArtifactsFiltersRoute: typeof ArtifactsFiltersRoute
   ArtifactsPreviewRoute: typeof ArtifactsPreviewRoute
-  DocumentationRoute: typeof DocumentationRoute
   NotificationsRoute: typeof NotificationsRoute
   AdminAgentsRoute: typeof AdminAgentsRoute
   AdminDatabaseRoute: typeof AdminDatabaseRoute
@@ -640,6 +651,7 @@ export interface RootRouteChildren {
   AgentsSchedulesRoute: typeof AgentsSchedulesRoute
   ArtifactsDesignSystemsRoute: typeof ArtifactsDesignSystemsRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
+  DocumentationSlugRoute: typeof DocumentationSlugRoute
   MeConnectionsRoute: typeof MeConnectionsRoute
   MeIssuesRoute: typeof MeIssuesRoute
   MeMemoriesRoute: typeof MeMemoriesRoute
@@ -649,6 +661,7 @@ export interface RootRouteChildren {
   WalletReconciliationRoute: typeof WalletReconciliationRoute
   WalletSettingsRoute: typeof WalletSettingsRoute
   AppsIndexRoute: typeof AppsIndexRoute
+  DocumentationIndexRoute: typeof DocumentationIndexRoute
   WalletIndexRoute: typeof WalletIndexRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
   AdminStoreLintRoute: typeof AdminStoreLintRoute
@@ -695,13 +708,6 @@ declare module '@tanstack/react-router' {
       path: '/artifacts-preview'
       fullPath: '/artifacts-preview'
       preLoaderRoute: typeof ArtifactsPreviewRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/documentation': {
-      id: '/documentation'
-      path: '/documentation'
-      fullPath: '/documentation'
-      preLoaderRoute: typeof DocumentationRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/notifications': {
@@ -800,6 +806,20 @@ declare module '@tanstack/react-router' {
       path: '/connections/$source_id'
       fullPath: '/connections/$source_id'
       preLoaderRoute: typeof ConnectionsSource_idRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/documentation/': {
+      id: '/documentation/'
+      path: '/documentation'
+      fullPath: '/documentation/'
+      preLoaderRoute: typeof DocumentationIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/documentation/$slug': {
+      id: '/documentation/$slug'
+      path: '/documentation/$slug'
+      fullPath: '/documentation/$slug'
+      preLoaderRoute: typeof DocumentationSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/me/connections': {
@@ -1026,7 +1046,6 @@ const rootRouteChildren: RootRouteChildren = {
   ArtifactsAccessRoute: ArtifactsAccessRoute,
   ArtifactsFiltersRoute: ArtifactsFiltersRoute,
   ArtifactsPreviewRoute: ArtifactsPreviewRoute,
-  DocumentationRoute: DocumentationRoute,
   NotificationsRoute: NotificationsRoute,
   AdminAgentsRoute: AdminAgentsRoute,
   AdminDatabaseRoute: AdminDatabaseRoute,
@@ -1040,6 +1059,7 @@ const rootRouteChildren: RootRouteChildren = {
   AgentsSchedulesRoute: AgentsSchedulesRoute,
   ArtifactsDesignSystemsRoute: ArtifactsDesignSystemsRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
+  DocumentationSlugRoute: DocumentationSlugRoute,
   MeConnectionsRoute: MeConnectionsRoute,
   MeIssuesRoute: MeIssuesRoute,
   MeMemoriesRoute: MeMemoriesRoute,
@@ -1049,6 +1069,7 @@ const rootRouteChildren: RootRouteChildren = {
   WalletReconciliationRoute: WalletReconciliationRoute,
   WalletSettingsRoute: WalletSettingsRoute,
   AppsIndexRoute: AppsIndexRoute,
+  DocumentationIndexRoute: DocumentationIndexRoute,
   WalletIndexRoute: WalletIndexRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
   AdminStoreLintRoute: AdminStoreLintRoute,
