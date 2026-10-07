@@ -196,9 +196,10 @@ the plugin detail page's file list and bundle size apply the same exclusion.
 keyed by sha256(filtered content). Two users with the same RBAC view share one
 repo; content change → new repo next to the old one. Every request refreshes
 its repo's modification time, which is the cache's last-access clock. A cache
-miss starts a background sweep (at most one per 10 minutes, one process at a
-time via `.evict.lock`) that removes abandoned `.tmp-*` builds older than 30
-minutes, removes repos not served for 7 days, and then evicts the least
+miss starts a background sweep once its build finishes or fails (at most one
+per 10 minutes, one process at a time via `.evict.lock`) that removes
+abandoned `.tmp-*` builds older than 6 hours, removes repos not served for 7
+days, and then evicts the least
 recently served repos until the cache fits `marketplace.git_cache_max_mb`
 (default 5120, editable in `/admin/server-config`). A repo served or built in
 the last 30 minutes is never evicted, and an evicted repo is rebuilt on its

@@ -67,6 +67,7 @@ _TREE_FORMAT_VERSION = 4
 GIT_CACHE_DEFAULT_MAX_MB = 5120
 GIT_CACHE_MAX_IDLE_SECONDS = 7 * 24 * 3600
 GIT_CACHE_GRACE_SECONDS = 30 * 60
+GIT_CACHE_TMP_MAX_AGE_SECONDS = 6 * 3600
 GIT_CACHE_SWEEP_INTERVAL_SECONDS = 10 * 60
 _TMP_PREFIX = ".tmp-"
 _EVICT_PREFIX = ".evict-"
@@ -165,7 +166,7 @@ def evict_git_cache(
             shutil.rmtree(entry, ignore_errors=True)
             report.removed_leftovers += 1
         elif entry.name.startswith(_TMP_PREFIX):
-            if age > GIT_CACHE_GRACE_SECONDS:
+            if age > GIT_CACHE_TMP_MAX_AGE_SECONDS:
                 shutil.rmtree(entry, ignore_errors=True)
                 report.removed_leftovers += 1
         elif age > GIT_CACHE_MAX_IDLE_SECONDS:
@@ -396,7 +397,22 @@ def ensure_repo_for_user(conn: duckdb.DuckDBPyConnection, user: dict) -> Path:
     if target.is_dir() and _mark_served(target):
         return target
 
-    request_sweep(root)
+    try:
+        _build_and_publish(conn, user, plugins, etag, root, target)
+    finally:
+        request_sweep(root)
+    _mark_served(target)
+    return target
+
+
+def _build_and_publish(
+    conn: duckdb.DuckDBPyConnection,
+    user: dict,
+    plugins: list[dict],
+    etag: str,
+    root: Path,
+    target: Path,
+) -> None:
     files, executables = file_set_for_user(conn, user, plugins=plugins, etag=etag)
     tmp = root / f".tmp-{etag}.{uuid.uuid4().hex}.git"
     try:
@@ -419,5 +435,3 @@ def ensure_repo_for_user(conn: duckdb.DuckDBPyConnection, user: dict) -> Path:
             shutil.rmtree(tmp, ignore_errors=True)
         else:
             raise RuntimeError(f"git-cache rename failed: {e}") from None
-    _mark_served(target)
-    return target

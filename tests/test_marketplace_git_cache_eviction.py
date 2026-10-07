@@ -40,8 +40,8 @@ def test_idle_entry_is_evicted_and_recent_one_kept(root):
 
 def test_stale_tmp_build_removed_but_in_flight_build_kept(root):
     now = time.time()
-    stale = _entry(root, ".tmp-aaaa.0123.git", age=2 * 3600, now=now)
-    in_flight = _entry(root, ".tmp-bbbb.4567.git", age=60, now=now)
+    stale = _entry(root, ".tmp-aaaa.0123.git", age=7 * 3600, now=now)
+    in_flight = _entry(root, ".tmp-bbbb.4567.git", age=2 * 3600, now=now)
 
     report = git_backend.evict_git_cache(root, now=now, max_bytes=100 * MB)
 
@@ -177,7 +177,12 @@ def stub_marketplace(tmp_path, monkeypatch):
     monkeypatch.setattr(git_backend.marketplace_filter, "resolve_user_marketplace", lambda *a, **k: [])
     monkeypatch.setattr(git_backend.marketplace_filter, "compute_etag", lambda *a, **k: "e" * 16)
     sweeps = []
-    monkeypatch.setattr(git_backend, "request_sweep", lambda r: sweeps.append(r) or True)
+
+    def record(root):
+        sweeps.append(sorted(p.name for p in root.iterdir() if not p.name.startswith(".")))
+        return True
+
+    monkeypatch.setattr(git_backend, "request_sweep", record)
     return sweeps
 
 
@@ -206,3 +211,21 @@ def test_cache_miss_requests_sweep_and_rebuilds_evicted_entry(stub_marketplace):
     assert (target / "HEAD").is_file()
     assert time.time() - target.stat().st_mtime < 60
     assert len(stub_marketplace) == 2
+
+
+def test_sweep_after_a_miss_sees_the_new_repo(stub_marketplace):
+    target = git_backend.ensure_repo_for_user(None, {"id": "u", "email": "u@example.com"})
+
+    assert stub_marketplace == [[target.name]]
+
+
+def test_sweep_is_requested_even_when_the_build_fails(stub_marketplace, monkeypatch):
+    def fail(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(git_backend, "build_bare_repo", fail)
+
+    with pytest.raises(OSError):
+        git_backend.ensure_repo_for_user(None, {"id": "u", "email": "u@example.com"})
+
+    assert stub_marketplace == [[]]
