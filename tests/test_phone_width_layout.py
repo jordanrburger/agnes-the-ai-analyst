@@ -252,11 +252,12 @@ _CHAT_GEOMETRY = """() => {
 
 def _enable_chat(seeded_app):
     from app.chat.config import ChatConfig
-    from src.repositories import chat_session_repo
+    from app.chat.persistence import ChatRepository
+    from src.repositories import chat_session_repo, use_pg
 
     state = seeded_app["client"].app.state
     state.chat_config = ChatConfig(enabled=True)
-    state.chat_repo = chat_session_repo()
+    state.chat_repo = ChatRepository(None) if use_pg() else chat_session_repo()
 
 
 def _open_chat_thread(open_page, seeded_app, viewport):
