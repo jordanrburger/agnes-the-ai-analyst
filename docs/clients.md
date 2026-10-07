@@ -187,7 +187,10 @@ warns (`instruction-budget`) when the root `AGENTS.md` leaves less than 8 KiB.
 `agnes hook session-end` avoids a scan). The workspace is the one `agnes init` set
 up last, unless `--workspace <folder>` names a folder inside another workspace: the
 Codex SessionEnd hook passes the folder the session ran in, so a session uploads to
-its own workspace even after a second workspace was set up or this one was moved.
+its own workspace even after a second workspace was set up. A moved workspace is
+not followed: its profile binding records the old path and refuses a marker found
+elsewhere (the copied-marker protection), so run `agnes onboard` again in the new
+location.
 
 Codex sessions are the rollout files under `$CODEX_HOME/sessions/**/rollout-*.jsonl`
 and `$CODEX_HOME/archived_sessions/*.jsonl`. The rules:

@@ -735,17 +735,6 @@ def test_push_uses_the_workspace_containing_the_given_folder(tmp_path, monkeypat
     assert json.loads(result.output)["workspace_root"] == str(first.resolve())
 
 
-def test_push_after_a_move_follows_the_folder_not_the_stale_anchor(tmp_path, monkeypatch):
-    moved = _workspace_with_manifest(tmp_path / "moved")
-    _stub_config(monkeypatch, moved)
-    monkeypatch.setattr("cli.commands.push.get_workspace_root", lambda: str(tmp_path / "gone"))
-    write_policy(moved, enabled=True, recorded_by="test")
-    _record_uploads(monkeypatch)
-    result = runner.invoke(push_app, ["--json", "--workspace", str(moved)])
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.output)["workspace_root"] == str(moved.resolve())
-
-
 def test_push_falls_back_to_the_anchor_when_the_folder_is_no_workspace(tmp_path, monkeypatch):
     anchored = _workspace_with_manifest(tmp_path / "anchored")
     _stub_config(monkeypatch, anchored)

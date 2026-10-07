@@ -111,8 +111,12 @@ Sessions are uploaded automatically when the hooks are trusted. To upload them
 by hand:
 
 ```bash
-agnes push --client codex
+agnes push --client codex --workspace .
 ```
+
+Run it from the workspace whose sessions you want to upload: `--workspace .`
+picks the workspace you are in. Without it, `agnes push` uses the workspace you
+set up last.
 
 Some sessions are never uploaded:
 
