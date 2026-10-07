@@ -507,12 +507,6 @@ def find_registry_row(name_or_id: str) -> dict | None:
     ``PolicyAmbiguousTable`` (a ``PolicyError`` → a structured refusal
     everywhere, never the swallowed subclass): the catalog can hold only one
     of the two views, so which row governs the read is unknowable.
-
-    Scans ``list_all()`` rather than adding a case-insensitive lookup to the
-    frozen DuckDB↔PG ``table_registry`` pair — the same "the registry is
-    bounded by an instance's table count" trade-off
-    ``app/api/query.py::_policied_row_over_physical_source`` already makes,
-    and it is the only shape that can SEE the ambiguity at all.
     """
     from src.repositories import table_registry_repo
 
@@ -521,7 +515,12 @@ def find_registry_row(name_or_id: str) -> dict | None:
 
     candidates: list[dict] = []
     seen_ids: set = set()
-    for row in [repo.get(name_or_id)] + [r for r in repo.list_all() if str(r.get("name") or "").lower() == wanted]:
+    name_index = getattr(repo, "list_name_index", None)
+    if name_index is not None:
+        name_hits = [repo.get(row_id) for row_id, name in name_index() if str(name or "").lower() == wanted]
+    else:
+        name_hits = [r for r in repo.list_all() if str(r.get("name") or "").lower() == wanted]
+    for row in [repo.get(name_or_id)] + name_hits:
         if row is None:
             continue
         row_id = row.get("id")

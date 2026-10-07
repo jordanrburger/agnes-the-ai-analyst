@@ -505,7 +505,7 @@ async def health_check_detailed(
     # Session pipeline (#176): warn when uploaded jsonls aren't getting
     # processed by the verification-detector cadence.
     try:
-        checks["session_pipeline"] = _check_session_pipeline()
+        checks["session_pipeline"] = await asyncio.to_thread(_check_session_pipeline)
     except Exception as e:
         checks["session_pipeline"] = {"status": "unknown", "detail": str(e)}
 
