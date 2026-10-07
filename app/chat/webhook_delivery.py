@@ -413,19 +413,45 @@ def enqueue_job_event_webhooks(*, agent_id: str, job_id: str, status: str) -> No
     must never be able to un-finalize (retry/fail) a job that already
     completed or failed.
     """
+    targets = _job_event_targets(agent_id=agent_id, job_id=job_id, status=status)
+    if targets is None:
+        return
+    webhooks, notification = targets
+    from src.repositories import jobs_repo
+
+    jobs = jobs_repo()
+    for webhook in webhooks:
+        try:
+            jobs.enqueue(WEBHOOK_DELIVER_KIND, {"webhook_id": webhook["id"], "notification": notification})
+        except Exception:
+            logger.exception("webhook notify: failed to enqueue delivery for webhook=%s", webhook.get("id"))
+
+
+def job_event_deliveries(*, agent_id: str, job_id: str, status: str) -> list[dict]:
+    targets = _job_event_targets(agent_id=agent_id, job_id=job_id, status=status)
+    if targets is None:
+        return []
+    webhooks, notification = targets
+    return [
+        {"destination_type": "webhook", "destination_id": webhook["id"], "payload": dict(notification)}
+        for webhook in webhooks
+    ]
+
+
+def _job_event_targets(*, agent_id: str, job_id: str, status: str) -> tuple[list[dict], dict] | None:
     event = _EVENT_FOR_STATUS.get(status)
     if event is None:
-        return
+        return None
 
-    from src.repositories import agent_webhooks_repo, agents_repo, jobs_repo
+    from src.repositories import agent_webhooks_repo, agents_repo
 
     try:
         webhooks = agent_webhooks_repo().list_active_for_event(agent_id, event)
     except Exception:
         logger.exception("webhook notify: list_active_for_event failed for agent=%s event=%s", agent_id, event)
-        return
+        return None
     if not webhooks:
-        return
+        return None
 
     agent_slug: Optional[str] = None
     try:
@@ -441,10 +467,4 @@ def enqueue_job_event_webhooks(*, agent_id: str, job_id: str, status: str) -> No
         "status": status,
         "ts": datetime.now(timezone.utc).isoformat(),
     }
-
-    jobs = jobs_repo()
-    for webhook in webhooks:
-        try:
-            jobs.enqueue(WEBHOOK_DELIVER_KIND, {"webhook_id": webhook["id"], "notification": notification})
-        except Exception:
-            logger.exception("webhook notify: failed to enqueue delivery for webhook=%s", webhook.get("id"))
+    return webhooks, notification

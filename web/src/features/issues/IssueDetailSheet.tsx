@@ -6,7 +6,6 @@ import {
   FileUpload,
   Label,
   Link,
-  Markdown,
   Textarea,
   TooltipProvider,
 } from '@keboola/design'
@@ -14,6 +13,7 @@ import { ConfirmAction, FactList, StateView, type Fact } from '../../patterns'
 import { fmtTime, issueRef, statusBadge, type IssueViewer } from './columns'
 import type { IssueComment, IssueCommentUpload, IssueDetail } from './types'
 import type { CommentComposer, PendingFile } from './useCommentComposer'
+import { IssueMarkdown } from './IssueMarkdown'
 import { REMOVED_NOTE, useRemovedAttachmentComponents } from './removedAttachments'
 import {
   CHIP,
@@ -184,7 +184,7 @@ function CommentItem({
         <Badge variant="tag">{AUTHOR_KIND_LABELS[comment.author_kind] ?? 'Other'}</Badge>
         <span className="tw:text-neutral-500">{fmtTime(comment.created_at)}</span>
       </div>
-      {comment.body ? <Markdown components={components}>{comment.body}</Markdown> : null}
+      {comment.body ? <IssueMarkdown components={components}>{comment.body}</IssueMarkdown> : null}
       {uploads.length > 0 && (
         <div className="iss-uploads tw:flex tw:flex-wrap tw:items-start tw:gap-3">
           {uploads.map((upload) => (
@@ -372,7 +372,7 @@ export function IssueDetailSheetBody({
         )}
 
         {detail.body ? (
-          <Markdown>{detail.body}</Markdown>
+          <IssueMarkdown>{detail.body}</IssueMarkdown>
         ) : (
           <p className="tw:text-neutral-500">No description.</p>
         )}

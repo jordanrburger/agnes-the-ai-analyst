@@ -1588,6 +1588,10 @@ class ArtifactsService:
                         attributes={"agnes.lifecycle.action": action},
                         conn=conn,
                     )
+            if revision_bump:
+                _resolve_expiry_notices(artifact_id, _expiry_outcome(resulting_status, patch))
+            if resulting_status == "trashed":
+                _resolve_code_review_notices(artifact_id, "Moved to the bin")
             return self._require(artifact_id)
         if not bump:
             return self.repo.update_settings(artifact_id, **patch)
@@ -1938,6 +1942,8 @@ class ArtifactsService:
         with self.repo.engine.begin() as conn:
             keys = self.repo.delete_in(conn, artifact_id)
             self.repo.enqueue_blob_deletions(conn, artifact_id, keys)
+        _resolve_expiry_notices(artifact_id, "Deleted")
+        _resolve_code_review_notices(artifact_id, "Deleted")
 
     # ------------------------------------------------------------------
     # comments — the one way someone else contributes
@@ -3375,6 +3381,30 @@ def service() -> ArtifactsService:
 
 
 __all__ = ["ArtifactError", "ArtifactsService", "service"]
+
+
+def _expiry_outcome(status: str | None, patch: dict) -> str:
+    if status == "trashed":
+        return "Moved to the bin"
+    if status != "final":
+        return "No longer final"
+    if "expires_at" in patch and patch["expires_at"] is None:
+        return "Expiry removed"
+    if "expires_at" in patch:
+        return "Expiry date changed"
+    return "Reminder changed"
+
+
+def _resolve_expiry_notices(artifact_id: str, outcome: str) -> None:
+    from app.notifications import resolve_target_notifications
+
+    resolve_target_notifications("artifact_expiry", "artifact", artifact_id, outcome)
+
+
+def _resolve_code_review_notices(artifact_id: str, outcome: str) -> None:
+    from app.notifications import resolve_target_notifications
+
+    resolve_target_notifications("artifact_code_review", "artifact", artifact_id, outcome)
 
 
 def _lifecycle_action(current: dict, patch: dict) -> str | None:

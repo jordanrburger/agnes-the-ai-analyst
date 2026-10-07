@@ -324,6 +324,10 @@ def run_processor(
         logger.info("No sessions to process for processor=%s", processor.name)
         return stats
 
+    begin_run = getattr(processor, "begin_run", None)
+    if callable(begin_run):
+        begin_run()
+
     # Pre-resolve (user_id, email) per directory name so each processor
     # can store the stable identity. Cache avoids repeated DB lookups
     # when one user has many sessions. Email is used as the canonical

@@ -1,6 +1,6 @@
 import { setSubmitError, useAppForm } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { PageHeader } from '../../patterns/PageHeader'
@@ -11,6 +11,27 @@ import { artifactAccessApi, KEYS } from './api'
 export const MESSAGE_MAX = 1000
 
 export const navigation = { go: (url: string) => window.location.assign(url) }
+
+const REDIRECT_WINDOW_MS = 60_000
+
+export function claimReaderRedirect(
+  email: string,
+  share: string,
+  now: number = Date.now(),
+): boolean {
+  const key = `artifact-access-redirect:${email.toLowerCase()}:${share}`
+  try {
+    const stored: unknown = JSON.parse(window.sessionStorage.getItem(key) ?? '[]')
+    const recent = (Array.isArray(stored) ? stored : []).filter(
+      (t): t is number => typeof t === 'number' && now - t < REDIRECT_WINDOW_MS,
+    )
+    if (recent.length > 0) return false
+    window.sessionStorage.setItem(key, JSON.stringify([...recent, now]))
+  } catch {
+    return true
+  }
+  return true
+}
 
 export function requestedOn(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, {
@@ -104,14 +125,17 @@ export function AccessRequestPage({ client, share, email }: AccessRequestPagePro
     retry: false,
   })
   const readerUrl = query.data?.state === 'has_access' ? query.data.reader_url : null
+  const [looped, setLooped] = useState(false)
   useEffect(() => {
-    if (readerUrl) navigation.go(readerUrl)
-  }, [readerUrl])
+    if (!readerUrl) return
+    if (claimReaderRedirect(email, share)) navigation.go(readerUrl)
+    else setLooped(true)
+  }, [readerUrl, email, share])
 
   if (share === '' || (query.error instanceof ApiError && query.error.status === 404)) {
     return <StateView state="not_found" message="This page could not be found." />
   }
-  if (query.isPending || readerUrl) {
+  if (query.isPending || (readerUrl && !looped)) {
     return <StateView state="loading" message="Loading…" />
   }
   if (query.isError || query.data.state === 'has_access') {
