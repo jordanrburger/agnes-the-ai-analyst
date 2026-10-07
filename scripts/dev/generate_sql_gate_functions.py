@@ -4,8 +4,6 @@ import re
 import sys
 from pathlib import Path
 
-import duckdb
-
 ROOT = Path(__file__).resolve().parents[2]
 GATE = ROOT / "src" / "sql_gate"
 _SUBQUERY_KEYWORDS = re.compile(r"\b(select|from)\b", re.IGNORECASE)
@@ -29,13 +27,16 @@ def _unsafe_macros(rows, banned: set[str]) -> set[str]:
 
 def main() -> None:
     sys.path.insert(0, str(ROOT))
+    from src.duckdb_conn import _open_duckdb
     from src.sql_gate.functions import GATE_EXTENSIONS, TABLE_FUNCTION_ALLOWLIST
 
-    conn = duckdb.connect()
+    conn = _open_duckdb(":memory:")
     for extension in GATE_EXTENSIONS:
         conn.execute(f"LOAD {extension}")
     denied = {line.strip().lower() for line in (GATE / "functions_denied.txt").read_text().splitlines() if line.strip()}
-    rows = conn.execute("SELECT lower(function_name), function_type, macro_definition FROM duckdb_functions()").fetchall()
+    rows = conn.execute(
+        "SELECT lower(function_name), function_type, macro_definition FROM duckdb_functions()"
+    ).fetchall()
     table_like = {name for name, kind, _ in rows if kind in ("table", "pragma", "table_macro")}
     denied |= _unsafe_macros(rows, denied | (table_like - TABLE_FUNCTION_ALLOWLIST))
     allowed = {name for name, kind, _ in rows if kind in ("scalar", "aggregate", "macro")} - denied
