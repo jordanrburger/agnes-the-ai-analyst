@@ -78,9 +78,34 @@ def test_issue_create_read_comment(onboarded, analyst_a, admin, seeder, remote_c
     assert not mine.error and mine.has(issue_id), "list_my_issues must list the new report"
 
 
+GIT_CREDENTIAL_HELPER = "!f() { echo username=$CODEX_GIT_USER; echo password=$CODEX_GIT_PASS; }; f"
+
+
+def _split_credential(url: str) -> tuple[str, dict]:
+    from urllib.parse import urlsplit, urlunsplit
+
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if parts.port:
+        host = f"{host}:{parts.port}"
+    clean = urlunsplit((parts.scheme, host, parts.path, parts.query, parts.fragment))
+    return clean, {"CODEX_GIT_USER": parts.username or "", "CODEX_GIT_PASS": parts.password or ""}
+
+
 def _git(env: dict, cwd, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["git", "-c", "user.name=codex-acceptance", "-c", "user.email=codex-acceptance@example.com", *args],
+        [
+            "git",
+            "-c",
+            "user.name=codex-acceptance",
+            "-c",
+            "user.email=codex-acceptance@example.com",
+            "-c",
+            "credential.helper=",
+            "-c",
+            f"credential.helper={GIT_CREDENTIAL_HELPER}",
+            *args,
+        ],
         cwd=str(cwd),
         env=env,
         capture_output=True,
@@ -100,7 +125,8 @@ def _seed_main(driver, analyst_a, slug: str) -> None:
     for args in (("init", "-q", "-b", "main"), ("add", "README.md"), ("commit", "-q", "-m", "init")):
         done = _git(driver.env, repo, *args)
         assert done.returncode == 0, f"git {args[0]}: {done.stderr[-500:]}"
-    pushed = _git(driver.env, repo, "push", "-q", url, "main:main")
+    clean, secret_env = _split_credential(url)
+    pushed = _git({**driver.env, **secret_env}, repo, "push", "-q", clean, "main:main")
     assert pushed.returncode == 0, f"git push to the app repo failed: {pushed.stderr[-500:].replace(url, '<url>')}"
 
 

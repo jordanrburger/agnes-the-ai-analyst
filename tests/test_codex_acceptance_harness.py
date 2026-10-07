@@ -162,3 +162,68 @@ def test_record_manual_creates_the_results_file(tmp_path, monkeypatch):
     row = json.loads(results.read_text())["results"][0]
     assert row["id"] == "manual::codex-desktop::D.1"
     assert row["evidence"]["files"] == ["s1.png", "s2.png"] and row["duration_s"] is None
+
+
+def test_launcher_records_its_pid(tmp_path):
+    real = tmp_path / "real.sh"
+    real.write_text("#!/bin/sh\necho $$\n")
+    real.chmod(0o755)
+    log = tmp_path / "calls.jsonl"
+    launcher = tmp_path / "bin" / "agnes"
+    write_logging_launcher(launcher, real, log)
+    out = subprocess.run([str(launcher), "x"], capture_output=True, text=True, check=True)
+    assert read_invocations(log)[0]["pid"] == int(out.stdout.strip())
+
+
+def test_close_waits_for_detached_children_then_kills_them(tmp_path):
+    drv = CodexDriver(tmp_path / "root", tmp_path, CliInstall(bin=tmp_path, version="0"), "http://127.0.0.1:9")
+    child = subprocess.Popen(["sleep", "30"], start_new_session=True)
+    drv.log.write_text(json.dumps({"ts": 0, "pid": child.pid, "parent": "", "args": ["push"]}) + "\n")
+    started = time.time()
+    drv.close(grace_s=1)
+    assert child.wait(timeout=5) != 0
+    assert time.time() - started < 10
+
+
+def test_agnes_input_reaches_stdin_not_argv(tmp_path):
+    echo = tmp_path / "cat.sh"
+    echo.write_text('#!/bin/sh\necho args="$*"\ncat\n')
+    echo.chmod(0o755)
+    drv = CodexDriver(tmp_path / "root", echo, CliInstall(bin=echo, version="0"), "http://127.0.0.1:9")
+    out = drv.agnes("auth", "import-token", input="secret-value\n")
+    assert "secret-value" in out.stdout and "args=auth import-token" in out.stdout
+    assert all("secret-value" not in " ".join(r["args"]) for r in drv.invocations())
+    drv.close(grace_s=0)
+
+
+def test_git_credential_is_split_out_of_the_url():
+    from tests.remote.codex.test_06_features import _split_credential
+
+    clean, env = _split_credential("https://x-token:s3cret@agnes.example.com:8443/git/app.git")
+    assert clean == "https://agnes.example.com:8443/git/app.git"
+    assert env == {"CODEX_GIT_USER": "x-token", "CODEX_GIT_PASS": "s3cret"}
+
+
+def test_results_plugin_marks_a_teardown_failure_and_writes_an_empty_selected_run(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from tests.remote.codex._results import ResultsPlugin
+
+    monkeypatch.setenv("AGNES_RC_CODEX_RESULTS", str(tmp_path / "results.json"))
+    plugin = ResultsPlugin({"target": "t"})
+    plugin.rows["n"] = {"id": "n", "state": "passed", "reason": None}
+    item = SimpleNamespace(nodeid="n", get_closest_marker=lambda name: name == "codex" or None)
+    report = SimpleNamespace(when="teardown", failed=True, skipped=False, longrepr="boom", outcome="failed")
+    hook = plugin.pytest_runtest_makereport(item, None)
+    next(hook)
+    try:
+        hook.send(SimpleNamespace(get_result=lambda: report))
+    except StopIteration:
+        pass
+    assert plugin.rows["n"]["state"] == "failed" and "teardown failed" in plugin.rows["n"]["reason"]
+
+    (tmp_path / "results.json").write_text(json.dumps({"results": [{"id": "old"}, {"id": "manual::x"}]}))
+    empty = ResultsPlugin({"target": "t"})
+    empty.pytest_collection_finish(SimpleNamespace(items=[item]))
+    empty.pytest_sessionfinish(None)
+    assert [r["id"] for r in json.loads((tmp_path / "results.json").read_text())["results"]] == ["manual::x"]

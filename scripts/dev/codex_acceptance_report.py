@@ -37,11 +37,9 @@ class UnknownMatrixRow(ValueError):
 
 
 def cell_state(rows: Iterable[dict]) -> str:
-    ran = [r for r in rows if r.get("state") != "skipped"]
-    if not ran:
-        return "not tested"
-    passed = [r for r in ran if r.get("state") == "passed"]
-    if len(passed) == len(ran):
+    rows = list(rows)
+    passed = [r for r in rows if r.get("state") == "passed"]
+    if rows and len(passed) == len(rows):
         return "proven"
     if passed:
         return "partial"

@@ -85,8 +85,10 @@ class CodexDriver:
             self.trust(folder)
         return done
 
-    def agnes(self, *args: str, cwd: Path | None = None, timeout: int = 300) -> subprocess.CompletedProcess:
-        return self._run([str(self.bin_dir / "agnes"), *args], cwd=cwd, timeout=timeout)
+    def agnes(
+        self, *args: str, cwd: Path | None = None, timeout: int = 300, input: str | None = None
+    ) -> subprocess.CompletedProcess:
+        return self._run([str(self.bin_dir / "agnes"), *args], cwd=cwd, timeout=timeout, input=input)
 
     def codex(self, *args: str, cwd: Path | None = None, timeout: int = 120) -> subprocess.CompletedProcess:
         return self._run([str(self.codex_bin), *args], cwd=cwd, timeout=timeout)
@@ -155,17 +157,24 @@ class CodexDriver:
                 fake.stop()
         return parse_exec(proc, outputs)
 
-    def close(self) -> None:
+    def close(self, grace_s: float = 60.0) -> None:
         for proc in self._procs:
             _kill(proc)
+        _reap(self.detached_pids(), grace_s)
         shutil.rmtree(self.root, ignore_errors=True)
 
-    def _run(self, argv: list[str], *, cwd: Path | None, timeout: int) -> subprocess.CompletedProcess:
+    def detached_pids(self) -> list[int]:
+        own = {proc.pid for proc in self._procs}
+        return [row["pid"] for row in self.invocations() if isinstance(row.get("pid"), int) and row["pid"] not in own]
+
+    def _run(
+        self, argv: list[str], *, cwd: Path | None, timeout: int, input: str | None = None
+    ) -> subprocess.CompletedProcess:
         proc = subprocess.Popen(
             argv,
             cwd=str(cwd or self.root),
             env=self.env,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -173,7 +182,7 @@ class CodexDriver:
         )
         self._procs.append(proc)
         try:
-            out, err = proc.communicate(timeout=timeout)
+            out, err = proc.communicate(input=input, timeout=timeout)
         except subprocess.TimeoutExpired:
             _kill(proc)
             out, err = proc.communicate()
@@ -201,6 +210,30 @@ def parse_exec(proc: subprocess.CompletedProcess, tool_outputs: list[str]) -> Co
         elif kind == "item.completed" and "aggregated_output" in item:
             tool_outputs = [*tool_outputs, str(item["aggregated_output"])]
     return CodexRun(proc.returncode, thread, answer, tool_outputs, events, usage, proc.stdout, proc.stderr)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _reap(pids: list[int], grace_s: float) -> None:
+    deadline = time.time() + grace_s
+    pending = [pid for pid in pids if _alive(pid)]
+    while pending and time.time() < deadline:
+        time.sleep(0.5)
+        pending = [pid for pid in pending if _alive(pid)]
+    for pid in pending:
+        for kill in (lambda p: os.killpg(p, signal.SIGKILL), lambda p: os.kill(p, signal.SIGKILL)):
+            try:
+                kill(pid)
+            except (ProcessLookupError, PermissionError):
+                pass
 
 
 def _kill(proc: subprocess.Popen) -> None:

@@ -92,8 +92,8 @@ def test_marketplace_skill_loads_inside_and_outside_the_workspace(onboarded, evi
         seen = driver.codex("debug", "prompt-input", cwd=folder).stdout
         loaded[str(folder)] = sorted(name for name in served if name in seen)
     evidence(served=served, loaded=loaded)
-    assert loaded[str(ws)], f"none of {served} in the workspace prompt"
-    assert loaded[str(outside)] == loaded[str(ws)]
+    assert loaded[str(ws)] == sorted(served), f"served skills missing from the workspace prompt: {loaded}"
+    assert loaded[str(outside)] == sorted(served), f"served skills missing outside the workspace: {loaded}"
 
 
 @pytest.mark.scenario("2.4")

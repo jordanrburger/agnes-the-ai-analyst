@@ -117,4 +117,4 @@ def hosted_tools(client: RemoteClient) -> set[str]:
 def require_tools(offered: set[str], *names: str, who: str = "analyst_a") -> None:
     missing = [n for n in names if n not in offered]
     if missing:
-        pytest.skip(f"the hosted MCP server does not offer {', '.join(missing)} to {who} on this instance")
+        pytest.fail(f"the feature is on, but the hosted MCP server does not offer {', '.join(missing)} to {who}")

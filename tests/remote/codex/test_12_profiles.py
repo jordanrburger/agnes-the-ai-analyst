@@ -46,7 +46,7 @@ def test_signing_out_one_profile_keeps_the_other(request, driver, seeder, admin,
     pat, pat_id = mint_pat(seeder, "analyst_b", f"{remote_config.prefix}codex-profile")
     request.addfinalizer(lambda: admin.delete(f"/auth/admin/tokens/{pat_id}"))
     login = driver.agnes(
-        "--profile", SECOND, "auth", "import-token", "--token", pat, "--server", remote_config.base_url
+        "--profile", SECOND, "auth", "import-token", "--server", remote_config.base_url, input=pat + "\n"
     )
     assert login.returncode == 0, _tail(login)
 

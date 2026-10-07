@@ -35,12 +35,11 @@ def write_logging_launcher(target: Path, real: Path, log: Path) -> None:
         "import json, subprocess, sys, time\n"
         "parent = subprocess.run(['ps', '-o', 'command=', '-p', sys.argv[2]], capture_output=True, text=True)"
         ".stdout.strip()[:300]\n"
+        "row = {'ts': time.time(), 'pid': int(sys.argv[3]), 'parent': parent, 'args': sys.argv[4:]}\n"
         "with open(sys.argv[1], 'a') as fh:\n"
-        "    fh.write(json.dumps({'ts': time.time(), 'parent': parent, 'args': sys.argv[3:]}) + '\\n')\n"
+        "    fh.write(json.dumps(row) + '\\n')\n"
     )
-    script = (
-        f'#!/bin/sh\n/usr/bin/python3 -c {_sh(recorder)} {_sh(str(log))} "$PPID" "$@"\nexec {_sh(str(real))} "$@"\n'
-    )
+    script = f'#!/bin/sh\n/usr/bin/python3 -c {_sh(recorder)} {_sh(str(log))} "$PPID" "$$" "$@"\nexec {_sh(str(real))} "$@"\n'
     target.write_text(script)
     target.chmod(0o755)
 

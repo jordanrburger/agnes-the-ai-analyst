@@ -52,8 +52,8 @@ def test_skip_never_counts_as_proven():
     assert cell_state([_row("skipped"), _row("skipped")]) == "not tested"
 
 
-def test_skips_are_ignored_next_to_passes():
-    assert cell_state([_row("passed"), _row("skipped")]) == "proven"
+def test_a_skip_next_to_passes_is_only_partial():
+    assert cell_state([_row("passed"), _row("skipped")]) == "partial"
 
 
 def test_all_passed_is_proven_and_mixed_is_partial():
