@@ -3398,6 +3398,29 @@ def _reattach_remote_extensions(
     return withheld_stale
 
 
+LOCAL_VIEWS_SNAPSHOT = "temp.main._agnes_local_views"
+_LOCAL_VIEWS_LISTING = "SELECT table_name FROM information_schema.tables WHERE table_type = 'VIEW'"
+
+
+def snapshot_local_views(conn: duckdb.DuckDBPyConnection) -> None:
+    try:
+        conn.execute(f"CREATE OR REPLACE TEMP TABLE _agnes_local_views AS {_LOCAL_VIEWS_LISTING}")
+    except duckdb.Error:
+        logger.warning(
+            "Could not snapshot the local view inventory on this connection; "
+            "the catalog RBAC check will list views after the remote catalogs are attached",
+            exc_info=True,
+        )
+
+
+def local_view_names(conn) -> set[str]:
+    try:
+        rows = conn.execute(f"SELECT table_name FROM {LOCAL_VIEWS_SNAPSHOT}").fetchall()
+    except duckdb.CatalogException:
+        rows = conn.execute(_LOCAL_VIEWS_LISTING).fetchall()
+    return {row[0] for row in rows}
+
+
 def get_analytics_db_readonly() -> duckdb.DuckDBPyConnection:
     """Read-only connection to analytics DB. Blocks writes and external access.
 
@@ -3497,6 +3520,7 @@ def get_analytics_db_readonly() -> duckdb.DuckDBPyConnection:
                     conn.execute(f"ATTACH '{db_file}' AS {ext_dir.name} (READ_ONLY)")
                 except Exception:
                     pass
+    snapshot_local_views(conn)
     # Re-attach remote extensions so BigQuery / other remote views resolve.
     bigquery_posture = _bigquery_read_posture() if (extracts_dir / "bigquery").is_dir() else None
     _reattach_remote_extensions(
