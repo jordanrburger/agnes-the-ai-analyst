@@ -1943,9 +1943,13 @@ def _run_sharepoint_folder_reindex(payload: dict) -> dict:
     if not feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False):
         raise RuntimeError("sharepoint-folder-reindex: sharepoint.enabled is false — refusing to run")
 
+    from app.auth.access import can_access_collection
     from connectors.sharepoint.folder_reindex import run_folder_reindex
 
-    return run_folder_reindex(payload)
+    requested_by = str(payload["requested_by"])
+    return run_folder_reindex(
+        payload, can_access=lambda collection_id: can_access_collection(requested_by, collection_id)
+    )
 
 
 def _run_sharepoint_acl_sync(payload: dict) -> dict:

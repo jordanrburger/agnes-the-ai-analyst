@@ -16,8 +16,6 @@ that factory call raises ``RequiresPostgresBackend`` (translated to a
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 
@@ -192,18 +190,6 @@ class CorpusFileSourcesPgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
-
-    @contextmanager
-    def ingest_lock(self, corpus_id: str, source_stable_id: str) -> Iterator[None]:
-        key = {"key": f"corpus-ingest:{corpus_id}:{source_stable_id}"}
-        with self._engine.connect() as conn:
-            conn.execute(sa.text("SELECT pg_advisory_lock(hashtextextended(:key, 0))"), key)
-            conn.commit()
-            try:
-                yield
-            finally:
-                conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:key, 0))"), key)
-                conn.commit()
 
     def db_now(self) -> datetime:
         with self._engine.connect() as conn:

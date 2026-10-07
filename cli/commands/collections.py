@@ -619,7 +619,8 @@ def reindex_folder(
         typer.echo(str(exc), err=True)
         if "folder_not_reindexable" in str(exc):
             typer.echo(
-                f"The folder must be shown by the collection: check it with `agnes collections show {collection_id}`.",
+                "Use a folder path the collection shows in its file paths "
+                f"(`agnes collections show {collection_id}`), inside a part you can read.",
                 err=True,
             )
         raise typer.Exit(1) from None

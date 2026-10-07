@@ -184,6 +184,7 @@ def _payload(**overrides: Any) -> dict:
         "folder_item_id": "01AUR",
         "collection_id": "col1",
         "rel_path": "Projects/Aurora",
+        "destination_collection_ids": ["col1"],
     }
     payload.update(overrides)
     return payload
@@ -221,7 +222,7 @@ class TestRunFolderReindex:
     def test_new_files_are_indexed_and_no_crawl_state_is_written(self, reindex_env, monkeypatch):
         _install_graph(monkeypatch, _reindex_handler([_file_item("new1", parent_path=AURORA)]))
 
-        result = fr.run_folder_reindex(_payload())
+        result = fr.run_folder_reindex(_payload(), can_access=lambda _c: True)
 
         assert result["files_indexed"] == 1
         assert FakeIngestor.instances[-1].ingested[0]["path"] == "Projects/Aurora/brief.docx"
@@ -231,7 +232,7 @@ class TestRunFolderReindex:
         _seed_documents("col1", {"gone": "Projects/Aurora/old.docx", "outside": "Projects/Borealis/x.docx"})
         _install_graph(monkeypatch, _reindex_handler([_file_item("kept", parent_path=AURORA)]))
 
-        result = fr.run_folder_reindex(_payload())
+        result = fr.run_folder_reindex(_payload(), can_access=lambda _c: True)
 
         assert result["files_removed"] == 1
         assert "graph:outside" in FakeIngestor._collection_of
@@ -239,13 +240,23 @@ class TestRunFolderReindex:
 
     def test_a_folder_that_moved_since_the_request_fails_the_job(self, reindex_env, monkeypatch):
         _install_graph(monkeypatch, _reindex_handler([], folder_name="Aurora (old)"))
-        with pytest.raises(crawler.CrawlError, match="moved"):
-            fr.run_folder_reindex(_payload())
+        with pytest.raises(fr.FolderReindexFailed, match="folder_moved"):
+            fr.run_folder_reindex(_payload(), can_access=lambda _c: True)
+
+    def test_a_folder_whose_destinations_changed_since_the_request_fails_the_job(self, reindex_env, monkeypatch):
+        _install_graph(monkeypatch, _reindex_handler([]))
+        with pytest.raises(fr.FolderReindexFailed, match="destinations_changed"):
+            fr.run_folder_reindex(_payload(destination_collection_ids=["col1", "zonecol"]), can_access=lambda _c: True)
+
+    def test_a_requester_who_lost_access_meanwhile_fails_the_job(self, reindex_env, monkeypatch):
+        _install_graph(monkeypatch, _reindex_handler([]))
+        with pytest.raises(fr.FolderReindexFailed, match="access_revoked"):
+            fr.run_folder_reindex(_payload(), can_access=lambda _c: False)
 
     def test_an_anonymised_scope_is_refused(self, reindex_env, monkeypatch):
         reindex_env["connection"]["config"]["scopes"][0]["anonymize"] = True
-        with pytest.raises(RuntimeError, match="anonymised"):
-            fr.run_folder_reindex(_payload())
+        with pytest.raises(fr.FolderReindexFailed, match="scope_gone"):
+            fr.run_folder_reindex(_payload(), can_access=lambda _c: True)
 
 
 class TestFolderUpToDateAsOf:

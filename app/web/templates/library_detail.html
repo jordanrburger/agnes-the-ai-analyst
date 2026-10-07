@@ -890,7 +890,12 @@
     var POLL_MS = 2000;
     var REFUSALS = {
       folder_not_reindexable: "this folder cannot be reindexed from here",
-      sharepoint_unavailable: "SharePoint did not answer, try again in a minute"
+      sharepoint_unavailable: "SharePoint did not answer, try again in a minute",
+      folder_moved: "the folder moved in SharePoint, search for its new path and try again",
+      destinations_changed: "the folder's permissions changed, reload the page and try again",
+      access_revoked: "you can no longer read everything this folder feeds",
+      scope_gone: "this folder is no longer synced from SharePoint",
+      reindex_failed: "the reindex did not finish, try again or tell an admin"
     };
 
     function when(iso) {
@@ -927,7 +932,7 @@
             return;
           }
           if (job.state === "failed") {
-            fail(job.error || "the reindex did not finish");
+            fail(REFUSALS[job.error] || REFUSALS.reindex_failed);
             return;
           }
           show(job.state === "running" ? "Indexing…" : "Queued");

@@ -17,7 +17,6 @@ wrappers exist to provide.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import copy
 import json
 import logging
@@ -877,14 +876,7 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
         monkeypatch.setattr("src.repositories.corpus_files_repo", lambda: _FakeCfRepo())
 
         ingestor = crawler._Ingestor.__new__(crawler._Ingestor)
-        ingestor._sources_repo = type(
-            "R",
-            (),
-            {
-                "resolve": staticmethod(lambda *a, **kw: None),
-                "ingest_lock": staticmethod(lambda *a, **kw: contextlib.nullcontext()),
-            },
-        )()
+        ingestor._sources_repo = type("R", (), {"resolve": staticmethod(lambda *a, **kw: None)})()
 
         with pytest.raises(RuntimeError, match="ingest_error: NUL byte"):
             ingestor.ingest(
@@ -913,14 +905,7 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
         monkeypatch.setattr("src.repositories.corpus_files_repo", _boom)
 
         ingestor = crawler._Ingestor.__new__(crawler._Ingestor)
-        ingestor._sources_repo = type(
-            "R",
-            (),
-            {
-                "resolve": staticmethod(lambda *a, **kw: None),
-                "ingest_lock": staticmethod(lambda *a, **kw: contextlib.nullcontext()),
-            },
-        )()
+        ingestor._sources_repo = type("R", (), {"resolve": staticmethod(lambda *a, **kw: None)})()
 
         file_id, was_new = ingestor.ingest(
             collection_id="col1",
@@ -11385,9 +11370,6 @@ class TestIngestorDatabaseBound:
 
             self.seen.append(db_pg._statement_bound_ms.get())
             return None
-
-        def ingest_lock(self, collection_id, stable_id):
-            return contextlib.nullcontext()
 
     def _ingestor(self) -> tuple[Any, "TestIngestorDatabaseBound._RecordingSources"]:
         sources = self._RecordingSources()

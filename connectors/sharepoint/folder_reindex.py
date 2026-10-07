@@ -22,6 +22,19 @@ FOLDER_REINDEX_JOB_KIND = "sharepoint-folder-reindex"
 FOLDER_REINDEX_TIMEOUT_S = 15 * 60
 
 
+class ReindexFailure(StrEnum):
+    FOLDER_MOVED = "folder_moved"
+    DESTINATIONS_CHANGED = "destinations_changed"
+    ACCESS_REVOKED = "access_revoked"
+    SCOPE_GONE = "scope_gone"
+
+
+class FolderReindexFailed(RuntimeError):
+    def __init__(self, failure: ReindexFailure) -> None:
+        super().__init__(failure.value)
+        self.failure = failure
+
+
 class RefusalReason(StrEnum):
     NOT_FOUND = "not_found"
     ANONYMIZED_SCOPE = "anonymized_scope"
@@ -272,7 +285,7 @@ def _counts(stats: crawler.CrawlStats) -> FolderReindexResult:
 
 
 async def _reindex_async(
-    connection: dict[str, Any], scope: dict[str, Any], payload: dict[str, Any]
+    connection: dict[str, Any], scope: dict[str, Any], payload: dict[str, Any], can_access: Callable[[str], bool]
 ) -> FolderReindexResult:
     cap, configured, source = crawler._resolve_concurrency(None)
     stats = crawler.CrawlStats(
@@ -287,9 +300,13 @@ async def _reindex_async(
     folder_item_id = str(payload["folder_item_id"])
     root_path = await crawler._item_rel_path(transport, drive_id, folder_item_id)
     if root_path.lower() != str(payload["rel_path"]).lower():
-        raise crawler.CrawlError(
-            f"the folder moved since the reindex was requested (now {root_path!r}); open it again and reindex"
-        )
+        raise FolderReindexFailed(ReindexFailure.FOLDER_MOVED)
+    zone_routes = await crawler._zone_routes_for_scope(transport, connection, scope)
+    destinations = destination_collections(root_path, drive_id, str(scope["collection_id"]), zone_routes)
+    if list(destinations) != list(payload["destination_collection_ids"]):
+        raise FolderReindexFailed(ReindexFailure.DESTINATIONS_CHANGED)
+    if not all(can_access(destination) for destination in destinations):
+        raise FolderReindexFailed(ReindexFailure.ACCESS_REVOKED)
     target = crawler.DriveTarget(
         drive_id=drive_id, drive_name=root_path, root_item_id=folder_item_id, root_path=root_path
     )
@@ -315,22 +332,20 @@ async def _reindex_async(
     return _counts(stats)
 
 
-def run_folder_reindex(payload: dict[str, Any]) -> dict[str, Any]:
+def run_folder_reindex(payload: dict[str, Any], *, can_access: Callable[[str], bool]) -> dict[str, Any]:
     from src.repositories import source_connections_repo
 
     connection = source_connections_repo().get(str(payload["connection_id"]))
     if connection is None:
-        raise RuntimeError("sharepoint-folder-reindex: the connection no longer exists")
+        raise FolderReindexFailed(ReindexFailure.SCOPE_GONE)
     scope = next(
         (s for s in crawler._confirmed_scopes(connection) if str(s.get("source_scope_id")) == str(payload["scope_id"])),
         None,
     )
-    if scope is None:
-        raise RuntimeError("sharepoint-folder-reindex: the scope is no longer confirmed on this connection")
-    if scope.get("anonymize"):
-        raise RuntimeError("sharepoint-folder-reindex: an anonymised scope cannot be reindexed by folder")
+    if scope is None or scope.get("anonymize"):
+        raise FolderReindexFailed(ReindexFailure.SCOPE_GONE)
     try:
-        result = asyncio.run(_reindex_async(connection, scope, payload))
+        result = asyncio.run(_reindex_async(connection, scope, payload, can_access))
     except SharePointSettingsError as exc:
         raise RuntimeError(f"sharepoint-folder-reindex: {exc}") from exc
     return {"mode": "folder_reindex", **asdict(result)}

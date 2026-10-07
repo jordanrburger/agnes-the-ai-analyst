@@ -183,8 +183,8 @@ class TestPoolSettings:
     def test_extraction_lane_pool_size_defaults_to_concurrency_sum(self, monkeypatch):
         """AGNES_WORKER_LANES includes `extraction` and AGNES_PG_POOL_SIZE is
         unset: pool_size defaults to extraction.concurrency +
-        extraction.facts.concurrency, reading the SAME knobs the worker
-        itself reads."""
+        extraction.facts.concurrency + the two interactive lane slots, reading
+        the SAME knobs the worker itself reads."""
         import app.instance_config as instance_config
         from src.db_pg import _resolve_pool_settings
 
@@ -196,7 +196,7 @@ class TestPoolSettings:
             lambda *keys, default=None: 10 if keys == ("extraction", "facts", "concurrency") else default,
         )
         pool_size, max_overflow, pool_timeout = _resolve_pool_settings()
-        assert pool_size == 15
+        assert pool_size == 17
         assert (max_overflow, pool_timeout) == (10, 30)
 
     def test_extraction_lane_pool_size_reads_yaml_when_env_concurrency_unset(self, monkeypatch):
@@ -213,7 +213,7 @@ class TestPoolSettings:
             return default
 
         monkeypatch.setattr(instance_config, "get_value", _get_value)
-        assert _resolve_pool_settings()[0] == 7
+        assert _resolve_pool_settings()[0] == 9
 
     def test_extraction_lane_pool_size_capped_at_64(self, monkeypatch):
         import app.instance_config as instance_config

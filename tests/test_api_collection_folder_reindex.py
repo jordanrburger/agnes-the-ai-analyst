@@ -191,3 +191,26 @@ def test_a_finished_reindex_reports_its_counts_and_the_folder_date(seeded_app, r
     assert body["state"] == "done"
     assert body["counts"] == counts
     assert body["up_to_date_as_of"].startswith("2026-10-07T09:34")
+
+
+@pytest.mark.parametrize(
+    ("stored", "public"),
+    [("folder_moved", "folder_moved"), ("KeyError: 'secret/path/in/graph'", "reindex_failed")],
+)
+def test_a_failed_job_reports_only_a_fixed_error_code(seeded_app, resolver, stored, public):
+    from src.repositories import jobs_repo
+
+    cid = _shown_collection(seeded_app, f"Folder Reindex Failed {public}")
+    headers = _auth(seeded_app["admin_token"])
+    job_id = (
+        seeded_app["client"]
+        .post(f"/api/collections/{cid}/folder-reindex", json={"path": "Reports/Q1"}, headers=headers)
+        .json()["job_id"]
+    )
+    claimed = jobs_repo().claim_next(worker_id="w1", kinds=[FOLDER_REINDEX_JOB_KIND])
+    jobs_repo().fail(claimed["id"], "w1", claimed["lease_token"], stored, retry_in_seconds=None)
+
+    body = seeded_app["client"].get(f"/api/collections/{cid}/folder-reindex/{job_id}", headers=headers).json()
+
+    assert body["state"] == "failed"
+    assert body["error"] == public

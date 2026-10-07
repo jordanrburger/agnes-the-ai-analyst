@@ -14,6 +14,7 @@ from connectors.sharepoint import graph_client
 from connectors.sharepoint.folder_reindex import (
     FOLDER_REINDEX_JOB_KIND,
     FolderRefusal,
+    ReindexFailure,
     folder_reindex_idempotency_key,
     folder_up_to_date_as_of,
     normalize_rel_path,
@@ -125,10 +126,9 @@ def _state_of(job: dict) -> JobState:
     return "failed"
 
 
-def _short_error(raw: object) -> str | None:
-    if not raw:
-        return None
-    return str(raw).strip().splitlines()[-1][:300]
+def _public_error(raw: object) -> str:
+    known = {failure.value for failure in ReindexFailure}
+    return str(raw) if str(raw) in known else "reindex_failed"
 
 
 def _not_reindexable(collection_id: str, reason: str) -> JSONResponse:
@@ -185,6 +185,7 @@ async def request_folder_reindex(
             "folder_item_id": resolved.folder_item_id,
             "collection_id": collection_id,
             "rel_path": resolved.rel_path,
+            "destination_collection_ids": list(resolved.destination_collection_ids),
             "requested_by": user_id,
         },
         idempotency_key=folder_reindex_idempotency_key(resolved.connection_id, resolved.folder_item_id),
@@ -244,6 +245,6 @@ async def get_folder_reindex(
         counts=FolderReindexCounts(**{k: int(result.get(k) or 0) for k in FolderReindexCounts.model_fields})
         if state == "done" and isinstance(result, dict)
         else None,
-        error=_short_error(job.get("error")) if state == "failed" else None,
+        error=_public_error(job.get("error")) if state == "failed" else None,
         up_to_date_as_of=folder_up_to_date_as_of(collection_id, path) if path else None,
     )

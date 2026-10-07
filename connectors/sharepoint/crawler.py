@@ -3524,28 +3524,6 @@ class _Ingestor:
         without this, the preloaded-text ingest path had no count of its
         own to record and always wrote ``0``).
         """
-        with self._sources_repo.ingest_lock(collection_id, stable_id):
-            return self._ingest_unlocked(
-                collection_id=collection_id,
-                stable_id=stable_id,
-                path=path,
-                filename=filename,
-                markdown=markdown,
-                source_sha256=source_sha256,
-                image_count=image_count,
-            )
-
-    def _ingest_unlocked(
-        self,
-        *,
-        collection_id: str,
-        stable_id: str,
-        path: str,
-        filename: str,
-        markdown: str,
-        source_sha256: str,
-        image_count: int,
-    ) -> Tuple[str, bool]:
         from app.api.collections import _upsert_corpus_file
         from src.file_storage import store_corpus_bytes
 
