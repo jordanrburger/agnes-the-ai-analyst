@@ -1184,7 +1184,9 @@ async def download_session_file(
     return await download_file_for_chat(user, chat_id, rel, cfg)
 
 
-async def download_file_for_chat(user: dict, chat_id: str, rel: str, cfg: object) -> Response:
+async def download_file_for_chat(
+    user: dict, chat_id: str, rel: str, cfg: object, within_outputs: bool = False
+) -> Response:
     """Engine/host branch shared by the web chat file browser
     (:func:`download_session_file`) and the agent-job download route
     (``app.api.agent_runtime.download_agent_job_file``) — see
@@ -1201,11 +1203,20 @@ async def download_file_for_chat(user: dict, chat_id: str, rel: str, cfg: object
             raise
         return harvested
 
+    if within_outputs and not _in_outputs_tree(user["email"], chat_id, resolved):
+        raise HTTPException(status_code=404, detail="file not found")
     return DisconnectAwareFileResponse(
         path=str(resolved),
         media_type=_download_media_type(resolved.name),
         headers=_attachment_headers(resolved.name),
     )
+
+
+def _in_outputs_tree(email: str, chat_id: str, resolved: Path) -> bool:
+    session_dir = _session_dir(email, chat_id)
+    if (session_dir / "outputs").is_symlink():
+        return False
+    return _is_contained(resolved, (session_dir.resolve() / "outputs",))
 
 
 async def file_exists_for_chat(user: dict, chat_id: str, rel: str, cfg: object, within_outputs: bool = False) -> bool:
@@ -1234,10 +1245,7 @@ async def file_exists_for_chat(user: dict, chat_id: str, rel: str, cfg: object, 
     except HTTPException:
         return _harvested_row_for_path(chat_id, rel) is not None
     if within_outputs:
-        session_dir = _session_dir(user["email"], chat_id)
-        if (session_dir / "outputs").is_symlink():
-            return False
-        return _is_contained(resolved, (session_dir.resolve() / "outputs",))
+        return _in_outputs_tree(user["email"], chat_id, resolved)
     return True
 
 
@@ -1311,7 +1319,9 @@ class _TooLargeToPreview(Exception):
     an error: the row still downloads, and saying so is the useful answer."""
 
 
-async def _preview_bytes(user: dict, chat_id: str, rel: str, cfg: object, max_bytes: int | None = None) -> bytes | None:
+async def _preview_bytes(
+    user: dict, chat_id: str, rel: str, cfg: object, max_bytes: int | None = None
+) -> bytes | None:
     """The file's bytes for preview purposes, from whichever sandbox holds
     them — or from the harvested copy when neither does (#2268). ``None``
     when the path does not resolve to a readable file anywhere: the same

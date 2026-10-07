@@ -1928,7 +1928,7 @@ def test_cli_session_files_gives_no_files_when_the_fallback_also_fails():
     assert len(fetch.calls) == 2
 
 
-_UPLOADED = {"files": [{"path": "uploads/data.csv", "name": "data.csv", "size_bytes": 3}]}
+_UPLOADED = {"files": [{"path": "outputs/data.csv", "name": "data.csv", "size_bytes": 3}]}
 
 
 @pytest.mark.parametrize("status", [502, 503, 504])
@@ -1936,7 +1936,7 @@ def test_cli_session_files_retries_with_live_false_on_an_engine_5xx(status):
     from cli.session_handoff import session_files
 
     fetch = _ListingCalls([_Resp(status, {}), _Resp(200, _UPLOADED)])
-    assert [f["path"] for f in session_files("sess-1", fetch)] == ["uploads/data.csv"]
+    assert [f["path"] for f in session_files("sess-1", fetch)] == ["outputs/data.csv"]
     assert "params" not in fetch.calls[0]
     assert fetch.calls[1]["params"] == {"live": "false"}
 
@@ -1973,7 +1973,7 @@ def test_mcp_session_files_retries_with_live_false_on_an_engine_5xx(monkeypatch,
 
     seen = _mcp_listing(monkeypatch, status)
     result = asyncio.run(_session_files_for_ask("http://test", {}, "s1"))
-    assert [f["path"] for f in result["files"]] == ["uploads/data.csv"]
+    assert [f["path"] for f in result["files"]] == ["outputs/data.csv"]
     assert seen == [{}, {"live": "false"}]
 
 
@@ -2050,3 +2050,40 @@ def test_cli_file_refuses_a_dangling_symlink_without_force(env, tmp_path):
     assert out.is_symlink()
     assert not (tmp_path / "nowhere").exists()
     assert "--force" in res.stderr
+
+
+def test_shared_link_still_refuses_an_outward_symlink_swapped_in_after_the_existence_check(env):
+    from app.api import agent_runtime
+    from app.auth.agent_file_link import mint_file_link_token
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    _symlink_in_session(env, session_id, "outputs/swapped.bin", _owner_workspace_file(session_id))
+
+    async def _check_passed_before_the_swap(*_args, **_kwargs):
+        return True
+
+    env["monkeypatch"].setattr(agent_runtime, "file_exists_for_chat", _check_passed_before_the_swap)
+    token, _ = mint_file_link_token(
+        user_id="owner1", email=OWNER_EMAIL, session_id=session_id, path="outputs/swapped.bin"
+    )
+
+    shared = TestClient(env["app"]).get(f"/api/v1/files/shared/{token}")
+
+    assert shared.status_code == 404
+    assert b"private notes" not in shared.content
+
+
+def test_shared_link_still_serves_a_regular_outputs_file(env):
+    from app.auth.agent_file_link import mint_file_link_token
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    token, _ = mint_file_link_token(
+        user_id="owner1", email=OWNER_EMAIL, session_id=session_id, path="outputs/deck.pptx"
+    )
+
+    shared = TestClient(env["app"]).get(f"/api/v1/files/shared/{token}")
+
+    assert shared.status_code == 200
+    assert shared.content == LARGE_BYTES

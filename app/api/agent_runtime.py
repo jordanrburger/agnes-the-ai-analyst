@@ -75,16 +75,23 @@ from app.auth.access import (
     require_agent_profiles_enabled,
     require_wallet_spending_enabled,
 )
-from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
+from app.auth.dependencies import (
+    _get_db,
+    get_current_user,
+    refuse_driving_another_session,
+    require_human_credential,
+    require_session_token,
+)
 from app.auth.agent_file_link import file_link_expired, mint_file_link_token, verify_file_link_token
 from app.auth.pat_resolver import agent_id_from_request, session_revoked
+from app.auth.session_binding import request_chat_session_id
 from app.auth.public_url import shareable_origin
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
 from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
-from app.chat.session_file_delivery import OUTPUTS_PREFIX
+from app.chat.session_files import OUTPUTS_PREFIX
 from app.chat.session_files import list_session_files as list_session_files_for_chat
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
 from app.chat.types import validate_chat_session_id
@@ -1891,7 +1898,9 @@ async def _list_session_files(
     )
 
 
-async def _serve_session_file(request: Request, user: dict, chat_id: str, rel: str) -> Response:
+async def _serve_session_file(
+    request: Request, user: dict, chat_id: str, rel: str, within_outputs: bool = False
+) -> Response:
     upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
     if upload is not None:
         return DisconnectAwareFileResponse(
@@ -1900,14 +1909,14 @@ async def _serve_session_file(request: Request, user: dict, chat_id: str, rel: s
             headers=_attachment_headers(upload.name),
         )
     cfg = _chat_config(request)
-    return await download_file_for_chat(user, chat_id, rel, cfg)
+    return await download_file_for_chat(user, chat_id, rel, cfg, within_outputs)
 
 
 def _session_not_found() -> HTTPException:
     return HTTPException(status_code=404, detail={"code": "session_not_found"})
 
 
-def _owned_chat_session_or_404(session_id: str, request: Request, user: dict) -> Any:
+def _owned_chat_session_or_404(session_id: str, request: Request, user: dict, *, mint: bool = False) -> Any:
     if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not user.get("email"):
         raise _session_not_found()
     try:
@@ -1920,6 +1929,8 @@ def _owned_chat_session_or_404(session_id: str, request: Request, user: dict) ->
     session = repo.get_session(session_id)
     if session is None or session.user_email != user["email"]:
         raise _session_not_found()
+    if mint and getattr(session, "delegated_from", None) != request_chat_session_id(request, user):
+        refuse_driving_another_session(request, user, session_id)
     if session_audience.hidden_under_view_as(session, user):
         raise _session_not_found()
     pat_agent_id = agent_id_from_request(request)
@@ -2034,7 +2045,7 @@ async def create_agent_session_file_link(
     and is re-checked against the live session on every use. The audit row
     records the path, never the token.
     """
-    _owned_chat_session_or_404(session_id, request, user)
+    _owned_chat_session_or_404(session_id, request, user, mint=True)
     rel = _validate_rel_path(body.path)
     if not rel.startswith(OUTPUTS_PREFIX) or not await file_exists_for_chat(
         user, session_id, rel, _chat_config(request), within_outputs=True
@@ -2131,6 +2142,8 @@ async def download_shared_agent_file(token: str, request: Request) -> Response:
         raise _link_not_found()
     if session_revoked(owner, claims.get("iat")):
         raise _link_not_found()
+    if not can_access(owner["id"], ResourceType.CHAT.value, "chat"):
+        raise _link_not_found()
     repo = getattr(request.app.state, "chat_repo", None)
     session = repo.get_session(claims["sid"]) if repo is not None else None
     if session is None or session.user_email != owner["email"]:
@@ -2144,7 +2157,7 @@ async def download_shared_agent_file(token: str, request: Request) -> Response:
         params={"path": rel, "via": "signed_link"},
     )
     try:
-        served = await _serve_session_file(request, owner, claims["sid"], rel)
+        served = await _serve_session_file(request, owner, claims["sid"], rel, within_outputs=True)
     except HTTPException:
         raise _link_not_found() from None
     served.headers.update(_SHARED_LINK_HEADERS)

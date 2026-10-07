@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 import typer
 
+OUTPUTS_PREFIX = "outputs/"
 LIVE_LISTING_TIMEOUT_S = 40.0
 ENGINE_OUTAGE_STATUSES = frozenset({502, 503, 504})
 
@@ -39,7 +40,7 @@ def session_files(session_id: str, fetch: Callable[..., Any]) -> list[dict]:
         files = resp.json().get("files") or []
     except Exception:  # noqa: BLE001
         return []
-    return [f for f in files if isinstance(f, dict) and f.get("path")]
+    return [f for f in files if isinstance(f, dict) and str(f.get("path") or "").startswith(OUTPUTS_PREFIX)]
 
 
 def announce_session(session_id: str | None, fetch: Callable[..., Any]) -> list[dict]:

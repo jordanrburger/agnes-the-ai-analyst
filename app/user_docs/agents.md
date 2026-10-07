@@ -311,6 +311,16 @@ thread only says how many files exist and points to the web chat. REST:
 `POST .../files/link` (only a file under `outputs/` can be linked), or the
 `/api/v1/jobs/<job_id>/files` equivalents.
 
+**In Claude Desktop, step by step.** After the agent answers, ask Claude to
+fetch the files the agent produced. It lists them with `agent_session_files`
+and downloads a small one itself. For a larger file it hands you a link: open
+it in your browser within the validity period, or ask Claude for a fresh one.
+Whoever holds a link can open that file until it expires, so do not paste it
+where others should not read it. A link stops working when the person who made
+it is deactivated or loses access to chat. The list in `agent_ask`'s result
+leaves out uploaded files and helper scripts, and `agnes agent ask` leaves out
+uploaded files; `agent_session_files` and `agnes agent files` list everything.
+
 ## Handing a request to another agent
 
 During a live conversation an agent can pass one sub-request to another agent

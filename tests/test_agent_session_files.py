@@ -623,3 +623,127 @@ def test_agent_pat_scoped_to_another_agent_gets_404_and_own_agent_gets_200(env):
     ok = env["client"].get(f"/api/v1/sessions/{session_id}/files", headers=_auth(right))
     assert ok.status_code == 200
     assert _mint(env, session_id, "outputs/notes.csv", token=right).status_code == 200
+
+
+def test_signed_link_dies_when_the_owner_loses_chat_access(env):
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    token = _mint(env, session_id, "outputs/deck.pptx").json()["url"].rsplit("/", 1)[-1]
+    assert TestClient(env["app"]).get(f"/api/v1/files/shared/{token}").status_code == 200
+
+    everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+    user_group_members_repo().remove_member("owner1", everyone["id"])
+
+    assert TestClient(env["app"]).get(f"/api/v1/files/shared/{token}").status_code == 404
+
+
+def test_session_bound_credential_cannot_mint_a_link_for_another_session(env):
+    from app.auth.access import mint_session_jwt
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    bound_elsewhere = mint_session_jwt(OWNER_EMAIL, "some-other-session")
+
+    minted = _mint(env, session_id, "outputs/deck.pptx", token=bound_elsewhere)
+
+    assert minted.status_code == 403
+    assert minted.json()["detail"]["code"] == "session_credential_mismatch"
+
+
+def test_session_bound_credential_can_still_list_and_download_another_session(env):
+    from app.auth.access import mint_session_jwt
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    bound_elsewhere = mint_session_jwt(OWNER_EMAIL, "some-other-session")
+
+    listing = env["client"].get(f"/api/v1/sessions/{session_id}/files", headers=_auth(bound_elsewhere))
+    download = env["client"].get(
+        f"/api/v1/sessions/{session_id}/files/download",
+        params={"path": "outputs/notes.csv"},
+        headers=_auth(bound_elsewhere),
+    )
+
+    assert listing.status_code == 200
+    assert download.status_code == 200
+
+
+def test_session_bound_credential_can_mint_for_its_own_session_and_its_delegated_child(env):
+    from app.auth.access import mint_session_jwt
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+
+    own = _mint(env, session_id, "outputs/deck.pptx", token=mint_session_jwt(OWNER_EMAIL, session_id))
+    assert own.status_code == 200, own.text
+
+    env["repo"].sessions[session_id].delegated_from = "parent-session"
+    child = _mint(env, session_id, "outputs/deck.pptx", token=mint_session_jwt(OWNER_EMAIL, "parent-session"))
+    assert child.status_code == 200, child.text
+
+
+def test_large_file_download_tool_falls_back_to_the_authenticated_path_for_a_foreign_bound_credential(env):
+    from app.auth.access import mint_session_jwt
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    bound_elsewhere = mint_session_jwt(OWNER_EMAIL, "some-other-session")
+
+    result = env["call_tool"](
+        "agent_session_file_download", as_token=bound_elsewhere, session_id=session_id, path="outputs/deck.pptx"
+    )
+
+    assert result["download_url"] is None
+    assert result["authenticated_path"].startswith(f"/api/v1/sessions/{session_id}/files/download?path=")
+    assert "bound to another session" in result["note"]
+
+
+def test_agent_ask_files_list_only_deliverables(env):
+    from app.chat.workdir import session_dir_for
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    root = session_dir_for(OWNER_EMAIL, session_id)
+    (root / "outputs" / "make_deck.py").write_text("print('x')")
+    (root / "scratch_notes.txt").write_text("scratch")
+    (root / "uploads").mkdir(exist_ok=True)
+    (root / "uploads" / "input.csv").write_text("a,b")
+
+    result = env["call_tool"]("agent_ask", as_token=env["owner_token"], slug="support-bot", prompt="make me a deck")
+
+    names = sorted(f["name"] for f in result["files"])
+    assert names == ["deck.pptx", "notes.csv"]
+
+
+def test_deliverables_keeps_scripts_only_when_nothing_else_was_made():
+    from app.chat.session_files import deliverables
+
+    def pick(paths):
+        return deliverables(paths, path_of=lambda p: p, name_of=lambda p: p.rsplit("/", 1)[-1])
+
+    assert pick(["outputs/a.docx", "outputs/build.py", "uploads/in.csv", "notes.txt"]) == ["outputs/a.docx"]
+    assert pick(["outputs/build.py", "outputs/run.sh", "notes.txt"]) == ["outputs/build.py", "outputs/run.sh"]
+    assert pick(["notes.txt"]) == []
+
+
+def test_cli_announce_lists_only_outputs_files():
+    from cli.session_handoff import session_files
+
+    listing = {
+        "files": [
+            {"path": "outputs/a.docx", "name": "a.docx", "size_bytes": 1},
+            {"path": "uploads/in.csv", "name": "in.csv", "size_bytes": 2},
+            {"path": "scratch.txt", "name": "scratch.txt", "size_bytes": 3},
+        ]
+    }
+
+    class _Resp:
+        status_code = 200
+
+        def json(self):
+            return listing
+
+    assert [f["path"] for f in session_files("sess-1", lambda *a, **k: _Resp())] == ["outputs/a.docx"]

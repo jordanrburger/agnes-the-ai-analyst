@@ -2,11 +2,22 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable, Iterable
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
 MAX_DELEGATED_CHILDREN = 10
+
+OUTPUTS_PREFIX = "outputs/"
+
+
+def deliverables[T](items: Iterable[T], *, path_of: Callable[[T], str], name_of: Callable[[T], str]) -> list[T]:
+    from app.chat.artifact_harvest import is_helper_script_name
+
+    outputs = [item for item in items if path_of(item).startswith(OUTPUTS_PREFIX)]
+    kept = [item for item in outputs if not is_helper_script_name(name_of(item))]
+    return kept or outputs
 
 
 def _sandbox_id(repo: Any, chat_id: str) -> str | None:
