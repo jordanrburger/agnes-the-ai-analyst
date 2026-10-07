@@ -1,7 +1,6 @@
 """The single-source invariant of the scheduled-agents UX work, end to end on
 Postgres: every surface that says how many schedules need you says the SAME
-number — the rail badge, the Schedules tab's count, the Needs-you panel's
-lines, the rows carrying a dot, the agent cards on /agents, the attention API
+number — the agent cards on /agents, the attention API
 and the owner-wide schedules API. A regression in any one predicate shows up
 here as one surface disagreeing with the rest."""
 
@@ -61,16 +60,11 @@ def test_every_surface_says_the_same_number(pg_env):
 
     api = client.get("/api/v1/agent-runs/attention", headers=headers).json()["count"]
     owner_wide = client.get("/api/v1/agent-schedules", headers=headers).json()
-    schedules_html = client.get("/_legacy/agents/schedules", cookies=cookies).text
     agents_html = client.get("/agents", cookies=cookies).text
 
     assert api == expected
     assert owner_wide["attention_total"] == expected
     assert sum(1 for row in owner_wide["data"] if row["attention_count"]) == expected
-    assert schedules_html.count('data-needs-schedule="') == expected, "Needs-you panel lines"
-    assert schedules_html.count('data-needs-attention="1"') == expected, "rows with a dot"
-    assert re.search(r'class="rail-i-attn"[^>]*>\s*' + str(expected) + r'\s*<', schedules_html), "rail badge"
-    assert f'data-attention-total="{expected}"' in schedules_html, "the Schedules tab's own number"
     cards = re.search(r'<script type="application/json" id="ag-attention-data">(.*?)</script>', agents_html)
     assert cards and sum(json.loads(cards.group(1)).values()) == expected, "agent cards"
     assert f"{expected} schedules need you" in agents_html, "the /agents notice"

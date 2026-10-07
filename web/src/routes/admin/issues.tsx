@@ -1,10 +1,22 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAppToast } from '../../components/Toaster'
-import { ExclusiveFacetFilter, IndexPage, type ExclusiveFacet } from '../../patterns'
-import { issuesApi } from '../../features/issues/api'
+import {
+  ExclusiveFacetFilter,
+  IndexPage,
+  Note,
+  SidePanel,
+  type ExclusiveFacet,
+} from '../../patterns'
+import { issuesApi, type MirrorGap } from '../../features/issues/api'
 import { issueColumns } from '../../features/issues/columns'
+import { IssueAdminPanel } from '../../features/issues/IssueAdminPanel'
+import {
+  IssueDetailSheetBody,
+  issueDetailSubtitle,
+  issueDetailTitle,
+} from '../../features/issues/IssueDetailSheet'
 import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
 
 const SUBJECT = 'Everything reported from inside the product, across every reporter.'
@@ -22,19 +34,111 @@ const STATUS_FACET: ExclusiveFacet = {
 
 const QUERY_BASE = ['admin-issues'] as const
 
+const LIST_REFRESH_MS = 30_000
+
+const DETAIL_REFRESH_MS = 10_000
+
+type AdminIssuesSearch = { report?: string }
+
+function validateSearch(raw: Record<string, unknown>): AdminIssuesSearch {
+  return typeof raw.report === 'string' && raw.report !== '' ? { report: raw.report } : {}
+}
+
 export const Route = createFileRoute('/admin/issues')({
+  validateSearch,
   component: AdminIssuesRoute,
 })
+
+function MirrorGapNote({ gap }: { gap: MirrorGap[] }) {
+  if (gap.length === 0) return null
+  return (
+    <Note tone="neutral" id="iss-mirror-gap">
+      <strong>Some reports here are waiting for a tracker</strong>
+      <p>
+        Reports on this instance are waiting to reach an external support tracker and cannot, and
+        their reporters are not told so. Rows already carrying a tracker key are unaffected. Leaving
+        mirroring off is a valid choice; this only says which configuration is in force. Mirroring
+        needs each of these, and every one below is currently unset or unusable:
+      </p>
+      <ul>
+        {gap.map((g) => (
+          <li key={g.name}>
+            <code>{g.name}</code> &mdash; {g.why}
+          </li>
+        ))}
+      </ul>
+      <p>
+        Each is read from this server&rsquo;s environment first.{' '}
+        <code>AGNES_SUPPORT_INTAKE_URL</code> and <code>AGNES_SUPPORT_CUTOVER_AT</code> can instead
+        be set in the <em>Support mirror</em> section of{' '}
+        <a href="/admin/server-config">Server config</a>, and the secret in its{' '}
+        <em>Support mirror secrets</em> card (stored in the vault, never shown again). A save there
+        takes effect without a restart.
+      </p>
+    </Note>
+  )
+}
 
 function AdminIssuesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => issuesApi(api), [api])
   const toast = useAppToast()
+  const queryClient = useQueryClient()
   const [status, setStatus] = useState<IssueQueueStatus>('active')
+  const { report: openId } = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const [draft, setDraft] = useState('')
+
+  const openReport = (id: string | null) => {
+    setDraft('')
+    void navigate({ search: id ? { report: id } : {}, replace: true })
+  }
 
   const issues = useQuery({
     queryKey: [...QUERY_BASE, status],
     queryFn: () => client.list(status),
+    refetchInterval: LIST_REFRESH_MS,
+  })
+
+  const detail = useQuery({
+    queryKey: [...QUERY_BASE, 'detail', openId],
+    queryFn: () => client.detail(openId!),
+    enabled: openId !== undefined,
+    refetchInterval: DETAIL_REFRESH_MS,
+  })
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: QUERY_BASE })
+
+  const comment = useMutation({
+    mutationFn: (body: string) => client.comment(openId!, body),
+    onSuccess: () => {
+      setDraft('')
+      return refresh()
+    },
+    onError: (e: Error) => toast('Comment failed: ' + e.message, 'error'),
+  })
+
+  const resolve = useMutation({
+    mutationFn: (note: string) => client.resolve(openId!, note),
+    onSuccess: (done) => {
+      toast('Resolved #' + (done.number ?? '') + '.', 'success')
+      return refresh()
+    },
+    onError: (e: Error) => toast(e.message, 'error'),
+  })
+
+  const unlink = useMutation({
+    mutationFn: (reason: string) => client.unlinkExternal(openId!, reason),
+    onSuccess: (done) => {
+      toast(
+        done.cleared_external_key
+          ? 'Released #' + done.number + ' from ' + done.cleared_external_key + '.'
+          : 'Cleared the send failure on #' + done.number + '.',
+        'success',
+      )
+      return refresh()
+    },
+    onError: (e: Error) => toast(e.message, 'error'),
   })
 
   useEffect(() => {
@@ -52,6 +156,7 @@ function AdminIssuesRoute() {
         title: 'Issue reports',
         subtitle: SUBJECT,
       }}
+      notice={<MirrorGapNote gap={issues.data?.mirrorGap ?? []} />}
       filter={
         <ExclusiveFacetFilter
           facet={STATUS_FACET}
@@ -66,8 +171,12 @@ function AdminIssuesRoute() {
         error: issues.error,
       }}
       body={{
-        columns: issueColumns(showCategory, { basePath: '/_legacy/admin/issues' }),
+        columns: issueColumns(showCategory, {
+          basePath: '/admin/issues',
+          onOpen: (r) => openReport(r.id),
+        }),
         rowKey: (r: IssueQueueRow) => r.id,
+        onRowActivate: (r: IssueQueueRow) => openReport(r.id),
         tableExtraClassName: 'iss-table',
         messages: {
           loading: 'Loading reports…',
@@ -75,6 +184,35 @@ function AdminIssuesRoute() {
           failed: issues.error ? 'Failed to load: ' + issues.error.message : undefined,
         },
       }}
-    />
+    >
+      <SidePanel
+        open={openId !== undefined}
+        onOpenChange={(open) => !open && openReport(null)}
+        title={issueDetailTitle(detail.data)}
+        subtitle={issueDetailSubtitle(detail.data)}
+      >
+        <IssueDetailSheetBody
+          detail={detail.data}
+          loading={detail.isPending}
+          error={detail.isError ? detail.error.message : null}
+          draft={draft}
+          onDraftChange={setDraft}
+          onSubmitComment={() => comment.mutate(draft.trim())}
+          posting={comment.isPending}
+          viewer="admin"
+          adminPanel={
+            detail.data ? (
+              <IssueAdminPanel
+                detail={detail.data}
+                onResolve={(note) => resolve.mutate(note)}
+                resolving={resolve.isPending}
+                onUnlink={(reason) => unlink.mutate(reason)}
+                unlinking={unlink.isPending}
+              />
+            ) : null
+          }
+        />
+      </SidePanel>
+    </IndexPage>
   )
 }

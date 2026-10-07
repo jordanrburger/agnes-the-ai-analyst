@@ -30,14 +30,14 @@ def switches_on(monkeypatch):
 
 
 @pytest.mark.parametrize("path", [*ADMIN_PAGES, "/me/memory-mining"])
-def test_canonical_path_serves_the_spa_shell_and_legacy_the_jinja_page(seeded_app, switches_on, path):
+def test_canonical_path_serves_the_spa_shell_and_no_legacy_twin_exists(seeded_app, switches_on, path):
     client = seeded_app["client"]
     token = seeded_app["analyst_token" if path == "/me/memory-mining" else "admin_token"]
     spa = client.get(path, headers=_auth(token))
     legacy = client.get(f"/_legacy{path}", headers=_auth(token))
-    assert spa.status_code == legacy.status_code == 200
+    assert spa.status_code == 200
     assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
-    assert 'id="agnes-spa"' not in legacy.text
+    assert legacy.status_code == 404
 
 
 @pytest.mark.parametrize("path", ADMIN_PAGES)

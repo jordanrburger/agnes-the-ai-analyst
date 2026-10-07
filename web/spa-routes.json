@@ -58,6 +58,7 @@
     {
       "path": "/admin/studio",
       "spa": true,
+      "legacy": false,
       "title": "Studio",
       "chrome": "app",
       "guard": "studio",
@@ -66,6 +67,7 @@
     {
       "path": "/admin/studio/suggestions",
       "spa": true,
+      "legacy": false,
       "title": "Studio suggestions",
       "chrome": "admin",
       "guard": "studio",
@@ -75,6 +77,7 @@
     {
       "path": "/admin/issues",
       "spa": true,
+      "legacy": false,
       "title": "Issue reports",
       "chrome": "admin",
       "guard": "issue_reports",
@@ -84,6 +87,7 @@
     {
       "path": "/admin/store",
       "spa": true,
+      "legacy": false,
       "title": "Store moderation",
       "chrome": "admin",
       "guard": "store_moderation",
@@ -116,6 +120,7 @@
     {
       "path": "/admin/tokens",
       "spa": true,
+      "legacy": false,
       "title": "Access tokens",
       "chrome": "admin",
       "admin": true,
@@ -125,6 +130,7 @@
     {
       "path": "/agents/schedules",
       "spa": true,
+      "legacy": false,
       "title": "Schedules",
       "chrome": "app",
       "guard": "agent_profiles",
@@ -133,6 +139,7 @@
     {
       "path": "/artifacts/design-systems",
       "spa": true,
+      "legacy": false,
       "title": "Design systems",
       "chrome": "app",
       "guard": "artifacts",
@@ -141,6 +148,7 @@
     {
       "path": "/admin/sync",
       "spa": true,
+      "legacy": false,
       "title": "Sync",
       "chrome": "admin",
       "admin": true,
@@ -149,6 +157,7 @@
     {
       "path": "/admin/marketplaces",
       "spa": true,
+      "legacy": false,
       "title": "Marketplaces",
       "chrome": "admin",
       "admin": true
@@ -193,6 +202,7 @@
     {
       "path": "/admin/database",
       "spa": true,
+      "legacy": false,
       "title": "Database backend",
       "chrome": "admin",
       "admin": true
@@ -200,6 +210,7 @@
     {
       "path": "/me/memory-mining",
       "spa": true,
+      "legacy": false,
       "title": "Memory mining",
       "chrome": "app",
       "admin": false,
@@ -208,6 +219,7 @@
     {
       "path": "/me/issues",
       "spa": true,
+      "legacy": false,
       "title": "My reports",
       "chrome": "app",
       "guard": "issue_reports",
@@ -252,6 +264,7 @@
     {
       "path": "/admin/semantic-sources",
       "spa": true,
+      "legacy": false,
       "title": "Semantic sources",
       "chrome": "admin",
       "admin": true,

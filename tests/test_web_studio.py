@@ -48,23 +48,6 @@ def test_studio_renders_for_non_admin_in_submit_mode(seeded_app, domain):
     assert "Submit for approval" in body  # non-admin sees the suggestion action
 
 
-def test_studio_index_title_carries_instance_name(seeded_app):
-    """Regression: /admin/studio rendered ``<title>Studio — </title>`` — the
-    title template reads ``config.INSTANCE_NAME`` but ``_chrome_ctx`` didn't
-    provide ``config``, so Jinja rendered the undefined as empty. The title
-    must carry the instance name (default: "AI Harness")."""
-    import re
-
-    c = seeded_app["client"]
-    resp = c.get("/_legacy/admin/studio", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    m = re.search(r"<title>(.*?)</title>", resp.text, re.S)
-    assert m is not None
-    title = m.group(1).strip()
-    assert title.startswith("Studio — ")
-    assert len(title) > len("Studio — "), f"empty instance name in title: {title!r}"
-
-
 def test_studio_requires_login(seeded_app):
     c = seeded_app["client"]
     # No auth header → redirect to login (don't follow it) or 401/403.
@@ -78,23 +61,6 @@ def test_studio_unknown_domain_404s(seeded_app):
     c = seeded_app["client"]
     resp = c.get("/admin/studio/nope", headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 404
-
-
-def test_suggestions_review_page_renders_for_admin(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/_legacy/admin/studio/suggestions", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    assert "/static/js/studio_suggestions.js" in resp.text
-    assert 'id="sug-list"' in resp.text
-    assert 'id="sug-run-mining"' in resp.text  # admin can trigger a mining run
-
-
-def test_memory_mining_consent_page_renders_for_user(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/_legacy/me/memory-mining", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    assert 'id="mm-toggle"' in resp.text
-    assert "/static/js/me_memory_mining.js" in resp.text
 
 
 def test_suggestions_review_page_requires_admin(seeded_app):
@@ -406,27 +372,14 @@ def test_existing_domains_keep_suggestion_flow(seeded_app):
     assert "Submit for approval" in resp.text
 
 
-def test_studio_index_lists_every_domain(seeded_app):
-    from app.web.studio import STUDIO_DOMAINS
-
-    c = seeded_app["client"]
-    resp = c.get("/_legacy/admin/studio", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    body = resp.text
-    for slug, domain in STUDIO_DOMAINS.items():
-        assert f"/admin/studio/{slug}" in body
-        assert domain.title in body
-
-
-def test_studio_canonical_paths_serve_the_spa_shell_and_legacy_the_jinja_page(seeded_app):
+def test_studio_canonical_paths_serve_the_spa_shell_and_no_legacy_page(seeded_app):
     c = seeded_app["client"]
     h = _auth(seeded_app["admin_token"])
     for path in ("/admin/studio", "/admin/studio/suggestions"):
         spa = c.get(path, headers=h)
-        legacy = c.get(f"/_legacy{path}", headers=h)
-        assert spa.status_code == legacy.status_code == 200, path
+        assert spa.status_code == 200, path
         assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text, path
-        assert 'id="agnes-spa"' not in legacy.text, path
+        assert c.get(f"/_legacy{path}", headers=h).status_code == 404, path
 
 
 def test_studio_index_requires_login(seeded_app):

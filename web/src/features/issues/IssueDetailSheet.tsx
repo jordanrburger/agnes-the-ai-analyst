@@ -1,6 +1,7 @@
+import type { ReactNode } from 'react'
 import { Badge, Button, Label, Link, Markdown, Textarea, TooltipProvider } from '@keboola/design'
 import { FactList, StateView, type Fact } from '../../patterns'
-import { fmtTime, issueRef, statusBadge } from './columns'
+import { fmtTime, issueRef, statusBadge, type IssueViewer } from './columns'
 import type { IssueComment, IssueDetail } from './types'
 
 export const COMMENT_MAX_LENGTH = 8000
@@ -113,6 +114,8 @@ export interface IssueDetailSheetBodyProps {
   onDraftChange: (value: string) => void
   onSubmitComment: () => void
   posting: boolean
+  viewer?: IssueViewer
+  adminPanel?: ReactNode
 }
 
 export function IssueDetailSheetBody({
@@ -123,6 +126,8 @@ export function IssueDetailSheetBody({
   onDraftChange,
   onSubmitComment,
   posting,
+  viewer = 'reporter',
+  adminPanel,
 }: IssueDetailSheetBodyProps) {
   if (error) return <StateView state="failed" message={'Failed to load: ' + error} />
   if (loading || !detail) return <StateView state="loading" message="Loading…" />
@@ -136,7 +141,7 @@ export function IssueDetailSheetBody({
       <div className="tw:flex tw:flex-col tw:gap-6">
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           {detail.external_category && <Badge variant="tag">{detail.external_category}</Badge>}
-          {statusBadge(detail, 'reporter')}
+          {statusBadge(detail, viewer)}
         </div>
 
         {detail.body ? (
@@ -174,6 +179,8 @@ export function IssueDetailSheetBody({
           </section>
         )}
 
+        {adminPanel}
+
         <section className="tw:flex tw:flex-col tw:gap-3">
           <h3 className="tw:text-sm tw:font-semibold">
             Comments{detail.comments.length > 0 ? ' (' + detail.comments.length + ')' : ''}
@@ -206,7 +213,7 @@ export function IssueDetailSheetBody({
           />
           <div>
             <Button type="submit" disabled={!canPost}>
-              {posting ? 'Posting…' : 'Post comment'}
+              {posting ? 'Posting…' : viewer === 'admin' ? 'Send reply' : 'Post comment'}
             </Button>
           </div>
         </form>

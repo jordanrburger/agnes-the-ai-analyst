@@ -3288,7 +3288,7 @@ class TestIssueReportsSmoke:
         mine = s["client"].get("/api/issues/mine", headers=_analyst_headers(s))
         assert mine.status_code == 200, mine.text
         body = mine.json()
-        assert set(body) == {"data", "count", "truncated", "categorizes"}
+        assert set(body) == {"data", "count", "truncated", "categorizes", "mirror_gap"}
         assert isinstance(body["categorizes"], bool)
         assert any(x["id"] == row["id"] for x in body["data"])
 
@@ -4303,7 +4303,6 @@ KNOWN_UNTESTED = {
     # dedicated suites (tests/test_authoring_suggestions_api.py, tests/test_web_studio.py);
     # web-form / admin-moderation flows, not part of the parameter-free smoke sweep.
     "GET /admin/studio",
-    "GET /_legacy/admin/studio",
     "GET /admin/studio/suggestions",
     "GET /admin/studio/{domain}",
     "GET /api/admin/authoring-suggestions",
@@ -6202,7 +6201,6 @@ class TestAgentActivitySmoke:
 
     COVERED_ROUTES = {
         "GET /api/v1/agent-schedules",
-        "GET /agents/schedules",
     }
 
     def test_schedule_listing_answers_on_both_backends(self, seeded_app_both):

@@ -2,13 +2,32 @@ import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { IssueComment, IssueDetail, IssueQueueRow, IssueQueueStatus } from './types'
 
+export interface MirrorGap {
+  name: string
+  why: string
+}
+
 export interface IssueQueuePage {
   rows: IssueQueueRow[]
   categorizes?: boolean | null
+  mirrorGap: MirrorGap[]
 }
 
-function toPage(envelope: { data: IssueQueueRow[]; categorizes?: boolean | null }): IssueQueuePage {
-  return { rows: envelope.data, categorizes: envelope.categorizes }
+export interface IssueMutationResult {
+  number?: number
+  cleared_external_key?: string | null
+}
+
+function toPage(envelope: {
+  data: IssueQueueRow[]
+  categorizes?: boolean | null
+  mirror_gap?: MirrorGap[] | null
+}): IssueQueuePage {
+  return {
+    rows: envelope.data,
+    categorizes: envelope.categorizes,
+    mirrorGap: envelope.mirror_gap ?? [],
+  }
 }
 
 export function issuesApi(api: ApiClient) {
@@ -27,6 +46,20 @@ export function issuesApi(api: ApiClient) {
       ).then(toPage),
     detail: (id: string): Promise<IssueDetail> =>
       unwrap(api.GET('/api/issues/{issue_id}', { params: { path: { issue_id: id } } })),
+    resolve: (id: string, note: string): Promise<IssueMutationResult> =>
+      unwrap(
+        api.POST('/api/admin/issues/{issue_id}/resolve', {
+          params: { path: { issue_id: id } },
+          body: { resolution_note: note === '' ? null : note },
+        }),
+      ) as Promise<IssueMutationResult>,
+    unlinkExternal: (id: string, reason: string): Promise<IssueMutationResult> =>
+      unwrap(
+        api.POST('/api/admin/issues/{issue_id}/unlink-external', {
+          params: { path: { issue_id: id } },
+          body: { reason },
+        }),
+      ) as Promise<IssueMutationResult>,
     comment: (id: string, body: string): Promise<IssueComment> =>
       unwrap(
         api.POST('/api/issues/{issue_id}/comments', {

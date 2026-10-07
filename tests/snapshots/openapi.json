@@ -23419,8 +23419,26 @@
         "title": "IssueDetail",
         "type": "object"
       },
+      "IssueMirrorGap": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "why"
+        ],
+        "title": "IssueMirrorGap",
+        "type": "object"
+      },
       "IssueQueueEnvelope": {
-        "description": "``_envelope``'s shape, shared by the admin queue and a caller's own\n``/api/issues/mine`` list. ``categorizes`` says whether the Category\ncolumn can ever fill on this instance; ``null`` means unknown.",
+        "description": "``_envelope``'s shape, shared by the admin queue and a caller's own\n``/api/issues/mine`` list. ``categorizes`` says whether the Category\ncolumn can ever fill on this instance; ``null`` means unknown.\n``mirror_gap`` is set on the admin queue only: the settings that stop\nreports reaching an external support tracker while reports are waiting\nto go out.",
         "properties": {
           "categorizes": {
             "anyOf": [
@@ -23443,6 +23461,20 @@
             },
             "title": "Data",
             "type": "array"
+          },
+          "mirror_gap": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/IssueMirrorGap"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mirror Gap"
           },
           "truncated": {
             "anyOf": [
@@ -47993,56 +48025,6 @@
         ]
       }
     },
-    "/admin/database": {
-      "get": {
-        "description": "DB backend state machine \u2014 current backend, allowed transitions,\nactive migration progress. Standalone page (not buried in\n/admin/server-config) so the operator workflow is one click from\nthe admin menu.",
-        "operationId": "admin_database_page_admin_database_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Database Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/datasource-credentials": {
       "get": {
         "description": "Instance-level secrets (Google Workspace, BigQuery) via the server\nvault. Keboola project connect/browse/rotate lives on\n/admin/data-sources \u2014 this page carries a callout linking there.\n\nPasses ``vault_key_configured`` so the template can render a blocking\nbanner when ``AGNES_VAULT_KEY`` is absent. Secret values are never read\nhere \u2014 the JS loads presence/source status from\n``GET /api/admin/datasource-secrets`` and writes via PUT/DELETE.",
@@ -48352,56 +48334,6 @@
         ]
       }
     },
-    "/admin/issues": {
-      "get": {
-        "description": "The issue-report queue across every reporter \u2014 step 3 of the issue-\nreporting design, pulled forward on its own (see ``/me/issues`` above and\ndocs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).\n\nSame static-shell shape as ``/me/issues``: list, filter, detail, reply,\nresolve and clearing a report's external-tracker link all run against the\nEXISTING JSON API (``GET /api/admin/issues``, ``GET /api/issues/{id}``,\n``POST /api/issues/{id}/comments``, ``POST\n/api/admin/issues/{id}/resolve``, ``POST\n/api/admin/issues/{id}/unlink-external``) via ``issue_pages.js`` in its\nadmin mode \u2014 no new REST surface. Same Postgres-only gate as\n``/me/issues``: a DuckDB-backed instance redirects home rather than\nrendering a queue that would 501 on load.",
-        "operationId": "admin_issues_page_admin_issues_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Issues Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/knowledge-digests": {
       "get": {
         "description": "List page for admin-defined maintained digests.",
@@ -48561,56 +48493,6 @@
           }
         },
         "summary": "Admin Linked Apps Builder",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/marketplaces": {
-      "get": {
-        "description": "Admin page for marketplace git repositories (register / sync / delete).",
-        "operationId": "admin_marketplaces_page_admin_marketplaces_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Marketplaces Page",
         "tags": [
           "web"
         ]
@@ -49141,56 +49023,6 @@
         ]
       }
     },
-    "/admin/semantic-sources": {
-      "get": {
-        "description": "List page for registered semantic sources.",
-        "operationId": "admin_semantic_sources_page_admin_semantic_sources_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Semantic Sources Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/server-config": {
       "get": {
         "description": "Server configuration editor \u2014 instance.yaml fields grouped by section.\n\nShell-only page. The form is populated client-side from\nGET /api/admin/server-config (which redacts secrets) and submitted\nsection-by-section to POST /api/admin/server-config. Auth/server\nsections require an explicit confirmation dialog before save (see\n``_DANGER_SECTIONS`` in the API). Saves trigger the \"restart required\"\nbanner \u2014 hot-reload is out of scope for #91.",
@@ -49404,56 +49236,6 @@
           }
         },
         "summary": "Admin Session Detail",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/store": {
-      "get": {
-        "description": "Moderation & Trust \u2014 one admin surface for entity verification,\nsubmission review, and marketplace curation.\n\nLists Store entities awaiting verification (``verification_state='requested'``)\nwith a direct link to each entity's detail page, where the Verify /\nRequest changes / Archive / Override actions live. The pre-publish\nsubmission queue and marketplace curation are surfaced as links (count +\njump-off), not rebuilt here. ``/admin/store`` is the natural parent of the\n``/admin/store/submissions`` review queue.\n\nHidden by default (``features.store_moderation_enabled``): the two links\nit surfaces are their own nav rows, and verification has its own switch,\nso the page was a landing spot for doors already in the column. Redirect\nrather than 404 \u2014 its entry points were a sidebar row and a palette shortcut,\nand a bookmark from before the flip should land somewhere useful.\n\nNOTE: this page is the only UI that renders the queued agent-share\napprovals (Track C6). While it is hidden they are decided through\n``GET/PATCH /api/admin/share-requests`` only, which is deliberate \u2014 owner-\ninitiated agent sharing is itself V2-deferred in the agent-profiles spec,\nso on a default instance the queue this page would show is empty.",
-        "operationId": "admin_moderation_hub_page_admin_store_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Moderation Hub Page",
         "tags": [
           "web"
         ]
@@ -49750,106 +49532,6 @@
         ]
       }
     },
-    "/admin/studio": {
-      "get": {
-        "description": "Studio landing page \u2014 a card grid linking to every authoring domain.\n\nWhen Studio is enabled, available to all signed-in users (same gate as\n``/admin/studio/{domain}``, not admin-only \u2014 most domains route non-admins\nthrough the suggestions queue instead of blocking them outright); when the\ninstance-level toggle is off, every viewer is redirected home.\nRegistered as a static path\nalongside (and before) ``/admin/studio/{domain}`` so it does not fall\nthrough to the dynamic domain matcher.",
-        "operationId": "studio_index_admin_studio_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Studio Index",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/studio/suggestions": {
-      "get": {
-        "description": "Admin moderation queue for authoring-studio suggestions.\n\nRegistered BEFORE ``/admin/studio/{domain}`` so the static ``suggestions``\npath wins over the dynamic domain matcher. A React build exists for this\npage (``web/src/routes/admin/studio/suggestions.tsx``) but its\n``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja handler\nis still what answers `/admin/studio/suggestions` in production; the\n``/_legacy`` mirror above is the pre-flip parity target every other route\nin the manifest already carries (`test_spa_role_parity.py` forces every\nmanifest entry to ``spa: True`` and diffs it against this same handler).\nRedirect is an explicit 302, matching the SPA shell's own guard\n(`GUARDS[\"studio\"]`, `app/web/spa.py`) rather than `RedirectResponse`'s\n307 default, so the two twins' status codes agree.",
-        "operationId": "studio_suggestions_admin_admin_studio_suggestions_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Studio Suggestions Admin",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/studio/{domain}": {
       "get": {
         "description": "Authoring-agent studio \u2014 available to all signed-in users while the\ninstance-level Studio toggle is on (off \u2192 redirect home).\n\nA generic form-based builder with an embedded assistant panel. The domain\nconfig (``app/web/studio.py``) drives the fields, the chat profile, and the\ncreate endpoint, so all five authoring agents share one surface. Most\ndomains: admins create directly, non-admins submit a suggestion to the\nmoderation queue (the page renders the right action via ``is_admin``).\nDomains with ``submit_directly=True`` (e.g. the Skill Builder) skip the\nqueue entirely \u2014 everyone posts straight to ``endpoint``, which runs its\nown guardrail/review pipeline instead.",
@@ -49904,56 +49586,6 @@
           }
         },
         "summary": "Studio",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/sync": {
-      "get": {
-        "description": "Sync status dashboard \u2014 per-table extraction state + manual trigger.",
-        "operationId": "admin_sync_page_admin_sync_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Sync Page",
         "tags": [
           "web"
         ]
@@ -50053,56 +49685,6 @@
           }
         },
         "summary": "Admin Telemetry Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/tokens": {
-      "get": {
-        "description": "Admin \u2014 list of ALL tokens for incident response + offboarding.\n\nAdmin-only. No create form here (admins mint their own PATs via /me/profile).\nURL param ?user=<email> pre-fills the owner filter (deep-link from\n/admin/users \"Tokens\" action).",
-        "operationId": "admin_tokens_page_admin_tokens_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Tokens Page",
         "tags": [
           "web"
         ]
@@ -50428,56 +50010,6 @@
           }
         },
         "summary": "Agents Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/agents/schedules": {
-      "get": {
-        "description": "Schedules \u2014 what the caller has scheduled, and how it has been going.\n\nThe second tab on /agents. The builder answers \"what should this agent\nbe\"; this answers \"what has been happening\", which is a different question\nasked at a different time, and \u2014 unlike the builder \u2014 one that spans every\nagent at once. Someone arriving in the morning asks \"did anything break\novernight\", not \"how is agent number four\".\n\nSERVER-RENDERED from `app.services.agent_activity.owner_schedules`, the\nsame assembly `GET /api/v1/agent-schedules` serves, so the first paint is\nalready the answer rather than a spinner over a fetch. Run history for one\nschedule loads on demand when a row is opened (`agent_schedules.js`), which\nis the only part that is worth a round trip.\n\nA React build exists for this page (`web/src/routes/agents/schedules.tsx`)\nbut its `web/spa-routes.json` entry stays `spa: false`, so this Jinja\nhandler is still what answers `/agents/schedules` in production; the\n`/_legacy` mirror above is the pre-flip parity target every other route in\nthe manifest already carries (`test_spa_role_parity.py` forces every\nmanifest entry to `spa: True` and diffs it against this same handler).\nRedirect is an explicit 302, matching the SPA shell's own guard\n(`GUARDS[\"agent_profiles\"]`, `app/web/spa.py`) rather than\n`RedirectResponse`'s 307 default, so the two twins' status codes agree.",
-        "operationId": "agents_activity_page_agents_schedules_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Agents Activity Page",
         "tags": [
           "web"
         ]
@@ -120586,56 +120118,6 @@
         ]
       }
     },
-    "/artifacts/design-systems": {
-      "get": {
-        "description": "`/artifacts/design-systems` \u2014 the versioned token/component\ncatalogue (spec \u00a712), readable by every signed-in user.",
-        "operationId": "artifacts_design_systems_page_artifacts_design_systems_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Artifacts Design Systems Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/artifacts/handoff": {
       "get": {
         "description": "Step 2 of the reader-host handoff: mint a one-time code for ``share``.\n\nThe artifacts host cannot see the main origin's session \u2014 deliberately,\nbecause it also runs author-controlled HTML (see\n``app/artifacts/reader_auth.py``). So an ``instance``-visibility\nartifact bounces the reader here, where the session DOES exist:\n\n1. the host set a host-only nonce cookie and sent ``n = sha256(nonce)``;\n2. this route requires an ordinary session, re-checks that this user may\n   actually read that artifact, and parks\n   ``{user_id, share_id, nonce_hash, host}`` in the coordination backend\n   under a key DERIVED from a fresh code, for 60 seconds;\n3. it redirects to ``https://<artifacts host>/_handoff?c=<code>``,\n   which redeems the code (delete-on-read), checks the nonce and the host,\n   and mints the viewer cookie.\n\nWhat each piece buys: the 60-second TTL and delete-on-read make a leaked\ncode worthless almost immediately and unusable twice; the nonce binds\nredemption to the browser that started the flow, so a code lifted from a\nlog or a ``Referer`` cannot be spent elsewhere; the access re-check here\nmeans the host never has to be told what a user may read.\n\nA caller who may NOT read the artifact gets ``404``, not ``403`` \u2014 the\nsame existence non-leak as the rest of the artifacts API. Neither the\ncode nor the nonce is ever logged, on any branch.",
@@ -125598,56 +125080,6 @@
         ]
       }
     },
-    "/me/issues": {
-      "get": {
-        "description": "A reporter's own \"Report a problem\" filings \u2014 step 3 of the issue-\nreporting design, pulled forward on its own (see\ndocs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).\n\nThe page itself is a static shell: list, filter and detail are all\nfetched client-side from the EXISTING JSON API (``GET /api/issues/mine``,\n``GET /api/issues/{id}``, ``POST /api/issues/{id}/comments``) by\n``issue_pages.js`` \u2014 no new REST surface. Gated the same way the rail's\n\"Report a problem\" button and dialog are: issue reports are a\nPostgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed\ninstance redirects home rather than rendering a page that fetches a\n501 on load. Also answers at ``/_legacy/me/issues`` \u2014 same mirror\npattern as ``admin_issues_page`` below.",
-        "operationId": "me_issues_page_me_issues_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Me Issues Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/me/mcp": {
       "get": {
         "description": "Legacy aliases \u2192 /me/ai-connector.\n\n302, not 301: a permanent redirect is cached by the browser forever, so\nit would be very hard to walk back if the routing is revisited.",
@@ -125665,56 +125097,6 @@
           }
         },
         "summary": "Me Mcp Redirect",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/me/memory-mining": {
-      "get": {
-        "description": "User-facing privacy control: opt in/out of having one's own session\ntranscripts mined into shared corporate memory (design spec \u00a74.4).",
-        "operationId": "me_memory_mining_me_memory_mining_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Me Memory Mining",
         "tags": [
           "web"
         ]

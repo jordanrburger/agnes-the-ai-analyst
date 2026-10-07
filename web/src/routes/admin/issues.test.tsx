@@ -63,7 +63,33 @@ const RESOLVED_ONE = {
   external_category: 'performance',
 }
 
-function mount(overrides: Record<string, Handler> = {}) {
+const COMMENT = {
+  id: 'c1',
+  issue_id: 'i1',
+  author_id: 's1',
+  author_email: 'support@example.com',
+  author_display_name: 'Support desk',
+  author_kind: 'support',
+  body: 'Can you share the table name?',
+  created_at: '2026-09-20T11:00:00Z',
+  uploads: [],
+  removed_attachments: [],
+}
+
+const DETAIL = {
+  ...OPEN_ONE,
+  kind: 'bug',
+  body: 'Clicking Export shows a spinner forever.',
+  source_surface: 'web',
+  comment_count: 1,
+  comments: [COMMENT],
+}
+
+const DETAIL_HANDLERS: Record<string, Handler> = {
+  'GET /api/issues/i1': () => json(DETAIL),
+}
+
+function mount(overrides: Record<string, Handler> = {}, entry = PILOT) {
   handlers.set('GET /api/admin/issues', (req) => {
     const status = new URL(req.url).searchParams.get('status')
     if (status === 'resolved') return json({ data: [RESOLVED_ONE], count: 1 })
@@ -82,7 +108,7 @@ function mount(overrides: Record<string, Handler> = {}) {
     route: PILOT,
     routes: [{ path: PILOT, spa: true }],
   }
-  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PILOT] }))
+  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [entry] }))
   return render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -134,13 +160,111 @@ describe('AdminIssuesPage', () => {
     await screen.findByText('TRACK-9')
   })
 
-  it("links the title to the Jinja twin's ?report= deep link, not a drawer", async () => {
+  it('links the title to its own ?report= deep link', async () => {
     mount()
     await screen.findByText('Export button does nothing')
     const link = within(rowOf('Export button does nothing')).getByRole('link', {
       name: 'Export button does nothing',
     })
-    expect(link).toHaveAttribute('href', '/_legacy/admin/issues?report=i1')
+    expect(link).toHaveAttribute('href', '/admin/issues?report=i1')
+  })
+
+  it('opens the report in a side panel from a ?report= deep link', async () => {
+    mount(DETAIL_HANDLERS, PILOT + '?report=i1')
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Clicking Export shows a spinner forever.')
+    expect(within(panel).getByText('#42 Export button does nothing')).toBeInTheDocument()
+  })
+
+  it('resolves an open report with its note and refreshes the queue', async () => {
+    let posted: unknown = null
+    mount(
+      {
+        ...DETAIL_HANDLERS,
+        'POST /api/admin/issues/i1/resolve': async (req) => {
+          posted = await req.json()
+          return json({ ...OPEN_ONE, status: 'resolved' })
+        },
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Clicking Export shows a spinner forever.')
+    const before = calls.filter((c) => c.path === '/api/admin/issues').length
+    await userEvent.type(within(panel).getByLabelText(/Resolution note/), 'Fixed in 1.2.4')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Resolve' }))
+    await vi.waitFor(() =>
+      expect(calls.filter((c) => c.path === '/api/admin/issues').length).toBeGreaterThan(before),
+    )
+    expect(posted).toEqual({ resolution_note: 'Fixed in 1.2.4' })
+    expect(toasts.at(-1)?.msg).toBe('Resolved #42.')
+  })
+
+  it('says a tracked report is resolved in its tracker and offers no Resolve button', async () => {
+    mount(
+      {
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_key: 'TRACK-7', external_error: null }),
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText(/resolve it in the support tracker/)
+    expect(within(panel).queryByRole('button', { name: 'Resolve' })).toBeNull()
+    expect(within(panel).getByText(/That tracker owns this report/)).toBeInTheDocument()
+  })
+
+  it('arms Clear external link only once a reason is typed and sends it', async () => {
+    let posted: unknown = null
+    mount(
+      {
+        'GET /api/issues/i1': () => json({ ...DETAIL, external_key: 'TRACK-7' }),
+        'POST /api/admin/issues/i1/unlink-external': async (req) => {
+          posted = await req.json()
+          return json({ ...OPEN_ONE, number: 42, cleared_external_key: 'TRACK-7' })
+        },
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    const clear = await within(panel).findByRole('button', { name: 'Clear external link' })
+    expect(clear).toBeDisabled()
+    await userEvent.type(within(panel).getByLabelText('Reason'), 'Tracker was decommissioned')
+    expect(clear).toBeEnabled()
+    await userEvent.click(clear)
+    await vi.waitFor(() => expect(posted).toEqual({ reason: 'Tracker was decommissioned' }))
+    await vi.waitFor(() => expect(toasts.at(-1)?.msg).toBe('Released #42 from TRACK-7.'))
+  })
+
+  it('shows a parked send failure with the tracker error verbatim', async () => {
+    mount(
+      { 'GET /api/issues/i1': () => json({ ...DETAIL, external_error: 'tracker rejected it' }) },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText(/Never filed/)
+    expect(within(panel).getByText('tracker rejected it')).toBeInTheDocument()
+  })
+
+  it('shows the mirror-gap notice when the server lists unmet settings', async () => {
+    mount({
+      'GET /api/admin/issues': () =>
+        json({
+          data: [OPEN_ONE],
+          count: 1,
+          mirror_gap: [{ name: 'AGNES_SUPPORT_INTAKE_URL', why: 'unset' }],
+        }),
+    })
+    await screen.findByText('Some reports here are waiting for a tracker')
+    const items = within(document.getElementById('iss-mirror-gap')!).getAllByRole('listitem')
+    expect(items).toHaveLength(1)
+    expect(items[0]).toHaveTextContent('AGNES_SUPPORT_INTAKE_URL — unset')
+  })
+
+  it('shows no mirror-gap notice when nothing is missing', async () => {
+    mount()
+    await screen.findByText('Export button does nothing')
+    expect(screen.queryByText('Some reports here are waiting for a tracker')).toBeNull()
   })
 
   it('labels a waiting report as waiting on the reporter and shows a parked send', async () => {
