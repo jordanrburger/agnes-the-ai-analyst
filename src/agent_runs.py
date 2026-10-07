@@ -178,6 +178,7 @@ FIX_ACTIONS: dict[str, tuple[str, str, str | None]] = {
     "turn_idle_timeout": ("retry", "Try again — the agent stopped responding", None),
     "wait_exhausted": ("retry", "Open the conversation — it may have finished", None),
     "human_input_timeout": ("retry", "Try again — nobody was there to answer", None),
+    "start_deadline_passed": ("retry", "Try again — it waited too long to start and never ran", None),
 }
 
 

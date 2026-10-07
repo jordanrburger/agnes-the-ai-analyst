@@ -523,6 +523,10 @@ _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
 
 External Model Context Protocol servers whose tools Agnes offers to its people.
 
+**MCP OAuth Redirect Allowlist**:
+The destinations an MCP client may send a person to after browser sign-in. An admin's list replaces the built-in destinations; callbacks to an app on the person's own computer are always allowed.
+_Avoid_: trusted clients, client-name allowlist
+
 **MCP Source**:
 One registered link from this instance to one external MCP server, with the credentials it signs in with and the tools it offers. An admin registers it; people reach its tools through grants, and see the same thing as a connection in the Library and under My connections. Two MCP Sources that point at the same endpoint are flagged as possible duplicates and never merged automatically.
 _Avoid_: MCP integration, connector, data source
@@ -586,3 +590,7 @@ Work the server queues and runs later, outside a web request: data syncs, schedu
 **Worker lane**:
 A named group of job kinds that a worker process runs with its own fixed number of slots, so one kind of work cannot hold up another: `heavy` (data syncs), `light` (scheduled maintenance), `agent` (background agent responses), `extraction` (document extraction). A worker runs the lanes its deployment selects.
 _Avoid_: Queue (there is one job queue; lanes divide the workers that drain it), pool, channel
+
+**Start Deadline**:
+How long a queued agent run may wait to start, counted from when it was accepted. A run still waiting past it is not started at all and is recorded as failed (`start_deadline_passed`); waiting on a run that has already started does not count. An admin sets it per instance, and it can be turned off.
+_Avoid_: TTL, queue timeout, expiry (nothing that already ran is stopped)

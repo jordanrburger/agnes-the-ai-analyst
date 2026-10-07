@@ -14,10 +14,14 @@ key. The money comes from one company wallet that your finance team funds,
 and the agent can spend only what you gave it for one task: a Spending
 Mandate.
 
-This feature is **experimental**. It runs on the Base Sepolia test network
-(test USDC with no monetary value) by default, or on Base mainnet with real
-USDC when an admin chooses it (see [Mainnet](#mainnet)). It needs a Postgres-backed
-{{ brand }} instance, and an admin has to switch it on in
+This feature is **experimental**. A new instance runs it on the Base Sepolia
+test network (test USDC with no monetary value); an admin can move it to Base
+mainnet, where every purchase spends real USDC (see [Mainnet](#mainnet)). Do
+not assume which one your instance uses: `agnes wallet status` and the agent's
+`wallet_status` tool print the network and whether it spends real or test
+funds, and the [wallet page](/wallet), for those who can open it, shows the
+same next to the wallet's status. It needs a Postgres-backed {{ brand }}
+instance, and an admin has to switch it on in
 [server configuration](/admin/server-config) (the `wallet` switch). Nothing is
 spent until a person gives an agent a budget.
 
@@ -607,7 +611,8 @@ The sandbox cannot reach merchants any other way: `curl` or any plain HTTP
 request from the sandbox to a merchant is blocked, so only the wallet tool can
 fetch and pay for a service.
 
-1. Check `wallet_status`: the task, what remains and what is outstanding.
+1. Check `wallet_status`: the task, what remains and what is outstanding, and
+   the wallet's network. `funds: real` means Base mainnet and real money.
    If you do not know a service yet, search with `wallet_discover` (see
    [Find services](#find-services)).
 2. Ask for a quote with `wallet_paid_fetch` and `quote_only`. The merchant's price,
@@ -650,7 +655,7 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 | `allowance_missing`, `allowance_daily_exhausted`, `allowance_monthly_exhausted`, `user_frozen` | The person's allowance does not allow it. |
 | `merchant_blocked`, `merchant_budget_exhausted` | Finance blocked the merchant, or its ceiling is reached. |
 | `over_max_amount`, `over_purchase_cap`, `over_instance_ceiling` | The price is above your `max_amount_usd`, the mandate's per-purchase cap, the merchant's own published maximum (the lower of the two applies) or the instance ceiling. |
-| `unsupported_terms`, `payee_mismatch` | The merchant asked for something the wallet does not do, or the payee changed. |
+| `unsupported_terms`, `payee_mismatch` | The merchant asked for something the wallet does not do, or the payee changed. A network mismatch names both sides, for example `wallet pays exact USDC on Base mainnet (eip155:8453); merchant offered: exact USDC on Base Sepolia testnet (eip155:84532)`. |
 | `purchase_in_flight`, `duplicate_intent` | Another purchase is being reserved, or the same request just ran. |
 | `purchase_released` | This idempotency key's purchase was released before anything was paid. Nothing was spent; retry with a new idempotency key. |
 | `intent_rejected`, `intent_check_unavailable` | The check found the purchase does not fit the task, or could not run. |
