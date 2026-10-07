@@ -155,13 +155,10 @@ covar_pop
 covar_samp
 create_sort_key
 cume_dist
-current_connection_id
 current_date
 current_localtime
 current_localtimestamp
-current_query_id
 current_role
-current_transaction_id
 damerau_levenshtein
 date_add
 date_diff
@@ -214,7 +211,6 @@ fmod
 format
 format_bytes
 format_pg_type
-format_type
 formatreadabledecimalsize
 formatreadablesize
 from_base64
@@ -231,7 +227,6 @@ generate_subscripts
 geomean
 geometric_mean
 get_bit
-get_block_size
 get_current_time
 get_current_timestamp
 get_type
@@ -382,7 +377,6 @@ icu_collate_zh_tw
 icu_collate_zu
 icu_sort_key
 ilike_escape
-in_search_path
 inet_client_addr
 inet_client_port
 inet_server_addr
@@ -472,7 +466,6 @@ list_grade_up
 list_has
 list_has_all
 list_has_any
-list_histogram
 list_indexof
 list_inner_product
 list_intersect
@@ -590,7 +583,6 @@ pg_operator_is_visible
 pg_opfamily_is_visible
 pg_postmaster_start_time
 pg_size_pretty
-pg_sleep
 pg_table_is_visible
 pg_ts_config_is_visible
 pg_ts_dict_is_visible
@@ -660,7 +652,6 @@ signbit
 sin
 sinh
 skewness
-sleep_ms
 split
 split_part
 sqrt
@@ -673,7 +664,6 @@ st_geomfromwkb
 st_intersects_extent
 st_setcrs
 starts_with
-stats
 stddev
 stddev_pop
 stddev_samp
@@ -772,7 +762,6 @@ week
 weekday
 weekofyear
 weighted_avg
-write_log
 xor
 year
 yearweek

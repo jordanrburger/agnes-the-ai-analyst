@@ -11,11 +11,14 @@ combine
 copy_database
 copy_dir
 current_catalog
+current_connection_id
 current_database
 current_query
+current_query_id
 current_schema
 current_schemas
 current_setting
+current_transaction_id
 current_user
 currval
 database_list
@@ -78,7 +81,9 @@ export_aggregate_state
 extension_versions
 finalize
 force_checkpoint
+format_type
 functions
+get_block_size
 get_ui_url
 getenv
 getvariable
@@ -98,6 +103,7 @@ histogram_values
 httpfs_http_get
 icu_calendar_names
 import_database
+in_search_path
 json_deserialize_sql
 json_each
 json_execute_serialized_sql
@@ -105,6 +111,7 @@ json_serialize_plan
 json_serialize_sql
 json_tree
 list_files
+list_histogram
 load_aws_credentials
 metadata_info
 mysql_execute
@@ -121,6 +128,7 @@ parquet_schema
 pg_get_constraintdef
 pg_get_viewdef
 pg_has_role
+pg_sleep
 pg_timezone_names
 platform
 postgres_execute
@@ -160,12 +168,14 @@ show
 show_databases
 show_tables
 show_tables_expanded
+sleep_ms
 sniff_csv
 sql_auto_complete
 sqlite_execute
 sqlite_query
 start_ui
 start_ui_server
+stats
 stop_ui_server
 storage_info
 summary
@@ -184,4 +194,5 @@ verify_serializer
 version
 which_secret
 write_csv
+write_log
 write_parquet

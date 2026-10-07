@@ -1,3 +1,5 @@
+import re
+
 import duckdb
 import pytest
 
@@ -9,7 +11,7 @@ def test_ordinary_scalar_allowed(name):
     assert functions.function_allowed(name, "scalar")
 
 
-@pytest.mark.parametrize("name", ["getenv", "current_setting", "json_execute_serialized_sql", "glob", "read_csv", "which_secret", "checkpoint", "bigquery_query"])
+@pytest.mark.parametrize("name", ["getenv", "current_setting", "json_execute_serialized_sql", "glob", "read_csv", "which_secret", "checkpoint", "bigquery_query", "write_log", "sleep_ms", "pg_sleep", "get_block_size", "format_type", "in_search_path", "stats"])
 def test_dangerous_refused(name):
     assert not functions.function_allowed(name, "scalar")
     assert not functions.function_allowed(name, "table")
@@ -71,3 +73,18 @@ def test_refused_lists_from_query_py_are_denied():
     for name in functions.inventory(conn):
         if name.startswith(query._REFUSED_FUNCTION_PREFIXES) or name.endswith(query._REFUSED_FUNCTION_SUFFIXES):
             assert name in functions.DENIED, name
+
+
+def test_allowed_macros_have_no_subquery():
+    conn = duckdb.connect()
+    for extension in functions.GATE_EXTENSIONS:
+        conn.execute(f"LOAD {extension}")
+    rows = conn.execute(
+        "SELECT DISTINCT lower(function_name), macro_definition FROM duckdb_functions() WHERE function_type = 'macro'"
+    ).fetchall()
+    offenders = [
+        name
+        for name, definition in rows
+        if name in functions.ALLOWED and re.search(r"\b(select|from)\b", definition or "", re.IGNORECASE)
+    ]
+    assert not offenders, offenders
