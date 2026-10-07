@@ -674,3 +674,43 @@ def test_a_settle_that_never_sees_the_outcome_leaves_the_job_for_the_sweeper(env
 
     assert env.jobs.get(job_id)["status"] == "running"
     assert env.protocol.get_binding(job_id)["state"] == "running"
+
+
+def test_a_message_posted_before_dispatch_fails_the_job_without_sending_the_prompt(env, monkeypatch):
+    from src.repositories.agent_job_protocol_pg import AgentJobProtocolPgRepository
+
+    original = AgentJobProtocolPgRepository.begin_dispatch
+    loop_holder = {}
+
+    def steer_then_dispatch(self, job_id, lease_token, chat_id, turn_id, owner_gateway):
+        asyncio.run_coroutine_threadsafe(
+            env.mgr.send_user_message(chat_id, "steer it", sender_email="owner@example.com"), loop_holder["loop"]
+        ).result(timeout=10)
+        return original(self, job_id, lease_token, chat_id, turn_id, owner_gateway)
+
+    monkeypatch.setattr(AgentJobProtocolPgRepository, "begin_dispatch", steer_then_dispatch)
+
+    async def run():
+        await _bind_loop(env)
+        loop_holder["loop"] = asyncio.get_running_loop()
+        claimed = _create_and_claim(env)
+        result = await asyncio.to_thread(
+            kinds_agent_run.start_agent_run,
+            claimed["payload_json"],
+            ClaimContext(claimed["id"], claimed["lease_token"]),
+        )
+        sent = [m["text"] for h in env.provider.spawned for m in _user_msgs(h)]
+        binding = env.protocol.get_binding(claimed["id"])
+        await _shutdown(env)
+        return claimed, result, sent, binding
+
+    claimed, result, sent, binding = asyncio.run(run())
+    assert isinstance(result, HandedOff)
+    assert sent == ["steer it"]
+    assert binding["state"] == "terminal"
+    job = env.jobs.get(claimed["id"])
+    assert job["status"] == "failed"
+    assert "job_session_tampered" in job["error"]
+    outcome = env.protocol.get_turn_outcome(binding["chat_id"], binding["turn_id"])
+    assert outcome["error_kind"] == "job_session_tampered"
+    assert agent_job_turns.admission.held() == frozenset()
