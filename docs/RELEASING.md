@@ -338,14 +338,19 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   gate is CI green + Devin clean. The approval persists across later pushes,
   as a human's does under this ruleset — Devin re-reviews only some pushes,
   so pinning approval to one commit would strand most PRs. Findings you fixed
-  count as addressed once every Devin thread is resolved and the head has
+  count as addressed once every Devin thread is resolved — by Devin itself or by
+  someone other than the PR's author — and the head has
   either moved past the reviewed commit or — after a rebase, which makes the
   head "diverged" rather than "ahead" — been analysed by Devin without a new
   issue posted at it (Devin's own "Devin Review" commit status on the head is the
   witness — only a status the Devin app itself created counts, never one merely
   named like it). A finding answered without a push (the description, a question,
   a won't-fix) counts too once Devin's review of the current head has a resolved
-  thread for every finding it counted, so no empty commit is needed. A head Devin
+  thread for every finding it counted, so no empty commit is needed. Devin
+  resolves a thread only when a later commit fixes it, and never answers a
+  rebuttal, so a disputed finding closes when a teammate reads the reply and
+  resolves the thread; a thread the author resolved themselves never counts
+  (#3619). A head Devin
   never analysed still needs a fresh verdict or a person. An outside collaborator's PR needs a human approval. The cut PR is
   approved by `release-cut-approve.yml` instead (its commits are
   `github-actions[bot]`'s own, which the bridge cannot self-approve), and by

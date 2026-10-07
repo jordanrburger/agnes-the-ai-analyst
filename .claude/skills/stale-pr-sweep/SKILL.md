@@ -95,6 +95,7 @@ outside collaborator`, `found N potential issues`, and `head moved on`.
 | Draft, no reason in the body | No Devin review, so no verdict, no approval, no queue | Comment: `gh pr ready N`, close it, or state why it is draft and who unblocks it |
 | Draft, reason stated (safety net, CI vehicle, stacked on another PR) | Legitimate | Comment asking only whether it is still needed |
 | Ready, Devin verdict lists issues, threads open | Findings unaddressed. An outdated thread still counts — the bridge does not check `isOutdated` | Comment: address them and resolve every thread, outdated ones included |
+| Ready, a Devin thread was resolved by the PR's own author | The bridge counts only threads Devin or someone other than the author resolved (#3619) | Comment: ask a teammate to read the rebuttal and resolve the thread |
 | Ready, threads all resolved, head **is** the commit Devin reviewed | Bridge needs the head to move past the reviewed commit | Comment: push anything (a rebase will do) |
 | Ready, clean, approved, no auto-merge | Nobody armed the queue | Comment: `gh pr merge N --merge --auto` |
 | Ready, clean, author is a bot or an outside collaborator | Bridge skips both by design | **Escalate.** Only a human approval clears it |

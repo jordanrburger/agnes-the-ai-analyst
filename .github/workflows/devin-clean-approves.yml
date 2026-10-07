@@ -18,9 +18,8 @@ name: Devin clean verdict approves org members' PRs
 #
 # The second line exists because Devin does not re-review a diff it considers
 # already reviewed: once the author fixes every finding and resolves the
-# threads, "found N potential issues" stays Devin's last word forever. A
-# resolved thread is the same trust the team extends to a human approval that
-# persists across pushes. A "N security issues" verdict never clears this way —
+# threads, "found N potential issues" stays Devin's last word forever. A "N
+# security issues" verdict never clears this way —
 # those findings are hidden from GitHub by the org setting, so there is no
 # thread whose resolution could vouch for them; they need a fresh clean verdict
 # or a human approval.
@@ -258,19 +257,20 @@ jobs:
                   answered=$(gh api graphql -f owner="$owner" -f name="$name" -F number="$n" -f query='
                     query($owner: String!, $name: String!, $number: Int!) {
                       repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-                        reviewThreads(first: 100) { totalCount nodes { isResolved comments(first: 1) {
+                        reviewThreads(first: 100) { totalCount nodes { isResolved resolvedBy { login } comments(first: 1) {
                           nodes { author { login } body pullRequestReview { databaseId } } } } } } } }' \
-                    --jq ".data.repository.pullRequest.reviewThreads
-                          | if .totalCount > (.nodes | length) then \"unknown\"
+                    | jq -r --arg author "$author" --argjson vid "$verdict_id" '.data.repository.pullRequest.reviewThreads
+                          | if .totalCount > (.nodes | length) then "unknown"
                             else ([.nodes[] | select(.isResolved
-                                     and .comments.nodes[0].pullRequestReview.databaseId == $verdict_id
-                                     and (.comments.nodes[0].body // \"\" | startswith(\"<!-- devin-review-comment \")))] | length | tostring)
-                            end")
+                                     and ((.resolvedBy.login // "") | . != "" and . != $author)
+                                     and .comments.nodes[0].pullRequestReview.databaseId == $vid
+                                     and (.comments.nodes[0].body // "" | startswith("<!-- devin-review-comment ")))] | length | tostring)
+                            end')
                 fi
                 if [[ "$answered" =~ ^[0-9]+$ ]] && [ "$answered" -ge "$claimed" ]; then
                   witness="head is the reviewed commit and each of its $claimed finding(s) has a resolved thread"
                 else
-                  echo "#$n: Devin said \"$headline\" at the head ${head:0:9}; ${answered:-no} resolved thread(s) of that review answer its $claimed finding(s) — findings stay open"
+                  echo "#$n: Devin said \"$headline\" at the head ${head:0:9}; ${answered:-no} thread(s) of that review resolved by Devin or by someone other than the author $author answer its $claimed finding(s) — findings stay open"
                   open_threads="n/a"
                 fi
               elif [ "$relation" != "ahead" ]; then
@@ -321,11 +321,11 @@ jobs:
               open_threads=$(gh api graphql -f owner="$owner" -f name="$name" -F number="$n" -f query='
                 query($owner: String!, $name: String!, $number: Int!) {
                   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-                    reviewThreads(first: 100) { totalCount nodes { isResolved comments(first: 1) { nodes { author { login } } } } } } } }' \
-                --jq '.data.repository.pullRequest.reviewThreads
+                    reviewThreads(first: 100) { totalCount nodes { isResolved resolvedBy { login } comments(first: 1) { nodes { author { login } } } } } } } }' \
+                | jq -r --arg author "$author" '.data.repository.pullRequest.reviewThreads
                       | if .totalCount > (.nodes | length) then "unknown (\(.totalCount) threads, only \(.nodes | length) fetched)"
-                        else ([.nodes[] | select(.isResolved == false
-                                 and (.comments.nodes[0].author.login | IN("devin-ai-integration", "devin-ai-integration[bot]")))] | length | tostring)
+                        else ([.nodes[] | select((.comments.nodes[0].author.login | IN("devin-ai-integration", "devin-ai-integration[bot]"))
+                                 and ((.isResolved and ((.resolvedBy.login // "") | . != "" and . != $author)) | not))] | length | tostring)
                         end')
               fi
               # GraphQL returns bot logins without the "[bot]" suffix; accept both spellings.
@@ -334,7 +334,7 @@ jobs:
                 verdict="Devin Review: No Issues Found (all findings resolved)"
                 headline="$headline — all threads resolved, $witness"
               elif [[ "$open_threads" =~ ^[0-9]+$ ]]; then
-                echo "#$n: Devin said \"$headline\"; $open_threads Devin thread(s) still unresolved — findings stay open"
+                echo "#$n: Devin said \"$headline\"; $open_threads Devin thread(s) not resolved by Devin or by someone other than the author $author — findings stay open"
               elif [ "$open_threads" != "n/a" ]; then
                 echo "#$n: Devin said \"$headline\"; cannot prove every Devin thread is resolved ($open_threads) — findings stay open"
               fi

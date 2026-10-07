@@ -81,10 +81,13 @@ def devin_review(review_id: int, body: str, commit: str) -> dict:
     }
 
 
-def thread(resolved: bool, review_id: int | None, finding: bool = True) -> dict:
+def thread(
+    resolved: bool, review_id: int | None, finding: bool = True, resolved_by: str = "devin-ai-integration"
+) -> dict:
     marker = '<!-- devin-review-comment {"id": "BUG_0001", "kind": "bug"} -->\n' if finding else ""
     return {
         "isResolved": resolved,
+        "resolvedBy": {"login": resolved_by} if resolved else None,
         "comments": {
             "nodes": [
                 {
@@ -331,5 +334,36 @@ def test_a_newer_clean_verdict_about_an_older_commit_does_not_cover_the_head(
         threads=[],
         reviews_after=[clean, devin_review(VERDICT_ID + 1, CLEAN, REVIEWED)],
         switch_at_review_call=2,
+    )
+    assert actions == []
+
+
+@pytest.mark.parametrize("reviewed_commit", [REVIEWED, HEAD])
+def test_a_finding_the_author_resolved_themselves_blocks(tmp_path: Path, reviewed_commit: str) -> None:
+    actions = run_bridge(
+        tmp_path,
+        reviews=[devin_review(VERDICT_ID, ONE_ISSUE, reviewed_commit)],
+        threads=[thread(True, VERDICT_ID, resolved_by="member")],
+    )
+    assert actions == []
+
+
+@pytest.mark.parametrize("reviewed_commit", [REVIEWED, HEAD])
+def test_a_finding_a_teammate_resolved_approves(tmp_path: Path, reviewed_commit: str) -> None:
+    actions = run_bridge(
+        tmp_path,
+        reviews=[devin_review(VERDICT_ID, ONE_ISSUE, reviewed_commit)],
+        threads=[thread(True, VERDICT_ID, resolved_by="teammate")],
+    )
+    assert actions == ["APPROVE", "7"]
+
+
+def test_a_resolved_thread_with_no_known_resolver_blocks(tmp_path: Path) -> None:
+    unknown = thread(True, VERDICT_ID)
+    unknown["resolvedBy"] = None
+    actions = run_bridge(
+        tmp_path,
+        reviews=[devin_review(VERDICT_ID, ONE_ISSUE, REVIEWED)],
+        threads=[unknown],
     )
     assert actions == []

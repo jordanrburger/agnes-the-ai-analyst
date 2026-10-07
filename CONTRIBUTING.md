@@ -91,7 +91,8 @@ that lists issues. What follows from that, for an agent or a person:
   reviewer asks for it — not on every `main` move.
 - **Waiting on a gate is a `BLOCKER` with an owner, not a wait.** Name the gate
   and who opens it — for a member's PR that is Devin's verdict (fix what it
-  flagged, resolve the threads, and push or wait for Devin to analyse the
+  flagged, have a teammate resolve any thread you answered instead of fixing
+  (the bridge ignores a thread its PR's author resolved), and push or wait for Devin to analyse the
   head — a rebase counts once Devin's status lands on the new head); for an outside
   collaborator's PR — or the cut PR while `release-cut-approve.yml` has no
   token — a named human approver — in the PR or the
