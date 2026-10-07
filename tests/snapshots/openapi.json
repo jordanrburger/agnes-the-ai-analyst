@@ -122355,65 +122355,6 @@
         ]
       }
     },
-    "/catalog/t/{table_id}": {
-      "get": {
-        "description": "Per-table drill-down \u2014 sample questions, columns, things to know,\npairs-well-with. Closes the \"/catalog detail bounces into /admin\"\nUX gap: this is the user-facing surface for table docs, and admins\nedit those docs inline on the same page instead of round-tripping\nthrough /admin/tables.\n\nRBAC: admin god-mode or grant on ANY data package containing this\ntable. Falls back to 403 otherwise \u2014 analysts only see tables that\nbelong to packages they're granted on.",
-        "operationId": "catalog_table_detail_catalog_t__table_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "table_id",
-            "required": true,
-            "schema": {
-              "title": "Table Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Catalog Table Detail",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/chat": {
       "get": {
         "description": "Web chat UI \u2014 streams Claude Code sessions over WebSocket.\n\nGoes through ``_build_context`` so the page inherits the standard\nAgnes chrome from ``base_ds.html``: ``_app_rail.html`` (nav),\n``static_url(...)``-resolved CSS, ``config.INSTANCE_NAME``,\n``session.user.is_admin`` for the admin dropdown, footer copyright.\nWithout this, the head's four ``<link rel=\"stylesheet\" href=\"\">``\ntags render with empty href and the nav block short-circuits on\n``{% if session.user %}``.",

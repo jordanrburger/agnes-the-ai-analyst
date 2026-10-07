@@ -1978,57 +1978,6 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     background: var(--ds-text-disabled);
 }
 
-/* ── Table page — the Columns table ───────────────────────────────────
-   `catalog_table_detail.html` styles this one itself, so it misses the
-   generic `.ds-table` treatment above. Same rhythm applied by hand: no
-   filled header band, a visible rule under the head, roomier rows, and a
-   wash on hover so a long column list stays trackable across three
-   columns. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns th {
-    padding: 0 12px 10px;
-    background: none;
-    border-bottom: 1px solid var(--ds-border);
-    font-size: 11px;
-    letter-spacing: 0.06em;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns td {
-    padding: 11px 12px;
-    border-bottom: 1px solid var(--ds-border-light);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns th:first-child,
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns td:first-child { padding-left: 0; }
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns th:last-child,
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns td:last-child { padding-right: 0; }
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns tbody tr {
-    transition: background var(--rdet-motion);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns tbody tr:hover {
-    background: var(--ds-surface-dim);
-}
-
-/* The column name is the row's subject — mono, primary ink, no chip. The
-   `code` element inherits a filled box from the global stylesheet, which
-   at 10 rows turned the first column into a stack of grey pills. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns code {
-    padding: 0;
-    background: none;
-    border: 0;
-    color: var(--ds-text-primary);
-    font-weight: 500;
-}
-
-/* "not null" / "nullable" is a constraint, not a status — it stays the
-   quietest thing in the row. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns .td-null {
-    font-size: 11.5px;
-    color: var(--ds-text-muted);
-}
-
 /* ══════════════════════════════════════════════════════════════════════
    Collection page — upload zone + file rows
    ══════════════════════════════════════════════════════════════════════

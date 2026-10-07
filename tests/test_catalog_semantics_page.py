@@ -999,7 +999,6 @@ class TestSemanticPagesAreWhiteSheets:
     # shared detail shell).
     DETAIL_FAMILY = (
         "catalog_package_detail.html",
-        "catalog_table_detail.html",
         "catalog_recipe_detail.html",
         "marketplace_plugin_detail.html",
         "marketplace_item_detail.html",
@@ -1010,8 +1009,8 @@ class TestSemanticPagesAreWhiteSheets:
     )
 
     def test_the_detail_page_family_is_on_the_same_rule(self):
-        """These nine already carry `body.detail-page` for their footer treatment,
-        so they join the sheet by that marker rather than by nine separate
+        """These already carry `body.detail-page` for their footer treatment,
+        so they join the sheet by that marker rather than by separate
         opt-ins — one selector, and nothing to forget when a tenth is written.
 
         The assertion is that the marker is still what they all carry: the day one

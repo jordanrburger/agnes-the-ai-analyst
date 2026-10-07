@@ -667,6 +667,12 @@
       "maxDiffRatio": 0.001,
       "masks": [],
       "seed": "mcp-connection"
+    },
+    {
+      "path": "/catalog/t/{table_id}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "table"
     }
   ]
 }
