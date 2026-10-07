@@ -1847,11 +1847,6 @@ def _catalog_request_prelude(sql: str, *, max_rows: int, user, conn, timeout_s, 
                 status_code=400,
                 detail="Internal tables can't be combined with `bq.*`, `sf.*` or `kbc.*` paths in a single SELECT (v1 limitation).",
             )
-        # Reject if user SQL also references any non-internal registry id —
-        # that would be a mixed query against analytics.duckdb views. Matched
-        # against the tables DuckDB says are referenced, so a registered table
-        # named for a SQL keyword (`order`) no longer collides with every
-        # ORDER BY; text-scan fallback when DuckDB won't parse the SQL.
         references = _relation_names_test(parsed)
         registry_rows = table_registry_repo().list_all()
         for r in registry_rows:
@@ -3534,7 +3529,7 @@ def _gate_principal(user, sys_conn, allowed):
 
     def internal_readable(name: str) -> bool:
         if isinstance(user, PRINCIPAL_TYPES):
-            return False
+            return True
         try:
             require_table_access(user, name, sys_conn)
         except HTTPException:

@@ -158,8 +158,8 @@ The gate fails closed: an exception anywhere inside it is a refusal.
 | `sql_not_parseable` | 400 | DuckDB cannot parse the statement | DuckDB's own message |
 | `sql_not_inspectable` | 400 | parsed but not serializable (PIVOT) | rewrite PIVOT with `CASE WHEN` + `GROUP BY` |
 | `sql_reference_not_allowed` | 403 | relation, catalog or schema not readable (or unknown) | names the object as the caller wrote it; unknown and not granted give the same answer, so existence cannot be probed |
-| `sql_function_not_allowed` | 403 | function not on the allowlist | the function name |
-| `sql_file_reference` | 403 | file or path as a relation | register the data as a table |
+| `sql_function_not_allowed` | 400 | function not on the allowlist | the function name |
+| `sql_file_reference` | 400 | file or path as a relation | register the data as a table |
 
 Where an existing error code already covers the case, it is kept, so CLI
 and MCP hints (`cli/query_hints.py`) keep working; the table above names

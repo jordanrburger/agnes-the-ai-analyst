@@ -57,6 +57,27 @@ def test_unknown_for_admin_is_not_found():
     assert (refusal.code, refusal.status) == ("sql_reference_not_found", 400)
 
 
+def test_admin_unknown_points_at_the_catalog():
+    refusal = _check("SELECT * FROM does_not_exist", admin=True)
+    assert "does not exist" in refusal.message and "`catalog`" in refusal.message
+    assert "source-system" not in refusal.message
+
+
+@pytest.mark.parametrize("admin", [False, True])
+def test_a_source_system_path_is_named_as_one(admin):
+    refusal = _check('SELECT * FROM "in.c-MODEL_02.BI_FINANCE_REVENUE"', admin=admin)
+    assert refusal.code != "sql_file_reference"
+    assert "in.c-MODEL_02.BI_FINANCE_REVENUE" in refusal.message
+    assert "source-system" in refusal.message and "`catalog`" in refusal.message
+
+
+def test_non_admin_unknown_and_ungranted_read_the_same():
+    unknown = _check("SELECT * FROM does_not_exist")
+    ungranted = _check("SELECT * FROM secret")
+    assert unknown.status == ungranted.status == 403
+    assert unknown.message.replace("does_not_exist", "?") == ungranted.message.replace("secret", "?")
+
+
 def test_admin_reads_extract_catalog():
     assert isinstance(_check("SELECT * FROM jira.main.issues", admin=True), ParsedSql)
 
@@ -92,14 +113,14 @@ def test_metadata_refused_for_everyone(sql, admin):
 @pytest.mark.parametrize("admin", [False, True])
 def test_files_refused_for_everyone(admin):
     refusal = _check("SELECT * FROM 'x.parquet'", admin=admin)
-    assert (refusal.code, refusal.status) == ("sql_file_reference", 403)
+    assert (refusal.code, refusal.status) == ("sql_file_reference", 400)
 
 
 @pytest.mark.parametrize("admin", [False, True])
 @pytest.mark.parametrize("sql", ["SELECT * FROM read_csv('x')", "SELECT getenv('HOME')", "SELECT * FROM glob('*')", "SELECT * FROM query('select 1')"])
 def test_functions_refused_for_everyone(sql, admin):
     refusal = _check(sql, admin=admin)
-    assert (refusal.code, refusal.status) == ("sql_function_not_allowed", 403)
+    assert (refusal.code, refusal.status) == ("sql_function_not_allowed", 400)
 
 
 def test_cte_shadowing_from_earlier_cte_is_checked():

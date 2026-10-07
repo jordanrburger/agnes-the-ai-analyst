@@ -1067,7 +1067,7 @@ git commit -m "feat(sql-gate): resolve names the way DuckDB binds them"
   - `authorize(parsed: ParsedSql, resolved: Sequence[ResolvedRelation], principal: GatePrincipal) -> Refusal | None`.
   - `check_sql(sql: str, *, view: CatalogView, principal: GatePrincipal) -> ParsedSql | Refusal` — parse, resolve, authorize; returns the parsed statement on success (callers reuse it, Task 8).
   - `refusal_to_http(refusal: Refusal) -> HTTPException` — in `src/sql_gate/__init__.py`, lazily importing FastAPI.
-  - Codes produced here: `sql_reference_not_allowed` (403, detail = `table_not_in_stack_message(name)` string for default-catalog names; the existing extract-catalog string for extract refs), `sql_reference_not_found` (400, admins), `sql_catalog_metadata` (400, `_CATALOG_METADATA_MESSAGE`), `sql_file_reference` (403), `sql_function_not_allowed` (403).
+  - Codes produced here: `sql_reference_not_allowed` (403, detail = `table_not_in_stack_message(name)` string for default-catalog names; the existing extract-catalog string for extract refs), `sql_reference_not_found` (400, admins), `sql_catalog_metadata` (400, `_CATALOG_METADATA_MESSAGE`), `sql_file_reference` (400), `sql_function_not_allowed` (400).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1166,14 +1166,14 @@ def test_metadata_refused_for_everyone(sql, admin):
 @pytest.mark.parametrize("admin", [False, True])
 def test_files_refused_for_everyone(admin):
     refusal = _check("SELECT * FROM 'x.parquet'", admin=admin)
-    assert (refusal.code, refusal.status) == ("sql_file_reference", 403)
+    assert (refusal.code, refusal.status) == ("sql_file_reference", 400)
 
 
 @pytest.mark.parametrize("admin", [False, True])
 @pytest.mark.parametrize("sql", ["SELECT * FROM read_csv('x')", "SELECT getenv('HOME')", "SELECT * FROM glob('*')", "SELECT * FROM query('select 1')"])
 def test_functions_refused_for_everyone(sql, admin):
     refusal = _check(sql, admin=admin)
-    assert (refusal.code, refusal.status) == ("sql_function_not_allowed", 403)
+    assert (refusal.code, refusal.status) == ("sql_function_not_allowed", 400)
 
 
 def test_cte_shadowing_from_earlier_cte_is_checked():
@@ -1255,7 +1255,7 @@ def _relation_refusal(relation: ResolvedRelation, principal: GatePrincipal) -> R
     if place == "system":
         return _metadata_refusal()
     if place == "file":
-        return Refusal("sql_file_reference", 403, _FILE_MESSAGE, subject=relation.ref.written)
+        return Refusal("sql_file_reference", 400, _FILE_MESSAGE, subject=relation.ref.written)
     if place == "unknown":
         if principal.is_admin:
             return Refusal(
@@ -1290,7 +1290,7 @@ def authorize(
     for function in parsed.functions:
         if not function_allowed(function.name, function.kind):
             return Refusal(
-                "sql_function_not_allowed", 403, _FUNCTION_MESSAGE.format(name=function.name), subject=function.name
+                "sql_function_not_allowed", 400, _FUNCTION_MESSAGE.format(name=function.name), subject=function.name
             )
     return None
 
@@ -1965,7 +1965,7 @@ git commit -m "test(sql-gate): every known bypass is refused by the gate alone"
 ```markdown
 ### Changed
 
-- **BREAKING** `/api/query`, `/api/query/hybrid`, `/api/v2/scan` (`from_query`) and artifact live data now decide access from DuckDB's own parse of the statement before anything else runs. Three kinds of statement that used to run are now refused: `PIVOT`/`UNPIVOT` statements (`400 sql_not_inspectable`, rewrite with `CASE WHEN` and `GROUP BY`), statements longer than `query.max_inspected_sql_bytes` (default 256 KiB, `413 sql_too_long_to_inspect`), and calls to DuckDB functions that are not on the instance's function allowlist (`403 sql_function_not_allowed`). A table name that does not exist now answers like a table outside your stack.
+- **BREAKING** `/api/query`, `/api/query/hybrid`, `/api/v2/scan` (`from_query`) and artifact live data now decide access from DuckDB's own parse of the statement before anything else runs. Three kinds of statement that used to run are now refused: `PIVOT`/`UNPIVOT` statements (`400 sql_not_inspectable`, rewrite with `CASE WHEN` and `GROUP BY`), statements longer than `query.max_inspected_sql_bytes` (default 256 KiB, `413 sql_too_long_to_inspect`), and calls to DuckDB functions that are not on the instance's function allowlist (`400 sql_function_not_allowed`). A table name that does not exist now answers like a table outside your stack.
 
 ### Added
 
@@ -1988,8 +1988,8 @@ Before a statement runs, Agnes parses it with DuckDB and checks every table and 
 | 400 | `sql_not_inspectable` | The statement cannot be checked (a `PIVOT`/`UNPIVOT` statement); rewrite it with `CASE WHEN` and `GROUP BY`. |
 | 400 | `sql_not_select`, `sql_multi_statement` | Not a single read-only `SELECT`. |
 | 413 | `sql_too_long_to_inspect` | Longer than `query.max_inspected_sql_bytes` (default 256 KiB). |
-| 403 | `sql_function_not_allowed` | `function` is not on the allowlist. |
-| 403 | `sql_file_reference` | A file or path used as a table. |
+| 400 | `sql_function_not_allowed` | `function` is not on the allowlist. |
+| 400 | `sql_file_reference` | A file or path used as a table. |
 | 400 | `sql_reference_not_found` | (admins) the table does not exist. |
 
 A table outside your stack, or one that does not exist, answers `403` with the same text as before.

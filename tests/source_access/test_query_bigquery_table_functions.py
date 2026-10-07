@@ -23,7 +23,7 @@ DIRECT_CALLS = [
 def test_api_query_refuses_direct_bigquery_extension_calls(passthrough, who, sql):  # noqa: F811
     r = passthrough.client.post("/api/query", json={"sql": sql}, headers=_auth(passthrough.seeded[who]))
 
-    assert r.status_code == 403, r.text
+    assert r.status_code == 400, r.text
     assert not any("bigquery_" in s.lower() for s in passthrough.analytics.fetched)
 
 
@@ -31,7 +31,7 @@ def test_api_query_refuses_direct_bigquery_extension_calls(passthrough, who, sql
 def test_direct_bigquery_extension_calls_are_refused_without_passthrough(seeded_app, sql):
     r = seeded_app["client"].post("/api/query", json={"sql": sql}, headers=_auth(seeded_app["analyst_token"]))
 
-    assert r.status_code == 403, r.text
+    assert r.status_code == 400, r.text
 
 
 @pytest.mark.parametrize("sql", ["SELECT bigquery_x FROM t", "SELECT 'bigquery_scan(' AS x"])

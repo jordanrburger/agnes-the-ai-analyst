@@ -10,12 +10,8 @@ from src.sql_gate.parse import ParsedSql, Refusal, parse_sql
 _EXTRACT_CATALOG_MESSAGE = (
     "query references an un-granted source catalog directly; use the granted table name (unqualified) instead"
 )
-CATALOG_UNAVAILABLE_HINT = (
-    "Agnes could not verify which data sources this query may reference; retry the query."
-)
-_FILE_MESSAGE = (
-    "Files and paths cannot be read in a query. Register the data as a table and query it by name."
-)
+CATALOG_UNAVAILABLE_HINT = "Agnes could not verify which data sources this query may reference; retry the query."
+_FILE_MESSAGE = "Files and paths cannot be read in a query. Register the data as a table and query it by name."
 _FUNCTION_MESSAGE = (
     "The function {name!r} is not allowed in a query. Functions that read files, list directories, inspect "
     "the engine, change settings or run SQL given as a string are refused; query registered views by name."
@@ -41,9 +37,25 @@ def _metadata_refusal() -> Refusal:
 
 
 def _not_in_stack(name: str) -> Refusal:
+    from src.query_error_hints import source_system_path_hint
     from src.rbac import table_not_in_stack_message
 
-    return Refusal("sql_reference_not_allowed", 403, table_not_in_stack_message(name), subject=name)
+    message = table_not_in_stack_message(name)
+    hint = source_system_path_hint(name)
+    return Refusal("sql_reference_not_allowed", 403, f"{message} {hint}" if hint else message, subject=name)
+
+
+def _unknown_relation(written: str, principal: GatePrincipal) -> Refusal:
+    from src.query_error_hints import unregistered_table_name_hint
+
+    if not principal.is_admin:
+        return _not_in_stack(written)
+    return Refusal(
+        "sql_reference_not_found",
+        400,
+        f"{written!r} does not exist on this instance. {unregistered_table_name_hint(written)}",
+        subject=written,
+    )
 
 
 def _relation_refusal(relation: ResolvedRelation, principal: GatePrincipal) -> Refusal | None:
@@ -53,16 +65,9 @@ def _relation_refusal(relation: ResolvedRelation, principal: GatePrincipal) -> R
     if place == "system":
         return _metadata_refusal()
     if place == "file":
-        return Refusal("sql_file_reference", 403, _FILE_MESSAGE, subject=relation.ref.written)
+        return Refusal("sql_file_reference", 400, _FILE_MESSAGE, subject=relation.ref.written)
     if place == "unknown":
-        if principal.is_admin:
-            return Refusal(
-                "sql_reference_not_found",
-                400,
-                f"{relation.ref.written!r} does not exist on this instance.",
-                subject=relation.ref.written,
-            )
-        return _not_in_stack(relation.ref.written)
+        return _unknown_relation(relation.ref.written, principal)
     if place == "remote":
         return principal.source_path_refusal(relation.catalog, relation.schema, relation.name)
     if principal.is_admin:
@@ -76,9 +81,7 @@ def _relation_refusal(relation: ResolvedRelation, principal: GatePrincipal) -> R
     return _not_in_stack(relation.ref.written)
 
 
-def authorize(
-    parsed: ParsedSql, resolved: Sequence[ResolvedRelation], principal: GatePrincipal
-) -> Refusal | None:
+def authorize(parsed: ParsedSql, resolved: Sequence[ResolvedRelation], principal: GatePrincipal) -> Refusal | None:
     if parsed.show_unqualified:
         return _metadata_refusal()
     for relation in resolved:
@@ -88,7 +91,7 @@ def authorize(
     for function in parsed.functions:
         if not function_allowed(function.name, function.kind):
             return Refusal(
-                "sql_function_not_allowed", 403, _FUNCTION_MESSAGE.format(name=function.name), subject=function.name
+                "sql_function_not_allowed", 400, _FUNCTION_MESSAGE.format(name=function.name), subject=function.name
             )
     return None
 

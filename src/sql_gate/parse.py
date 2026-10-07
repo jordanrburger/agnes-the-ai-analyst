@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
+import time
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -52,8 +54,23 @@ class ParsedSql:
     show_unqualified: bool
 
 
+logger = logging.getLogger(__name__)
+_SERIALIZE_WARNING_INTERVAL_SECONDS = 60.0
+_last_serialize_warning: float | None = None
+_WARNING_LOCK = threading.Lock()
+_monotonic = time.monotonic
 _CONN: duckdb.DuckDBPyConnection | None = None
 _CONN_LOCK = threading.Lock()
+
+
+def _warn_serialize_failure(exc: Exception) -> None:
+    global _last_serialize_warning
+    now = _monotonic()
+    with _WARNING_LOCK:
+        if _last_serialize_warning is not None and now - _last_serialize_warning < _SERIALIZE_WARNING_INTERVAL_SECONDS:
+            return
+        _last_serialize_warning = now
+    logger.warning("sql gate: parsing a statement failed; the statement was refused", exc_info=exc)
 
 
 def _connection() -> duckdb.DuckDBPyConnection:
@@ -138,11 +155,10 @@ def _walk(document: dict[str, Any]) -> ParsedSql:
             visible = visible | frozenset(earlier)
         node_type = node.get("type")
         if node_type == "BASE_TABLE":
-            catalog = str(node.get("catalog_name") or "").lower()
-            schema = str(node.get("schema_name") or "").lower()
-            name = str(node.get("table_name") or "").lower()
+            raw = tuple(str(node.get(key) or "") for key in ("catalog_name", "schema_name", "table_name"))
+            catalog, schema, name = (part.lower() for part in raw)
             if not (not catalog and not schema and name in visible):
-                relations.append(RelationRef(catalog, schema, name, _written(catalog, schema, name)))
+                relations.append(RelationRef(catalog, schema, name, _written(*raw)))
         elif node_type == "SHOW_REF" and node.get("show_type") == "SHOW_UNQUALIFIED":
             show_unqualified = True
         name = node.get("function_name")
@@ -165,7 +181,8 @@ def parse_sql(sql: str, *, max_bytes: int) -> ParsedSql | Refusal:
         )
     try:
         document = _serialize(sql)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        _warn_serialize_failure(exc)
         return Refusal("sql_not_inspectable", 400, _UNINSPECTABLE_MESSAGE)
     if not isinstance(document, dict):
         return Refusal("sql_not_inspectable", 400, _UNINSPECTABLE_MESSAGE)

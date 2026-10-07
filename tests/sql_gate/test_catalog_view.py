@@ -1,3 +1,5 @@
+import pytest
+
 from src.sql_gate.catalog_view import CatalogView, resolve
 from src.sql_gate.parse import RelationRef
 
@@ -68,9 +70,38 @@ def test_default_catalog_named_explicitly():
     assert _r("server", "main", "orders").place == "default"
 
 
-def test_file_like_names():
-    for name in ("x.parquet", "data/x.csv", "s3://b/k", "*.json", "f.csv.gz"):
-        assert _r("", "", name).place == "file", name
+@pytest.mark.parametrize(
+    "name",
+    [
+        "x.parquet",
+        "data/x.csv",
+        "data\\x",
+        "s3://b/k",
+        "https://example.com/data",
+        "*.json",
+        "part-?",
+        "part[12]",
+        "f.csv.gz",
+        "f.tsv",
+        "f.ndjson",
+        "f.jsonl.zst",
+        "f.txt",
+        "f.xlsx",
+        "f.arrow",
+        "f.avro",
+        "X.PARQUET",
+    ],
+)
+def test_file_like_names(name):
+    assert _r("", "", name).place == "file", name
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["in.c-model_02.bi_finance_revenue", "a.b", "orders.v2", "x.parquet_backup", "report.csv.old", "ns:name"],
+)
+def test_a_dotted_identifier_is_resolved_as_a_name_not_a_file(name):
+    assert _r("", "", name).place == "unknown", name
 
 
 def test_system_prefixed_names():

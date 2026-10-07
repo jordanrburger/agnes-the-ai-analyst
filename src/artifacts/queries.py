@@ -315,10 +315,6 @@ def _remote_reference(sql: str, remote_rows: list[dict[str, Any]]) -> str | None
       rather than refusing them, so a registered one runs remotely; refusing
       the shape outright here fails closed without a second copy of that
       gate, and an unregistered one would be refused at execution anyway.
-
-    Matching is textual, so a name inside a literal over-matches: refusing a
-    statement the author can rewrite beats running one on a warehouse the
-    artifact opted out of.
     """
     from app.api.query import _BACKTICK_FULL_PATH, KBC_PATH, SF_PATH, _dependency_reading
     from src.remote_engines import (

@@ -15,7 +15,10 @@ __all__ = ["REMOTE_ENGINE_TYPES", "CatalogSnapshotUnavailable", "CatalogView", "
 Place = Literal["default", "extract", "remote", "system", "file", "unknown"]
 _SYSTEM_SCHEMAS = frozenset({"information_schema", "pg_catalog"})
 _SYSTEM_NAME_PREFIXES = ("duckdb_", "sqlite_", "pragma_")
-_FILE_LIKE = re.compile(r"[./\\:*?]")
+_FILE_LIKE = re.compile(
+    r"[/\\*?\[]|://|\.(?:csv|tsv|parquet|json|ndjson|jsonl|txt|xlsx|arrow|avro)(?:\.(?:gz|zst))?$",
+    re.IGNORECASE,
+)
 REMOTE_ENGINE_TYPES = frozenset({"bigquery", "keboola", "snowflake", "uc_catalog"})
 _SYSTEM_CATALOGS = frozenset({"system", "temp", "memory"})
 _DUCKLAKE_METADATA_PREFIX = "__ducklake_metadata_"
