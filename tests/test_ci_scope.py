@@ -333,6 +333,22 @@ def test_code_no_test_names_falls_back_to_the_full_suite(repo: Path, impacted_ba
     assert "no test file names" in reason
 
 
+def test_untested_source_beside_a_test_edit_falls_back_to_the_full_suite(repo: Path, impacted_base: str) -> None:
+    head = _commit(
+        repo, {"src/lonely.py": "VALUE = 2\n", "tests/test_orders.py": "from src.orders import total\n\n"}, "mix"
+    )
+    scope, _, reason = decide(repo, impacted_base, head, impacted=True)
+    assert scope == FULL
+    assert reason == "no test file names src/lonely.py, so its tests cannot be targeted"
+
+
+def test_an_unnamed_asset_beside_a_targeted_change_stays_impacted(repo: Path, impacted_base: str) -> None:
+    head = _commit(
+        repo, {"src/orders.py": "def total():\n    return 2\n", "app/web/static/css/orders.css": "a {}\n"}, "asset"
+    )
+    assert decide(repo, impacted_base, head, impacted=True)[0] == IMPACTED
+
+
 def test_selection_over_the_runtime_cap_falls_back_to_the_full_suite(repo: Path, impacted_base: str) -> None:
     head = _commit(repo, {"tests/test_unrelated.py": 'NAME = "changed"\n'}, "heavy test")
     scope, _, reason = decide(repo, impacted_base, head, impacted=True)

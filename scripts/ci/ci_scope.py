@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from scripts.ci.shard_files import restrict, weights_for
-from scripts.dev.impacted_tests import select_for_paths
+from scripts.dev.impacted_tests import is_test_path, select_for_paths
 
 FULL = "full"
 DOCS = "docs"
@@ -184,10 +184,14 @@ def impacted_scope(repo_dir: Path, changed: list[str], code: list[str]) -> tuple
         return FULL, [], f"{outside} is outside the trees the impacted selector maps to tests"
     try:
         selected, reason = select_for_paths(repo_dir, changed)
+        if not selected and not all(path.startswith(WEB_ROOT) for path in code):
+            return FULL, [], f"impacted selector found no honest subset: {reason}"
+        sources = [path for path in code if path.endswith(".py") and not is_test_path(path)]
+        untested = next((path for path in sources if not select_for_paths(repo_dir, [path])[0]), None)
     except RuntimeError as error:
         return FULL, [], f"impacted selection failed: {error}"
-    if not selected and not all(path.startswith(WEB_ROOT) for path in code):
-        return FULL, [], f"impacted selector found no honest subset: {reason}"
+    if untested:
+        return FULL, [], f"no test file names {untested}, so its tests cannot be targeted"
     gates = [path for path in (*ALWAYS_RUN, *REPO_WIDE_GATES) if (repo_dir / path).is_file()]
     return IMPACTED, sorted({*selected, *gates}), f"impacted selector: {reason}"
 
