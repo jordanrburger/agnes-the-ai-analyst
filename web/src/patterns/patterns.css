@@ -286,7 +286,7 @@
   background: var(--ds-accent-danger-bg);
 }
 
-:where(#agnes-spa) .pattern-section__body [data-variant]:has([data-slot='alert-title']) {
+:where(#agnes-spa) .pattern-section__body [class~='tw:group/alert'] {
   padding: 10px 14px;
   border: 0;
   border-left: 3px solid var(--ds-accent-info-line);
@@ -294,17 +294,17 @@
   background: var(--ds-accent-info-bg);
 }
 
-:where(#agnes-spa) .pattern-section__body [data-variant='success']:has([data-slot='alert-title']) {
+:where(#agnes-spa) .pattern-section__body [class~='tw:group/alert'][data-variant='success'] {
   border-left-color: var(--ds-accent-success-line);
   background: var(--ds-accent-success-bg);
 }
 
-:where(#agnes-spa) .pattern-section__body [data-variant='warning']:has([data-slot='alert-title']) {
+:where(#agnes-spa) .pattern-section__body [class~='tw:group/alert'][data-variant='warning'] {
   border-left-color: var(--ds-accent-warn-line);
   background: var(--ds-accent-warn-bg);
 }
 
-:where(#agnes-spa) .pattern-section__body [data-variant='error']:has([data-slot='alert-title']) {
+:where(#agnes-spa) .pattern-section__body [class~='tw:group/alert'][data-variant='error'] {
   border-left-color: var(--ds-accent-danger-line);
   background: var(--ds-accent-danger-bg);
 }
