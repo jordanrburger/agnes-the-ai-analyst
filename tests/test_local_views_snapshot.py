@@ -45,7 +45,8 @@ def test_readonly_open_snapshots_views_before_remote_catalogs_attach(analytics_f
     seen_at_attach: list[set[str]] = []
 
     def fake_reattach(conn, extracts_dir, **kwargs):
-        seen_at_attach.append({r[0] for r in conn.execute(f"SELECT table_name FROM {LOCAL_VIEWS_SNAPSHOT}").fetchall()})
+        rows = conn.execute(f"SELECT table_name FROM {LOCAL_VIEWS_SNAPSHOT} WHERE table_type = 'VIEW'").fetchall()
+        seen_at_attach.append({r[0] for r in rows})
         return False
 
     monkeypatch.setattr(db_module, "_reattach_remote_extensions", fake_reattach)

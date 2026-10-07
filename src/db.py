@@ -3399,7 +3399,10 @@ def _reattach_remote_extensions(
 
 
 LOCAL_VIEWS_SNAPSHOT = "temp.main._agnes_local_views"
-_LOCAL_VIEWS_LISTING = "SELECT table_name FROM information_schema.tables WHERE table_type = 'VIEW'"
+_LOCAL_VIEWS_LISTING = (
+    "SELECT lower(table_catalog) AS table_catalog, lower(table_schema) AS table_schema, "
+    "table_name, table_type FROM information_schema.tables"
+)
 
 
 def snapshot_local_views(conn: duckdb.DuckDBPyConnection) -> None:
@@ -3413,12 +3416,24 @@ def snapshot_local_views(conn: duckdb.DuckDBPyConnection) -> None:
         )
 
 
-def local_view_names(conn) -> set[str]:
+def _local_listing(conn) -> list[tuple]:
     try:
-        rows = conn.execute(f"SELECT table_name FROM {LOCAL_VIEWS_SNAPSHOT}").fetchall()
-    except duckdb.CatalogException:
-        rows = conn.execute(_LOCAL_VIEWS_LISTING).fetchall()
-    return {row[0] for row in rows}
+        return conn.execute(
+            f"SELECT table_catalog, table_schema, table_name, table_type FROM {LOCAL_VIEWS_SNAPSHOT}"
+        ).fetchall()
+    except (duckdb.CatalogException, duckdb.BinderException):
+        return conn.execute(_LOCAL_VIEWS_LISTING).fetchall()
+
+
+def local_view_names(conn) -> set[str]:
+    return {name for (_catalog, _schema, name, kind) in _local_listing(conn) if kind == "VIEW"}
+
+
+def local_relations(conn) -> set[tuple[str, str, str, str]]:
+    return {
+        (catalog, schema, name.lower(), "view" if kind == "VIEW" else "table")
+        for (catalog, schema, name, kind) in _local_listing(conn)
+    }
 
 
 def discard_local_views_snapshot(conn) -> None:
