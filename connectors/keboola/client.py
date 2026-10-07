@@ -22,8 +22,12 @@ import pyarrow as pa
 import requests
 from kbcstorage.client import Client
 
-from cli.api_paths import encode_segment
-from connectors.keboola.storage_api import _coerce_rows_count, check_empty_sliced_manifest
+from connectors.keboola.storage_api import (
+    _coerce_rows_count,
+    check_empty_sliced_manifest,
+    storage_path_segment,
+    validate_storage_id,
+)
 
 from dataclasses import dataclass, field
 
@@ -196,7 +200,7 @@ class KeboolaClient:
 
         try:
             # Keboola API call
-            table_detail = self.client.tables.detail(table_id)
+            table_detail = self.client.tables.detail(validate_storage_id(table_id))
 
             # Get column metadata - for alias tables it's in sourceTable.columnMetadata
             column_metadata = table_detail.get("columnMetadata", {})
@@ -241,7 +245,7 @@ class KeboolaClient:
         `_coerce_rows_count` classify it.
         """
         try:
-            return _coerce_rows_count(self.client.tables.detail(table_id).get("rowsCount"))
+            return _coerce_rows_count(self.client.tables.detail(validate_storage_id(table_id)).get("rowsCount"))
         except Exception as e:
             logger.warning(f"Could not read rowsCount for {table_id}: {e}")
             return None
@@ -478,7 +482,7 @@ class KeboolaClient:
             try:
                 # API: export_to_file(table_id, path_name, limit, file_format, changed_since, changed_until, columns, ...)
                 self.client.tables.export_to_file(
-                    table_id=table_id,
+                    table_id=validate_storage_id(table_id),
                     path_name=str(temp_dir),
                     changed_since=changed_since,  # For incremental sync
                     changed_until=changed_until,  # For chunked initial load
@@ -578,7 +582,7 @@ class KeboolaClient:
 
         try:
             # 1. Start async export job
-            export_url = f"{self.url}/v2/storage/tables/{encode_segment(table_id)}/export-async"
+            export_url = f"{self.url}/v2/storage/tables/{storage_path_segment(table_id)}/export-async"
             logger.debug(f"Starting async export: {export_url}")
 
             response = requests.post(export_url, headers=headers, data=payload)
@@ -593,7 +597,7 @@ class KeboolaClient:
             logger.debug(f"Export job started: {job_id}")
 
             # 2. Poll for job completion
-            job_url = f"{self.url}/v2/storage/jobs/{encode_segment(str(job_id))}"
+            job_url = f"{self.url}/v2/storage/jobs/{storage_path_segment(str(job_id))}"
             max_wait = 600  # 10 minutes
             poll_interval = 2  # seconds
             elapsed = 0
@@ -626,17 +630,17 @@ class KeboolaClient:
             file_id = file_info.get("id")
 
             if not file_id:
-                raise ValueError(f"No file ID in job results: {job_status}")
+                raise ValueError(f"No file ID in results of Storage API job {job_id}")
 
             # Get file download URL with federation token for GCS credentials
-            file_url = f"{self.url}/v2/storage/files/{encode_segment(str(file_id))}?federationToken=1"
+            file_url = f"{self.url}/v2/storage/files/{storage_path_segment(str(file_id))}?federationToken=1"
             file_response = requests.get(file_url, headers=headers)
             file_response.raise_for_status()
             file_data = file_response.json()
 
             download_url = file_data.get("url")
             if not download_url:
-                raise ValueError(f"No download URL in file data: {file_data}")
+                raise ValueError(f"No download URL for Storage API file {file_id}")
 
             # Extract GCS credentials if available (for sliced files)
             gcs_credentials = file_data.get("gcsCredentials", {})
@@ -744,7 +748,7 @@ class KeboolaClient:
                             outfile.write(b"\n")
             else:
                 # Single file download
-                logger.debug(f"Downloading from: {download_url}")
+                logger.debug(f"Downloading Storage API file {file_id}")
                 download_response = requests.get(download_url, stream=True)
                 download_response.raise_for_status()
 
@@ -812,7 +816,7 @@ class KeboolaClient:
             for bucket in self.client.buckets.list():
                 bucket_id = bucket["id"]
                 try:
-                    bucket_tables = self.client.buckets.list_tables(bucket_id, include="columns")
+                    bucket_tables = self.client.buckets.list_tables(validate_storage_id(bucket_id), include="columns")
                     for t in bucket_tables:
                         t.setdefault("bucket", bucket)
                     raw_tables.extend(bucket_tables)

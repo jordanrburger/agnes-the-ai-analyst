@@ -1958,3 +1958,27 @@ class TestFilteredEmptySlicedExport:
         dest = _run_csv_site_filtered(c, tmp_path, "in.c-forms.answers", ExportFilter(columns=["status", "id"]))
 
         assert dest.read_text(encoding="utf-8") == "status,id\n"
+
+
+@pytest.mark.parametrize("identifier", ["", ".", ".."])
+def test_storage_path_segment_refuses_dot_segments(identifier):
+    from connectors.keboola.storage_api import storage_path_segment
+
+    with pytest.raises(ValueError):
+        storage_path_segment(identifier)
+
+
+@pytest.mark.parametrize("identifier", ["in.c-main.orders", "order_id", "net-amount", "12345"])
+def test_storage_ids_are_unchanged(identifier):
+    from connectors.keboola.storage_api import storage_path_segment, validate_storage_id
+
+    assert validate_storage_id(identifier) == identifier
+    assert storage_path_segment(identifier) == identifier
+
+
+@pytest.mark.parametrize("identifier", ["..", "a/b", "a?b", "a#b", "a%2Fb", "a\\b", "a\nb"])
+def test_validate_storage_id_refuses_unsafe_ids(identifier):
+    from connectors.keboola.storage_api import validate_storage_id
+
+    with pytest.raises(ValueError):
+        validate_storage_id(identifier)

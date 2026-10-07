@@ -695,6 +695,27 @@ class StorageApiError(RuntimeError):
         self.body = body
 
 
+_UNSAFE_STORAGE_ID_CHARS = frozenset("/?#%\\")
+
+
+def validate_storage_id(value: Any) -> str:
+    raw = str(value)
+    if (
+        raw in ("", ".", "..")
+        or any(char in _UNSAFE_STORAGE_ID_CHARS for char in raw)
+        or any(ord(char) < 32 or ord(char) == 127 for char in raw)
+    ):
+        raise ValueError(f"invalid Keboola Storage API identifier: {raw!r}")
+    return raw
+
+
+def storage_path_segment(value: Any) -> str:
+    raw = str(value)
+    if raw in ("", ".", ".."):
+        raise ValueError(f"invalid Keboola Storage API identifier: {raw!r}")
+    return encode_segment(raw)
+
+
 def redact_storage_token(text: str, token: str | None, limit: int) -> str:
     redacted = str(text)
     if token:
@@ -877,7 +898,7 @@ class KeboolaStorageClient:
         """POST /v2/storage/tables/{table_id}/export-async — kicks off the
         async export and returns the job resource. Caller polls `job.id`
         via `wait_for_job` to find the file id when status='success'."""
-        return self._post(f"/tables/{encode_segment(table_id)}/export-async", data=params)
+        return self._post(f"/tables/{storage_path_segment(table_id)}/export-async", data=params)
 
     def get_table_info(self, table_id: str) -> dict:
         """GET /v2/storage/tables/{table_id} — full table metadata.
@@ -887,7 +908,7 @@ class KeboolaStorageClient:
         consumed by the metadata provider today. Raises `StorageApiError`
         on 4xx/5xx — caller decides whether to soften to `None`.
         """
-        return self._get(f"/tables/{encode_segment(table_id)}")
+        return self._get(f"/tables/{storage_path_segment(table_id)}")
 
     def verify_token(self) -> dict:
         """GET /v2/storage/tokens/verify — token metadata including
@@ -905,7 +926,7 @@ class KeboolaStorageClient:
         can read; the admin table-picker's fallback listing uses it to render
         bucket name/stage when the project-wide ``/buckets`` listing is not
         available to the token."""
-        return self._get(f"/buckets/{encode_segment(bucket_id)}")
+        return self._get(f"/buckets/{storage_path_segment(bucket_id)}")
 
     # ---- discovery: buckets + tables ---------------------------------------
     #
@@ -927,7 +948,7 @@ class KeboolaStorageClient:
         when `bucket_id` is given) — table metadata including nested
         `bucket` info, `rowsCount`, `dataSizeBytes`.
         """
-        path = f"/buckets/{encode_segment(bucket_id)}/tables" if bucket_id else "/tables"
+        path = f"/buckets/{storage_path_segment(bucket_id)}/tables" if bucket_id else "/tables"
         return self._get_list(path)
 
     def _get_list(self, path: str) -> List[dict]:
@@ -972,7 +993,7 @@ class KeboolaStorageClient:
         deadline = time.monotonic() + timeout
         interval = poll_interval
         while time.monotonic() < deadline:
-            job = self._get(f"/jobs/{encode_segment(str(job_id))}")
+            job = self._get(f"/jobs/{storage_path_segment(str(job_id))}")
             status = job.get("status")
             if status == "success":
                 return job
@@ -995,7 +1016,7 @@ class KeboolaStorageClient:
         file metadata plus a presigned URL (`url`) usable directly via HTTP
         without any cloud SDK. For sliced exports the `url` resolves to a
         manifest JSON listing the per-slice signed URLs."""
-        return self._get(f"/files/{encode_segment(str(file_id))}", params={"federationToken": 1})
+        return self._get(f"/files/{storage_path_segment(str(file_id))}", params={"federationToken": 1})
 
     def download_file(
         self,

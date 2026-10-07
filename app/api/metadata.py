@@ -94,7 +94,12 @@ async def push_metadata_to_source(
     # `/v2/storage/tables/orders/columns/...` with no bucket at all. The exact
     # inverse of the doubled-prefix bug this PR fixes, and it only ever worked on
     # the rows that were themselves wrong (Devin Review on #1189).
-    from connectors.keboola.storage_api import normalize_source_table, redact_storage_token
+    from connectors.keboola.storage_api import (
+        normalize_source_table,
+        redact_storage_token,
+        storage_path_segment,
+        validate_storage_id,
+    )
 
     _bucket = table.get("bucket") or ""
     _bare = normalize_source_table(_bucket, table.get("source_table") or table_id)
@@ -119,8 +124,10 @@ async def push_metadata_to_source(
     async with httpx.AsyncClient() as client:
         for col in columns:
             column_name = col["column_name"]
-            if not re.fullmatch(r"[A-Za-z0-9_-]+", column_name):
-                errors.append(f"{column_name}: not a valid Keboola column name")
+            try:
+                column_segment = storage_path_segment(validate_storage_id(column_name))
+            except ValueError:
+                errors.append(f"{column_name!r}: not a valid Keboola column name")
                 continue
             metadata_payload = []
 
@@ -132,10 +139,7 @@ async def push_metadata_to_source(
             if not metadata_payload:
                 continue
 
-            endpoint = (
-                f"{stack_url}/v2/storage/tables/{encode_segment(source_table)}"
-                f"/columns/{encode_segment(column_name)}/metadata"
-            )
+            endpoint = f"{stack_url}/v2/storage/tables/{encode_segment(source_table)}/columns/{column_segment}/metadata"
             try:
                 resp = await client.post(
                     endpoint,
@@ -154,10 +158,14 @@ async def push_metadata_to_source(
                     if isinstance(error_body, dict):
                         for key in ("code", "exceptionId"):
                             value = error_body.get(key)
-                            if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9._:-]{1,100}", value):
+                            if (
+                                isinstance(value, str)
+                                and re.fullmatch(r"[A-Za-z0-9._:-]{1,100}", value)
+                                and (not token or token not in value)
+                            ):
                                 error_identifiers.append(f"{key}={value}")
                     detail = f" ({', '.join(error_identifiers)})" if error_identifiers else ""
-                    errors.append(f"{column_name}: HTTP {resp.status_code}{detail}")
+                    errors.append(f"{column_name}: {resp.status_code}{detail}")
                     logger.warning(
                         "metadata push failed for column %s on %s with HTTP %s: %s",
                         column_name,
@@ -167,7 +175,7 @@ async def push_metadata_to_source(
                     )
             except httpx.RequestError as e:
                 error_type = type(e).__name__
-                errors.append(f"{column_name}: request failed ({error_type})")
+                errors.append(f"{column_name}: request error — {error_type}")
                 logger.warning(
                     "metadata push failed for column %s on %s: request failed (%s)",
                     column_name,
