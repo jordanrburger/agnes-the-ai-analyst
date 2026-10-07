@@ -540,19 +540,19 @@ def _area_people() -> dict:
         "groups": len(groups),
         "covered": covered_count,
         "uncovered": len(active_users) - covered_count,
-        "delivers_to_person": _delivers_to_a_person(active_users, grants, everyone_ids, admin_members),
+        **_delivery(active_users, grants, everyone_ids, admin_members),
     }
 
 
 _DELIVERY_CONFIRMATIONS = 3
 
 
-def _delivers_to_a_person(
+def _delivery(
     active_users: list[dict],
     grants: list[dict],
     everyone_ids: set[str],
     admin_members: set[str],
-) -> bool:
+) -> dict:
     from app.instance_config import get_stack_auto_membership
     from app.resource_types import ResourceType
     from app.services.stack_resolver import HIDDEN_STATUSES, UNDELIVERABLE_STATUSES, StackResolver
@@ -573,6 +573,7 @@ def _delivers_to_a_person(
     subscriptions = user_stack_subscriptions_repo()
 
     candidates: set[str] = set()
+    reaching_packages: set[str] = set()
     for grant in grants:
         if grant["resource_id"] not in deliverable:
             continue
@@ -582,15 +583,20 @@ def _delivers_to_a_person(
             audience = {m["id"] for m in members.list_members_for_group(grant["group_id"])} & people
         if grant.get("requirement") != "required" and not auto_membership:
             audience &= set(subscriptions.list_users_subscribed_to("data_package", grant["resource_id"]))
-        candidates |= audience
-        if len(candidates) >= _DELIVERY_CONFIRMATIONS:
-            break
+        if audience:
+            candidates |= audience
+            reaching_packages.add(grant["resource_id"])
 
     resolver = StackResolver()
-    return any(
+    delivered = any(
         any(entry.id in deliverable for entry in resolver.stack(uid, ResourceType.DATA_PACKAGE))
         for uid in sorted(candidates)[:_DELIVERY_CONFIRMATIONS]
     )
+    return {
+        "delivers_to_person": delivered,
+        "reached_people": len(candidates) if delivered else 0,
+        "reached_packages": len(reaching_packages) if delivered else 0,
+    }
 
 
 def _area_access() -> dict:
@@ -863,7 +869,8 @@ def _build_steps(data: Optional[dict], people: Optional[dict], access: Optional[
     ]
 
     chain_ok = all(s["done"] for s in steps) and bool(p.get("delivers_to_person"))
-    reach = min(p.get("covered", 0), p.get("people", 0))
+    reached_people = p.get("reached_people", 0)
+    reached_packages = p.get("reached_packages", 0)
     steps.append(
         _step(
             "verify",
@@ -872,21 +879,19 @@ def _build_steps(data: Optional[dict], people: Optional[dict], access: Optional[
             # makes this row a "could not be checked", never a green tick.
             area=(access if None not in (data, people, access) else None),
             done=chain_ok,
-            # Reports what HAS reached people even while the step is open —
-            # "nothing has reached anyone" would be a plain falsehood on an
-            # instance whose only unfinished step is "invite your team".
             detail=(
-                f"{reach} {_plural(reach, 'person', 'people')} can pull "
-                f"{a.get('shared', 0)} {_plural(a.get('shared', 0), 'package', 'packages')}"
+                f"{reached_people} {_plural(reached_people, 'person', 'people')} besides admins "
+                f"{_plural(reached_people, 'gets', 'get')} "
+                f"{reached_packages} {_plural(reached_packages, 'package', 'packages')}"
                 f"{'.' if chain_ok else ' so far.'}"
-                if reach and a.get("shared")
-                else "Nothing has reached anyone yet."
+                if p.get("delivers_to_person")
+                else "No package has reached anyone besides admins yet."
             ),
             why=(
                 "Simulate a person to see the instance exactly as their groups leave it — the packages, "
                 "tools and library they get — before they tell you something is missing."
             ),
-            facts=[{"n": reach, "label": "reached"}],
+            facts=[{"n": reached_people, "label": "reached"}],
             # The Simulate LENS, not the Access workspace: Simulate is a real
             # URL (`?lens=simulate`), and a CTA that says "Simulate a person"
             # while landing on the grant editor is the one broken promise this

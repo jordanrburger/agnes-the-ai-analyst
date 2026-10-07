@@ -101,7 +101,15 @@ class TestChainShape:
             "packages_with_tables": 2,
             "unpackaged": 0,
         }
-        base_people = {"people": 12, "groups": 4, "covered": 12, "uncovered": 0, "delivers_to_person": True}
+        base_people = {
+            "people": 12,
+            "groups": 4,
+            "covered": 12,
+            "uncovered": 0,
+            "delivers_to_person": True,
+            "reached_people": 9,
+            "reached_packages": 2,
+        }
         base_access = {"packages": 3, "shared": 3, "unshared": 0, "grants": 3, "groups_granted": 2}
         monkeypatch.setattr(admin_dashboard, "_area_data", lambda: {**base_data, **(data or {})})
         monkeypatch.setattr(admin_dashboard, "_area_people", lambda: {**base_people, **(people or {})})
@@ -123,7 +131,7 @@ class TestChainShape:
         assert steps["share"]["health"]["level"] == "warn"
 
     def test_verify_stays_open_while_only_admins_are_reached(self, monkeypatch):
-        self._areas(monkeypatch, people={"delivers_to_person": False})
+        self._areas(monkeypatch, people={"delivers_to_person": False, "reached_people": 0, "reached_packages": 0})
         steps = {s["key"]: s for s in resolve_journey()["setup"]["steps"]}
         assert all(steps[k]["done"] for k in _STEPS[:-1])
         assert steps["verify"]["done"] is False
@@ -192,6 +200,18 @@ class TestChainShape:
 
         monkeypatch.setattr(instance_config, "get_stack_auto_membership", lambda: True)
         assert self._delivers_after_adding("analyst1", requirement="available") is True
+
+    @staticmethod
+    def _verify_detail() -> str:
+        return {s["key"]: s for s in resolve_journey()["setup"]["steps"]}["verify"]["detail"]
+
+    def test_verify_detail_counts_the_people_a_package_reaches(self, seeded_app):
+        assert self._delivers_after_adding("analyst1") is True
+        assert self._verify_detail().startswith("1 person besides admins gets 1 package")
+
+    def test_verify_detail_does_not_claim_a_draft_reaches_anyone(self, seeded_app):
+        assert self._delivers_after_adding("analyst1", status="draft") is False
+        assert self._verify_detail() == "No package has reached anyone besides admins yet."
 
     def test_stack_resolution_is_bounded_however_many_people_are_granted(self, seeded_app, monkeypatch):
         from app.services import stack_resolver
