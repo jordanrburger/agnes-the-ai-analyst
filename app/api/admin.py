@@ -2369,6 +2369,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # refuses the rest, `content_export` included.
     "observability",
     "data_apps",
+    "query",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -2592,6 +2593,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "observability": "live",  # its one editable leaf, otlp.endpoint, is read per span and per export batch (src/observability/otel.py::configured_endpoint -> get_value), and the exporter rebuilds itself when it changed
     "jira": "live",
     "group_sources": "live",
+    "query": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
     # --- restart: something under the section is built once at boot and
@@ -3178,6 +3180,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "answering (0-120; 0 = do not wait). Serving in time answers running; still "
                 "starting answers 202 deploying; a container that exits answers 502. Read fresh "
                 "on every deploy, so a save applies without a restart."
+            ),
+        },
+    },
+    "query": {
+        "max_sql_bytes": {
+            "kind": "int",
+            "default": 1_048_576,
+            "hint": (
+                "Largest SQL text, in bytes, that /api/query, /api/query/hybrid, /api/v2/scan "
+                "(where and from_query) and an access-policy body accept. Longer text is refused "
+                "with 413 sql_too_long before any parsing, so one oversized statement cannot tie up "
+                "the server. Default 1048576 (1 MiB). Read on every request; a save applies without "
+                "a restart."
             ),
         },
     },
