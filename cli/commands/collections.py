@@ -15,6 +15,7 @@ Commands:
 from __future__ import annotations
 
 import json as json_lib
+import time
 from pathlib import Path
 from typing import NoReturn
 
@@ -563,6 +564,71 @@ def reingest_file(
         typer.echo(str(exc), err=True)
         raise typer.Exit(1)
     typer.echo(f"reingest queued: {out.get('file_id', file_id)} status={out.get('processing_status', '?')}")
+
+
+_REINDEX_POLL_S = 3.0
+_REINDEX_WAIT_S = 20 * 60
+_REINDEX_SIZE_NOTES = {
+    "notice": "Reindexing it may take several minutes. A subfolder is faster.",
+    "warning": "Reindexing it may take hours. Reindex a subfolder instead if you can.",
+}
+
+
+def _reindex_status_line(status: dict) -> str:
+    counts = status.get("counts") or {}
+    line = f"{status['job_id']}  {status['state']}  {status.get('path', '')}"
+    if counts:
+        line += (
+            f"  indexed={counts['files_indexed']} unchanged={counts['files_unchanged']}"
+            f" removed={counts['files_removed']} failed={counts['files_failed']} withheld={counts['files_withheld']}"
+        )
+    if status.get("error"):
+        line += f"  error={status['error']}"
+    if status.get("up_to_date_as_of"):
+        line += f"  up_to_date_as_of={status['up_to_date_as_of']}"
+    return line
+
+
+@collections_app.command("reindex-folder")
+def reindex_folder(
+    collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
+    path: str = typer.Argument("", help="Folder path inside the SharePoint library, e.g. Projects/Aurora"),
+    job: str = typer.Option("", "--job", help="Show (or --wait for) an earlier reindex instead of starting one"),
+    wait: bool = typer.Option(False, "--wait", help="Wait until the reindex has finished"),
+    as_json: bool = typer.Option(False, "--json", help="Print the API response as JSON"),
+):
+    """Reindex one SharePoint folder of a collection now, apart from the background sync (any reader of the collection)."""
+    base = f"/api/collections/{encode_segment(collection_id)}/folder-reindex"
+    if not job and not path:
+        typer.echo("Give a folder path to reindex, or --job <id> to follow an earlier reindex.", err=True)
+        raise typer.Exit(2)
+    try:
+        if not job:
+            queued = api_post_json(base, {"path": path})
+            job = queued["job_id"]
+            if not as_json:
+                typer.echo(f"reindex queued: {job}  about {queued['files_in_folder']:,} file(s) in {path}")
+                if queued.get("size_level"):
+                    typer.echo(_REINDEX_SIZE_NOTES[queued["size_level"]])
+        status = api_get_json(f"{base}/{encode_segment(job)}")
+        deadline = time.monotonic() + _REINDEX_WAIT_S
+        while wait and status["state"] in ("queued", "running") and time.monotonic() < deadline:
+            time.sleep(_REINDEX_POLL_S)
+            status = api_get_json(f"{base}/{encode_segment(job)}")
+    except V2ClientError as exc:
+        typer.echo(str(exc), err=True)
+        if "folder_not_reindexable" in str(exc):
+            typer.echo(
+                f"The folder must be shown by the collection: check it with `agnes collections show {collection_id}`.",
+                err=True,
+            )
+        raise typer.Exit(1) from None
+    if as_json:
+        typer.echo(json_lib.dumps(status, indent=2))
+    else:
+        typer.echo(_reindex_status_line(status))
+    if status["state"] == "failed":
+        raise typer.Exit(1)
 
 
 # ---------------------------------------------------------------------------

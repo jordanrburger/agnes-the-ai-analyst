@@ -21128,6 +21128,195 @@
         "title": "FinanceSharingBody",
         "type": "object"
       },
+      "FolderReindexCounts": {
+        "properties": {
+          "files_failed": {
+            "title": "Files Failed",
+            "type": "integer"
+          },
+          "files_indexed": {
+            "title": "Files Indexed",
+            "type": "integer"
+          },
+          "files_removed": {
+            "title": "Files Removed",
+            "type": "integer"
+          },
+          "files_seen": {
+            "title": "Files Seen",
+            "type": "integer"
+          },
+          "files_unchanged": {
+            "title": "Files Unchanged",
+            "type": "integer"
+          },
+          "files_withheld": {
+            "title": "Files Withheld",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "files_seen",
+          "files_indexed",
+          "files_unchanged",
+          "files_failed",
+          "files_removed",
+          "files_withheld"
+        ],
+        "title": "FolderReindexCounts",
+        "type": "object"
+      },
+      "FolderReindexQueued": {
+        "properties": {
+          "files_in_folder": {
+            "title": "Files In Folder",
+            "type": "integer"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "size_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "notice",
+                  "warning"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Level"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "state",
+          "files_in_folder",
+          "size_level"
+        ],
+        "title": "FolderReindexQueued",
+        "type": "object"
+      },
+      "FolderReindexRequest": {
+        "properties": {
+          "path": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "FolderReindexRequest",
+        "type": "object"
+      },
+      "FolderReindexStatus": {
+        "properties": {
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FolderReindexCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "up_to_date_as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Up To Date As Of"
+          }
+        },
+        "required": [
+          "job_id",
+          "state",
+          "path",
+          "started_at",
+          "finished_at",
+          "counts",
+          "error",
+          "up_to_date_as_of"
+        ],
+        "title": "FolderReindexStatus",
+        "type": "object"
+      },
       "FollowUpIn": {
         "description": "One follow-up: the prompt and the typed catalog refs it applies to\n(``table:<id>``, ``metric:<id>``, ``glossary:<term>``, ``document:<name>``).",
         "properties": {
@@ -90448,6 +90637,167 @@
           }
         },
         "summary": "Reingest File",
+        "tags": [
+          "collections"
+        ]
+      }
+    },
+    "/api/collections/{collection_id}/folder-reindex": {
+      "post": {
+        "description": "Queue a reindex of one SharePoint folder of a collection. It runs apart from the connection's\nbackground sync: new and changed files are indexed and files deleted from the folder are removed.\nEvery refusal answers the same 404, so the endpoint cannot be used to probe for folders.",
+        "operationId": "request_folder_reindex_api_collections__collection_id__folder_reindex_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FolderReindexRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderReindexQueued"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "an agent or co-session principal cannot request a folder reindex yet"
+          },
+          "404": {
+            "description": "the path is not a folder of this collection that can be reindexed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "the instance runs the DuckDB app-state backend"
+          },
+          "502": {
+            "description": "SharePoint did not answer"
+          }
+        },
+        "summary": "Request Folder Reindex",
+        "tags": [
+          "collections"
+        ]
+      }
+    },
+    "/api/collections/{collection_id}/folder-reindex/{job_id}": {
+      "get": {
+        "description": "Progress of a folder reindex requested through this collection, and how current the folder is.",
+        "operationId": "get_folder_reindex_api_collections__collection_id__folder_reindex__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderReindexStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "no folder reindex with this id was requested through this collection"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Folder Reindex",
         "tags": [
           "collections"
         ]

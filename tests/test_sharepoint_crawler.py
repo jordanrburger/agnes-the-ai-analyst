@@ -17,6 +17,7 @@ wrappers exist to provide.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import json
 import logging
@@ -876,7 +877,14 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
         monkeypatch.setattr("src.repositories.corpus_files_repo", lambda: _FakeCfRepo())
 
         ingestor = crawler._Ingestor.__new__(crawler._Ingestor)
-        ingestor._sources_repo = type("R", (), {"resolve": staticmethod(lambda *a, **kw: None)})()
+        ingestor._sources_repo = type(
+            "R",
+            (),
+            {
+                "resolve": staticmethod(lambda *a, **kw: None),
+                "ingest_lock": staticmethod(lambda *a, **kw: contextlib.nullcontext()),
+            },
+        )()
 
         with pytest.raises(RuntimeError, match="ingest_error: NUL byte"):
             ingestor.ingest(
@@ -905,7 +913,14 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
         monkeypatch.setattr("src.repositories.corpus_files_repo", _boom)
 
         ingestor = crawler._Ingestor.__new__(crawler._Ingestor)
-        ingestor._sources_repo = type("R", (), {"resolve": staticmethod(lambda *a, **kw: None)})()
+        ingestor._sources_repo = type(
+            "R",
+            (),
+            {
+                "resolve": staticmethod(lambda *a, **kw: None),
+                "ingest_lock": staticmethod(lambda *a, **kw: contextlib.nullcontext()),
+            },
+        )()
 
         file_id, was_new = ingestor.ingest(
             collection_id="col1",
@@ -5696,6 +5711,7 @@ class FakeRunsRepo:
         #: closed something, for tests that want to see the log line fire.
         self.abandon_returns: List[str] = []
         self.bump_parent_calls: List[str] = []
+        self.partial_reruns: set = set()
         #: parent_run_id -> {"shards_done": int, "shards_total": int|None}
         #: — mirrors `ExtractionRunsPgRepository.finish_shard`'s return.
         self.shards: Dict[str, Dict[str, Any]] = {}
@@ -5747,6 +5763,17 @@ class FakeRunsRepo:
 
     def finish(self, run_id, **kwargs):
         self.finished.append({"run_id": run_id, **kwargs})
+
+    def get(self, run_id):
+        finished = [f for f in self.finished if f["run_id"] == run_id]
+        return {
+            "id": run_id,
+            "status": finished[-1].get("status") if finished else "running",
+            "report": {"partial_shard_rerun": True} if run_id in self.partial_reruns else {},
+        }
+
+    def mark_partial_shard_rerun(self, run_id):
+        self.partial_reruns.add(run_id)
 
     def abandon_stale_running(self, connection_id):
         self.abandon_calls.append(connection_id)
@@ -11346,6 +11373,9 @@ class TestIngestorDatabaseBound:
 
             self.seen.append(db_pg._statement_bound_ms.get())
             return None
+
+        def ingest_lock(self, collection_id, stable_id):
+            return contextlib.nullcontext()
 
     def _ingestor(self) -> tuple[Any, "TestIngestorDatabaseBound._RecordingSources"]:
         sources = self._RecordingSources()

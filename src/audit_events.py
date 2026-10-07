@@ -1307,6 +1307,11 @@ CATALOG: dict[str, AuditEvent] = {
     "collection.file_move": AuditEvent(
         "collection.file_move", "mutation", "A file was moved between knowledge collections."
     ),
+    "collection.folder_reindex_requested": AuditEvent(
+        "collection.folder_reindex_requested",
+        "mutation",
+        "A folder of a SharePoint-fed knowledge collection was queued for reindexing.",
+    ),
     "collection.file_reingest": AuditEvent(
         "collection.file_reingest", "mutation", "A knowledge collection file was queued for re-ingestion."
     ),

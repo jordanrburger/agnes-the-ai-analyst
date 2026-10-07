@@ -624,6 +624,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # POST /api/semantic-models/apply + `agnes semantic-model apply`.
     "apply_semantic_model",
     "collections_reingest",
+    "collection_folder_reindex",
+    "collection_folder_reindex_status",
     # Node graph over Collections — query surface (build order step 6,
     # docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md
     # §12). Triple-surface with POST /api/graph/search, POST
@@ -3237,6 +3239,57 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/collections/{_path_segment(collection_id)}/files/{_path_segment(file_id)}/reingest",
                 json={},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def collection_folder_reindex(collection_id: str, path: str) -> dict:
+        """Reindex one SharePoint folder of a Collection now, apart from the connection's background sync.
+
+        Use when a user says files they just added to (or deleted from) a
+        SharePoint folder are missing from a Collection. New and changed files
+        in the folder and its subfolders are indexed, and files deleted from it
+        are removed. Any reader of the Collection may ask for it. Before you
+        start, tell the user how many files the folder holds when
+        ``files_in_folder`` is large (``size_level`` "notice": several minutes;
+        "warning": hours, suggest a subfolder). Follow the job with
+        ``collection_folder_reindex_status``. A 404 ``folder_not_reindexable``
+        means the path is not a folder this Collection already shows.
+
+        Args:
+            collection_id: Collection id from ``collections_list`` (``col_...``).
+            path: Folder path inside the SharePoint library, as the Collection
+                shows it in file paths (e.g. ``Projects/Aurora``).
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/collections/{_path_segment(collection_id)}/folder-reindex",
+                json={"path": path},
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def collection_folder_reindex_status(collection_id: str, job_id: str) -> dict:
+        """State of a folder reindex started with ``collection_folder_reindex``.
+
+        ``state`` is queued, running, done or failed; ``counts`` (when done)
+        say how many files were indexed, unchanged, removed, failed or
+        withheld for their own permissions; ``up_to_date_as_of`` is the start
+        of the latest sync or reindex that covered the folder.
+
+        Args:
+            collection_id: The Collection the reindex was requested through.
+            job_id: ``job_id`` returned by ``collection_folder_reindex``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/collections/{_path_segment(collection_id)}/folder-reindex/{_path_segment(job_id)}",
                 headers=headers_fn(),
                 timeout=30,
             )
