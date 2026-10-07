@@ -330,8 +330,8 @@ you found:
   conversation copies the whole thing — your questions, the answers and the
   steps {{ brand }} took — as text you can paste into an email, a document
   or a ticket. This is also the most useful thing to send someone who is
-  helping you with a wrong or confusing answer. On a phone it's in the ⋮ menu
-  at the top right of the conversation.
+  helping you with a wrong or confusing answer. On a phone it's in the
+  conversation's ⋮ menu.
 - **Share the result, not the chat.** Save a file to your
   [Library](/library) and share it from there (see
   [Finding and adding data](/documentation/finding-data)), or publish it as
