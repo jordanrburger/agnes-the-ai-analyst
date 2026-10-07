@@ -1369,9 +1369,13 @@ class KaiEngineHandle:
                     notes.append(sandbox_uploads.sidecar_note(plan.sidecars))
                 if plan.failed:
                     notes.append(sandbox_uploads.undeliverable_note([e.name for e in plan.failed]))
+                if plan.unreadable:
+                    notes.append(sandbox_uploads.unreadable_note([e.name for e in plan.unreadable]))
+                if plan.deferred:
+                    notes.append(sandbox_uploads.deferred_note([e.name for e in plan.deferred]))
                 if notes:
                     text = "\n\n".join([text, *notes])
-                unreported = [*(s.source for s in plan.sidecars), *plan.failed]
+                unreported = [*(s.source for s in plan.sidecars), *plan.failed, *plan.unreadable]
         return parts, text, ship, unreported
 
     async def _run_turn(self, text: str) -> None:
