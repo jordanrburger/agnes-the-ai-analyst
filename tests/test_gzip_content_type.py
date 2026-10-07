@@ -1,10 +1,3 @@
-"""GZip is decided by the response's content type, never by the request path.
-
-The eighth path on the old skip list was the one that was missing: a 58.8 GB
-knowledge artifact (``application/octet-stream``) was gzipped at level 9 on the
-event loop for every ``agnes pull``. A content-type policy cannot miss a route.
-"""
-
 from __future__ import annotations
 
 import pytest
@@ -16,12 +9,15 @@ from starlette.testclient import TestClient
 
 _BIG = b"x" * 8192
 _DUCK = bytes(range(256)) * 64
+_TEXT = b"".join(b"line %05d\n" % i for i in range(1000))
 _GZIP = {"Accept-Encoding": "gzip"}
 
 
 def _app(tmp_path):
     duck = tmp_path / "col.duckdb"
     duck.write_bytes(_DUCK)
+    text = tmp_path / "notes.txt"
+    text.write_bytes(_TEXT)
 
     async def sse():
         yield b"data: " + _BIG + b"\n\n"
@@ -33,6 +29,7 @@ def _app(tmp_path):
         Route("/small", lambda r: HTMLResponse("<p>tiny</p>")),
         Route("/octet", lambda r: Response(_BIG, media_type="application/octet-stream")),
         Route("/duckdb", lambda r: FileResponse(duck, media_type="application/octet-stream")),
+        Route("/textfile", lambda r: FileResponse(text, media_type="text/plain")),
         Route("/parquet", lambda r: Response(_BIG, media_type="application/vnd.apache.parquet")),
         Route("/png", lambda r: Response(_BIG, media_type="image/png")),
         Route("/tar", lambda r: Response(_BIG, media_type="application/gzip")),
@@ -63,6 +60,21 @@ def test_a_ranged_binary_download_arrives_byte_exact(tmp_path):
     assert resp.status_code == 206
     assert resp.content == _DUCK[10:20]
     assert "content-encoding" not in resp.headers
+
+
+def test_a_whole_text_file_is_gzipped(tmp_path):
+    resp = TestClient(_app(tmp_path)).get("/textfile", headers=_GZIP)
+    assert resp.status_code == 200
+    assert resp.headers.get("content-encoding") == "gzip"
+    assert resp.content == _TEXT
+
+
+def test_a_ranged_text_file_is_never_gzipped(tmp_path):
+    resp = TestClient(_app(tmp_path)).get("/textfile", headers={**_GZIP, "Range": "bytes=100-199"})
+    assert resp.status_code == 206
+    assert "content-encoding" not in resp.headers
+    assert resp.headers["content-range"] == f"bytes 100-199/{len(_TEXT)}"
+    assert resp.content == _TEXT[100:200]
 
 
 def test_small_text_stays_uncompressed(tmp_path):

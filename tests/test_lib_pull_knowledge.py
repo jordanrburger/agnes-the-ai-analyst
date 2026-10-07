@@ -137,3 +137,13 @@ def test_an_artifact_that_outgrew_the_cap_is_pruned_locally(tmp_path, monkeypatc
     assert result.knowledge_skipped == 1
     assert result.knowledge_removed == 1
     assert not (kdir / "col_a.duckdb").exists()
+
+
+def test_a_malformed_size_does_not_stop_the_download(tmp_path, monkeypatch):
+    entry = _entry()
+    entry["size_bytes"] = "n/a"
+    _server(monkeypatch, {"tables": {}, "knowledge_artifacts": [entry]})
+    monkeypatch.setattr("cli.lib.pull._file_md5", lambda p: "m1", raising=False)
+    result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+    assert result.knowledge_updated == 1
+    assert result.errors == []

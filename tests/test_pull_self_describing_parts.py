@@ -28,6 +28,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from starlette.responses import FileResponse
 
 from app.api.data import _SELF_DESCRIBING_MAX_BYTES, _serve_part_self_describing
 from cli.lib import pull as pull_lib
@@ -204,7 +205,7 @@ def test_a_part_too_large_to_buffer_falls_back_instead_of_growing_unbounded(
     response = _serve_part_self_describing(src, etag='"1"', is_range_request=False)
 
     assert CONTENT_MD5_HEADER not in response.headers
-    assert response.__class__.__name__ == "FileResponse"
+    assert isinstance(response, FileResponse)
 
 
 def test_a_range_request_still_gets_a_206_and_only_the_bytes_asked_for(tmp_path: Path) -> None:
@@ -278,7 +279,7 @@ def test_only_part_downloads_take_the_self_describing_path() -> None:
     assert any(
         isinstance(node, ast.Return)
         and isinstance(node.value, ast.Call)
-        and getattr(node.value.func, "id", "") == "FileResponse"
+        and getattr(node.value.func, "id", "") in ("FileResponse", "DisconnectAwareFileResponse")
         for node in ast.walk(tree)
     ), "whole-table path must still use FileResponse"
 

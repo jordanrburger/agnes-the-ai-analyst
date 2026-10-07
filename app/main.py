@@ -67,7 +67,6 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.legacy_cli import upgrade_required_response
-from app.middleware.cancel_on_disconnect import CancelOnDisconnectMiddleware
 from app.middleware.gzip import ContentTypeGZipMiddleware
 from app.middleware.request_id import RequestIdMiddleware
 
@@ -3103,8 +3102,6 @@ def create_app() -> FastAPI:
             observe_http(request.method, path_template, 500, duration)
             raise
 
-    app.add_middleware(CancelOnDisconnectMiddleware)
-
     # Load .env_overlay (persisted by /api/admin/configure)
     from app.secrets import _state_dir
 
@@ -3459,7 +3456,7 @@ def create_app() -> FastAPI:
     # order and `/api/mcp` is a path-prefix of both `/api/mcp/http/*` and
     # `/api/mcp/oauth/*`, so the more specific routes MUST be registered first
     # or the SSE mount shadows them. Order: consent bridge → streamable app →
-    # SSE app (broadest, last). All three precede web_router's catch-all.
+    # SSE app (broadest, last).
 
     # Streamable-HTTP MCP server with native OAuth 2.1 (remote MCP connectors).
     # Boot-safety boundary: a misconfigured public origin must NEVER crash app

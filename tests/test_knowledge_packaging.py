@@ -240,6 +240,27 @@ def test_a_corpus_back_under_the_cap_is_built_again():
     assert "skipped_reason" not in load_state()["col_a"]
 
 
+def test_an_artifact_over_the_byte_cap_is_withdrawn_after_the_build():
+    from src.knowledge_packaging import artifacts_dir, load_state, run_packaging_pass
+
+    with (
+        patch("src.knowledge_packaging._list_chunk_batch", _list_chunk_batch_fake(CHUNKS)),
+        patch("src.knowledge_packaging._list_files", lambda cid: list(FILES)),
+        patch("src.knowledge_packaging._list_corpora", lambda: list(CORPORA)),
+        patch("src.knowledge_packaging._count_chunks", lambda cid: len(CHUNKS)),
+        patch("src.knowledge_packaging._MAX_ARTIFACT_BYTES", 10),
+    ):
+        summary = run_packaging_pass()
+
+    assert summary["skipped_too_large"] == ["col_a"]
+    assert summary["built"] == [] and summary["errors"] == []
+    assert not (artifacts_dir() / "col_a.duckdb").exists()
+    entry = load_state()["col_a"]
+    assert entry["skipped_reason"] == "too_large"
+    assert entry["size_bytes"] > 10
+    assert "md5" not in entry
+
+
 def test_max_chunks_reads_the_instance_setting_on_every_call(monkeypatch):
     from src.knowledge_packaging import _DEFAULT_MAX_CHUNKS, max_chunks
 

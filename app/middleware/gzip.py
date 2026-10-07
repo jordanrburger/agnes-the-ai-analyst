@@ -35,9 +35,12 @@ class _ContentTypeGZipResponder(GZipResponder):
     async def send_with_compression(self, message: Message) -> None:
         await super().send_with_compression(message)
         if message["type"] == "http.response.start":
-            content_type = Headers(raw=message["headers"]).get("content-type", "")
-            self.content_type_is_excluded = self.content_type_is_excluded or not is_compressible_content_type(
-                content_type
+            headers = Headers(raw=message["headers"])
+            partial_content = message.get("status") == 206 or "content-range" in headers
+            self.content_type_is_excluded = (
+                self.content_type_is_excluded
+                or partial_content
+                or not is_compressible_content_type(headers.get("content-type", ""))
             )
 
 

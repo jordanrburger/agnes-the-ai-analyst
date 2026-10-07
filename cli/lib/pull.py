@@ -2009,6 +2009,13 @@ def _file_md5(path: Path) -> str:
     return h.hexdigest()
 
 
+def _artifact_size_bytes(entry: dict) -> int:
+    try:
+        return int(entry.get("size_bytes") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _sync_knowledge_artifacts(manifest: dict, workspace: Path, local_state: dict, result: PullResult) -> None:
     """K3 (#798): download/verify/promote/prune per-collection knowledge.duckdb.
 
@@ -2042,7 +2049,7 @@ def _sync_knowledge_artifacts(manifest: dict, workspace: Path, local_state: dict
         md5 = entry.get("md5") or ""
         if not _SAFE_ID_RE.match(cid):
             continue
-        if int(entry.get("size_bytes") or 0) > _MAX_KNOWLEDGE_ARTIFACT_BYTES:
+        if _artifact_size_bytes(entry) > _MAX_KNOWLEDGE_ARTIFACT_BYTES:
             result.knowledge_skipped += 1
             continue
         listed.add(cid)

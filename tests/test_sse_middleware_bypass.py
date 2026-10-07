@@ -45,8 +45,6 @@ def test_rate_limit_middleware_bypasses_broker_sse():
 
 
 def test_gzip_never_touches_an_event_stream():
-    """Gzip is decided by content type, so an SSE endpoint needs no entry in
-    any list: ``text/event-stream`` is excluded by the policy itself."""
     from app.middleware.gzip import is_compressible_content_type
 
     assert is_compressible_content_type("text/event-stream") is False

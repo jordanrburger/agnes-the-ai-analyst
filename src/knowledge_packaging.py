@@ -76,6 +76,7 @@ _STATE_FILE = "state.json"
 #: no speculative config knob for a value nothing has yet needed to change.
 _DEFAULT_CHUNK_BATCH_SIZE = 500
 _DEFAULT_MAX_CHUNKS = 300_000
+_MAX_ARTIFACT_BYTES = 2 * 1024**3
 
 
 def artifacts_dir() -> Path:
@@ -374,6 +375,24 @@ def run_packaging_pass(
                 summary["skipped"].append(cid)
                 continue
             info = build_artifact(cid, batch_size=batch_size)
+            if info["size_bytes"] > _MAX_ARTIFACT_BYTES:
+                (artifacts_dir() / f"{cid}.duckdb").unlink(missing_ok=True)
+                state[cid] = {
+                    "skipped_reason": "too_large",
+                    "chunks": info["chunks"],
+                    "size_bytes": info["size_bytes"],
+                    "max_artifact_bytes": _MAX_ARTIFACT_BYTES,
+                    "checked_at": datetime.now(UTC).isoformat(),
+                }
+                summary["skipped_too_large"].append(cid)
+                _save_state(state)
+                logger.warning(
+                    "knowledge packaging: %s built %d bytes, above the %d-byte artifact cap; artifact withdrawn",
+                    cid,
+                    info["size_bytes"],
+                    _MAX_ARTIFACT_BYTES,
+                )
+                continue
             state[cid] = dict(info, fingerprint=fp)
             summary["built"].append(cid)
             _save_state(state)  # checkpoint immediately — see docstring

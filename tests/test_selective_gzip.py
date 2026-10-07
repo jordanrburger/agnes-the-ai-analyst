@@ -1,10 +1,3 @@
-"""Behavioral checks of the app's gzip policy through the real middleware stack.
-
-The policy itself (content type, never path) is unit-tested in
-``tests/test_gzip_content_type.py``; these drive ``create_app()`` to prove the
-routes that used to need a hand-kept skip list come out right by content type.
-"""
-
 import pytest
 from fastapi.testclient import TestClient
 
