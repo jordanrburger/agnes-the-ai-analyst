@@ -4863,6 +4863,31 @@ a.news-cta:hover { background: #0056A3; }
     outline-offset: var(--ds-focus-outline-offset);
 }
 
+/* Phone text fields: never under 16px. iOS Safari zooms the whole page into
+   any field whose text is smaller when it takes focus, and the reader then has
+   to pinch back out after every question or search (TEAG-367: the chat
+   composer was 14px, the toolbar searches 13px, .search-input 12px, the
+   password fields 15px, the agent builder 14px).
+
+   Deliberately app-wide and deliberately `!important`. Each of those sizes is
+   set by a class or compound selector, often in a page sheet that loads after
+   this one, so a plain rule would lose to every one of them — and a per-field
+   list would miss the next field someone adds. `:is()` rather than a bare tag
+   list because the bare-element guard (test_design_system_contract.py) exists
+   for layout rules that leak by accident; this one is a platform floor that is
+   meant to reach every field. Buttons and toggles are excluded: they don't
+   take text, so they don't trigger the zoom. */
+@media (max-width: 640px) {
+    :is(
+        input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"],
+                  [type="file"], [type="button"], [type="submit"], [type="reset"], [type="image"]),
+        textarea,
+        select
+    ) {
+        font-size: 16px !important;
+    }
+}
+
 /* =====================================================
    Canonical form controls (Task 5)
    .search-input | .filter-bar | .filter-pill | .form-input

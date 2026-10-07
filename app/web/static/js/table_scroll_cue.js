@@ -109,6 +109,9 @@
     /* A wrap can also be built after load — /admin/tables hydrates its whole
        layout host from `/api/admin/registry`. Exposed rather than watched
        globally, so a page that injects one can say so; the DOM-ready scan
-       covers every server-rendered wrap. */
-    window.AgnesTableScrollCue = { scan: scan, update: update };
+       covers every server-rendered wrap. `watch` takes one wrap directly, for
+       a caller that builds it before it is in the document (chat renders an
+       answer's markdown into a detached node, so a document scan cannot see
+       it yet): the ResizeObserver fires once the wrap is laid out. */
+    window.AgnesTableScrollCue = { scan: scan, update: update, watch: watch };
 })();
