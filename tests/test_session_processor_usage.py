@@ -494,3 +494,130 @@ class TestCommandNameTagExtraction:
 
         turn = self._user_turn([{"type": "text", "text": ["<command-name>/deploy</command-name>"]}])
         assert list(iter_events([turn])) == []
+
+
+class TestChatTypedSlashCommand:
+    @staticmethod
+    def _user(uuid, text):
+        return {
+            "type": "user",
+            "uuid": uuid,
+            "sessionId": "chat-1",
+            "timestamp": "2026-10-07T10:00:00.000Z",
+            "message": {"role": "user", "content": [{"type": "text", "text": text}]},
+        }
+
+    @staticmethod
+    def _assistant_tool(uuid, name, tool_input):
+        return {
+            "type": "assistant",
+            "uuid": uuid,
+            "sessionId": "chat-1",
+            "timestamp": "2026-10-07T10:00:01.000Z",
+            "message": {
+                "role": "assistant",
+                "content": [{"type": "tool_use", "id": f"tu-{uuid}", "name": name, "input": tool_input}],
+            },
+        }
+
+    @staticmethod
+    def _tool_result(uuid):
+        return {
+            "type": "user",
+            "uuid": f"{uuid}:tool_result",
+            "sessionId": "chat-1",
+            "timestamp": "2026-10-07T10:00:02.000Z",
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"tu-{uuid}"}]},
+        }
+
+    @staticmethod
+    def _slash(turns, *, chat_origin=True):
+        from services.session_processors.usage_lib import iter_events
+
+        return [e.command_name for e in iter_events(turns, chat_origin=chat_origin) if e.event_type == "slash_command"]
+
+    def test_typed_command_in_chat_counts_once(self):
+        assert self._slash([self._user("u1", "/agent-wallet go")]) == ["agent-wallet"]
+
+    def test_bare_and_plugin_prefixed_commands(self):
+        assert self._slash([self._user("u1", "/agent-wallet")]) == ["agent-wallet"]
+        assert self._slash([self._user("u1", "/wallet:pay now")]) == ["wallet:pay"]
+
+    def test_same_text_outside_chat_is_not_a_command(self):
+        assert self._slash([self._user("u1", "/agent-wallet go")], chat_origin=False) == []
+
+    def test_path_like_or_prose_text_is_not_a_command(self):
+        for text in ("/tmp/x", "/agent-wallet/file", "/a:b:c", "see /agent-wallet", "/", "/-x"):
+            assert self._slash([self._user("u1", text)]) == [], text
+
+    def test_command_answered_by_matching_skill_counts_once(self):
+        from services.session_processors.usage_lib import iter_events
+
+        turns = [
+            self._user("u1", "/agent-wallet go"),
+            self._assistant_tool("a1", "Skill", {"skill": "wallet:agent-wallet"}),
+            self._tool_result("a1"),
+        ]
+        events = list(iter_events(turns, chat_origin=True))
+        assert [e.event_type for e in events] == ["tool_use"]
+        assert events[0].skill_name == "wallet:agent-wallet"
+
+    def test_skill_after_a_tool_loop_in_the_same_answer_still_dedupes(self):
+        turns = [
+            self._user("u1", "/wallet:agent-wallet go"),
+            self._assistant_tool("a0", "Bash", {}),
+            self._tool_result("a0"),
+            self._assistant_tool("a1", "Skill", {"skill": "agent-wallet"}),
+        ]
+        assert self._slash(turns) == []
+
+    def test_unrelated_skill_does_not_suppress_the_command(self):
+        turns = [
+            self._user("u1", "/agent-wallet go"),
+            self._assistant_tool("a1", "Skill", {"skill": "other-skill"}),
+        ]
+        assert self._slash(turns) == ["agent-wallet"]
+
+    def test_skill_answering_a_later_prompt_does_not_suppress(self):
+        turns = [
+            self._user("u1", "/agent-wallet go"),
+            self._user("u2", "now something else"),
+            self._assistant_tool("a1", "Skill", {"skill": "agent-wallet"}),
+        ]
+        assert self._slash(turns) == ["agent-wallet"]
+
+    def test_command_name_tag_in_chat_is_not_double_counted(self):
+        assert self._slash([self._user("u1", "<command-name>/deploy</command-name>")]) == ["deploy"]
+        assert self._slash([self._user("u1", "/deploy <command-name>/deploy</command-name>")]) == ["deploy"]
+
+    def test_processor_counts_typed_command_only_for_a_chat_export(self, tmp_path, monkeypatch):
+        from services.session_processors.usage import UsageProcessor
+
+        conn = _fresh_db(tmp_path, monkeypatch)
+        line = json.dumps(self._user("u1", "/agent-wallet go")) + "\n"
+        chat_file = tmp_path / "chat-chat-1.jsonl"
+        chat_file.write_text(line)
+        uploaded_file = tmp_path / "chat-quarterly-review.jsonl"
+        uploaded_file.write_text(line)
+
+        for path in (chat_file, uploaded_file):
+            UsageProcessor().process_session(
+                session_path=path,
+                username="test-user",
+                session_key=f"alice/{path.name}",
+                conn=conn,
+            )
+
+        rows = conn.execute(
+            "SELECT session_file, command_name FROM usage_events WHERE event_type = 'slash_command'"
+        ).fetchall()
+        assert rows == [("alice/chat-chat-1.jsonl", "agent-wallet")]
+        assert _summary(conn, "alice/chat-chat-1.jsonl")["slash_commands"] == 1
+        assert _summary(conn, "alice/chat-quarterly-review.jsonl")["slash_commands"] == 0
+
+    def test_processor_version_bumped_for_backfill(self):
+        from services.session_processors.usage import UsageProcessor
+        from services.session_processors.usage_lib import USAGE_PROCESSOR_VERSION
+
+        assert USAGE_PROCESSOR_VERSION >= 14
+        assert UsageProcessor.version == USAGE_PROCESSOR_VERSION

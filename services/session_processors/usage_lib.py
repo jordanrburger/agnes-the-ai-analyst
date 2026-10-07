@@ -87,7 +87,7 @@ from src.repositories import marketplace_plugins_repo, store_entities_repo
 # attribution and usage_events.source / ref_id are populated per-event from
 # the live marketplace_plugins + store_entities tables.)
 # (v4: #293 user_id column; v3: #303 <command-name> slash extraction.)
-USAGE_PROCESSOR_VERSION = 13
+USAGE_PROCESSOR_VERSION = 14
 
 #: The event_types that are a tool invocation by the model — one Anthropic
 #: `tool_use` block each. `slash_command` is excluded: it is a user action,
@@ -101,6 +101,59 @@ TOOL_EVENT_TYPES = frozenset({"tool_use", "mcp_call", "subagent"})
 # search rather than anchor at start. Name pattern matches both flat
 # commands (`clear`, `exit`) and plugin-prefixed ones (`plugin:name`).
 COMMAND_NAME_RE = re.compile(r"<command-name>/([A-Za-z][\w:-]*)</command-name>")
+
+CHAT_SLASH_COMMAND_RE = re.compile(r"/([A-Za-z0-9][A-Za-z0-9_.-]*(?::[A-Za-z0-9][A-Za-z0-9_.-]*)?)(?:\s|$)")
+
+CHAT_EXPORT_PREFIX = "chat-"
+
+
+def is_chat_export(session_key: str, session_id: str | None) -> bool:
+    if not session_id:
+        return False
+    return session_key.rsplit("/", 1)[-1] == f"{CHAT_EXPORT_PREFIX}{session_id}.jsonl"
+
+
+def _command_base(name: str) -> str:
+    return name.rsplit(":", 1)[-1]
+
+
+def _user_text_parts(content: Any) -> list[str]:
+    if isinstance(content, str):
+        return [content]
+    if isinstance(content, list):
+        return [
+            item["text"]
+            for item in content
+            if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str)
+        ]
+    return []
+
+
+def _typed_chat_command(text_parts: list[str]) -> str | None:
+    text = "".join(text_parts)
+    if COMMAND_NAME_RE.search(text):
+        return None
+    match = CHAT_SLASH_COMMAND_RE.match(text)
+    return match.group(1) if match else None
+
+
+def _skills_answering(turns: list[dict], start: int) -> set[str]:
+    skills: set[str] = set()
+    for turn in turns[start + 1 :]:
+        turn_type = turn.get("type", "")
+        content = (turn.get("message") or {}).get("content", [])
+        if turn_type == "user" and _user_text_parts(content):
+            break
+        if turn_type != "assistant" or not isinstance(content, list):
+            continue
+        for item in content:
+            if isinstance(item, dict) and item.get("type") == "tool_use" and item.get("name") == "Skill":
+                inp = item.get("input") or {}
+                name = inp.get("skill") or inp.get("name") if isinstance(inp, dict) else None
+                if isinstance(name, str) and name:
+                    skills.add(_command_base(name))
+    return skills
+
 
 # Event types to skip entirely
 _SKIP_TYPES = frozenset(
@@ -173,7 +226,7 @@ def _collect_error_map(turns: list[dict]) -> dict[str, bool]:
     return errors
 
 
-def iter_events(turns: list[dict]) -> Iterator[ParsedEvent]:
+def iter_events(turns: list[dict], *, chat_origin: bool = False) -> Iterator[ParsedEvent]:
     """Walk parsed JSONL turns and yield ParsedEvent for each observable event.
 
     Recognises:
@@ -189,7 +242,7 @@ def iter_events(turns: list[dict]) -> Iterator[ParsedEvent]:
     """
     error_map = _collect_error_map(turns)
 
-    for turn in turns:
+    for index, turn in enumerate(turns):
         turn_type = turn.get("type", "")
         if turn_type in _SKIP_TYPES:
             continue
@@ -296,6 +349,23 @@ def iter_events(turns: list[dict]) -> Iterator[ParsedEvent]:
                         cwd=cwd,
                         occurred_at=ts,
                     )
+
+            typed = _typed_chat_command(text_parts) if chat_origin else None
+            if typed and _command_base(typed) not in _skills_answering(turns, index):
+                yield ParsedEvent(
+                    event_uuid=event_uuid,
+                    parent_uuid=parent_uuid,
+                    tool_id=None,
+                    event_type="slash_command",
+                    tool_name=None,
+                    skill_name=None,
+                    subagent_type=None,
+                    command_name=typed,
+                    is_error=False,
+                    model=None,
+                    cwd=cwd,
+                    occurred_at=ts,
+                )
 
 
 # Synthetic plugin name Agnes uses to bundle flea-market store entities into
