@@ -29,8 +29,9 @@ LIGHT_LANE = "light"
 #: (``_EXTRACTION_CONCURRENCY``) lives in ``app/worker/runtime.py`` next to
 #: the other two lane-concurrency constants.
 EXTRACTION_LANE = "extraction"
+AGENT_LANE = "agent"
 
-_VALID_LANES = (HEAVY_LANE, LIGHT_LANE, EXTRACTION_LANE)
+_VALID_LANES = (HEAVY_LANE, LIGHT_LANE, EXTRACTION_LANE, AGENT_LANE)
 
 
 @dataclass

@@ -34,7 +34,7 @@ class TestTheColumnAndFiltersAreDeclared:
         """A hard-coded colspan leaves the empty state short by a cell the
         moment either optional column appears."""
         text = _page(seeded_app)
-        assert "return 9 + (outcomesAvailable ? 1 : 0) + (annotationsAvailable ? 1 : 0)" in text
+        assert "return 10 + (outcomesAvailable ? 1 : 0) + (annotationsAvailable ? 1 : 0)" in text
 
 
 class TestTheEditorWritesOnlyWhatChanged:

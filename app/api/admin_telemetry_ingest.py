@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.worker.kinds_client_session_projection import enqueue_projections
 from src.audit_helpers import log_safe
 from src.repositories import client_sessions_repo, users_repo
 from src.service_accounts import HUMAN_KIND
@@ -102,9 +103,11 @@ def assign_identity(identity_id: str, payload: AssignIdentityRequest, admin: dic
     repo = client_sessions_repo()
     user = _assignable_user(payload.user)
     user_id = user["id"]
-    reowned = repo.assign_identity(identity_id, user_id, admin["id"])
-    if reowned is None:
+    moved = repo.assign_identity_sessions(identity_id, user_id, admin["id"])
+    if moved is None:
         raise HTTPException(status_code=404, detail={"code": "identity_not_found"})
+    enqueue_projections(moved)
+    reowned = len(moved)
     log_safe(
         user_id=admin["id"],
         action="telemetry.identity.assign",
@@ -120,8 +123,10 @@ def assign_identity(identity_id: str, payload: AssignIdentityRequest, admin: dic
 @router.delete("/identities/{identity_id}", status_code=204)
 def unassign_identity(identity_id: str, admin: dict = Depends(require_admin)) -> Response:
     """Remove a client identity's assignment; its admin-assigned sessions become unassigned."""
-    if not client_sessions_repo().unassign_identity(identity_id):
+    moved = client_sessions_repo().unassign_identity_sessions(identity_id)
+    if moved is None:
         raise HTTPException(status_code=404, detail={"code": "identity_not_found"})
+    enqueue_projections(moved)
     log_safe(
         user_id=admin["id"],
         action="telemetry.identity.unassign",

@@ -25551,6 +25551,11 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "enabled_tool_count": {
+            "default": 0,
+            "title": "Enabled Tool Count",
+            "type": "integer"
+          },
           "env": {
             "additionalProperties": {
               "type": "string"
@@ -25558,6 +25563,11 @@
             "default": {},
             "title": "Env",
             "type": "object"
+          },
+          "has_credential": {
+            "default": false,
+            "title": "Has Credential",
+            "type": "boolean"
           },
           "has_env_secret": {
             "default": false,
@@ -34244,7 +34254,8 @@
                 "enum": [
                   "heavy",
                   "light",
-                  "extraction"
+                  "extraction",
+                  "agent"
                 ],
                 "type": "string"
               },
@@ -46650,7 +46661,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "1.4.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -69869,7 +69880,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(chat|cli)$",
+                  "pattern": "^(chat|cli|upload|telemetry)$",
                   "type": "string"
                 },
                 {
@@ -70107,21 +70118,21 @@
             }
           },
           {
-            "description": "Surface the session came from: `chat` (an exported web-chat conversation) or `cli` (a Claude Code session pushed from a laptop). Omit for both.",
+            "description": "Where the session came from: `chat` (an exported web-chat conversation), `cli` (every coding-agent session: uploaded or received over telemetry), `upload` (an uploaded transcript) or `telemetry` (received over OpenTelemetry). Omit for all.",
             "in": "query",
             "name": "source",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(chat|cli)$",
+                  "pattern": "^(chat|cli|upload|telemetry)$",
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Surface the session came from: `chat` (an exported web-chat conversation) or `cli` (a Claude Code session pushed from a laptop). Omit for both.",
+              "description": "Where the session came from: `chat` (an exported web-chat conversation), `cli` (every coding-agent session: uploaded or received over telemetry), `upload` (an uploaded transcript) or `telemetry` (received over OpenTelemetry). Omit for all.",
               "title": "Source"
             }
           },
@@ -70391,7 +70402,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(chat|cli)$",
+                  "pattern": "^(chat|cli|upload|telemetry)$",
                   "type": "string"
                 },
                 {

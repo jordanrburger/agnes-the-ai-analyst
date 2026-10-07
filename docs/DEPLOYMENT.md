@@ -1040,9 +1040,10 @@ hysteresis; point LB health checks here). `/api/health` is unchanged.
 Try it: `./scripts/dev/mtier-smoke.sh`.
 
 The `worker` role runs the durable job queue's worker runtime instead of
-handling HTTP traffic: two lanes — heavy (`data-refresh`, `jira-refresh`)
-and light (`marketplaces-sync`, `session-collector`, `corporate-memory`)
-— each claim rows off the `jobs` table with a lease + retry lifecycle and
+handling HTTP traffic: three lanes — heavy (`data-refresh`, `jira-refresh`),
+light (`marketplaces-sync`, `session-collector`, `corporate-memory`) and
+agent (`agent_response`, four slots, so long agent turns never queue behind
+scheduled maintenance) — each claim rows off the `jobs` table with a lease + retry lifecycle and
 run the corresponding handler. The scheduler now enqueues these kinds via
 `POST /api/jobs` and returns immediately instead of calling their HTTP
 endpoint and waiting; a handful of cheap or not-yet-migrated rows still
@@ -1051,7 +1052,7 @@ call their endpoint synchronously (full split in
 with `agnes admin jobs list` (`--status`/`--kind` to filter) or
 `agnes admin jobs show <job_id>` for one row.
 
-A third, opt-in lane — `extraction` (document extraction, part of the
+A fourth, opt-in lane — `extraction` (document extraction, part of the
 SharePoint connector and off by default with it; see the `extraction:`
 block in `config/instance.yaml.example` and
 [`architecture.md`](architecture.md#background-jobs)) — is normally split
