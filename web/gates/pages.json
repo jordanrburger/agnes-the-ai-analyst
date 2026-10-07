@@ -394,6 +394,12 @@
       "masks": []
     },
     {
+      "path": "/inbox",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Postgres-only data: the notification inbox is a Postgres-only table (A3 PG-first ratchet), so on this DuckDB-backed gate server the page renders only the typed requires-Postgres error from its API. Covered by web/src/routes/inbox.test.tsx."
+    },
+    {
       "path": "/install",
       "maxDiffRatio": 0.001,
       "masks": [],
@@ -529,7 +535,8 @@
       "path": "/notifications",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Postgres-only data: the notification inbox is a Postgres-only table (A3 PG-first ratchet), so on this DuckDB-backed gate server the page renders only the typed requires-Postgres error from its API. Covered by web/src/routes/notifications.test.tsx."
+      "skip": "Never renders a page: `/notifications` is a 308 to `/inbox` (app/web/router.py::notifications_redirect) for links made before the rename, and its target is gated here under its own path.",
+      "redirectOnly": true
     },
     {
       "path": "/privacy",
