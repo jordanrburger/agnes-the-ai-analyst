@@ -296,10 +296,10 @@ export interface paths {
          * List Active
          * @description List active chat sessions (or render the dashboard shell).
          *
-         *     Content-negotiated: browsers (``Accept: text/html``) get the
-         *     ``admin_chat.html`` shell which then re-fetches this endpoint with
+         *     Content-negotiated: browsers (``Accept: text/html``) get the React
+         *     page shell, which then re-fetches this endpoint with
          *     ``Accept: application/json`` to populate the table.  Programmatic
-         *     callers and the dashboard JS get the JSON payload directly.
+         *     callers get the JSON payload directly.
          *
          *     Single-endpoint design (per Task B.3 + architect finding #8) — the
          *     dashboard URL must match the JSON URL so admins typing /admin/chat
