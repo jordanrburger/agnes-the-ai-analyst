@@ -87,3 +87,10 @@ def test_an_oauth_source_without_tools_is_not_granted():
     assert "if (signsInPerUser() && !enabledTools().length) return null;" in save, (
         "save() grants groups on an OAuth source with no tools, which the grants endpoint refuses"
     )
+
+
+def test_changing_the_auth_method_clears_the_checked_tools():
+    src = MCP_JS.read_text(encoding="utf-8")
+    assert "(key === 'transport' || key === 'auth_method') && draft[key] !== previous" in src, (
+        "a tool list checked under one auth method survives a switch to another"
+    )

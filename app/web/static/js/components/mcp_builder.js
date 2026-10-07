@@ -1061,8 +1061,8 @@
       return '<div class="ag-slot">' +
           '<p class="ag-slot-head">Listed after the first sign-in.</p>' +
           '<p class="ag-slot-body">This server answers only to a signed-in account, so Agnes cannot read ' +
-          'its tools before it exists. Register it, set up sign-in on the source page, connect your own ' +
-          'account there and its tools are listed for you to switch on.</p>' +
+          'its tools before it exists. Register it, then on the source page register its OAuth client, ' +
+          'connect your own account, and use Discover tools to list and save the ones to expose.</p>' +
         '</div>';
     }
     var check = '<button type="button" class="ag-addrow" data-mcp-check' +
@@ -1131,7 +1131,8 @@
       return '<div class="ag-slot">' +
           '<p class="ag-slot-head">Granted once its tools are listed.</p>' +
           '<p class="ag-slot-body">A grant gives a group this source\'s tools, and there are none to give ' +
-          'until someone has signed in. Grant groups on the source page after that.</p>' +
+          'until someone has signed in. Once its tools are saved, each tool on the source page has its own ' +
+          'Grants page for choosing the groups that can call it.</p>' +
         '</div>';
     }
     var rows = draft.groups.length
@@ -1366,12 +1367,15 @@
       }
       if (t.hasAttribute('data-mcp-seg')) {
         var key = t.getAttribute('data-mcp-seg');
+        var previous = draft[key];
         draft[key] = t.getAttribute('data-mcp-val');
         // Choosing an auth method IS the decision, including choosing none —
         // which is why it is recorded rather than inferred from a blank field.
         if (key === 'auth_method') draft.auth_decided = true;
         // The tool list belongs to the connection it came from.
-        if (key === 'transport') { draft.introspected = false; draft.tools = []; }
+        if ((key === 'transport' || key === 'auth_method') && draft[key] !== previous) {
+          draft.introspected = false; draft.tools = [];
+        }
         render();
       }
       else if (t.hasAttribute('data-mcp-check')) { checkConnection(); }
