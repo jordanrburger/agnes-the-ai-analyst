@@ -673,14 +673,32 @@ class TestGetServerConfigOverlayMaskedStaticKeys:
         data = c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"])).json()
         assert data["masked_static_keys"] == []
 
-    def test_keeps_an_editable_null_leaf_of_a_partially_editable_section(self, seeded_app, tmp_path, monkeypatch):
+    def test_names_a_null_leaf_of_a_partially_editable_section_without_exporting_it(
+        self, seeded_app, tmp_path, monkeypatch
+    ):
         self._write(
             tmp_path,
             monkeypatch,
             static={"instance": {"name": "Acme"}, "artifacts": {"chat": {"selection_images": 2}}},
-            overlay={"artifacts": {"enabled": True, "chat": {"enabled": False, "selection_images": None}}},
+            overlay={
+                "artifacts": {"enabled": None, "chat": {"enabled": False, "selection_images": None}},
+                "data_apps": {"deploy_wait_seconds": None},
+            },
         )
         c = seeded_app["client"]
         data = c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"])).json()
-        assert data["sections"]["artifacts"] == {"chat": {"enabled": False, "selection_images": None}}
+        assert data["sections"]["artifacts"] == {"chat": {"enabled": False}}
+        assert data["null_keys"] == ["artifacts.chat.selection_images", "data_apps.deploy_wait_seconds"]
         assert data["masked_static_keys"] == ["artifacts.chat.selection_images"]
+
+    def test_null_keys_covers_every_null_leaf_of_a_fully_editable_section(self, seeded_app, tmp_path, monkeypatch):
+        self._write(
+            tmp_path,
+            monkeypatch,
+            static={"instance": {"name": "Acme"}},
+            overlay={"instance": {"subtitle": None}, "theme": {"primary": None}},
+        )
+        c = seeded_app["client"]
+        data = c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"])).json()
+        assert data["null_keys"] == ["instance.subtitle", "theme.primary"]
+        assert data["masked_static_keys"] == []

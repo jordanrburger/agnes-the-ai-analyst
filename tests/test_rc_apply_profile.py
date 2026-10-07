@@ -135,6 +135,7 @@ class FakeInstance:
                         "mcp",
                         "instance",
                         "theme",
+                        "artifacts",
                         "auth",
                         "server",
                     ],
@@ -146,6 +147,7 @@ class FakeInstance:
         if request.method == "GET" and path == ap.OVERLAY_PATH:
             body = {"sections": copy.deepcopy(self.overlay), "omitted_keys": []}
             if self.reports_masked:
+                body["null_keys"] = sorted(".".join(path) for path in _null_paths(self.overlay))
                 body["masked_static_keys"] = sorted(
                     ".".join(path) for path in _null_paths(self.overlay) if ap._leaf(self.static, path)[1] is not None
                 )
@@ -658,3 +660,27 @@ def test_a_profile_write_below_a_null_parent_that_hides_nothing_replaces_it(tmp_
     assert code == ap.EXIT_RESTART, out
     assert instance.posts == [{"sections": {"chat": {"llm": {"provider": "vertex"}}}}]
     assert "null-leaf" not in out
+
+
+def test_a_null_leaf_the_export_leaves_out_is_still_reported_and_unset(tmp_path):
+    instance = FakeInstance(overlay={"artifacts": {"chat": {"selection_images": None}}})
+    original = instance.handler
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        response = original(request)
+        if request.method == "GET" and request.url.path == ap.OVERLAY_PATH:
+            body = response.json()
+            body["sections"] = {}
+            return httpx.Response(200, json=body)
+        return response
+
+    out = io.StringIO()
+    code = ap.main(
+        ["--profile", str(_profile(tmp_path, {})), "--apply"],
+        environ=ENV,
+        transport=httpx.MockTransport(handler),
+        out=out,
+    )
+    assert code == ap.EXIT_OK, out.getvalue()
+    assert "x null-leaf artifacts.chat.selection_images" in out.getvalue()
+    assert instance.posts == [{"sections": {"artifacts": {"chat": {"selection_images": None}}}}]

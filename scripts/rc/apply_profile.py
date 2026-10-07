@@ -113,6 +113,7 @@ class Snapshot:
     secret_patterns: tuple[str, ...]
     groups: frozenset[str]
     masked_static: frozenset[str] | None = None
+    null_leaves: tuple[ConfigPath, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -269,6 +270,7 @@ def fetch_snapshot(client: httpx.Client) -> Snapshot:
     overlay = _get_json(client, OVERLAY_PATH)
     groups = _get_json(client, GROUPS_PATH)
     masked_static = overlay.get("masked_static_keys") if isinstance(overlay, dict) else None
+    null_keys = overlay.get("null_keys") if isinstance(overlay, dict) else None
     if not isinstance(config, dict) or not isinstance(overlay, dict) or not isinstance(groups, list):
         raise InstanceError("the admin API answered with an unexpected shape")
     patterns = config.get("secret_key_patterns")
@@ -293,6 +295,11 @@ def fetch_snapshot(client: httpx.Client) -> Snapshot:
         secret_patterns=tuple(str(p).lower() for p in patterns),
         groups=frozenset(str(g.get("name")) for g in groups if isinstance(g, dict)),
         masked_static=frozenset(str(k) for k in masked_static) if isinstance(masked_static, list) else None,
+        null_leaves=(
+            tuple(tuple(str(k).split(".")) for k in null_keys)
+            if isinstance(null_keys, list)
+            else tuple(null_leaf_paths(overlay.get("sections") or {}))
+        ),
     )
 
 
@@ -430,8 +437,7 @@ def _unset_refusal(path: ConfigPath, snapshot: Snapshot) -> str | None:
 def masking_null_parent(path: ConfigPath, snapshot: Snapshot) -> str | None:
     for depth in range(1, len(path)):
         parent = path[:depth]
-        present, value = _leaf(snapshot.overlay, parent)
-        if present and value is None:
+        if parent in snapshot.null_leaves:
             reason = _unset_refusal(parent, snapshot)
             if reason:
                 return f"{dotted(parent)} is a null overlay leaf ({reason}); writing below it would undo what it hides"
@@ -451,7 +457,7 @@ def plan_null_leaves(profile: Profile, snapshot: Snapshot) -> list[Item]:
     declared = [entry.path for entry in profile.switches] + [entry.path for entry in profile.settings]
     return [
         plan_null_leaf(path, snapshot)
-        for path in null_leaf_paths(snapshot.overlay)
+        for path in snapshot.null_leaves
         if path not in declared
         and not (any(other[: len(path)] == path for other in declared) and _unset_refusal(path, snapshot) is None)
     ]
