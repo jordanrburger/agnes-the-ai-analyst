@@ -608,9 +608,7 @@ class IssueReportsPgRepository:
     ) -> dict[str, Any]:
         """Apply one inbound snapshot from the external tracker, atomically.
 
-        Returns ``{"applied": bool, "reason": str, "comments_added": int,
-        "attachments_added": int, "attachments_removed": int}``. ``reason`` is
-        ``"applied"``, ``"stale"`` or ``"unknown_issue"``.
+        ``reason`` is ``"applied"``, ``"stale"`` or ``"unknown_issue"``.
 
         **Removals apply whatever the fence decides**, and last, after this
         snapshot's own comments are in. A removal is monotonic — the tracker
@@ -719,6 +717,7 @@ class IssueReportsPgRepository:
                     "reason": "stale" if exists else "unknown_issue",
                     "comments_added": 0,
                     "attachments_added": 0,
+                    "last_new_support_comment_id": None,
                 }
             else:
                 outcome = self._apply_snapshot_comments(conn, issue_id, comments)
@@ -759,6 +758,7 @@ class IssueReportsPgRepository:
 
         added = 0
         attachments_added = 0
+        last_new_support_comment_id: str | None = None
         for comment in comments:
             external_id = str(comment["id"])
             if external_id in seen:
@@ -797,6 +797,8 @@ class IssueReportsPgRepository:
                     "display_name": comment.get("author_display_name"),
                 },
             )
+            if comment["author_kind"] == "support":
+                last_new_support_comment_id = external_id
             # The files that came with it, as REFS. Inside the same
             # transaction as the comment on purpose: a comment whose
             # attachments were written separately could be visible in the
@@ -849,6 +851,7 @@ class IssueReportsPgRepository:
             "reason": "applied",
             "comments_added": added,
             "attachments_added": attachments_added,
+            "last_new_support_comment_id": last_new_support_comment_id,
         }
 
     @staticmethod

@@ -10,7 +10,6 @@ from src.source_access.read_guard import PASSTHROUGH_READ_HINT
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE_JS = (ROOT / "app" / "web" / "static" / "js" / "admin" / "data_sources_page.js").read_text()
-ME_CONNECTIONS = (ROOT / "app" / "web" / "templates" / "me_connections.html").read_text()
 
 
 def test_subtitle_shows_bigquery_project_instead_of_missing_url():
@@ -30,11 +29,6 @@ def test_storage_token_fact_is_not_rendered_for_bigquery():
 def test_passthrough_physical_path_hint_names_the_catalog():
     assert "agnes catalog" in PASSTHROUGH_READ_HINT
     assert "catalog name" in PASSTHROUGH_READ_HINT
-
-
-def test_me_connections_formats_updated_timestamps():
-    assert "c.updated_at | utc_minute" in ME_CONNECTIONS
-    assert "s.updated_at | utc_minute" in ME_CONNECTIONS
 
 
 @pytest.mark.parametrize(

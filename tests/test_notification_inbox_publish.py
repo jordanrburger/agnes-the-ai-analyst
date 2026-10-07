@@ -176,6 +176,7 @@ def test_every_known_kind_has_a_reason_and_an_unknown_one_a_default():
     assert notif.inbox_reason("artifact_mention") == "You were mentioned"
     assert notif.inbox_reason("artifact_watch") == "You watch this artifact"
     assert notif.inbox_reason("agent_schedule_attention") == "You own this schedule"
+    assert notif.inbox_reason("issue_support_reply") == "You reported this issue"
     assert notif.inbox_reason("wallet.low_balance") == "You receive Agent Wallet notices"
     assert notif.inbox_reason("something_new") == "Agnes sent this to you"
 

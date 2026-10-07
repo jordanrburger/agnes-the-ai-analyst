@@ -155,3 +155,38 @@ def test_cli_renders_the_session_audience_refusals_with_their_next_step(reason, 
     out = render_error(403, {"detail": detail})
     assert reason in out
     assert phrase in out
+
+
+@pytest.fixture
+def _no_public_url(monkeypatch):
+    for key in ("PUBLIC_URL", "AGNES_BASE_URL", "SERVER_URL"):
+        monkeypatch.delenv(key, raising=False)
+    from app.instance_config import reset_cache
+
+    reset_cache()
+    yield
+    reset_cache()
+
+
+def test_connect_url_follows_public_url(monkeypatch, _no_public_url):
+    monkeypatch.setenv("PUBLIC_URL", "https://public.example.com")
+    monkeypatch.setenv("SERVER_URL", "http://localhost:8000")
+    assert connect_url("bigquery") == "https://public.example.com/api/source-credentials/bigquery/connect"
+
+
+def test_connect_url_follows_server_public_url_overlay(monkeypatch, _no_public_url):
+    monkeypatch.setenv("SERVER_URL", "http://localhost:8000")
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda section, key, default=None: (
+            "https://yaml.example.com" if (section, key) == ("server", "public_url") else default
+        ),
+    )
+    assert connect_url("bigquery") == "https://yaml.example.com/api/source-credentials/bigquery/connect"
+
+
+def test_connect_url_is_root_relative_without_a_public_url(_no_public_url):
+    assert connect_url("bigquery") == "/api/source-credentials/bigquery/connect"
+    detail = SourceAccessRefusal("credential_expired").to_detail()
+    assert detail["connect_url"] == "/api/source-credentials/bigquery/connect"
+    assert "localhost" not in detail["connect_url"]

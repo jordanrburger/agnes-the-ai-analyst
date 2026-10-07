@@ -108,8 +108,6 @@
   border-color: var(--ds-primary);
 }
 
-/* Sections mode: the rhythm between stacked `IndexSection`s, as the legacy
-   `.adp-section + .adp-section` (admin_data_packages.html). */
 .index-section + .index-section {
   margin-top: 28px;
 }

@@ -26,9 +26,6 @@ function Endpoint({ source }: { source: MCPSource }) {
   return source.url ? <>{source.url}</> : <span style={MUTED}>—</span>
 }
 
-// The spans and the .row-actions wrapper are not decoration: the shared
-// stylesheet (app/web/static/css/admin_mcp_sources.css) styles the cells
-// through them, so a row without them renders unlike its Jinja twin.
 export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
   {
     id: 'name',
