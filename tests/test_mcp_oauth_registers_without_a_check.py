@@ -84,11 +84,100 @@ def test_the_tools_slot_settles_for_oauth_on_both_sides():
     assert next(s for s in _SLOTS if s.key == "tools").known({"auth_method": ""}) is False
 
 
-def test_an_oauth_source_without_tools_is_not_granted():
-    save = _fn(MCP_JS.read_text(encoding="utf-8"), "save")
-    assert "if (signsInPerUser() && !enabledTools().length) return null;" in save, (
-        "save() grants groups on an OAuth source with no tools, which the grants endpoint refuses"
+def _calls(draft: dict, editing: dict | None, expr: str, fail: str = "") -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    src = MCP_JS.read_text(encoding="utf-8")
+    fns = "\n".join(
+        _fn(src, n)
+        for n in (
+            "signsInPerUser",
+            "sourcePath",
+            "setMemberAccess",
+            "saveMemberAccess",
+            "needsSignIn",
+            "signInUrl",
+            "readyForSignIn",
+            "leaveTo",
+        )
     )
+    base = {"auth_method": "oauth", "introspected": False, "tools": [], "groups": []}
+    script = f"""
+      var draft = {json.dumps({**base, **draft})};
+      var editing = {json.dumps(editing)};
+      var SOURCES_API = '/api/admin/mcp-sources';
+      var calls = [];
+      var window = {{ location: {{ href: '' }} }};
+      function postJson(url, body, method) {{
+        calls.push([method || 'POST', url, body]);
+        return {json.dumps(fail)} && url.indexOf({json.dumps(fail or "-")}) >= 0
+          ? Promise.reject(new Error('refused')) : Promise.resolve({{}});
+      }}
+      {fns}
+      Promise.resolve({expr}).then(function (result) {{
+        process.stdout.write(JSON.stringify({{ result: result, calls: calls, href: window.location.href }}));
+      }});
+    """
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def test_groups_picked_for_an_oauth_source_are_kept_as_member_access():
+    draft = {"groups": [{"id": "g-sales", "name": "Sales"}]}
+    got = _calls(draft, None, "setMemberAccess('notion', false)")
+    assert got["calls"] == [
+        ["PUT", "/api/admin/mcp-sources/notion/member-access", {"group_ids": ["g-sales"], "allow_writes": False}]
+    ]
+    src = MCP_JS.read_text(encoding="utf-8")
+    assert "setMemberAccess(savedId, false)" in _fn(src, "save")
+    assert "saveMemberAccess(id)" in _fn(src, "saveEdit")
+
+
+def test_editing_member_access_keeps_writes_and_skips_an_unchanged_set():
+    held = {"memberAccess": {"enabled": True, "group_ids": ["g-b", "g-a"], "allow_writes": True}}
+    same = {"groups": [{"id": "g-a"}, {"id": "g-b"}]}
+    assert _calls(same, held, "saveMemberAccess('notion')")["calls"] == []
+    more = {"groups": [{"id": "g-a"}, {"id": "g-c"}]}
+    got = _calls(more, held, "saveMemberAccess('notion')")
+    assert got["calls"][0][2] == {"group_ids": ["g-a", "g-c"], "allow_writes": True}
+
+
+def test_saving_an_oauth_source_without_tools_goes_to_sign_in():
+    got = _calls({}, None, "readyForSignIn('notion', false).then(function (s) { leaveTo('notion', s); return s; })")
+    assert got["result"] is True
+    assert got["calls"] == [["POST", "/api/admin/mcp-sources/notion/oauth/register", {}]]
+    assert got["href"] == "/api/mcp/sources/notion/oauth/authorize?origin=admin"
+
+
+def test_a_registered_client_is_not_registered_again():
+    got = _calls({}, None, "readyForSignIn('notion', true)")
+    assert got["result"] is True and got["calls"] == []
+
+
+def test_a_failed_client_registration_lands_on_the_source_page():
+    expr = "readyForSignIn('notion', false).then(function (s) { leaveTo('notion', s); return s; })"
+    got = _calls({}, None, expr, fail="/oauth/register")
+    assert got["result"] is False
+    assert got["href"] == "/admin/mcp-sources/notion"
+
+
+def test_a_source_with_tools_or_without_oauth_is_not_sent_to_sign_in():
+    assert _calls({"introspected": True}, None, "readyForSignIn('notion', false)")["result"] is False
+    assert _calls({"auth_method": "bearer"}, None, "readyForSignIn('notion', false)")["result"] is False
+
+
+def test_the_primary_button_says_it_signs_in():
+    src = MCP_JS.read_text(encoding="utf-8")
+    assert "if (needsSignIn()) return 'Register and sign in';" in _fn(src, "registerLabel")
+    assert "needsSignIn() ? 'Save and sign in' : 'Save changes'" in src
+
+
+def test_the_group_picker_stays_for_an_oauth_source():
+    access = _fn(MCP_JS.read_text(encoding="utf-8"), "accessBody")
+    assert "data-mcp-openpick" in access
+    assert "Granted once its tools are listed." not in access
 
 
 def test_changing_the_auth_method_clears_the_checked_tools():
