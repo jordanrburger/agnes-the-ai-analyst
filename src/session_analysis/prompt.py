@@ -189,6 +189,22 @@ def facet_schema(*, knowledge_signals: bool) -> dict:
     return {**FACET_SCHEMA, "properties": properties, "required": list(properties)}
 
 
+def transcript_for_extraction(record: ConversationRecord, *, knowledge_signals: bool) -> tuple[str, bool]:
+    """The exact (transcript, truncated) pair a prompt build sends to the model.
+
+    Shared by :func:`build_prompt` and the extraction-disclosure endpoint so a
+    reconstruction shown to an operator is never a different rendering than
+    what the model actually saw: the signals generation sends turn-marked
+    messages (``render_marked_transcript``); the base generation sends the
+    record's own plain transcript. Both clip identically.
+    """
+    transcript = render_marked_transcript(record.messages) if knowledge_signals else (record.transcript or "")
+    truncated = len(transcript) > MAX_TRANSCRIPT_CHARS
+    if truncated:
+        transcript = clip_transcript(transcript)
+    return transcript, truncated
+
+
 def build_prompt(
     record: ConversationRecord, deterministic: DeterministicFacets, *, knowledge_signals: bool = False
 ) -> str:
@@ -198,10 +214,7 @@ def build_prompt(
     show — recorded error status, tool statistics, conversation shape. It
     never carries an instruction.
     """
-    transcript = render_marked_transcript(record.messages) if knowledge_signals else (record.transcript or "")
-    truncated = len(transcript) > MAX_TRANSCRIPT_CHARS
-    if truncated:
-        transcript = clip_transcript(transcript)
+    transcript, truncated = transcript_for_extraction(record, knowledge_signals=knowledge_signals)
 
     lines = [
         "Conversation metadata (recorded by the platform, not by the assistant):",

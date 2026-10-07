@@ -7562,7 +7562,7 @@ export interface paths {
          *     above) — corporate memory being on selects the signals generation
          *     (``SIGNALS_PROMPT_VERSION``, the extended prompt), so a disclosure that
          *     always answered with the base generation would show the wrong live
-         *     prompt on every instance with memory enabled (Devin review).
+         *     prompt on every instance with memory enabled.
          */
         get: operations["prompt_disclosure_api_admin_session_analysis_prompt_disclosure_get"];
         put?: never;

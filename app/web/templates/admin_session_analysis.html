@@ -1103,14 +1103,10 @@
 
   // -- instance-level prompt disclosure (TEAG-37) -------------------------
 
-  let promptDisclosureLoaded = false;
-
   async function loadPromptDisclosure() {
-    if (promptDisclosureLoaded) return;
     const resp = await fetch('/api/admin/session-analysis/prompt-disclosure');
     if (!resp.ok) return;
     const d = await resp.json();
-    promptDisclosureLoaded = true;
     $('pd-version').textContent = d.prompt_version;
     $('pd-system-prompt').textContent = d.system_prompt;
     const chips = (list) => (list || []).map((v) => `<code>${esc(v)}</code>`).join('');

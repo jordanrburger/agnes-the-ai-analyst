@@ -736,12 +736,13 @@ def test_extraction_is_faithful_when_transcript_found_and_prompt_current(seeded_
 
 def test_extraction_is_faithful_against_the_signals_version_when_memory_is_enabled(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
-    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION, Message
 
     row = _facet_row(prompt_version=SIGNALS_PROMPT_VERSION)
+    record = _fake_record(messages=(Message(role="user", content="hi"), Message(role="assistant", content="hello")))
     monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True})
     monkeypatch.setattr(mod, "_repo", lambda: _FakeExtractionRepo(row))
-    monkeypatch.setattr(mod, "_locate_record", lambda source, thread_id: _fake_record())
+    monkeypatch.setattr(mod, "_locate_record", lambda source, thread_id: record)
     resp = seeded_app["client"].get(
         "/api/admin/session-analysis/facets/analyst/th-1/extraction",
         headers=_auth(seeded_app["admin_token"]),
@@ -750,6 +751,7 @@ def test_extraction_is_faithful_against_the_signals_version_when_memory_is_enabl
     body = resp.json()
     assert body["state"] == "faithful"
     assert body["prompt_version"] == SIGNALS_PROMPT_VERSION
+    assert body["transcript"] == "[t0] user: hi\n[t1] assistant: hello"
 
 
 def test_extraction_is_stale_when_prompt_version_has_moved(seeded_app, monkeypatch):

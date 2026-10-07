@@ -62,7 +62,7 @@ from src.session_analysis.extract import (
 from src.session_analysis.facet_text import EMBEDDING_VERSION
 from src.session_analysis.fit import clustering_available
 from src.session_analysis.llm_model import extractor_model
-from src.session_analysis.prompt import system_prompt
+from src.session_analysis.prompt import system_prompt, transcript_for_extraction
 from src.session_analysis.record import (
     FAILURE_TYPES,
     OUTCOME_TYPES,
@@ -536,7 +536,7 @@ def prompt_disclosure(_user: dict = Depends(require_admin)) -> dict:
     above) — corporate memory being on selects the signals generation
     (``SIGNALS_PROMPT_VERSION``, the extended prompt), so a disclosure that
     always answered with the base generation would show the wrong live
-    prompt on every instance with memory enabled (Devin review).
+    prompt on every instance with memory enabled.
     """
     knowledge_signals = get_memory_config() is not None
     version = facets_prompt_version(knowledge_signals=knowledge_signals)
@@ -718,13 +718,15 @@ def extraction(
     record = _locate_record(source, thread_id)
     if record is None:
         return {"state": "gone", "row": row}
-    current_version = facets_prompt_version(knowledge_signals=get_memory_config() is not None)
+    knowledge_signals = get_memory_config() is not None
+    current_version = facets_prompt_version(knowledge_signals=knowledge_signals)
     if row.get("prompt_version") != current_version:
         return {"state": "stale", "row": row, "current_prompt_version": current_version}
+    transcript, _truncated = transcript_for_extraction(record, knowledge_signals=knowledge_signals)
     return {
         "state": "faithful",
         "row": row,
-        "transcript": record.transcript,
+        "transcript": transcript,
         "prompt_version": current_version,
     }
 
