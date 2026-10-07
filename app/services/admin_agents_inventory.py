@@ -64,6 +64,9 @@ class AdminAgentPendingShare(BaseModel):
     requested_by_email: str | None = None
     requested_by_owner: bool = False
     is_everyone: bool = False
+    #: People the approval would reach: the group's members, or every person
+    #: on the instance for Everyone. ``None`` when it could not be counted.
+    member_count: int | None = None
     created_at: str | None = None
 
 
@@ -184,6 +187,30 @@ def _plugin_label(item_id: str) -> str:
     return item_id.split("/", 1)[1] if "/" in item_id else item_id
 
 
+def _attach_member_counts(pending_by_agent: Dict[str, List[Dict[str, Any]]]) -> None:
+    """Fill ``member_count`` on every pending share: ONE grouped query for all
+    requested groups, plus the people total for the Everyone carrier. A failed
+    count leaves ``None`` (the page then omits the number) — it never hides the
+    request itself."""
+    requests = [req for reqs in pending_by_agent.values() for req in reqs]
+    for req in requests:
+        req.setdefault("member_count", None)
+    try:
+        from src.repositories import user_group_members_repo, users_repo
+
+        group_ids = [str(r["group_id"]) for r in requests if r.get("group_id") and not r.get("is_everyone")]
+        counts = user_group_members_repo().count_members_by_group(group_ids) if group_ids else {}
+        people = users_repo().count_people() if any(r.get("is_everyone") for r in requests) else None
+    except Exception:  # noqa: BLE001
+        logger.exception("admin agents: group sizes unavailable; requests will show without a head count")
+        return
+    for req in requests:
+        if req.get("is_everyone"):
+            req["member_count"] = people
+        elif req.get("group_id"):
+            req["member_count"] = counts.get(str(req["group_id"]))
+
+
 def build_inventory() -> Dict[str, Any]:
     """Rows for `/admin/agents`, plus the aggregates its strip and facets read.
 
@@ -281,6 +308,7 @@ def build_inventory() -> Dict[str, Any]:
                         "created_at": str(req["created_at"]) if req.get("created_at") is not None else None,
                     }
                 )
+            _attach_member_counts(pending_by_agent)
         except Exception:  # noqa: BLE001
             pending_total = None
             logger.exception("admin agents: share-request read failed; pending approvals will not show")

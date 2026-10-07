@@ -387,6 +387,23 @@ class UserGroupMembersRepository:
         ).fetchone()
         return int(row[0]) if row else 0
 
+    def count_members_by_group(self, group_ids: List[str]) -> Dict[str, int]:
+        """Member counts for several groups in ONE query.
+
+        Every requested id is present in the result (0 when the group has no
+        members), so callers never need a ``.get(..., 0)`` guess.
+        """
+        ids = [str(g) for g in dict.fromkeys(group_ids) if g]
+        if not ids:
+            return {}
+        placeholders = ",".join("?" for _ in ids)
+        rows = self.conn.execute(
+            f"SELECT group_id, COUNT(*) FROM user_group_members WHERE group_id IN ({placeholders}) GROUP BY group_id",  # noqa: S608
+            ids,
+        ).fetchall()
+        counts = {str(g): int(n) for g, n in rows}
+        return {g: counts.get(g, 0) for g in ids}
+
     def delete_all_for_group(self, group_id: str) -> int:
         """Drop every membership row pointing at ``group_id``.
 

@@ -1492,6 +1492,19 @@ the owner route does.
 - /api/admin/agents/{agent_id}/revoke-tokens
 - /api/admin/agents/{agent_id}/sharing-history
 
+### `/api/admin/requests` — Admin request queue (admin)
+
+`GET /api/admin/requests/summary` is the read model behind the `/admin/requests`
+page and its menu badge: `{total, types: [{key, label, count, oldest_at, href}]}`,
+one entry per kind of request that has something waiting (agent shares,
+submissions, corporate memory, verification requests, Studio suggestions).
+Built from the same resolvers as the `/admin` overview cards, so counts and
+links match them; `oldest_at` is `null` where the queue cannot say.
+Agent shares are counted here but decided from `GET /api/admin/agents` and
+`PATCH /api/admin/share-requests/{request_id}`.
+
+- /api/admin/requests/summary
+
 ### `/api/admin/sessions` — Session management (admin)
 
 `GET /list`, `/kpis` and `/facets` read `usage_session_summary`; `/search`

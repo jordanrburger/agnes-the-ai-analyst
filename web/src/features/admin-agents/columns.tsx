@@ -1,6 +1,5 @@
 import { Badge, ButtonInline } from '@keboola/design'
 import { RowActions, type Column, type Facet, type RowAction } from '../../patterns'
-import { PendingBlock, type PendingActions } from './PendingBlock'
 import type { AdminAgentRow } from './types'
 
 const OWNER_FACET: Record<AdminAgentRow['owner_state'], string> = {
@@ -223,13 +222,28 @@ function ReachCell({ row }: { row: AdminAgentRow }) {
   )
 }
 
-function WhoCell({ row, pending }: { row: AdminAgentRow; pending: PendingActions }) {
-  const requests = row.pending_shares.map((request) => (
-    <PendingBlock key={request.request_id} row={row} request={request} actions={pending} />
-  ))
-  const blocks = requests.length > 0 && (
-    <div className="tw:mt-2 tw:flex tw:flex-col tw:gap-2">{requests}</div>
+/** A compact marker that requests wait for this agent — they are decided on
+    the Requests page, not here. Links to the first one. */
+function SharePendingChip({ row }: { row: AdminAgentRow }) {
+  const [first] = row.pending_shares
+  if (!first) return null
+  const n = row.pending_shares.length
+  return (
+    <div className="tw:mt-1">
+      <a
+        href={`/admin/requests#request-${first.request_id}`}
+        title={`${n} ${n === 1 ? 'request' : 'requests'} to share this agent ${n === 1 ? 'is' : 'are'} waiting on the Requests page`}
+      >
+        <Badge variant="pill" color="orange-inverse">
+          Share pending
+        </Badge>
+      </a>
+    </div>
   )
+}
+
+function WhoCell({ row }: { row: AdminAgentRow }) {
+  const blocks = <SharePendingChip row={row} />
   if (!row.shares_known) {
     return (
       <>
@@ -281,7 +295,6 @@ function TokensCell({ row }: { row: AdminAgentRow }) {
 
 export interface AgentColumnHandlers {
   onOpen: (row: AdminAgentRow) => void
-  pending: PendingActions
 }
 
 export function agentColumns(h: AgentColumnHandlers): Column<AdminAgentRow>[] {
@@ -307,7 +320,7 @@ export function agentColumns(h: AgentColumnHandlers): Column<AdminAgentRow>[] {
       id: 'who',
       header: 'Who can use it',
       headTitle: "Groups granted this agent — they use it on the owner's access",
-      cell: (r) => <WhoCell row={r} pending={h.pending} />,
+      cell: (r) => <WhoCell row={r} />,
     },
     {
       id: 'tokens',
@@ -378,12 +391,6 @@ export function leaverText(count: number, tokens: number) {
         : 'None of them holds a live token.'}
     </>
   )
-}
-
-export function pendingText(count: number): string {
-  return count === 1
-    ? '1 request to share an agent is waiting for you.'
-    : `${count} requests to share an agent are waiting for you.`
 }
 
 export const PENDING_UNREADABLE_TEXT =

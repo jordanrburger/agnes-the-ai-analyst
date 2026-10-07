@@ -139,6 +139,18 @@ from urllib.parse import parse_qs
 # primary rail, one tier up — see admin-nav.css's header).
 ADMIN_NAV_HOME: dict = {"label": "Overview", "href": "/admin"}
 
+# The decision queue, right under Overview and outside every section for the
+# same reason: it is a place of its own, not a member of a job. Overview says
+# what is going on; Requests is what is still waiting for a yes or no. Its
+# badge is the sum of the request-like signals (`admin_signals.
+# REQUEST_SIGNAL_LABELS`), added in `router._admin_nav_attention`.
+ADMIN_NAV_REQUESTS: dict = {
+    "label": "Requests",
+    "href": "/admin/requests",
+    "gloss": "Everything waiting for an admin decision",
+    "match": ["/admin/requests"],
+}
+
 # `divider_before` — the LABEL of the half this section opens. The partial
 # renders a small labelled rule above the row; the text lives here rather than
 # in the template so both the split AND its wording are part of the pinned IA,
@@ -363,7 +375,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
             {
                 "label": "Agents",
                 "href": "/admin/agents",
-                "gloss": "Who can use each agent, and share requests to approve",
+                "gloss": "Every agent people built — owner, reach, who can use it",
                 "match": ["/admin/agents"],
             },
             {
@@ -809,6 +821,11 @@ def attention_counts(signals: Iterable[tuple[str, int]]) -> dict[str, int]:
         if key:
             counts["section:" + key] = counts.get("section:" + key, 0) + count
     return counts
+
+
+def resolve_requests_active(path: str) -> bool:
+    """Whether the Requests row (``ADMIN_NAV_REQUESTS``) is the active one."""
+    return any(_prefix_hit(path, prefix) for prefix in ADMIN_NAV_REQUESTS["match"])
 
 
 def resolve_home_active(path: str) -> bool:

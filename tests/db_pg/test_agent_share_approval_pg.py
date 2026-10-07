@@ -686,12 +686,14 @@ def test_admin_agents_inventory_lists_pending_share_and_approves_in_place(tmp_pa
     assert inventory["pending_total"] == 1
     row = next(r for r in inventory["rows"] if r["id"] == agent_id)
     assert [(p["group"], p["requested_by_email"]) for p in row["pending_shares"]] == [("c6-group", "owner@test.com")]
+    # Group size rides along so the Requests page can say how many people a yes reaches.
+    assert [p["member_count"] for p in row["pending_shares"]] == [2]
 
     from app.web.admin_signals import _resolve_agent_share_requests
 
     signal = _resolve_agent_share_requests()
     assert signal is not None and signal.count == 1
-    assert signal.href == "/admin/agents?pending=1"
+    assert signal.href == "/admin/requests"
 
     approved = client.patch(
         f"/api/admin/share-requests/{row['pending_shares'][0]['request_id']}",
@@ -972,21 +974,15 @@ def _share_and_get_request(client, env, admin_token, agent_id):
     return client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"][0]["id"]
 
 
-def test_queued_request_lands_in_every_admins_inbox_best_effort(tmp_path, monkeypatch, pg_engine):
+def test_queued_request_sends_no_per_request_admin_notification(tmp_path, monkeypatch, pg_engine):
+    # Admins find waiting requests on /admin/requests (and the overview card);
+    # a notification per request would duplicate that queue.
     client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
     env = _make_owner_and_group()
     agent_id = _create_agent(client, env["owner_token"], name="Monthly close checker")
-    request_id = _share_and_get_request(client, env, admin_token, agent_id)
+    _share_and_get_request(client, env, admin_token, agent_id)
 
-    [item] = _inbox("admin1", "agent_share_request")
-    assert item["title"] == "Owner asked to share “Monthly close checker” with c6-group"
-    assert item["url"] == f"/admin/agents?pending=1#agent-{agent_id}"
-    assert item["event_key"] == f"agent_share_request:{request_id}"
-    # An idempotent re-submit does not notify again.
-    client.put(
-        f"/api/sharing/agent/{agent_id}", json={"group_ids": [env["group_id"]]}, headers=_auth(env["owner_token"])
-    )
-    assert len(_inbox("admin1", "agent_share_request")) == 1
+    assert _inbox("admin1", "agent_share_request") == []
 
 
 def test_decision_lands_in_the_requesters_inbox_with_reason(tmp_path, monkeypatch, pg_engine):

@@ -149,48 +149,6 @@ def notify_owner_share_changed(agent_id: str, group_id: str, *, actor_id: str, v
         logger.warning("agent-share: owner change notification failed for %s", agent_id, exc_info=True)
 
 
-def notify_request_queued(row: dict[str, Any]) -> None:
-    """Tell every admin that a non-admin's share request is waiting.
-
-    Same fan-out as the Corporate Memory review notice: active members of the
-    Admin group. Best-effort — never raises into the sharing request."""
-    try:
-        if row.get("resource_type") != "agent":
-            return
-        from app.notifications import publish_notification
-        from src.db import SYSTEM_ADMIN_GROUP
-        from src.repositories import user_group_members_repo, user_groups_repo, users_repo
-
-        admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
-        if not admin_group:
-            return
-        agent_name, live = _agent_display_name(row["resource_id"])
-        if not live:
-            return
-        requester = users_repo().get_by_id(row["requested_by"])
-        who = _one_line((requester or {}).get("name") or (requester or {}).get("email") or "Someone")
-        title = f"{who} asked to share “{agent_name}” with {_group_label(row)}"
-        for member in user_group_members_repo().list_members_for_group(admin_group["id"]):
-            if not member.get("active", True) or member["id"] == row["requested_by"]:
-                continue
-            try:
-                publish_notification(
-                    str(member["id"]),
-                    {
-                        "kind": "agent_share_request",
-                        "title": title,
-                        "url": f"/admin/agents?pending=1#agent-{row['resource_id']}",
-                        "event_key": f"agent_share_request:{row['id']}",
-                        "target_type": "agent",
-                        "target_id": row["resource_id"],
-                    },
-                )
-            except Exception:
-                logger.warning("agent-share: admin notice dropped for %s", member.get("id"), exc_info=True)
-    except Exception:
-        logger.warning("agent-share: request notification failed for %s", row.get("id"), exc_info=True)
-
-
 def _notify_decision_safely(row: dict[str, Any]) -> None:
     try:
         _notify_decision(row)

@@ -1156,6 +1156,17 @@
             "title": "Is Everyone",
             "type": "boolean"
           },
+          "member_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Count"
+          },
           "request_id": {
             "title": "Request Id",
             "type": "string"
@@ -34374,6 +34385,66 @@
         "title": "ReplyCreate",
         "type": "object"
       },
+      "RequestTypeSummary": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "oldest_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest At"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "count",
+          "href"
+        ],
+        "title": "RequestTypeSummary",
+        "type": "object"
+      },
+      "RequestsSummary": {
+        "properties": {
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "types": {
+            "items": {
+              "$ref": "#/components/schemas/RequestTypeSummary"
+            },
+            "title": "Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "total",
+          "types"
+        ],
+        "title": "RequestsSummary",
+        "type": "object"
+      },
       "RescopeSurfaceResponse": {
         "properties": {
           "email": {
@@ -66096,6 +66167,62 @@
         "summary": "Marketplace Digest",
         "tags": [
           "admin-reports"
+        ]
+      }
+    },
+    "/api/admin/requests/summary": {
+      "get": {
+        "description": "One entry per request type that has something waiting, in overview\norder. Types with nothing waiting (or switched off on this instance) are\nomitted; ``total`` is the sum of the counts.",
+        "operationId": "requests_summary_api_admin_requests_summary_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestsSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Requests Summary",
+        "tags": [
+          "admin-requests"
         ]
       }
     },

@@ -1,4 +1,4 @@
-import { createFileRoute, useLocation, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, useLocation } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
@@ -26,7 +26,6 @@ import {
   leaverText,
   matchesAgent,
   PENDING_UNREADABLE_TEXT,
-  pendingText,
   WAITING_FACET_KEY,
   WAITING_FACET_VALUE,
 } from '../../features/admin-agents/columns'
@@ -97,7 +96,6 @@ function AdminAgentsRoute() {
   const queryClient = useQueryClient()
   const toast = useAppToast()
   const { owner, pending: pendingOnly } = Route.useSearch()
-  const navigate = useNavigate()
   const { hash } = useLocation()
   const targetId = hash.startsWith('agent-') ? hash.slice('agent-'.length) : ''
   const [term, setTerm] = useState('')
@@ -121,15 +119,6 @@ function AdminAgentsRoute() {
   useEffect(() => {
     setSelection((current) => withFlag(current, WAITING_FACET_KEY, WAITING_ONLY, !!pendingOnly))
   }, [pendingOnly])
-
-  const showWaiting = () => {
-    setSelection((current) => ({ ...current, ...WAITING_ONLY }))
-    void navigate({
-      to: '/admin/agents',
-      search: { ...(owner ? { owner } : {}), pending: 1 },
-      replace: true,
-    })
-  }
 
   const decisions = useShareDecisions({ client, queryClient, queryKey: QUERY_KEY, toast })
   const openRow = openId ? (q.data?.rows.find((r) => r.id === openId) ?? null) : null
@@ -192,19 +181,6 @@ function AdminAgentsRoute() {
             {inventory.pending_total === null && (
               <Note tone="warn" id="adm-ag-pending-unreadable">
                 {PENDING_UNREADABLE_TEXT}
-              </Note>
-            )}
-            {inventory.pending_total !== null && inventory.pending_total > 0 && (
-              <Note
-                tone="warn"
-                id="adm-ag-pending"
-                action={
-                  selection[WAITING_FACET_KEY]?.includes(WAITING_FACET_VALUE)
-                    ? undefined
-                    : { label: 'Show only these', onClick: showWaiting, variant: 'primary' }
-                }
-              >
-                {pendingText(inventory.pending_total)}
               </Note>
             )}
             {inventory.leaver_count > 0 && (
@@ -273,7 +249,6 @@ function AdminAgentsRoute() {
           body={{
             columns: agentColumns({
               onOpen: (row) => setOpenId(row.id),
-              pending: decisions.actions,
             }),
             rowKey: (r) => r.id,
             rowClassName: (r) => agentRowClassName(r, targetId),

@@ -3081,6 +3081,27 @@ class TestAdminDashboardSmoke:
         assert r.status_code in (401, 403)
 
 
+class TestAdminRequestsSummarySmoke:
+    COVERED_ROUTES = {
+        "GET /api/admin/requests/summary",
+    }
+
+    def test_summary_shape(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/requests/summary",
+            headers=_admin_headers(seeded_app_both),
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert body["total"] == sum(t["count"] for t in body["types"])
+        for t in body["types"]:
+            assert set(t) >= {"key", "label", "count", "oldest_at", "href"}
+
+    def test_summary_requires_admin(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/admin/requests/summary")
+        assert r.status_code in (401, 403)
+
+
 # ---------------------------------------------------------------------------
 # Reports (marketplace usage digest)
 # ---------------------------------------------------------------------------

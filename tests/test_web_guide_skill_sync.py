@@ -102,12 +102,13 @@ def _admin_nav_paths() -> set[str]:
     from app.web.admin_nav import (
         ADMIN_NAV_DOCS,
         ADMIN_NAV_HOME,
+        ADMIN_NAV_REQUESTS,
         ADMIN_NAV_OFFNAV,
         ADMIN_NAV_SECTIONS,
         _section_entries,
     )
 
-    hrefs = {ADMIN_NAV_HOME["href"]}
+    hrefs = {ADMIN_NAV_HOME["href"], ADMIN_NAV_REQUESTS["href"]}
     for section in ADMIN_NAV_SECTIONS:
         if section.get("href"):
             hrefs.add(section["href"])

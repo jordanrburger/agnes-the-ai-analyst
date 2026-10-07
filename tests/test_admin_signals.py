@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from app.services import admin_dashboard
-from app.web.admin_nav import ADMIN_NAV_SECTIONS
+from app.web.admin_nav import ADMIN_NAV_REQUESTS, ADMIN_NAV_SECTIONS
 from app.web.admin_signals import (
     ADMIN_SIGNALS,
     SEVERITIES,
@@ -86,6 +86,8 @@ def _known_admin_paths() -> set[str]:
     hrefs the sidebar already vouches for (its own guard proves those are
     real, so reusing them keeps this test from re-deriving the same set)."""
     paths = {m.split("{")[0].rstrip("/") for m in _ROUTE_RE.findall(ROUTER_SRC)}
+    # The Requests row sits outside every section, like the Overview row.
+    paths.add(ADMIN_NAV_REQUESTS["href"])
     # A section is either a DESTINATION (`href` + `tabs`) or a legacy
     # disclosure GROUP (`items`) — never both. Reading only `items` skipped
     # every tabbed section's hrefs, and KeyError'd the moment one existed.

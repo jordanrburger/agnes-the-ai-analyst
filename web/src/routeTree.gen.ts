@@ -20,6 +20,7 @@ import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
 import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
 import { Route as AdminMarketplacesRouteImport } from './routes/admin/marketplaces'
 import { Route as AdminMcpSourcesRouteImport } from './routes/admin/mcp-sources'
+import { Route as AdminRequestsRouteImport } from './routes/admin/requests'
 import { Route as AdminSemanticSourcesRouteImport } from './routes/admin/semantic-sources'
 import { Route as AdminSyncRouteImport } from './routes/admin/sync'
 import { Route as AdminTokensRouteImport } from './routes/admin/tokens'
@@ -112,6 +113,11 @@ const AdminMarketplacesRoute = AdminMarketplacesRouteImport.update({
 const AdminMcpSourcesRoute = AdminMcpSourcesRouteImport.update({
   id: '/admin/mcp-sources',
   path: '/admin/mcp-sources',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminRequestsRoute = AdminRequestsRouteImport.update({
+  id: '/admin/requests',
+  path: '/admin/requests',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminSemanticSourcesRoute = AdminSemanticSourcesRouteImport.update({
@@ -324,6 +330,7 @@ export interface FileRoutesByFullPath {
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/marketplaces': typeof AdminMarketplacesRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
+  '/admin/requests': typeof AdminRequestsRoute
   '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
   '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
@@ -375,6 +382,7 @@ export interface FileRoutesByTo {
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/marketplaces': typeof AdminMarketplacesRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
+  '/admin/requests': typeof AdminRequestsRoute
   '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
   '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
@@ -427,6 +435,7 @@ export interface FileRoutesById {
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/marketplaces': typeof AdminMarketplacesRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
+  '/admin/requests': typeof AdminRequestsRoute
   '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
   '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
@@ -480,6 +489,7 @@ export interface FileRouteTypes {
     | '/admin/knowledge-digests'
     | '/admin/marketplaces'
     | '/admin/mcp-sources'
+    | '/admin/requests'
     | '/admin/semantic-sources'
     | '/admin/sync'
     | '/admin/tokens'
@@ -531,6 +541,7 @@ export interface FileRouteTypes {
     | '/admin/knowledge-digests'
     | '/admin/marketplaces'
     | '/admin/mcp-sources'
+    | '/admin/requests'
     | '/admin/semantic-sources'
     | '/admin/sync'
     | '/admin/tokens'
@@ -582,6 +593,7 @@ export interface FileRouteTypes {
     | '/admin/knowledge-digests'
     | '/admin/marketplaces'
     | '/admin/mcp-sources'
+    | '/admin/requests'
     | '/admin/semantic-sources'
     | '/admin/sync'
     | '/admin/tokens'
@@ -634,6 +646,7 @@ export interface RootRouteChildren {
   AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
   AdminMarketplacesRoute: typeof AdminMarketplacesRoute
   AdminMcpSourcesRoute: typeof AdminMcpSourcesRoute
+  AdminRequestsRoute: typeof AdminRequestsRoute
   AdminSemanticSourcesRoute: typeof AdminSemanticSourcesRoute
   AdminSyncRoute: typeof AdminSyncRoute
   AdminTokensRoute: typeof AdminTokensRoute
@@ -751,6 +764,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/mcp-sources'
       fullPath: '/admin/mcp-sources'
       preLoaderRoute: typeof AdminMcpSourcesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/requests': {
+      id: '/admin/requests'
+      path: '/admin/requests'
+      fullPath: '/admin/requests'
+      preLoaderRoute: typeof AdminRequestsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/semantic-sources': {
@@ -1034,6 +1054,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,
   AdminMarketplacesRoute: AdminMarketplacesRoute,
   AdminMcpSourcesRoute: AdminMcpSourcesRoute,
+  AdminRequestsRoute: AdminRequestsRoute,
   AdminSemanticSourcesRoute: AdminSemanticSourcesRoute,
   AdminSyncRoute: AdminSyncRoute,
   AdminTokensRoute: AdminTokensRoute,

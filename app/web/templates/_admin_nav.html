@@ -49,6 +49,13 @@
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="13" y="4" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="4" y="13" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="13" y="13" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.7"/></svg>
             <span class="rail-i-label">{{ admin_nav_home['label'] }}</span>
         </a>
+        {% set _req_on = admin_nav_requests_active(_admin_path) %}
+        {% set _req_waiting = _attention.get(admin_nav_requests['href'], 0) %}
+        <a class="rail-i{% if _req_on %} on{% endif %}" href="{{ admin_nav_requests['href'] }}" title="{{ admin_nav_requests['gloss'] }}"{% if _req_on %} aria-current="page"{% endif %}{% if _req_waiting %} aria-label="{{ admin_nav_requests['label'] }} — {{ _req_waiting }} waiting for you"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 13h4l1.5 3h5L16 13h4M5.5 5h13L20 13v6H4v-6l1.5-8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+            <span class="rail-i-label">{{ admin_nav_requests['label'] }}</span>
+            {% if _req_waiting %}<span class="rail-i-count rail-admin-waiting" aria-hidden="true">{{ _req_waiting if _req_waiting < 100 else '99+' }}</span>{% endif %}
+        </a>
         {% for section in _admin_sections %}
         {% if section.get('divider_before') %}
         <div class="rail-admin-nav__label"><span>{{ section['divider_before'] }}</span></div>
@@ -157,6 +164,8 @@
            with the section row that owns an `/admin/*` page. #}
         <a class="admin-nav__link admin-nav__link--home{% if admin_nav_home_active(_admin_path) %} is-active{% endif %}"
            href="{{ admin_nav_home['href'] }}">{{ admin_nav_home['label'] }}</a>
+        <a class="admin-nav__link admin-nav__link--home{% if admin_nav_requests_active(_admin_path) %} is-active{% endif %}"
+           href="{{ admin_nav_requests['href'] }}" title="{{ admin_nav_requests['gloss'] }}">{{ admin_nav_requests['label'] }}</a>
         {% for section in _admin_sections %}
         {% if section.get('divider_before') %}
         {# The manage/maintain split — part of the pinned IA (admin_nav.py),

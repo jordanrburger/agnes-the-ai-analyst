@@ -2443,6 +2443,12 @@ _EXEMPT: dict[str, str] = {
         "page render. A CLI/MCP surface would expose nothing `agnes admin` "
         "cannot already reach per-queue."
     ),
+    "/api/admin/requests/summary": (
+        "UI read model for the /admin/requests page and its sidebar badge: the same "
+        "counts and links as the /admin overview cards, one row per request type, "
+        "so the page can list what is waiting. Not a capability — each queue it "
+        "points at has its own admin CLI/MCP surface."
+    ),
     "/api/mcp-connect/token": _MCP_CONNECT_REASON,
     "/api/admin/source-connections/{connection_id}": _SOURCE_CONNECTIONS_CRUD_REASON,
     "/api/admin/source-connections/{connection_id}/secret": _SOURCE_CONNECTIONS_CRUD_REASON,

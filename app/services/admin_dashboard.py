@@ -34,6 +34,7 @@ from typing import Any, Optional
 from app.web.admin_signals import (
     ADMIN_SIGNALS,
     ZONE_NEEDS_FIXING,
+    REQUEST_SIGNAL_LABELS,
     ZONE_NEEDS_YOU,
     Signal,
     SignalSpec,
@@ -132,6 +133,21 @@ def resolve_waiting_decisions() -> list[ResolvedSignal]:
             continue
         resolved = _resolve_one(spec)
         if resolved is not None:
+            out.append(resolved)
+    return out
+
+
+def resolve_request_signals() -> list[ResolvedSignal]:
+    """The request-like signals (see `REQUEST_SIGNAL_LABELS`) that have
+    something waiting. A resolver that raises is dropped from the queue, not
+    shown: the Requests page is a list of things to decide, and a "could not
+    be checked" row is not one (the overview still says so)."""
+    out = []
+    for spec in signals_for_zone(ZONE_NEEDS_YOU):
+        if spec.key not in REQUEST_SIGNAL_LABELS:
+            continue
+        resolved = _resolve_one(spec)
+        if resolved is not None and not resolved.failed:
             out.append(resolved)
     return out
 

@@ -52,7 +52,6 @@ _REASONS: dict[str, str] = {
     "store_submission": "You submitted this item",
     "corporate_memory_pending": "You review Corporate Memory as an admin",
     "agent_share_decision": "You asked to share this agent",
-    "agent_share_request": "You approve agent shares as an admin",
     "agent_share_changed": "You own this agent",
 }
 _WALLET_KIND_PREFIXES = ("access.", "purchase.", "wallet.", "allowance.", "merchant.")

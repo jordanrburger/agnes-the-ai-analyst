@@ -319,15 +319,10 @@ describe('AdminAgentsPage', () => {
       expect(screen.getByText('Pipeline notes')).toBeInTheDocument()
     })
 
-    it('tells the admin how many requests wait and filters on demand', async () => {
+    it('no longer carries a note or a shortcut for the waiting requests', async () => {
       mount(withPending)
       await screen.findByText('Pipeline notes')
-      expect(
-        screen.getByText('2 requests to share an agent are waiting for you.'),
-      ).toBeInTheDocument()
-      await userEvent.click(screen.getByRole('button', { name: 'Show only these' }))
-      await waitFor(() => expect(screen.queryByText('Revenue helper')).toBeNull())
-      expect(screen.getByText('Pipeline notes')).toBeInTheDocument()
+      expect(screen.queryByText(/waiting for you/)).toBeNull()
       expect(screen.queryByRole('button', { name: 'Show only these' })).toBeNull()
     })
 
@@ -348,149 +343,18 @@ describe('AdminAgentsPage', () => {
       expect(screen.queryByText(/couldn't be loaded/)).toBeNull()
     })
 
-    it('renders each waiting request as a block in Who can use it', async () => {
+    it('marks an agent with waiting requests with a chip, without row actions', async () => {
       mount(withPending)
       await screen.findByText('Pipeline notes')
-      const [finance, everyone] = within(rowOf('Pipeline notes')).getAllByTestId(
-        'pending-request',
-      ) as [HTMLElement, HTMLElement]
-      expect(within(finance).getByText('Wants to share with Finance')).toBeInTheDocument()
-      expect(within(finance).getByText('Asked by Dana Novak · 6 Oct')).toBeInTheDocument()
-      expect(within(finance).getByText('Draft')).toBeInTheDocument()
-      expect(within(everyone).getByText('Wants to share with everyone')).toBeInTheDocument()
-      expect(within(finance).getByRole('button', { name: /^Approve/ })).toBeInTheDocument()
-      expect(within(finance).getByRole('button', { name: /^Decline/ })).toBeInTheDocument()
-    })
-
-    it('approves a named group without a confirmation and tells the admin', async () => {
-      let body: unknown
-      let refetched = 0
-      mount({
-        'GET /api/admin/agents': () => {
-          refetched += 1
-          return json(WITH_PENDING)
-        },
-        'PATCH /api/admin/share-requests/r1': async (req) => {
-          body = await req.json()
-          return json({ id: 'r1' })
-        },
-      })
-      await screen.findByText('Pipeline notes')
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Approve sharing “Pipeline notes” with Finance' }),
+      const row = within(rowOf('Pipeline notes'))
+      expect(row.getByRole('link', { name: 'Share pending' })).toHaveAttribute(
+        'href',
+        '/admin/requests#request-r1',
       )
-      expect(
-        await screen.findByText('Finance can now use “Pipeline notes”. Dana gets a notification.'),
-      ).toBeInTheDocument()
-      expect(body).toEqual({ decision: 'approve' })
-      expect(document.querySelector('.modal-backdrop.is-open')).toBeNull()
-      await waitFor(() => expect(refetched).toBeGreaterThan(1))
-    })
-
-    it('asks before letting everyone use an agent, and mentions a draft', async () => {
-      let body: unknown
-      mount({
-        ...withPending,
-        'PATCH /api/admin/share-requests/r2': async (req) => {
-          body = await req.json()
-          return json({ id: 'r2' })
-        },
-      })
-      await screen.findByText('Pipeline notes')
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Approve sharing “Pipeline notes” with everyone' }),
-      )
-      const dialog = await screen.findByRole('dialog', {
-        name: 'Let everyone use “Pipeline notes”?',
-      })
-      expect(within(dialog).getByText('Let everyone use “Pipeline notes”?')).toBeInTheDocument()
-      expect(
-        within(dialog).getByText(
-          'Every person on this instance can chat with it. It answers with Dana’s data access, limited to what they attached, and it’s still a draft.',
-        ),
-      ).toBeInTheDocument()
-      expect(body).toBeUndefined()
-      await userEvent.click(within(dialog).getByRole('button', { name: 'Let everyone use it' }))
-      await screen.findByText('Everyone can now use “Pipeline notes”. Dana gets a notification.')
-      expect(body).toEqual({ decision: 'approve' })
-    })
-
-    it('declines with an optional reason', async () => {
-      let body: unknown
-      mount({
-        ...withPending,
-        'PATCH /api/admin/share-requests/r1': async (req) => {
-          body = await req.json()
-          return json({ id: 'r1' })
-        },
-      })
-      await screen.findByText('Pipeline notes')
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Decline sharing “Pipeline notes” with Finance' }),
-      )
-      const dialog = await screen.findByRole('dialog', {
-        name: 'Decline sharing “Pipeline notes” with Finance?',
-      })
-      await userEvent.type(
-        within(dialog).getByLabelText(/Reason \(optional\) — Dana Novak sees it next to the group/),
-        'Not ready yet',
-      )
-      await userEvent.click(within(dialog).getByRole('button', { name: 'Decline' }))
-      await screen.findByText('Declined. Dana gets a notification with your reason.')
-      expect(body).toEqual({ decision: 'reject', note: 'Not ready yet' })
-    })
-
-    it('treats a 404 as already decided and refreshes', async () => {
-      let refetched = 0
-      mount({
-        'GET /api/admin/agents': () => {
-          refetched += 1
-          return json(WITH_PENDING)
-        },
-        'PATCH /api/admin/share-requests/r1': () => json({ detail: 'gone' }, 404),
-      })
-      await screen.findByText('Pipeline notes')
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Approve sharing “Pipeline notes” with Finance' }),
-      )
-      await screen.findByText('That request was already decided or withdrawn.')
-      await waitFor(() => expect(refetched).toBeGreaterThan(1))
-    })
-
-    it('reports other failures and lets the admin try again', async () => {
-      mount({
-        ...withPending,
-        'PATCH /api/admin/share-requests/r1': () => json({ detail: 'database is down' }, 500),
-      })
-      await screen.findByText('Pipeline notes')
-      const approve = screen.getByRole('button', {
-        name: 'Approve sharing “Pipeline notes” with Finance',
-      })
-      await userEvent.click(approve)
-      await screen.findByText(/Could not save the decision: database is down/)
-      await waitFor(() => expect(approve).toBeEnabled())
-    })
-
-    it('disables the decision buttons while one is being saved', async () => {
-      let release: () => void = () => {}
-      mount({
-        ...withPending,
-        'PATCH /api/admin/share-requests/r1': () =>
-          new Promise<Response>((resolve) => {
-            release = () => resolve(json({ id: 'r1' }))
-          }),
-      })
-      await screen.findByText('Pipeline notes')
-      const approve = screen.getByRole('button', {
-        name: 'Approve sharing “Pipeline notes” with Finance',
-      })
-      await userEvent.click(approve)
-      await waitFor(() => expect(approve).toBeDisabled())
-      expect(
-        screen.getByRole('button', { name: 'Decline sharing “Pipeline notes” with everyone' }),
-      ).toBeDisabled()
-      release()
-      await waitFor(() => expect(approve).toBeEnabled())
+      expect(row.queryByTestId('pending-request')).toBeNull()
+      expect(row.queryByRole('button', { name: /^Approve/ })).toBeNull()
+      expect(row.queryByRole('button', { name: /^Decline/ })).toBeNull()
+      expect(within(rowOf('Revenue helper')).queryByText('Share pending')).toBeNull()
     })
 
     describe('side panel', () => {

@@ -688,16 +688,13 @@ def set_shares(
             requested_group_id = carrier if gid == EVERYONE_TARGET_ID else gid
             if requested_group_id is None:
                 continue
-            created = sr_repo.create(
+            sr_repo.create(
                 resource_type=resource_type,
                 resource_id=resource_id,
                 requested_group_id=requested_group_id,
                 requested_by=actor_id,
             )
             queued.add(gid)
-            from app.services.agent_share_notify import notify_request_queued
-
-            notify_request_queued(created)
         to_add = set()  # nothing granted yet — queued for admin decision
 
     # Only forwarded when set: a connection-less call keeps the exact
