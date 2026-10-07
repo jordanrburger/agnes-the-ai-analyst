@@ -2143,6 +2143,12 @@ def test_people_picker_does_not_suggest_someone_already_on_the_list():
     assert result["options"] == []
 
 
+def test_people_picker_drops_a_person_from_the_suggestions_once_added():
+    result = _run_people_picker(["zde", "pick", "click"])
+    assert result["added"] == ["zdenek@example.com"]
+    assert result["options"] == []
+
+
 def test_people_picker_says_an_already_listed_person_already_has_access():
     result = _run_people_picker(["zde", "pick", "click", "Admin <zdenek@example.com>", "click"])
     assert result["added"] == ["zdenek@example.com"]

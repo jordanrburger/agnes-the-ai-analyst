@@ -1238,7 +1238,7 @@
         return peopleTbody ? Array.prototype.slice.call(peopleTbody.querySelectorAll("tr[data-people-user]")) : [];
       }
       function syncPeopleEmpty() { if (peopleEmptyRow) peopleEmptyRow.hidden = peopleRows().length > 0; }
-      function onPeopleChanged() { peopleDirty = true; markDirty(); syncPeopleEmpty(); }
+      function onPeopleChanged() { peopleDirty = true; markDirty(); syncPeopleEmpty(); refreshPeopleOptions(); }
       function wirePersonRow(tr) {
         const sel = tr.querySelector("[data-people-level]");
         if (sel) sel.addEventListener("change", onPeopleChanged);
