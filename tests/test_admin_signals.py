@@ -70,8 +70,12 @@ def _known_admin_paths() -> set[str]:
     hrefs the sidebar already vouches for (its own guard proves those are
     real, so reusing them keeps this test from re-deriving the same set)."""
     paths = {m.split("{")[0].rstrip("/") for m in _ROUTE_RE.findall(ROUTER_SRC)}
-    spa_routes = json.loads((Path(__file__).resolve().parent.parent / "web" / "spa-routes.json").read_text())["routes"]
-    paths |= {r["path"].split("{")[0].rstrip("/") for r in spa_routes if r["spa"]}
+    spa_routes = json.loads((Path(__file__).resolve().parents[1] / "web" / "spa-routes.json").read_text())
+    paths |= {
+        r["path"].split("{")[0].rstrip("/")
+        for r in spa_routes["routes"]
+        if r.get("spa") and r["path"].startswith("/admin")
+    }
     # A section is either a DESTINATION (`href` + `tabs`) or a legacy
     # disclosure GROUP (`items`) — never both. Reading only `items` skipped
     # every tabbed section's hrefs, and KeyError'd the moment one existed.
@@ -327,3 +331,56 @@ def _force_signal(spec: SignalSpec):
         return spec.resolve()
     except Exception:
         return None
+
+
+class TestIssueReportsSignal:
+    @staticmethod
+    def _wire(monkeypatch: pytest.MonkeyPatch, *, pg: bool, switch: bool, count: int) -> list:
+        seen: list = []
+
+        class _Repo:
+            def count_all(self, *, status=None):
+                seen.append(status)
+                return count
+
+        monkeypatch.setattr("src.repositories.use_pg", lambda: pg)
+        monkeypatch.setattr("app.switches.switch_value", lambda name: switch if name == "issue_reports" else None)
+        monkeypatch.setattr("src.repositories.issue_reports_repo", lambda: _Repo())
+        return seen
+
+    @staticmethod
+    def _resolve():
+        from app.web.admin_signals import _resolve_issue_reports
+
+        return _resolve_issue_reports()
+
+    def test_counts_the_reports_on_the_open_tab(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from src.models.issue_reports import ISSUE_STATUS_ACTIVE
+
+        seen = self._wire(monkeypatch, pg=True, switch=True, count=3)
+        signal = self._resolve()
+        assert seen == [ISSUE_STATUS_ACTIVE]
+        assert signal == Signal(count=3, href="/admin/issues", blurb="issue reports are open.")
+
+    def test_one_report_reads_in_the_singular(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._wire(monkeypatch, pg=True, switch=True, count=1)
+        assert self._resolve().blurb == "issue report is open."
+
+    def test_nothing_open_says_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._wire(monkeypatch, pg=True, switch=True, count=0)
+        assert self._resolve() is None
+
+    def test_silent_while_issue_reporting_is_switched_off(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        seen = self._wire(monkeypatch, pg=True, switch=False, count=3)
+        assert self._resolve() is None
+        assert seen == []
+
+    def test_silent_on_the_duckdb_backend(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        seen = self._wire(monkeypatch, pg=False, switch=True, count=3)
+        assert self._resolve() is None
+        assert seen == []
+
+    def test_it_is_a_decision_admins_are_notified_about(self) -> None:
+        from app.services.admin_queue_notify import _decision_queue_keys
+
+        assert "issue_reports" in _decision_queue_keys()

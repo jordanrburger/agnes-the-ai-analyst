@@ -49,7 +49,7 @@ The flow offers:
 | BigQuery | Live queries, no copy |
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
-| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config) |
+| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Server config](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector; people upload files through the [Library](/library) |
 
@@ -192,11 +192,13 @@ available to the API as `POST /api/admin/metrics/import` with
   OAuth needs the instance's public URL first: set `public_url` under
   **Server** in [Server config](/admin/server-config).
   A server added by URL that signs people in through OAuth is registered
-  without a connection check, because it answers only to a signed-in account:
-  after registering, register its OAuth client on its source page, connect
-  your own account there, and use **Discover tools** to list and save the
-  tools to expose. Each saved tool then has its own **Grants** page for
-  choosing the groups that can call it.
+  without a connection check, because it answers only to a signed-in account.
+  Pick the groups that may use it before saving: **Register and sign in**
+  (or **Save and sign in** when editing) registers its OAuth client and takes
+  you to the service's sign-in page. When you come back, Agnes lists its
+  tools and gives them to those groups; tools that change data stay off until
+  you allow them per tool on the source page. If the client cannot be
+  registered automatically, you land on the source page to enter it by hand.
   To let groups use a server without choosing its tools first, give it
   **Member Access** with `agnes admin mcp source member-access set <source>
   --group <group id>`: people in those groups see it under My connections

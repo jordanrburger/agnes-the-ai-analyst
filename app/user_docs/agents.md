@@ -220,6 +220,10 @@ These commands use the {{ brand }} CLI (see
 ```bash
 agnes agent list                          # your agents and ones shared with you
 agnes agent show <slug>                   # full configuration
+agnes agent create "Research" --description "Research assistant" --status draft
+agnes agent update <slug> --name "Research" --role "Analyst" --tone "Concise"
+agnes agent update <slug> --prompt-file prompt.txt --status ready
+agnes agent update <slug> --clear-model --clear-budget
 agnes chat <slug>                         # interactive terminal chat with the agent
 agnes chat <slug> --once "Summarise last week's churn"   # one prompt, then exit
 agnes agent ask <slug> "Top 5 accounts by MRR?"          # one-shot answer
@@ -245,11 +249,23 @@ connection drops before you see an answer, rerun the same prompt with
 soon as the server accepts the run. `agnes agent job <job-id> --wait` stops waiting after
 `--timeout` seconds, but the run itself keeps going.
 
+**Runs that wait too long are not started.** A background run, a scheduled run or a
+triggered run waits in a queue until the server has room for it. If it is still waiting
+15 minutes after it was accepted (an admin can change this in Server configuration), it
+is not started at all: no prompt is sent, and no conversation is created (if the time
+runs out while its conversation is being opened, that conversation stays empty). The run is
+recorded as failed with the code `start_deadline_passed` and the message says how long
+it waited. Run it again if you still need it.
+
 `list`, `show`, `ask` and `chat` work with your normal CLI login.
-Reading memories needs a full-access token, and anything that *changes* an
-agent — creating, scoping, approving or archiving memories, issuing tokens —
-needs an interactive sign-in: the server refuses those for a personal access
-token. If one of these answers with a 403, that is why; make the change at
+Changing settings with `agnes agent update` needs a full-surface personal
+token loaded with `agnes auth import-token` (or an interactive sign-in). That
+includes the scope modes (`--plugins-mode`, `--tables-mode` and the rest),
+within the same limits the [Agents](/agents) page applies. Reading memories
+also needs a full-surface token. Creating or deleting an agent, replacing its
+scope grants with `agnes agent scope set`, approving or archiving memories, and
+issuing tokens need an interactive sign-in: the server refuses those for a
+personal access token. If one of these answers with a 403, that is why; make the change at
 [Agents](/agents) where you can, or ask your admin.
 
 **Scheduled structured output.** A schedule can be given a JSON Schema to check and store

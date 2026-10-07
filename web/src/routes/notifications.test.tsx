@@ -24,6 +24,7 @@ type Item = {
   target_id: string | null
   created_at: string
   read_at: string | null
+  resolved_at: string | null
 }
 
 const handlers = new Map<string, Handler>()
@@ -48,6 +49,7 @@ function item(id: string, title: string, extra: Partial<Item> = {}): Item {
     target_id: null,
     created_at: new Date().toISOString(),
     read_at: null,
+    resolved_at: null,
     ...extra,
   }
 }
@@ -157,6 +159,25 @@ describe('NotificationsPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Mark as read' }))
     await waitFor(() => expect(row.querySelector('.rail-i-attn')?.textContent).toBe('1'))
     expect(row.getAttribute('aria-label')).toBe('Notifications — 1 unread')
+    expect(screen.queryByRole('button', { name: 'Mark as read' })).not.toBeInTheDocument()
+  })
+
+  it('shows a handled item as handled, not unread, and offers no mark as read', async () => {
+    mount(
+      [
+        [
+          item('n1', 'Jana requests access to “Q3 plan”', {
+            reason: 'You own this artifact',
+            resolved_at: '2026-10-01T00:00:00Z',
+          }),
+        ],
+      ],
+      () => 0,
+    )
+    expect(await screen.findByText('Jana requests access to “Q3 plan”')).toBeInTheDocument()
+    expect(screen.getByText('Handled')).toBeInTheDocument()
+    expect(screen.getByText('You own this artifact')).toBeInTheDocument()
+    expect(screen.queryByText('Unread:')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Mark as read' })).not.toBeInTheDocument()
   })
 

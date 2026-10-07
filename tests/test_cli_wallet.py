@@ -295,6 +295,41 @@ def test_status_json():
     assert json.loads(result.output)["remaining_usd"] == "0.75"
 
 
+MAINNET = {"network": "base", "network_caip2": "eip155:8453", "network_label": "Base mainnet", "funds": "real"}
+TESTNET = {
+    "network": "base-sepolia",
+    "network_caip2": "eip155:84532",
+    "network_label": "Base Sepolia testnet",
+    "funds": "test",
+}
+
+
+def test_status_says_a_mainnet_wallet_spends_real_money():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, {**STATUS, **MAINNET})):
+        result = runner.invoke(app, ["wallet", "status"])
+    assert result.exit_code == 0, result.output
+    assert "Network: Base mainnet (eip155:8453), REAL USDC, purchases spend real money" in result.output
+
+
+def test_status_says_a_testnet_wallet_spends_test_funds():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, {**STATUS, **TESTNET})):
+        result = runner.invoke(app, ["wallet", "status"])
+    assert "Network: Base Sepolia testnet (eip155:84532), testnet, test USDC with no monetary value" in result.output
+
+
+def test_status_json_carries_the_network():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, {**STATUS, **MAINNET})):
+        result = runner.invoke(app, ["wallet", "status", "--json"])
+    out = json.loads(result.output)
+    assert (out["network_caip2"], out["funds"]) == ("eip155:8453", "real")
+
+
+def test_status_from_an_older_server_says_the_network_is_unknown():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, STATUS)):
+        result = runner.invoke(app, ["wallet", "status"])
+    assert "Network: unknown" in result.output
+
+
 def test_status_error_exits_1():
     with patch("cli.commands.wallet.api_get", return_value=_resp(403, {"detail": {"code": "wallet_system_agent"}})):
         result = runner.invoke(app, ["wallet", "status"])

@@ -2553,7 +2553,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def wallet_status() -> dict:
-        """Show this agent run's Spending Mandate: its task, remaining and outstanding USD, and recent Wallet Purchases with their states. Free; call it before buying to check what you can still spend.
+        """Show this agent run's Spending Mandate: its task, remaining and outstanding USD, recent Wallet Purchases with their states, and the wallet's network with `funds` real (mainnet, real money) or test. Free; call it before buying to check what you can still spend.
 
         Works only inside an agent run; any other caller is refused with
         `wallet_requires_agent`.
@@ -2589,7 +2589,13 @@ def register_foundation_tools(
         from app.chat import runner as chat_runner
 
         params: dict[str, Any] = {"limit": max(1, min(200, int(limit)))}
-        for name, value in (("agent", agent), ("status", status), ("since", since), ("until", until), ("cursor", cursor)):
+        for name, value in (
+            ("agent", agent),
+            ("status", status),
+            ("since", since),
+            ("until", until),
+            ("cursor", cursor),
+        ):
             if value.strip():
                 params[name] = value.strip()
         status_code, data = await _wallet_call("GET", "/api/v1/wallet/my/purchases", params=params)
@@ -7305,15 +7311,18 @@ def register_foundation_tools(
         name the record it is about, so you can act through the matching
         tool (e.g. ``artifact_access_request_decide`` for
         ``target_type="artifact_access_request"``). Reading an item resolves
-        nothing; mark it read with ``notification_mark_read``.
+        nothing; mark it read with ``notification_mark_read``. ``resolved_at``
+        is set once the work behind it was handled, by you or someone else:
+        there is nothing left to do for that item.
 
         Args:
-            unread: Only unread items.
+            unread: Only unread items that are not yet handled.
             limit:  At most this many items (1-200).
             before: The ``next_cursor`` of the previous page, to read older items.
 
         Returns ``{"items": [{"id", "kind", "title", "body", "url", "reason",
-        "target_type", "target_id", "created_at", "read_at"}], "next_cursor"}``.
+        "target_type", "target_id", "created_at", "read_at", "resolved_at"}],
+        "next_cursor"}``.
         Needs your own credential: an agent profile's token is refused.
         Mirrors ``GET /api/notifications`` and ``agnes notifications list``.
         """
@@ -7342,7 +7351,9 @@ def register_foundation_tools(
         """
         if all == bool(notification_id):
             raise ValueError("give either notification_id or all=true")
-        path = "/api/notifications/read-all" if all else f"/api/notifications/{_path_segment(notification_id or '')}/read"
+        path = (
+            "/api/notifications/read-all" if all else f"/api/notifications/{_path_segment(notification_id or '')}/read"
+        )
         async with httpx.AsyncClient() as c:
             r = await c.post(f"{base_url}{path}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)

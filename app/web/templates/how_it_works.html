@@ -563,6 +563,14 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
   .hiw-toc-label, .hiw-toc:hover .hiw-toc-label { max-width: none; opacity: 1; }
   .hiw-sec { scroll-margin-top: 62px; }
 }
+@media (max-width: 560px) {
+  .hiw-toc { position: static; }
+  .hiw-toc-inner { padding: 6px; }
+  .hiw-toc ol { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; padding: 0; border-right: 0; }
+  .hiw-toc ol::-webkit-scrollbar { display: none; }
+  .hiw-toc li { flex: 0 0 auto; }
+  .hiw-toc a { white-space: nowrap; min-height: 32px; }
+}
 @media (max-width: 900px) {
   .aic-hero, .aic-help-grid { grid-template-columns: 1fr; }
   .aic-hero { gap: 24px; }
@@ -1562,6 +1570,14 @@ Thanks!</pre>
     try { return document.querySelector(a.getAttribute('href')); } catch (e) { return null; }
   });
   if (tocLinks.length) {
+    function revealTocLink(a) {
+      var strip = a.closest('ol');
+      if (!strip) return;
+      var s = strip.getBoundingClientRect();
+      var r = a.getBoundingClientRect();
+      if (r.right > s.right) strip.scrollLeft += r.right - s.right;
+      else if (r.left < s.left) strip.scrollLeft -= s.left - r.left;
+    }
     function spy() {
       // Last section whose top has passed the reading line wins. Scanning
       // top-down (rather than picking the first still-below) keeps the
@@ -1580,7 +1596,7 @@ Thanks!</pre>
         // The current entry of a nav landmark should announce itself, not just
         // look different. `location` (not `page`) — these are sections of the
         // page the reader is already on.
-        if (on) { a.setAttribute('aria-current', 'location'); }
+        if (on) { a.setAttribute('aria-current', 'location'); revealTocLink(a); }
         else { a.removeAttribute('aria-current'); }
         // Mark the tick itself — see `.hiw-toc-tick.is-on`.
         var tick = a.querySelector('.hiw-toc-tick');

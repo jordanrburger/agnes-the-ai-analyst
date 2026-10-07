@@ -177,3 +177,16 @@ def test_reader_and_strangers_cannot_manage_notices(grants):
 
 def test_agent_principal_never_manages_notices(grants):
     assert wallet_can_manage_notices(_agent({"wallet": frozenset({"default", "finance-investigate"})})) is False
+
+
+def test_agnes_own_system_accounts_get_no_wallet_notices(grants):
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+    from src.wallet.notices import _grant_holders
+
+    users_repo().create(id="scheduler-sys", email="scheduler@system.local", name="scheduler")
+    admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+    user_group_members_repo().add_member("scheduler-sys", admin_group["id"], source="admin")
+    holders = _grant_holders()
+    assert "scheduler-sys" not in holders
+    assert ADMIN["id"] in holders

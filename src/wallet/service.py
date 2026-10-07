@@ -19,7 +19,7 @@ from src.wallet.access_network import credential_scope
 from src.wallet.chain import ChainUnavailable
 from src.wallet.limits import ReservationSettings, month_bounds
 from src.wallet.merchants import canonical_origin, check_payee, manifest_facts
-from src.wallet.networks import Network, network_for
+from src.wallet.networks import BASE_SEPOLIA, Network, network_for
 from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.signer import SignerMismatch
 from src.wallet.units import atomic_to_usd, usd_to_atomic
@@ -311,6 +311,20 @@ def _reservation_settings() -> ReservationSettings:
 
 def _request_timeout() -> float:
     return float(get_value("wallet", "request_timeout_seconds", default=30))
+
+
+def _status_network(wallet: dict[str, Any] | None) -> dict[str, str | None]:
+    key = wallet["network"] if wallet is not None else get_value("wallet", "network", default=BASE_SEPOLIA.key)
+    try:
+        network = network_for(str(key or BASE_SEPOLIA.key))
+    except ValueError:
+        return {"network": None, "network_caip2": None, "network_label": None, "funds": None}
+    return {
+        "network": network.key,
+        "network_caip2": network.caip2,
+        "network_label": network.label,
+        "funds": network.funds,
+    }
 
 
 async def _send(client: httpx.AsyncClient, prepared: _Prepared, payment: tuple[str, str] | None) -> _Response:
@@ -953,13 +967,22 @@ class WalletService:
     def _status(self, spender: Spender) -> dict[str, Any]:
         repo = self._repo()
         now = self._clock()
+        network = _status_network(repo.get_active_wallet())
         mandate = repo.find_active_mandate(spender.agent_id, spender.session_id, spender.funding_user_id, now)
         if mandate is None:
-            return {"mandate_id": None, "task": None, "remaining_usd": "0", "outstanding_usd": "0", "recent": []}
+            return {
+                **network,
+                "mandate_id": None,
+                "task": None,
+                "remaining_usd": "0",
+                "outstanding_usd": "0",
+                "recent": [],
+            }
         since, until = month_bounds(now) if mandate["period"] == "monthly" else (None, None)
         usage = repo.usage_for(mandate_id=mandate["id"], since=since, until=until)
         remaining = max(mandate["amount_atomic"] - usage.settled - usage.outstanding, 0)
         return {
+            **network,
             "mandate_id": mandate["id"],
             "task": mandate["task"],
             "remaining_usd": atomic_to_usd(remaining),

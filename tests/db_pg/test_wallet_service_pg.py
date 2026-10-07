@@ -692,6 +692,37 @@ def test_status_reports_mandate_usage(repo, world, account):
     assert status["outstanding_usd"] == "0.25"
     assert status["remaining_usd"] == "4.75"
     assert [r["purchase_id"] for r in status["recent"]] == [outcome.purchase_id]
+    assert status["network"] == "base-sepolia"
+    assert status["network_caip2"] == "eip155:84532"
+    assert status["network_label"] == "Base Sepolia testnet"
+    assert status["funds"] == "test"
+
+
+def test_status_names_a_mainnet_wallet_as_real_funds_without_a_mandate(repo, account):
+    from src.wallet.networks import BASE
+
+    repo.create_wallet(account.address, BASE.key, BASE.usdc)
+    service = _service(repo, FakeMerchant(), account)
+    status = asyncio.run(service.status(_spender()))
+    assert status["mandate_id"] is None
+    assert status["network"] == "base"
+    assert status["network_caip2"] == "eip155:8453"
+    assert status["network_label"] == "Base mainnet"
+    assert status["funds"] == "real"
+
+
+def test_status_without_a_wallet_reports_the_configured_network(repo, account, monkeypatch):
+    import src.wallet.service as service_module
+
+    monkeypatch.setattr(
+        service_module,
+        "get_value",
+        lambda section, key, default=None: "base" if (section, key) == ("wallet", "network") else default,
+    )
+    service = _service(repo, FakeMerchant(), account)
+    status = asyncio.run(service.status(_spender()))
+    assert status["network"] == "base"
+    assert status["funds"] == "real"
 
 
 def test_merchant_verifies_signature_against_token_domain(repo, world, account):
