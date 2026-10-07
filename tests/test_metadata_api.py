@@ -245,6 +245,159 @@ class TestPushMetadata:
         assert response.json()["errors"] == [f"{column_name}: not a valid Keboola column name"]
         post.assert_not_awaited()
 
+    def test_push_error_uses_safe_status_and_structured_identifiers(self, seeded_app, monkeypatch, caplog):
+        import app.api.metadata as metadata_api
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        table_id = _register_table(c, token, "metadata_push_safe_error")
+        c.post(
+            f"/api/admin/metadata/{table_id}",
+            json={"columns": [{"column_name": "order_id", "description": "Column"}]},
+            headers=_auth(token),
+        )
+        monkeypatch.setenv("KBC_STACK_URL", "https://kbc.example")
+        monkeypatch.setenv("KBC_STORAGE_TOKEN", "TOKEN123")
+        response_obj = type(
+            "Response",
+            (),
+            {
+                "status_code": 400,
+                "text": '{"error":"secret-looking text TOKEN123","code":"storage.tables.notFound","exceptionId":"exception-abc123"}',
+                "json": lambda self: {
+                    "error": "secret-looking text TOKEN123",
+                    "code": "storage.tables.notFound",
+                    "exceptionId": "exception-abc123",
+                },
+            },
+        )()
+
+        class FakeAsyncClient:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, traceback):
+                return None
+
+            async def post(self, *args, **kwargs):
+                return response_obj
+
+        monkeypatch.setattr(metadata_api.httpx, "AsyncClient", FakeAsyncClient)
+        with caplog.at_level("WARNING", logger="app.api.metadata"):
+            response = c.post(f"/api/admin/metadata/{table_id}/push", headers=_auth(token))
+
+        assert response.status_code == 200
+        error = response.json()["errors"][0]
+        assert error.startswith("order_id: HTTP 400")
+        assert "storage.tables.notFound" in error
+        assert "exception-abc123" in error
+        assert "secret-looking text" not in error
+        assert "TOKEN123" not in error
+        assert "TOKEN123" not in caplog.text
+
+    def test_push_error_omits_invalid_structured_identifiers(self, seeded_app, monkeypatch):
+        import app.api.metadata as metadata_api
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        table_id = _register_table(c, token, "metadata_push_invalid_code")
+        c.post(
+            f"/api/admin/metadata/{table_id}",
+            json={"columns": [{"column_name": "order_id", "description": "Column"}]},
+            headers=_auth(token),
+        )
+        monkeypatch.setenv("KBC_STACK_URL", "https://kbc.example")
+        monkeypatch.setenv("KBC_STORAGE_TOKEN", "TOKEN123")
+        body = {"error": "private", "code": "invalid code", "exceptionId": "x" * 500}
+
+        class FakeAsyncClient:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, traceback):
+                return None
+
+            async def post(self, *args, **kwargs):
+                return type("Response", (), {"status_code": 400, "text": str(body), "json": lambda self: body})()
+
+        monkeypatch.setattr(metadata_api.httpx, "AsyncClient", FakeAsyncClient)
+        response = c.post(f"/api/admin/metadata/{table_id}/push", headers=_auth(token))
+
+        assert response.status_code == 200
+        assert response.json()["errors"] == ["order_id: HTTP 400"]
+
+    def test_push_non_json_error_is_not_echoed_and_log_is_redacted(self, seeded_app, monkeypatch, caplog):
+        import app.api.metadata as metadata_api
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        table_id = _register_table(c, token, "metadata_push_non_json")
+        c.post(
+            f"/api/admin/metadata/{table_id}",
+            json={"columns": [{"column_name": "order_id", "description": "Column"}]},
+            headers=_auth(token),
+        )
+        monkeypatch.setenv("KBC_STACK_URL", "https://kbc.example")
+        monkeypatch.setenv("KBC_STORAGE_TOKEN", "TOKEN123")
+        body = "<html>proxy echoed X-StorageApi-Token: TOKEN123</html>"
+
+        class FakeAsyncClient:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, traceback):
+                return None
+
+            async def post(self, *args, **kwargs):
+                return type(
+                    "Response",
+                    (),
+                    {"status_code": 502, "text": body, "json": lambda self: (_ for _ in ()).throw(ValueError())},
+                )()
+
+        monkeypatch.setattr(metadata_api.httpx, "AsyncClient", FakeAsyncClient)
+        with caplog.at_level("WARNING", logger="app.api.metadata"):
+            response = c.post(f"/api/admin/metadata/{table_id}/push", headers=_auth(token))
+
+        assert response.status_code == 200
+        assert response.json()["errors"] == ["order_id: HTTP 502"]
+        assert "TOKEN123" not in response.text
+        assert "TOKEN123" not in caplog.text
+        assert "<redacted-storage-token>" in caplog.text
+        assert "kbc.example" in caplog.text
+        assert "/v2/storage/" not in caplog.text
+
+    def test_push_transport_error_only_returns_exception_class(self, seeded_app, monkeypatch):
+        import app.api.metadata as metadata_api
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        table_id = _register_table(c, token, "metadata_push_transport_error")
+        c.post(
+            f"/api/admin/metadata/{table_id}",
+            json={"columns": [{"column_name": "order_id", "description": "Column"}]},
+            headers=_auth(token),
+        )
+        monkeypatch.setenv("KBC_STACK_URL", "https://kbc.example")
+        monkeypatch.setenv("KBC_STORAGE_TOKEN", "TOKEN123")
+
+        class FakeAsyncClient:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, traceback):
+                return None
+
+            async def post(self, *args, **kwargs):
+                raise metadata_api.httpx.ConnectError("proxy echoed TOKEN123")
+
+        monkeypatch.setattr(metadata_api.httpx, "AsyncClient", FakeAsyncClient)
+        response = c.post(f"/api/admin/metadata/{table_id}/push", headers=_auth(token))
+
+        assert response.status_code == 200
+        assert response.json()["errors"] == ["order_id: request failed (ConnectError)"]
+        assert "TOKEN123" not in response.text
+
     def test_push_metadata_encodes_source_table_segment_and_preserves_valid_names(self, seeded_app, monkeypatch):
         import app.api.metadata as metadata_api
         from src.db import get_system_db
@@ -302,6 +455,9 @@ class TestPushMetadata:
         requested_urls = []
 
         class FakeAsyncClient:
+            def __init__(self):
+                self.statuses = iter((200, 201, 200, 201))
+
             async def __aenter__(self):
                 return self
 
@@ -310,7 +466,7 @@ class TestPushMetadata:
 
             async def post(self, url, **kwargs):
                 requested_urls.append(url)
-                return type("Response", (), {"status_code": 201, "text": ""})()
+                return type("Response", (), {"status_code": next(self.statuses), "text": ""})()
 
         monkeypatch.setattr(metadata_api.httpx, "AsyncClient", FakeAsyncClient)
 
@@ -321,6 +477,8 @@ class TestPushMetadata:
         assert normal_response.status_code == 200
         assert response.json()["pushed"] == 2
         assert normal_response.json()["pushed"] == 2
+        assert "errors" not in response.json()
+        assert "errors" not in normal_response.json()
         assert sorted(requested_urls) == [
             "https://kbc.example/v2/storage/tables/in.c-main.folder%2Forders/columns/net-amount/metadata",
             "https://kbc.example/v2/storage/tables/in.c-main.folder%2Forders/columns/order_id/metadata",

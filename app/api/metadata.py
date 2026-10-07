@@ -4,6 +4,7 @@ import logging
 import os
 import re
 from typing import List, Optional
+from urllib.parse import urlsplit
 
 import duckdb
 import httpx
@@ -93,7 +94,7 @@ async def push_metadata_to_source(
     # `/v2/storage/tables/orders/columns/...` with no bucket at all. The exact
     # inverse of the doubled-prefix bug this PR fixes, and it only ever worked on
     # the rows that were themselves wrong (Devin Review on #1189).
-    from connectors.keboola.storage_api import normalize_source_table
+    from connectors.keboola.storage_api import normalize_source_table, redact_storage_token
 
     _bucket = table.get("bucket") or ""
     _bare = normalize_source_table(_bucket, table.get("source_table") or table_id)
@@ -145,9 +146,34 @@ async def push_metadata_to_source(
                 if resp.status_code in (200, 201):
                     pushed += 1
                 else:
-                    errors.append(f"{column_name}: {resp.status_code} {resp.text[:200]}")
+                    try:
+                        error_body = resp.json()
+                    except ValueError:
+                        error_body = {}
+                    error_identifiers = []
+                    if isinstance(error_body, dict):
+                        for key in ("code", "exceptionId"):
+                            value = error_body.get(key)
+                            if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9._:-]{1,100}", value):
+                                error_identifiers.append(f"{key}={value}")
+                    detail = f" ({', '.join(error_identifiers)})" if error_identifiers else ""
+                    errors.append(f"{column_name}: HTTP {resp.status_code}{detail}")
+                    logger.warning(
+                        "metadata push failed for column %s on %s with HTTP %s: %s",
+                        column_name,
+                        urlsplit(stack_url).hostname or "",
+                        resp.status_code,
+                        redact_storage_token(resp.text, token, 500),
+                    )
             except httpx.RequestError as e:
-                errors.append(f"{column_name}: request error — {e}")
+                error_type = type(e).__name__
+                errors.append(f"{column_name}: request failed ({error_type})")
+                logger.warning(
+                    "metadata push failed for column %s on %s: request failed (%s)",
+                    column_name,
+                    urlsplit(stack_url).hostname or "",
+                    error_type,
+                )
 
     result = {"status": "ok", "pushed": pushed}
     if errors:
