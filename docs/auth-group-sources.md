@@ -39,6 +39,53 @@ them (built-in groups excepted, see below).
 Other commands: `agnes admin group-source okta status`, `disable`, `bindings`
 and `unlink`.
 
+## Reading per group instead of per user
+
+Some Okta admins will not grant `okta.users.read`. They grant `okta.groups.read`,
+limited to groups named by a convention such as `grp_<product>_<role>`; any other
+group answers `403`. For that, set the membership mode to `group`
+(`agnes admin group-source okta set --membership-mode group`, or the panel's
+**Read memberships** field) and set the group prefix to the convention, for
+example `grp_foundryai_`.
+
+- Agnes lists the groups with `GET /api/v1/groups?search=profile.name sw "<prefix>"`,
+  then pages each group's members with `GET /api/v1/groups/{id}/users`.
+  Discovery repeats on every refresh (every 15 minutes while someone is active),
+  so a group the Okta admin creates later appears without any change in Agnes.
+- Discovery needs a prefix: it never lists every group. With an empty prefix only
+  the fallback group IDs are read, with no listing call. A prefix with a quote,
+  backslash or control character is refused when saved (`422`) and answers
+  `unavailable:bad_prefix` if it is already stored. Discovered groups are
+  filtered by the prefix again on the Agnes side, and built-in groups are dropped.
+  A listing that finds nothing is `unavailable:no_groups_found`, never an empty
+  result that would clear memberships.
+- The first time an account's email matches an Okta member, Agnes records that
+  Okta user ID for the account (the same binding as per-user mode, including
+  `bindings` and `unlink`). From then on the account's groups are those the bound
+  Okta user is a member of, so a renamed email keeps working and an email that is
+  reassigned to another person in Okta does not pass the former owner's groups to
+  the account's new owner: when the bound user is in no group and another Okta
+  user holds the email, the account is a `conflict` and its Okta groups are
+  cleared until an admin unlinks it. An Okta user already bound to another
+  account is `unavailable:binding_conflict`; two Okta users with one email are
+  `unavailable:ambiguous_login`.
+- Group IDs (`--groups 00g1abc,00g2def`) are a fallback, used when Okta refuses to
+  list groups, and the only source when the prefix is empty. The group name is
+  fetched with `GET /api/v1/groups/{id}`, and the ID is shown when that is
+  refused too.
+- A group Okta refuses (`403`) or no longer finds (`404`) is reported by **Test**
+  with its error and is left out of the refresh; it does not stop the others.
+  Nobody is added to it, and a membership an account already holds from it is
+  kept, not removed, because Agnes cannot tell whether the person left. A
+  transient failure (timeout, `5xx`, rate limit) on a group read before keeps its
+  last known members. **Test** also says whether the groups came from discovery
+  or from the fallback, and whether listing was refused. A failed discovery is
+  not retried for every request; it waits a minute.
+- Okta's group search matches the beginning of the name.
+
+Changing the mode, or the group IDs, turns the source off like changing the
+client ID does. The Okta admin request then asks for `okta.groups.read` only.
+
 ## What the Okta admin does
 
 The request from step 3 contains these steps with the public key filled in:
@@ -132,6 +179,10 @@ concern one account each and are counted separately, and accounts with
 | `unavailable:too_many_groups` | The user is in more groups than can be read. | Remove the user from some groups in Okta. The Agnes group prefix does not help: it is applied after every group is read. |
 | `unavailable:user_not_found` | No Okta user has this login. Shown only by **Test**, `test` and **Turn on**; the background refresh records `user_gone`. | The Okta login must equal the account's email. |
 | `unavailable:ambiguous_login` | More than one Okta user has this login. | Remove the duplicate in Okta. |
+| `unavailable:group_listing_forbidden` | Group mode only: Okta refused to list groups and no group IDs are set. | Allow `okta.groups.read` for the app, or enter group IDs. |
+| `unavailable:group_forbidden` | Group mode only: Okta refused to list one group's members. | Add the group to the app's allowed groups. |
+| `unavailable:bad_prefix` | Group mode only: the group prefix is empty or has a quote, backslash or control character. | Fix the prefix, or use group IDs. |
+| `unavailable:no_groups_found` | Group mode only: no group matched the prefix and no group IDs are set. | Check the prefix. |
 | `unavailable:binding_conflict` | Another account is already bound to this Okta user. | Unlink the other account. |
 
 ## Turning it off

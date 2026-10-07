@@ -491,6 +491,10 @@ _Avoid_: Activity feed, notification center, notification backlog
 
 Who may reach what in Agnes, and where the groups that decide it come from.
 
+**Membership Mode**:
+How a Group Source reads memberships: per user (ask the directory which groups each person is in) or per group (find the groups whose names start with a chosen prefix and read their members). Per user is the default.
+_Avoid_: Sync mode
+
 **Group Source**:
 A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace or Okta. It only reads; it never changes the directory.
 _Avoid_: Group sync provider, directory connector, source

@@ -7,7 +7,7 @@ shipped default, no confirmation, nothing recoverable.
 
 Template-contract test in the house style: the reset handler must go through
 `window.confirmModal` (the design-system confirm every other destructive
-admin action uses — see admin_package_detail.html) before calling the API.
+admin action uses) before calling the API.
 """
 
 from __future__ import annotations

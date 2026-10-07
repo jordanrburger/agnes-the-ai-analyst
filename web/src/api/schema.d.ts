@@ -560,36 +560,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/data-packages": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Data Packages
-         * @description Admin audit view — every Data Package + Memory Domain, regardless of
-         *     grant.
-         *
-         *     The Catalog reshape (follow-up to auto-membership) removed
-         *     ``browse_admin`` god-mode from the user-facing /catalog and
-         *     /corporate-memory pages — both now show the same grant-scoped,
-         *     addable-only view for every visitor. This page is where the old
-         *     "see everything" audit affordance moved to: admins still need a full
-         *     inventory (which packages/domains exist, how many tables they bundle,
-         *     whether an empty package needs table assignment) independent of their
-         *     own group grants.
-         */
-        get: operations["admin_data_packages_admin_data_packages_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/data-packages/new": {
         parameters: {
             query?: never;
@@ -614,52 +584,6 @@ export interface paths {
          *     fields and grants rather than two that drift.
          */
         get: operations["admin_package_builder_admin_data_packages_new_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/data-packages/{package_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Package Detail
-         * @description ONE package, end to end — what is in it, who can use it, who has it.
-         *
-         *     The package is the unit an analyst actually receives, and until this page
-         *     existed it was the one object in the Data section with no home: its
-         *     composition was edited inside the package-grouped layout on /admin/tables,
-         *     its sharing on /admin/data-packages, and the card's own drilldown left the
-         *     admin area entirely for the analyst-facing /catalog/p/<slug>. Three places,
-         *     none of them about the package.
-         *
-         *     Everything here rides EXISTING repositories and endpoints — the page adds
-         *     no repo method, so there is no DuckDB↔Postgres parity sibling to write
-         *     (CLAUDE.md). Composition writes through ``/api/admin/data-packages/{id}
-         *     /tables``; sharing writes the same ``/api/admin/grants`` rows a group's
-         *     Access tab does, so the two ends of one relationship can never disagree.
-         *
-         *     The delivery read-out is the part the product could not draw anywhere:
-         *     a grant is a PERMISSION, and the data only lands once `agnes pull` runs.
-         *     ``users.last_pull_at`` (stamped by app/api/sync.py on every human pull) is
-         *     what turns "shared with 14 people" into "11 of them actually have it".
-         *
-         *     The computation itself lives in
-         *     `app.services.package_overview.build_package_overview` — the same
-         *     function `GET /api/admin/data-packages/{pkg_id}/overview` calls — so the
-         *     two surfaces can never drift. This handler only resolves the query
-         *     string, 404s on a missing package, and maps the typed result back onto
-         *     the template's existing context keys (`pkg`, `preview_ctx`, `group_ctx`,
-         *     …) so the Jinja template itself needed no change.
-         */
-        get: operations["admin_package_detail_admin_data_packages__package_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -975,26 +899,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/knowledge-digests": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Knowledge Digests Page
-         * @description List page for admin-defined maintained digests.
-         */
-        get: operations["admin_knowledge_digests_page_admin_knowledge_digests_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/linked-apps": {
         parameters: {
             query?: never;
@@ -1073,26 +977,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/mcp-sources": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Mcp Sources Page
-         * @description List page for registered MCP sources.
-         */
-        get: operations["admin_mcp_sources_page_admin_mcp_sources_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/mcp-sources/new": {
         parameters: {
             query?: never;
@@ -1163,26 +1047,6 @@ export interface paths {
          *     here is the part the builder created, so it is edited where it was made.
          */
         get: operations["admin_mcp_builder_edit_admin_mcp_sources__source_id__edit_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/mcp-tools/{tool_id}/grants": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Mcp Tool Grants Page
-         * @description Grant-management page for a passthrough MCP tool.
-         */
-        get: operations["admin_mcp_tool_grants_page_admin_mcp_tools__tool_id__grants_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1506,30 +1370,6 @@ export interface paths {
          *     so on a default instance the queue this page would show is empty.
          */
         get: operations["admin_moderation_hub_page_admin_store_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/store/lint": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Store Lint Admin Page
-         * @description Curator view of advisory skill-lint findings (#687).
-         *
-         *     Findings are rendered server-side (grouped per entity); the page's JS only
-         *     drives the "Audit now" and per-row Dismiss mutations against the admin lint
-         *     API. Dismissed findings are hidden unless ``?include_dismissed=true``.
-         */
-        get: operations["store_lint_admin_page_admin_store_lint_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3890,7 +3730,7 @@ export interface paths {
         get?: never;
         /**
          * Put Okta Config
-         * @description Save the Okta domain, client ID and group prefix. Changing the domain or client ID turns the source off.
+         * @description Save the Okta domain, client ID, group prefix, membership mode and optional fallback group IDs. Changing the domain, client ID, mode or group IDs turns the source off. Mode `group` discovers groups by prefix and reads their members; `user` (the default) reads each user's groups. Omitted `groups` and `membership_mode` stay as they are.
          */
         put: operations["put_okta_config_api_admin_group_sources_okta_config_put"];
         post?: never;
@@ -27124,28 +26964,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/connections/{source_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Connection Detail Page
-         * @description One MCP source the caller's agents can reach: its tools and, for a
-         *     personal connection, whether the caller is signed in. 404 for a source
-         *     the caller has no visible tool on.
-         */
-        get: operations["connection_detail_page_connections__source_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/corporate-memory": {
         parameters: {
             query?: never;
@@ -28237,33 +28055,6 @@ export interface paths {
          *     ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``.
          */
         get: operations["me_artifact_watches_page_me_artifact_watches_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/me/connections": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Me Connections Page
-         * @description Self-service page: connect / replace / test / remove your own credential
-         *     for the per_user MCP sources you are granted. Any authenticated user.
-         *
-         *     ``auth_method='oauth'`` sources (2026-07-30 outbound MCP OAuth sources
-         *     spec §3) report against ``mcp_user_oauth_tokens`` instead of the
-         *     vault-backed per-user secrets table — same card, a Connect/Disconnect
-         *     button in place of the paste-field (template branches on
-         *     ``s.auth_kind``).
-         */
-        get: operations["me_connections_page_me_connections_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -38985,6 +38776,23 @@ export interface components {
              * @default
              */
             group_prefix: string;
+            /** Groups */
+            groups?: string[] | null;
+            /** Membership Mode */
+            membership_mode?: string | null;
+        };
+        /** OktaGroupReport */
+        OktaGroupReport: {
+            /** Error Code */
+            error_code: string;
+            /** Hint */
+            hint: string;
+            /** Id */
+            id: string;
+            /** Member Count */
+            member_count: number;
+            /** Name */
+            name: string;
         };
         /** OktaSourceStatus */
         OktaSourceStatus: {
@@ -39000,6 +38808,8 @@ export interface components {
             enabled: boolean;
             /** Group Prefix */
             group_prefix: string;
+            /** Groups */
+            groups: string[];
             /** It Request */
             it_request: string;
             /** Key Present */
@@ -39010,6 +38820,8 @@ export interface components {
             last_failure_outcome: string | null;
             /** Last Success At */
             last_success_at: string | null;
+            /** Membership Mode */
+            membership_mode: string;
             /** Not Eligible Users */
             not_eligible_users: number;
             /** Okta Memberships */
@@ -39054,14 +38866,34 @@ export interface components {
         };
         /** OktaTestResult */
         OktaTestResult: {
+            /**
+             * Discovery Path
+             * @default
+             */
+            discovery_path: string;
             /** Enabled */
             enabled: boolean;
             /** Error Code */
             error_code: string;
+            /**
+             * Group Reports
+             * @default []
+             */
+            group_reports: components["schemas"]["OktaGroupReport"][];
             /** Groups */
             groups: components["schemas"]["OktaTestGroup"][];
             /** Hint */
             hint: string;
+            /**
+             * Listing Error Code
+             * @default
+             */
+            listing_error_code: string;
+            /**
+             * Listing Hint
+             * @default
+             */
+            listing_hint: string;
             /** Login */
             login: string;
             /** Ok */
@@ -45438,37 +45270,6 @@ export interface operations {
             };
         };
     };
-    admin_data_packages_admin_data_packages_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     admin_package_builder_admin_data_packages_new_get: {
         parameters: {
             query?: {
@@ -45478,39 +45279,6 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_package_detail_admin_data_packages__package_id__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                package_id: string;
-            };
             cookie?: never;
         };
         requestBody?: never;
@@ -45851,37 +45619,6 @@ export interface operations {
             };
         };
     };
-    admin_knowledge_digests_page_admin_knowledge_digests_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     admin_linked_apps_page_admin_linked_apps_get: {
         parameters: {
             query?: {
@@ -45947,37 +45684,6 @@ export interface operations {
         };
     };
     admin_marketplaces_page_admin_marketplaces_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_mcp_sources_page_admin_mcp_sources_get: {
         parameters: {
             query?: never;
             header?: {
@@ -46080,39 +45786,6 @@ export interface operations {
             };
             path: {
                 source_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_mcp_tool_grants_page_admin_mcp_tools__tool_id__grants_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                tool_id: string;
             };
             cookie?: never;
         };
@@ -46452,37 +46125,6 @@ export interface operations {
         };
     };
     admin_moderation_hub_page_admin_store_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    store_lint_admin_page_admin_store_lint_get: {
         parameters: {
             query?: never;
             header?: {
@@ -96386,39 +96028,6 @@ export interface operations {
             };
         };
     };
-    connection_detail_page_connections__source_id__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                source_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     corporate_memory_corporate_memory_get: {
         parameters: {
             query?: never;
@@ -97771,37 +97380,6 @@ export interface operations {
         };
     };
     me_artifact_watches_page_me_artifact_watches_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    me_connections_page_me_connections_get: {
         parameters: {
             query?: never;
             header?: {

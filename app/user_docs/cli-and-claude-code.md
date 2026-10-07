@@ -225,6 +225,14 @@ server-side: `agnes query --remote "SELECT COUNT(*) FROM web_sessions"`.
 Very expensive remote queries are stopped by a cost limit. If you hit it,
 narrow the `--where` or switch to a snapshot.
 
+A query that runs on BigQuery is refused with `bq_sql_read_differently` when
+BigQuery would read one of its strings or comments differently than
+{{ brand }}'s access checks do. The usual causes are a backslash inside a
+quoted string, a `#` comment, or a `/* */` comment nested in another. Remove
+the backslash, use `--` for comments, and don't nest comments or put quote
+and comment marks inside one another. The same applies to
+`agnes snapshot create --from-query`.
+
 **Use the official metric definitions.** Before calculating a business
 metric, look it up with `agnes catalog --metrics` and use its SQL. Don't
 invent your own formula. See

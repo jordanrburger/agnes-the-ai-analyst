@@ -1,11 +1,3 @@
-/* app/web/static/css/admin_package_detail.css — extracted verbatim from
-   admin_package_detail.html's inline <style> (Task 7 Step 1 of the
-   archetypes-and-package-detail plan): a pure move, no rule changed, so the
-   page's rendered output is unaffected. Kept as its own sheet — rather than
-   folded into a shared one — because the React twin (Task 7 Step 5) links
-   this same file per `web/spa-routes.json`'s `stylesheets` list, and a
-   shared sheet would drag in rules neither page uses. */
-
 /* ── Two columns: the work, then the standing facts ────────────────
    The left column is everything you ACT on (compose, share); the right
    is what you'd otherwise have to count for yourself. Single column

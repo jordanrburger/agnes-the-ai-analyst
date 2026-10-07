@@ -57,6 +57,7 @@ from src.access_policy_udf import POLICY_UDF_NAMES
 from src.audit_helpers import client_kind_from_user
 from src.db import _open_duckdb, get_analytics_db_readonly
 from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
+from src.googlesql_lexer import googlesql_hidden_spans
 from src.query_deadline import arm_query_deadline
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 from src.rbac import get_accessible_tables, require_table_access
@@ -1092,6 +1093,40 @@ def _masked_text(lexed: DuckdbLexed, *, mask_literals: bool, mask_comments: bool
             copied = span.end
     pieces.append(lexed.text[copied:])
     return "".join(pieces)
+
+
+def _googlesql_reading_agrees(sql: str) -> bool:
+    duckdb_hidden = [(span.start, span.end) for span in duckdb_lex(sql).spans if span.kind != "identifier"]
+    if not duckdb_hidden:
+        return True
+    google_hidden = googlesql_hidden_spans(sql)
+    g = 0
+    for start, end in duckdb_hidden:
+        while g < len(google_hidden) and google_hidden[g][1] <= start:
+            g += 1
+        if g == len(google_hidden) or google_hidden[g][0] > start or google_hidden[g][1] < end:
+            return False
+    return True
+
+
+def _assert_googlesql_reading_agrees(sql: str) -> None:
+    if _googlesql_reading_agrees(sql):
+        return
+    raise HTTPException(
+        status_code=400,
+        detail={
+            "reason": "bq_sql_read_differently",
+            "message": (
+                "Refused: this statement runs on BigQuery, and BigQuery would read a string or comment in it "
+                "differently than Agnes's access checks do (backslash escapes, `#` comments, double-quoted "
+                "strings, triple quotes and nested block comments differ between the two)."
+            ),
+            "hint": (
+                "Remove backslashes from string literals, use `--` instead of `#` for comments, and do not "
+                "nest `/* */` comments or put quote and comment markers inside one another."
+            ),
+        },
+    )
 
 
 def _scan_and_mask_sql(
@@ -4632,6 +4667,8 @@ def _bq_remote_execution_plan(
     if not data_project:
         return user_sql, False, None, None
 
+    _assert_googlesql_reading_agrees(user_sql)
+
     # Rewrite identifiers using the DATA project — backtick paths
     # `<data-project>.<dataset>.<table>` resolve to the same logical
     # source no matter which project bills the query.
@@ -5177,6 +5214,8 @@ def _bq_quota_and_cap_guard(
             raise _concurrent_slot_http(exc)
         return
 
+    _assert_googlesql_reading_agrees(sql)
+
     try:
         bq = get_bq_access()
     except BqAccessError as exc:
@@ -5569,6 +5608,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
             # Mirror /api/query's `remote_estimate_failed` behavior.
             total_bq_bytes = 0
             if dry_run_set:
+                _assert_googlesql_reading_agrees(sql)
                 try:
                     project = bq.projects.data
                     rewritten = _rewrite_user_sql_for_bq_dry_run(
