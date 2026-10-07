@@ -101,8 +101,13 @@ def test_telemetry_kind_posts_scope_and_null_expiry_and_shows_setup():
     got = _run_mint("telemetry", "telemetry · Fleet Bot")
     assert got["sent"]["body"] == {"name": "telemetry · Fleet Bot", "scope": "telemetry", "expires_in_days": None}
     assert got["setupHidden"] is False
-    assert "Authorization: Bearer TOK" in got["setupText"]
-    assert "OTEL_EXPORTER_OTLP_ENDPOINT=https://agnes.example.com/api/otlp" in got["setupText"]
+    lines = got["setupText"].splitlines()
+    assert "OTEL_EXPORTER_OTLP_ENDPOINT=https://agnes.example.com/api/otlp" in lines
+    assert "OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer TOK" in lines
+    assert "[otel.exporter.otlp-http]" in lines
+    assert 'endpoint = "https://agnes.example.com/api/otlp/v1/logs"' in lines
+    assert 'headers = { "Authorization" = "Bearer TOK" }' in lines
+    assert not any(line.startswith("Authorization:") for line in lines)
     assert "OTEL_RESOURCE_ATTRIBUTES=agnes.user=" in got["setupNote"]
 
 

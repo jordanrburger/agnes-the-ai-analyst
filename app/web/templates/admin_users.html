@@ -1796,14 +1796,23 @@ function renderTelemetrySetup(isTelemetry, token) {
   const box = document.getElementById("sa-token-setup");
   box.hidden = !isTelemetry;
   if (!isTelemetry) return;
+  const origin = window.location.origin;
   const snippet = [
-    `Authorization: Bearer ${token}`,
-    `OTEL_EXPORTER_OTLP_ENDPOINT=${window.location.origin}/api/otlp`,
+    "Claude Code (env in managed-settings.json):",
+    `OTEL_EXPORTER_OTLP_ENDPOINT=${origin}/api/otlp`,
+    `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer ${token}`,
+    "",
+    "Codex (config.toml):",
+    "[otel.exporter.otlp-http]",
+    `endpoint = "${origin}/api/otlp/v1/logs"`,
+    'protocol = "binary"',
+    `headers = { "Authorization" = "Bearer ${token}" }`,
   ].join("\n");
   document.getElementById("sa-token-setup-text").textContent = snippet;
   document.getElementById("sa-token-setup-note").textContent =
-    "Each machine also needs OTEL_RESOURCE_ATTRIBUTES=agnes.user=<that person's e-mail> so its sessions are attributed to them. " +
-    "The full steps are in the administrator guide for managed machines.";
+    "Claude Code also needs the telemetry switches (CLAUDE_CODE_ENABLE_TELEMETRY and the exporter settings) and Codex the [otel] table, " +
+    "as listed in the administrator guide for managed machines. Each machine also sets " +
+    "OTEL_RESOURCE_ATTRIBUTES=agnes.user=<that person's e-mail> so its sessions are attributed to them.";
   const btn = document.getElementById("sa-token-setup-copy-btn");
   btn.textContent = "Copy setup"; btn.classList.remove("copied");
   btn.onclick = async () => {
