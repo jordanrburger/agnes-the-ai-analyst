@@ -226,8 +226,16 @@ def _tool_id(source_id: str, name: str) -> str:
     return f"{source_id}__{name}"
 
 
-def register_discovered_tools(source_id: str, tools: list[dict[str, Any]]) -> list[str]:
+def _exposed_name(source_name: str, name: str) -> str | None:
     from app.api.mcp.foundation_tools import is_reserved_tool_name
+
+    if not is_reserved_tool_name(name):
+        return name
+    prefixed = f"{source_name}_{name}"
+    return None if is_reserved_tool_name(prefixed) else prefixed
+
+
+def register_discovered_tools(source_id: str, tools: list[dict[str, Any]], *, source_name: str) -> list[str]:
     from src.repositories import tool_registry_repo
     from src.repositories.tool_registry import PASSTHROUGH
 
@@ -236,7 +244,10 @@ def register_discovered_tools(source_id: str, tools: list[dict[str, Any]]) -> li
     registered: list[str] = []
     for tool in tools:
         name = (tool.get("name") or "").strip()
-        if not name or name in known or is_reserved_tool_name(name):
+        if not name or name in known:
+            continue
+        exposed = _exposed_name(source_name, name)
+        if exposed is None:
             continue
         tool_id = _tool_id(source_id, name)
         if repo.get(tool_id) is not None:
@@ -245,7 +256,7 @@ def register_discovered_tools(source_id: str, tools: list[dict[str, Any]]) -> li
             tool_id=tool_id,
             source_id=source_id,
             original_name=name,
-            exposed_name=name,
+            exposed_name=exposed,
             mode=PASSTHROUGH,
             input_schema=tool.get("input_schema"),
             description=tool.get("description"),
@@ -291,7 +302,7 @@ async def discover_tools(source_id: str, *, caller_user_id: str | None, actor_id
             if get_member_access(source_id) is None:
                 result.error = "member_access_cleared"
             else:
-                result.registered = register_discovered_tools(source_id, tools)
+                result.registered = register_discovered_tools(source_id, tools, source_name=src.get("name") or source_id)
                 sync_tool_grants(source_id, tool_ids=result.registered, only_missing=True)
     except TimeoutError:
         result.error = "timeout"

@@ -223,6 +223,18 @@ class TestDiscovery:
         assert repo.get(f"{SOURCE_ID}__search_issues")["mutating"] is False
         assert repo.get(f"{SOURCE_ID}__close_issue") is not None
 
+    def test_a_tool_named_like_an_agnes_tool_is_registered_under_the_source_prefix(self, pg, upstream):
+        from src.repositories import tool_registry_repo
+
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        upstream["state"]["tools"] = [_tool("get_issue", read_only=True)]
+        pg["client"].put(_url(), json={"group_ids": [sales]}, headers=_h(pg["admin_token"]))
+        row = tool_registry_repo().get(f"{SOURCE_ID}__get_issue")
+        assert row["original_name"] == "get_issue"
+        assert row["exposed_name"] == "tracker_get_issue"
+        assert _grants() == {"get_issue": {sales: False}}
+
     def test_a_failing_upstream_never_fails_the_connect(self, pg, upstream):
         _seed_source()
         sales = _group("Sales", "analyst1")
