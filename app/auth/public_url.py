@@ -7,6 +7,7 @@ import ipaddress
 import logging
 import os
 import re
+import socket
 from urllib.parse import urlsplit
 
 from starlette.requests import Request
@@ -40,16 +41,32 @@ def public_base_url(*, request: Request | None = None) -> str:
     return "http://localhost:8000"
 
 
+_LEGACY_IPV4_PART = re.compile(r"^(?:0[xX][0-9a-fA-F]*|[0-9]+)$")
+_NON_ROUTABLE_SUFFIXES = (".localhost", ".local", ".internal")
+
+
+def _address_is_routable(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return not (address.is_loopback or address.is_unspecified or address.is_link_local or address.is_multicast)
+
+
 def _is_routable_host(hostname: str | None) -> bool:
-    host = (hostname or "").strip().lower().rstrip(".")
-    if not host or host == "localhost" or host.endswith(".localhost"):
+    host = (hostname or "").strip().lower()
+    if not host or host.endswith(".") or host == "localhost" or host.endswith(_NON_ROUTABLE_SUFFIXES):
         return False
     try:
-        address = ipaddress.ip_address(host)
+        return _address_is_routable(ipaddress.ip_address(host))
     except ValueError:
-        labels = host.split(".")
-        return len(labels) >= 2 and not labels[-1].isdigit()
-    return not (address.is_loopback or address.is_unspecified or address.is_link_local or address.is_multicast)
+        pass
+    parts = host.split(".")
+    if len(parts) <= 4 and all(_LEGACY_IPV4_PART.match(part) for part in parts):
+        try:
+            packed = socket.inet_aton(host)
+        except OSError:
+            return False
+        return _address_is_routable(ipaddress.ip_address(packed))
+    return "." in host
 
 
 def shareable_origin(request: Request | None = None) -> str | None:

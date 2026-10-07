@@ -635,10 +635,10 @@ def test_g5b_internal_hosts_never_become_a_link(env, base_url):
         (b"foo.localhost.", None),
         (b"127.1:8000", None),
         (b"0x7f.1", None),
-        (b"10.1", None),
+        (b"10.1", "http://10.1"),
         (b"agnes", None),
         (b"agnes.example.com", "http://agnes.example.com"),
-        (b"agnes.example.com.", "http://agnes.example.com."),
+        (b"agnes.example.com.", None),
     ],
 )
 def test_g5b_ipv6_hosts_are_judged_by_address_not_by_test_client(env, host_header, expected):
@@ -660,6 +660,43 @@ def test_g5b_ipv6_hosts_are_judged_by_address_not_by_test_client(env, host_heade
         }
     )
     assert shareable_origin(request) == expected
+
+
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        ("localhost", False),
+        ("localhost.", False),
+        ("foo.localhost", False),
+        ("127.0.0.1", False),
+        ("127.0.0.1.", False),
+        ("127.1", False),
+        ("0x7f.1", False),
+        ("0177.0.0.1", False),
+        ("2130706433", False),
+        ("0.0.0.0", False),
+        ("169.254.169.254", False),
+        ("224.0.0.1", False),
+        ("::1", False),
+        ("::", False),
+        ("fe80::1", False),
+        ("::ffff:127.0.0.1", False),
+        ("ff02::1", False),
+        ("metadata.google.internal", False),
+        ("agnes.local", False),
+        ("agnes", False),
+        ("", False),
+        (None, False),
+        ("agnes.example.org", True),
+        ("203.0.113.7", True),
+        ("10.0.0.5", True),
+        ("2001:db8::1", True),
+    ],
+)
+def test_g5b_is_routable_host_judges_normalized_addresses(host, expected):
+    from app.auth.public_url import _is_routable_host
+
+    assert _is_routable_host(host) is expected
 
 
 def test_g5b_a_forwarded_host_header_is_never_trusted(env):
