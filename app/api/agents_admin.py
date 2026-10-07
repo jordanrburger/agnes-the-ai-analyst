@@ -26,7 +26,7 @@ import logging
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Annotated, Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -47,12 +47,12 @@ from src.repositories import (
     RequiresPostgresBackend,
     access_token_repo,
     agent_artifacts_repo,
+    agent_connection_sign_ins_repo,
     agent_credentials_repo,
     agent_execution_profiles_repo,
     agent_memories_repo,
     agent_runs_repo,
     agent_schedules_repo,
-    agent_connection_sign_ins_repo,
     agent_triggers_repo,
     agent_webhooks_repo,
     agents_repo,
@@ -524,6 +524,11 @@ def _validate_mode_values(updates: dict[str, Any]) -> None:
         )
 
 
+def _validate_status(value: str | None) -> None:
+    if value not in {"draft", "ready"}:
+        raise _err(400, "invalid_status", f"status must be one of ['draft', 'ready'], got '{value}'")
+
+
 def _is_token_live(token: dict[str, Any]) -> bool:
     """A token is live if it isn't revoked and (has no expiry, or hasn't
     expired yet). Mirrors the expiry-comparison hardening in
@@ -678,6 +683,7 @@ async def create_agent(
     # frozen exactly as before. See `_v114_to_v115` (src/db.py) for the
     # one-time backfill the original builder-address bug required.
     status = (payload.status or "").strip() or "ready"
+    _validate_status(status)
 
     system_prompt_given = payload.system_prompt if payload.system_prompt is not None else payload.instructions
     system_prompt = _field("instructions", system_prompt_given, "") or None
@@ -857,7 +863,7 @@ async def get_agent(
 async def update_agent(
     agent_id: str,
     payload: UpdateAgentRequest,
-    user: dict = Depends(require_session_token),
+    user: Annotated[dict, Depends(require_session_or_user_pat())],
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     before = _load_agent(agent_id, user, conn, require_owner=True)
@@ -931,6 +937,10 @@ async def update_agent(
         raise _err(400, "invalid_field", f"cannot update field(s): {sorted(bad)}")
 
     _validate_mode_values(updates)
+    if "status" in updates:
+        _validate_status(updates["status"])
+        if before.get("is_default") and updates["status"] != "ready":
+            raise _err(400, "invalid_status", "the default agent is always 'ready'")
 
     # Widen-to-'all' guard (spec §2): agent PATs are issuable only while all
     # four scope modes are 'selected', but that's an issuance-time check —

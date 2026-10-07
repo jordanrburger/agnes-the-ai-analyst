@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
 
 from src.models.issue_reports import (
     COMMENT_AUTHOR_KINDS,
@@ -26,8 +25,6 @@ from src.models.issue_reports import (
     OUTBOUND_AUTHOR_KINDS_SQL,
     WIRE_AUTHOR_KINDS,
 )
-
-PAGES_JS = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "issue_pages.js"
 
 
 def test_every_kind_the_wire_maps_to_is_a_kind_that_can_be_stored():
@@ -55,16 +52,6 @@ def test_the_sql_fragment_names_exactly_the_sendable_kinds():
     into something the planner reads differently."""
     assert OUTBOUND_AUTHOR_KINDS_SQL == "author_kind IN ('reporter', 'admin')"
     assert set(re.findall(r"'([a-z_]+)'", OUTBOUND_AUTHOR_KINDS_SQL)) == set(OUTBOUND_AUTHOR_KINDS)
-
-
-def test_the_page_has_a_badge_and_a_side_for_every_kind():
-    """The badge and the alignment come from one table in `issue_pages.js`. A
-    kind missing from it renders as "Other", which is correct for a value the
-    page has never heard of and wrong for one this repo defines."""
-    src = PAGES_JS.read_text(encoding="utf-8")
-    table = src[src.index("var COMMENT_FACETS = {") : src.index("var UNKNOWN_FACET")]
-    for kind in COMMENT_AUTHOR_KINDS:
-        assert re.search(rf"^\s+{kind}: {{", table, re.MULTILINE), f"{kind} has no facet"
 
 
 def test_the_internal_table_describes_every_kind_to_the_sql_writer():

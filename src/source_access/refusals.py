@@ -77,9 +77,9 @@ _CONNECT_REASONS = frozenset({"credential_missing", "credential_expired"})
 
 
 def connect_url(connection: str) -> str:
-    from app.auth.public_url import public_base_url
+    from app.instance_config import get_public_url
 
-    return f"{public_base_url()}/api/source-credentials/{connection}/connect"
+    return f"{get_public_url()}/api/source-credentials/{connection}/connect"
 
 
 class SourceAccessRefusal(Exception):

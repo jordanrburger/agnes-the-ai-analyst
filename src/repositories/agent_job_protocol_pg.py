@@ -301,6 +301,23 @@ class AgentJobProtocolPgRepository:
             )
         return dict(row) if row else None
 
+    def get_binding_for_turn(self, chat_id: str, turn_id: str) -> dict[str, Any] | None:
+        rows = self._select(
+            "SELECT * FROM agent_job_bindings WHERE chat_id = :c AND turn_id = :t",
+            {"c": chat_id, "t": turn_id},
+        )
+        return rows[0] if rows else None
+
+    def get_open_binding_for_chat(self, chat_id: str) -> dict[str, Any] | None:
+        rows = self._select(
+            """SELECT * FROM agent_job_bindings
+               WHERE chat_id = :c AND state <> 'terminal'
+               ORDER BY updated_at DESC, job_id
+               LIMIT 1""",
+            {"c": chat_id},
+        )
+        return rows[0] if rows else None
+
     def get_turn_outcome(self, chat_id: str, turn_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
@@ -512,8 +529,11 @@ class AgentJobProtocolPgRepository:
         model: str | None = None,
         unattended_denials: int | None = None,
         unattended_denied_tool: str | None = None,
+        error_kind: str | None = None,
+        error_message: str | None = None,
     ) -> str | None:
         now = _now()
+        outcome_kind = TURN_ERROR if error_kind else TURN_FINAL
         with self._engine.begin() as conn:
             _lock_chat(conn, chat_id)
             binding = _lock_binding(conn, job_id)
@@ -523,7 +543,7 @@ class AgentJobProtocolPgRepository:
                 sa.text("SELECT kind FROM agent_turn_outcomes WHERE chat_id = :c AND turn_id = :t FOR UPDATE"),
                 {"c": chat_id, "t": turn_id},
             ).scalar()
-            if existing == TURN_FINAL:
+            if existing == outcome_kind:
                 has_message = conn.execute(
                     sa.text(
                         "SELECT 1 FROM chat_messages "
@@ -563,8 +583,10 @@ class AgentJobProtocolPgRepository:
                 turn_id=turn_id,
                 job_id=job_id,
                 generation=generation,
-                kind=TURN_FINAL,
-                answer=content,
+                kind=outcome_kind,
+                answer=None if error_kind else content,
+                error_kind=error_kind,
+                error_message=error_message,
                 unattended_denials=unattended_denials,
                 unattended_denied_tool=unattended_denied_tool,
             )

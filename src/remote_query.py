@@ -302,6 +302,15 @@ def _validate_sql(sql: str) -> None:
             error_type="query_error",
             details={"blocked_keyword": blocked_call.group("name")},
         )
+    from app.api.query import _refused_function_call
+
+    refused_function = _refused_function_call(body)
+    if refused_function is not None:
+        raise RemoteQueryError(
+            f"Blocked SQL pattern: {refused_function!r}",
+            error_type="query_error",
+            details={"blocked_keyword": refused_function},
+        )
     if _STATEMENT_SEPARATOR_TOKEN in body and _STATEMENT_SEPARATOR_TOKEN in _mask_comments_duckdb(
         body, mask_literals=True
     ):

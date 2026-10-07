@@ -751,10 +751,7 @@ def _surface_refusal(surface: str, payload: dict) -> dict:
 
 def require_session_or_user_pat(*, allow_stack_surface: bool = False):
     """Factory for a dependency like ``require_session_token``, but ALSO
-    accepting a user PAT (``typ="pat"``) — for READ-ONLY agent-management
-    endpoints only. Mutating agent-management routes
-    (create/update/delete/scope/token issuance/memory writes) keep using
-    ``require_session_token`` unchanged.
+    accepting a user PAT (``typ="pat"``).
 
     Motivation: ``agnes agent list`` — the very command `agnes chat`'s own
     error text points a caller at — must work for a normally-logged-in
