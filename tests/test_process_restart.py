@@ -41,6 +41,8 @@ ALL_ROLES = ("api", "gateway", "worker")
         ("worker", "extraction", ("worker",), ("extraction",), False, True),
         ("worker", "extraction", ALL_ROLES, ("heavy", "light"), False, False),
         ("worker", "heavy", ALL_ROLES, ("heavy", "light"), False, True),
+        ("worker", "agent", ALL_ROLES, ("heavy", "light", "agent"), False, True),
+        ("worker", "agent", ("worker",), ("extraction",), False, False),
     ],
 )
 def test_request_matches(target, lane, roles, lanes, is_scheduler, expected):
@@ -62,6 +64,9 @@ def test_api_literals_match_the_shared_vocabulary():
     from app.worker.registry import _VALID_LANES
 
     assert tuple(_VALID_LANES) == pr.WORKER_LANES
+    from cli.commands.admin_process import _LANES
+
+    assert _LANES == pr.WORKER_LANES
 
 
 # ---------------------------------------------------------------------------

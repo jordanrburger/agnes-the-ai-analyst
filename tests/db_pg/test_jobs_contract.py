@@ -428,6 +428,7 @@ def test_lane_constants(repo):
     assert type(repo).HEAVY_LANE == "heavy"
     assert type(repo).LIGHT_LANE == "light"
     assert type(repo).EXTRACTION_LANE == "extraction"
+    assert type(repo).AGENT_LANE == "agent"
 
 
 def test_claim_next_returns_none_when_nothing_eligible(repo):
