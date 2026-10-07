@@ -1,23 +1,33 @@
-# External SSO sign-in (runtime-configured Entra ID OIDC) — setup + trust model
+# External SSO sign-in (runtime-configured OIDC) — the `entra` preset: setup + trust model
 
 The `sso` provider (`app/auth/providers/sso.py`) is an **optional, additional
-login door backed by an external organization's Microsoft Entra ID tenant** —
-typically a customer whose users work in an instance the operator hosts.
-Unlike the env-var [`microsoft` provider](auth-microsoft-oauth.md) (the
-*operator's own* tenant, configured at deploy time), everything here is
-configured by an admin **at runtime** — web UI (`/admin/server-config` →
-*External SSO sign-in*) or CLI (`agnes admin sso …`) — and read live from the
-database: enable, secret rotation and tenant re-pointing take effect on the
-next login attempt, no restart.
+login door backed by an OpenID Connect identity provider the customer owns**
+— typically a customer whose users work in an instance the operator hosts.
+Which provider it talks to is a **preset** on the config: `entra` (Microsoft
+Entra ID, located by tenant ID — this page), `okta` (an Okta org, located by
+its issuer URL — [`auth-sso-okta.md`](auth-sso-okta.md)) or `generic` (any
+other OIDC issuer; same code path as `okta`). An existing config saved before
+presets existed reads as `entra` and behaves exactly as before. Unlike the
+env-var [`microsoft` provider](auth-microsoft-oauth.md) (the *operator's own*
+tenant, configured at deploy time), everything here is configured by an admin
+**at runtime** — web UI (`/admin/server-config` → *External SSO sign-in*) or
+CLI (`agnes admin sso …`) — and read live from the database: enable, secret
+rotation, tenant re-pointing and a preset change take effect on the next
+login attempt, no restart.
 
-On every external sign-in Agnes captures the validated token's **`oid`**
-(directory object ID — the same ID Microsoft Graph reports) and **`tid`**
-(tenant GUID) and stores them bound to the Agnes user, so the rest of the
-application can resolve "which external principal is this logged-in user"
-(`GET /api/me/external-identity`, the `agnes whoami` *Linked identity* line,
-and the server-side repo lookup). Exactly **one** external integration per
-instance; the `provider_type` discriminator (`entra_oidc`) leaves room for a
-future SAML option without a redesign.
+On every external sign-in through the `entra` preset Agnes captures the
+validated token's **`oid`** (directory object ID — the same ID Microsoft
+Graph reports) and **`tid`** (tenant GUID) and stores them bound to the Agnes
+user, so the rest of the application can resolve "which external principal is
+this logged-in user" (`GET /api/me/external-identity`, the `agnes whoami`
+*Linked identity* line, and the server-side repo lookup). Exactly **one**
+external integration per instance; the `provider_type` discriminator
+(`entra_oidc` here, `okta_oidc` / `generic_oidc` for the other presets) tells
+the bindings apart.
+
+The rest of this page is written for the `entra` preset. The trust model,
+the lifecycle rules and the lockout protection hold for every preset; the
+Okta page says where its claims differ.
 
 **Requires the Postgres app-state backend.** On a DuckDB-backed instance the
 admin API answers a typed `501 requires_postgres_backend` and the provider
