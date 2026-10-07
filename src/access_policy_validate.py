@@ -34,6 +34,7 @@ import sqlglot
 from sqlglot import exp
 
 from src.access_policy_udf import POLICY_HMAC_FUNCTION, POLICY_UDF_NAMES
+from src.sql_length import SqlTooLongError, check_sql_length
 
 logger = logging.getLogger(__name__)
 
@@ -226,6 +227,10 @@ def validate_policy_sql(
     any ``mapping_table_names``, §15). Never executes ``sql`` -- this is
     static analysis over the parsed tree only.
     """
+    try:
+        check_sql_length(sql)
+    except SqlTooLongError as exc:
+        raise PolicyValidationError("sql_too_long", str(exc)) from None
     statement = _parse_as_select(sql)
     _reject_sql_string_table_functions(sql)
     _reject_disallowed_constructs(statement)

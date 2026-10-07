@@ -117,7 +117,7 @@ def list_sessions(
     source: str | None = typer.Option(
         None,
         "--source",
-        help="Surface the session came from: 'chat' (exported web chat) or 'cli' (Claude Code). Both by default.",
+        help="Where the session came from: 'chat' (exported web chat), 'cli' (every coding-agent session), 'upload' (an uploaded transcript) or 'telemetry' (received over OpenTelemetry). All by default.",
     ),
     outcome: str | None = typer.Option(
         None,
@@ -209,7 +209,7 @@ def list_sessions(
     # Compact table layout — fits a 120-char terminal.
     outcomes_on = bool((data.get("outcomes") or {}).get("available"))
     header = (
-        f"{'When':<17} {'User':<20} {'Active':>7} {'Tools':>6} {'Errs':>5} "
+        f"{'When':<17} {'User':<20} {'Source':<10} {'Active':>7} {'Tools':>6} {'Errs':>5} "
         + (f"{'Outcome':<22} " if outcomes_on else "")
         + f"{'Tokens':>8} {'Cost':>9} {'Model':<28} {'File':<24}"
     )
@@ -217,7 +217,8 @@ def list_sessions(
     typer.echo("-" * len(header))
     for r in rows:
         when = _fmt_ts(r.get("started_at"))
-        uname = (r.get("username") or "—")[:20]
+        uname = (r.get("username") or ("(unassigned)" if r.get("identity") == "unassigned" else "—"))[:20]
+        source_s = (r.get("source") or "—")[:10]
         active = _fmt_duration(r.get("active_seconds"))
         # ALL call kinds, from the server's own derived figure: which
         # columns add up to that depends on the row's processor version
@@ -238,7 +239,7 @@ def list_sessions(
         if r.get("cost_usd") is not None and r.get("priced_as") is None:
             cost = "~" + cost
         typer.echo(
-            f"{prefix}{when:<15} {uname:<20} {active:>7} {tools:>6} {errs:>5} "
+            f"{prefix}{when:<15} {uname:<20} {source_s:<10} {active:>7} {tools:>6} {errs:>5} "
             + (f"{_fmt_outcome(r.get('outcome')):<22} " if outcomes_on else "")
             + f"{tokens:>8} {cost:>9} {model_s:<28} {fname:<24}"
         )
@@ -330,7 +331,7 @@ def search_sessions(
     anchor: str = typer.Option("uploaded", "--anchor", help="Window anchor: 'uploaded' (default) or 'started'"),
     user: str | None = typer.Option(None, "--user", "-u", help="Filter to a single user (exact e-mail)"),
     model: str | None = typer.Option(None, "--model", help="Filter by primary model name"),
-    source: str | None = typer.Option(None, "--source", help="'chat' (exported web chat) or 'cli' (Claude Code)"),
+    source: str | None = typer.Option(None, "--source", help="'chat', 'cli', 'upload' or 'telemetry'"),
     outcome: str | None = typer.Option(
         None,
         "--outcome",
@@ -606,7 +607,7 @@ def kpis(
     source: str | None = typer.Option(
         None,
         "--source",
-        help="Surface: 'chat' (exported web chat) or 'cli' (Claude Code). Both by default.",
+        help="Where the session came from: 'chat' (exported web chat), 'cli' (every coding-agent session), 'upload' (an uploaded transcript) or 'telemetry' (received over OpenTelemetry). All by default.",
     ),
     outcome: str | None = typer.Option(
         None, "--outcome", help="Verdict: succeeded | failed | unknown. Needs Postgres."

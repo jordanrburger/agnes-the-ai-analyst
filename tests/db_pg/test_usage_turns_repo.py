@@ -49,6 +49,7 @@ def _turn(**over):
         "cache_creation_tokens": 40,
         "occurred_at": datetime(2026, 8, 31, 10, 0, tzinfo=UTC),
         "processor_version": 10,
+        "agent": None,
     }
     row.update(over)
     return row
@@ -501,3 +502,53 @@ def test_totals_by_model_for_users_matches_the_single_user_read(repo):
 def test_totals_by_model_for_users_is_empty_for_no_ids(repo):
     """An empty page must not turn into an unfiltered scan of the table."""
     assert repo.totals_by_model_for_users(datetime.now(UTC) - timedelta(days=30), []) == []
+
+
+def test_a_turn_row_keeps_its_agent(repo):
+    repo.insert_batch([_turn(turn_uuid="t1", agent="general-purpose"), _turn(turn_uuid="t2")])
+    agents = {r["turn_uuid"]: r["agent"] for r in repo.list_for_session_file("u1/s1.jsonl")}
+    assert agents == {"t1": "general-purpose", "t2": None}
+
+
+def test_replace_for_session_file_in_removes_rows_the_new_set_lacks_whatever_their_version(
+    repo, pg_engine_with_schema
+):
+    repo.insert_batch([_turn(turn_uuid="t1", processor_version=99), _turn(turn_uuid="t2", processor_version=99)])
+    with pg_engine_with_schema.begin() as conn:
+        written = repo.replace_for_session_file_in(
+            conn,
+            "u1/s1.jsonl",
+            [_turn(turn_uuid="t1", input_tokens=7, agent="general-purpose")],
+            surface="claude_code",
+            user_id="u1",
+        )
+    rows = repo.list_for_session_file("u1/s1.jsonl")
+    assert [(r["turn_uuid"], r["input_tokens"], r["agent"]) for r in rows] == [("t1", 7, "general-purpose")]
+    assert written == {"inserted": 1, "removed": 2, "elsewhere": []}
+
+
+def test_replace_for_session_file_in_keeps_a_turn_another_session_of_the_user_holds(repo, pg_engine_with_schema):
+    repo.insert_batch([_turn(session_file="u1/a.jsonl", turn_uuid="t1")])
+    with pg_engine_with_schema.begin() as conn:
+        written = repo.replace_for_session_file_in(
+            conn,
+            "telemetry/s.jsonl",
+            [
+                _turn(session_file="telemetry/s.jsonl", turn_uuid="t1"),
+                _turn(session_file="telemetry/s.jsonl", turn_uuid="t2"),
+            ],
+            surface="claude_code",
+            user_id="u1",
+        )
+    assert written["elsewhere"] == ["t1"]
+    assert [r["turn_uuid"] for r in repo.list_for_session_file("telemetry/s.jsonl")] == ["t2"]
+    assert [r["turn_uuid"] for r in repo.list_for_session_file("u1/a.jsonl")] == ["t1"]
+
+
+def test_replace_for_session_file_in_rolls_back_with_the_callers_transaction(repo, pg_engine_with_schema):
+    repo.insert_batch([_turn(turn_uuid="t1")])
+    with pytest.raises(RuntimeError):
+        with pg_engine_with_schema.begin() as conn:
+            repo.replace_for_session_file_in(conn, "u1/s1.jsonl", [], surface="claude_code")
+            raise RuntimeError("abort")
+    assert [r["turn_uuid"] for r in repo.list_for_session_file("u1/s1.jsonl")] == ["t1"]

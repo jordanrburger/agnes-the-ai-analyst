@@ -1,7 +1,7 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { SidePanel } from '../../patterns'
+import { PanelSteps, SidePanel } from '../../patterns'
 import { CatalogBrowse, CUSTOM_MCP_HREF, INITIAL_BROWSE, type BrowseState } from './CatalogBrowse'
 import {
   CONNECT_FORM_ID,
@@ -16,7 +16,7 @@ import {
   ToolCuration,
 } from './ConnectSteps'
 import type { McpSourcesApi } from './api'
-import { useConnectFlow, type Notify } from './useConnectFlow'
+import { useConnectFlow, type ConnectPhase, type Notify } from './useConnectFlow'
 import type { MCPSource } from './types'
 
 export const CATALOG_QUERY_KEY = ['mcp-catalog'] as const
@@ -33,6 +33,38 @@ export interface CatalogPanelProps {
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+const SERVER_STEPS = ['Connect', 'Choose tools', 'Who can use it', 'Done'] as const
+const OAUTH_STEPS = ['Connect', 'Client details', 'Sign-in ready'] as const
+
+interface Progress {
+  steps: readonly string[]
+  current: number
+  skipped?: number[]
+}
+
+function progressOf(phase: ConnectPhase): Progress | null {
+  switch (phase.kind) {
+    case 'browse':
+      return null
+    case 'form':
+      return { steps: phase.entry.auth_type === 'oauth' ? OAUTH_STEPS : SERVER_STEPS, current: 0 }
+    case 'curation':
+      return { steps: SERVER_STEPS, current: 1 }
+    case 'grant':
+      return { steps: SERVER_STEPS, current: 2 }
+    case 'result':
+      return {
+        steps: SERVER_STEPS,
+        current: SERVER_STEPS.length - 1,
+        skipped: [...(phase.toolsRegistered ? [] : [1]), ...(phase.accessGranted ? [] : [2])],
+      }
+    case 'oauth-manual':
+      return { steps: OAUTH_STEPS, current: 1 }
+    case 'oauth-done':
+      return { steps: OAUTH_STEPS, current: OAUTH_STEPS.length - 1 }
+  }
+}
 
 function Actions({ children }: { children: ReactNode }) {
   return <div className="tw:flex tw:items-center tw:justify-end tw:gap-2">{children}</div>
@@ -257,12 +289,21 @@ export function CatalogPanel({
     )
   }
 
+  const progress = progressOf(phase)
   const view = {
     title,
     subtitle,
     footer,
     content: (
       <div ref={bodyRef} tabIndex={-1} className="tw:flex tw:flex-col tw:gap-3 tw:pb-4">
+        {progress && (
+          <PanelSteps
+            label="Setup progress"
+            steps={progress.steps}
+            current={progress.current}
+            skipped={progress.skipped}
+          />
+        )}
         {flow.leaving && flow.abandonable && phase.kind !== 'browse' && (
           <LeavingNotice name={phase.entry.name} />
         )}

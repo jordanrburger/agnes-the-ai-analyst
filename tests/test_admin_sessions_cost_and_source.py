@@ -629,7 +629,7 @@ class TestThePageSurvivesAHostileUrl:
 
     def test_the_source_param_is_whitelisted_client_side(self, seeded_app):
         text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
-        assert "['chat', 'cli'].includes(" in text
+        assert "['chat', 'cli', 'upload', 'telemetry'].includes(" in text
 
     def test_a_failed_load_renders_an_error_row_not_an_endless_loading(self, seeded_app):
         text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
