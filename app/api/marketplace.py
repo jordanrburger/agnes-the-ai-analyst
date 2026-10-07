@@ -180,6 +180,11 @@ class CategoriesResponse(BaseModel):
     items: List[CategoryEntry]
 
 
+class MarketplaceFormatGuide(BaseModel):
+    title: str
+    markdown: str
+
+
 class InnerItemSummary(BaseModel):
     name: str
     description: Optional[str] = None
@@ -1288,6 +1293,33 @@ async def list_items(
         page_size=page_size,
         available_sorts=_available_sorts([curated_stats, flea_stats]),
     )
+
+
+_FORMAT_GUIDE_TITLE = "Curated Marketplace format guide"
+_FORMAT_GUIDE_UNAVAILABLE = "The source markdown file is missing from this deployment."
+
+
+def _split_title(markdown: str) -> tuple[str, str]:
+    lines = markdown.splitlines()
+    for index, line in enumerate(lines):
+        if not line.strip():
+            continue
+        if line.startswith("# "):
+            return line[2:].strip(), "\n".join(lines[index + 1 :]).lstrip("\n")
+        break
+    return _FORMAT_GUIDE_TITLE, markdown
+
+
+@router.get("/format-guide", response_model=MarketplaceFormatGuide)
+async def format_guide(user: dict = Depends(get_current_user)) -> MarketplaceFormatGuide:
+    """The Curated Marketplace authoring guide as Markdown, its first heading split off as the title."""
+    md_path = Path(__file__).resolve().parent.parent.parent / "docs" / "curated-marketplace-format.md"
+    try:
+        md_text = md_path.read_text(encoding="utf-8")
+    except OSError:
+        return MarketplaceFormatGuide(title=_FORMAT_GUIDE_TITLE, markdown=_FORMAT_GUIDE_UNAVAILABLE)
+    title, body = _split_title(md_text)
+    return MarketplaceFormatGuide(title=title, markdown=body)
 
 
 # ---------------------------------------------------------------------------

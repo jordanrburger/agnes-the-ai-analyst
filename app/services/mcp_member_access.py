@@ -177,7 +177,7 @@ def sync_tool_grants(
             if group_id not in existing:
                 repo.add_grant(tool_id, group_id, allow_mutating=wanted_mutating)
                 result.added += 1
-            elif not only_missing and bool(existing[group_id]) != wanted_mutating:
+            elif bool(existing[group_id]) != wanted_mutating and (not only_missing or not tool.get("mutating")):
                 repo.add_grant(tool_id, group_id, allow_mutating=wanted_mutating)
                 result.updated += 1
     return result
@@ -205,9 +205,17 @@ def set_member_access(
 ) -> tuple[dict[str, Any], GrantSync]:
     _require_source(source_id)
     groups = _resolve_groups(group_ids)
+    held = get_member_access(source_id)
+    writes_unchanged = held is not None and bool(held["allow_writes"]) == bool(allow_writes)
     row = _repo().upsert(source_id, allow_writes=allow_writes, actor_id=actor_id)
     previous = _replace_source_grants(source_id, groups, actor_id)
-    sync = sync_tool_grants(source_id, group_ids=groups, allow_writes=allow_writes, dropped_group_ids=previous)
+    sync = sync_tool_grants(
+        source_id,
+        group_ids=groups,
+        allow_writes=allow_writes,
+        dropped_group_ids=previous,
+        only_missing=writes_unchanged,
+    )
     return {**row, "group_ids": groups}, sync
 
 

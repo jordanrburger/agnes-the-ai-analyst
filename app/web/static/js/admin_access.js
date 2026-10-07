@@ -5748,12 +5748,23 @@
     const sentinel = el("ax-gh-sentinel");
     const head = el("ax-gh");
     if (!sentinel || !head || typeof IntersectionObserver !== "function") return;
-    const top = parseInt(
-      getComputedStyle(document.documentElement).getPropertyValue("--app-header-height"), 10) || 0;
-    new IntersectionObserver(
-      ([e]) => head.classList.toggle("is-stuck", !e.isIntersecting),
-      { rootMargin: `-${top + 1}px 0px 0px 0px`, threshold: 0 },
-    ).observe(sentinel);
+    let observer = null;
+    let margin = null;
+    const observe = () => {
+      const top = parseInt(
+        getComputedStyle(document.body).getPropertyValue("--app-header-height"), 10) || 0;
+      if (top === margin) return;
+      margin = top;
+      if (observer) observer.disconnect();
+      observer = new IntersectionObserver(
+        ([e]) => head.classList.toggle("is-stuck", !e.isIntersecting),
+        { rootMargin: `-${top + 1}px 0px 0px 0px`, threshold: 0 },
+      );
+      observer.observe(sentinel);
+    };
+    observe();
+    window.addEventListener("resize", observe);
+    window.addEventListener("load", observe);
   })();
 
   /* ── The URL is the page's state ──────────────────────────────────────
