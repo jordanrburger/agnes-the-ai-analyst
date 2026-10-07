@@ -1556,3 +1556,51 @@ def test_dry_run_meta_read_failure_skips_render_validation(monkeypatch):
     monkeypatch.setattr("src.repositories.welcome_template_repo", boom)
     summary = api._compute_render_dry_run()
     assert not any("does not render" in e for e in summary["errors"]), summary["errors"]
+
+
+def _off_event_loop() -> bool:
+    import asyncio
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return True
+    return False
+
+
+def test_analyst_status_walks_the_template_off_the_event_loop(web_client, monkeypatch):
+    import app.api.initial_workspace as iw_api
+
+    seen: list[bool] = []
+
+    def fake_list_template_files():
+        seen.append(_off_event_loop())
+        return ["CLAUDE.md"]
+
+    iw_api._write_section({"url": "https://example.com/t.git", "branch": "main", "token_env": None})
+    iw_api._write_section({"last_commit_sha": "abc123", "last_synced_at": "2026-10-07T00:00:00+00:00"})
+    monkeypatch.setattr(iw_api, "list_template_files", fake_list_template_files)
+
+    r = web_client.get("/api/initial-workspace", headers=_make_user(web_client))
+
+    assert r.status_code == 200, r.text
+    assert seen == [True]
+
+
+def test_analyst_zip_builds_off_the_event_loop(web_client, monkeypatch):
+    import app.api.initial_workspace as iw_api
+
+    seen: list[bool] = []
+
+    def fake_build_zip(conn, *, user, server_url):
+        seen.append(_off_event_loop())
+        return b"PK"
+
+    iw_api._write_section({"url": "https://example.com/t.git", "branch": "main", "token_env": None})
+    iw_api._write_section({"last_commit_sha": "abc123", "last_synced_at": "2026-10-07T00:00:00+00:00"})
+    monkeypatch.setattr(iw_api, "build_zip", fake_build_zip)
+
+    r = web_client.get("/api/initial-workspace.zip", headers=_make_user(web_client))
+
+    assert r.status_code == 200, r.text
+    assert seen == [True]
