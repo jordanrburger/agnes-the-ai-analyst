@@ -196,3 +196,18 @@ def test_status_in_a_chat_sandbox_does_not_ask_to_sign_in(monkeypatch):
     assert human.exit_code == 0 and "Signed in" not in human.output
     body = json.loads(runner.invoke(app, ["status", "--json"]).stdout)
     assert body["signed_in"] is True and body["account_id"] == _ME["account_id"]
+
+
+def test_status_in_a_chat_sandbox_reports_a_rejected_session(monkeypatch):
+    from cli.auth_errors import CredentialRejected
+
+    def rejected(path, **kw):
+        raise CredentialRejected()
+
+    monkeypatch.setenv("AGNES_SESSION_ID", "sess-1")
+    monkeypatch.setattr("cli.commands.auth.get_token", lambda: None)
+    monkeypatch.setattr("cli.v2_client.api_get_json", rejected)
+    human = runner.invoke(app, ["status"])
+    assert "credential was rejected" in human.output and "agnes auth login" not in human.output
+    body = json.loads(runner.invoke(app, ["status", "--json"]).stdout)
+    assert body["signed_in"] is False and body["brokered"] is True

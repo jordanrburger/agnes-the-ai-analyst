@@ -30,15 +30,19 @@ status_app = typer.Typer(help="Show workspace status (initialized? data fresh? h
 
 
 def _brokered_identity() -> dict:
+    from cli.auth_errors import AuthError
     from cli.commands.auth import BEST_EFFORT_TIMEOUT
     from cli.v2_client import api_get_json
 
     try:
         body = api_get_json("/api/me", timeout=BEST_EFFORT_TIMEOUT)
+    except AuthError:
+        return {"signed_in": False, "brokered": True}
     except Exception:  # noqa: BLE001
         body = {}
     return {
         "signed_in": True,
+        "brokered": True,
         "account_id": body.get("account_id"),
         "instance_id": (body.get("instance") or {}).get("id"),
     }
@@ -59,6 +63,7 @@ def _identity_for_status() -> dict:
         "account_id": str(auth.get("account_id") or ""),
         "instance_id": str(auth.get("instance_id") or ""),
         "signed_in": bool(auth.get("signed_in")),
+        "brokered": bool(auth.get("brokered")),
     }
 
 
@@ -131,7 +136,9 @@ def status(
         return
 
     typer.echo(f"Workspace : {workspace}")
-    if not signed_in:
+    if not signed_in and identity.get("brokered"):
+        typer.echo("Signed in : no   (this chat session's credential was rejected; start a new session)")
+    elif not signed_in:
         typer.echo("Signed in : no   (run: agnes auth login)")
     typer.echo(f"Initialized: {'yes' if initialized else 'no'}")
     if unregistered_count:
