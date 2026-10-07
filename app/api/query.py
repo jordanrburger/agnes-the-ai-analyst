@@ -4619,12 +4619,21 @@ def _rewrite_user_sql_for_bigquery_query(
     return rewritten, did_rewrite
 
 
+_DOLLAR_TAG_OCCURRENCE_RE = re.compile(r"(?=\$bqq_inner(?:_(\d+))?\$)")
+
+
+def _dollar_tag(index: int) -> str:
+    return "$bqq_inner$" if index == 0 else f"$bqq_inner_{index}$"
+
+
 def _dollar_quote(body: str) -> str:
+    used = {int(match.group(1) or 0) for match in _DOLLAR_TAG_OCCURRENCE_RE.finditer(body)}
     index = 0
     while True:
-        tag = "$bqq_inner$" if index == 0 else f"$bqq_inner_{index}$"
-        if (body + tag).find(tag) == len(body):
-            return tag + body + tag
+        if index not in used:
+            tag = _dollar_tag(index)
+            if (body[-len(tag) :] + tag).find(tag) == min(len(body), len(tag)):
+                return tag + body + tag
         index += 1
 
 
