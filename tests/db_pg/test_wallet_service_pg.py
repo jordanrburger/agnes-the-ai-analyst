@@ -1322,3 +1322,35 @@ def test_coordination_outage_skips_the_refetch_and_refuses(repo, world, account,
     _age_manifest(repo, 120)
     assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
     assert merchant.manifest_fetches == 1
+
+
+@pytest.mark.parametrize("quote", [False, True])
+def test_refetched_manifest_without_a_maximum_naming_another_payee_is_refused(
+    repo, world, account, fresh_coordination, quote
+):
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    merchant.manifest = {"service": "Other", "payment": {"payTo": "0x" + "33" * 20}}
+    _age_manifest(repo, 120)
+    before = _merchant_row(repo)
+    req = _quote(_request()) if quote else _request()
+    assert _refusal(lambda: _purchase(service, req)) == Refusal.payee_mismatch
+    assert merchant.manifest_fetches == 2
+    after = _merchant_row(repo)
+    assert after["published_max_atomic"] == 100_000
+    assert after["manifest"] == before["manifest"]
+    assert _count(repo, "wallet_purchases") == 0
+
+
+def test_purchase_after_a_refused_refetch_stays_refused(repo, world, account, fresh_coordination):
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    merchant.manifest = {"service": "Other", "payment": {"payTo": "0x" + "33" * 20, "max_per_call_usd": "1"}}
+    _age_manifest(repo, 120)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.payee_mismatch
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 2
+    assert _count(repo, "wallet_purchases") == 0
+    assert merchant.paid == []

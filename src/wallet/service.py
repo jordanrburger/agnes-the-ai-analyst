@@ -630,9 +630,9 @@ class WalletService:
         if manifest is None:
             return merchant
         facts = manifest_facts(manifest, network)
+        check_payee(requirement, facts)
         if facts.max_per_call_atomic is None:
             return merchant
-        check_payee(requirement, facts)
         await asyncio.to_thread(repo.record_manifest, merchant["id"], manifest, facts, now)
         return {
             **merchant,
