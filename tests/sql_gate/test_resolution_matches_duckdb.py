@@ -4,6 +4,7 @@ import re
 import duckdb
 import pytest
 
+from src.db import snapshot_local_views
 from src.sql_gate.catalog_view import CatalogView, resolve
 from src.sql_gate.parse import ParsedSql, parse_sql
 
@@ -22,7 +23,7 @@ def conn(tmp_path):
         e.execute("CREATE TABLE main.orders(a INT)")
         e.close()
         c.execute(f"ATTACH '{path}' AS {extract} (READ_ONLY)")
-    c.execute("CREATE TEMP TABLE _agnes_local_views AS SELECT 1 AS a")
+    snapshot_local_views(c)
     yield c
     c.close()
 
@@ -65,3 +66,70 @@ def test_cte_shadow_matches_duckdb(conn):
     parsed = parse_sql(sql, max_bytes=1 << 20)
     assert [r.name for r in parsed.relations] == ["orders"]
     assert _bound_table(conn, sql) is not None
+
+
+def _ducklake_available() -> bool:
+    probe = duckdb.connect()
+    try:
+        probe.execute("INSTALL ducklake")
+        probe.execute("LOAD ducklake")
+        return True
+    except duckdb.Error:
+        return False
+    finally:
+        probe.close()
+
+
+@pytest.fixture
+def lake_conn(tmp_path):
+    if not _ducklake_available():
+        pytest.skip("DuckDB 'ducklake' extension cannot be loaded in this environment")
+    c = duckdb.connect()
+    c.execute("LOAD ducklake")
+    c.execute(f"ATTACH 'ducklake:{tmp_path}/meta.ducklake' AS lake (DATA_PATH '{tmp_path}/data')")
+    c.execute("CREATE SCHEMA lake.jira")
+    for place in ("lake.main.orders", "lake.main.issues", "lake.jira.issues", "memory.main.orders", "memory.main.x"):
+        c.execute(f"CREATE TABLE {place}(origin VARCHAR)")
+        c.execute(f"INSERT INTO {place} VALUES ('{place}')")
+    c.execute("USE lake")
+    snapshot_local_views(c)
+    yield c
+    c.close()
+
+
+def _bound_origin(conn, sql):
+    try:
+        row = conn.execute(sql).fetchone()
+    except (duckdb.CatalogException, duckdb.BinderException):
+        return None
+    return row[0] if row else None
+
+
+LAKE_PREFIXES = ["", "main.", "jira.", "lake.", "lake.main.", "lake.jira.", "Main.", '"lake".']
+
+
+@pytest.mark.parametrize(("prefix", "name"), list(itertools.product(LAKE_PREFIXES, NAMES)))
+def test_gate_resolves_like_duckdb_on_a_ducklake_cursor(lake_conn, prefix, name):
+    sql = f"SELECT origin FROM {prefix}{name}"
+    bound = _bound_origin(lake_conn, sql)
+    view = CatalogView.from_connection(lake_conn, extra_default_names=[])
+    parsed = parse_sql(sql, max_bytes=1 << 20)
+    assert isinstance(parsed, ParsedSql)
+    resolved = resolve(parsed.relations[0], view)
+    if bound is None:
+        assert resolved.place in {"unknown", "system"}, (sql, resolved)
+    else:
+        assert resolved.place == "default", (sql, bound, resolved)
+        assert f"{resolved.catalog}.{resolved.schema}.{resolved.name}" == bound, (sql, bound, resolved)
+
+
+@pytest.mark.parametrize(
+    "reference",
+    ["memory.main.orders", "memory.orders", "memory.main.x", "__ducklake_metadata_lake.main.ducklake_table"],
+)
+def test_ducklake_side_catalogs_resolve_to_system(lake_conn, reference):
+    lake_conn.execute(f"SELECT * FROM {reference} LIMIT 0")
+    view = CatalogView.from_connection(lake_conn, extra_default_names=[])
+    parsed = parse_sql(f"SELECT * FROM {reference}", max_bytes=1 << 20)
+    assert isinstance(parsed, ParsedSql)
+    assert resolve(parsed.relations[0], view).place == "system"

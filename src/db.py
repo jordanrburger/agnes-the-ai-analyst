@@ -3439,12 +3439,17 @@ def install_local_views_snapshot(conn: duckdb.DuckDBPyConnection, rows: list[tup
         logger.warning("Could not install the local view inventory snapshot on this cursor", exc_info=True)
 
 
+class CatalogSnapshotUnavailable(Exception):
+    pass
+
+
+_SNAPSHOT_READ = f"SELECT table_catalog, table_schema, table_name, table_type FROM {LOCAL_VIEWS_SNAPSHOT}"
+
+
 def _local_listing(conn) -> list[tuple]:
     try:
-        return conn.execute(
-            f"SELECT table_catalog, table_schema, table_name, table_type FROM {LOCAL_VIEWS_SNAPSHOT}"
-        ).fetchall()
-    except (duckdb.CatalogException, duckdb.BinderException):
+        return conn.execute(_SNAPSHOT_READ).fetchall()
+    except duckdb.CatalogException:
         return conn.execute(_LOCAL_VIEWS_LISTING).fetchall()
 
 
@@ -3453,9 +3458,12 @@ def local_view_names(conn) -> set[str]:
 
 
 def local_relations(conn) -> set[tuple[str, str, str, str]]:
+    try:
+        rows = conn.execute(_SNAPSHOT_READ).fetchall()
+    except (duckdb.CatalogException, duckdb.BinderException) as exc:
+        raise CatalogSnapshotUnavailable(str(exc)) from exc
     return {
-        (catalog, schema, name.lower(), "view" if kind == "VIEW" else "table")
-        for (catalog, schema, name, kind) in _local_listing(conn)
+        (catalog, schema, name.lower(), "view" if kind == "VIEW" else "table") for (catalog, schema, name, kind) in rows
     }
 
 

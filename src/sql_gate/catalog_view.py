@@ -1,16 +1,56 @@
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
+from src.db import CatalogSnapshotUnavailable, local_relations
+from src.duckdb_conn import _open_duckdb
 from src.sql_gate.parse import RelationRef
+
+__all__ = ["REMOTE_ENGINE_TYPES", "CatalogSnapshotUnavailable", "CatalogView", "ResolvedRelation", "resolve"]
 
 Place = Literal["default", "extract", "remote", "system", "file", "unknown"]
 _SYSTEM_SCHEMAS = frozenset({"information_schema", "pg_catalog"})
 _SYSTEM_NAME_PREFIXES = ("duckdb_", "sqlite_", "pragma_")
 _FILE_LIKE = re.compile(r"[./\\:*?]")
+REMOTE_ENGINE_TYPES = frozenset({"bigquery", "keboola", "snowflake", "uc_catalog"})
+_SYSTEM_CATALOGS = frozenset({"system", "temp", "memory"})
+_DUCKLAKE_METADATA_PREFIX = "__ducklake_metadata_"
+_BUILTIN_NAMES: frozenset[str] | None = None
+_BUILTIN_NAMES_LOCK = threading.Lock()
+
+
+def builtin_relation_names() -> frozenset[str]:
+    global _BUILTIN_NAMES
+    with _BUILTIN_NAMES_LOCK:
+        if _BUILTIN_NAMES is None:
+            probe = _open_duckdb(":memory:")
+            try:
+                rows = probe.execute(
+                    "SELECT lower(view_name) FROM duckdb_views() "
+                    "WHERE database_name = 'system' AND schema_name IN ('main', 'pg_catalog') "
+                    "UNION SELECT lower(table_name) FROM duckdb_tables() "
+                    "WHERE database_name = 'system' AND schema_name IN ('main', 'pg_catalog')"
+                ).fetchall()
+            finally:
+                probe.close()
+            _BUILTIN_NAMES = frozenset(row[0] for row in rows)
+    return _BUILTIN_NAMES
+
+
+def classify_catalog(name: str, engine_type: str, internal: bool, default_catalog: str) -> str:
+    if name == default_catalog:
+        return "default"
+    if internal or name in _SYSTEM_CATALOGS or name.startswith(_DUCKLAKE_METADATA_PREFIX):
+        return "system"
+    if engine_type == "duckdb":
+        return "extract"
+    if engine_type in REMOTE_ENGINE_TYPES:
+        return "remote"
+    return "unknown"
 
 
 @dataclass(frozen=True)
@@ -23,23 +63,20 @@ class CatalogView:
 
     @classmethod
     def from_connection(cls, conn, *, extra_default_names: Iterable[str]) -> CatalogView:
-        from src.db import local_relations
-
+        listed = local_relations(conn)
         default_catalog = str(conn.execute("SELECT current_database()").fetchone()[0]).lower()
         databases = conn.execute("SELECT lower(database_name), type, internal FROM duckdb_databases()").fetchall()
-        catalogs: dict[str, str] = {}
-        for name, kind, internal in databases:
-            if name == default_catalog:
-                catalogs[name] = "default"
-            elif internal or name in {"system", "temp"}:
-                catalogs[name] = "system"
-            elif kind == "duckdb":
-                catalogs[name] = "extract"
-            else:
-                catalogs[name] = "remote"
-        listed = local_relations(conn)
+        catalogs = {
+            name: classify_catalog(name, str(engine_type).lower(), bool(internal), default_catalog)
+            for name, engine_type, internal in databases
+        }
+        builtin = builtin_relation_names()
         relations = {(c, s, n) for (c, s, n, _kind) in listed}
-        relations |= {(default_catalog, "main", name.lower()) for name in extra_default_names if name}
+        relations |= {
+            (default_catalog, "main", name.lower())
+            for name in extra_default_names
+            if name and name.lower() not in builtin
+        }
         schemas = {s for (c, s, _n, _k) in listed if c == default_catalog} | {"main"}
         temp_names = frozenset({"_agnes_local_views"})
         return cls(default_catalog, frozenset(schemas), frozenset(relations), catalogs, temp_names)
