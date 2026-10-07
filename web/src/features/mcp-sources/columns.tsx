@@ -34,20 +34,17 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
     id: 'name',
     header: 'Name',
     cell: (s) => (
-      <>
+      <span className="mcp-name-cell">
         <McpIcon slug={s.catalog_slug} name={s.catalog_icon_name || s.name || s.id} />
-        <a className="mcp-name tw:ml-2" href={`/admin/mcp-sources/${encodeURIComponent(s.id)}`}>
+        <a className="mcp-name" href={`/admin/mcp-sources/${encodeURIComponent(s.id)}`}>
           {s.name || s.id}
         </a>
         {s.possible_duplicate ? (
-          <span
-            className="mcp-dup-badge tw:ml-2"
-            title="Another source points at the same endpoint"
-          >
+          <span className="mcp-dup-badge" title="Another source points at the same endpoint">
             Possible duplicate
           </span>
         ) : null}
-      </>
+      </span>
     ),
   },
   {
