@@ -34,6 +34,10 @@ SESSION_SORT_KEYS: tuple[str, ...] = (
     "total_tokens",
 )
 
+SESSION_SOURCES: tuple[str, ...] = ("chat", "cli", "upload", "telemetry")
+
+SESSION_SOURCE_PATTERN = "^(" + "|".join(SESSION_SOURCES) + ")$"
+
 #: Directions a `sort` may carry, as `<key>:<direction>`.
 SESSION_SORT_DIRECTIONS: tuple[str, ...] = ("asc", "desc")
 

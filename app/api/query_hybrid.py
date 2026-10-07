@@ -20,6 +20,7 @@ from typing import Dict
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from app.api.query import _assert_sql_within_length_cap
 from app.auth.access import require_admin_all_surface
 from app.auth.dependencies import _get_db
 from connectors.bigquery.labels import job_labels_for
@@ -58,6 +59,7 @@ async def hybrid_query(
     user: dict = Depends(require_admin_all_surface),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    _assert_sql_within_length_cap(request.sql, *request.register_bq.values())
     if request.register_bq:
         refuse_passthrough_bigquery_sql(user, hint=HYBRID_PASSTHROUGH_HINT, statements=request.register_bq.values())
     refuse_passthrough_statement(user, request.sql)

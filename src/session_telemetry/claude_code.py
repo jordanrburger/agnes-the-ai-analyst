@@ -151,8 +151,40 @@ def _output(span: Span) -> str | None:
     return None
 
 
+_BUILTIN_AGENT = "agent.builtin."
+
+
+def _builtin_name(value: Any) -> str | None:
+    if isinstance(value, str) and value.startswith(_BUILTIN_AGENT):
+        return as_id(value[len(_BUILTIN_AGENT) :])
+    return None
+
+
+def _agent_names(spans: list[Span]) -> dict[str, str]:
+    by_id = {s.span_id: s for s in spans if s.span_id}
+    names: dict[str, str] = {}
+    for s in spans:
+        agent_id = as_id(s.attrs.get("agent_id"))
+        if s.name != "claude_code.tool" or not agent_id:
+            continue
+        parent = by_id.get(s.parent_span_id)
+        dispatch = by_id.get(parent.parent_span_id) if parent else None
+        name = as_id(dispatch.attrs.get("subagent_type")) if dispatch else None
+        if name:
+            names.setdefault(agent_id, name)
+    for s in spans:
+        agent_id = as_id(s.attrs.get("agent_id"))
+        if s.name != "claude_code.llm_request" or not agent_id:
+            continue
+        name = as_id(s.attrs.get("agent.name")) or _builtin_name(s.attrs.get("query_source_safe"))
+        if name:
+            names[agent_id] = name
+    return names
+
+
 def events_from_spans(spans: Iterable[Span]) -> list[SessionEvent]:
     spans = [s for s in spans if s.service == SERVICE]
+    names = _agent_names(spans)
     verdicts: dict[str, bool] = {}
     for s in spans:
         verdict_id = as_id(s.attrs.get("tool_use_id"))
@@ -181,7 +213,9 @@ def events_from_spans(spans: Iterable[Span]) -> list[SessionEvent]:
         command = as_text(a.get("full_command"))
         attrs = {"command": command} if command else {}
         tool_name = as_id(a.get("tool_name"))
-        agent = as_id(a.get("agent_id"))
+        agent_id = as_id(a.get("agent_id"))
+        agent = names.get(agent_id, agent_id) if agent_id else None
+        marker = {"agent_id": agent_id} if agent_id else {}
         out.append(
             make_event(
                 CLIENT,
@@ -192,7 +226,7 @@ def events_from_spans(spans: Iterable[Span]) -> list[SessionEvent]:
                 tool_name=tool_name,
                 ref=tool_id,
                 agent=agent,
-                attrs=attrs,
+                attrs={**attrs, **marker},
             )
         )
         out.append(
@@ -207,6 +241,7 @@ def events_from_spans(spans: Iterable[Span]) -> list[SessionEvent]:
                 agent=agent,
                 content=_output(span),
                 is_error=failed,
+                attrs=marker,
             )
         )
     return out

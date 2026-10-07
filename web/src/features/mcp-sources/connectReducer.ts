@@ -1,5 +1,7 @@
 import type { CatalogEntry, DiscoveredTool, OAuthDiscoveryDetail } from './types'
 
+export type Reached = { toolsRegistered: boolean; accessGranted: boolean }
+
 export type ConnectPhase =
   | { kind: 'browse' }
   | { kind: 'form'; entry: CatalogEntry; failure: string | null }
@@ -7,7 +9,13 @@ export type ConnectPhase =
   | { kind: 'grant'; entry: CatalogEntry; registered: number; skipped: string[] }
   | { kind: 'oauth-done'; entry: CatalogEntry }
   | { kind: 'oauth-manual'; entry: CatalogEntry; detail: OAuthDiscoveryDetail }
-  | { kind: 'result'; entry: CatalogEntry; sourceId: string; title: string; lines: string[] }
+  | ({
+      kind: 'result'
+      entry: CatalogEntry
+      sourceId: string
+      title: string
+      lines: string[]
+    } & Reached)
 
 export interface ErrorLink {
   label: string
@@ -42,7 +50,13 @@ export type ConnectAction =
   | { type: 'oauth-done'; entry: CatalogEntry }
   | { type: 'curation'; entry: CatalogEntry; tools: DiscoveredTool[] }
   | { type: 'grant'; entry: CatalogEntry; registered: number; skipped: string[] }
-  | { type: 'result'; entry: CatalogEntry; sourceId: string; title: string; lines: string[] }
+  | ({
+      type: 'result'
+      entry: CatalogEntry
+      sourceId: string
+      title: string
+      lines: string[]
+    } & Reached)
   | { type: 'leaving'; leaving: boolean }
   | { type: 'select-tools'; names: ReadonlySet<string> }
   | { type: 'select-groups'; ids: ReadonlySet<string> }
@@ -138,6 +152,8 @@ export function connectReducer(state: ConnectState, action: ConnectAction): Conn
           sourceId: action.sourceId,
           title: action.title,
           lines: action.lines,
+          toolsRegistered: action.toolsRegistered,
+          accessGranted: action.accessGranted,
         },
       }
     case 'leaving':
