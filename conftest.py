@@ -17,11 +17,6 @@ what survives is, by construction, the half of the suite that never builds a
 database: parsers, validators, redirect guards, registry ratchets, schema
 projections. Half the tests, ~2% of the wall-clock.
 
-Two deliberate choices:
-
-* **A test with no recorded duration is KEPT.** A test you just wrote has no
-  entry in ``.test_durations``, and it is the one test you most want the gate
-  to run. The lane therefore fails *open*, never silently skipping new work.
 * **The budget is a recorded-time threshold, not a wall-clock one.**
   ``.test_durations`` is regenerated on CI hardware under ``-n logical``
   (``.github/workflows/update-test-durations.yml``, matching the worker count
@@ -45,7 +40,9 @@ of the developer's attention. See ``CONTRIBUTING.md`` → *Verification loop*.
 from __future__ import annotations
 
 import json
-from pathlib import Path
+import statistics
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
 
 import argon2
 import pytest
@@ -158,15 +155,27 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
     - Only ``test_*.py`` / ``*_test.py`` files are filtered; directories and
       conftests are always collected.
     """
+    if collection_path.suffix != ".py":
+        return None
+    name = collection_path.name
+    if not (name.startswith("test_") or name.endswith("_test.py")):
+        return None
     keep = _shard_files(config)
     if keep is None:
         keep = _impacted_collect_files(config)
-    if keep is None or collection_path.suffix != ".py":
-        return None
-    name = collection_path.name
-    if (name.startswith("test_") or name.endswith("_test.py")) and collection_path.resolve() not in keep:
+    if keep is not None:
+        return True if collection_path.resolve() not in keep else None
+    plan = _fast_lane_plan(config)
+    if plan is not None and plan.drops_whole_file(_repo_relative(collection_path, config)):
         return True
     return None
+
+
+def _repo_relative(path: Path, config: pytest.Config) -> str:
+    try:
+        return path.resolve().relative_to(config.rootpath.resolve()).as_posix()
+    except ValueError:
+        return path.as_posix()
 
 
 def load_recorded_durations(path: Path = DURATIONS_PATH) -> dict[str, float]:
@@ -185,25 +194,96 @@ def load_recorded_durations(path: Path = DURATIONS_PATH) -> dict[str, float]:
     return {k: float(v) for k, v in data.items() if isinstance(v, (int, float))}
 
 
+@dataclass(frozen=True)
+class FastLanePlan:
+    durations: dict[str, float]
+    ceiling: float
+    changed: frozenset[str] | None
+    _file_min: dict[str, float] = field(init=False, repr=False)
+    _file_median: dict[str, float] = field(init=False, repr=False)
+    _dir_median: dict[str, float] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        by_file: dict[str, list[float]] = {}
+        by_dir: dict[str, list[float]] = {}
+        for nodeid, seconds in self.durations.items():
+            path = nodeid.split("::", 1)[0]
+            by_file.setdefault(path, []).append(seconds)
+            by_dir.setdefault(str(PurePosixPath(path).parent), []).append(seconds)
+        object.__setattr__(self, "_file_min", {f: min(v) for f, v in by_file.items()})
+        object.__setattr__(self, "_file_median", {f: statistics.median(v) for f, v in by_file.items()})
+        object.__setattr__(self, "_dir_median", {d: statistics.median(v) for d, v in by_dir.items()})
+
+    def estimate(self, path: str) -> float | None:
+        if path in self._file_median:
+            return self._file_median[path]
+        for parent in PurePosixPath(path).parents:
+            if str(parent) in self._dir_median:
+                return self._dir_median[str(parent)]
+        return None
+
+    def _yours(self, path: str) -> bool:
+        return self.changed is None or path in self.changed
+
+    def keeps(self, nodeid: str) -> bool:
+        recorded = self.durations.get(nodeid)
+        if recorded is not None:
+            return recorded < self.ceiling
+        path = nodeid.split("::", 1)[0]
+        if self._yours(path):
+            return True
+        estimate = self.estimate(path)
+        return estimate is None or estimate < self.ceiling
+
+    def drops_whole_file(self, path: str) -> bool:
+        if self._yours(path):
+            return False
+        if path in self._file_min:
+            return self._file_min[path] >= self.ceiling
+        estimate = self.estimate(path)
+        return estimate is not None and estimate >= self.ceiling
+
+
 def partition_fast_lane(
     nodeids: list[str],
     durations: dict[str, float],
     budget_ms: float,
+    changed: frozenset[str] | None = None,
 ) -> tuple[list[str], list[str]]:
-    """Split ``nodeids`` into ``(kept, deselected)`` for the fast lane.
-
-    Kept = recorded under the budget, OR not recorded at all (new test).
-    """
-    ceiling = budget_ms / 1000.0
+    """Split ``nodeids`` into ``(kept, deselected)`` for the fast lane."""
+    plan = FastLanePlan(durations, budget_ms / 1000.0, changed)
     kept: list[str] = []
     dropped: list[str] = []
     for nodeid in nodeids:
-        recorded = durations.get(nodeid)
-        if recorded is None or recorded < ceiling:
-            kept.append(nodeid)
-        else:
-            dropped.append(nodeid)
+        (kept if plan.keeps(nodeid) else dropped).append(nodeid)
     return kept, dropped
+
+
+_FAST_LANE_PLAN: pytest.StashKey[FastLanePlan | None] = pytest.StashKey()
+
+
+def _changed_files(config: pytest.Config) -> frozenset[str] | None:
+    from scripts.dev.impacted_tests import changed_paths
+
+    try:
+        return frozenset(changed_paths(Path(__file__).parent, config.getoption("--lane-base")))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _fast_lane_plan(config: pytest.Config) -> FastLanePlan | None:
+    lane = config.getoption("--lane")
+    if lane == "impacted" and _impacted_files(config)[0] is None:
+        lane = "fast"
+    if lane != "fast":
+        return None
+    if _FAST_LANE_PLAN not in config.stash:
+        config.stash[_FAST_LANE_PLAN] = FastLanePlan(
+            load_recorded_durations(),
+            config.getoption("--lane-budget-ms") / 1000.0,
+            _changed_files(config),
+        )
+    return config.stash[_FAST_LANE_PLAN]
 
 
 _IMPACTED_SELECTION: pytest.StashKey[tuple[list[str] | None, str]] = pytest.StashKey()
@@ -256,14 +336,19 @@ def pytest_collection_modifyitems(
             lane = "fast"
 
     if lane == "fast":
-        budget_ms = config.getoption("--lane-budget-ms")
-        durations = load_recorded_durations()
-        kept_ids, _ = partition_fast_lane([item.nodeid for item in items], durations, budget_ms)
+        plan = _fast_lane_plan(config)
+        assert plan is not None
+        kept_ids = [item.nodeid for item in items if plan.keeps(item.nodeid)]
         keep = set(kept_ids)
-        unknown = sum(1 for nodeid in kept_ids if nodeid not in durations)
+        unknown = sum(1 for nodeid in kept_ids if nodeid not in plan.durations)
         notes.append(
-            f"fast: budget={budget_ms:g}ms, {unknown} of them with no recorded duration"
-            + ("  [.test_durations missing — nothing could be deselected]" if not durations else "")
+            f"fast: budget={plan.ceiling * 1000:g}ms, {unknown} of them with no recorded duration"
+            + (
+                "  [changed files unknown — every unrecorded test kept]"
+                if plan.changed is None
+                else "  [unrecorded tests outside your changed files estimated from their file's recorded tests]"
+            )
+            + ("  [.test_durations missing — nothing could be deselected]" if not plan.durations else "")
         )
 
     selected = [item for item in items if item.nodeid in keep]

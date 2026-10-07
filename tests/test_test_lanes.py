@@ -24,6 +24,7 @@ import pytest
 import conftest as root_conftest
 from conftest import (
     DEFAULT_LANE_BUDGET_MS,
+    FastLanePlan,
     load_recorded_durations,
     partition_fast_lane,
 )
@@ -85,6 +86,74 @@ class TestFastLanePartition:
         listy = tmp_path / ".test_durations"
         listy.write_text(json.dumps(["a::t"]))
         assert load_recorded_durations(listy) == {}
+
+
+_UNRECORDED_DURATIONS = {
+    "tests/db_pg/test_slow.py::test_a": 2.0,
+    "tests/db_pg/test_slow.py::test_b": 1.5,
+    "tests/db_pg/test_other.py::test_a": 1.8,
+    "tests/test_quick.py::test_a": 0.01,
+    "tests/test_quick.py::test_b": 0.02,
+}
+
+
+class TestFastLaneUnrecordedTests:
+    DURATIONS = _UNRECORDED_DURATIONS
+
+    def _split(self, nodeids, changed):
+        return partition_fast_lane(nodeids, self.DURATIONS, budget_ms=200, changed=frozenset(changed))
+
+    def test_an_unrecorded_test_in_a_file_you_changed_is_kept(self):
+        kept, _ = self._split(["tests/db_pg/test_slow.py::test_new"], ["tests/db_pg/test_slow.py"])
+        assert kept == ["tests/db_pg/test_slow.py::test_new"]
+
+    def test_an_unrecorded_test_elsewhere_follows_its_files_recorded_tests(self):
+        kept, dropped = self._split(
+            ["tests/db_pg/test_slow.py::test_new", "tests/test_quick.py::test_new"], ["src/unrelated.py"]
+        )
+        assert kept == ["tests/test_quick.py::test_new"]
+        assert dropped == ["tests/db_pg/test_slow.py::test_new"]
+
+    def test_an_unrecorded_file_follows_its_directory(self):
+        kept, dropped = self._split(["tests/db_pg/test_brand_new.py::test_x", "tests/test_brand_new.py::test_x"], [])
+        assert dropped == ["tests/db_pg/test_brand_new.py::test_x"]
+        assert kept == ["tests/test_brand_new.py::test_x"]
+
+    def test_an_unrecorded_file_in_a_new_directory_is_kept(self):
+        kept, _ = self._split(["tests/newarea/test_x.py::test_x"], [])
+        assert kept == ["tests/newarea/test_x.py::test_x"]
+
+    def test_unknown_changed_files_keep_every_unrecorded_test(self):
+        kept, _ = partition_fast_lane(["tests/db_pg/test_slow.py::test_new"], self.DURATIONS, budget_ms=200)
+        assert kept == ["tests/db_pg/test_slow.py::test_new"]
+
+    @pytest.mark.parametrize(
+        ("path", "changed", "dropped"),
+        [
+            ("tests/db_pg/test_slow.py", [], True),
+            ("tests/db_pg/test_slow.py", ["tests/db_pg/test_slow.py"], False),
+            ("tests/test_quick.py", [], False),
+            ("tests/db_pg/test_brand_new.py", [], True),
+            ("tests/newarea/test_x.py", [], False),
+        ],
+    )
+    def test_a_file_skipped_at_collection_has_no_test_the_lane_would_keep(self, path, changed, dropped):
+        plan = FastLanePlan(self.DURATIONS, 0.2, frozenset(changed))
+        assert plan.drops_whole_file(path) is dropped
+        if dropped:
+            candidates = [n for n in self.DURATIONS if n.startswith(path)] + [f"{path}::test_unrecorded"]
+            assert not any(plan.keeps(n) for n in candidates)
+
+    def test_the_fast_lane_never_imports_a_file_it_would_empty(self, tmp_path, monkeypatch):
+        (tmp_path / "tests" / "db_pg").mkdir(parents=True)
+        for rel in ("tests/db_pg/test_slow.py", "tests/test_quick.py"):
+            (tmp_path / rel).write_text("")
+        monkeypatch.setattr(root_conftest, "load_recorded_durations", lambda: self.DURATIONS)
+        monkeypatch.setattr(root_conftest, "_changed_files", lambda config: frozenset())
+        config = _LaneConfig("fast", tmp_path)
+        config.options["--lane-budget-ms"] = 200.0
+        assert root_conftest.pytest_ignore_collect(tmp_path / "tests" / "db_pg" / "test_slow.py", config) is True
+        assert root_conftest.pytest_ignore_collect(tmp_path / "tests" / "test_quick.py", config) is None
 
 
 class TestFastLaneStaysFast:
@@ -214,13 +283,17 @@ class TestImpactedLaneSkipsUnselectedFilesAtCollection:
 
     def test_a_selection_too_broad_to_target_collects_everything(self, tree, monkeypatch):
         monkeypatch.setattr(root_conftest, "_impacted_files", lambda config: (None, "too broad"))
+        monkeypatch.setattr(root_conftest, "load_recorded_durations", dict)
         config = _LaneConfig("impacted", tree)
+        config.options["--lane-budget-ms"] = 200.0
         assert root_conftest.pytest_ignore_collect(tree / "tests" / "test_other.py", config) is None
 
     @pytest.mark.parametrize("lane", ["fast", "full"])
     def test_other_lanes_collect_everything(self, tree, monkeypatch, lane):
         monkeypatch.setattr(root_conftest, "_impacted_files", lambda config: pytest.fail("selector consulted"))
+        monkeypatch.setattr(root_conftest, "load_recorded_durations", dict)
         config = _LaneConfig(lane, tree)
+        config.options["--lane-budget-ms"] = 200.0
         assert root_conftest.pytest_ignore_collect(tree / "tests" / "test_other.py", config) is None
 
     def test_collection_and_deselection_share_one_selection(self, tree, monkeypatch):
