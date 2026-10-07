@@ -272,9 +272,7 @@ def _turn_off(user: dict) -> OktaStateResult:
 
 @router.put("/state", response_model=OktaStateResult)
 @_rate_limiter.limit("20/hour")
-def set_okta_source_state(
-    request: Request, body: OktaStateBody, user: dict = Depends(require_admin)
-) -> OktaStateResult:
+def set_okta_source_state(request: Request, body: OktaStateBody, user: dict = Depends(require_admin)) -> OktaStateResult:
     """Turn the source on or off. On runs the test for the caller's own login and enables only if it passes; off removes every membership the source wrote, groups and their grants stay."""
     _repo()
     return _turn_on(user) if body.enabled else _turn_off(user)

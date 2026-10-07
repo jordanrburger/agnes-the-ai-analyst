@@ -109,10 +109,7 @@ def set_wallet_key(
             secrets.upsert(KEY_SECRET, key)
         else:
             repo.create_wallet(
-                address,
-                network.key,
-                network.usdc,
-                before_commit=lambda conn: secrets.upsert(KEY_SECRET, key, conn=conn),
+                address, network.key, network.usdc, before_commit=lambda conn: secrets.upsert(KEY_SECRET, key, conn=conn)
             )
     except VaultKeyNotConfiguredError as exc:
         raise _vault_unavailable() from exc

@@ -38,73 +38,30 @@ class WhereValidationError(Exception):
 
 # Nodes that imply DDL/DML (rejected outright).
 _DDL_DML_NODES = (
-    exp.Insert,
-    exp.Update,
-    exp.Delete,
-    exp.Drop,
-    exp.TruncateTable,
-    exp.Alter,
-    exp.Create,
-    exp.Copy,
-    exp.Merge,
+    exp.Insert, exp.Update, exp.Delete, exp.Drop, exp.TruncateTable,
+    exp.Alter, exp.Create, exp.Copy, exp.Merge,
 )
 
 
 # v1 BigQuery function allow-list (spec §3.7). Stored as upper-case names.
 _ALLOW_FUNCTIONS_DATETIME = {
-    "CURRENT_DATE",
-    "CURRENT_TIMESTAMP",
-    "CURRENT_TIME",
-    "DATE",
-    "DATETIME",
-    "TIMESTAMP",
-    "TIME",
-    "DATE_ADD",
-    "DATE_SUB",
-    "DATE_DIFF",
-    "DATE_TRUNC",
-    "EXTRACT",
-    "FORMAT_DATE",
-    "FORMAT_TIMESTAMP",
-    "PARSE_DATE",
-    "PARSE_TIMESTAMP",
-    "UNIX_SECONDS",
-    "UNIX_MILLIS",
+    "CURRENT_DATE", "CURRENT_TIMESTAMP", "CURRENT_TIME",
+    "DATE", "DATETIME", "TIMESTAMP", "TIME",
+    "DATE_ADD", "DATE_SUB", "DATE_DIFF", "DATE_TRUNC", "EXTRACT",
+    "FORMAT_DATE", "FORMAT_TIMESTAMP", "PARSE_DATE", "PARSE_TIMESTAMP",
+    "UNIX_SECONDS", "UNIX_MILLIS",
 }
 _ALLOW_FUNCTIONS_STRING = {
-    "CONCAT",
-    "LENGTH",
-    "LOWER",
-    "UPPER",
-    "SUBSTR",
-    "SUBSTRING",
-    "TRIM",
-    "LTRIM",
-    "RTRIM",
-    "REPLACE",
-    "STARTS_WITH",
-    "ENDS_WITH",
-    "CONTAINS_SUBSTR",
-    "REGEXP_CONTAINS",
-    "REGEXP_EXTRACT",
-    "SAFE_CAST",
+    "CONCAT", "LENGTH", "LOWER", "UPPER", "SUBSTR", "SUBSTRING",
+    "TRIM", "LTRIM", "RTRIM", "REPLACE",
+    "STARTS_WITH", "ENDS_WITH", "CONTAINS_SUBSTR",
+    "REGEXP_CONTAINS", "REGEXP_EXTRACT", "SAFE_CAST",
     # sqlglot normalizes some BQ funcs to a canonical SQL name; allow both spellings.
     "REGEXP_LIKE",  # sqlglot canonical for REGEXP_CONTAINS
 }
 _ALLOW_FUNCTIONS_MATH = {
-    "ABS",
-    "CEIL",
-    "FLOOR",
-    "ROUND",
-    "MOD",
-    "POWER",
-    "SQRT",
-    "LOG",
-    "LN",
-    "EXP",
-    "SIGN",
-    "GREATEST",
-    "LEAST",
+    "ABS", "CEIL", "FLOOR", "ROUND", "MOD", "POWER", "SQRT",
+    "LOG", "LN", "EXP", "SIGN", "GREATEST", "LEAST",
 }
 _ALLOW_FUNCTIONS_CAST = {"CAST"}
 _ALLOW_FUNCTIONS_CONDITIONAL = {"IF", "IFNULL", "COALESCE", "NULLIF", "CASE"}

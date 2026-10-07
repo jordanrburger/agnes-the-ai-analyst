@@ -63,9 +63,9 @@ def _kpi(value: float, prev: float) -> dict:
 def marketplace_digest(
     period: Literal["daily", "weekly"] = Query("daily"),
     date_str: Optional[str] = Query(
-        None,
-        alias="date",
-        description="Anchor day (YYYY-MM-DD, UTC) = most recent complete day to report. Defaults to yesterday.",
+        None, alias="date",
+        description="Anchor day (YYYY-MM-DD, UTC) = most recent complete day to "
+                    "report. Defaults to yesterday.",
     ),
     user: dict = Depends(require_admin),
 ):
@@ -126,10 +126,10 @@ def marketplace_digest(
     # can install without being active in the window. Do not derive a rate.
     headline_kpis = {
         "active_users": _kpi(p_ev["active_users"], c_ev["active_users"]),
-        "sessions": _kpi(p_sessions, c_sessions),
-        "invocations": _kpi(p_ev["invocations"], c_ev["invocations"]),
-        "errors": _kpi(p_ev["errors"], c_ev["errors"]),
-        "error_rate": _kpi(p_rate, c_rate),
+        "sessions":     _kpi(p_sessions, c_sessions),
+        "invocations":  _kpi(p_ev["invocations"], c_ev["invocations"]),
+        "errors":       _kpi(p_ev["errors"], c_ev["errors"]),
+        "error_rate":   _kpi(p_rate, c_rate),
         "new_installs": _kpi(p_installs, c_installs),
         "distinct_installers": _kpi(p_inst["distinct_installers"], c_inst["distinct_installers"]),
         "system_installs": _kpi(p_inst["system"], c_inst["system"]),
@@ -142,15 +142,13 @@ def marketplace_digest(
     for i in range(trend_len):
         d = trend_start + timedelta(days=i)
         ev = ev_by_day.get(d, {})
-        trend_series.append(
-            {
-                "day": d.isoformat(),
-                "active_users": ev.get("active_users", 0),
-                "invocations": ev.get("invocations", 0),
-                "errors": ev.get("errors", 0),
-                "installs": inst_by_day.get(d, 0),
-            }
-        )
+        trend_series.append({
+            "day": d.isoformat(),
+            "active_users": ev.get("active_users", 0),
+            "invocations": ev.get("invocations", 0),
+            "errors": ev.get("errors", 0),
+            "installs": inst_by_day.get(d, 0),
+        })
 
     # ---- usage by source (primary window) ------------------------------------
     by_source = rr.by_source(p_start_ts, p_end_ts)
@@ -177,38 +175,22 @@ def marketplace_digest(
         err = p.get("error_count", 0)
         du = p.get("distinct_users", 0) if period == "daily" else None
         prev_inv = compare.get(key, {}).get("invocations", 0)
-        items.append(
-            {
-                "source": source,
-                "type": type_,
-                "parent_plugin": parent,
-                "name": name,
-                "invocations": inv,
-                "distinct_users": du,
-                "error_count": err,
-                "prev_invocations": prev_inv,
-                "delta_pct": _delta_pct(inv, prev_inv),
-            }
-        )
+        items.append({
+            "source": source, "type": type_, "parent_plugin": parent, "name": name,
+            "invocations": inv, "distinct_users": du, "error_count": err,
+            "prev_invocations": prev_inv, "delta_pct": _delta_pct(inv, prev_inv),
+        })
 
     def _public(it: dict) -> dict:
-        return {
-            k: it[k]
-            for k in (
-                "source",
-                "type",
-                "parent_plugin",
-                "name",
-                "invocations",
-                "distinct_users",
-                "error_count",
-                "delta_pct",
-            )
-        }
+        return {k: it[k] for k in (
+            "source", "type", "parent_plugin", "name",
+            "invocations", "distinct_users", "error_count", "delta_pct",
+        )}
 
     top_items = []
     for rank, it in enumerate(
-        sorted([i for i in items if i["invocations"] > 0], key=lambda x: x["invocations"], reverse=True)[:_TOP_N],
+        sorted([i for i in items if i["invocations"] > 0],
+               key=lambda x: x["invocations"], reverse=True)[:_TOP_N],
         start=1,
     ):
         row = _public(it)
@@ -219,45 +201,30 @@ def marketplace_digest(
     # which are exactly the ones worth surfacing. They have no finite growth rate,
     # so rank them first (treat as +inf), then by largest delta, then volume.
     rising = [
-        {
-            "name": it["name"],
-            "source": it["source"],
-            "type": it["type"],
-            "invocations": it["invocations"],
-            "delta_pct": it["delta_pct"],
-        }
+        {"name": it["name"], "source": it["source"], "type": it["type"],
+         "invocations": it["invocations"], "delta_pct": it["delta_pct"]}
         for it in sorted(
             [i for i in items if i["invocations"] > i["prev_invocations"]],
-            key=lambda x: (x["delta_pct"] if x["delta_pct"] is not None else float("inf"), x["invocations"]),
+            key=lambda x: (x["delta_pct"] if x["delta_pct"] is not None else float("inf"),
+                           x["invocations"]),
             reverse=True,
         )[:_MOVERS_N]
     ]
     falling = [
-        {
-            "name": it["name"],
-            "source": it["source"],
-            "type": it["type"],
-            "invocations": it["invocations"],
-            "delta_pct": it["delta_pct"],
-        }
+        {"name": it["name"], "source": it["source"], "type": it["type"],
+         "invocations": it["invocations"], "delta_pct": it["delta_pct"]}
         for it in sorted(
             [i for i in items if i["invocations"] < i["prev_invocations"] and i["delta_pct"] is not None],
             key=lambda x: x["delta_pct"],
         )[:_MOVERS_N]
     ]
     failures = [
-        {
-            "name": it["name"],
-            "source": it["source"],
-            "type": it["type"],
-            "invocations": it["invocations"],
-            "errors": it["error_count"],
-            "error_rate": round(it["error_count"] / it["invocations"], 4) if it["invocations"] else 0.0,
-        }
+        {"name": it["name"], "source": it["source"], "type": it["type"],
+         "invocations": it["invocations"], "errors": it["error_count"],
+         "error_rate": round(it["error_count"] / it["invocations"], 4) if it["invocations"] else 0.0}
         for it in sorted(
             [i for i in items if i["error_count"] > 0],
-            key=lambda x: (x["error_count"], x["invocations"]),
-            reverse=True,
+            key=lambda x: (x["error_count"], x["invocations"]), reverse=True,
         )[:_TOP_N]
     ]
 
@@ -316,13 +283,10 @@ def marketplace_digest(
             continue
         if p["name"] in used_curated:
             continue
-        zero_usage.append(
-            {
-                "marketplace_id": p["marketplace_id"],
-                "name": p["name"],
-                "curator_name": reg.get("curator_name"),
-            }
-        )
+        zero_usage.append({
+            "marketplace_id": p["marketplace_id"], "name": p["name"],
+            "curator_name": reg.get("curator_name"),
+        })
         if len(zero_usage) >= _ZERO_USAGE_N:
             break
 
@@ -343,17 +307,13 @@ def marketplace_digest(
         else:
             synced = last_synced if last_synced.tzinfo else last_synced.replace(tzinfo=timezone.utc)
             status = "stale" if (now - synced) > timedelta(hours=_STALE_SYNC_HOURS) else "ok"
-        marketplace_health.append(
-            {
-                "id": r["id"],
-                "name": r.get("name"),
-                "curator_name": r.get("curator_name"),
-                "plugin_count": int(plugin_counts.get(r["id"], 0) or 0),
-                "last_synced_at": last_synced.isoformat() if last_synced else None,
-                "sync_status": status,
-                "last_error": last_error,
-            }
-        )
+        marketplace_health.append({
+            "id": r["id"], "name": r.get("name"), "curator_name": r.get("curator_name"),
+            "plugin_count": int(plugin_counts.get(r["id"], 0) or 0),
+            "last_synced_at": last_synced.isoformat() if last_synced else None,
+            "sync_status": status,
+            "last_error": last_error,
+        })
 
     # ---- audit (burst-suppressed, same cache as telemetry endpoints) ---------
     actor_id = user.get("id") or "anonymous"

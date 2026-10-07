@@ -2,7 +2,6 @@
 
 Spec: docs/superpowers/specs/2026-05-27-db-backend-state-machine-design.md
 """
-
 from __future__ import annotations
 import json
 import os
@@ -122,7 +121,6 @@ def _resolve_host(host: str) -> set[str]:
     sidecar container's IP (``172.18.0.2``) bypassed the guard.
     """
     import socket
-
     try:
         infos = socket.getaddrinfo(host, None)
         return {info[4][0] for info in infos}
@@ -303,7 +301,8 @@ def _validate_cloud_url(url: str) -> None:
         raise HTTPException(
             400,
             detail=(
-                "cloud_url host is loopback (localhost) — reserved; set AGNES_ALLOW_RESERVED_CLOUD_URL=1 for tests/dev"
+                "cloud_url host is loopback (localhost) — reserved; "
+                "set AGNES_ALLOW_RESERVED_CLOUD_URL=1 for tests/dev"
             ),
         )
 
@@ -333,7 +332,10 @@ def _validate_cloud_url(url: str) -> None:
         if category is not None:
             raise HTTPException(
                 400,
-                detail=(f"cloud_url host {host!r} resolves to {ip} which is {category}; reserved"),
+                detail=(
+                    f"cloud_url host {host!r} resolves to {ip} which is "
+                    f"{category}; reserved"
+                ),
             )
 
 
@@ -408,7 +410,6 @@ def _applier_last_tick_age_s() -> int | None:
     or broken unit).
     """
     import time
-
     data_dir = Path(os.environ.get("DATA_DIR", "/data"))
     tick = data_dir / "state" / "agnes-state-applier.tick"
     if not tick.exists():
@@ -474,7 +475,6 @@ def get_db_state() -> dict:
 
 class MigrateRequest(BaseModel):
     """Body for ``POST /api/admin/db/migrate``."""
-
     target: str  # "side_car" or "cloud"
     cloud_url: str | None = None  # required when target=cloud
 
@@ -636,7 +636,9 @@ def start_migration(payload: MigrateRequest) -> dict:
 
         # Source URL — only present when source is a PG backend. The
         # applier passes it to the migrator's --source-url.
-        source_url = current_url if current_state in (BackendState.SIDE_CAR, BackendState.CLOUD) else None
+        source_url = current_url if current_state in (
+            BackendState.SIDE_CAR, BackendState.CLOUD
+        ) else None
 
         # H1-NEW: refuse to queue a PG-source migration when
         # instance.yaml has no URL recorded for the current backend.
@@ -671,7 +673,8 @@ def start_migration(payload: MigrateRequest) -> dict:
         job_id = str(uuid.uuid4())
 
         in_progress = (
-            BackendState.SIDE_CAR_IN_PROGRESS if payload.target == "side_car" else BackendState.CLOUD_IN_PROGRESS
+            BackendState.SIDE_CAR_IN_PROGRESS if payload.target == "side_car"
+            else BackendState.CLOUD_IN_PROGRESS
         )
         write_backend_state(in_progress)
 
@@ -722,7 +725,10 @@ def start_migration(payload: MigrateRequest) -> dict:
         os.chmod(job_path, 0o600)
 
         # Flag tells the applier WHICH compose lifecycle to settle on.
-        flag_target = "side-car-enabled" if payload.target == "side_car" else "cloud-only"
+        flag_target = (
+            "side-car-enabled" if payload.target == "side_car"
+            else "cloud-only"
+        )
         flag_path = data_dir / "state" / "db-state-target.flag"
         flag_path.parent.mkdir(parents=True, exist_ok=True)
         flag_tmp = flag_path.with_suffix(".flag.tmp")
@@ -791,13 +797,21 @@ def cancel_job(job_id: str) -> dict:
     if data["status"] in ("completed", "failed", "cancelled"):
         raise HTTPException(
             409,
-            detail=(f"job {job_id} is already in terminal state ({data['status']}); cancel is a no-op"),
+            detail=(
+                f"job {job_id} is already in terminal state ({data['status']}); "
+                "cancel is a no-op"
+            ),
         )
 
     if data["status"] != "running":
-        raise HTTPException(400, detail=f"Job is {data['status']}; cannot cancel non-running job")
+        raise HTTPException(
+            400, detail=f"Job is {data['status']}; cannot cancel non-running job"
+        )
     if data["current_step"] in ("flip_backend", "app_restart", "verify_health"):
-        raise HTTPException(409, detail="Past point-of-no-return (step >= flip_backend); manual recovery required")
+        raise HTTPException(
+            409,
+            detail="Past point-of-no-return (step >= flip_backend); manual recovery required"
+        )
 
     # H1-NEW ordering: write the cancel sentinel FIRST so the migrator's final
     # pre-flip re-check (_check_cancel_before_flip) can observe it. Pre-fix the
