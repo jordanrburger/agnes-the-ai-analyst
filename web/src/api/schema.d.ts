@@ -24966,8 +24966,8 @@ export interface paths {
         };
         /**
          * Wallet Status
-         * @description The calling agent's Spending Mandate: task, remaining and outstanding USD, and recent Wallet
-         *     Purchases. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`).
+         * @description The calling agent's Spending Mandate: task, remaining and outstanding USD, recent Wallet
+         *     Purchases, and the wallet's network with whether it spends real or test funds. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`).
          */
         get: operations["wallet_status_api_v1_wallet_status_get"];
         put?: never;
@@ -43798,8 +43798,28 @@ export interface components {
         };
         /** WalletStatusView */
         WalletStatusView: {
+            /**
+             * Funds
+             * @description `real` when purchases spend real USDC (mainnet), `test` on a testnet.
+             */
+            funds?: string | null;
             /** Mandate Id */
             mandate_id: string | null;
+            /**
+             * Network
+             * @description The instance wallet's network key: `base` or `base-sepolia`.
+             */
+            network?: string | null;
+            /**
+             * Network Caip2
+             * @description The same network as a CAIP-2 id, e.g. `eip155:8453`.
+             */
+            network_caip2?: string | null;
+            /**
+             * Network Label
+             * @description Human-readable network, e.g. `Base mainnet`.
+             */
+            network_label?: string | null;
             /** Outstanding Usd */
             outstanding_usd: string;
             /** Recent */
