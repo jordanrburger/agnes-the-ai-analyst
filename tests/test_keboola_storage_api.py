@@ -242,6 +242,9 @@ class TestStorageClient:
         kwargs = sess.post.call_args.kwargs
         assert kwargs["headers"]["X-StorageApi-Token"] == "abc"
 
+    def test_redact_storage_token_replaces_before_capping(self):
+        assert sapi.redact_storage_token("x" * 198 + "secret-token", "secret-token", 200) == "x" * 198 + "<r"
+
     def test_post_4xx_redacts_token_in_error_message(self):
         # If the API echoes the token (or a proxy injects it), we must not
         # leak it into raised exceptions.
@@ -356,6 +359,31 @@ class TestListBucketsAndTables:
         with pytest.raises(StorageApiError, match="non-list"):
             c.list_tables()
 
+    def test_non_json_response_redacts_token_in_error_message(self):
+        sess = MagicMock()
+        response = _mock_response(200, {})
+        response.json.side_effect = ValueError("not json")
+        response.text = "proxy echoed secret-token"
+        sess.get.return_value = response
+        c = KeboolaStorageClient(url="https://kbc", token="secret-token", session=sess)
+
+        with pytest.raises(StorageApiError) as exc_info:
+            c.list_buckets()
+
+        assert "secret-token" not in str(exc_info.value)
+        assert "<redacted-storage-token>" in str(exc_info.value)
+
+    def test_non_list_response_redacts_token_in_error_message(self):
+        sess = MagicMock()
+        sess.get.return_value = _mock_response(200, {"unexpected": "secret-token"})
+        c = KeboolaStorageClient(url="https://kbc", token="secret-token", session=sess)
+
+        with pytest.raises(StorageApiError) as exc_info:
+            c.list_tables()
+
+        assert "secret-token" not in str(exc_info.value)
+        assert "<redacted-storage-token>" in str(exc_info.value)
+
 
 # ---- wait_for_job ----------------------------------------------------------
 
@@ -390,6 +418,20 @@ class TestWaitForJob:
 
         with pytest.raises(StorageApiError, match="reported error"):
             c.wait_for_job(1, timeout=5, poll_interval=0.01)
+
+    def test_raises_with_redacted_token_in_job_error(self):
+        sess = MagicMock()
+        sess.get.return_value = _mock_response(
+            200,
+            {"id": 1, "status": "error", "error": "secret-token"},
+        )
+        c = KeboolaStorageClient(url="https://kbc", token="secret-token", session=sess)
+
+        with pytest.raises(StorageApiError) as exc_info:
+            c.wait_for_job(1, timeout=5, poll_interval=0.01)
+
+        assert "secret-token" not in str(exc_info.value)
+        assert "<redacted-storage-token>" in str(exc_info.value)
 
     def test_polls_until_terminal(self):
         # First two responses 'waiting', third 'success'. The client must

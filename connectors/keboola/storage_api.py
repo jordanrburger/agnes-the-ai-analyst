@@ -695,6 +695,13 @@ class StorageApiError(RuntimeError):
         self.body = body
 
 
+def redact_storage_token(text: str, token: str | None, limit: int) -> str:
+    redacted = str(text)
+    if token:
+        redacted = redacted.replace(token, "<redacted-storage-token>")
+    return redacted[:limit]
+
+
 def is_upstream_client_error(exc: Exception) -> bool:
     """True when an upstream API refused us for a reason WE control — a wrong
     or expired token, a stack URL pointing at the wrong project (4xx).
@@ -855,17 +862,14 @@ class KeboolaStorageClient:
             )
         if not isinstance(body, dict):
             raise StorageApiError(
-                f"{method} {url} -> unexpected non-JSON response: {str(body)[:200]}",
+                f"{method} {url} -> unexpected non-JSON response: {self._redact(body, limit=200)}",
                 status=resp.status_code,
                 body=body,
             )
         return body
 
-    def _redact(self, body: Any) -> str:
-        s = str(body)
-        if self.token and self.token in s:
-            s = s.replace(self.token, "<redacted-storage-token>")
-        return s[:500]
+    def _redact(self, body: Any, *, limit: int = 500) -> str:
+        return redact_storage_token(str(body), self.token, limit)
 
     # ---- export-async + job polling ---------------------------------------
 
@@ -945,7 +949,7 @@ class KeboolaStorageClient:
             )
         if not isinstance(body, list):
             raise StorageApiError(
-                f"{method} {url} -> unexpected non-list response: {str(body)[:200]}",
+                f"{method} {url} -> unexpected non-list response: {self._redact(body, limit=200)}",
                 status=resp.status_code,
                 body=body,
             )
@@ -974,7 +978,7 @@ class KeboolaStorageClient:
                 return job
             if status == "error":
                 raise StorageApiError(
-                    f"Storage API job {job_id} reported error: {job.get('error') or job}",
+                    f"Storage API job {job_id} reported error: {self._redact(job.get('error') or job)}",
                     body=job,
                 )
             time.sleep(interval)
