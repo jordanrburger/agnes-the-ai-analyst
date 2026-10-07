@@ -81,16 +81,37 @@ switches:
   mcp_source_url_runtime_enforce:
     path: mcp.source_url_runtime_enforce
     value: false
+  claude_http_mcp:
+    path: features.claude_http_mcp
+    value: false
+  mcp_fast_start_windows:
+    path: features.mcp_fast_start_windows
+    value: false
+  artifacts_list_preview:
+    path: features.artifacts_list_preview
+    value: false
+  session_analysis:
+    path: session_analysis.enabled
+    value: false
+  session_analysis_clustering:
+    path: session_analysis.clustering.enabled
+    value: false
+  wallet:
+    path: wallet.enabled
+    value: false
 settings:
   ai.provider: vertex
   ai.model: claude-opus-4-8
   ai.vertex.region: eu
+  ai.vertex.model_regions.claude-haiku-4-5: europe-west1
   chat.llm.provider: vertex
   chat.llm.vertex.region: eu
   chat.concurrency_per_user: 3
   chat.rate_messages_per_hour: 100
   chat.daily_anthropic_spend_usd: 20
   chat.max_session_tokens: 2000000
+  chat.companion_copy_stale_after_seconds: 1800
+  artifacts.chat.enabled: false
 required_groups:
   - Admin
   - Everyone

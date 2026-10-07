@@ -6506,6 +6506,12 @@ async def get_server_config_overlay(
       dropped, so the operator knows what to set via env/``${VAR}`` on the
       target instead of silently losing it — `agnes admin config export`
       surfaces this as a YAML comment header and a stderr note.
+    - ``masked_static_keys`` lists the dotted path of every ``null`` overlay
+      leaf whose removal would change the configuration in effect, because
+      the static ``instance.yaml`` (or a deployment lock) holds a value the
+      null hides. Only the path is reported, never the value. A null leaf
+      missing from it can be removed (POST ``null``) without changing what
+      the instance runs.
 
     Deliberately REST+CLI only, never MCP-exposed — see CONTRIBUTING.md's
     "operator security-posture diagnostics" standing exemption: a one-call
@@ -6535,7 +6541,46 @@ async def get_server_config_overlay(
         "sections": sections,
         "editable_sections": list(_EDITABLE_SECTIONS),
         "omitted_keys": sorted(omitted),
+        "masked_static_keys": _masked_static_keys(raw, sections),
     }
+
+
+def _null_leaf_paths(node: Any, prefix: tuple[str, ...]) -> list[tuple[str, ...]]:
+    if node is None:
+        return [prefix]
+    if not isinstance(node, dict):
+        return []
+    return [path for key, child in node.items() for path in _null_leaf_paths(child, (*prefix, str(key)))]
+
+
+def _without_leaf(tree: dict, path: tuple[str, ...]) -> dict:
+    out = dict(tree)
+    head, rest = path[0], path[1:]
+    if not rest:
+        out.pop(head, None)
+    elif isinstance(out.get(head), dict):
+        out[head] = _without_leaf(out[head], rest)
+    return out
+
+
+def _config_leaf(tree: Any, path: tuple[str, ...]) -> Any:
+    for key in path:
+        if not isinstance(tree, dict):
+            return None
+        tree = tree.get(key)
+    return tree
+
+
+def _masked_static_keys(raw: dict, sections: dict[str, Any]) -> list[str]:
+    null_paths = [path for section, body in sections.items() for path in _null_leaf_paths(body, (section,))]
+    if not null_paths:
+        return []
+    current = _effective_config_for_overlay(raw)
+    return sorted(
+        ".".join(path)
+        for path in null_paths
+        if _config_leaf(_effective_config_for_overlay(_without_leaf(raw, path)), path) != _config_leaf(current, path)
+    )
 
 
 def _write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any]]) -> None:

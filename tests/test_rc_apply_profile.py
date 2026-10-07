@@ -39,6 +39,30 @@ def _merge(base: dict, patch: dict) -> dict:
     return out
 
 
+def _patch(base: dict, patch: dict) -> dict:
+    out = dict(base)
+    for key, value in patch.items():
+        if value is None:
+            out.pop(key, None)
+        elif isinstance(value, dict):
+            merged = _patch(out.get(key) if isinstance(out.get(key), dict) else {}, value)
+            if merged:
+                out[key] = merged
+            else:
+                out.pop(key, None)
+        else:
+            out[key] = value
+    return out
+
+
+def _null_paths(tree: Any, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
+    if tree is None and prefix:
+        return [prefix]
+    if not isinstance(tree, dict):
+        return []
+    return [path for key, child in tree.items() for path in _null_paths(child, (*prefix, key))]
+
+
 def _flag(name: str, effective: Any, **extra: Any) -> dict[str, Any]:
     row = {"name": name, "effective": effective, "source": "default", "editable": True, "effect": "live"}
     row.update(extra)
@@ -57,6 +81,7 @@ class FakeInstance:
         post_status: int = 200,
         post_detail: str = "",
         section_effects: dict[str, str] | None = None,
+        reports_masked: bool = True,
     ) -> None:
         self.flags = flags or []
         self.static = static or {}
@@ -66,6 +91,7 @@ class FakeInstance:
         self.post_status = post_status
         self.post_detail = post_detail
         self.section_effects = SECTION_EFFECTS if section_effects is None else section_effects
+        self.reports_masked = reports_masked
         self.posts: list[dict[str, Any]] = []
         self.auth_headers: set[str] = set()
 
@@ -101,14 +127,29 @@ class FakeInstance:
                 json={
                     "sections": _merge(self.static, self.overlay),
                     "feature_flags": self._effective_flags(),
-                    "editable_sections": ["ai", "chat", "features", "library", "mcp", "instance", "auth", "server"],
+                    "editable_sections": [
+                        "ai",
+                        "chat",
+                        "features",
+                        "library",
+                        "mcp",
+                        "instance",
+                        "theme",
+                        "auth",
+                        "server",
+                    ],
                     "danger_sections": ["auth", "server"],
                     "danger_fields": {"instance": ["custom_scripts"]},
                     "secret_key_patterns": ["secret", "token", "password", "api_key", "private", "credential", "dsn"],
                 },
             )
         if request.method == "GET" and path == ap.OVERLAY_PATH:
-            return httpx.Response(200, json={"sections": copy.deepcopy(self.overlay), "omitted_keys": []})
+            body = {"sections": copy.deepcopy(self.overlay), "omitted_keys": []}
+            if self.reports_masked:
+                body["masked_static_keys"] = sorted(
+                    ".".join(path) for path in _null_paths(self.overlay) if ap._leaf(self.static, path)[1] is not None
+                )
+            return httpx.Response(200, json=body)
         if request.method == "GET" and path == ap.GROUPS_PATH:
             return httpx.Response(200, json=[{"id": n.lower(), "name": n} for n in self.groups])
         if request.method == "POST" and path == ap.SERVER_CONFIG_PATH:
@@ -116,7 +157,7 @@ class FakeInstance:
             self.posts.append(body)
             if self.post_status != 200:
                 return httpx.Response(self.post_status, json={"detail": self.post_detail})
-            self.overlay = _merge(self.overlay, body["sections"])
+            self.overlay = _patch(self.overlay, body["sections"])
             effects = {section: self._section_effect(section, patch) for section, patch in body["sections"].items()}
             restart_required = any(effect != "live" for effect in effects.values())
             return httpx.Response(
@@ -490,3 +531,111 @@ def test_the_regression_profile_holds_no_secret_or_danger_edit():
     )
     assert ap.refusals(profile, snapshot) == []
     assert all(entry.path[0] in _EDITABLE_SECTIONS for entry in profile.settings)
+
+
+def test_plan_reports_every_null_overlay_leaf_as_drift_and_writes_nothing(tmp_path):
+    instance = FakeInstance(
+        static={"instance": {"brand": "Static brand"}},
+        overlay={"instance": {"brand": None, "subtitle": None}, "theme": {"primary": None}},
+    )
+    code, out = _run(instance, _profile(tmp_path, {}))
+    assert code == ap.EXIT_DRIFT
+    assert instance.posts == []
+    assert "x null-leaf instance.subtitle: overlay null -> unset" in out
+    assert "x null-leaf theme.primary: overlay null -> unset" in out
+    assert (
+        "! null-leaf instance.brand: overlay null "
+        "[left in place: removing it would let the static instance.yaml value take effect]"
+    ) in out
+    assert "Plan: 0 change, 0 in sync, 0 skip, 1 blocked, 2 unset" in out
+    assert "Plan only: 0 change(s) and 2 null leaf removal(s) would be written." in out
+
+
+def test_apply_unsets_a_null_leaf_that_hides_nothing(tmp_path):
+    instance = _news_instance(overlay={"theme": {"primary": None}, "features": {"news_enabled": False}})
+    code, out = _run(instance, _profile(tmp_path, {"switches": NEWS}), "--apply")
+    assert code == ap.EXIT_OK, out
+    assert instance.posts == [{"sections": {"theme": {"primary": None}}}]
+    assert instance.overlay == {"features": {"news_enabled": False}}
+    second, again = _run(instance, _profile(tmp_path, {"switches": NEWS}), "--apply")
+    assert second == ap.EXIT_OK
+    assert len(instance.posts) == 1
+    assert "Nothing to write." in again
+
+
+def test_apply_leaves_a_null_leaf_that_masks_a_static_value(tmp_path):
+    instance = FakeInstance(static={"instance": {"brand": "Static brand"}}, overlay={"instance": {"brand": None}})
+    code, out = _run(instance, _profile(tmp_path, {}), "--apply")
+    assert code == ap.EXIT_DRIFT
+    assert instance.posts == []
+    assert instance.overlay == {"instance": {"brand": None}}
+    assert "left in place: removing it would let the static instance.yaml value take effect" in out
+
+
+def test_a_null_leaf_is_left_when_the_instance_cannot_tell_what_it_hides(tmp_path):
+    instance = FakeInstance(overlay={"theme": {"primary": None}}, reports_masked=False)
+    code, out = _run(instance, _profile(tmp_path, {}), "--apply")
+    assert code == ap.EXIT_DRIFT
+    assert instance.posts == []
+    assert "does not report whether instance.yaml holds a value under it" in out
+
+
+@pytest.mark.parametrize(
+    ("overlay", "reason"),
+    [
+        ({"ai": {"vertex": {"project_id": None}}}, "per-instance infrastructure"),
+        ({"chat": {"llm": {"vertex": {"project_id": None}}}}, "per-instance infrastructure"),
+        ({"auth": {"allowed_domain": None}}, "danger-zone"),
+        ({"ai": {"api_key": None}}, "secret-shaped"),
+    ],
+    ids=["ai-project-id", "chat-project-id", "danger", "secret"],
+)
+def test_a_null_leaf_the_profile_must_not_touch_is_never_unset(tmp_path, overlay, reason):
+    instance = FakeInstance(overlay=overlay)
+    code, out = _run(instance, _profile(tmp_path, {}), "--apply")
+    assert code == ap.EXIT_DRIFT
+    assert instance.posts == []
+    assert reason in out
+
+
+@pytest.mark.parametrize("key", ["ai.vertex.project_id", "chat.llm.vertex.project_id"])
+def test_a_profile_never_writes_a_project_id(tmp_path, key):
+    code, out = _run(None, _profile(tmp_path, {"settings": {key: "some-gcp-project"}}), "--apply")
+    assert code == ap.EXIT_USAGE
+    assert "a profile never writes it" in out
+
+
+def test_a_model_region_is_written_beside_the_regions_already_set(tmp_path):
+    regions = {"ai": {"vertex": {"region": "eu", "model_regions": {"claude-opus-4-1": "us-east5"}}}}
+    instance = FakeInstance(overlay=regions)
+    profile = _profile(tmp_path, {"settings": {"ai.vertex.model_regions.claude-haiku-4-5": "europe-west1"}})
+    code, out = _run(instance, profile)
+    assert code == ap.EXIT_OK
+    assert '~ setting ai.vertex.model_regions.claude-haiku-4-5: effective unset, overlay unset -> "europe-west1"' in out
+    code, _ = _run(instance, profile, "--apply")
+    assert code == ap.EXIT_OK
+    assert instance.posts == [{"sections": {"ai": {"vertex": {"model_regions": {"claude-haiku-4-5": "europe-west1"}}}}}]
+    assert instance.overlay["ai"]["vertex"] == {
+        "region": "eu",
+        "model_regions": {"claude-opus-4-1": "us-east5", "claude-haiku-4-5": "europe-west1"},
+    }
+
+
+def test_the_regression_profile_pins_the_vision_model_region():
+    profile = ap.load_profile(REGRESSION_PROFILE)
+    settings = {entry.path: entry.value for entry in profile.settings}
+    assert settings[("ai", "vertex", "model_regions", "claude-haiku-4-5")] == "europe-west1"
+    assert not [entry for entry in profile.settings if entry.path[-1] == "project_id"]
+
+
+def test_the_regression_profile_keeps_every_swept_flag_off():
+    from tests.remote.test_admin_config import EXCLUDED_FROM_SWEEP, SWEEP
+
+    profile = {entry.name: entry for entry in ap.load_profile(REGRESSION_PROFILE).switches}
+    for name, swept in SWEEP.items():
+        assert name in profile, f"{name} is swept by test_admin_config.py but not pinned by the profile"
+        assert profile[name].path == swept.path
+        assert profile[name].value is False, f"{name} must be off for the sweep to run"
+    for name in ("session_analysis", "session_analysis_clustering", "wallet"):
+        assert name in EXCLUDED_FROM_SWEEP
+        assert profile[name].value is False

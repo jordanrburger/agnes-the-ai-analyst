@@ -89,8 +89,10 @@ ratchet tests (step 10).
   `AGNES_RC_URL` and `AGNES_RC_TOKEN` set for one instance,
   `python3 scripts/rc/apply_profile.py` prints what differs and `--apply`
   writes only that, then verifies it. Locked or env-pinned switches,
-  infrastructure and secrets are outside the profile; it reports them as
-  blocked instead of changing them.
+  infrastructure (each instance's own `project_id`) and secrets are outside
+  the profile; it reports them as blocked instead of changing them. A `null`
+  leaf left in an overlay is drift too: `--apply` removes it only when the
+  instance's `masked_static_keys` says nothing below it would take effect.
 - It is seeded the same way as the RC (step 3, with its own env file and the
   same `AGNES_RC_RUN_ID`) and cleaned up the same way (step 11).
 

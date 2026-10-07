@@ -606,3 +606,69 @@ class TestFreeFormApplyRoundTrip:
             reapplied["connectors"]["connector-slack"]["SLACK_WEBHOOK_URL"]
             == (original["connectors"]["connector-slack"]["SLACK_WEBHOOK_URL"])
         )
+
+
+class TestGetServerConfigOverlayMaskedStaticKeys:
+    def _write(self, tmp_path, monkeypatch, *, static: dict, overlay: dict):
+        from pathlib import Path as _Path
+
+        import config.loader as _loader_mod
+        from app.instance_config import reset_cache
+
+        static_dir = tmp_path / "static"
+        static_dir.mkdir()
+        (static_dir / "instance.yaml").write_text(
+            yaml.dump(
+                {
+                    "auth": {"allowed_domain": "example.com", "webapp_secret_key": "x"},
+                    "server": {"host": "1.2.3.4", "hostname": "example.com"},
+                    **static,
+                }
+            )
+        )
+        state = tmp_path / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "instance.yaml").write_text(yaml.dump(overlay))
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.setenv("CONFIG_DIR", str(static_dir))
+        monkeypatch.setattr(_loader_mod, "CONFIG_DIR", _Path(static_dir))
+        reset_cache()
+
+    def test_lists_only_null_leaves_that_hide_a_static_value(self, seeded_app, tmp_path, monkeypatch):
+        self._write(
+            tmp_path,
+            monkeypatch,
+            static={"instance": {"name": "Acme", "brand": "Acme Brand"}, "theme": {"primary_color": "#123456"}},
+            overlay={
+                "instance": {"brand": None, "subtitle": None, "name": "Overlay"},
+                "theme": {"primary": None},
+                "features": {"news_enabled": False},
+            },
+        )
+        c = seeded_app["client"]
+        data = c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"])).json()
+        assert data["sections"]["instance"] == {"brand": None, "subtitle": None, "name": "Overlay"}
+        assert data["masked_static_keys"] == ["instance.brand"]
+
+    def test_reports_the_path_never_the_hidden_value(self, seeded_app, tmp_path, monkeypatch):
+        self._write(
+            tmp_path,
+            monkeypatch,
+            static={"instance": {"name": "Acme", "subtitle": "hidden-static-subtitle"}},
+            overlay={"instance": {"subtitle": None}},
+        )
+        c = seeded_app["client"]
+        resp = c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"]))
+        assert resp.json()["masked_static_keys"] == ["instance.subtitle"]
+        assert "hidden-static-subtitle" not in resp.text
+
+    def test_empty_without_null_leaves(self, seeded_app, tmp_path, monkeypatch):
+        self._write(
+            tmp_path,
+            monkeypatch,
+            static={"instance": {"name": "Acme", "brand": "Acme Brand"}},
+            overlay={"instance": {"brand": "Overlay Brand"}},
+        )
+        c = seeded_app["client"]
+        data = c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"])).json()
+        assert data["masked_static_keys"] == []

@@ -7690,6 +7690,12 @@ export interface paths {
          *       dropped, so the operator knows what to set via env/``${VAR}`` on the
          *       target instead of silently losing it — `agnes admin config export`
          *       surfaces this as a YAML comment header and a stderr note.
+         *     - ``masked_static_keys`` lists the dotted path of every ``null`` overlay
+         *       leaf whose removal would change the configuration in effect, because
+         *       the static ``instance.yaml`` (or a deployment lock) holds a value the
+         *       null hides. Only the path is reported, never the value. A null leaf
+         *       missing from it can be removed (POST ``null``) without changing what
+         *       the instance runs.
          *
          *     Deliberately REST+CLI only, never MCP-exposed — see CONTRIBUTING.md's
          *     "operator security-posture diagnostics" standing exemption: a one-call
