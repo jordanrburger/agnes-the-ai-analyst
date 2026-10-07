@@ -190,14 +190,6 @@ def facet_schema(*, knowledge_signals: bool) -> dict:
 
 
 def transcript_for_extraction(record: ConversationRecord, *, knowledge_signals: bool) -> tuple[str, bool]:
-    """The exact (transcript, truncated) pair a prompt build sends to the model.
-
-    Shared by :func:`build_prompt` and the extraction-disclosure endpoint so a
-    reconstruction shown to an operator is never a different rendering than
-    what the model actually saw: the signals generation sends turn-marked
-    messages (``render_marked_transcript``); the base generation sends the
-    record's own plain transcript. Both clip identically.
-    """
     transcript = render_marked_transcript(record.messages) if knowledge_signals else (record.transcript or "")
     truncated = len(transcript) > MAX_TRANSCRIPT_CHARS
     if truncated:
