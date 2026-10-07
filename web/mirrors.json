@@ -412,6 +412,14 @@
       "shared": []
     },
     {
+      "route": "/catalog/r/{slug}",
+      "heads": {
+        "jinja": ["app/web/templates/catalog_recipe_detail.html"],
+        "react": ["web/src/routes/catalog/r/$slug.tsx", "web/src/features/catalog-recipe-detail/"]
+      },
+      "shared": []
+    },
+    {
       "route": "/catalog/p/{slug}",
       "heads": {
         "jinja": ["app/web/templates/catalog_package_detail.html"],
