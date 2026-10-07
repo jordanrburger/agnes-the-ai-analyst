@@ -157,6 +157,21 @@ def test_a_failed_marker_write_leaves_no_record(tmp_path):
     assert not (tmp_path / W.MARKER_RECORD).exists()
 
 
+def test_a_failed_update_keeps_an_earlier_ownership_record(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text('project_root_markers = [".git"]\n')
+    W.ensure_root_marker(p)
+    good = p.read_text()
+    record = (tmp_path / W.MARKER_RECORD).read_text()
+    p.write_text("project_root_markers = 3\n")
+    with pytest.raises(W._toml.TomlEditError):
+        W.ensure_root_marker(p)
+    assert (tmp_path / W.MARKER_RECORD).read_text() == record
+    p.write_text(good)
+    assert W.remove_root_marker(p).state == "removed"
+    assert p.read_text() == 'project_root_markers = [".git"]\n'
+
+
 def test_a_mixed_marker_list_is_reported_not_crashed_on(tmp_path):
     p = tmp_path / "config.toml"
     W.ensure_root_marker(p)
