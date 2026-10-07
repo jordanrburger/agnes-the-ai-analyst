@@ -408,10 +408,15 @@ describe('MyIssuesPage closed report', () => {
     )
     const panel = await screen.findByRole('dialog')
     await userEvent.type(await within(panel).findByLabelText('Add a comment'), 'Still broken')
+    await userEvent.upload(
+      document.getElementById('iss-attach-input') as HTMLInputElement,
+      new File(['d'], 'draft.txt', { type: 'text/plain' }),
+    )
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
     await within(panel).findByRole('link', { name: 'report a new problem' })
     expect(within(panel).queryByLabelText('Add a comment')).toBeNull()
     expect(toasts.at(-1)).toEqual({ msg: 'Comment failed: ' + CLOSED, kind: 'error' })
+    expect(within(panel).queryByText('draft.txt')).toBeNull()
   })
 
   it('keeps a file refused as closed on screen with the reason and shows the notice', async () => {
@@ -437,6 +442,7 @@ describe('MyIssuesPage closed report', () => {
     await within(panel).findByRole('link', { name: 'report a new problem' })
     expect(within(panel).getByText('a.txt')).toBeInTheDocument()
     expect(within(panel).getAllByText(CLOSED).length).toBeGreaterThan(0)
+    expect(within(panel).queryByRole('button', { name: 'Retry a.txt' })).toBeNull()
   })
 })
 

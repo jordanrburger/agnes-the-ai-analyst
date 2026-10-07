@@ -309,9 +309,8 @@ def _err(status: int, code: str, message: str, hint: str | None = None) -> HTTPE
 _REPLIES_CLOSED_MESSAGE = "This report is closed. If you still need help, report a new problem."
 
 
-def _refuse_if_replies_closed(row: dict) -> None:
-    if row.get("external_replies_closed"):
-        raise _err(409, "replies_closed", _REPLIES_CLOSED_MESSAGE)
+def _replies_closed() -> HTTPException:
+    return _err(409, "replies_closed", _REPLIES_CLOSED_MESSAGE)
 
 
 def _clean(value: str | None) -> str | None:
@@ -1117,7 +1116,8 @@ async def post_comment_upload(
         raise _err(400, "filename_too_long", "filename must be under 256 characters")
 
     row = _owned_or_admin(repo, issue_id, user)
-    _refuse_if_replies_closed(row)
+    if row.get("external_replies_closed"):
+        raise _replies_closed()
     author_id, _ = _reporter(user)
     comment = repo.get_comment(comment_id)
     if not comment or str(comment["issue_id"]) != str(row["id"]) or not _is_comment_author(comment, user):
@@ -1150,16 +1150,22 @@ async def post_comment_upload(
         if not size:
             raise _err(400, "empty_upload", "the upload body is empty")
 
-    upload = repo.create_upload(
-        upload_id=upload_id,
-        comment_id=comment_id,
-        issue_id=row["id"],
-        filename=name,
-        media_type=_declared_media_type(media_type),
-        size_bytes=size,
-        stored_path=upload_rel_path(row["id"], upload_id),
-        max_uploads=_MAX_UPLOADS_PER_COMMENT,
-    )
+    from src.repositories.issue_reports_pg import IssueRepliesClosed
+
+    try:
+        upload = repo.create_upload(
+            upload_id=upload_id,
+            comment_id=comment_id,
+            issue_id=row["id"],
+            filename=name,
+            media_type=_declared_media_type(media_type),
+            size_bytes=size,
+            stored_path=upload_rel_path(row["id"], upload_id),
+            max_uploads=_MAX_UPLOADS_PER_COMMENT,
+        )
+    except IssueRepliesClosed:
+        (upload_dir(row["id"]) / upload_id).unlink(missing_ok=True)
+        raise _replies_closed() from None
     if upload is None:
         # The cap, decided under the comment's own row lock rather than by a
         # count this route took a moment earlier: two concurrent uploads both
@@ -1405,7 +1411,6 @@ async def add_comment(
     neither the reporter nor an admin can reply on it any more.
     """
     row = _owned_or_admin(repo, issue_id, user)
-    _refuse_if_replies_closed(row)
     # **The text may be empty when files are announced.** A reply that is only
     # a PDF is a message: the file is the answer. `attachment_count` is all
     # this route sees of the files, since they arrive on later requests, and it
@@ -1416,17 +1421,19 @@ async def add_comment(
         raise _err(400, "missing_body", "comment body is required")
     author_id, author_email = _reporter(user)
     kind = "reporter" if row["created_by"] == author_id else "admin"
-    comment = repo.add_comment(
-        row["id"],
-        author_id=author_id,
-        author_email=author_email,
-        author_kind=kind,
-        body=text,
-        # Persisted for the same reason `screenshot_expected` is on the
-        # report: the send queue is the other reader, and without it a worker
-        # tick cannot tell a comment awaiting its uploads from any other.
-        attachments_expected=body.attachment_count,
-    )
+    from src.repositories.issue_reports_pg import IssueRepliesClosed
+
+    try:
+        comment = repo.add_comment(
+            row["id"],
+            author_id=author_id,
+            author_email=author_email,
+            author_kind=kind,
+            body=text,
+            attachments_expected=body.attachment_count,
+        )
+    except IssueRepliesClosed:
+        raise _replies_closed() from None
 
     from src.audit_helpers import log_safe
 

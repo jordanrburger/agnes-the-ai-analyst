@@ -208,7 +208,7 @@ function PendingChip({
 }: {
   entry: PendingFile
   onRemove: (key: string) => void
-  onRetry: (key: string) => void
+  onRetry?: (key: string) => void
 }) {
   return (
     <li
@@ -230,7 +230,7 @@ function PendingChip({
         <span style={CHIP_NAME}>{entry.file.name}</span>
         {entry.state === 'uploading' && <span>uploading…</span>}
         {entry.state === 'error' && <span>{entry.error || 'upload failed'}</span>}
-        {entry.state === 'error' && entry.commentId && (
+        {onRetry && entry.state === 'error' && entry.commentId && (
           <Button
             type="button"
             variant="outline"
@@ -257,16 +257,23 @@ function PendingChip({
   )
 }
 
-function PendingChips({ attachments }: { attachments: CommentComposer['attachments'] }) {
-  if (attachments.entries.length === 0) return null
+function PendingChips({
+  attachments,
+  closed = false,
+}: {
+  attachments: CommentComposer['attachments']
+  closed?: boolean
+}) {
+  const entries = closed ? attachments.entries.filter((e) => e.commentId) : attachments.entries
+  if (entries.length === 0) return null
   return (
     <ul className="iss-chips tw:flex tw:flex-col tw:gap-2" id="iss-attach-chips">
-      {attachments.entries.map((entry) => (
+      {entries.map((entry) => (
         <PendingChip
           key={entry.key}
           entry={entry}
           onRemove={attachments.onRemove}
-          onRetry={attachments.onRetry}
+          onRetry={closed ? undefined : attachments.onRetry}
         />
       ))}
     </ul>
@@ -421,7 +428,7 @@ export function IssueDetailSheetBody({
         {detail.external_replies_closed ? (
           <div className="tw:flex tw:flex-col tw:gap-2">
             <RepliesClosed admin={reply} onReportNew={onReportNew} />
-            <PendingChips attachments={attachments} />
+            <PendingChips attachments={attachments} closed />
           </div>
         ) : (
           <form

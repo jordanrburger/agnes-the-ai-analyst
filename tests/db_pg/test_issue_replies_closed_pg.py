@@ -165,3 +165,49 @@ class TestModelField:
         app, c, row = env
         detail = c.get(f"/api/issues/{row['id']}", headers=auth(app["analyst_token"])).json()
         assert detail["external_replies_closed"] is False
+
+
+class TestTheRepositoryIsTheGuard:
+    def test_a_comment_racing_the_close_is_refused_at_the_insert(self, env):
+        from src.repositories.issue_reports_pg import IssueRepliesClosed
+
+        _, c, row = env
+        _close(c, row["id"])
+        with pytest.raises(IssueRepliesClosed):
+            repo().add_comment(row["id"], author_id="u", author_email=None, author_kind="reporter", body="late")
+        assert repo().list_comments(row["id"]) == []
+
+    def test_an_upload_racing_the_close_is_refused_at_the_insert(self, env):
+        from src.repositories.issue_reports_pg import IssueRepliesClosed
+
+        app, c, row = env
+        comment = add_comment(c, row["id"], app["analyst_token"], "a file follows")
+        _close(c, row["id"])
+        with pytest.raises(IssueRepliesClosed):
+            repo().create_upload(
+                upload_id="a" * 32,
+                comment_id=comment["id"],
+                issue_id=row["id"],
+                filename="a.png",
+                media_type="image/png",
+                size_bytes=1,
+                stored_path="x",
+                max_uploads=5,
+            )
+        assert repo().list_comment_uploads(comment["id"]) == []
+
+
+class TestUnlinkWithoutAKey:
+    def test_a_flag_on_a_report_with_no_key_can_still_be_cleared(self, env):
+        app, c, row = env
+        _close(c, row["id"])
+        repo().clear_external_link(row["id"])
+        assert repo().get(row["id"])["external_key"] is None
+        assert _push(c, row["id"], issue_key=None, updated_at=T1, replies_closed=True)["applied"] == 1
+        r = c.post(
+            f"/api/admin/issues/{row['id']}/unlink-external",
+            json={"reason": "closed by a push that named no ticket"},
+            headers=auth(app["admin_token"]),
+        )
+        assert r.status_code == 200, r.text
+        assert _flag(row["id"]) is False

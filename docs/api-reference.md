@@ -4218,7 +4218,9 @@ Once the support tracker has closed a report's replies
 need help, report a new problem." The reporter and an admin are refused
 alike, and the CLI and MCP comment commands go through the same route. A
 comment stored before the flag arrived is still sent, without any file the
-reporter tries to upload onto it after the flag arrived. Every issue row carries
+reporter tries to upload onto it after the flag arrived. The refusal is
+decided under the report's row lock in the same transaction as the insert, so
+a reply cannot slip in while a closing push is being applied. Every issue row carries
 `external_replies_closed` (`false` unless a push set it).
 
 `GET /api/admin/issues[?status=&limit=]` (admin) is the full queue across
@@ -4275,6 +4277,7 @@ is a genuine new ticket. If that is the situation, turn the mirror off for the
 instance (unset `AGNES_SUPPORT_INTAKE_URL`) before unlinking; the unlink alone
 is a release, deliberately, and is not a way to keep a report away from a
 tracker that is still configured. `409 not_externally_managed` when there was no link
+(no key, no send failure and replies not closed)
 — never a silent `200`, which would put an audit row on the record for an
 unlink that released nothing.
 
