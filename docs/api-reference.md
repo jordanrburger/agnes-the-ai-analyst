@@ -6683,6 +6683,15 @@ is refused `413` with `detail.error: "sql_too_long"`, `sql_bytes` and
 to the `where` and `from_query` of `POST /api/v2/scan` and
 `/api/v2/scan/estimate`.
 
+A statement that runs on BigQuery is refused `400` with
+`detail.reason: "bq_sql_read_differently"` when BigQuery would read one of its
+strings or comments differently than Agnes's checks, which read it as DuckDB
+does: a backslash inside a quoted string, a `#` comment, a `/* */` comment
+nested in another, or a quote or comment marker inside another string or
+comment. The same applies to `agnes snapshot create --from-query` and
+`POST /api/v2/scan` with `from_query`. Write such a statement without
+backslashes in strings, with `--` comments, and without nesting.
+
 `POST /api/query/hybrid` refuses a statement that calls `bigquery_query`,
 `bigquery_scan`, `bigquery_execute`, `bigquery_jobs`, `query_table` or
 `query` (`Blocked SQL pattern`, `details.blocked_keyword` names the
