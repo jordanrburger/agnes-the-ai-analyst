@@ -5214,6 +5214,8 @@ def _bq_quota_and_cap_guard(
             raise _concurrent_slot_http(exc)
         return
 
+    _assert_googlesql_reading_agrees(sql)
+
     try:
         bq = get_bq_access()
     except BqAccessError as exc:
@@ -5606,6 +5608,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
             # Mirror /api/query's `remote_estimate_failed` behavior.
             total_bq_bytes = 0
             if dry_run_set:
+                _assert_googlesql_reading_agrees(sql)
                 try:
                     project = bq.projects.data
                     rewritten = _rewrite_user_sql_for_bq_dry_run(

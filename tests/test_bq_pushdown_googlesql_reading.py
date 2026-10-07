@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import random
 import time
 
@@ -12,6 +13,11 @@ from src.googlesql_lexer import googlesql_hidden_spans
 DIVERGENT_PUSHDOWN_STATEMENTS = [
     "SELECT 'a\\' /*' AS x FROM bq.ds.secret -- */",
     "SELECT 1 # /*\nFROM bq.ds.secret -- */",
+]
+
+DIVERGENT_STATEMENTS_OVER_A_REGISTERED_TABLE = [
+    "SELECT 'a\\' /*' AS x FROM events -- */ FROM events",
+    "SELECT * FROM events WHERE note = 'a\\' /*' FROM bq.ds.secret -- */",
 ]
 
 ORDINARY_PUSHDOWN_STATEMENTS = [
@@ -148,6 +154,63 @@ def test_api_query_refuses_divergent_statement_before_bigquery(ungranted_analyst
     assert pushed == []
     assert r.status_code == 400, r.text
     assert r.json()["detail"]["reason"] == "bq_sql_read_differently"
+
+
+class _RecordingQuota:
+    def check_daily_budget(self, user=None):
+        pass
+
+    @contextlib.contextmanager
+    def acquire(self, user=None):
+        yield
+
+    def record_bytes(self, user=None, n=0):
+        pass
+
+
+@pytest.fixture
+def dry_run_recorder(monkeypatch):
+    sent: list[str] = []
+
+    def _dry_run(_bq, sql, **_k):
+        sent.append(sql)
+        raise query_mod.BqAccessError("bq_bad_request", "Syntax error")
+
+    monkeypatch.setattr(query_mod, "_bq_dry_run_bytes", _dry_run)
+    monkeypatch.setattr(query_mod, "_rewrite_bq_table_refs_to_native", lambda user_sql, *a, **k: user_sql)
+    return sent
+
+
+@pytest.mark.parametrize("sql", DIVERGENT_STATEMENTS_OVER_A_REGISTERED_TABLE)
+def test_admin_api_query_is_refused_before_any_dry_run(ungranted_analyst_with_bigquery, dry_run_recorder, sql):
+    app, _pushed = ungranted_analyst_with_bigquery
+    r = app["client"].post(
+        "/api/query",
+        json={"sql": sql},
+        headers={"Authorization": f"Bearer {app['admin_token']}"},
+    )
+    assert dry_run_recorder == []
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"]["reason"] == "bq_sql_read_differently"
+
+
+@pytest.mark.parametrize("sql", DIVERGENT_STATEMENTS_OVER_A_REGISTERED_TABLE)
+def test_admin_snapshot_from_query_is_refused_before_any_dry_run(
+    ungranted_analyst_with_bigquery, dry_run_recorder, sql
+):
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    try:
+        with pytest.raises(HTTPException) as exc:
+            query_mod.run_remote_select_to_arrow(
+                conn, {"id": "admin1", "email": "admin@test.com"}, sql, _Bq(), _RecordingQuota()
+            )
+    finally:
+        conn.close()
+    assert dry_run_recorder == []
+    assert exc.value.status_code == 400
+    assert exc.value.detail["reason"] == "bq_sql_read_differently"
 
 
 def _reference_googlesql_hidden(sql: str) -> bytearray:
