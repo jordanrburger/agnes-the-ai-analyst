@@ -337,33 +337,6 @@ def _owner_ids_for_type(
 identity_ids_for_type = _owner_ids_for_type
 
 
-_STORE_LISTING_PREFIX = "flea-"
-_CURATED_LISTING_PREFIX = "curated-"
-
-
-def _marketplace_exists(slug: str) -> bool:
-    from src.repositories import marketplace_registry_repo
-
-    return marketplace_registry_repo().get(slug) is not None
-
-
-def canonical_plugin_scope_id(item_id: str) -> str:
-    if item_id.startswith(_STORE_LISTING_PREFIX) and "/" not in item_id:
-        stripped = item_id[len(_STORE_LISTING_PREFIX) :]
-        return stripped or item_id
-    if item_id.startswith(_CURATED_LISTING_PREFIX):
-        slug, sep, name = item_id.partition("/")
-        if not sep or not name or slug == _CURATED_LISTING_PREFIX:
-            return item_id
-        try:
-            ambiguous = _marketplace_exists(slug)
-        except Exception:
-            return item_id
-        if not ambiguous:
-            return item_id[len(_CURATED_LISTING_PREFIX) :]
-    return item_id
-
-
 def agent_scope_filter(
     agent_id: Optional[str],
     mode_field: str,
@@ -413,10 +386,7 @@ def agent_scope_filter(
         return None
     if mode != "selected":
         return frozenset()
-    ids = [item["item_id"] for item in repo.get_scope(agent_id) if item.get("item_type") == item_type]
-    if item_type == "plugin":
-        return frozenset(canonical_plugin_scope_id(item_id) for item_id in ids if item_id)
-    return frozenset(ids)
+    return frozenset(item["item_id"] for item in repo.get_scope(agent_id) if item.get("item_type") == item_type)
 
 
 def agent_narrows(agent_row: dict) -> bool:
@@ -496,8 +466,6 @@ def resolve_agent_authority(
             item_id = row.get("item_id")
             if not item_id:
                 continue
-            if item_type == "plugin":
-                item_id = canonical_plugin_scope_id(item_id)
             granter_id = row.get("granted_by") or owner_user_id
             if granter_id != owner_user_id and _is_user_admin(granter_id, conn):
                 # Genuine third-party admin grant: unconditioned — the

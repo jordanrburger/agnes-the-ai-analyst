@@ -167,3 +167,24 @@ def test_skills_listing_for_a_human_does_not_take_the_principal_path(client, see
     r = _get(client, seeded_app["analyst_token"], "/api/v2/marketplace/skills")
     assert r.status_code == 200, r.text
     assert calls == []
+
+
+def test_builder_save_stores_canonical_plugin_scope(client, seeded_app):
+    from src.repositories import marketplace_registry_repo
+
+    entity_id = _entity("approved")
+    slug = f"mk{uuid.uuid4().hex[:8]}"
+    marketplace_registry_repo().register(id=slug, name=slug, url="https://example.com/mk.git")
+    r = client.post(
+        "/api/v1/agents",
+        json={
+            "name": "Canonical Scope",
+            "slug": f"canonical-{uuid.uuid4().hex[:8]}",
+            "plugins": [f"flea-{entity_id}", f"curated-{slug}/p1", f"curated-{slug}/p1", "flea-missing"],
+        },
+        headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+    )
+    assert r.status_code == 201, r.text
+    agent_id = r.json()["id"]
+    plugins = sorted(row["item_id"] for row in agents_repo().get_scope(agent_id) if row["item_type"] == "plugin")
+    assert plugins == sorted([entity_id, f"{slug}/p1", "flea-missing"])
