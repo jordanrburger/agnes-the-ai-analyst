@@ -153,9 +153,12 @@ checkout's `config/`.
    one again.
 4. Sandboxes the engine left running on E2B: the key is the **team** key, so
    `e2b sandbox list` shows every developer's `kai-agent` sandboxes, and a
-   kill filtered by template takes theirs down with yours. Filter by the
-   metadata the engine stamps — your own user — and kill only those:
+   kill filtered by template takes theirs down with yours. The engine stamps
+   each sandbox with `userId`, `projectId` and `chatId`. List yours, check
+   that every row's `projectId` is this stack's (`agnes` in the setup above),
+   and kill those ids one by one — never pipe a listing into `kill`:
 
    ```bash
-   e2b sandbox list -m userId=<your-email> -f json | jq -r '.[].sandboxID' | xargs -n1 e2b sandbox kill
+   e2b sandbox list -m userId=<your-email>
+   e2b sandbox kill <sandbox-id>
    ```
