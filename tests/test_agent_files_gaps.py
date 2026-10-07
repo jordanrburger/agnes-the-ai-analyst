@@ -1589,6 +1589,40 @@ def test_link_refuses_a_symlink_in_outputs_pointing_at_the_workspace(env):
     assert authenticated.status_code == 200
 
 
+def test_link_refuses_an_outward_symlink_even_when_a_harvested_copy_has_the_same_name(env):
+    from app.auth.agent_file_link import mint_file_link_token
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    _seed_harvested(env, session_id, "doc.csv", SMALL_BYTES)
+    _symlink_in_session(env, session_id, "outputs/doc.csv", _owner_workspace_file(session_id))
+    refused = env["client"].post(
+        f"/api/v1/sessions/{session_id}/files/link",
+        json={"path": "outputs/doc.csv"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert refused.status_code == 404
+    token, _ = mint_file_link_token(user_id="owner1", email=OWNER_EMAIL, session_id=session_id, path="outputs/doc.csv")
+    shared = TestClient(env["app"]).get(f"/api/v1/files/shared/{token}")
+    assert shared.status_code == 404
+    assert b"private notes" not in shared.content
+
+
+def test_link_serves_the_harvested_copy_when_the_live_file_is_gone(env):
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    _seed_harvested(env, session_id, "gone.csv", SMALL_BYTES)
+    minted = env["client"].post(
+        f"/api/v1/sessions/{session_id}/files/link",
+        json={"path": "outputs/gone.csv"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert minted.status_code == 200, minted.text
+    fetched = TestClient(env["app"]).get(minted.json()["url"].removeprefix(PUBLIC_ORIGIN))
+    assert fetched.status_code == 200
+    assert fetched.content == SMALL_BYTES
+
+
 def test_link_refuses_a_symlink_in_outputs_pointing_at_a_session_file_outside_outputs(env):
     _install_producing_turn(env)
     session_id = _ask_sync(env)["session_id"]

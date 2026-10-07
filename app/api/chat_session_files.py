@@ -1230,12 +1230,11 @@ async def file_exists_for_chat(user: dict, chat_id: str, rel: str, cfg: object, 
         return True
     try:
         resolved = _resolve_file_or_404(user["email"], chat_id, rel)
-        if within_outputs:
-            outputs_root = (_session_dir(user["email"], chat_id) / "outputs").resolve()
-            if not _is_contained(resolved, (outputs_root,)):
-                raise HTTPException(status_code=404)
     except HTTPException:
         return _harvested_row_for_path(chat_id, rel) is not None
+    if within_outputs:
+        outputs_root = (_session_dir(user["email"], chat_id) / "outputs").resolve()
+        return _is_contained(resolved, (outputs_root,))
     return True
 
 
