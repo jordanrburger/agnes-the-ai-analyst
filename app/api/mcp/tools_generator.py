@@ -430,15 +430,7 @@ def _allowed_passthrough_names(caller: Any, caller_agent_id: Optional[str] = Non
 
 
 def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
-    """The admin-gated foundation tools ``tools/list`` must hide from THIS
-    caller — empty for an admin, all of them for everyone else.
-
-    Invocation was already gated because each tool self-calls a route that
-    requires administrator access. This closes the visibility gap:
-    non-admin listings previously disclosed these tools' names, descriptions,
-    and input schemas even though their calls returned 403 (issue #2475).
-
-    The predicate mirrors ``require_admin`` exactly — live Admin-group
+    """The predicate mirrors ``require_admin`` exactly — live Admin-group
     membership AND the elevation consent gate — rather than re-deriving one,
     so a paused admin's listing matches what their calls would actually do.
     The restricted-principal half of that gate needs no mirror here: a
