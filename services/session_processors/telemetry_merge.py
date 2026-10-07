@@ -92,7 +92,7 @@ def _project(session_id: str) -> bool:
 
             enqueue_projection(session_id)
         except Exception:
-            logger.error("session merge: could not queue the projection of %s", session_id, exc_info=True)
+            logger.exception("session merge: could not queue the projection of %s", session_id)
             return False
     return True
 
@@ -122,15 +122,13 @@ def adopt_uploaded_file(session: Mapping[str, Any]) -> bool:
         owner_source = session.get("owner_source")
         verified_owner = session.get("owner_user_id") if owner_source in VERIFIED_SOURCES else None
         candidates = repositories.usage_repo().own_file_summaries(session["client"], session["client_session_id"])
-        eligible = [row for row in candidates if not verified_owner or verified_owner == row["user_id"]]
-        if len(eligible) > 1 and verified_owner:
-            eligible = [max(eligible, key=lambda row: (row.get("uploaded_at") or _EPOCH, row["session_file"]))]
-        if len(eligible) != 1:
+        owned = [row for row in candidates if not verified_owner or verified_owner == row["user_id"]]
+        present = [(row, path) for row in owned if (path := uploaded_file_path(row["session_file"])) is not None]
+        if len(present) > 1 and verified_owner:
+            present = [max(present, key=lambda item: (item[0].get("uploaded_at") or _EPOCH, item[0]["session_file"]))]
+        if len(present) != 1:
             return False
-        row = eligible[0]
-        path = uploaded_file_path(row["session_file"])
-        if path is None:
-            return False
+        row, path = present[0]
         merged = merge_file_into_store(row["session_file"], path.name, row["user_id"], parse_jsonl(path))
         return merged is not None
     except Exception:

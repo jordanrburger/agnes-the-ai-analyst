@@ -102,7 +102,12 @@ def test_telemetry_first_then_a_claude_file_is_one_row_and_keeps_subagent_tokens
     ) == [(key, "telemetry+upload", "anna@example.com", "u-anna", merged)]
     session = client_sessions_repo().get(sid)
     assert (session["legacy_key"], session["has_file"], session["owner_source"]) == (key, True, "token")
-    assert _all(pg_factories, "select count(*) from usage_turns where session_file = :k and agent is not null", k=key)[0][0] > 0
+    assert (
+        _all(pg_factories, "select count(*) from usage_turns where session_file = :k and agent is not null", k=key)[0][
+            0
+        ]
+        > 0
+    )
     assert _all(pg_factories, "select count(*) from usage_turns where session_file like 'telemetry/%'") == [(0,)]
     assert _all(pg_factories, "select count(*) from usage_events where session_file like 'telemetry/%'") == [(0,)]
     assert _duplicates() == 0
@@ -121,7 +126,9 @@ def test_telemetry_first_then_a_codex_file_replaces_the_telemetry_rows(pg_factor
     assert _all(pg_factories, "select session_file, origin, input_tokens from usage_session_summary") == [
         (key, "telemetry+upload", _file_usage("codex_basic"))
     ]
-    assert {r[0] for r in _all(pg_factories, "select surface from usage_turns where session_file = :k", k=key)} == {"codex"}
+    assert {r[0] for r in _all(pg_factories, "select surface from usage_turns where session_file = :k", k=key)} == {
+        "codex"
+    }
     assert _duplicates() == 0
 
 
@@ -137,7 +144,9 @@ def test_two_verified_owners_keep_two_rows_and_the_counter_shows_it(pg_factories
     after = client_sessions_repo().get(sid)
     assert (after["owner_user_id"], after["has_file"], after["revision"]) == ("u-anna", False, before["revision"])
     assert {e["source"] for e in client_sessions_repo().events(sid)} == {"telemetry"}
-    assert _all(pg_factories, "select session_file, origin, username from usage_session_summary order by session_file") == [
+    assert _all(
+        pg_factories, "select session_file, origin, username from usage_session_summary order by session_file"
+    ) == [
         (f"telemetry/{CLAUDE_RICH}.jsonl", "telemetry", "anna@example.com"),
         (f"u-bob/{CLAUDE_RICH}.jsonl", None, "bob@example.com"),
     ]
@@ -160,10 +169,14 @@ def test_any_store_failure_leaves_todays_row(pg_factories, tmp_path, monkeypatch
     result = _process(path, "u-anna")
     assert result.items_count > 0
     key = f"u-anna/{CLAUDE_RICH}.jsonl"
-    assert _all(pg_factories, "select origin, input_tokens from usage_session_summary where session_file = :k", k=key) == [
-        (None, _file_usage("claude_rich"))
-    ]
-    assert _all(pg_factories, "select count(*) from usage_session_summary where session_file = :k2", k2=f"telemetry/{CLAUDE_RICH}.jsonl") == [(1,)]
+    assert _all(
+        pg_factories, "select origin, input_tokens from usage_session_summary where session_file = :k", k=key
+    ) == [(None, _file_usage("claude_rich"))]
+    assert _all(
+        pg_factories,
+        "select count(*) from usage_session_summary where session_file = :k2",
+        k2=f"telemetry/{CLAUDE_RICH}.jsonl",
+    ) == [(1,)]
     assert _duplicates() == 1
     from src.repositories import client_sessions_repo
 
@@ -209,8 +222,14 @@ def test_only_the_sessions_own_file_is_handed_off(pg_factories, tmp_path, teleme
     path = _upload(tmp_path, "u-anna", name, fixture, file)
     _process(path, "u-anna")
     after = client_sessions_repo().get(sid)
-    assert (after["has_file"], after["revision"], after["legacy_key"]) == (False, before["revision"], before["legacy_key"])
-    assert _all(pg_factories, "select origin from usage_session_summary where session_file = :k", k=f"u-anna/{name}") == [(None,)]
+    assert (after["has_file"], after["revision"], after["legacy_key"]) == (
+        False,
+        before["revision"],
+        before["legacy_key"],
+    )
+    assert _all(
+        pg_factories, "select origin from usage_session_summary where session_file = :k", k=f"u-anna/{name}"
+    ) == [(None,)]
 
 
 def test_a_file_without_a_resolved_user_is_not_handed_off(pg_factories, tmp_path):
@@ -222,7 +241,11 @@ def test_a_file_without_a_resolved_user_is_not_handed_off(pg_factories, tmp_path
     path = _upload(tmp_path, "orphan-dir", f"{CLAUDE_RICH}.jsonl", "claude_rich")
     _process(path, None, "orphan-dir")
     assert client_sessions_repo().get(sid)["has_file"] is False
-    assert _all(pg_factories, "select origin from usage_session_summary where session_file = :k", k=f"orphan-dir/{CLAUDE_RICH}.jsonl") == [(None,)]
+    assert _all(
+        pg_factories,
+        "select origin from usage_session_summary where session_file = :k",
+        k=f"orphan-dir/{CLAUDE_RICH}.jsonl",
+    ) == [(None,)]
 
 
 def test_proxy_hashed_usage_is_replaced_by_the_files_usage(pg_factories, tmp_path):
@@ -239,17 +262,40 @@ def test_proxy_hashed_usage_is_replaced_by_the_files_usage(pg_factories, tmp_pat
     store.append(
         [
             make_event("claude_code", sid_text, "p:telemetry-1", "prompt", at, content="hi"),
-            make_event("claude_code", sid_text, "u:h:" + "d" * 32, "usage", at + timedelta(seconds=5), model="claude-opus-5", input_tokens=3, output_tokens=4),
+            make_event(
+                "claude_code",
+                sid_text,
+                "u:h:" + "d" * 32,
+                "usage",
+                at + timedelta(seconds=5),
+                model="claude-opus-5",
+                input_tokens=3,
+                output_tokens=4,
+            ),
         ],
         source="telemetry",
         owner=Owner("u-anna", "token"),
     )
     lines = [
-        {"type": "user", "sessionId": sid_text, "uuid": "u1", "timestamp": "2026-10-04T08:00:00.000Z", "message": {"content": "hi"}},
         {
-            "type": "assistant", "sessionId": sid_text, "uuid": "a1", "requestId": "req1",
+            "type": "user",
+            "sessionId": sid_text,
+            "uuid": "u1",
+            "timestamp": "2026-10-04T08:00:00.000Z",
+            "message": {"content": "hi"},
+        },
+        {
+            "type": "assistant",
+            "sessionId": sid_text,
+            "uuid": "a1",
+            "requestId": "req1",
             "timestamp": "2026-10-04T08:00:06.000Z",
-            "message": {"id": "msg1", "model": "claude-opus-5", "usage": {"input_tokens": 3, "output_tokens": 4}, "content": [{"type": "text", "text": "fine"}]},
+            "message": {
+                "id": "msg1",
+                "model": "claude-opus-5",
+                "usage": {"input_tokens": 3, "output_tokens": 4},
+                "content": [{"type": "text", "text": "fine"}],
+            },
         },
     ]
     path = tmp_path / "user_sessions" / "u-anna" / f"{sid_text}.jsonl"
@@ -289,18 +335,35 @@ def test_processing_the_merged_file_again_changes_nothing(pg_factories, tmp_path
     _process(path, "u-anna")
     first = (client_sessions_repo().get(sid)["revision"], _all(pg_factories, "select * from usage_session_summary"))
     _process(path, "u-anna")
-    assert (client_sessions_repo().get(sid)["revision"], _all(pg_factories, "select * from usage_session_summary")) == first
+    assert (
+        client_sessions_repo().get(sid)["revision"],
+        _all(pg_factories, "select * from usage_session_summary"),
+    ) == first
 
 
 def _transcript(tmp_path: Path, directory: str, sid_text: str) -> Path:
     import json
 
     lines = [
-        {"type": "user", "sessionId": sid_text, "uuid": "u1", "timestamp": "2026-10-04T08:00:00.000Z", "message": {"content": "hi"}},
         {
-            "type": "assistant", "sessionId": sid_text, "uuid": "a1", "requestId": "req1",
+            "type": "user",
+            "sessionId": sid_text,
+            "uuid": "u1",
+            "timestamp": "2026-10-04T08:00:00.000Z",
+            "message": {"content": "hi"},
+        },
+        {
+            "type": "assistant",
+            "sessionId": sid_text,
+            "uuid": "a1",
+            "requestId": "req1",
             "timestamp": "2026-10-04T08:00:06.000Z",
-            "message": {"id": "msg1", "model": "claude-opus-5", "usage": {"input_tokens": 3, "output_tokens": 4}, "content": [{"type": "text", "text": "fine"}]},
+            "message": {
+                "id": "msg1",
+                "model": "claude-opus-5",
+                "usage": {"input_tokens": 3, "output_tokens": 4},
+                "content": [{"type": "text", "text": "fine"}],
+            },
         },
     ]
     path = tmp_path / "user_sessions" / directory / f"{sid_text}.jsonl"
@@ -319,11 +382,30 @@ def _seed_store(sid_text: str, *, subagent: bool = False):
     at = datetime(2026, 10, 4, 8, 0, tzinfo=UTC)
     events = [
         make_event("claude_code", sid_text, "p:telemetry-1", "prompt", at, content="hi"),
-        make_event("claude_code", sid_text, "u:h:" + "d" * 32, "usage", at + timedelta(seconds=5), model="claude-opus-5", input_tokens=3, output_tokens=4),
+        make_event(
+            "claude_code",
+            sid_text,
+            "u:h:" + "d" * 32,
+            "usage",
+            at + timedelta(seconds=5),
+            model="claude-opus-5",
+            input_tokens=3,
+            output_tokens=4,
+        ),
     ]
     if subagent:
         events.append(
-            make_event("claude_code", sid_text, "u:h:" + "e" * 32, "usage", at + timedelta(seconds=7), model="claude-opus-5", input_tokens=50, output_tokens=60, agent="sub1")
+            make_event(
+                "claude_code",
+                sid_text,
+                "u:h:" + "e" * 32,
+                "usage",
+                at + timedelta(seconds=7),
+                model="claude-opus-5",
+                input_tokens=50,
+                output_tokens=60,
+                agent="sub1",
+            )
         )
     store = client_sessions_repo()
     store.append(events, source="telemetry", owner=Owner("u-anna", "token"))
@@ -406,3 +488,30 @@ def test_the_newest_upload_of_a_verified_owner_is_adopted(pg_factories, tmp_path
 
     assert adopt_uploaded_file(store.get(session["id"])) is True
     assert store.get(session["id"])["legacy_key"] == f"u-anna-new/{sid_text}.jsonl"
+
+
+def test_a_vanished_newest_upload_falls_back_to_an_older_file(pg_factories, tmp_path):
+    from datetime import UTC, datetime
+
+    from src.repositories import client_sessions_repo, usage_repo
+
+    sid_text = "5e55ed00-0000-4000-8000-0000000000ef"
+    store = client_sessions_repo()
+    for directory, day, on_disk in (("u-anna-old", 1, True), ("u-anna-new", 2, False)):
+        if on_disk:
+            _transcript(tmp_path, directory, sid_text)
+        usage_repo().upsert_summary(
+            {
+                "session_file": f"{directory}/{sid_text}.jsonl",
+                "session_id": sid_text,
+                "username": "anna@example.com",
+                "user_id": "u-anna",
+                "uploaded_at": datetime(2026, 10, day, tzinfo=UTC),
+            },
+            processor_version=1,
+        )
+    _, session = _seed_store(sid_text)
+    from services.session_processors.telemetry_merge import adopt_uploaded_file
+
+    assert adopt_uploaded_file(store.get(session["id"])) is True
+    assert store.get(session["id"])["legacy_key"] == f"u-anna-old/{sid_text}.jsonl"
