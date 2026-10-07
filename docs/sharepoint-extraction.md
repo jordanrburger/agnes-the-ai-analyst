@@ -461,6 +461,39 @@ cadence configured (the sweep is not running at all, so there is nothing to
 estimate). It is a display estimate only; the actual due-check re-evaluates
 fresh on every sweep tick.
 
+### Files deleted in SharePoint
+
+A crawl with a stored delta link learns about a deleted file from the
+`deleted` row Graph sends, and removes the document. A listing that starts
+without a delta link (the first crawl, a resync, `force_reprocess`, the
+restart after `410 Gone`) gets no such rows: it lists only what exists now.
+When that listing reaches its delta link, the crawler compares it with the
+Collection and removes, through the same delete path, every document the
+target owns that the listing did not return. The run report counts them as
+`reconciled_deleted` (#3536).
+
+- **What a target owns.** A folder target owns the documents under its
+  folder. A drive target owns the whole drive, minus the root folders of the
+  other Scopes (of any connection) that feed the same Collection from the
+  same drive. A shard owns its root, minus the roots of its sibling shards.
+- **Root paths.** Each folder Scope row stores the drive-relative path of its
+  root folder as `rel_root`. The crawler writes it on every crawl of its
+  connection, so a renamed root is picked up at the next crawl. The
+  reconcile reads the other Scopes' roots from there, with no Graph call.
+- **Nothing is removed** when the listing was stopped, timed out, failed or
+  was refused access; for a document written after the listing began; when
+  a folder target's folder moved during the listing; for an anonymised or a
+  site Scope; when the same Collection is also fed from another drive, by a
+  whole-drive Scope on the same drive, or by a folder Scope with no stored
+  `rel_root` yet; and for documents routed to a Permission Zone Collection.
+  Each skip logs a warning that names the target.
+- **A resync interrupted after its first page** resumes from the saved
+  `nextLink` and does not reconcile; the next full listing does.
+- **After the upgrade that brought this**, documents whose deletes were lost
+  earlier disappear at the next resync of each connection, once every
+  connection that feeds the same Collection has crawled at least once (that
+  crawl stores its Scopes' `rel_root`).
+
 ## 6. Optional LLM stages (each a cost switch, default off)
 
 | Stage | Switch | What it buys | Cost order |
