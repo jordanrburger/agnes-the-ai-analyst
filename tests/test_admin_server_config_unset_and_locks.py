@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from app.api.admin import _EDITABLE_SECTIONS, _PARTIALLY_EDITABLE_LOCKED_SECTIONS
+from app.api.admin import _EDITABLE_SECTIONS, _SECTIONS_REFUSING_LOCKED_SWITCHES
 from app.switches import SWITCHES
 
 LOCKED_SECTION_SWITCHES = {
@@ -15,7 +15,7 @@ LOCKED_SECTION_SWITCHES = {
     for s in SWITCHES
     if not s.editable
     and s.config_keys
-    and (s.config_keys[0] not in _EDITABLE_SECTIONS or s.config_keys[0] in _PARTIALLY_EDITABLE_LOCKED_SECTIONS)
+    and (s.config_keys[0] not in _EDITABLE_SECTIONS or s.config_keys[0] in _SECTIONS_REFUSING_LOCKED_SWITCHES)
 }
 
 

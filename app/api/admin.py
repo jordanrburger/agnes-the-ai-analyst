@@ -2435,6 +2435,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
     ),
 }
 
+_SECTIONS_REFUSING_LOCKED_SWITCHES: tuple[str, ...] = ("agents",)
+
 #: The leaves of each partially editable section that this editor shows and
 #: exports. Everything else in the section stays on disk (a save deep-merges)
 #: but is never sent to the form or into an export: the form posts back every
@@ -6826,7 +6828,7 @@ def update_server_config(
         )
     _refuse_locked_switch_sections(
         request.sections,
-        sorted(set(request.sections) & set(_PARTIALLY_EDITABLE_LOCKED_SECTIONS)),
+        sorted(set(request.sections) & set(_SECTIONS_REFUSING_LOCKED_SWITCHES)),
         touched_only=True,
     )
 
