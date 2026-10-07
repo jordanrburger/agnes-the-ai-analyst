@@ -7556,6 +7556,13 @@ export interface paths {
          *     (``src/session_analysis/prompt.py`` + ``record.py``), never reconstructs
          *     a stored row. There is nothing to store: an instance runs exactly one
          *     prompt generation at a time, and this route always answers with it.
+         *
+         *     Resolves ``knowledge_signals`` the same way both scheduled drivers do
+         *     (``get_memory_config() is not None``, see ``_estimate_token_shape``
+         *     above) — corporate memory being on selects the signals generation
+         *     (``SIGNALS_PROMPT_VERSION``, the extended prompt), so a disclosure that
+         *     always answered with the base generation would show the wrong live
+         *     prompt on every instance with memory enabled (Devin review).
          */
         get: operations["prompt_disclosure_api_admin_session_analysis_prompt_disclosure_get"];
         put?: never;

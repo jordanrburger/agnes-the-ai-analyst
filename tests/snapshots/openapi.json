@@ -69175,7 +69175,7 @@
     },
     "/api/admin/session-analysis/prompt-disclosure": {
       "get": {
-        "description": "What actually produced these numbers: the live system prompt and the\nfour closed vocabularies the model chooses from (design TEAG-37).\n\nPurely static \u2014 it renders the current in-process constants\n(``src/session_analysis/prompt.py`` + ``record.py``), never reconstructs\na stored row. There is nothing to store: an instance runs exactly one\nprompt generation at a time, and this route always answers with it.",
+        "description": "What actually produced these numbers: the live system prompt and the\nfour closed vocabularies the model chooses from (design TEAG-37).\n\nPurely static \u2014 it renders the current in-process constants\n(``src/session_analysis/prompt.py`` + ``record.py``), never reconstructs\na stored row. There is nothing to store: an instance runs exactly one\nprompt generation at a time, and this route always answers with it.\n\nResolves ``knowledge_signals`` the same way both scheduled drivers do\n(``get_memory_config() is not None``, see ``_estimate_token_shape``\nabove) \u2014 corporate memory being on selects the signals generation\n(``SIGNALS_PROMPT_VERSION``, the extended prompt), so a disclosure that\nalways answered with the base generation would show the wrong live\nprompt on every instance with memory enabled (Devin review).",
         "operationId": "prompt_disclosure_api_admin_session_analysis_prompt_disclosure_get",
         "parameters": [
           {

@@ -62,15 +62,15 @@ from src.session_analysis.extract import (
 from src.session_analysis.facet_text import EMBEDDING_VERSION
 from src.session_analysis.fit import clustering_available
 from src.session_analysis.llm_model import extractor_model
-from src.session_analysis.prompt import SYSTEM_PROMPT
+from src.session_analysis.prompt import system_prompt
 from src.session_analysis.record import (
     FAILURE_TYPES,
     OUTCOME_TYPES,
-    PROMPT_VERSION,
     SENTIMENTS,
     SOURCES,
     TASK_CATEGORIES,
     ConversationRecord,
+    facets_prompt_version,
 )
 
 logger = logging.getLogger(__name__)
@@ -530,10 +530,19 @@ def prompt_disclosure(_user: dict = Depends(require_admin)) -> dict:
     (``src/session_analysis/prompt.py`` + ``record.py``), never reconstructs
     a stored row. There is nothing to store: an instance runs exactly one
     prompt generation at a time, and this route always answers with it.
+
+    Resolves ``knowledge_signals`` the same way both scheduled drivers do
+    (``get_memory_config() is not None``, see ``_estimate_token_shape``
+    above) — corporate memory being on selects the signals generation
+    (``SIGNALS_PROMPT_VERSION``, the extended prompt), so a disclosure that
+    always answered with the base generation would show the wrong live
+    prompt on every instance with memory enabled (Devin review).
     """
+    knowledge_signals = get_memory_config() is not None
+    version = facets_prompt_version(knowledge_signals=knowledge_signals)
     return {
-        "prompt_version": PROMPT_VERSION,
-        "system_prompt": SYSTEM_PROMPT,
+        "prompt_version": version,
+        "system_prompt": system_prompt(knowledge_signals=knowledge_signals),
         "task_categories": list(TASK_CATEGORIES),
         "outcome_types": list(OUTCOME_TYPES),
         "failure_types": list(FAILURE_TYPES),
@@ -709,13 +718,14 @@ def extraction(
     record = _locate_record(source, thread_id)
     if record is None:
         return {"state": "gone", "row": row}
-    if row.get("prompt_version") != PROMPT_VERSION:
-        return {"state": "stale", "row": row, "current_prompt_version": PROMPT_VERSION}
+    current_version = facets_prompt_version(knowledge_signals=get_memory_config() is not None)
+    if row.get("prompt_version") != current_version:
+        return {"state": "stale", "row": row, "current_prompt_version": current_version}
     return {
         "state": "faithful",
         "row": row,
         "transcript": record.transcript,
-        "prompt_version": PROMPT_VERSION,
+        "prompt_version": current_version,
     }
 
 
@@ -751,7 +761,13 @@ def reextract(
         )
 
     extractor, model = _build_extractor(cfg)
-    facets = extract_facets(record, extractor, model=model, timeout_s=120.0)
+    facets = extract_facets(
+        record,
+        extractor,
+        model=model,
+        timeout_s=120.0,
+        knowledge_signals=get_memory_config() is not None,
+    )
     repo = _repo()
     repo.upsert(facets.to_row())
     return {"row": _facet_row(source, thread_id)}

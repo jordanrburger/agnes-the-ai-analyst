@@ -631,6 +631,21 @@ def test_prompt_disclosure_reports_the_live_prompt_and_vocabularies(seeded_app):
     assert body["sentiments"] == list(SENTIMENTS)
 
 
+def test_prompt_disclosure_reports_the_signals_generation_when_memory_is_enabled(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+    from src.session_analysis.prompt import KNOWLEDGE_SIGNALS_SECTION
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True})
+    body = (
+        seeded_app["client"]
+        .get("/api/admin/session-analysis/prompt-disclosure", headers=_auth(seeded_app["admin_token"]))
+        .json()
+    )
+    assert body["prompt_version"] == SIGNALS_PROMPT_VERSION
+    assert KNOWLEDGE_SIGNALS_SECTION in body["system_prompt"]
+
+
 # ---------------------------------------------------------------------------
 # Per-conversation extraction reconstruction (TEAG-37)
 # ---------------------------------------------------------------------------
@@ -719,6 +734,24 @@ def test_extraction_is_faithful_when_transcript_found_and_prompt_current(seeded_
     assert body["row"]["thread_id"] == "th-1"
 
 
+def test_extraction_is_faithful_against_the_signals_version_when_memory_is_enabled(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    row = _facet_row(prompt_version=SIGNALS_PROMPT_VERSION)
+    monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True})
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeExtractionRepo(row))
+    monkeypatch.setattr(mod, "_locate_record", lambda source, thread_id: _fake_record())
+    resp = seeded_app["client"].get(
+        "/api/admin/session-analysis/facets/analyst/th-1/extraction",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["state"] == "faithful"
+    assert body["prompt_version"] == SIGNALS_PROMPT_VERSION
+
+
 def test_extraction_is_stale_when_prompt_version_has_moved(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
 
@@ -758,11 +791,6 @@ def test_extraction_rejects_an_unknown_source(seeded_app):
         headers=_auth(seeded_app["admin_token"]),
     )
     assert resp.status_code == 400
-
-
-# ---------------------------------------------------------------------------
-# Chat-corpus content-mode resolution (TEAG-37 review finding)
-# ---------------------------------------------------------------------------
 
 
 def test_locate_chat_record_refuses_when_content_export_is_off(monkeypatch):
@@ -906,8 +934,11 @@ def test_reextract_runs_extraction_and_persists_the_row(seeded_app, monkeypatch)
         pass
 
     monkeypatch.setattr(mod, "_build_extractor", lambda cfg: (_FakeExtractor(), "test-model"))
+    monkeypatch.setattr(mod, "get_memory_config", lambda: None)
+    received_knowledge_signals = []
 
-    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None):
+    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None, knowledge_signals=False):
+        received_knowledge_signals.append(knowledge_signals)
         deterministic = compute_deterministic(rec)
         llm = LlmFacets(
             task_summary="s",
@@ -949,6 +980,65 @@ def test_reextract_runs_extraction_and_persists_the_row(seeded_app, monkeypatch)
     assert len(upserted) == 1
     assert upserted[0]["thread_id"] == "th-1"
     assert resp.json()["row"]["thread_id"] == "th-1"
+    assert received_knowledge_signals == [False]
+
+
+def test_reextract_passes_knowledge_signals_through_when_memory_is_enabled(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+    from src.session_analysis.deterministic import compute_deterministic
+    from src.session_analysis.extract import Facets, LlmFacets
+    from src.session_analysis.reconcile import reconcile
+
+    repo = _FakeExtractionRepo(_facet_row())
+    repo.upsert = lambda row: True
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True})
+    monkeypatch.setattr(mod, "_repo", lambda: repo)
+    monkeypatch.setattr(mod, "_locate_record", lambda source, thread_id: _fake_record())
+    monkeypatch.setattr(mod, "_build_extractor", lambda cfg: (object(), "test-model"))
+    received = {}
+
+    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None, knowledge_signals=False):
+        received["knowledge_signals"] = knowledge_signals
+        deterministic = compute_deterministic(rec)
+        llm = LlmFacets(
+            task_summary="s",
+            task_label="l",
+            task_category="other",
+            outcome_type="other",
+            task_succeeded=True,
+            failure_type="",
+            failure_detail="",
+            improvement_suggestion="",
+            conversation_completed=True,
+            user_acknowledgment=False,
+            follow_up_question=False,
+            task_completed=True,
+            estimated_satisfaction=3,
+            user_sentiment="neutral",
+            task_success_confidence=0.9,
+            explicit_feedback="",
+        )
+        from datetime import UTC as _UTC
+        from datetime import datetime as _datetime
+
+        return Facets(
+            record=rec,
+            deterministic=deterministic,
+            llm=llm,
+            reconciled=reconcile(rec, deterministic, llm),
+            model=model,
+            extracted_at=_datetime.now(_UTC),
+        )
+
+    monkeypatch.setattr(mod, "extract_facets", _fake_extract_facets)
+    resp = seeded_app["client"].post(
+        "/api/admin/session-analysis/facets/analyst/th-1/reextract",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert resp.status_code == 200, resp.text
+    assert received["knowledge_signals"] is True
 
 
 def test_the_signals_estimate_covers_the_longer_prompt_and_larger_output_cap(seeded_app, monkeypatch):
