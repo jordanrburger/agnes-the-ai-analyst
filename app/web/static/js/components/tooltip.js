@@ -95,7 +95,7 @@
   // through a toolbar should not strobe.
   document.addEventListener('focusin', ev => {
     const el = ev.target.closest && ev.target.closest('[data-tip]');
-    if (!el) return;
+    if (!el || !ev.target.matches(':focus-visible')) return;
     arm(el, SWEEP_DELAY_MS);
   });
   document.addEventListener('focusout', ev => {

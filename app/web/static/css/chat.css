@@ -4313,11 +4313,9 @@ button.cloud-chat-file-chip-open:focus-visible {
   outline-offset: var(--ds-focus-outline-offset);
 }
 
-/* Drawer rows: icon actions are compact enough to sit beside the name even
-   at the panel's 380px width; the meta column ellipsizes on one line. */
 .cloud-chat-files-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-3);
   padding: var(--space-3);
   border: 1px solid var(--ds-border);
@@ -4356,10 +4354,14 @@ button.cloud-chat-file-chip-open:focus-visible {
 .cloud-chat-files-name {
   font-size: var(--text-sm);
   font-weight: 600;
+  line-height: 1.35;
   color: var(--ds-text);
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
   /* The name opens the preview modal (role="button" in chat.js), so it has
      to look and focus like the control it is. */
   cursor: pointer;
@@ -4375,9 +4377,7 @@ button.cloud-chat-file-chip-open:focus-visible {
 .cloud-chat-files-hint {
   font-size: var(--text-xs);
   color: var(--ds-text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .cloud-chat-files-actions {
   display: flex;
@@ -4408,11 +4408,23 @@ button.cloud-chat-file-chip-open:focus-visible {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
 }
-.cloud-chat-files-btn[disabled] {
-  opacity: 0.5;
-  cursor: default;
-}
 .cloud-chat-files-btn svg { width: 15px; height: 15px; }
+.cloud-chat-files-actions .cloud-chat-files-more {
+  width: 30px;
+  height: 30px;
+  opacity: 1;
+  color: var(--ds-text-secondary);
+  border-radius: var(--ds-radius-sm, 6px);
+}
+.cloud-chat-files-actions .cloud-chat-files-more:hover,
+.cloud-chat-files-actions .cloud-chat-files-more[aria-expanded="true"] {
+  background: var(--ds-surface-dim);
+  color: var(--ds-text-primary);
+}
+@media (pointer: coarse) {
+  .cloud-chat-files-btn,
+  .cloud-chat-files-actions .cloud-chat-files-more { width: 40px; height: 40px; }
+}
 
 /* Store dialog: type tiles (mirrors store_upload.html .type-tiles) */
 .cloud-chat-store-tiles {
@@ -6502,6 +6514,11 @@ body:has([data-agnes-island="deck-preview"] .deck-pane--expanded) .ds-tip { z-in
   font-size: 0.6875rem;
   font-weight: 500;
   line-height: 1.5;
+}
+.cloud-chat-files-saved.is-pending {
+  border-color: var(--ds-border);
+  background: var(--ds-surface-dim);
+  color: var(--ds-text-secondary);
 }
 
 /* ── The citation, beside the answer (#2258) ───────────────────────────────
