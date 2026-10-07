@@ -13,7 +13,13 @@ from pathlib import Path
 from typing import NamedTuple
 
 from scripts.ci.shard_files import restrict, weights_for
-from scripts.dev.impacted_tests import is_test_path, select_for_paths
+from scripts.dev.impacted_tests import (
+    MAX_SELECTED_TIME_SHARE,
+    TOO_BROAD,
+    is_test_path,
+    recorded_time_share,
+    select_for_paths,
+)
 
 FULL = "full"
 DOCS = "docs"
@@ -49,6 +55,7 @@ WEB_INPUTS = (WEB_ROOT, "tests/snapshots/openapi.json")
 MAIN_SUITE = (["tests", "connectors"], ["tests/db_pg"])
 PG_SUITE = (["tests/db_pg"], [])
 DURATIONS = ".test_durations"
+PACKAGE_FILES = ("conftest.py", "__init__.py")
 
 Matcher = Callable[[str], bool]
 
@@ -178,22 +185,89 @@ def changed_paths(repo_dir: Path, base_sha: str, head_sha: str) -> list[str]:
     return [line for line in diff.stdout.splitlines() if line.strip()]
 
 
+def in_test_tree(path: str) -> bool:
+    return path.startswith("tests/") or (path.startswith("connectors/") and "/tests/" in path)
+
+
+def _parent(path: str) -> str:
+    return path.rsplit("/", 1)[0] if "/" in path else ""
+
+
+def _module_tokens(path: str) -> list[str]:
+    if not path.endswith(".py"):
+        return [path]
+    module = path[: -len(".py")].replace("/", ".")
+    package, _, leaf = module.rpartition(".")
+    return [path, module, f"{package} import {leaf}"]
+
+
+def _grep_files(repo_dir: Path, tokens: list[str], *pathspecs: str) -> set[str]:
+    patterns = [arg for token in tokens for arg in ("-e", token)]
+    result = _run_git(repo_dir, "grep", "--files-with-matches", "--fixed-strings", *patterns, "--", *pathspecs)
+    if result.returncode not in (0, 1):
+        raise RuntimeError(f"git grep failed: {result.stderr.strip()}")
+    return set(result.stdout.splitlines())
+
+
+def _subtree(test_files: list[str], directory: str) -> set[str]:
+    return {path for path in test_files if not directory or path.startswith(f"{directory}/")}
+
+
+def support_consumers(repo_dir: Path, path: str, test_files: list[str]) -> set[str]:
+    directories = {_parent(path)} if path.rsplit("/", 1)[-1] in PACKAGE_FILES else set()
+    pending, seen = [path], set()
+    while pending:
+        current = pending.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        for conftest in _grep_files(repo_dir, _module_tokens(current), ":(glob)**/conftest.py") - {current}:
+            directories.add(_parent(conftest))
+            pending.append(conftest)
+    named = {hit for hit in _grep_files(repo_dir, _module_tokens(path), "tests", "connectors") if is_test_path(hit)}
+    named.update(select_for_paths(repo_dir, [path])[0])
+    if not named and not directories:
+        nearest = _parent(path)
+        while nearest and not _subtree(test_files, nearest):
+            nearest = _parent(nearest)
+        directories.add(nearest)
+    return named.union(*(_subtree(test_files, directory) for directory in directories))
+
+
 def impacted_scope(repo_dir: Path, changed: list[str], code: list[str]) -> tuple[str, list[str], str]:
     outside = next((path for path in code if not path.startswith(IMPACTABLE_ROOTS)), None)
     if outside:
         return FULL, [], f"{outside} is outside the trees the impacted selector maps to tests"
+    support = [path for path in code if in_test_tree(path) and not is_test_path(path)]
     try:
         selected, reason = select_for_paths(repo_dir, changed)
-        if not selected and not all(path.startswith(WEB_ROOT) for path in code):
+        if selected is TOO_BROAD:
             return FULL, [], f"impacted selector found no honest subset: {reason}"
-        sources = [path for path in code if path.endswith(".py") and not is_test_path(path)]
+        test_files = [path for path in tracked_test_files(repo_dir) if in_test_tree(path)]
+        consumers = set().union(*(support_consumers(repo_dir, path, test_files) for path in support))
+        if not selected and not consumers and not all(path.startswith(WEB_ROOT) for path in code):
+            return FULL, [], f"impacted selector found no honest subset: {reason}"
+        sources = [path for path in code if path.endswith(".py") and not is_test_path(path) and path not in support]
         untested = next((path for path in sources if not select_for_paths(repo_dir, [path])[0]), None)
     except RuntimeError as error:
         return FULL, [], f"impacted selection failed: {error}"
     if untested:
         return FULL, [], f"no test file names {untested}, so its tests cannot be targeted"
+    union = {*selected, *consumers}
+    share = recorded_time_share(repo_dir, union)
+    if share > MAX_SELECTED_TIME_SHARE:
+        return (
+            FULL,
+            [],
+            (
+                f"{len(union)} test files including the consumers of {', '.join(support)} are ~{share:.0%} "
+                f"of the recorded runtime, over the {MAX_SELECTED_TIME_SHARE:.0%} cap"
+            ),
+        )
     gates = [path for path in (*ALWAYS_RUN, *REPO_WIDE_GATES) if (repo_dir / path).is_file()]
-    return IMPACTED, sorted({*selected, *gates}), f"impacted selector: {reason}"
+    if consumers:
+        reason = f"{reason}; plus {len(consumers)} test files that load {', '.join(support)}"
+    return IMPACTED, sorted({*union, *gates}), f"impacted selector: {reason}"
 
 
 def decide(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool = False) -> tuple[str, list[str], str]:

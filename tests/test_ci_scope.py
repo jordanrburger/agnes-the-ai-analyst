@@ -431,3 +431,103 @@ def test_a_suite_with_no_recorded_time_still_gets_one_shard(tmp_path: Path) -> N
     (tmp_path / "tests" / "test_a.py").write_text("")
     groups = suite_groups(tmp_path, (["tests"], []), ["tests/test_a.py"], {"tests/test_a.py::t": 0.0}, 4)
     assert groups == [1]
+
+
+@pytest.fixture
+def support_base(repo: Path) -> str:
+    files = {
+        "conftest.py": "",
+        "tests/conftest.py": "",
+        "tests/test_big.py": "",
+        "src/orders.py": "VALUE = 1\n",
+        "tests/db_pg/__init__.py": "",
+        "tests/db_pg/conftest.py": "def pg_engine():\n    return 1\n",
+        "tests/db_pg/test_a_pg.py": "def test_a(pg_engine):\n    assert pg_engine\n",
+        "tests/db_pg/test_b_pg.py": "def test_b(pg_engine):\n    assert pg_engine\n",
+        "tests/artifacts/conftest.py": "from tests.db_pg.conftest import pg_engine\n",
+        "tests/artifacts/test_art.py": "def test_art(pg_engine):\n    assert pg_engine\n",
+        "tests/x/test_x.py": "",
+        "tests/x/helpers.py": "def helper():\n    return 1\n",
+        "tests/test_uses_helper.py": "from tests.x.helpers import helper\n",
+        "tests/x/y/conftest.py": "",
+        "tests/x/y/test_y.py": "",
+        "tests/x/y/data/sample.json": "{}\n",
+        "connectors/jira/tests/conftest.py": "",
+        "connectors/jira/tests/test_jira.py": "",
+    }
+    gates = {path: "" for path in (*ALWAYS_RUN, *REPO_WIDE_GATES)}
+    measured = [path for path in {**files, **gates} if path.split("/")[-1].startswith("test_")]
+    durations = {f"{path}::test_t": 1.0 for path in measured}
+    durations["tests/test_big.py::test_t"] = 100.0
+    return _commit(repo, {**files, **gates, ".test_durations": _durations(durations)}, "support")
+
+
+def _support_change(repo: Path, base: str, path: str) -> tuple[str, list[str], str]:
+    head = _commit(repo, {path: (repo / path).read_text() + "\n"}, f"touch {path}")
+    return decide(repo, base, head, impacted=True)
+
+
+def test_root_conftest_runs_the_full_suite(repo: Path, support_base: str) -> None:
+    scope, _, reason = _support_change(repo, support_base, "conftest.py")
+    assert scope == FULL
+    assert "conftest.py is outside" in reason
+
+
+def test_tests_conftest_runs_the_full_suite(repo: Path, support_base: str) -> None:
+    scope, _, reason = _support_change(repo, support_base, "tests/conftest.py")
+    assert scope == FULL
+    assert "merge magnet" in reason
+
+
+def test_db_pg_conftest_selects_its_subtree_and_the_conftests_that_import_it(repo: Path, support_base: str) -> None:
+    scope, tests, _ = _support_change(repo, support_base, "tests/db_pg/conftest.py")
+    assert scope == IMPACTED
+    assert {"tests/db_pg/test_a_pg.py", "tests/db_pg/test_b_pg.py", "tests/artifacts/test_art.py"} <= set(tests)
+    assert "tests/x/test_x.py" not in tests and "tests/test_big.py" not in tests
+
+
+def test_conftest_subtree_over_the_runtime_cap_runs_the_full_suite(repo: Path, support_base: str) -> None:
+    heavy = _commit(repo, {".test_durations": _durations({"tests/db_pg/test_a_pg.py::test_t": 500.0})}, "heavy pg")
+    scope, _, reason = _support_change(repo, heavy, "tests/db_pg/conftest.py")
+    assert scope == FULL
+    assert "over the 25% cap" in reason
+
+
+def test_nested_conftest_selects_only_its_own_subtree(repo: Path, support_base: str) -> None:
+    scope, tests, _ = _support_change(repo, support_base, "tests/x/y/conftest.py")
+    assert scope == IMPACTED
+    assert "tests/x/y/test_y.py" in tests
+    assert "tests/x/test_x.py" not in tests
+
+
+def test_connector_conftest_selects_the_connector_tests(repo: Path, support_base: str) -> None:
+    scope, tests, _ = _support_change(repo, support_base, "connectors/jira/tests/conftest.py")
+    assert scope == IMPACTED
+    assert "connectors/jira/tests/test_jira.py" in tests
+    assert "tests/x/y/test_y.py" not in tests
+
+
+def test_package_init_selects_its_subtree(repo: Path, support_base: str) -> None:
+    scope, tests, _ = _support_change(repo, support_base, "tests/db_pg/__init__.py")
+    assert scope == IMPACTED
+    assert {"tests/db_pg/test_a_pg.py", "tests/db_pg/test_b_pg.py"} <= set(tests)
+
+
+def test_test_helper_selects_the_tests_importing_it(repo: Path, support_base: str) -> None:
+    scope, tests, _ = _support_change(repo, support_base, "tests/x/helpers.py")
+    assert scope == IMPACTED
+    assert "tests/test_uses_helper.py" in tests
+    assert "tests/x/y/test_y.py" not in tests
+
+
+def test_unnamed_fixture_data_selects_the_nearest_tests(repo: Path, support_base: str) -> None:
+    scope, tests, _ = _support_change(repo, support_base, "tests/x/y/data/sample.json")
+    assert scope == IMPACTED
+    assert "tests/x/y/test_y.py" in tests
+    assert "tests/x/test_x.py" not in tests
+
+
+def test_durations_change_runs_the_full_suite(repo: Path, support_base: str) -> None:
+    scope, _, reason = _support_change(repo, support_base, ".test_durations")
+    assert scope == FULL
+    assert ".test_durations is outside" in reason
