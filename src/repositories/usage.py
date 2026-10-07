@@ -1701,13 +1701,17 @@ class UsageRepository:
     def replace_session_events(self, session_file: str, rows: list[dict], *, processor_version: int) -> int:
         self.conn.execute("DROP TABLE IF EXISTS _usage_fresh_events")
         self.conn.execute(
-            "CREATE TEMP TABLE _usage_fresh_events (id VARCHAR, source VARCHAR, ref_id VARCHAR, processor_version INTEGER)"
+            "CREATE TEMP TABLE _usage_fresh_events "
+            "(id VARCHAR, source VARCHAR, ref_id VARCHAR, processor_version INTEGER, is_error BOOLEAN)"
         )
         try:
             if rows:
                 self.conn.executemany(
-                    "INSERT INTO _usage_fresh_events VALUES (?, ?, ?, ?)",
-                    [[r.get("id"), r.get("source"), r.get("ref_id"), processor_version] for r in rows],
+                    "INSERT INTO _usage_fresh_events VALUES (?, ?, ?, ?, ?)",
+                    [
+                        [r.get("id"), r.get("source"), r.get("ref_id"), processor_version, bool(r.get("is_error"))]
+                        for r in rows
+                    ],
                 )
             self.conn.execute(
                 """
@@ -1720,6 +1724,16 @@ class UsageRepository:
                         AND f.ref_id IS NOT DISTINCT FROM usage_events.ref_id
                         AND f.processor_version = usage_events.processor_version
                   )
+                """,
+                [session_file],
+            )
+            self.conn.execute(
+                """
+                UPDATE usage_events SET is_error = f.is_error
+                FROM _usage_fresh_events f
+                WHERE usage_events.id = f.id
+                  AND usage_events.session_file = ?
+                  AND usage_events.is_error IS DISTINCT FROM f.is_error
                 """,
                 [session_file],
             )

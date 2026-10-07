@@ -1341,6 +1341,16 @@ def test_replace_session_events_restamps_rows_from_an_older_processor_version(us
     assert _query(repo, conn, backend, "SELECT processor_version FROM usage_events WHERE id = 'a'") == [(14,)]
 
 
+def test_replace_session_events_refreshes_is_error_on_a_retained_event(usage_repo):
+    repo, conn, backend = usage_repo
+    repo.upsert_events([_session_event("a", "u/chat-1.jsonl")], processor_version=14)
+    failed = {**_session_event("a", "u/chat-1.jsonl"), "is_error": True}
+
+    repo.replace_session_events("u/chat-1.jsonl", [failed], processor_version=14)
+
+    assert _query(repo, conn, backend, "SELECT is_error FROM usage_events WHERE id = 'a'") == [(True,)]
+
+
 # ---------------------------------------------------------------------------
 # home_stats — /home status frame counter (cross-engine contract)
 # ---------------------------------------------------------------------------
