@@ -4,6 +4,7 @@ import { test as setup } from '@playwright/test'
 import { OUTPUT_DIR } from './lib/manifest'
 import { seed as seedDataPackage } from './seed/data-package'
 import { ensureConnection } from './seed/mcp-connection'
+import { seed as seedRecipe } from './seed/recipe'
 
 /**
  * Instance state every gate sees, created before any spec runs.
@@ -21,6 +22,7 @@ import { ensureConnection } from './seed/mcp-connection'
 setup('seed instance-wide state', async ({ page }) => {
   await seedDataPackage(page)
   await ensureConnection(page)
+  await seedRecipe(page)
 })
 
 // The advisory pixel report is appended to by every worker (parity.spec.ts), so it is cleared here,
