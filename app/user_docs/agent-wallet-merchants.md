@@ -33,8 +33,10 @@ this order:
    agent said it would pay is refused.
 3. **Your manifest.** The wallet looks up your Merchant record and, when it
    needs one, reads your manifest (see [The Merchant manifest](#the-merchant-manifest)).
-   A quote (`quote_only`) stops here: it returns your price, payee and network
-   and pays nothing.
+   A quote (`quote_only`) stops after the per-purchase caps: it returns your
+   price, payee and network, refuses a price above your published maximum or
+   the mandate's per-purchase cap exactly as a purchase would, and pays
+   nothing.
 4. **The intent check.** A language model compares the purchase with the task
    the agent's Spending Mandate was given (see [The intent check](#the-intent-check)).
 5. **Limits.** The amount is held against the agent's Spending Mandate, its
@@ -103,13 +105,28 @@ your typical one.
 ### When the manifest is read again
 
 The wallet keeps a copy of your manifest with your Merchant record and reads
-it again only when the copy is more than a day old, at the next quote or
-purchase after that. In this build a manifest you change is therefore not seen
-for up to a day; in particular, raising `max_per_call_usd` does not unblock a
-price above the old value until the copy is refreshed. Plan for it:
+it again when the copy is more than a day old, at the next quote or purchase
+after that. It also reads it again, once, when a `402` asks for more than the
+maximum in the copy it holds, before it refuses. So raising
+`max_per_call_usd` unblocks a higher price on the next quote or purchase, not
+a day later. Details of that early read:
+
+- It happens at most once a minute per Merchant. The interval is
+  `wallet.manifest_refetch_seconds` in [Server configuration](/admin/server-config)
+  (default 60; 0 turns the early read off, and then only the daily read
+  applies).
+- A manifest read this way that names a different payee than the `402` is
+  refused with `payee_mismatch`, and nothing from it is stored.
+- A manifest that no longer states a maximum does not remove the one the
+  wallet already holds; the stored maximum stays.
+- If the read fails or is skipped because one just happened, the price is
+  checked against the copy already held.
+
+Still plan changes with care:
 
 - Never lower `max_per_call_usd` below a price you will charge.
-- Raise it well before you raise a price, not at the same moment.
+- Publish the higher maximum before you raise a price, so the early read
+  finds it.
 
 If neither path answers on the first purchase from your origin, the wallet
 records that you have no manifest and does not look again for a day: no payee
@@ -371,8 +388,8 @@ on your side.
 | Code or symptom | What to check |
 |---|---|
 | `unsupported_terms` | Your `402` carries no readable terms (no `PAYMENT-REQUIRED` header and no JSON body with `accepts`), an `x402Version` that does not match where the terms are, no `exact` USDC option on the wallet's network, an amount that is not a plain positive integer string, or a terms header over 16 KB. The detail names what you offered. |
-| `payee_mismatch` | The `payTo` in your `402` differs from `payment.payTo` in your manifest. The wallet may be using a copy of your manifest up to a day old. |
-| `over_purchase_cap` | Your price is above your published maximum or the mandate's per-purchase cap. Check `max_per_call_usd` (or the highest `tools.*.price_usd`) and remember the copy can be up to a day old. |
+| `payee_mismatch` | The `payTo` in your `402` differs from `payment.payTo` in your manifest, including a manifest the wallet read again after your price exceeded the maximum it held. Change the manifest before you change the payee. |
+| `over_purchase_cap` | Your price is above your published maximum or the mandate's per-purchase cap. The wallet has already read your manifest again once (at most once a minute) before refusing, so check that `max_per_call_usd` (or the highest `tools.*.price_usd`) covers the price and that the manifest is reachable. A quote returns this refusal too. |
 | `over_max_amount` | Your price is above the most the agent said it would pay. Check that the price did not rise between the quote and the purchase. |
 | `over_instance_ceiling` | Your price is above the instance's limit for one purchase (`wallet.max_purchase_usd`, 5 USD unless an admin changed it). |
 | `merchant_blocked`, `merchant_budget_exhausted` | Finance on that instance blocked you, or the ceiling it set for you is reached. Only they can change it. |
