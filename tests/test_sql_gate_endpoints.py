@@ -1,7 +1,18 @@
 from __future__ import annotations
 
+import time
+
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
+
+from src.sql_gate import Refusal
+from src.sql_gate.parse import parse_sql
+from tests.test_query_scanner_matches_duckdb_lexer import (
+    HIDDEN_REFERENCE_PAYLOADS,
+    INTERNAL_HIDDEN_REFERENCE_PAYLOADS,
+    LOCAL_CATALOG_HIDDEN_REFERENCE_PAYLOADS,
+)
 
 HIDDEN = [
     "SELECT * FROM 'x.parquet'",
@@ -347,3 +358,95 @@ def test_a_non_admin_fallback_with_an_ungranted_local_table_is_refused_by_the_ga
     assert "LOCAL-SECRET" not in response.text
     assert "SELECT * FROM ue JOIN payroll USING (id)" not in executed
     assert any("bigquery_query(" in sql for sql in executed)
+
+
+def _onto_secret_view(sql: str) -> str:
+    if sql.endswith(".main.t") or ".main.t " in sql:
+        sql = sql.replace("secret", "jira").replace(".main.t", ".main.secret_view")
+    return (
+        sql.replace("ue_src", "secret_view")
+        .replace("fin", "main")
+        .replace("bq", "jira")
+        .replace("users", "secret_view")
+    )
+
+
+def _bypass_corpus() -> list[str]:
+    hidden = [
+        *HIDDEN_REFERENCE_PAYLOADS,
+        *INTERNAL_HIDDEN_REFERENCE_PAYLOADS,
+        *LOCAL_CATALOG_HIDDEN_REFERENCE_PAYLOADS,
+    ]
+    return [_onto_secret_view(sql) for sql in hidden] + [
+        "SELECT * FROM 'x.parquet'",
+        "SELECT * FROM read_parquet('x')",
+        "SELECT * FROM glob('*')",
+        "SELECT $$x$$, * FROM secret_view",
+        "SELECT * FROM `secret_view`",
+        "SELECT * FROM secret\u200b_view",
+        "SELECT E'a'\n'b', * FROM secret_view",
+        "SELECT * FROM glob ('*')",
+        "SELECT * FROM bigquery_scan('p.d.t')",
+        "SELECT * FROM query_table('secret_view')",
+        "SELECT json_execute_serialized_sql('')",
+    ]
+
+
+BYPASS_CORPUS = _bypass_corpus()
+
+
+def test_corpus_maps_every_hidden_reference_onto_the_ungranted_view():
+    mapped = BYPASS_CORPUS[: len(BYPASS_CORPUS) - 11]
+    assert len(mapped) == 42
+    assert all("secret_view" in sql for sql in mapped)
+    assert not any("ue_src" in sql or "bq" in sql or "users" in sql for sql in mapped)
+
+
+@pytest.mark.parametrize("sql", BYPASS_CORPUS)
+def test_gate_alone_refuses_every_known_bypass(analyst_client, monkeypatch, sql):
+    from app.api import query as query_module
+
+    verdicts: list[object] = []
+    real_verdict = query_module._sql_gate_verdict
+
+    def _recording_verdict(*args, **kwargs):
+        verdict = real_verdict(*args, **kwargs)
+        verdicts.append(verdict)
+        return verdict
+
+    monkeypatch.setattr(query_module, "_extra_deny", lambda layer, sql, check: None)
+    monkeypatch.setattr(
+        query_module, "_plan_bq_routing", lambda sql, conn: query_module._BqRouting((sql, False, None, None))
+    )
+    monkeypatch.setattr(query_module, "_sql_gate_verdict", _recording_verdict)
+    response = analyst_client.post("/api/query", json={"sql": sql})
+    assert response.status_code in (400, 403, 413), (sql, response.status_code, response.text)
+    assert "classified" not in response.text
+    assert len(verdicts) == 1, (sql, response.status_code, response.text)
+    assert isinstance(verdicts[0], HTTPException), (sql, verdicts[0])
+    assert verdicts[0].status_code == response.status_code, (sql, verdicts[0].detail, response.text)
+    assert verdicts[0].detail == response.json()["detail"], (sql, verdicts[0].detail, response.text)
+
+
+def _best_parse_seconds(sql: str) -> float:
+    runs = []
+    for _ in range(3):
+        start = time.perf_counter()
+        parse_sql(sql, max_bytes=1 << 20)
+        runs.append(time.perf_counter() - start)
+    return min(runs)
+
+
+def test_inspection_time_scales_linearly():
+    small = "SELECT " + ", ".join(f"c{i} + 1" for i in range(500)) + " FROM t"
+    large = "SELECT " + ", ".join(f"c{i} + 1" for i in range(8000)) + " FROM t"
+    ratio = _best_parse_seconds(large) / _best_parse_seconds(small)
+    assert ratio < 16 * 3, ratio
+
+
+def test_256_kib_statement_inspects_within_budget():
+    sql = "SELECT " + ", ".join(f"c{i} + 1" for i in range(22700)) + " FROM t"
+    assert 255 * 1024 < len(sql) <= 256 * 1024
+    start = time.perf_counter()
+    assert not isinstance(parse_sql(sql, max_bytes=256 * 1024), Refusal)
+    assert time.perf_counter() - start < 2.0
