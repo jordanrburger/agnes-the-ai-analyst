@@ -42,7 +42,6 @@ SECTION_PAGES: dict[str, tuple[str, ...]] = {
     "People": ("admin_users.html", "admin_tokens.html"),
     "Data": (
         "admin_data_sources.html",
-        "admin_data_packages.html",
         "admin_semantic_layer.html",
     ),
     # One page: `admin_groups.html` was a second list of the same groups and

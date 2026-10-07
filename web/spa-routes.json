@@ -7,6 +7,7 @@
       "chrome": "admin",
       "guard": "knowledge_digests",
       "admin": true,
+      "legacy": false,
       "stylesheets": ["css/icon_btn.css", "css/knowledge_digests.css"]
     },
     {
@@ -15,6 +16,7 @@
       "title": "Data package",
       "chrome": "admin",
       "admin": true,
+      "legacy": false,
       "entity": "data_package",
       "stylesheets": ["css/section_card.css", "css/admin_package_detail.css"]
     },
@@ -24,6 +26,7 @@
       "title": "Data Packages",
       "chrome": "admin",
       "admin": true,
+      "legacy": false,
       "section_tabs": true,
       "stylesheets": [
         "css/filter_toolbar.css",
@@ -37,6 +40,7 @@
       "title": "MCP sources",
       "chrome": "admin",
       "admin": true,
+      "legacy": false,
       "stylesheets": ["css/icon_btn.css", "css/admin_mcp_sources.css"]
     },
     {
@@ -45,6 +49,7 @@
       "title": "Tool grants",
       "chrome": "admin",
       "admin": true,
+      "legacy": false,
       "entity": "mcp_tool"
     },
     {
@@ -102,6 +107,7 @@
       "title": "Store lint",
       "chrome": "admin",
       "admin": true,
+      "legacy": false,
       "stylesheets": ["css/admin_store_lint.css"]
     },
     {
@@ -245,7 +251,8 @@
       "spa": true,
       "title": "My connections",
       "chrome": "app",
-      "admin": false
+      "admin": false,
+      "legacy": false
     },
     {
       "path": "/connections/{source_id}",
@@ -253,6 +260,7 @@
       "title": "Connection",
       "chrome": "app",
       "admin": false,
+      "legacy": false,
       "entity": "mcp_source",
       "detail_back": "mcp_source"
     },

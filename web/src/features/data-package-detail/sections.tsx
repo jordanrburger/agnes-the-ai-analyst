@@ -12,10 +12,6 @@ import type { OverviewShare, OverviewTable, PackageOverview } from './types'
 const editHref = (packageId: string) => `/admin/data-packages/${encodeURIComponent(packageId)}/edit`
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-/** Same three-bucket age phrasing the legacy template computes twice (once
-    per table row, once for the "At a glance" freshness fact) — `suffix` is
-    the one place the two wordings differ ("min ago" vs "min ago", but
-    "never" vs "never synced" for the null case, handled by each caller). */
 function ageAgo(minutes: number): string {
   if (minutes < 60) return `${minutes} min ago`
   if (minutes < 2880) return `${Math.floor(minutes / 60)} h ago`
@@ -125,7 +121,7 @@ function glanceFacts(overview: PackageOverview): Fact[] {
 }
 
 /** Tables + Sharing (with the delivery read-out inside it) — the left,
-    "things you act on" column of admin_package_detail.html's `.apd-cols`. */
+    "things you act on" column of the page's `.apd-cols`. */
 export function mainSections(overview: PackageOverview): DetailSection[] {
   const { package: pkg, tables, sharing, group } = overview
   const fromGroup = group?.group_id ?? null
@@ -157,8 +153,6 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
           />
         ) : (
           <div className="dsec-empty" id="apd-empty">
-            {/* The space stands in for the Jinja template's line break between the two; without
-                it the copied text reads "No tables yetA table…". */}
             <strong>No tables yet</strong> A table reaches analysts only through a package — this
             one carries none, so it reaches nobody.
           </div>

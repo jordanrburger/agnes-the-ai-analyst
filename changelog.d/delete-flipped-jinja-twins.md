@@ -1,0 +1,2 @@
+### Removed
+- The previous server-rendered versions of eight pages that already ran on the React app are gone: `/_legacy/admin/knowledge-digests`, `/_legacy/admin/data-packages` and `/_legacy/admin/data-packages/{package_id}`, `/_legacy/admin/mcp-sources`, `/_legacy/admin/store/lint`, `/_legacy/admin/mcp-tools/{tool_id}/grants`, `/_legacy/connections/{source_id}` and `/_legacy/me/connections`. The pages themselves at their normal addresses are unchanged.
