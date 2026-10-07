@@ -197,7 +197,7 @@ def test_manual_warmup_still_warms_every_row(monkeypatch):
     assert state.completed == 3
 
 
-def test_startup_warmup_refreshes_a_row_edited_after_its_metadata(monkeypatch):
+def test_startup_warmup_refreshes_a_row_re_registered_after_its_metadata(monkeypatch):
     from datetime import datetime
 
     warmed, _ = _run_warmup(monkeypatch, "startup", registered_at=datetime.now(UTC))
