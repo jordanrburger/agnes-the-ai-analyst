@@ -3449,8 +3449,11 @@ nothing to buy; its funding person edits the task), ...); malformed
 input is `422 invalid_request`, an unreachable merchant `502
 merchant_unreachable`, an unreachable chain `503 chain_unavailable`, and any
 other failure `503 purchase_failed` with no detail. `GET
-/status` returns the mandate's task, remaining and outstanding USD and recent
-purchases. Answers `501 requires_postgres_backend` on DuckDB.
+/status` returns the mandate's task, remaining and outstanding USD, recent
+purchases, and the wallet's network (`network`, `network_caip2`,
+`network_label`) with `funds`: `real` on Base mainnet, `test` on Base Sepolia.
+An `unsupported_terms` refusal names both the wallet's network and what the
+merchant offered. Answers `501 requires_postgres_backend` on DuckDB.
 
 - /api/v1/wallet/purchases
 - /api/v1/wallet/status

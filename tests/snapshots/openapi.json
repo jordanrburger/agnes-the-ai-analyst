@@ -45585,6 +45585,18 @@
       },
       "WalletStatusView": {
         "properties": {
+          "funds": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`real` when purchases spend real USDC (mainnet), `test` on a testnet.",
+            "title": "Funds"
+          },
           "mandate_id": {
             "anyOf": [
               {
@@ -45595,6 +45607,42 @@
               }
             ],
             "title": "Mandate Id"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The instance wallet's network key: `base` or `base-sepolia`.",
+            "title": "Network"
+          },
+          "network_caip2": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The same network as a CAIP-2 id, e.g. `eip155:8453`.",
+            "title": "Network Caip2"
+          },
+          "network_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Human-readable network, e.g. `Base mainnet`.",
+            "title": "Network Label"
           },
           "outstanding_usd": {
             "title": "Outstanding Usd",
@@ -119187,7 +119235,7 @@
     },
     "/api/v1/wallet/status": {
       "get": {
-        "description": "The calling agent's Spending Mandate: task, remaining and outstanding USD, and recent Wallet\nPurchases. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`).",
+        "description": "The calling agent's Spending Mandate: task, remaining and outstanding USD, recent Wallet\nPurchases, and the wallet's network with whether it spends real or test funds. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`).",
         "operationId": "wallet_status_api_v1_wallet_status_get",
         "parameters": [
           {
