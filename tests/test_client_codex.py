@@ -266,9 +266,11 @@ def test_codex_not_installed_is_one_missing_row(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", "/nonexistent")
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
     from cli import clients
+    from cli.clients import codex
 
+    monkeypatch.setattr(codex, "_app_bundled_codex", list)
     rows = clients.get("codex").status_global()
-    assert len(rows) == 1 and rows[0].state == "missing" and "not detected" in rows[0].detail
+    assert len(rows) == 1 and rows[0].state == "missing" and "not found" in rows[0].detail
     rep = clients.get("codex").converge_global(want_hook=False, cli_access=False, mcp_required=False, force=False)
     assert [r.state for r in rep.rows] == ["missing"]
 
