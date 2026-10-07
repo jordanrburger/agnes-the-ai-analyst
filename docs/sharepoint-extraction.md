@@ -545,7 +545,12 @@ works while the connection's crawl is running, queued or hung.
   caller can read every Collection the folder's files are routed to. Every
   refusal answers the same `404 folder_not_reindexable`; the reason is logged.
   Agent principals are refused for now. The request is audited as
-  `collection.folder_reindex_requested`.
+  `collection.folder_reindex_requested`. When the job starts it checks again:
+  the folder must still be at the requested path, route to the same
+  Collections, and the requester must still read all of them; otherwise the
+  job fails with `folder_moved`, `destinations_changed` or `access_revoked`.
+  A reader can tell from the answer (202 or 404) whether a folder they see
+  holds a Permission Zone they cannot read; nothing else about it is revealed.
 - **Which Scope.** The folder maps to the Scope whose stored `rel_root` holds
   it (the deeper one wins when two do), with no Graph call; one call then
   finds the folder's item id. A stale `rel_root` is refreshed from Graph and
