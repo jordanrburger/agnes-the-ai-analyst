@@ -1179,6 +1179,8 @@ EVALUATOR_UNAVAILABLE_ERROR_PREFIX = "evaluator_unavailable: "
 
 MANDATE_REFUSED_ERROR_PREFIX = "mandate_refused: "
 
+JOB_CREATED_AT_PAYLOAD_KEY = "_job_created_at"
+
 
 def _agent_response_job_timeout_seconds() -> int:
     raw = os.environ.get("AGNES_AGENT_RESPONSE_JOB_TIMEOUT_S")
@@ -1249,6 +1251,11 @@ def _run_agent_response(payload: dict) -> dict:
             owner_user_id=payload.get("owner_user_id"),
         )
     else:
+        from app.chat.agent_start_deadline import start_deadline_error, start_deadline_refusal
+
+        refusal = start_deadline_refusal(payload.get(JOB_CREATED_AT_PAYLOAD_KEY))
+        if refusal is not None:
+            raise RuntimeError(start_deadline_error(refusal))
         mandate_kwargs: dict = {}
         if payload.get("mandate") is not None:
             from src.wallet.mandates import MandateSpec
@@ -2160,6 +2167,8 @@ def _payload_for_handler(job: dict) -> dict:
     payload = job.get("payload_json") or {}
     if job.get("kind") in _INJECT_JOB_ID_KINDS and isinstance(payload, dict) and not payload.get("job_id"):
         return {**payload, "job_id": job.get("id")}
+    if job.get("kind") == "agent_response" and isinstance(payload, dict) and job.get("created_at") is not None:
+        return {**payload, JOB_CREATED_AT_PAYLOAD_KEY: job["created_at"]}
     return payload
 
 

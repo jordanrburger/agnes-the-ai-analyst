@@ -249,6 +249,13 @@ connection drops before you see an answer, rerun the same prompt with
 soon as the server accepts the run. `agnes agent job <job-id> --wait` stops waiting after
 `--timeout` seconds, but the run itself keeps going.
 
+**Runs that wait too long are not started.** A background run, a scheduled run or a
+triggered run waits in a queue until the server has room for it. If it is still waiting
+15 minutes after it was accepted (an admin can change this in Server configuration), it
+is not started at all: no conversation is created and no prompt is sent. The run is
+recorded as failed with the code `start_deadline_passed` and the message says how long
+it waited. Run it again if you still need it.
+
 `list`, `show`, `ask` and `chat` work with your normal CLI login.
 Changing settings with `agnes agent update` needs a full-surface personal
 token loaded with `agnes auth import-token` (or an interactive sign-in). That
