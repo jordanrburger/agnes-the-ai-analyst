@@ -215,3 +215,49 @@ def test_all_base_table_names_is_none_when_the_statement_does_not_serialize(sql)
 
 def test_all_base_table_names_is_none_over_the_limit():
     assert all_base_table_names("SELECT * FROM t", max_bytes=8) is None
+
+
+def test_an_invalidated_parse_connection_is_replaced(monkeypatch, caplog):
+    import logging
+
+    import duckdb
+
+    import src.sql_gate.parse as parse_module
+
+    class _Invalidated:
+        closed = False
+
+        def cursor(self):
+            raise duckdb.FatalException("database has been invalidated because of a previous fatal error")
+
+        def close(self):
+            self.closed = True
+
+    broken = _Invalidated()
+    monkeypatch.setattr(parse_module, "_CONN", broken)
+    monkeypatch.setattr(parse_module, "_last_serialize_warning", None)
+    with caplog.at_level(logging.WARNING, logger="src.sql_gate.parse"):
+        parsed = parse_sql("SELECT * FROM t", max_bytes=BIG)
+    assert _rel(parsed) == {("", "", "t")}
+    assert broken.closed and parse_module._CONN is not broken
+    assert any("sql gate" in r.getMessage() for r in caplog.records)
+    assert _rel(parse_sql("SELECT * FROM u", max_bytes=BIG)) == {("", "", "u")}
+
+
+def test_a_connection_that_stays_broken_is_refused_not_raised(monkeypatch):
+    import duckdb
+
+    import src.sql_gate.parse as parse_module
+
+    class _Invalidated:
+        def cursor(self):
+            raise duckdb.FatalException("invalidated")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(parse_module, "_CONN", _Invalidated())
+    monkeypatch.setattr(parse_module, "_open_duckdb", lambda path: _Invalidated())
+    refusal = parse_sql("SELECT 1", max_bytes=BIG)
+    assert isinstance(refusal, Refusal) and refusal.code == "sql_not_inspectable"
+    assert all_base_table_names("SELECT 1", max_bytes=BIG) is None

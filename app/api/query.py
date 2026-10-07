@@ -1861,16 +1861,6 @@ def _catalog_request_prelude(sql: str, *, max_rows: int, user, conn, timeout_s, 
     internal_refs = find_internal_refs(request.sql)
     if internal_refs:
         parsed = local_gate.enforce()
-        # ACCESS GATE. This branch returns before `get_accessible_tables`
-        # below is ever consulted, and `_run_internal_query` checks nothing
-        # but `is_user_admin` (to pick the row filter) — so the stack-gating
-        # of internal tables does NOT reach this path by itself. Without the
-        # loop here, `/api/v2/catalog` and `/api/v2/sample` would hide the
-        # tables from an ungranted analyst while `SELECT * FROM
-        # agnes_sessions` kept answering for everyone: the worst of both
-        # states. The MCP `query` tool and the CLI proxy through this same
-        # endpoint, so this is the one place that has to hold.
-        #
         # Principals are skipped deliberately (spec §2 carve-out — see
         # `src.rbac.can_access_table`): they have no stack, and
         # `_run_internal_query` binds them to an identity shim that matches

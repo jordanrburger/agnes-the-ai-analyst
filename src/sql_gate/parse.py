@@ -81,13 +81,37 @@ def _connection() -> duckdb.DuckDBPyConnection:
     return _CONN
 
 
-def _serialize(sql: str) -> dict[str, Any]:
-    cursor = _connection().cursor()
+_BROKEN_CONNECTION_ERRORS = (duckdb.FatalException, duckdb.InternalException, duckdb.ConnectionException)
+
+
+def _discard_connection(broken: duckdb.DuckDBPyConnection) -> None:
+    global _CONN
+    with _CONN_LOCK:
+        if _CONN is broken:
+            _CONN = None
+    try:
+        broken.close()
+    except duckdb.Error:
+        pass
+
+
+def _serialize_on(conn: duckdb.DuckDBPyConnection, sql: str) -> dict[str, Any]:
+    cursor = conn.cursor()
     try:
         row = cursor.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()
     finally:
         cursor.close()
     return json.loads(row[0])
+
+
+def _serialize(sql: str) -> dict[str, Any]:
+    conn = _connection()
+    try:
+        return _serialize_on(conn, sql)
+    except _BROKEN_CONNECTION_ERRORS as exc:
+        _warn_serialize_failure(exc)
+        _discard_connection(conn)
+    return _serialize_on(_connection(), sql)
 
 
 def _first_keyword(sql: str) -> str:
@@ -106,10 +130,13 @@ def _classify_unserializable(sql: str, error_message: str) -> Refusal:
         return Refusal("sql_not_parseable", 400, error_message)
     if _first_keyword(sql) in {"pivot", "unpivot", "pivot_wider", "pivot_longer"}:
         return Refusal("sql_not_inspectable", 400, _PIVOT_MESSAGE)
+    cursor = _connection().cursor()
     try:
-        statements = _connection().cursor().extract_statements(sql)
+        statements = cursor.extract_statements(sql)
     except duckdb.Error as exc:
         return Refusal("sql_not_parseable", 400, str(exc))
+    finally:
+        cursor.close()
     if len(statements) > 1:
         return Refusal("sql_multi_statement", 400, _MULTI_STATEMENT_MESSAGE)
     return Refusal("sql_not_select", 400, _NOT_SELECT_MESSAGE)
