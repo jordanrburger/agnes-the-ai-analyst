@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import type { ComponentProps } from 'react'
 import { DIAGRAM_LANGUAGES, Markdown } from '@keboola/design'
 import remarkBreaks from 'remark-breaks'
@@ -29,7 +29,7 @@ const ISSUE_COMPONENTS: Components = {
   },
 }
 
-export function IssueMarkdown({
+export const IssueMarkdown = memo(function IssueMarkdown({
   children,
   components,
 }: {
@@ -45,4 +45,4 @@ export function IssueMarkdown({
       {children}
     </Markdown>
   )
-}
+})

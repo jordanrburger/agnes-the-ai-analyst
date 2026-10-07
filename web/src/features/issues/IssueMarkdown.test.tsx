@@ -127,10 +127,10 @@ describe('IssueMarkdown links and images', () => {
     'data:text/html,<script>alert(1)</script>',
     'vbscript:msgbox(1)',
   ])('neutralises a %s destination', (destination) => {
-    const container = renderIssue('[x](' + destination + ')')
-    for (const link of container.querySelectorAll('a')) {
-      expect(link.getAttribute('href') ?? '').toBe('')
-    }
+    const links = renderIssue('[x](' + destination + ')').querySelectorAll('a')
+    expect(links).toHaveLength(1)
+    expect(links[0]).toHaveTextContent('x')
+    expect(links[0]?.getAttribute('href')).toBe('')
   })
 
   it('keeps an escaped image literal', () => {

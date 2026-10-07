@@ -25,9 +25,10 @@ a support reply's hard break visible; and a `mermaid`, `flint` or
 still holds, with CommonMark's own answers where the list under "What the
 renderer does that CommonMark does not" differs: a heading renders at its
 level, backslash escapes work, a quote takes lazy continuation lines, a task
-item is a disabled checkbox, a bare URL is a link, an unsafe link destination
-becomes an anchor with an empty `href`, and an image renders for any URL, not
-only a minted attachment. `web/src/features/issues/IssueMarkdown.test.tsx` is
+item is a disabled checkbox, a bare URL is a link, a `javascript:`, `data:` or
+`vbscript:` destination becomes an anchor with an empty `href`, a
+protocol-relative `//host` destination is an ordinary link to that host, and
+an image renders for any URL, not only a minted attachment. `web/src/features/issues/IssueMarkdown.test.tsx` is
 the renderer's half of the contract for the thread;
 `tests/test_issue_markdown_rendering.py` stays the check for
 `issue_markdown.js`.
