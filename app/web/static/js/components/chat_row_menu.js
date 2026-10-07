@@ -219,8 +219,8 @@
       ? Array.from(scope.querySelectorAll(".chat-rowmenu-btn")).find((b) => b.dataset.sessionId === sid && isShown(b))
       : null;
     const heading = inRail ? document.getElementById("rail-chats-toggle") : null;
-    const neighbour = list && list.isConnected ? Array.from(list.querySelectorAll(".chat-rowmenu-btn")).find(isShown) : null;
-    const target = [isShown(from) ? from : null, twin, heading && heading.tabIndex >= 0 && isShown(heading) ? heading : null, neighbour].find(Boolean);
+    const nearestRow = list && list.isConnected ? Array.from(list.querySelectorAll(".chat-rowmenu-btn")).find(isShown) : null;
+    const target = [isShown(from) ? from : null, twin, heading && heading.tabIndex >= 0 && isShown(heading) ? heading : null, nearestRow].find(Boolean);
     if (target) target.focus();
   }
 
