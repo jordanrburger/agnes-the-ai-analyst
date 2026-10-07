@@ -15710,6 +15710,25 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         carried.update({"label": tag, "topic": keyword, "owner": owner})
         qs = urlencode({k: v for k, v in carried.items() if v})
         preview_url = f"/artifacts-preview?{qs}" if qs else preview_url
+    filters_preview_url = "/artifacts-filters"
+    if preview_banner:
+        carried_owner = None
+        if owner:
+            carried_owner = "You" if owner == str(user["id"]) else owner_label
+            if carried_owner == "Owner filter":
+                carried_owner = None
+        filters_carried = {
+            "view": view if view in ("mine", "shared", "instance") else None,
+            "status": status,
+            "q": q,
+            "tag": tag,
+            "topic": keyword,
+            "owner": carried_owner,
+            "watching": "1" if watching else None,
+            "live": "1" if live else None,
+        }
+        filters_qs = urlencode({k: v for k, v in filters_carried.items() if v})
+        filters_preview_url = f"/artifacts-filters?{filters_qs}" if filters_qs else filters_preview_url
 
     from src.content_systems.resolve import list_available
 
@@ -15723,6 +15742,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             **_chrome_ctx(request, user),
             "preview_banner": preview_banner,
             "preview_url": preview_url,
+            "filters_preview_url": filters_preview_url,
             "artifacts": artifacts,
             "groups": groups,
             "grouped": grouped,
@@ -16040,6 +16060,17 @@ def _reader_menu_items_context(pub: dict, brand: str) -> list[dict]:
     return items
 
 
+def _artifact_list_return(value: str | None) -> str:
+    if (
+        value
+        and (value == "/artifacts-filters" or value.startswith("/artifacts-filters?"))
+        and "\\" not in value
+        and "//" not in value
+    ):
+        return value
+    return "/artifacts"
+
+
 @router.get("/artifacts/{artifact_id}", response_class=HTMLResponse)
 async def artifact_detail_page(artifact_id: str, request: Request, user: dict = Depends(get_current_user)):
     """`/artifacts/{id}` — link block, versions, people & access,
@@ -16279,6 +16310,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         "artifact_detail.html",
         {
             **_chrome_ctx(request, user),
+            "list_href": _artifact_list_return(request.query_params.get("return")),
             "pub": decorated,
             "decisions_card": decisions_card,
             "artifact_chat_switch": chat_switch,
