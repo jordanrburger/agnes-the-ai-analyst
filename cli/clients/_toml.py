@@ -329,3 +329,22 @@ def ensure_top_level_list_values(path: Path, key: str, values: list[str], *, def
     if _parse(new, path).get(key) != merged:
         raise TomlEditError(f"{path}: {key} did not round-trip")
     _atomic_write(path, new)
+
+
+def remove_top_level_list_values(path: Path, key: str, values: list[str], *, drop_if: list[str] | None = None) -> bool:
+    original = _read_text(path)
+    existing = _parse(original, path).get(key)
+    if not isinstance(existing, list) or not any(v in existing for v in values):
+        return False
+    remaining = [v for v in existing if v not in values]
+    if drop_if is not None and remaining == drop_if:
+        return remove_top_level_key(path, key)
+    lines = original.splitlines(keepends=True)
+    span = _top_level_span(lines, key)
+    if span is None:
+        raise TomlEditError(f"{path}: cannot locate top-level {key}")
+    new = "".join(lines[: span[0]] + [f"{key} = {_render_value(remaining)}\n"] + lines[span[1] :])
+    if _parse(new, path).get(key) != remaining:
+        raise TomlEditError(f"{path}: {key} did not round-trip")
+    _atomic_write(path, new)
+    return True

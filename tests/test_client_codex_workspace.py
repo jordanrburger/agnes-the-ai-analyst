@@ -12,6 +12,7 @@ from tests._cli import CliRunner
 @pytest.fixture(autouse=True)
 def _isolated_codex_home(tmp_path, monkeypatch):
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "agnes-config"))
 
 
 def test_split_instructions_keeps_imports_in_claude_md():
@@ -93,6 +94,75 @@ def test_root_marker_created_above_existing_tables(tmp_path):
     d = tomllib.loads(p.read_text())
     assert d["project_root_markers"] == [".git", ".agnes/workspace.json"] and d["mcp_servers"]["x"]["command"] == "/x"
     assert p.read_text().endswith('[mcp_servers.x]\ncommand = "/x"\n')
+
+
+def test_removing_the_root_marker_restores_the_config_byte_for_byte(tmp_path):
+    p = tmp_path / "config.toml"
+    original = 'model = "mine"\n'
+    p.write_text(original)
+    W.ensure_root_marker(p)
+    assert W.remove_root_marker(p).state == "removed"
+    assert p.read_text() == original
+    assert W.remove_root_marker(p).state == "ok"
+
+
+def test_removing_the_root_marker_keeps_markers_the_user_added(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text('project_root_markers = [".git", ".hg"]\n\n[other]\nk = 1\n')
+    W.ensure_root_marker(p)
+    W.remove_root_marker(p)
+    assert p.read_text() == 'project_root_markers = [".git", ".hg"]\n\n[other]\nk = 1\n'
+
+
+def test_removing_the_root_marker_above_tables_restores_the_config(tmp_path):
+    p = tmp_path / "config.toml"
+    original = '# mine\n[mcp_servers.x]\ncommand = "/x"\n'
+    p.write_text(original)
+    W.ensure_root_marker(p)
+    W.remove_root_marker(p)
+    assert p.read_text() == original
+
+
+def test_a_malformed_config_is_left_alone_when_removing_the_root_marker(tmp_path):
+    p = tmp_path / "config.toml"
+    W.ensure_root_marker(p)
+    p.write_text("[broken\n")
+    assert W.remove_root_marker(p).state == "error"
+    assert p.read_text() == "[broken\n"
+
+
+def test_a_root_marker_the_user_already_had_survives_removal(tmp_path):
+    p = tmp_path / "config.toml"
+    original = 'project_root_markers = [".git", ".agnes/workspace.json", ".hg"]\n'
+    p.write_text(original)
+    W.ensure_root_marker(p)
+    assert W.remove_root_marker(p).state == "ok"
+    assert p.read_text() == original
+
+
+def test_a_user_who_spelled_out_the_git_default_keeps_it(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text('project_root_markers = [".git"]\n')
+    W.ensure_root_marker(p)
+    W.remove_root_marker(p)
+    assert p.read_text() == 'project_root_markers = [".git"]\n'
+
+
+def test_a_workspace_update_puts_the_marker_back_after_a_global_disable(tmp_path, monkeypatch):
+    from cli.commands.update import _step_codex_workspace
+
+    p = tmp_path / "config.toml"
+    monkeypatch.setattr("cli.clients.codex._config_path", lambda: p)
+    W.ensure_root_marker(p)
+    W.remove_root_marker(p)
+    assert "project_root_markers" not in tomllib.loads(p.read_text())
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    report: list[dict] = []
+    _step_codex_workspace(ws, report=report)
+    assert report[-1]["status"] == "ok", report
+    assert W.ROOT_MARKER in tomllib.loads(p.read_text())["project_root_markers"]
+    assert W.remove_root_marker(p).state == "removed"
 
 
 def test_marker_hazard_finds_home_marker(tmp_path, monkeypatch):
@@ -228,6 +298,44 @@ def test_update_leaves_a_user_owned_agents_md_alone(tmp_path):
     (tmp_path / "AGENTS.md").write_text("mine\n")
     _step_codex_workspace(tmp_path, report=[])
     assert (tmp_path / "AGENTS.md").read_text() == "mine\n"
+
+
+@pytest.mark.parametrize(
+    "original",
+    [
+        "@.claude/CLAUDE.local.md\n# A\n\nbody\n",
+        "# A\n@one.md\nmiddle\n@two.md\ntail",
+        "# A\n\nno trailing newline",
+    ],
+)
+def test_restore_returns_claude_md_byte_for_byte_whatever_the_import_order(tmp_path, original):
+    (tmp_path / "CLAUDE.md").write_text(original)
+    W._converge_instructions(tmp_path)
+    assert W.is_split((tmp_path / "CLAUDE.md").read_text())
+    W.restore_claude_md(tmp_path)
+    assert (tmp_path / "CLAUDE.md").read_text() == original
+    assert not (tmp_path / "AGENTS.md").exists() and not (tmp_path / ".agnes").exists()
+
+
+def test_restore_keeps_edits_made_to_agents_md_after_the_split(tmp_path):
+    (tmp_path / "CLAUDE.md").write_text("@.claude/CLAUDE.local.md\n# A\n")
+    W._converge_instructions(tmp_path)
+    (tmp_path / "AGENTS.md").write_text("# A\nedited\n")
+    W.restore_claude_md(tmp_path)
+    assert (tmp_path / "CLAUDE.md").read_text() == "# A\nedited\n@.claude/CLAUDE.local.md\n"
+
+
+def test_restore_after_a_date_only_refresh_returns_the_files_on_disk(tmp_path):
+    W.refresh_default_split(tmp_path, "@local.md\n# Notes 2026-10-06\n")
+    assert W.refresh_default_split(tmp_path, "@local.md\n# Notes 2026-10-07\n") == ("ok", "")
+    W.restore_claude_md(tmp_path)
+    assert (tmp_path / "CLAUDE.md").read_text() == "@local.md\n# Notes 2026-10-06\n"
+
+
+def test_restore_after_a_template_refresh_returns_the_refreshed_template(tmp_path):
+    W.refresh_default_split(tmp_path, "@i.md\n# New\n")
+    W.restore_claude_md(tmp_path)
+    assert (tmp_path / "CLAUDE.md").read_text() == "@i.md\n# New\n"
 
 
 def test_a_split_the_user_made_is_left_alone_on_removal(tmp_path):
