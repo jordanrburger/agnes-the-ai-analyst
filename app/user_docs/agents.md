@@ -230,6 +230,7 @@ agnes agent update <slug> --prompt-file prompt.txt --status ready
 agnes agent update <slug> --clear-model --clear-budget
 agnes chat <slug>                         # interactive terminal chat with the agent
 agnes chat <slug> --once "Summarise last week's churn"   # one prompt, then exit
+agnes chat --session <id> --once "And for last month?"   # one more message to an existing conversation
 printf 'Line one\nLine two' | agnes chat --session <id>   # piped input is sent as one message
 agnes chat --session <id> --jsonl         # machine mode for scripts: JSON lines on stdin and stdout
 agnes agent ask <slug> "Top 5 accounts by MRR?"          # one-shot answer
@@ -262,6 +263,15 @@ the turn finished, the conversation is kept instead, because the agent may still
 working on it. The error names the session: read what it saved with
 `agnes chat transcript <id>` before you send the prompt again, so an action the agent
 already took is not repeated.
+
+`agnes chat --session <id> --once "<prompt>"` sends one message to a conversation you
+already have and exits with the answer. It never opens a new conversation and never
+closes the existing one, whatever happens. If the agent is still working on an earlier
+message in that conversation, the command says so and exits without sending.
+
+**When an agent cannot be found.** If `agnes chat <slug>` or `agnes agent ask <slug>`
+answers `agent_not_found`, the agent may not exist, or you may not have access to it or
+to chat. If you expected it to be available, ask your admin to check your access.
 
 **Runs that wait too long are not started.** A background run, a scheduled run or a
 triggered run waits in a queue until the server has room for it. If it is still waiting

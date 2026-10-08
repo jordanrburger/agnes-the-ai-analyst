@@ -60,7 +60,7 @@ from cli.api_paths import encode_segment
 from cli.auth_errors import AuthError, emit
 from cli.client import AgnesTransportError, ApiSseError, api_get, api_post, api_post_sse
 from cli.client import api_delete as _sandbox_api_delete
-from cli.error_render import render_error
+from cli.error_render import agent_not_found_access_hint, render_error
 from cli.query_hints import chat_session_not_found_hint
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_get_stream, api_put_json
 
@@ -143,7 +143,9 @@ chat_app = typer.Typer(
         "idle sandbox reclaimed in the background; the next message still "
         "works but loses any in-sandbox state.\n\n"
         "agnes chat --session <id> resumes an existing session instead of "
-        "opening a new one. agnes chat sessions lists your conversations.\n\n"
+        'opening a new one; with --once "<prompt>" it sends that one message '
+        "to the session and exits, keeping the session. agnes chat sessions "
+        "lists your conversations.\n\n"
         "Piped stdin (not a terminal) is sent as ONE message, then the command "
         "exits: printf 'line one\\nline two' | agnes chat --session <id>\n\n"
         "--jsonl is the machine mode for scripts and other clients: JSON "
@@ -2069,9 +2071,6 @@ def _repl(
     if as_json and once is None:
         typer.echo("Error: --json only applies together with --once.", err=True)
         raise typer.Exit(2)
-    if session is not None and once is not None:
-        typer.echo("Error: --once cannot be combined with --session.", err=True)
-        raise typer.Exit(2)
 
     if jsonl:
         from cli.commands.chat_jsonl import (
@@ -2088,6 +2087,9 @@ def _repl(
             typer.echo(err[2], err=True)
             raise typer.Exit(1)
         assert body is not None
+        if once is not None:
+            _send_once(session, once, as_json=as_json, owned=False)
+            return
         if piped:
             _send_piped(session, owned=False)
             return
@@ -2098,6 +2100,9 @@ def _repl(
     session_id, err = _open_session(slug)
     if err is not None:
         typer.echo(err[2], err=True)
+        hint = agent_not_found_access_hint(err[0], err[1])
+        if hint is not None:
+            typer.echo(hint, err=True)
         raise typer.Exit(1)
     assert session_id is not None
 
@@ -2109,14 +2114,17 @@ def _repl(
         _run_interactive(session_id, slug, owned=True)
         return
 
+    _send_once(session_id, once, as_json=as_json, owned=True)
+
+
+def _send_once(session_id: str, text: str, *, as_json: bool, owned: bool) -> None:
     result: TurnResult | None = None
     try:
-        result = _send_turn(session_id, once, live_render=not as_json)
+        result = _send_turn(session_id, text, live_render=not as_json)
         exit_code = _single_turn_exit_code(result, as_json=as_json, session_id=session_id)
     finally:
-        if result is None or _turn_outcome(result) is not _TurnOutcome.UNKNOWN:
+        if owned and (result is None or _turn_outcome(result) is not _TurnOutcome.UNKNOWN):
             _best_effort_delete_session(session_id)
-
     if exit_code:
         raise typer.Exit(exit_code)
 

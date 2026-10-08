@@ -228,6 +228,19 @@ def credential_refusal_text(detail: Any, web_path: str | None = None) -> str | N
     return "\n".join(lines)
 
 
+AGENT_NOT_FOUND_ACCESS_HINT = (
+    "If you expected this agent to be available, ask your admin to check your access to the agent and to chat. "
+    "This error does not establish whether the agent exists."
+)
+
+
+def agent_not_found_access_hint(status_code: int, body: Any) -> str | None:
+    detail = _detail_dict(body)
+    if status_code == 404 and detail is not None and detail.get("code") == "agent_not_found":
+        return AGENT_NOT_FOUND_ACCESS_HINT
+    return None
+
+
 def _detail_dict(body: Any) -> dict | None:
     """Return ``body['detail']`` when it's a dict, else None."""
     if isinstance(body, dict):
