@@ -4,7 +4,7 @@ import type { AdminAgentRow } from './types'
 
 const OWNER_FACET: Record<AdminAgentRow['owner_state'], string> = {
   active: 'Active',
-  deactivated: 'Left',
+  deactivated: 'Deactivated',
   missing: 'Account gone',
   system: 'System',
   unknown: 'Unknown',
@@ -173,7 +173,7 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
           color="orange-inverse"
           title="Deactivated account — its agents, tokens and shares stay until an admin acts"
         >
-          Left
+          Deactivated
         </Badge>
       )}
       {row.owner_state === 'system' && (
@@ -203,6 +203,12 @@ function ReachCell({ row }: { row: AdminAgentRow }) {
     )
   }
   const { knowledge, plugins } = row.reach
+  const open = [
+    row.reach.tables_mode,
+    row.reach.plugins_mode,
+    row.reach.connections_mode,
+    row.reach.memory_mode,
+  ].filter((m) => m === 'all').length
   return (
     <>
       <span title="The owner narrowed this agent — a scope mode is pinned or something is attached; the agent reaches that subset of the owner's access">
@@ -211,7 +217,12 @@ function ReachCell({ row }: { row: AdminAgentRow }) {
       {knowledge || plugins ? (
         <small>
           {' · '}
-          {plural(knowledge, 'source', 'sources')}, {plural(plugins, 'tool', 'tools')}
+          {plural(knowledge, 'source', 'sources')},{' '}
+          {plural(plugins, 'skill or connection', 'skills and connections')}
+        </small>
+      ) : open > 0 ? (
+        <small title="Some areas use everything the owner can reach; nothing is attached in the others">
+          {' · open areas, nothing attached'}
         </small>
       ) : (
         <small title="A scope mode is pinned to a selection and nothing has been selected — on that axis the agent reaches nothing">

@@ -180,6 +180,12 @@ own reporting form instead, and it collects the same details.
 To follow up, open [My reports](/me/issues). It shows each report's status,
 any replies and the full comment thread, where you can add more details and attach up to five
 files to a comment (browse, drop them, or paste a screenshot).
+A comment can be formatted: select some text and a toolbar offers bold,
+italic, code, links, headings, lists, quotes and code blocks; Cmd/Ctrl+B and I
+work too, as does Markdown you type (`**bold**`, `- ` for a list). The box shows
+the formatting as you write, and Cmd/Ctrl+Enter sends the comment. A comment
+holds up to 8,000 characters; the counter under the box shows how many are
+used, and a longer comment cannot be sent.
 While a report is open and the page is in front, it checks for new replies
 every 10 seconds, so you need not reload, and a comment you are still writing
 stays put. Each file can be up to 50 MB. A file over 3.5 MB reaches support as a

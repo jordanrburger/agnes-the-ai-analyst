@@ -2503,3 +2503,93 @@ class TestCollectionGetBudget:
         }
         out = self._get(mod, detail, files_page)
         assert out["files_next_offset"] is None
+
+    def test_a_long_source_scope_never_crowds_out_the_files(self):
+        from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size
+
+        mod = _import_mod()
+        paths = [f"Shared Documents/00_Customers/Customer {i:04d} Holdings/Engagements" for i in range(2_000)]
+        detail = {
+            "id": "col_1",
+            "slug": "col-1",
+            "name": "00_Customers",
+            "description": "d",
+            "source": {
+                "type": "sharepoint",
+                "type_label": "SharePoint",
+                "connection_id": "conn-1",
+                "connection_name": "Corp SharePoint",
+                "connections": [{"id": "conn-1", "name": "Corp SharePoint"}],
+                "paths": paths,
+                "label": "SharePoint · Corp SharePoint · a, b (+1998 more)",
+            },
+        }
+        files = [
+            {
+                "file_id": f"cf_{i}",
+                "corpus_id": "col_1",
+                "filename": f"f{i}.pdf",
+                "sha256": "x",
+                "file_type": "pdf",
+                "size_bytes": 10,
+                "path": paths[i],
+                "processing_status": "ready",
+                "processing_detail": None,
+                "created_at": None,
+            }
+            for i in range(5)
+        ]
+        out = self._get(mod, detail, {"files": files, "total": 9_000, "limit": 5, "offset": 0})
+        assert wire_size(out) <= DEFAULT_SEARCH_MAX_CHARS
+        assert [f["file_id"] for f in out["files"]] == [f["file_id"] for f in files]
+        assert out["files_next_offset"] == 5
+        kept = out["source"]["paths"]
+        assert 0 < len(kept) < len(paths)
+        assert kept == paths[: len(kept)]
+        assert out["truncated_lists"]["source.paths"] == {"kept": len(kept), "total": len(paths)}
+        assert "source.paths" in out["truncated_note"]
+        assert "raise it" not in out["truncated_note"]
+
+
+class TestCollectionsListBudget:
+    def _list(self, mod, body):
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=_mock_resp(body))
+            return _run(mod.collections_list())
+
+    def test_small_listing_passes_through_untouched(self):
+        mod = _import_mod()
+        body = {"items": [{"id": "col_1", "name": "N", "source": None}]}
+        assert self._list(mod, body) == body
+
+    def test_a_long_source_scope_is_cut_to_a_prefix_and_every_collection_stays(self):
+        from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size
+
+        mod = _import_mod()
+        paths = [f"Shared Documents/00_Customers/Customer {i:04d} Holdings/Engagements" for i in range(2_000)]
+        items = [
+            {"id": "col_small", "name": "Uploads", "description": "d", "source": None},
+            {
+                "id": "col_big",
+                "name": "00_Customers",
+                "description": "d",
+                "source": {
+                    "type": "sharepoint",
+                    "type_label": "SharePoint",
+                    "connections": [{"id": f"conn_{i}", "name": f"Conn {i}"} for i in range(3)],
+                    "paths": paths,
+                    "label": "x",
+                },
+            },
+        ]
+        out = self._list(mod, {"items": items})
+        assert wire_size(out) <= DEFAULT_SEARCH_MAX_CHARS
+        assert [c["id"] for c in out["items"]] == ["col_small", "col_big"]
+        kept = out["items"][1]["source"]["paths"]
+        assert 0 < len(kept) < len(paths)
+        assert kept == paths[: len(kept)]
+        assert out["truncated"] is True
+        assert out["truncated_lists"]["items[1].source.paths"] == {"kept": len(kept), "total": len(paths)}
+        assert out["items"][1]["source"]["connections"] == items[1]["source"]["connections"]
+        assert "1 list(s)" in out["truncated_note"]

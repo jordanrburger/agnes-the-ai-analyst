@@ -145,6 +145,17 @@
       "verified_note": "GA. Requires a Slack app (directory-published or internal) authorized by a workspace admin \u2014 not a bare personal connect flow. Slack explicitly does not support SSE or Dynamic Client Registration."
     },
     {
+      "slug": "bigquery",
+      "name": "Google BigQuery",
+      "description": "Explore datasets and run SQL against BigQuery.",
+      "category": "Data & Analytics",
+      "endpoint": "https://bigquery.googleapis.com/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://docs.cloud.google.com/bigquery/docs/use-bigquery-mcp",
+      "verified_note": "Google's own first-party remote server. Needs the BigQuery MCP API enabled on the Google Cloud project and the connecting identity to hold BigQuery permissions; queries run (and are billed) as that identity."
+    },
+    {
       "slug": "keboola-azure-north-europe",
       "name": "Keboola (Azure North Europe)",
       "description": "Keboola's own MCP server on the Azure North Europe stack.",

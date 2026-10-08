@@ -8,3 +8,6 @@ export type AdminAgentShare = components['schemas']['AdminAgentShare']
 export type AgentShareHistory = components['schemas']['AgentShareHistory']
 export type AgentShareEvent = components['schemas']['AgentShareEvent']
 export type ShareDecision = 'approve' | 'reject'
+export type SharePreview = components['schemas']['SharePreview']
+export type SharePreviewItem = components['schemas']['SharePreviewItem']
+export type GroupMember = components['schemas']['MemberResponse']

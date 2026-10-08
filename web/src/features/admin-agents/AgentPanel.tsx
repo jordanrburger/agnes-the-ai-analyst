@@ -3,10 +3,10 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { FactList, SidePanel, StateView } from '../../patterns'
 import { formatDateTime, formatDay } from './format'
-import { PendingBlock, firstName, ownerLabel, type PendingActions } from './PendingBlock'
+import { PendingBlock, firstName, ownerLabel } from './PendingBlock'
 import type { AdminAgentRow, AdminAgentShare, AgentShareEvent, AgentShareHistory } from './types'
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="tw:flex tw:flex-col tw:gap-2">
       <h3 className="tw:m-0 tw:text-sm tw:font-semibold">{title}</h3>
@@ -15,16 +15,34 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
+const OPEN_AREAS = [
+  ['tables_mode', 'data'],
+  ['plugins_mode', 'skills'],
+  ['connections_mode', 'connections'],
+  ['memory_mode', 'memory'],
+] as const
+
 export function reachSummary(row: AdminAgentRow): ReactNode {
   const { reach } = row
-  if (reach.kind === 'all') return `Everything ${firstName(row.owner_name)} can reach`
+  const owner = firstName(row.owner_name)
+  if (reach.kind === 'all') return `Everything ${owner} can reach`
+  const open = OPEN_AREAS.filter(([field]) => reach[field] === 'all').map(([, label]) => label)
   const parts: string[] = []
   const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
-  if (reach.knowledge_names.length > 0) parts.push(`Knowledge: ${reach.knowledge_names.join(', ')}`)
+  const lead = open.length > 0 ? 'Also attached' : null
+  if (reach.knowledge_names.length > 0)
+    parts.push(`${lead ?? 'Knowledge'}: ${reach.knowledge_names.join(', ')}`)
   else if (reach.knowledge > 0)
     parts.push(counted(reach.knowledge, 'knowledge source', 'knowledge sources'))
-  if (reach.plugin_names.length > 0) parts.push(`Tools: ${reach.plugin_names.join(', ')}`)
-  else if (reach.plugins > 0) parts.push(counted(reach.plugins, 'tool', 'tools'))
+  if (reach.plugin_names.length > 0)
+    parts.push(`${lead ?? 'Skills and connections'}: ${reach.plugin_names.join(', ')}`)
+  else if (reach.plugins > 0)
+    parts.push(counted(reach.plugins, 'skill or connection', 'skills and connections'))
+  const everything =
+    open.length > 0
+      ? `All of ${owner}’s ${open.length < 2 ? open.join('') : `${open.slice(0, -1).join(', ')} and ${open[open.length - 1]}`}`
+      : null
+  if (everything) parts.unshift(everything)
   if (parts.length === 0) return 'Nothing attached yet, so it reaches nothing.'
   return (
     <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
@@ -41,7 +59,7 @@ export function grantedHow(share: AdminAgentShare): string {
   return 'shared directly'
 }
 
-function ShareLine({ share }: { share: AdminAgentShare }) {
+export function ShareLine({ share }: { share: AdminAgentShare }) {
   const day = formatDay(share.granted_at)
   const meta = [
     share.granted_by ? `Granted by ${share.granted_by}` : 'Granted',
@@ -113,19 +131,25 @@ function HistoryItem({ event, ownerName }: { event: AgentShareEvent; ownerName: 
   )
 }
 
-function History({
+export function History({
   query,
   ownerName,
+  exclude,
 }: {
   query: UseQueryResult<AgentShareHistory>
   ownerName: string
+  exclude?: (event: AgentShareEvent) => boolean
 }) {
   if (query.isPending) return <StateView state="loading" message="Loading history…" />
   if (query.isError)
     return (
       <StateView state="failed" message={`Could not load the history: ${query.error.message}`} />
     )
-  const { events } = query.data
+  // Oldest first, so it reads as a story; an ask sorts before its decision when they tie.
+  const rank = (e: AgentShareEvent) => (e.kind === 'requested' ? 0 : 1)
+  const events = query.data.events
+    .filter((e) => !exclude?.(e))
+    .sort((a, b) => (a.at ?? '').localeCompare(b.at ?? '') || rank(a) - rank(b))
   if (events.length === 0)
     return (
       <StateView
@@ -149,13 +173,10 @@ function History({
 export interface AgentPanelProps {
   row: AdminAgentRow | null
   history: UseQueryResult<AgentShareHistory>
-  pending: PendingActions
   onClose: () => void
-  /** Decision dialogs: rendered inside the panel so they stack above it. */
-  dialogs: ReactNode
 }
 
-export function AgentPanel({ row, history, pending, onClose, dialogs }: AgentPanelProps) {
+export function AgentPanel({ row, history, onClose }: AgentPanelProps) {
   const owner = row ? ownerLabel(row) : ''
   return (
     <SidePanel
@@ -181,12 +202,7 @@ export function AgentPanel({ row, history, pending, onClose, dialogs }: AgentPan
             <Section title="Waiting for approval">
               <div className="tw:flex tw:flex-col tw:gap-2">
                 {row.pending_shares.map((request) => (
-                  <PendingBlock
-                    key={request.request_id}
-                    row={row}
-                    request={request}
-                    actions={pending}
-                  />
+                  <PendingBlock key={request.request_id} row={row} request={request} />
                 ))}
               </div>
             </Section>
@@ -209,7 +225,6 @@ export function AgentPanel({ row, history, pending, onClose, dialogs }: AgentPan
           </Section>
         </div>
       )}
-      {dialogs}
     </SidePanel>
   )
 }

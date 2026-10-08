@@ -6,11 +6,10 @@ from typing import Any
 
 from src.repositories.client_sessions_pg import Owner
 from src.service_accounts import HUMAN_KIND, is_service_account
+from src.session_telemetry.claude_code import is_claude_code
 from src.session_telemetry.codex import is_codex
 from src.session_telemetry.events import as_id
 from src.session_telemetry.otlp import LogRecord, Span
-
-_CLAUDE = "claude-code"
 
 
 @dataclass(frozen=True)
@@ -70,7 +69,7 @@ def _merge(found: dict[tuple[str, str], SessionClaims], claim: SessionClaims) ->
 def claims_from_logs(records: Iterable[LogRecord]) -> dict[tuple[str, str], SessionClaims]:
     found: dict[tuple[str, str], SessionClaims] = {}
     for record in records:
-        if record.service == _CLAUDE:
+        if is_claude_code(record.service):
             sid, client = as_id(record.attrs.get("session.id")), "claude_code"
         elif is_codex(record.service):
             sid, client = as_id(record.attrs.get("conversation.id")), "codex"
@@ -85,7 +84,7 @@ def claims_from_spans(spans: Iterable[Span]) -> dict[tuple[str, str], SessionCla
     found: dict[tuple[str, str], SessionClaims] = {}
     for span in spans:
         sid = as_id(span.attrs.get("session.id"))
-        if span.service == _CLAUDE and sid:
+        if is_claude_code(span.service) and sid:
             _merge(found, _claim("claude_code", sid, span.attrs, span.resource))
     return found
 

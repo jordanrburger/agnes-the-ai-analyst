@@ -278,7 +278,7 @@
   function agentNoteLines(opts) {
     var lines = [];
     if (opts.approvalRequired) lines.push("An admin approves each new group. You'll get a notification when they decide.");
-    lines.push("People in these groups can chat with this agent. They can't see or change its setup.");
+    lines.push("People in these groups can chat with this agent and read how it's set up. They can't change it.");
     lines.push('It answers with your data access, limited to what you attached.');
     if (opts.draft) lines.push({ warn: true, text: 'This agent is still a draft. People you share it with will see it as a draft.' });
     return lines;

@@ -81,6 +81,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from contextvars import ContextVar
 from typing import Any
 
 from src.ingest.embeddings import embed_query, embedding_capability
@@ -259,6 +260,23 @@ def _tokenize(text: str) -> list[str]:
     return _TOKEN_RE.findall((text or "").lower())
 
 
+_TOKEN_MEMO: ContextVar[dict[str, tuple[list[str], frozenset[str]]] | None] = ContextVar("_TOKEN_MEMO", default=None)
+
+
+def _tokens(text: str) -> tuple[list[str], frozenset[str]]:
+    key = text or ""
+    memo = _TOKEN_MEMO.get()
+    if memo is not None:
+        hit = memo.get(key)
+        if hit is not None:
+            return hit
+    token_list = _tokenize(key)
+    entry = (token_list, frozenset(token_list))
+    if memo is not None:
+        memo[key] = entry
+    return entry
+
+
 def _idf(doc_freq: int, n_candidates: int) -> float:
     """Smoothed IDF: ``ln((N+1)/(df+1)) + 1`` — always positive, never divides
     by zero, and degrades to a flat 1.0 weight for a term present in every
@@ -305,8 +323,9 @@ def _lexical_scores(q_terms: set[str], texts: list[str]) -> list[float]:
     n = len(texts)
     if not q_terms or n == 0:
         return [0.0] * n
-    token_lists = [_tokenize(t) for t in texts]
-    tokensets = [set(tl) for tl in token_lists]
+    entries = [_tokens(t) for t in texts]
+    token_lists = [tl for tl, _ts in entries]
+    tokensets = [ts for _tl, ts in entries]
     idf = {term: _idf(sum(1 for toks in tokensets if term in toks), n) for term in q_terms}
     total_mass = sum(idf.values()) or 1.0
     out: list[float] = []
@@ -645,7 +664,7 @@ def apply_filename_fallback(
         return top, confidence, set()
 
     def _cover(text: str) -> float:
-        return len(q_terms & set(_tokenize(text or ""))) / len(q_terms)
+        return len(q_terms & _tokens(text)[1]) / len(q_terms)
 
     # Over EVERY candidate, not just the `k` rows `rank_chunks` kept: a
     # passage that explains the whole question but ranked k+1 would otherwise
@@ -723,7 +742,7 @@ def _lexical_shortlist_ids(chunks: list[dict[str, Any]], query: str, *, limit: i
     return {chunks[i].get("id") for i in ranked[:limit]}
 
 
-def search_with_meta(
+def _search_with_meta(
     corpus_ids: list[str],
     query: str,
     *,
@@ -954,6 +973,20 @@ def search_with_meta(
         "cap": cap if truncated else None,
         "truncated_source": truncated_source,
     }
+
+
+def search_with_meta(
+    corpus_ids: list[str],
+    query: str,
+    *,
+    k: int = 10,
+    path_prefix: str | None = None,
+) -> dict[str, Any]:
+    reset = _TOKEN_MEMO.set({})
+    try:
+        return _search_with_meta(corpus_ids, query, k=k, path_prefix=path_prefix)
+    finally:
+        _TOKEN_MEMO.reset(reset)
 
 
 def search(
