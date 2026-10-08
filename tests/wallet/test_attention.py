@@ -388,6 +388,7 @@ def test_classification_table():
         "wallet.low_balance",
         "wallet.scan_halted",
         "wallet.rpc_mismatch",
+        "wallet.balance_shortfall",
         "access.delivery_unrecoverable",
         "access.low_balance",
     }

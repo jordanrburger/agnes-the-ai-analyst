@@ -1197,6 +1197,14 @@ class WalletPgRepository:
         with self._engine.begin() as conn:
             return _upsert_open_notice(conn, notice)
 
+    def open_notice_payload(self, dedupe_key: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text("SELECT payload FROM wallet_notices WHERE dedupe_key = :key AND resolved_at IS NULL"),
+                {"key": dedupe_key},
+            ).first()
+        return dict(row.payload) if row is not None and row.payload is not None else None
+
     def usage_for(self, *, since: datetime | None = None, until: datetime | None = None, **scope: Any) -> Usage:
         with self._engine.connect() as conn:
             return _usage(conn, scope, since, until)

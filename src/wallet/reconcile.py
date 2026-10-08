@@ -18,7 +18,13 @@ from src.wallet.merchants import canonical_origin
 from src.wallet.notice_recovery import resolve_recovered, sweep_recovered
 from src.wallet.notices import GRANT_RECIPIENTS, deliver_pending
 from src.wallet.refusals import Refusal, WalletRefused
-from src.wallet.shortfall import observe_balance, physical_balances, shortfall_dedupe_key, shortfall_payload
+from src.wallet.shortfall import (
+    BalanceObservation,
+    observe_balance,
+    physical_balances,
+    shortfall_dedupe_key,
+    shortfall_payload,
+)
 from src.wallet.units import usd_to_atomic
 
 logger = logging.getLogger(__name__)
@@ -136,7 +142,7 @@ def _balance_shortfalls(
                 )
                 if repo.upsert_open_notice(draft):
                     report.notices_enqueued += 1
-            elif observation.status == "ok":
+            elif observation.status == "ok" and not _older_than_incident(repo, observation):
                 resolve_recovered(
                     repo,
                     "wallet.balance_shortfall",
@@ -146,6 +152,14 @@ def _balance_shortfalls(
         except Exception:
             logger.exception("wallet-reconcile: balance check of wallet %s failed", wallet["id"])
             report.failures.append({"wallet_id": wallet["id"], "error": "balance_check_failed"})
+
+
+def _older_than_incident(repo: Any, observation: BalanceObservation) -> bool:
+    payload = repo.open_notice_payload(shortfall_dedupe_key(observation.network, observation.address))
+    if payload is None:
+        return False
+    seen = payload.get("block_number")
+    return isinstance(seen, int) and (observation.block_number is None or observation.block_number < seen)
 
 
 def _failure_code(exc: Exception) -> ScanFailure:
@@ -317,9 +331,7 @@ def _scan(
         except ChainUnavailable as exc:
             return cursor, exc
         try:
-            cursor = _ingest(
-                repo, wallet, cursor, to_block, events, now, report
-            )
+            cursor = _ingest(repo, wallet, cursor, to_block, events, now, report)
         except ScanContended:
             raise
         except Exception as exc:

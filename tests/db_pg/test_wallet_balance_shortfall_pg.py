@@ -248,6 +248,25 @@ def test_a_block_behind_the_scan_cursor_neither_alarms_nor_clears(env):
     assert len(_open(env)) == 1
 
 
+def test_an_observation_older_than_the_incident_does_not_clear_it(env):
+    _started(env, balance=60 * USD)
+    chain = env["chain"]
+    chain.add_block(20)
+    chain.finalized = 5
+    chain.latest = 20
+    _run(env)
+    assert _open(env)[0]["payload"]["block_number"] == 20
+    chain.add_block(10)
+    chain.finalized = 5
+    chain.latest = 10
+    _chain_balance(env, 100 * USD)
+    _run(env)
+    assert len(_open(env)) == 1
+    chain.latest = 20
+    _run(env)
+    assert _open(env) == []
+
+
 def test_an_unknown_observation_does_not_clear_an_incident(env):
     _started(env, balance=60 * USD)
     _run(env)
