@@ -220,21 +220,28 @@ def _stranded_reason(artifact: dict | None, requester: dict | None) -> str | Non
     return None
 
 
-def reconcile_open_notices(*, artifact_id: str | None = None, requester_user_id: str | None = None) -> None:
+def reconcile_open_notices(*, artifact_id: str | None = None, requester_user_id: str | None = None) -> int:
     from app.notifications import resolve_notifications
     from src.repositories import RequiresPostgresBackend, users_repo
 
+    closed = 0
     try:
         artifacts = _artifacts()
         users = users_repo()
-        for row in _repo().pending_in_scope(artifact_id=artifact_id, requester_user_id=requester_user_id):
+        for row in _repo().with_open_notice(artifact_id=artifact_id, requester_user_id=requester_user_id):
+            if row["status"] != "pending":
+                resolve_owner_notice(row["id"])
+                closed += 1
+                continue
             reason = _stranded_reason(artifacts.get(row["artifact_id"]), users.get_by_id(row["requester_user_id"]))
             if reason is not None:
                 resolve_notifications(_notice_key(row["id"]), reason)
+                closed += 1
     except RequiresPostgresBackend:
-        return
+        return 0
     except Exception:
         logger.warning("access-request: could not reconcile open notices", exc_info=True)
+    return closed
 
 
 def pending_request_ids(artifact_id: str) -> list[str]:

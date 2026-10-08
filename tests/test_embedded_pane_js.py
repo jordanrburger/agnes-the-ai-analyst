@@ -209,12 +209,15 @@ def test_a_successful_save_inside_the_page_tells_the_inbox_to_refresh():
         "await window.fetch('/api/fail', { method: 'POST' });"
         "await window.fetch('/api/y');"
         "await window.fetch('https://elsewhere.test/api', { method: 'POST' });"
+        "await window.fetch(new URL('https://elsewhere.test/x'), { method: 'POST' });"
+        "await window.fetch({ url: 'https://elsewhere.test/r', method: 'POST' });"
+        "await window.fetch(new URL('/api/z', 'http://agnes.test'), { method: 'POST' });"
         "await new Promise((r) => setTimeout(r, 0));"
         "out.changed = posted.filter((p) => p.m.type === 'agnes:embedded-changed').length;"
         "console.log(JSON.stringify(out)); })();"
         "out.pending = true;"
     )
-    assert out.get("changed") == 1
+    assert out.get("changed") == 2
 
 
 def test_a_form_post_is_reported_after_the_page_reloads():

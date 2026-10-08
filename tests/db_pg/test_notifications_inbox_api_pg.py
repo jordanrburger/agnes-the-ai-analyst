@@ -397,7 +397,7 @@ def test_a_resolution_with_no_actor_is_left_alone_for_the_resolver(env):
     _add(env, env["admin"], "admin_queue", "k1")
     env["repo"].resolve("k1", "Deleted", env["admin"]["id"])
     item = c.get(_BASE, headers=env["admin_h"]).json()["items"][0]
-    assert item["resolution"] == "Deleted"
+    assert item["resolution"] == "Deleted" and item["resolved_by_you"] is True
 
 
 def test_a_rearmed_row_forgets_who_resolved_it(env):
