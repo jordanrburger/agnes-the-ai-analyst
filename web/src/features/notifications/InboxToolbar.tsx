@@ -16,6 +16,7 @@ import type { InboxTab } from './inboxSearch'
 const ORDERING_ITEMS: SelectItem[] = ORDERINGS.map((o) => ({ value: o.value, label: o.label }))
 
 const HEADER_GAP = 8
+const ICON_SLOT = 30
 
 const VISUALLY_HIDDEN: CSSProperties = {
   position: 'absolute',
@@ -243,6 +244,8 @@ export function InboxToolbar({
 }: InboxToolbarProps) {
   const [row, setRow] = useState<HTMLElement | null>(null)
   const rowWidth = useElementWidth(row)
+  const markAllShown = tab === 'updates' && updatesCount > 0
+  const deleteReadShown = tab === 'updates' && showDeleteRead
   const titleEl = useRef<HTMLHeadingElement>(null)
   const tabsEl = useRef<HTMLDivElement>(null)
   const actionsEl = useRef<HTMLDivElement>(null)
@@ -258,14 +261,16 @@ export function InboxToolbar({
     const style = getComputedStyle(row)
     const inner =
       rowWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
+    const absentBulkButtons = (markAllShown ? 0 : 1) + (deleteReadShown ? 0 : 1)
     const needed =
       titleWidth.current +
       HEADER_GAP +
       tabsEl.current.getBoundingClientRect().width +
       HEADER_GAP +
-      actionsEl.current.getBoundingClientRect().width
+      actionsEl.current.getBoundingClientRect().width +
+      absentBulkButtons * ICON_SLOT
     setHideTitle(needed > inner)
-  }, [phone, row, rowWidth, hideTitle, tab, needsYouCount, updatesCount, showDeleteRead])
+  }, [phone, row, rowWidth, hideTitle, needsYouCount, updatesCount, markAllShown, deleteReadShown])
   const tabs = (
     <div
       ref={tabsEl}
@@ -328,7 +333,7 @@ export function InboxToolbar({
             flex: '0 0 auto',
           }}
         >
-          {tab === 'updates' && updatesCount > 0 && (
+          {markAllShown && (
             <Tooltip tooltip="Mark all as read" triggerAsChild>
               <Button
                 type="button"
@@ -343,7 +348,7 @@ export function InboxToolbar({
               </Button>
             </Tooltip>
           )}
-          {tab === 'updates' && showDeleteRead && (
+          {deleteReadShown && (
             <Tooltip tooltip="Delete all read" triggerAsChild>
               <Button
                 type="button"
