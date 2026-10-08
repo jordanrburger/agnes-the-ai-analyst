@@ -37,6 +37,8 @@ export function possessive(owner: string): string {
 export const plural = (n: number, one: string, many: string): string =>
   `${n} ${n === 1 ? one : many}`
 
+export const memoryAreas = (n: number): string => plural(n, 'memory area', 'memory areas')
+
 // ---------------------------------------------------------------------------
 // The “If you approve” lines: one source for the panel and the confirm dialog.
 // ---------------------------------------------------------------------------
@@ -191,7 +193,7 @@ function changeLine(summary: Summary, reasons: string[]): SummaryLine {
 function newLine(item: ShareRequest, summary: Summary): SummaryLine {
   const na = summary.new_access
   const group = audienceName(item.request)
-  const memory = na.memory_count > 0 ? `, plus ${na.memory_count} memory` : ''
+  const memory = na.memory_count > 0 ? `, plus ${memoryAreas(na.memory_count)}` : ''
   const base = { icon: 'plus', tone: null } as const
   if (item.request.is_everyone)
     return {
@@ -220,7 +222,7 @@ function newLine(item: ShareRequest, summary: Summary): SummaryLine {
       segs: [
         bold('Nothing new.'),
         plain(
-          ` ${group} already has everything it uses${na.memory_count > 0 ? `; ${na.memory_count} memory can’t be checked` : ''}`,
+          ` ${group} already has everything it uses${na.memory_count > 0 ? `; ${memoryAreas(na.memory_count)} can’t be checked` : ''}`,
         ),
       ],
     }
@@ -235,9 +237,14 @@ function newLine(item: ShareRequest, summary: Summary): SummaryLine {
   }
 }
 
-/** The lines, in a fixed order: who, (scope when open-ended), whose login, can change, then
-    new access. Without the preview, only what the inventory row already says. */
-export function summaryLines(item: ShareRequest, preview: SharePreview | undefined): SummaryLine[] {
+/** The lines, in a fixed order: who, (scope when open-ended), whose login, can change. The
+    confirm dialog, which has no list under it, adds new access with `withNew`. Without the
+    preview, only what the inventory row already says. */
+export function summaryLines(
+  item: ShareRequest,
+  preview: SharePreview | undefined,
+  { withNew = false }: { withNew?: boolean } = {},
+): SummaryLine[] {
   const reasons = preview?.severity_reasons ?? item.request.severity_reasons ?? []
   const summary = preview?.summary
   const lines: SummaryLine[] = [whoLine(item, summary, reasons)]
@@ -254,7 +261,7 @@ export function summaryLines(item: ShareRequest, preview: SharePreview | undefin
   if (open) lines.push(scopeLine(item, openAreas, summary?.new_access.new_count, reasons))
   if (!summary) return lines
   lines.push(loginLine(item, summary, reasons), changeLine(summary, reasons))
-  if (!open) lines.push(newLine(item, summary))
+  if (withNew && !open) lines.push(newLine(item, summary))
   return lines
 }
 
@@ -273,7 +280,7 @@ export function lowSentence(summary: Summary): string {
     )
   }
   if (summary.can_change && summary.can_change.length === 0) out.push('Read-only.')
-  if (na.memory_count > 0) out.push(`${na.memory_count} memory can’t be checked.`)
+  if (na.memory_count > 0) out.push(`${memoryAreas(na.memory_count)} can’t be checked.`)
   return out.join(' ')
 }
 
@@ -301,8 +308,10 @@ export const isOpenEnded = (preview: SharePreview): boolean =>
   preview.is_everyone || preview.summary.new_access.open_ended
 
 export interface Tier2 {
-  /** “New for Sales Ops”, or “What it reaches today” when the request is open-ended. */
+  /** “New for Sales Ops”, or “What Everyone could reach” when the request is open-ended. */
   heading: string
+  /** The count beside the heading: “9”, or “82 today” when the request is open-ended. */
+  countLabel: string
   count: number
   items: SharePreviewItem[]
   /** Rows the server did not send (an open area cut at its display cap). */
@@ -314,19 +323,66 @@ export function tier2(preview: SharePreview, group: string): Tier2 {
   const rows = preview.items.filter((i) => i.type !== 'memory_domain')
   if (isOpenEnded(preview)) {
     return {
-      heading: 'What it reaches today',
+      heading: `What ${group} could reach`,
+      countLabel: `${na.total_count} today`,
       count: na.total_count,
       items: sortItems(rows),
       unlisted: Math.max(0, na.total_count - rows.length),
     }
   }
   const fresh = rows.filter((i) => i.group_has === false)
+  const count = na.new_count ?? fresh.length
   return {
     heading: `New for ${group}`,
-    count: na.new_count ?? fresh.length,
+    countLabel: String(count),
+    count,
     items: sortItems(fresh),
     unlisted: 0,
   }
+}
+
+export type GroupKey = 'connection' | 'data' | 'collection' | 'memory_domain' | 'skill'
+
+interface GroupSpec {
+  key: GroupKey
+  label: string
+  one: string
+  many: string
+}
+
+/** The fixed order of the type subheads in the list. */
+const GROUPS: readonly GroupSpec[] = [
+  { key: 'connection', label: 'Connections', one: 'connection', many: 'connections' },
+  { key: 'data', label: 'Data', one: 'data', many: 'data' },
+  { key: 'collection', label: 'Collections', one: 'collection', many: 'collections' },
+  { key: 'memory_domain', label: 'Memory', one: 'memory area', many: 'memory areas' },
+  { key: 'skill', label: 'Skills', one: 'skill', many: 'skills' },
+]
+
+const groupKeyOf = (type: SharePreviewItem['type']): GroupKey =>
+  type === 'data_package' || type === 'table' ? 'data' : type
+
+export interface ItemGroup extends GroupSpec {
+  items: SharePreviewItem[]
+}
+
+/** A group with more rows than this folds to `GROUP_SHOWN` of them. */
+export const GROUP_COLLAPSE_OVER = 5
+export const GROUP_SHOWN = 3
+
+/** The rows by type in the fixed order; risky first, then A–Z, inside each. */
+export function groupItems(rows: readonly SharePreviewItem[]): ItemGroup[] {
+  const sorted = sortItems(rows)
+  return GROUPS.map((g) => ({
+    ...g,
+    items: sorted.filter((i) => groupKeyOf(i.type) === g.key),
+  })).filter((g) => g.items.length > 0)
+}
+
+/** “3 connections · 9 data · 4 collections”; only when the list holds two types or more. */
+export function composition(groups: readonly ItemGroup[]): string | null {
+  if (groups.length < 2) return null
+  return groups.map((g) => `${g.items.length} ${g.items.length === 1 ? g.one : g.many}`).join(' · ')
 }
 
 /** Already held by the group (never for Everyone). */
@@ -343,45 +399,57 @@ export function uncheckedItems(preview: SharePreview): SharePreviewItem[] {
   )
 }
 
-export const TYPE_WORD: Record<SharePreviewItem['type'], string> = {
-  data_package: 'Data',
-  table: 'Data',
-  collection: 'Collection',
-  memory_domain: 'Memory',
-  skill: 'Skill',
-  connection: 'Connection',
-}
-
 export function naturalSort(names: readonly string[]): string[] {
   return [...names].sort((a, b) =>
     a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }),
   )
 }
 
+export interface Risk {
+  text: string
+  /** “Changes data” is red whatever the request’s severity; the others follow it. */
+  change: boolean
+}
+
+export interface TablesMeta {
+  label: string
+  /** The first three names, naturally sorted. */
+  sample: string
+  /** Every name, naturally sorted. */
+  names: string[]
+  /** More tables than the sample shows: the label becomes a button. */
+  expandable: boolean
+}
+
 export interface ItemMeta {
-  /** Risk words, shown in the danger colour at the start of the line. */
-  risks: string[]
+  risks: Risk[]
+  tables: TablesMeta | null
   text: string
 }
 
-/** The row's meta line: a package names its first three tables, a connection says whose login
-    and how many tools. */
+/** The row's meta line: a package says how many tables and names the first three, a connection
+    says whose login and how many tools. */
 export function itemMeta(item: SharePreviewItem, owner: string): ItemMeta {
-  const risks: string[] = []
-  if (item.acts_as_owner) risks.push(`As ${owner}`)
-  if (item.can_change_data) risks.push('Changes data')
+  const risks: Risk[] = []
+  if (item.acts_as_owner) risks.push({ text: `As ${owner}`, change: false })
+  if (item.can_change_data) risks.push({ text: 'Changes data', change: true })
   const parts: string[] = []
+  let tables: TablesMeta | null = null
   if (item.type === 'data_package' && item.tables && item.tables.length > 0) {
     const names = naturalSort(item.tables)
-    const n = item.table_count ?? names.length
-    const shown = names.slice(0, 3).join(', ')
-    parts.push(`${plural(n, 'table', 'tables')}: ${shown}${n > 3 ? ` and ${n - 3} more` : ''}`)
+    const n = Math.max(item.table_count ?? 0, names.length)
+    tables = {
+      label: plural(n, 'table', 'tables'),
+      sample: names.slice(0, 3).join(', '),
+      names,
+      expandable: n > 3,
+    }
   } else if (item.detail) parts.push(item.detail)
   if (item.type === 'connection') {
     if (item.uses_own_login_today) parts.push('they use it today as themselves')
     else if (item.shared_login) parts.push('shared login')
   }
-  return { risks, text: parts.join(' · ') }
+  return { risks, tables, text: parts.join(' · ') }
 }
 
 // ---------------------------------------------------------------------------
@@ -416,10 +484,10 @@ export function memberView(members: readonly Member[], ownerId: string | null): 
 export const SMALL_GROUP = 10
 export const MEMBER_PEEK = 5
 
-/** The most rows the new list shows before “Show all”. */
-export const TIER2_SHOWN = 8
-
-/** “3 days ago”; “just now” inside the first hour. */
-export function agoText(ms: number, age: string): string {
-  return ms < 3_600_000 ? 'just now' : `${age} ago`
+/** “just now” inside the first hour, then “3 hours ago”, “2 days ago”. */
+export function agoText(ms: number): string {
+  const hours = Math.floor(ms / 3_600_000)
+  if (hours < 1) return 'just now'
+  if (hours < 24) return `${plural(hours, 'hour', 'hours')} ago`
+  return `${plural(Math.floor(hours / 24), 'day', 'days')} ago`
 }

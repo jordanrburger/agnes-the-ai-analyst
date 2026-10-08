@@ -37,10 +37,11 @@ export function useSharePreview(
   client: Client,
   agentId: string | null,
   groupId: string | null | undefined,
+  all = false,
 ) {
   return useQuery({
-    queryKey: [...SHARE_QUERY_KEY, 'preview', agentId, groupId],
-    queryFn: () => client.sharePreview(agentId ?? '', groupId ?? ''),
+    queryKey: [...SHARE_QUERY_KEY, 'preview', agentId, groupId, ...(all ? ['all'] : [])],
+    queryFn: () => client.sharePreview(agentId ?? '', groupId ?? '', all),
     enabled: agentId !== null && !!groupId,
     retry: false,
   })

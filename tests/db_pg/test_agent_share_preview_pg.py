@@ -55,6 +55,31 @@ def test_share_preview_resolves_items_on_both_backends(tmp_path, monkeypatch, pg
     assert forbidden.status_code == 403
 
 
+@pytest.mark.parametrize("backend", ["pg", "duckdb"])
+def test_share_preview_all_lifts_the_open_area_cap(tmp_path, monkeypatch, pg_engine, backend):
+    import app.services.agent_share_preview as svc
+    from src.repositories import agents_repo, data_packages_repo, resource_grants_repo
+
+    make = _pg_client if backend == "pg" else _duckdb_client
+    client, admin_token = make(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    _world(client, env)
+    pkg2 = data_packages_repo().create(
+        name="Ops", slug="ops", description=None, icon=None, color=None, created_by="owner1"
+    )
+    resource_grants_repo().create(env["group_id"], "data_package", pkg2, assigned_by="owner1")
+    agents_repo().update("agent-pv", tables_mode="all")
+    monkeypatch.setattr(svc, "EVERYTHING_CAP", 1)
+
+    url = f"/api/admin/agents/agent-pv/share-preview?group_id={env['group_id']}"
+    capped = client.get(url, headers=_auth(admin_token)).json()
+    assert len(capped["items"]) == 1
+    assert capped["truncated"] == {"data": 1}
+    full = client.get(url + "&all=1", headers=_auth(admin_token)).json()
+    assert len(full["items"]) == 2
+    assert full["truncated"] == {}
+
+
 def test_list_row_and_panel_agree_on_counts_severity_and_people(tmp_path, monkeypatch, pg_engine):
     """The inventory's pending row and the share preview come from one
     definition, so the numbers the list, the panel and the dialog show match."""

@@ -91,7 +91,7 @@ let decided: { id: string; body: unknown }[]
 let failWith: number | null
 let failDetail = 'nope'
 let historyEvents: unknown[] = []
-let preview: (agentId: string, groupId: string) => Response
+let preview: (agentId: string, groupId: string, all: boolean) => Response
 let members: unknown[] | number = []
 
 const item = (extra: Obj) => ({
@@ -373,7 +373,8 @@ beforeEach(() => {
   failWith = null
   failDetail = 'nope'
   historyEvents = []
-  preview = (_agent, groupId) => json((previews[groupId.replace('g-', '')] ?? reviewPreview)())
+  preview = (_agent, groupId, _all) =>
+    json((previews[groupId.replace('g-', '')] ?? reviewPreview)())
   members = []
   toasts.length = 0
   vi.stubGlobal('appToast', (opts: { msg: string }) => toasts.push(opts.msg))
@@ -384,7 +385,11 @@ beforeEach(() => {
     if (req.method === 'GET' && pathname.endsWith('/sharing-history'))
       return json({ events: historyEvents })
     if (req.method === 'GET' && pathname.endsWith('/share-preview'))
-      return preview(pathname.split('/')[4]!, new URL(req.url).searchParams.get('group_id')!)
+      return preview(
+        pathname.split('/')[4]!,
+        new URL(req.url).searchParams.get('group_id')!,
+        new URL(req.url).searchParams.has('all'),
+      )
     if (req.method === 'GET' && /^\/api\/admin\/groups\/[^/]+\/members$/.test(pathname))
       return typeof members === 'number' ? json({ detail: 'down' }, members) : json(members)
     if (req.method === 'PATCH' && pathname.startsWith('/api/admin/share-requests/')) {
@@ -401,6 +406,7 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
+  window.history.replaceState(null, '', '/')
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -707,18 +713,20 @@ describe('Review panel', () => {
   it('Review state: header, one shaded “If you approve” block, a flat new list, folded reference', async () => {
     mount()
     const panel = await openFinance()
-    // Header: agent name, one sentence, severity pill.
     expect(within(panel).getByText('Monthly close checker')).toBeInTheDocument()
     expect(panel.querySelector('.side-panel__lead-sub')).toHaveTextContent(
-      'Dana Novak wants to share it with Finance · 3 days ago',
+      'Review · Dana Novak wants to share it with Finance · 3 days ago',
     )
-    expect(panel.querySelector('.side-panel__lead-end .sev')).toHaveAttribute('data-sev', 'review')
-    // Tier 1: four fixed lines in a fixed order.
+    expect(panel.querySelector('.rd-by .sev')).toHaveAttribute('data-sev', 'review')
+    expect(panel.querySelector('.side-panel__lead-end')).toBeNull()
+    const role = panel.querySelector('.rd-role')!
+    expect(role).toHaveTextContent('Checks the books.')
+    expect(role).toHaveAttribute('title', 'Checks the books.')
     const lines = within(panel).getByTestId('approval-lines')
     expect(within(lines).getByText('If you approve')).toBeInTheDocument()
     expect(
       Array.from(lines.querySelectorAll('.rd-ln'), (l) => l.getAttribute('data-testid')),
-    ).toEqual(['line-who', 'line-login', 'line-change', 'line-new'])
+    ).toEqual(['line-who', 'line-login', 'line-change'])
     expect(within(lines).getByTestId('line-who')).toHaveTextContent(
       'Who12 people in Finance, and anyone added later',
     )
@@ -730,12 +738,10 @@ describe('Review panel', () => {
     expect(within(lines).getByTestId('line-change')).toHaveTextContent(
       'Can changeNothing. Everything is read-only.',
     )
-    expect(within(lines).getByTestId('line-new')).toHaveTextContent(
-      'New access2 things they can’t reach today, plus 1 memory',
-    )
-    // Tier 2: new for the group only, risky first, no area headers, no per-row status.
+    expect(within(panel).queryByText('New access')).toBeNull()
     const list = within(panel).getByTestId('review-new')
     expect(within(list).getByRole('heading', { name: /New for Finance/ })).toHaveTextContent('2')
+    expect(list.querySelector('.rd-comp')).toHaveTextContent('1 connection · 1 data')
     const rows = within(list).getAllByTestId('share-item')
     expect(rows.map((r) => r.querySelector('.rd-nm')?.textContent)).toEqual([
       'Tracker',
@@ -743,28 +749,31 @@ describe('Review panel', () => {
     ])
     expect(rows[0]).toHaveTextContent('As Dana · 2 read tools · they use it today as themselves')
     expect(rows[0]!.querySelector('em')).toHaveTextContent('As Dana')
-    expect(rows[0]).toHaveTextContent('Connection')
-    expect(rows[1]).toHaveTextContent('3 tables: fx_rates, gl_accounts, gl_entries')
-    expect(rows[1]).toHaveTextContent('Data')
-    expect(within(rows[1]!).getByRole('link', { name: 'Finance data' })).toHaveAttribute(
-      'href',
-      '/catalog/p/finance',
-    )
+    expect(rows[1]).toHaveTextContent('3 tables · fx_rates, gl_accounts, gl_entries')
+    expect(rows[1]!.querySelector('.rd-ty')).toBeNull()
+    const link = within(rows[1]!).getByRole('link', { name: 'Finance data' })
+    expect(link).toHaveAttribute('href', '/catalog/p/finance')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'))
     expect(panel.querySelector('.rv-grp, .rv-meter, .rv-aud, .rv-attn')).toBeNull()
     expect(within(panel).queryByText('Has it')).toBeNull()
-    // Tier 3: plain folded lines with counts; hidden when empty.
     const theirs = within(panel).getByRole('button', { name: /^Already theirs/ })
     expect(theirs).toHaveTextContent('1')
     expect(theirs).toHaveAttribute('aria-expanded', 'false')
-    expect(within(panel).getByRole('button', { name: /^Can’t be checked/ })).toHaveTextContent(
-      '1 memory',
-    )
+    const unverified = within(panel).getByRole('button', {
+      name: 'Not verified · 1 memory area',
+    })
     expect(within(panel).queryByRole('button', { name: /^Who uses it now/ })).toBeNull()
     expect(within(panel).queryByRole('button', { name: /^History/ })).toBeNull()
     await userEvent.click(theirs)
     expect(await within(panel).findByText('Keboola')).toBeInTheDocument()
-    // Metadata line and the footer.
-    expect(panel).toHaveTextContent('Checks the books. Ready. Dana is notified either way.')
+    await userEvent.click(unverified)
+    expect(
+      await within(panel).findByText('We can’t tell whether Finance already has these.'),
+    ).toBeInTheDocument()
+    expect(panel).not.toHaveTextContent('Ready')
+    expect(panel).not.toHaveTextContent('Checks the books. Ready')
+    expect(panel.parentElement).toHaveTextContent('Dana is notified either way.')
     expect(within(panel).getByRole('button', { name: 'Decline…' })).toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: 'Approve…' })).toBeInTheDocument()
   })
@@ -780,7 +789,7 @@ describe('Review panel', () => {
     expect(tracker.querySelector('[data-kind-tile="group"]')).not.toBeNull()
   })
 
-  it('lists eight new things, then “Show all N”', async () => {
+  it('folds a type with more than five rows to three, and names the rest', async () => {
     const many = Array.from({ length: 11 }, (_, n) =>
       item({ id: `x${n}`, name: `Item ${String(n).padStart(2, '0')}`, href: null }),
     )
@@ -797,15 +806,186 @@ describe('Review panel', () => {
     mount()
     const panel = await openFinance()
     const list = within(panel).getByTestId('review-new')
-    expect(within(list).getAllByTestId('share-item')).toHaveLength(8)
-    await userEvent.click(within(list).getByRole('button', { name: 'Show all 11' }))
+    expect(within(list).getAllByTestId('share-item')).toHaveLength(3)
+    await userEvent.click(within(list).getByRole('button', { name: 'Show 8 more data' }))
     expect(within(list).getAllByTestId('share-item')).toHaveLength(11)
+  })
+
+  it('groups the list by type in a fixed order, risky first then A–Z, with a count each', async () => {
+    const rows = [
+      item({ type: 'skill', area: 'skills', id: 's1', name: 'SQL helper', href: null }),
+      item({ type: 'collection', area: 'data', id: 'k1', name: 'Policies', href: null }),
+      item({ id: 'p1', name: 'Zeta data', href: null }),
+      item({ id: 'p2', name: 'Alpha data', href: null }),
+      item({ type: 'connection', area: 'connections', id: 'c1', name: 'Tracker', href: null }),
+      item({
+        type: 'connection',
+        area: 'connections',
+        id: 'c2',
+        name: 'Zendesk',
+        href: null,
+        acts_as_owner: true,
+      }),
+    ]
+    preview = () =>
+      json(
+        reviewPreview({
+          items: rows,
+          summary: {
+            ...SUMMARY,
+            new_access: { ...SUMMARY.new_access, new_count: 6, has_count: 0, total_count: 6 },
+          },
+        }),
+      )
+    mount()
+    const panel = await openFinance()
+    const list = within(panel).getByTestId('review-new')
+    const heads = Array.from(list.querySelectorAll('.rd-grp__h'), (h) => h.textContent)
+    expect(heads).toEqual(['Connections 2', 'Data 2', 'Collections 1', 'Skills 1'])
+    expect(
+      within(list)
+        .getAllByTestId('share-item')
+        .map((r) => r.querySelector('.rd-nm')?.textContent),
+    ).toEqual(['Zendesk', 'Tracker', 'Alpha data', 'Zeta data', 'Policies', 'SQL helper'])
+    expect(list.querySelector('.rd-comp')).toHaveTextContent(
+      '2 connections · 2 data · 1 collection · 1 skill',
+    )
+  })
+
+  it('opens the full list of a package’s tables from its “N tables” button', async () => {
+    const names = Array.from({ length: 24 }, (_, n) => `table_${n + 1}`)
+    preview = () =>
+      json(
+        reviewPreview({
+          items: [item({ tables: names, table_count: 24, href: null })],
+          summary: {
+            ...SUMMARY,
+            new_access: { ...SUMMARY.new_access, new_count: 1, has_count: 0, total_count: 1 },
+          },
+        }),
+      )
+    mount()
+    const panel = await openFinance()
+    const row = within(panel).getByTestId('share-item')
+    expect(row).toHaveTextContent('24 tables · table_1, table_2, table_3')
+    const button = within(row).getByRole('button', { name: '24 tables' })
+    await userEvent.click(button)
+    const listbox = await screen.findByTestId('tables-list')
+    const items = Array.from(listbox.querySelectorAll('li'), (li) => li.textContent)
+    expect(items).toHaveLength(24)
+    expect(items.slice(0, 3)).toEqual(['table_1', 'table_2', 'table_3'])
+    expect(items.at(-1)).toBe('table_24')
+    const filter = screen.getByRole('textbox', { name: 'Filter tables' })
+    await userEvent.type(filter, 'table_2')
+    expect(Array.from(listbox.querySelectorAll('li'), (li) => li.textContent)).toEqual([
+      'table_2',
+      'table_20',
+      'table_21',
+      'table_22',
+      'table_23',
+      'table_24',
+    ])
+  })
+
+  it('opens the tables list on hover, and inline under the row on a touch screen', async () => {
+    const names = Array.from({ length: 8 }, (_, n) => `t${n + 1}`)
+    preview = () =>
+      json(
+        reviewPreview({
+          items: [item({ tables: names, table_count: 8, href: null })],
+          summary: {
+            ...SUMMARY,
+            new_access: { ...SUMMARY.new_access, new_count: 1, has_count: 0, total_count: 1 },
+          },
+        }),
+      )
+    mount()
+    const panel = await openFinance()
+    const row = within(panel).getByTestId('share-item')
+    await userEvent.hover(within(row).getByRole('button', { name: '8 tables' }))
+    expect(await screen.findByTestId('tables-list')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Filter tables' })).toBeNull()
+  })
+
+  it('on a touch screen the same button expands the list under the row', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(hover: none)',
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    const names = Array.from({ length: 8 }, (_, n) => `t${n + 1}`)
+    preview = () =>
+      json(
+        reviewPreview({
+          items: [item({ tables: names, table_count: 8, href: null })],
+          summary: {
+            ...SUMMARY,
+            new_access: { ...SUMMARY.new_access, new_count: 1, has_count: 0, total_count: 1 },
+          },
+        }),
+      )
+    mount()
+    const panel = await openFinance()
+    const row = within(panel).getByTestId('share-item')
+    const button = within(row).getByRole('button', { name: '8 tables' })
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(button)
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    expect(within(row).getByTestId('tables-list').querySelectorAll('li')).toHaveLength(8)
+    await userEvent.click(button)
+    expect(within(row).queryByTestId('tables-list')).toBeNull()
+  })
+
+  it('lists three or fewer tables inline, with no button', async () => {
+    mount()
+    const panel = await openFinance()
+    const row = within(panel).getByText('Finance data').closest('li')!
+    expect(within(row).queryByRole('button', { name: /tables/ })).toBeNull()
+  })
+
+  it('fetches the whole list for “Show all N” when the server cut it off', async () => {
+    const make = (n: number) =>
+      Array.from({ length: n }, (_, i) =>
+        item({ id: `c${i}`, name: `Item ${String(i).padStart(2, '0')}`, href: null }),
+      )
+    const asked: boolean[] = []
+    preview = (_a, _g, all) => {
+      asked.push(all)
+      const base = everyonePreview()
+      return json(
+        all
+          ? { ...base, items: make(60) }
+          : {
+              ...base,
+              items: make(50),
+              truncated: { data: 10 },
+              summary: {
+                ...base.summary,
+                new_access: { ...base.summary.new_access, total_count: 60 },
+              },
+            },
+      )
+    }
+    mount()
+    const panel = await openReview('Everyone', 'If you approve')
+    const list = within(panel).getByTestId('review-new')
+    expect(
+      within(list).getByRole('heading', { name: /What Everyone could reach/ }),
+    ).toHaveTextContent('60 today')
+    expect(within(list).queryByText(/aren’t listed/)).toBeNull()
+    expect(within(list).getAllByTestId('share-item')).toHaveLength(3)
+    expect(within(list).queryByRole('button', { name: /^Show \d+ more/ })).toBeNull()
+    await userEvent.click(within(list).getByRole('button', { name: 'Show all 60' }))
+    await waitFor(() => expect(within(list).getAllByTestId('share-item')).toHaveLength(60))
+    expect(asked).toEqual([false, true])
+    expect(within(list).queryByRole('button', { name: /Show all/ })).toBeNull()
   })
 
   it('Low state: one success box in place of the lines and the new list', async () => {
     mount()
     const panel = await openReview('Sales', 'Nothing changes for Sales')
-    expect(panel.querySelector('.side-panel__lead-end .sev')).toHaveAttribute('data-sev', 'low')
+    expect(panel.querySelector('.rd-by .sev')).toHaveAttribute('data-sev', 'low')
     expect(within(panel).getByTestId('review-ok')).toHaveTextContent(
       '4 people. They already have all 2 things it uses, under their own logins. Read-only.',
     )
@@ -815,26 +995,29 @@ describe('Review panel', () => {
     expect(within(panel).getByRole('button', { name: 'Approve…' })).toBeEnabled()
   })
 
-  it('Blocked state: a box in place of the lines, Approve off with a reason', async () => {
+  it('Blocked state: a warn box, no Approve, no item list, Decline as the primary', async () => {
     mount()
     const panel = await openReview('Ops', 'Max Weber is deactivated.')
-    expect(panel.querySelector('.side-panel__lead-end .sev')).toHaveAttribute('data-sev', 'blocked')
-    expect(
-      within(panel).getByText(/The agent can’t answer anyone until someone takes it over/),
-    ).toBeInTheDocument()
+    expect(panel.querySelector('.rd-by .sev')).toHaveAttribute('data-sev', 'blocked')
+    expect(within(panel).getByTestId('review-blocked')).toHaveTextContent(
+      'Max Weber is deactivated.The agent can’t answer anyone until someone takes it over. Decline it.',
+    )
     expect(within(panel).queryByText('If you approve')).toBeNull()
-    expect(within(panel).getByRole('button', { name: 'Approve…' })).toBeDisabled()
-    expect(within(panel).getByRole('button', { name: 'Decline…' })).toBeEnabled()
-    expect(panel.querySelector('.side-panel__lead-sub')).toHaveTextContent(
+    expect(within(panel).queryByRole('button', { name: /^Approve/ })).toBeNull()
+    expect(within(panel).queryByTestId('review-new')).toBeNull()
+    const decline = within(panel).getByRole('button', { name: 'Decline…' })
+    expect(decline).toBeEnabled()
+    expect(decline.className).toMatch(/bg-primary/)
+    expect(panel.querySelector('.rd-by')).toHaveTextContent(
       'lea@example.com (not the owner) wants to share it with Ops',
     )
-    expect(panel).not.toHaveTextContent('is notified either way')
+    expect(panel.parentElement).not.toHaveTextContent('is notified either way')
   })
 
-  it('High state for Everyone: scope line, “What it reaches today”, a danger Approve for everyone', async () => {
+  it('High state for Everyone: scope line, “What Everyone could reach”, a danger Approve for everyone', async () => {
     mount()
     const panel = await openReview('Everyone', 'If you approve')
-    expect(panel.querySelector('.side-panel__lead-end .sev')).toHaveAttribute('data-sev', 'high')
+    expect(panel.querySelector('.rd-by .sev')).toHaveAttribute('data-sev', 'high')
     const lines = within(panel).getByTestId('approval-lines')
     expect(
       Array.from(lines.querySelectorAll('.rd-ln'), (l) => l.getAttribute('data-testid')),
@@ -849,9 +1032,9 @@ describe('Review panel', () => {
     expect(within(lines).getByTestId('line-login')).toHaveTextContent(
       'Whose loginSlack uses a shared service login.',
     )
-    expect(within(panel).getByRole('heading', { name: /What it reaches today/ })).toHaveTextContent(
-      '2',
-    )
+    expect(
+      within(panel).getByRole('heading', { name: /What Everyone could reach/ }),
+    ).toHaveTextContent('2 today')
     expect(within(panel).queryByRole('button', { name: /^Already theirs/ })).toBeNull()
     expect(within(panel).queryByRole('button', { name: 'See people' })).toBeNull()
     const approve = within(panel).getByRole('button', { name: 'Approve for everyone…' })
@@ -945,6 +1128,7 @@ describe('Review panel', () => {
     ] as never
     historyEvents = [
       { kind: 'requested', group: 'Finance', is_everyone: false, at: ago(75 * H), pending: true },
+      { kind: 'approved', group: 'Legal', is_everyone: false, at: ago(100 * H), pending: false },
     ]
     mount()
     const panel = await openFinance()
@@ -952,8 +1136,43 @@ describe('Review panel', () => {
     expect(who).toHaveTextContent('1 group')
     expect(who).toHaveAttribute('aria-expanded', 'false')
     expect(await within(panel).findByRole('button', { name: /^History/ })).toHaveTextContent(
-      '1 event',
+      '2 events',
     )
+  })
+
+  it('hides the history when it only holds the current request, and drops the other waiting ones', async () => {
+    historyEvents = [
+      {
+        kind: 'requested',
+        group: 'Finance',
+        is_everyone: false,
+        at: ago(75 * H),
+        pending: true,
+        request_id: 'r1',
+      },
+      {
+        kind: 'requested',
+        group: 'Sales',
+        is_everyone: false,
+        at: ago(5 * H),
+        pending: true,
+        request_id: 'r2',
+      },
+    ]
+    mount()
+    const panel = await openFinance()
+    await within(panel).findByRole('button', { name: /^Also waiting/ })
+    await waitFor(() => expect(inventory.rows).toBeTruthy())
+    expect(within(panel).queryByRole('button', { name: /^History/ })).toBeNull()
+  })
+
+  it('writes #request-<id> into the URL when a review opens, and clears it on close', async () => {
+    mount()
+    await openFinance()
+    expect(window.location.hash).toBe('#request-r1')
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(window.location.hash).toBe('')
   })
 
   it('switches to the agent’s other waiting request', async () => {
@@ -994,7 +1213,7 @@ describe('Review panel', () => {
     const panel = await screen.findByRole('dialog')
     expect(await within(panel).findByText('Knowledge: Ledger, Close checklist')).toBeInTheDocument()
     // The pill and Who line still come from the list's row.
-    expect(panel.querySelector('.side-panel__lead-end .sev')).toHaveAttribute('data-sev', 'review')
+    expect(panel.querySelector('.rd-by .sev')).toHaveAttribute('data-sev', 'review')
     expect(within(panel).getByTestId('line-who')).toHaveTextContent('12 people in Finance')
     expect(within(panel).getByRole('button', { name: 'Approve…' })).toBeEnabled()
   })
@@ -1047,7 +1266,8 @@ describe('Deciding', () => {
       within(dialog).getByTestId('approval-lines').querySelectorAll('.rd-ln'),
       (l) => l.textContent,
     )
-    expect(dialogLines).toEqual(panelLines)
+    expect(dialogLines.slice(0, panelLines.length)).toEqual(panelLines)
+    expect(dialogLines).toHaveLength(panelLines.length + 1)
     // No typed word for Review.
     expect(within(dialog).queryByRole('textbox')).toBeNull()
     expect(within(dialog).getByRole('button', { name: 'Approve' })).toBeEnabled()
@@ -1061,14 +1281,14 @@ describe('Deciding', () => {
     const row = bodyRows().find((r) => r.textContent?.includes('Finance'))!
     expect(within(row).getByTestId('request-why')).toHaveTextContent('2 new')
     const panel = await openFinance()
-    expect(within(panel).getByTestId('line-new')).toHaveTextContent('2 things')
+    expect(within(panel).queryByTestId('line-new')).toBeNull()
     expect(within(panel).getByRole('heading', { name: /New for Finance/ })).toHaveTextContent('2')
     expect(within(panel).getByTestId('review-new').querySelectorAll('li')).toHaveLength(2)
     await userEvent.click(within(panel).getByRole('button', { name: 'Approve…' }))
     const dialog = await findConfirm()
     expect(within(dialog).getByTestId('line-new')).toHaveTextContent('2 things')
     // Memory is counted on its own everywhere: 1, never inside the 2.
-    expect(within(dialog).getByTestId('line-new')).toHaveTextContent('plus 1 memory')
+    expect(within(dialog).getByTestId('line-new')).toHaveTextContent('plus 1 memory area')
   })
 
   it('High for Everyone: Approve stays off until “everyone” is typed, in any case', async () => {

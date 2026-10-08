@@ -53044,6 +53044,18 @@
             }
           },
           {
+            "description": "List every row of an open-ended area, not the first 50.",
+            "in": "query",
+            "name": "all",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "List every row of an open-ended area, not the first 50.",
+              "title": "All",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,

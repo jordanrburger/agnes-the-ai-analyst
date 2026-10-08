@@ -17,6 +17,12 @@ import {
 import { RequestList } from './RequestList'
 import { RequestReview } from './RequestReview'
 
+function setLinkHash(hash: string) {
+  const { pathname, search } = window.location
+  if (window.location.hash !== hash)
+    window.history.replaceState(window.history.state, '', `${pathname}${search}${hash}`)
+}
+
 export interface ShareRequestDecisionsProps extends ShareRequestFilter {
   /** Called after a request was approved or declined (not on a failed save). */
   onDecided?: (requestId: string, decision: ShareDecision) => void
@@ -45,6 +51,24 @@ export function ShareRequestDecisions({
   const open = openId ? (requests.find((r) => r.request.request_id === openId) ?? null) : null
   const history = useAgentSharingHistory(client, open?.row.id ?? null)
   const preview = useSharePreview(client, open?.row.id ?? null, open?.request.group_id)
+  const [allFor, setAllFor] = useState<string | null>(null)
+  const fullPreview = useSharePreview(
+    client,
+    open && allFor === open.request.request_id ? open.row.id : null,
+    open?.request.group_id,
+    true,
+  )
+
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (openId) {
+      wasOpen.current = true
+      setLinkHash(`#request-${openId}`)
+    } else if (wasOpen.current) {
+      wasOpen.current = false
+      setLinkHash('')
+    }
+  }, [openId])
 
   // After a decision the review moves to the agent's next waiting request, or closes.
   const requestsRef = useRef(requests)
@@ -118,6 +142,8 @@ export function ShareRequestDecisions({
             : []
         }
         preview={preview}
+        fullPreview={fullPreview}
+        onShowAll={() => open && setAllFor(open.request.request_id)}
         history={history}
         actions={decisions.actions}
         onSwitch={(item) => setOpenId(item.request.request_id)}

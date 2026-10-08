@@ -81,6 +81,7 @@ def admin_agent_sharing_history(agent_id: str, user: dict = Depends(require_admi
 def admin_agent_share_preview(
     agent_id: str,
     group_id: str = Query(..., min_length=1),
+    show_all: bool = Query(False, alias="all", description="List every row of an open-ended area, not the first 50."),
     user: dict = Depends(require_admin),
 ) -> Dict[str, Any]:
     """What an admin approves by letting one group use this agent: the data
@@ -102,7 +103,7 @@ def admin_agent_share_preview(
         if not group:
             raise HTTPException(status_code=404, detail="group_not_found")
         group_name = group.get("name") or group_id
-    return build_share_preview(agent, group_id, group_name, is_everyone)
+    return build_share_preview(agent, group_id, group_name, is_everyone, show_all)
 
 
 def _load_live_agent(agent_id: str) -> Dict[str, Any]:

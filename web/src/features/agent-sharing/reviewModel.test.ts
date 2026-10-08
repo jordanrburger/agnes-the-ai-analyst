@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { SharePreview, SharePreviewItem } from '../admin-agents/types'
 import {
   agoText,
+  composition,
+  groupItems,
   alreadyTheirs,
   confirmWord,
   itemMeta,
@@ -99,7 +101,7 @@ describe('listNames', () => {
 })
 
 describe('summaryLines', () => {
-  it('says who, whose login, what can change and what is new, in that order', () => {
+  it('says who, whose login and what can change, in that order; the dialog adds what is new', () => {
     const p = preview([], {
       summary: summary({
         whose_login: {
@@ -116,9 +118,11 @@ describe('summaryLines', () => {
       'who: 3 people in Sales Ops, and anyone added later',
       'login: Keboola runs as Dana. Sales Ops can do there what Dana can.',
       'change: Nothing. Everything is read-only.',
-      'new: 5 things they can’t reach today, plus 1 memory',
     ])
-    expect(lines.map((l) => l.tone)).toEqual([null, 'warn', null, null])
+    expect(lines.map((l) => l.tone)).toEqual([null, 'warn', null])
+    expect(texts(summaryLines(req(), p, { withNew: true }))[3]).toBe(
+      'new: 5 things they can’t reach today, plus 1 memory area',
+    )
   })
 
   it('colours risky lines danger for a tool that writes as the owner, and names the tool', () => {
@@ -157,7 +161,7 @@ describe('summaryLines', () => {
     )
   })
 
-  it('replaces New access with Scope for an open-ended request, and Everyone gets its own Who', () => {
+  it('swaps in Scope for an open-ended request, and Everyone gets its own Who', () => {
     const p = preview([], {
       is_everyone: true,
       severity_reasons: ['everyone', 'open_data'],
@@ -188,13 +192,13 @@ describe('summaryLines', () => {
     const none = summary({
       new_access: { ...summary().new_access, new_count: 0, has_count: 4, total_count: 4 },
     })
-    expect(texts(summaryLines(req(), preview([], { summary: none })))[3]).toBe(
-      'new: Nothing new. Sales Ops already has everything it uses; 1 memory can’t be checked',
+    expect(texts(summaryLines(req(), preview([], { summary: none }), { withNew: true }))[3]).toBe(
+      'new: Nothing new. Sales Ops already has everything it uses; 1 memory area can’t be checked',
     )
     const unknown = summary({ new_access: { ...summary().new_access, new_count: null } })
-    expect(texts(summaryLines(req(), preview([], { summary: unknown })))[3]).toBe(
-      'new: Couldn’t be checked.',
-    )
+    expect(
+      texts(summaryLines(req(), preview([], { summary: unknown }), { withNew: true }))[3],
+    ).toBe('new: Couldn’t be checked.')
   })
 
   it('without the preview, falls back to what the list row knows', () => {
@@ -235,7 +239,7 @@ describe('lowSentence', () => {
       new_access: { ...summary().new_access, new_count: 0, has_count: 6, total_count: 6 },
     })
     expect(lowSentence(s)).toBe(
-      '4 people. They already have all 6 things it uses, under their own logins. Read-only. 1 memory can’t be checked.',
+      '4 people. They already have all 6 things it uses, under their own logins. Read-only. 1 memory area can’t be checked.',
     )
   })
 
@@ -265,6 +269,7 @@ describe('the new list', () => {
     const p = preview([zeta, memory, held, tracker, alpha])
     const t = tier2(p, 'Sales Ops')
     expect(t.heading).toBe('New for Sales Ops')
+    expect(t.countLabel).toBe('5')
     expect(t.items.map((i) => i.name)).toEqual(['Tracker', 'Alpha', 'Zeta'])
     expect(t.count).toBe(5)
   })
@@ -277,7 +282,8 @@ describe('the new list', () => {
       }),
     })
     const t = tier2(p, 'Everyone')
-    expect(t.heading).toBe('What it reaches today')
+    expect(t.heading).toBe('What Everyone could reach')
+    expect(t.countLabel).toBe('60 today')
     expect(t.items.map((i) => i.name)).toEqual(['Alpha', 'Held', 'Zeta'])
     expect(t.count).toBe(60)
     expect(t.unlisted).toBe(57)
@@ -303,26 +309,57 @@ describe('itemMeta', () => {
       }),
       'Dana',
     )
-    expect(m.risks).toEqual(['As Dana'])
+    expect(m.risks).toEqual([{ text: 'As Dana', change: false }])
     expect(m.text).toBe('2 read tools · they use it today as themselves')
     expect(
       itemMeta(item({ type: 'connection', detail: '1 read tool', shared_login: true }), 'Dana')
         .text,
     ).toBe('1 read tool · shared login')
     expect(itemMeta(item({ can_change_data: true, type: 'connection' }), 'Dana').risks).toEqual([
-      'Changes data',
+      { text: 'Changes data', change: true },
     ])
   })
 
-  it('names up to three tables and then says how many more', () => {
+  it('counts the tables, samples three, and makes the count expandable past three', () => {
     const tables = ['c', 'a', 'b', 'd', 'e']
-    expect(itemMeta(item({ tables, table_count: 5 }), 'Dana').text).toBe(
-      '5 tables: a, b, c and 2 more',
-    )
-    expect(itemMeta(item({ tables: ['x', 'y', 'z'], table_count: 3 }), 'Dana').text).toBe(
-      '3 tables: x, y, z',
-    )
-    expect(itemMeta(item({ tables: ['x'], table_count: 1 }), 'Dana').text).toBe('1 table: x')
+    const many = itemMeta(item({ tables, table_count: 5 }), 'Dana').tables!
+    expect(many).toEqual({
+      label: '5 tables',
+      sample: 'a, b, c',
+      names: ['a', 'b', 'c', 'd', 'e'],
+      expandable: true,
+    })
+    const few = itemMeta(item({ tables: ['x', 'y', 'z'], table_count: 3 }), 'Dana').tables!
+    expect(few).toMatchObject({ label: '3 tables', sample: 'x, y, z', expandable: false })
+    expect(itemMeta(item({ tables: ['x'], table_count: 1 }), 'Dana').tables!.label).toBe('1 table')
+  })
+
+  it('sorts table names naturally', () => {
+    const m = itemMeta(item({ tables: ['t10', 't2', 't1'], table_count: 3 }), 'Dana').tables!
+    expect(m.names).toEqual(['t1', 't2', 't10'])
+  })
+})
+
+describe('type groups', () => {
+  const rows = [
+    item({ type: 'skill', id: 's1', name: 'SQL' }),
+    item({ type: 'collection', id: 'k1', name: 'Policies' }),
+    item({ id: 'p1', name: 'Zeta data' }),
+    item({ type: 'table', id: 't1', name: 'Alpha table' }),
+    item({ type: 'connection', id: 'c1', name: 'Tracker' }),
+    item({ type: 'connection', id: 'c2', name: 'Risky', acts_as_owner: true }),
+  ]
+
+  it('orders the types Connections, Data, Collections, Memory, Skills; risky first, then A–Z', () => {
+    const groups = groupItems(rows)
+    expect(groups.map((g) => g.label)).toEqual(['Connections', 'Data', 'Collections', 'Skills'])
+    expect(groups[0]!.items.map((i) => i.name)).toEqual(['Risky', 'Tracker'])
+    expect(groups[1]!.items.map((i) => i.name)).toEqual(['Alpha table', 'Zeta data'])
+  })
+
+  it('says what the list holds only when it has two types or more', () => {
+    expect(composition(groupItems(rows))).toBe('2 connections · 2 data · 1 collection · 1 skill')
+    expect(composition(groupItems(rows.slice(0, 1)))).toBeNull()
   })
 })
 
@@ -353,7 +390,10 @@ describe('memberView', () => {
 
 describe('agoText', () => {
   it('reads “just now” inside the first hour', () => {
-    expect(agoText(60_000, '<1 h')).toBe('just now')
-    expect(agoText(3 * 86_400_000, '3 days')).toBe('3 days ago')
+    expect(agoText(60_000)).toBe('just now')
+    expect(agoText(3 * 3_600_000)).toBe('3 hours ago')
+    expect(agoText(3_600_000)).toBe('1 hour ago')
+    expect(agoText(3 * 86_400_000)).toBe('3 days ago')
+    expect(agoText(86_400_000)).toBe('1 day ago')
   })
 })

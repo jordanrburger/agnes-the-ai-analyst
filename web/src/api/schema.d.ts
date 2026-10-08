@@ -47451,6 +47451,8 @@ export interface operations {
         parameters: {
             query: {
                 group_id: string;
+                /** @description List every row of an open-ended area, not the first 50. */
+                all?: boolean;
             };
             header?: {
                 authorization?: string | null;

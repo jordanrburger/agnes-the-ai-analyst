@@ -26,10 +26,10 @@ export function adminAgentsApi(api: ApiClient) {
           params: { path: { agent_id } },
         }),
       ),
-    sharePreview: (agent_id: string, group_id: string): Promise<SharePreview> =>
+    sharePreview: (agent_id: string, group_id: string, all = false): Promise<SharePreview> =>
       unwrap(
         api.GET('/api/admin/agents/{agent_id}/share-preview', {
-          params: { path: { agent_id }, query: { group_id } },
+          params: { path: { agent_id }, query: { group_id, ...(all ? { all: true } : {}) } },
         }),
       ),
     groupMembers: (group_id: string): Promise<GroupMember[]> =>

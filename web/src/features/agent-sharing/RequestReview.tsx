@@ -1,21 +1,30 @@
-import { Button, ButtonInline, Collapsible, Tooltip, TooltipProvider } from '@keboola/design'
+import { Button, ButtonInline, Collapsible, TooltipProvider } from '@keboola/design'
 import { Check, ChevronRight, History as HistoryIcon, UserX } from '@keboola/design/icons'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { KindTile, SidePanel, StateView } from '../../patterns'
 import { History, ShareLine, reachSummary } from '../admin-agents/AgentPanel'
 import { firstName, ownerLabel, type PendingActions } from '../admin-agents/PendingBlock'
-import type { AgentShareHistory, SharePreview, SharePreviewItem } from '../admin-agents/types'
+import type {
+  AgentShareEvent,
+  AgentShareHistory,
+  SharePreview,
+  SharePreviewItem,
+} from '../admin-agents/types'
 import { formatDay } from '../admin-agents/format'
 import { ApprovalLines } from './ApprovalLines'
 import { STALE_CLASS } from './RequestList'
 import { ItemRow } from './ReviewItems'
 import { SeverityPill } from './SeverityPill'
 import {
-  TIER2_SHOWN,
+  GROUP_COLLAPSE_OVER,
+  GROUP_SHOWN,
   agoText,
   alreadyTheirs,
+  composition,
+  groupItems,
   lowSentence,
+  memoryAreas,
   plural,
   summaryLines,
   tier2,
@@ -35,21 +44,18 @@ import {
 } from './requests'
 
 export interface RequestReviewProps {
-  /** The request under review; the panel is closed when null. */
   item: ShareRequest | null
-  /** The agent's other waiting requests. */
   others: ShareRequest[]
-  /** What the requested group would get; idle while nothing is open. */
   preview: UseQueryResult<SharePreview>
+  fullPreview?: UseQueryResult<SharePreview>
+  onShowAll?: () => void
   history: UseQueryResult<AgentShareHistory>
   actions: PendingActions
   onSwitch: (item: ShareRequest) => void
   onClose: () => void
-  /** Decision dialogs: rendered inside the panel so they stack above it. */
   dialogs: ReactNode
 }
 
-/** A plain line with a count and a chevron; it opens in place. No box, a hairline between. */
 function Fold({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
     <Collapsible className="rd-fold">
@@ -75,46 +81,78 @@ function Rows({ items, owner }: { items: SharePreviewItem[]; owner: string }) {
   )
 }
 
-/** What is new for the group, risky first, in one flat list: eight rows, then “Show all”. */
 function NewList({
   preview,
+  full,
+  onShowAll,
   group,
   owner,
 }: {
   preview: SharePreview
+  full?: UseQueryResult<SharePreview>
+  onShowAll?: () => void
   group: string
   owner: string
 }) {
-  const t = tier2(preview, group)
-  const [all, setAll] = useState(false)
+  const [everything, setEverything] = useState(false)
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
+  const t = tier2(full?.data ?? preview, group)
   if (t.items.length === 0 && t.count === 0) return null
-  const shown = all ? t.items : t.items.slice(0, TIER2_SHOWN)
+  const groups = groupItems(t.items)
+  const composed = t.unlisted > 0 ? null : composition(groups)
+  const loadingAll = everything && full?.isFetching
+  const showAll = () => {
+    setEverything(true)
+    if (full?.isError) void full.refetch()
+    else onShowAll?.()
+  }
   return (
     <section className="rd-sec" data-testid="review-new">
       <h4>
-        {t.heading} <span>{t.count}</span>
+        {t.heading} <span>{t.countLabel}</span>
       </h4>
-      <Rows items={shown} owner={owner} />
-      {!all && t.items.length > TIER2_SHOWN && (
+      {composed && <p className="rd-comp">{composed}</p>}
+      {groups.map((g) => {
+        const folded = !everything && !opened.has(g.key) && g.items.length > GROUP_COLLAPSE_OVER
+        return (
+          <div key={g.key} className="rd-grp" data-testid={`group-${g.key}`}>
+            <h5 className="rd-grp__h">
+              {g.label} {t.unlisted === 0 && <span>{g.items.length}</span>}
+            </h5>
+            <Rows items={folded ? g.items.slice(0, GROUP_SHOWN) : g.items} owner={owner} />
+            {folded && t.unlisted === 0 && (
+              <ButtonInline
+                type="button"
+                variant="custom"
+                color="custom"
+                className="rd-showall"
+                onClick={() => setOpened(new Set([...opened, g.key]))}
+              >
+                Show {g.items.length - GROUP_SHOWN} more {g.many}
+              </ButtonInline>
+            )}
+          </div>
+        )
+      })}
+      {t.unlisted > 0 && (
         <ButtonInline
           type="button"
           variant="custom"
           color="custom"
           className="rd-showall"
-          onClick={() => setAll(true)}
+          disabled={loadingAll}
+          onClick={showAll}
         >
-          Show all {t.items.length}
+          {loadingAll ? `Loading all ${t.count}…` : `Show all ${t.count}`}
         </ButtonInline>
       )}
-      {all && t.unlisted > 0 && (
-        <div className="rd-note">{plural(t.unlisted, 'more isn’t', 'more aren’t')} listed.</div>
+      {full?.isError && !full.isFetching && (
+        <div className="rd-note">The full list couldn’t be loaded.</div>
       )}
     </section>
   )
 }
 
-/** The most recent decline with a reason, for any group: context before approving something an
-    admin already turned down once. */
 function PastDeclines({ history }: { history: UseQueryResult<AgentShareHistory> }) {
   const declined = (history.data?.events ?? [])
     .filter((e) => e.kind === 'declined' && e.note)
@@ -134,12 +172,29 @@ function PastDeclines({ history }: { history: UseQueryResult<AgentShareHistory> 
   )
 }
 
-/** The review of one share request. The eye goes severity, then “If you approve”, then what is
-    new, then the rest; the decision stays in a footer. */
+function historyView(
+  events: readonly AgentShareEvent[] | undefined,
+  current: ShareRequest,
+  others: readonly ShareRequest[],
+) {
+  const otherIds = new Set(others.map((o) => o.request.request_id))
+  const isOther = (e: AgentShareEvent) => e.pending && !!e.request_id && otherIds.has(e.request_id)
+  const isCurrent = (e: AgentShareEvent) =>
+    e.pending &&
+    (e.request_id
+      ? e.request_id === current.request.request_id
+      : e.group === current.request.group && e.is_everyone === current.request.is_everyone)
+  const kept = (events ?? []).filter((e) => !isOther(e))
+  const onlyCurrent = kept.every(isCurrent)
+  return { exclude: isOther, count: kept.length, hidden: kept.length === 0 || onlyCurrent }
+}
+
 export function RequestReview({
   item,
   others,
   preview,
+  fullPreview,
+  onShowAll,
   history,
   actions,
   onSwitch,
@@ -152,15 +207,16 @@ export function RequestReview({
   const who = item?.row.owner_name ? owner : 'The owner'
   const gone = item ? ownerIsGone(item.row) : false
   const data = preview.data
+  const listData = fullPreview?.data ?? data
   const severity: Severity | null = gone
     ? 'blocked'
     : (data?.severity ?? item?.request.severity ?? null)
   const askedMs = item ? waitingMs(item.request, now) : 0
   const sharedWith = item?.row.shares ?? []
-  const events = history.data?.events.length
   const byOwner = item ? askedByOwner(item.row, item.request) : true
   const high = severity === 'high'
   const everyone = item?.request.is_everyone ?? false
+  const role = item?.row.role?.trim() ?? ''
 
   let body: ReactNode = null
   if (item) {
@@ -183,31 +239,38 @@ export function RequestReview({
               ? 'The owner’s account is gone.'
               : `${ownerLabel(item.row)} is deactivated.`}
           </b>
-          <small>
-            The agent can’t answer anyone until someone takes it over. Decline it, or leave it
-            waiting.
-          </small>
+          <small>The agent can’t answer anyone until someone takes it over. Decline it.</small>
         </div>
       </div>
     ) : null
-    const theirs = data && !everyone ? alreadyTheirs(data) : []
-    const unchecked = data ? uncheckedItems(data) : []
+    const theirs = listData && !everyone ? alreadyTheirs(listData) : []
+    const unchecked = listData ? uncheckedItems(listData) : []
     const allMemory = unchecked.every((i) => i.type === 'memory_domain')
+    const past = historyView(history.data?.events, item, others)
     body = (
       <>
         {blockBox ?? lowBox ?? <ApprovalLines lines={summaryLines(item, data)} people={item} />}
-        {preview.isPending && !lowBox && (
+        {preview.isPending && !lowBox && !gone && (
           <div className="rd-wait">
             <StateView state="loading" message="Loading what it can use…" />
           </div>
         )}
-        {preview.isError && (
+        {preview.isError && !gone && (
           <div className="rd-note rd-note--pad">
             <div>{reachSummary(item.row)}</div>
             The details couldn’t be loaded, so this is the short version.
           </div>
         )}
-        {data && !lowBox && <NewList preview={data} group={target} owner={owner} />}
+        {data && !lowBox && !gone && (
+          <NewList
+            key={item.request.request_id}
+            preview={data}
+            full={fullPreview}
+            onShowAll={onShowAll}
+            group={target}
+            owner={owner}
+          />
+        )}
         <div className="rd-t3">
           {theirs.length > 0 && (
             <Fold
@@ -219,11 +282,11 @@ export function RequestReview({
           )}
           {unchecked.length > 0 && (
             <Fold
-              title="Can’t be checked"
-              hint={
-                allMemory ? `${unchecked.length} memory` : plural(unchecked.length, 'item', 'items')
-              }
+              title={`Not verified · ${allMemory ? memoryAreas(unchecked.length) : plural(unchecked.length, 'item', 'items')}`}
             >
+              <p className="rd-note rd-note--fold">
+                We can’t tell whether {target} already has these.
+              </p>
               <Rows items={unchecked} owner={owner} />
             </Fold>
           )}
@@ -276,23 +339,13 @@ export function RequestReview({
               </ul>
             </Fold>
           )}
-          {events !== undefined && events > 0 && (
-            <Fold title="History" hint={plural(events, 'event', 'events')}>
-              <History query={history} ownerName={owner} />
+          {!past.hidden && (
+            <Fold title="History" hint={plural(past.count, 'event', 'events')}>
+              <History query={history} ownerName={owner} exclude={past.exclude} />
             </Fold>
           )}
         </div>
         <PastDeclines history={history} />
-        <div className="rd-meta">
-          {[
-            item.row.role ? item.row.role.replace(/[.\s]+$/, '') : 'No role yet',
-            item.row.status === 'ready' ? 'Ready' : 'Draft',
-            gone ? '' : `${who} is notified either way`,
-          ]
-            .filter(Boolean)
-            .join('. ')}
-          .
-        </div>
       </>
     )
   }
@@ -304,60 +357,59 @@ export function RequestReview({
       lockEscape={Boolean(dialogs)}
       flush
       lead={<KindTile kind="agent" size={40} />}
-      leadEnd={severity ? <SeverityPill severity={severity} /> : undefined}
       title={item?.row.name ?? ''}
       subtitle={
         item && (
-          <span className="rd-by">
-            <b>{askerName(item.row, item.request)}</b>
-            {byOwner ? '' : ' (not the owner)'} wants to share it with <b>{target}</b> ·{' '}
-            {agoText(askedMs, ageText(askedMs))}
-          </span>
+          <>
+            <span className="rd-by">
+              {severity && <SeverityPill severity={severity} inline />}
+              {severity && ' · '}
+              <b>{askerName(item.row, item.request)}</b>
+              {byOwner ? '' : ' (not the owner)'} wants to share it with <b>{target}</b>
+              {'\u00a0·\u00a0'}
+              <span className="rd-by__age">{agoText(askedMs)}</span>
+            </span>
+            {role && (
+              <p className="rd-role" title={role}>
+                {role}
+              </p>
+            )}
+          </>
         )
       }
       footer={
         item && (
-          <TooltipProvider>
-            <div className="rv-footer">
-              <div className="rv-footer__buttons">
+          <div className="rv-footer">
+            {!gone && <span className="rv-footer__note">{who} is notified either way.</span>}
+            <div className="rv-footer__buttons">
+              <Button
+                type="button"
+                variant={gone ? 'primary' : 'outline'}
+                disabled={actions.busy}
+                onClick={() => actions.onDecline(item.row, item.request)}
+              >
+                Decline…
+              </Button>
+              {!gone && (
                 <Button
                   type="button"
-                  variant="outline"
+                  variant={high ? 'danger' : 'primary'}
                   disabled={actions.busy}
-                  onClick={() => actions.onDecline(item.row, item.request)}
+                  onClick={() => actions.onApprove(item.row, item.request, preview.data)}
                 >
-                  Decline…
+                  {high && everyone ? 'Approve for everyone…' : 'Approve…'}
                 </Button>
-                {gone ? (
-                  <Tooltip
-                    tooltip="The owner is deactivated, so the agent can’t answer anyone."
-                    triggerAsChild
-                  >
-                    <span className="rv-tip" tabIndex={0}>
-                      <Button type="button" variant="primary" disabled>
-                        Approve…
-                      </Button>
-                    </span>
-                  </Tooltip>
-                ) : (
-                  <Button
-                    type="button"
-                    variant={high ? 'danger' : 'primary'}
-                    disabled={actions.busy}
-                    onClick={() => actions.onApprove(item.row, item.request, preview.data)}
-                  >
-                    {high && everyone ? 'Approve for everyone…' : 'Approve…'}
-                  </Button>
-                )}
-              </div>
+              )}
             </div>
-          </TooltipProvider>
+          </div>
         )
       }
     >
       {item && (
         <TooltipProvider>
-          <div className="rd">{body}</div>
+          <div className="rd" data-sev={severity ?? undefined}>
+            {body}
+          </div>
         </TooltipProvider>
       )}
       {dialogs}

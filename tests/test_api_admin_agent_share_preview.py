@@ -296,6 +296,32 @@ def test_owner_only_connections_are_left_out_and_named(world, monkeypatch):
     assert "can_change_data" not in body["flags"]
 
 
+def test_all_param_lifts_the_cap(world, monkeypatch):
+    import app.services.agent_share_preview as svc
+
+    monkeypatch.setattr(svc, "EVERYTHING_CAP", 1)
+    pkg2 = data_packages_repo().create(
+        name="Ops", slug="ops", description=None, icon=None, color=None, created_by="dana"
+    )
+    resource_grants_repo().create(world["owners"], "data_package", pkg2, assigned_by="dana")
+    agents_repo().update(world["agent_id"], tables_mode="all")
+    url = _url(world["agent_id"], world["sales"]) + "&all=1"
+    body = world["client"].get(url, headers=_auth(world["admin_token"])).json()
+    assert len([i for i in body["items"] if i["area"] == "data"]) == 2
+    assert body["truncated"] == {}
+
+
+def test_every_table_name_of_a_package_is_sent(world, monkeypatch):
+    for n in range(60):
+        tid = f"extra_{n}"
+        table_registry_repo().register(id=tid, name=f"extra_{n:02d}")
+        data_packages_repo().add_table(world["pkg"], tid, added_by="dana")
+    body = _get(world, world["sales"]).json()
+    pkg = next(i for i in body["items"] if i["type"] == "data_package")
+    assert pkg["table_count"] == 64
+    assert len(pkg["tables"]) == 64
+
+
 def test_flags_see_rows_beyond_the_display_cap(world, monkeypatch):
     import app.services.agent_share_preview as svc
 

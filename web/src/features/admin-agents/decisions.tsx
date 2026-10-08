@@ -49,7 +49,7 @@ export function approveCopy(
     title: request.is_everyone
       ? `Approve “${row.name}” for everyone?`
       : `Approve “${row.name}” for ${group}?`,
-    lines: summaryLines({ row, request }, preview),
+    lines: summaryLines({ row, request }, preview, { withNew: true }),
     severity,
     word: severity === 'high' ? confirmWord(request) : null,
     confirmLabel: severity === 'high' && request.is_everyone ? 'Approve for everyone' : 'Approve',

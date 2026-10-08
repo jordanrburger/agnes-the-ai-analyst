@@ -39,8 +39,6 @@ _CATALOG_ICON_DIR = Path(__file__).resolve().parents[1] / "web" / "static" / "ic
 
 #: Rows listed per area when it opens up to everything the owner can reach.
 EVERYTHING_CAP = 50
-#: Table names sent with a data package, for the row's hover list.
-_TABLE_NAMES_SENT = 40
 #: Items checked per request when the inventory summarises its waiting requests.
 SUMMARY_REQUEST_CAP = 25
 
@@ -106,7 +104,6 @@ class SharePreviewItem(BaseModel):
     name: str
     #: "3 tables", "5 tools", or the item's description (full text).
     detail: str | None = None
-    #: Data packages only: the table names (at most ``_TABLE_NAMES_SENT``), in no set order.
     tables: list[str] | None = None
     #: Data packages only: how many tables it holds in all.
     table_count: int | None = None
@@ -423,12 +420,12 @@ def _plural(n: int, one: str, many: str) -> str:
 
 
 def _package_tables(item_id: str, lk: _Lookups) -> tuple[list[str], int] | None:
-    """``(names sent, table count)`` of a package; ``None`` when unreadable."""
+    """``(names, table count)`` of a package; ``None`` when unreadable."""
     table_ids = lk.package_tables.get(item_id)
     if table_ids is None:
         return None
     names = [str((lk.tables.get(t) or {}).get("name") or t) for t in table_ids]
-    return names[:_TABLE_NAMES_SENT], len(names)
+    return names, len(names)
 
 
 def _describe(item_type: str, item_id: str, lk: _Lookups) -> tuple[str, str | None, str | None]:
@@ -500,7 +497,9 @@ def _store_in_scope(row: dict[str, Any], scoped: set[str]) -> bool:
     return str(row.get("id")) in scoped or f"store/{row.get('name')}" in scoped
 
 
-def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, is_everyone: bool) -> dict[str, Any]:
+def build_share_preview(
+    agent: dict[str, Any], group_id: str, group_name: str, is_everyone: bool, show_all: bool = False
+) -> dict[str, Any]:
     """The preview for ``agent`` (a live ``agents`` row) and one audience."""
     from app.api.mcp_passthrough import _may_call, _visible_passthrough_tools
     from app.api.mcp_policy import CallerAuthority, agent_sign_in_modes, uses_personal_login
@@ -690,7 +689,7 @@ def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, i
                 "has": sum(1 for h in states if h is True),
                 "unknown": sum(1 for h in states if h is None),
             }
-        if modes[area] == "all" and len(entries) > EVERYTHING_CAP:
+        if modes[area] == "all" and not show_all and len(entries) > EVERYTHING_CAP:
             truncated[area] = len(entries) - EVERYTHING_CAP
             entries = entries[:EVERYTHING_CAP]
         shown.extend(entries)

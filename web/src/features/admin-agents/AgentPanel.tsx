@@ -134,9 +134,11 @@ function HistoryItem({ event, ownerName }: { event: AgentShareEvent; ownerName: 
 export function History({
   query,
   ownerName,
+  exclude,
 }: {
   query: UseQueryResult<AgentShareHistory>
   ownerName: string
+  exclude?: (event: AgentShareEvent) => boolean
 }) {
   if (query.isPending) return <StateView state="loading" message="Loading history…" />
   if (query.isError)
@@ -145,9 +147,9 @@ export function History({
     )
   // Oldest first, so it reads as a story; an ask sorts before its decision when they tie.
   const rank = (e: AgentShareEvent) => (e.kind === 'requested' ? 0 : 1)
-  const events = [...query.data.events].sort(
-    (a, b) => (a.at ?? '').localeCompare(b.at ?? '') || rank(a) - rank(b),
-  )
+  const events = query.data.events
+    .filter((e) => !exclude?.(e))
+    .sort((a, b) => (a.at ?? '').localeCompare(b.at ?? '') || rank(a) - rank(b))
   if (events.length === 0)
     return (
       <StateView
