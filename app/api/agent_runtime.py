@@ -1458,6 +1458,9 @@ _WITHHELD_RUN_FIELDS = (
     "cleared_by",
     "fix",
     "url",
+    "end_reason",
+    "compactions",
+    "end_detail",
 )
 
 

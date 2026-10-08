@@ -1,7 +1,7 @@
 """Agent runs: context compactions, bounded end detail and purge fence
 
 Revision ID: 0227_agent_run_end_facts
-Revises: 0225_purchases_session_turn
+Revises: 0226_run_completion_verified
 Create Date: 2026-10-08
 """
 
