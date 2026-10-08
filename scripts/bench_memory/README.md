@@ -98,8 +98,8 @@ From your main Agnes checkout:
 git fetch origin claude/memory-bench-spike
 git worktree add --detach ../agnes-memory-bench origin/claude/memory-bench-spike
 cd ../agnes-memory-bench
-uv venv .venv --python 3.12
-VIRTUAL_ENV=$PWD/.venv uv pip install -e ".[dev,server]" nltk
+uv sync --frozen --extra dev --extra server
+VIRTUAL_ENV=$PWD/.venv uv pip install nltk
 scripts/bench_memory/stack.sh up --key-from ~/code/agnes-the-ai-analyst/.env --ui-repo ~/Keboola/ui
 .venv/bin/python -m scripts.bench_memory all --tier regression
 ```
