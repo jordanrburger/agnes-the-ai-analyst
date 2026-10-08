@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -86,45 +87,40 @@ async def store_corpus_file(
     """
     ext = _safe_ext(filename)
     sha = hashlib.sha256()
-    chunks: list[bytes] = []
     total = 0
+    corpus_dir = _corpus_dir(corpus_id)
+    tmp = corpus_dir / f"{uuid.uuid4().hex}.part"
 
-    while True:
-        chunk = await upload.read(_CHUNK)
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > MAX_UPLOAD_BYTES:
-            raise HTTPException(
-                status_code=413,
-                detail=f"file_too_large:max_{MAX_UPLOAD_BYTES}_bytes",
-            )
-        sha.update(chunk)
-        chunks.append(chunk)
+    try:
+        with tmp.open("wb") as fh:
+            while True:
+                chunk = await upload.read(_CHUNK)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_UPLOAD_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"file_too_large:max_{MAX_UPLOAD_BYTES}_bytes",
+                    )
+                sha.update(chunk)
+                fh.write(chunk)
 
-    if total == 0:
-        raise HTTPException(status_code=400, detail="empty_upload")
+        if total == 0:
+            raise HTTPException(status_code=400, detail="empty_upload")
 
-    digest = sha.hexdigest()
-    target = _corpus_dir(corpus_id) / f"{digest}{ext}"
-
-    if not target.exists():
-        # Atomic write: write to a .part sibling then rename.  Concurrent
-        # parallel uploads of the same content are safe — the last rename
-        # wins, but all produce identical bytes so the result is correct.
-        tmp = target.with_suffix(target.suffix + ".part")
-        try:
-            with tmp.open("wb") as fh:
-                for c in chunks:
-                    fh.write(c)
+        digest = sha.hexdigest()
+        target = corpus_dir / f"{digest}{ext}"
+        if target.exists():
+            tmp.unlink(missing_ok=True)
+        else:
             tmp.replace(target)
-        except Exception:
-            # Clean up any partial tmp file on error.
-            try:
-                tmp.unlink(missing_ok=True)
-            except Exception:
-                pass
-            raise
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("store_corpus_file: could not remove %s: %s", tmp, exc)
+        raise
 
     logger.info(
         "corpus_file stored corpus_id=%s sha=%s size=%d ext=%s",

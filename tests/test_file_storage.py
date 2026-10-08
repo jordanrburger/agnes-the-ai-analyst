@@ -124,6 +124,94 @@ def test_store_raises_on_oversize(tmp_path, monkeypatch):
     assert exc_info.value.status_code == 413
 
 
+class _InspectingUpload(UploadFile):
+    def __init__(self, data: bytes, filename: str, corpus_dir):
+        super().__init__(filename=filename, file=io.BytesIO(data))
+        self.corpus_dir = corpus_dir
+        self.reads = 0
+        self.part_sizes_seen: list[int] = []
+
+    async def read(self, size: int = -1) -> bytes:
+        self.reads += 1
+        if self.reads > 2:
+            self.part_sizes_seen = [p.stat().st_size for p in self.corpus_dir.glob("*.part")]
+        return await super().read(size)
+
+
+def test_store_streams_to_disk_while_reading(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src.file_storage import _CHUNK, store_corpus_file
+
+    corpus_dir = tmp_path / "file_corpora" / "col_stream"
+    corpus_dir.mkdir(parents=True)
+    data = b"y" * (_CHUNK * 4)
+    upload = _InspectingUpload(data, "big.bin", corpus_dir)
+
+    result = asyncio.run(store_corpus_file("col_stream", "big.bin", upload))
+
+    assert upload.part_sizes_seen
+    assert max(upload.part_sizes_seen) >= _CHUNK
+    assert result.sha256 == _sha256(data)
+    assert not list(corpus_dir.glob("*.part"))
+
+
+def test_store_leaves_no_part_file_after_oversize(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from fastapi import HTTPException
+
+    from src.file_storage import store_corpus_file
+
+    upload = _make_upload(b"x" * (MAX_UPLOAD_BYTES + 1), "big.pdf")
+    with pytest.raises(HTTPException):
+        asyncio.run(store_corpus_file("col_part", "big.pdf", upload))
+
+    corpus_dir = tmp_path / "file_corpora" / "col_part"
+    assert not list(corpus_dir.iterdir())
+
+
+def test_store_accepts_exactly_the_cap_and_rejects_one_more(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("src.file_storage.MAX_UPLOAD_BYTES", 100)
+    from fastapi import HTTPException
+
+    from src.file_storage import store_corpus_file
+
+    ok = asyncio.run(store_corpus_file("col_cap", "a.bin", _make_upload(b"a" * 100, "a.bin")))
+    assert ok.size_bytes == 100
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(store_corpus_file("col_cap", "b.bin", _make_upload(b"b" * 101, "b.bin")))
+    assert exc_info.value.status_code == 413
+
+    corpus_dir = tmp_path / "file_corpora" / "col_cap"
+    assert [p.name for p in corpus_dir.iterdir()] == [f"{ok.sha256}.bin"]
+
+
+def test_store_leaves_no_part_file_after_empty_upload(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from fastapi import HTTPException
+
+    from src.file_storage import store_corpus_file
+
+    with pytest.raises(HTTPException):
+        asyncio.run(store_corpus_file("col_part", "e.txt", _make_upload(b"", "e.txt")))
+
+    corpus_dir = tmp_path / "file_corpora" / "col_part"
+    assert not list(corpus_dir.iterdir())
+
+
+def test_store_reupload_leaves_single_blob(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src.file_storage import store_corpus_file
+
+    data = b"same bytes"
+    asyncio.run(store_corpus_file("col_re", "a.txt", _make_upload(data, "a.txt")))
+    asyncio.run(store_corpus_file("col_re", "a.txt", _make_upload(data, "a.txt")))
+
+    corpus_dir = tmp_path / "file_corpora" / "col_re"
+    assert [p.name for p in corpus_dir.iterdir()] == [f"{_sha256(data)}.txt"]
+
+
 def test_store_raises_on_empty_file(tmp_path, monkeypatch):
     """Uploading an empty file raises HTTPException 400."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
