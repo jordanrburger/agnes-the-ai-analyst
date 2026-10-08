@@ -146,6 +146,8 @@ implementation PR (they describe shipped behaviour, so they land with it).
 - **Improvement proposal** — a proposed change to something that shapes agent
   behaviour, with evidence and a check result. Phase 1 has one target kind,
   `memory`, with actions `create`, `update`, `retire` and `resolve_conflict`.
+  Phase 1 also has `semantic_model` for edits to the semantic layer (§5.10),
+  addressed to one object (`dataset:…/field:…`, `metric:…`, `glossary:…`).
   Phases 2 and 3 add `skill` and `prompt`.
 - **Memory check** — a question with an expected property, run against an agent
   with and without a memory item, that shows whether the item changes the
@@ -153,6 +155,23 @@ implementation PR (they describe shipped behaviour, so they land with it).
   evaluation design (§8.1).
 - **Improvement agent** — the seeded system agent that turns signals into
   proposals. Its policy is editable; it can never apply a proposal.
+- **Semantic annotation** — Agnes's own addition to, or correction of, one
+  attribute of one object in a semantic model that a source owns. It is kept
+  apart from the source's document, shown to every reader of the model with its
+  origin labelled, and stops being shown when the source's text changes under it
+  or the source adopts it. _Avoid_: override, patch, local edit, annotation
+  (alone; a session annotation is a different thing).
+- **Data probe** — a fixed, read-only query that checks one typed claim about a
+  dataset's values (a placeholder value, a constant column, an unmatched
+  vocabulary) and returns a verdict with aggregate evidence. _Avoid_: check
+  (alone; a memory check is different), test, validation.
+- **Effective document** — a semantic model's document as readers receive it:
+  the source's document with its active semantic annotations applied. _Avoid_:
+  merged model, overlay.
+
+The last three come from the semantic-layer edits design (#3821, `docs/superpowers/specs/2026-10-08-semantic-layer-edits-from-findings-design.md` §13) and are
+still under review there; they land in `GLOSSARY.md` with that design's first
+implementation PR.
 
 "Extraction" is deliberately not used as a name: it is a generic word, and
 session analysis already uses it for facets.
@@ -338,7 +357,22 @@ Each run:
    `resolve_conflict` (the signal contradicts an item, or signals contradict each
    other), or `no_change`.
 4. **Writes** an improvement proposal with the full evidence set and a drafted
-   memory check (§5.4).
+   memory check (§5.4), or, for a semantic edit, a typed claim and its data
+   probe (§5.10).
+
+Before deciding, the agent **routes** each group (#3821 §4.2). Entity
+resolution, matching a signal's entities to semantic-model object addresses,
+runs in code, not in the model. Entities that resolve only to Agnes's own state
+(connectors, grants, tokens, registrations, sync status) are dropped. A
+`knowledge_missing` group becomes an open question. A fact about how one
+dataset's or field's data is recorded or must be read becomes a semantic edit
+(`target_kind = semantic_model`), whatever its kind. A business rule,
+definition or source of truth becomes a memory item. A `source_gap` about a
+registered table no model covers becomes a memory item that records which table
+it compensates for. When a semantic edit replaces a stopgap memory item, the
+agent records `supersedes_memory_item_ids` on it, so applying the edit opens
+`update` and then `retire` proposals on that item. Retirement stays a reviewed
+decision, never automatic.
 
 Rules carried over from the triage agent's learning loop
 (`keboola/agnes-triage-agent`, `scripts/learn.py`), where they were tested:
@@ -601,21 +635,37 @@ sources disagreeing, so its default destination is the source itself.
 1. **Grouping.** The improvement agent (§5.3) groups `source_gap` signals by
    the entity they name (a table, column, metric, glossary term or skill), not
    only by subject, and counts distinct users the same way.
-2. **Proposal.** Each group becomes an improvement proposal with a target other
-   than memory: `semantic_model` (a drafted change to a dataset's or field's
-   description or `ai_context`), `metric`, `glossary` or, in phase 2, `skill`.
-   The proposal carries the exact field, the drafted text, the evidence and the
-   support count, and goes through the same review and policy as a memory
-   proposal (§5.5). Auto-approval never applies to it in phase 1.
+2. **Proposal.** Each group routed to the semantic layer (§5.3) becomes one
+   improvement proposal with `target_kind = semantic_model`. The object type is
+   part of its address (`dataset:…/field:…`, `metric:…`, `glossary:…`), because
+   metrics and glossary terms are objects of the same model document, so one
+   apply path serves all three. Skill gaps wait for phase 2. The proposal
+   carries the exact attribute, the drafted text, the evidence, the support
+   count and a **typed claim with its data probe** (#3821 §5): a fixed,
+   read-only, aggregates-only, cost-capped query run through
+   `run_catalog_query`. The probe takes the place of a memory check. A refuted
+   claim opens no proposal; on the pilot instance, checking against the data
+   was what caught two wrong "keep" facts. A later release may also run a
+   memory check with the candidate annotation applied, the semantic equivalent
+   of the §5.4 overlay; the first release does not need it. The proposal goes
+   through the same review and policy as a memory proposal (§5.5), and
+   auto-approval never applies to it in phase 1.
 3. **Apply.** For a model Agnes owns, approving writes a new revision of the
    Ossie document through the semantic layer API, validated like any other
-   edit. A model owned by a source (git, upload or connection; the API answers
-   `409 source_owned`) cannot be written: approving opens a pull request
-   against a git-bound source, or otherwise files a `semantic_feedback` row
-   carrying the drafted text for the source's owner. A reviewer may instead
-   apply it as a memory item, as a stopgap, when the source cannot be changed
-   soon; the item records which source it compensates for, so it is proposed
-   for retirement once the source is fixed.
+   edit. For a model a source owns (git, upload or connection; the API answers
+   `409 source_owned`), approving writes a **semantic annotation** (#3821 §6):
+   an Agnes-owned layer kept outside the source's document and merged into
+   every read path through one effective document, so agents get the fix on
+   approval whatever the source type. A sync never deletes an annotation, and
+   the source wins on change: when the upstream text under an annotation
+   changes, the annotation stops being served and an `update` proposal opens.
+   A pull request against a git-bound source and a `semantic_feedback` row are
+   no longer the apply step; they become the **handoff** to the source's owner
+   (#3821 §6.4), and an annotation moves to `landed` by itself once the
+   source's text matches it. Writing back through the source itself, such as a
+   Keboola metastore, is a later handoff route behind a separate write-back
+   protocol, off by default (#3821 §6.5). A memory item stays the stopgap only
+   for a table no semantic model covers.
 4. **Notification.** When a run opens new source-gap proposals, each reviewer
    of the affected domain (admins and its curators) gets one in-app
    notification through the existing inbox (`app/notifications.py`), naming how
@@ -638,7 +688,7 @@ backend the feature answers the typed `501 requires_postgres_backend`.
 | Table | Purpose |
 |---|---|
 | `memory_signals` | One row per signal (§5.1, §5.2). Keyed on `(source, thread_id, signal_ordinal, prompt_version)` for session-analysis signals, on `(source, thread_id, turn_id, tool_call_id)` for an explicit capture (§5.8), so two facts taught in one turn are two signals, and on `(source, source_ref, external_id)` for an external knowledge base (§5.9); carries `confirmed_by_user`, `approved_upstream` and `consumed_by_proposal_id`. |
-| `improvement_proposals` | `target_kind` (`memory` in phase 1), `action`, `target_id`, `payload` (statement, audience, domains), `status` (`drafted → evaluating → verified / unverified → approved / rejected → applied`), `support_distinct_users`, `policy_decision`, `decided_by`, timestamps. |
+| `improvement_proposals` | `target_kind` (`memory` and `semantic_model` in phase 1; the semantic object type lives in the address, not in further kinds), `action`, `target_id`, `payload` (statement, audience, domains), `status` (`drafted → evaluating → verified / unverified → approved / rejected → applied`), `support_distinct_users`, `policy_decision`, `decided_by`, timestamps. |
 | `improvement_proposal_evidence` | Links a proposal to signals, conversations (`source`, `thread_id`), annotations and documents. |
 | `memory_signal_captures` | Shipped in #3367. Per `(source, thread_id, prompt_version)`: the `conversation_end` the last completed signal capture covered (including one that found nothing), or a `pending` capture with the lesson references a retry needs, and its attempt count. It is what stops a slower capture of an older state from writing over a newer one, and what lets a failed capture be retried without repeating the facet call. |
 | `memory_items` | The item's current state: `id`, `current_revision`, `status` (`active`, `retired`), `audience`. There is no `is_personal` flag: personal memory belongs to #3113's notebook, not to this table. |
@@ -672,9 +722,11 @@ classification.
   alone (new pages are React per `docs/frontend-spa.md`), at `/admin/improvement`
   (name to be settled against `GLOSSARY.md`). Memory is its first target and
   source gaps (§5.10) its second; skills and prompts join it in phases 2 and 3.
-  Sections: *Review* (every open proposal, filterable by target), *Memory items*
+  Sections: *Review* (every open proposal, filterable by target; a reviewer can
+  **retarget** a proposal between semantic and memory, keeping its evidence and
+  recording who moved it), *Memory items*
   (with revisions, evidence, checks and usage), *Source gaps* (open gaps by
-  model and entity, with their apply state), *Open questions*
+  model and entity, with each annotation's status and handoff state), *Open questions*
   (`knowledge_missing`), *Conflicts*, *Loop health* (runs per stage, cost,
   signal volume, and how reviewers judge each signal kind: the share of
   proposals approved, edited and rejected, which turns the hand-scoring of the
@@ -916,7 +968,7 @@ can regress anything.
 
 ## 13. Decisions
 
-Settled on 2026-10-02, before planning. Each row records the decision; rows 1–4 were chosen explicitly, rows 5–11 adopt the recommendation. Rows 12–14 were settled with #3113 on 2026-10-04, and row 1 was revised then. Rows 15–16 were settled on 2026-10-07 after scoring the pilot instance's first signals.
+Settled on 2026-10-02, before planning. Each row records the decision; rows 1–4 were chosen explicitly, rows 5–11 adopt the recommendation. Rows 12–14 were settled with #3113 on 2026-10-04, and row 1 was revised then. Rows 15–16 were settled on 2026-10-07 after scoring the pilot instance's first signals, and row 17 on 2026-10-08.
 
 | # | Question | Decision |
 |---|---|---|
@@ -936,3 +988,4 @@ Settled on 2026-10-02, before planning. Each row records the decision; rows 1–
 | 14 | Are legacy `is_personal` items imported? | No, whatever their status; they go to the archive file (§6). |
 | 15 | Where does a signal that a written-down source is wrong or silent go? | To that source, not to memory: a reviewed proposal to change the semantic model, metric, glossary entry or skill; reviewers get an in-app notification and the gap shows in semantic layer health. A memory item only as a recorded stopgap (§5.10; decided 2026-10-07 after scoring the pilot run). |
 | 16 | One admin page for memory, or for the whole loop? | For the whole loop: memory and source gaps now, skills and prompts later (§7; 2026-10-07). |
+| 17 | How does an approved fix reach agents when a source owns the semantic model? | Through a semantic annotation merged into the effective document; the source wins on change, and the PR or feedback row is the handoff, not the apply step. Data facts are verified by a data probe before a proposal opens, one `semantic_model` target kind covers datasets, fields, metrics and glossary terms, and reviewers can retarget between semantic and memory (§5.3, §5.10, §7; adopted from #3821's amendments, 2026-10-08). Amendment 1 changes how source-owned models behave and needs the semantic layer owner's sign-off on #3821. |
