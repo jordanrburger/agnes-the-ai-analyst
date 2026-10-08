@@ -7515,7 +7515,7 @@ def register_foundation_tools(
 
         The app is created empty. Seed it before deploying: clone the repo with
         `data_app_git_credential`, copy the baked scaffold from
-        `/work/scaffolds/nodejs-dashboard/`, push to `main`, then
+        `scaffolds/nodejs-dashboard/` inside the `agnes-data-apps-extras` skill directory, push to `main`, then
         `data_app_create_draft` and `data_app_deploy(draft_slug, mode="dev")`
         — every dev deploy needs a draft, the very first included
         (`dev_requires_draft` otherwise). A prod deploy of a brand-new app
