@@ -41,7 +41,7 @@ def _strings(value: Any) -> list[str]:
     return [str(entry) for entry in value] if isinstance(value, list) else []
 
 
-def _fallback(signal: dict, reason: str) -> Decision:
+def fallback_decision(signal: dict, reason: str) -> Decision:
     return Decision(
         action="create",
         target_id=None,
@@ -58,15 +58,15 @@ def parse_decision(
     payload: Any, signal: dict, ranked: Sequence[tuple[Candidate, float]], known_domain_ids: Collection[str]
 ) -> Decision:
     if not isinstance(payload, dict) or payload.get("action") not in DECISION_ACTIONS:
-        return _fallback(signal, "unusable model reply")
+        return fallback_decision(signal, "unusable model reply")
     action = payload["action"]
     items = {c.id: c for c, _ in ranked if c.kind == "item"}
     proposals = {c.id: c for c, _ in ranked if c.kind == "proposal"}
     target = str(payload.get("target_id") or "").strip() or None
     if action in _ITEM_ACTIONS and target not in items:
-        return _fallback(signal, f"{action} named an item that was not shown")
+        return fallback_decision(signal, f"{action} named an item that was not shown")
     if action == "attach" and target not in proposals:
-        return _fallback(signal, "attach named a proposal that was not shown")
+        return fallback_decision(signal, "attach named a proposal that was not shown")
     if action in ("create", "no_change"):
         target = None
     conflicts = tuple(
@@ -122,5 +122,5 @@ def decide_signal(
     except (LLMRateLimitError, LLMTimeoutError):
         raise
     except LLMError:
-        return _fallback(signal, "model error")
+        return fallback_decision(signal, "model error")
     return parse_decision(payload, signal, ranked, {d["id"] for d in domains})
