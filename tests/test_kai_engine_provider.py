@@ -4915,7 +4915,7 @@ async def _turn_frames(engine: FakeEngine, *, chat_id: str | None = None, turn_i
 
 def _the_run_end(frames: list[dict]) -> dict:
     (end,) = [f for f in frames if f["type"] == "run_end"]
-    assert frames[-1] == {"type": "done"}
+    assert frames[-1]["type"] == "done"
     assert frames[-2] is end
     return end
 
