@@ -460,6 +460,28 @@ class TestResolveLink:
 
         assert isinstance(resolved, ResolvedFolder) and resolved.connection_id == "conn2"
 
+    def test_an_outage_on_one_connection_outranks_a_refusal_from_another(self, crawl_env, monkeypatch):
+        first = _connection([_drive_scope(source_scope_id="01PRJ", drive_id=DRIVE, rel_root="Projects")])
+        second = {**_connection([_drive_scope(source_scope_id="01HR", drive_id=DRIVE, rel_root="HR")]), "id": "conn2"}
+        calls = {"drive": 0}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == f"/v1.0/drives/{DRIVE}":
+                calls["drive"] += 1
+                if calls["drive"] == 1:
+                    return httpx.Response(400, json={"error": {"code": "invalidRequest"}})
+                return httpx.Response(200, json={"webUrl": f"https://{HOST}/sites/team/Shared Documents"})
+            if request.url.path.endswith("/items/01HR"):
+                return httpx.Response(200, json=_item_parent("01HR", "HR", ""))
+            if request.url.path.startswith("/v1.0/shares/"):
+                return httpx.Response(200, json=_folder_body("01NEW", "Fresh", "/Projects"))
+            return httpx.Response(404, json={})
+
+        _wire(monkeypatch, [first, second], handler)
+
+        with pytest.raises(graph_client.SharePointGraphError):
+            asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
+
     def test_sharepoint_failing_the_drive_lookup_is_an_outage_not_a_refusal(self, crawl_env, monkeypatch):
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path == f"/v1.0/drives/{DRIVE}":

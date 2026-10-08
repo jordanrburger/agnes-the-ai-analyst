@@ -388,6 +388,7 @@ async def resolve_link(
     for feed in plain:
         feeds_by_connection.setdefault(feed.connection_id, []).append(feed)
     outage: Exception | None = None
+    refusal: FolderRefusal | None = None
     for feeds in feeds_by_connection.values():
         try:
             transport = graph_transport_for(feeds[0].connection, crawler.CrawlStats())
@@ -402,10 +403,13 @@ async def resolve_link(
             logger.warning("folder reindex: SharePoint failed for connection %s: %s", feeds[0].connection_id, exc)
             outage = outage or exc
             continue
-        if found is not None:
+        if isinstance(found, ResolvedFolder):
             return found
+        refusal = refusal or found
     if outage is not None:
         raise outage
+    if refusal is not None:
+        return refusal
     return FolderRefusal(RefusalReason.NOT_FOUND)
 
 
