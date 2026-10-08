@@ -168,3 +168,10 @@ def test_connection_picker_paging_is_bounded(page, monkeypatch):
         page, monkeypatch, {"loop": {"accesses": [], "next_offset": 1}, "0": {"accesses": [], "next_offset": 1}}
     )
     assert len(out["urls"]) == 25
+
+
+def test_shared_agent_spending_is_rendered_without_the_owner_only_sections(page, monkeypatch):
+    _switch(monkeypatch, True)
+    html = page().text
+    assert "sharedSpendingHtml" in html
+    assert "cardOf(a).ownership.kind === 'shared'" in html

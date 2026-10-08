@@ -22,7 +22,7 @@ from src.wallet.chain import ChainUnavailable
 from src.wallet.limits import ReservationSettings, first_violation, month_bounds, per_purchase_checks
 from src.wallet.merchants import canonical_origin, check_payee, manifest_facts
 from src.wallet.networks import BASE_SEPOLIA, Network, network_for
-from src.wallet.refusals import Refusal, WalletRefused
+from src.wallet.refusals import NO_BUDGET_DETAIL, Refusal, WalletRefused
 from src.wallet.signer import SignerMismatch
 from src.wallet.units import atomic_to_usd, usd_to_atomic
 from src.wallet.x402 import (
@@ -532,7 +532,7 @@ class WalletService:
             repo.find_active_mandate, spender.agent_id, spender.session_id, spender.funding_user_id, started
         )
         if mandate is None:
-            raise WalletRefused(Refusal.no_active_mandate)
+            raise WalletRefused(Refusal.no_active_mandate, NO_BUDGET_DETAIL)
         max_atomic = validate_purchase_request(req)
         network = network_for(wallet["network"])
         async with self._http(_request_timeout()) as client:

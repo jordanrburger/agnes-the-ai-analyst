@@ -234,6 +234,7 @@ def test_refusal_is_402_with_code(env):
     r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=_body())
     assert r.status_code == 402
     assert r.json()["error"] == "no_active_mandate"
+    assert "No budget for your runs. Create your own in Spending." in str(r.json())
     _mandate("ag_buyer", session_id)
     r = env["client"].post(
         "/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=_body(max_amount_usd="0.1")

@@ -518,6 +518,12 @@ budget belongs to one agent and one task.
 - **In the agent builder.** Open [Agents](/agents), pick the agent and use its
   Spending section to set an amount, the task the money is for, an optional
   per-purchase ceiling and an expiry.
+- **For an agent shared with you.** When someone shares an agent with you, its
+  Spending section appears for you too. The budget you set there is your own:
+  it pays for your runs of that agent, comes out of your own spending allowance,
+  and you can edit or revoke it like any other. Agent tokens stay with the
+  agent's owner. Without a budget of your own, a purchase is refused with
+  `no_active_mandate`: create your own in Spending.
 - **From the CLI.** `agnes wallet mandate create --agent <agent-id> --amount 5
   --task "buy the report the analysis needs" --expires-in-days 7`. Add `--cap`
   for a per-purchase ceiling, `--period monthly` for a budget that renews, and
