@@ -15950,21 +15950,15 @@ if (_recoveredDraftAttachments.length) {
     '<path d="M8 2v8.5"/><path d="M4.5 7.5 8 11l3.5-3.5"/><path d="M2.5 13.5h11"/></svg>';
 
   const _fileSaves = new Map();
+  const _fileSavesPending = new Map();
 
   function renderFileRow(chatId, f) {
     const li = document.createElement("li");
     li.className = "cloud-chat-files-row";
-    const saveKey = f.modified_at ? chatId + "\n" + f.path + "\n" + saveStamp(f) : null;
-    const state = { publishing: false, save: {} };
-    const saveState = () => (saveKey ? _fileSaves.get(saveKey) : state.save) || {};
-    const setSaveState = (v) => {
-      if (saveKey) {
-        if (v) _fileSaves.set(saveKey, v);
-        else _fileSaves.delete(saveKey);
-      } else {
-        state.save = v || {};
-      }
-    };
+    const pathKey = chatId + "\n" + f.path;
+    const saveKey = pathKey + "\n" + (saveStamp(f) || "");
+    const state = { publishing: false };
+    const saveState = () => ({ libraryUrl: _fileSaves.get(saveKey), saving: _fileSavesPending.has(pathKey) });
     const publishable = PUBLISHABLE_FILE_EXTS.includes(_fileExt(f.name));
 
     const icon = document.createElement("span");
@@ -16014,11 +16008,12 @@ if (_recoveredDraftAttachments.length) {
 
     async function save() {
       if (saveState().saving || saveState().libraryUrl) return;
-      setSaveState({ saving: true, row: showSaveState });
+      _fileSavesPending.set(pathKey, { row: showSaveState });
       showSaveState();
       const url = await saveSessionFileToLibrary(chatId, f);
-      const latest = saveState().row || showSaveState;
-      setSaveState(url ? { libraryUrl: url } : null);
+      const latest = (_fileSavesPending.get(pathKey) || {}).row || showSaveState;
+      _fileSavesPending.delete(pathKey);
+      if (url) _fileSaves.set(saveKey, url);
       latest();
     }
 
@@ -16036,7 +16031,7 @@ if (_recoveredDraftAttachments.length) {
       }
     }
 
-    if (saveState().saving) saveState().row = showSaveState;
+    if (_fileSavesPending.has(pathKey)) _fileSavesPending.get(pathKey).row = showSaveState;
     showSaveState();
     li.appendChild(icon);
     li.appendChild(meta);
