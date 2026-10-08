@@ -40,6 +40,13 @@ A few things on the new-chat page are worth knowing:
 - **Jumping between conversations.** Press **Ctrl+K** (**Cmd+K** on a Mac)
   on any page, or choose **Search** in the navigation, and type part of a
   conversation's title to open it.
+- **Single-key shortcuts.** With the message box empty, press **Esc** to
+  leave it; the next key can then be **N** to start a new chat or **/** to
+  go back to the message box. Each **Esc** allows one shortcut, and any
+  other key, a click or moving to another field cancels it, so typing while
+  the message box is not selected never starts a new chat or opens the
+  skills list. That text is not captured either: click the message box, or
+  press **Esc** and then **/**, before you type.
 
 ### Commands {{ brand }} will not run
 

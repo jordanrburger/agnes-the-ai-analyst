@@ -13312,6 +13312,7 @@ $("chat-form").onsubmit = async (e) => {
 $("chat-input").addEventListener("focus", () => prewarmSession(currentChatId));
 
 $("chat-input").addEventListener("keydown", (e) => {
+  if (_isComposingEvent(e)) return;
   if (_slashMenu.open) {
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -13328,12 +13329,10 @@ $("chat-input").addEventListener("keydown", (e) => {
       closeSlashMenu();
       return;
     } else if ((e.key === "Enter" || e.key === "Tab") && _slashMenu.filtered.length > 0) {
-      // Only claim Enter/Tab when there's something to select — an empty
-      // filtered list (no match for what's typed) leaves Enter free to
-      // submit the message as-is instead of feeling "stuck".
-      e.preventDefault();
-      _slashMenu_selectCurrent();
-      return;
+      if (_slashMenu_selectCurrent()) {
+        e.preventDefault();
+        return;
+      }
     }
   }
   // Recall this chat's own sent messages, shell-history style. ArrowUp only
@@ -13375,12 +13374,23 @@ $("chat-input").addEventListener("keydown", (e) => {
     e.preventDefault();
     $("chat-form").dispatchEvent(new SubmitEvent("submit", { cancelable: true }));
   } else if (e.key === "Escape") {
-    // Esc inside the composer drops focus so the global N hotkey
-    // becomes available without yanking the cursor mid-thought.
-    e.target.blur();
+    const ta = e.target;
+    ta.blur();
+    _shortcutArmed = ta.value === "" && !_composerHeld && !ta.readOnly && !ta.disabled;
+    _shortcutArmingEvent = e;
   }
 });
-$("chat-input").addEventListener("input", () => {
+$("chat-input").addEventListener("beforeinput", (e) => {
+  const ta = e.target;
+  _slashSession.pending =
+    e.inputType === "insertText" &&
+    e.data === "/" &&
+    ta.value === "" &&
+    document.activeElement === ta &&
+    !_composerHeld &&
+    !_isComposingEvent(e);
+});
+$("chat-input").addEventListener("input", (e) => {
   _composerInputGen += 1;
   // A composer emptied by hand no longer holds a suggestion: whatever the
   // reader types next is theirs, not an edit of a chip (spec 2026-09-16 §1.1).
@@ -13391,6 +13401,7 @@ $("chat-input").addEventListener("input", () => {
   _historyPos = _promptHistory.length;
   _historyBrowsing = false;
   autosizeComposer();
+  _trackSlashSession(e);
   _onSlashInputChanged();
   // An edited fold request is the reader's own text now; drop its note.
   _syncFoldCommentNote();
@@ -13406,7 +13417,23 @@ $("chat-input").addEventListener("input", () => {
 // any character breaking the "/token" shape) closes it — the user is just
 // typing a message that happens to start with a slash.
 
-const _slashMenu = { open: false, selected: 0, filtered: [] };
+const _slashMenu = { open: false, selected: 0, filtered: [], needle: null, gen: 0 };
+const _slashSession = { pending: false, active: false };
+let _imeComposing = false;
+
+function _isComposingEvent(e) {
+  return Boolean(e.isComposing) || e.keyCode === 229 || _imeComposing;
+}
+
+function _trackSlashSession(e) {
+  const typed = e.inputType === "insertText" || (e.inputType || "").startsWith("delete");
+  if (_slashSession.pending && e.inputType === "insertText" && $("chat-input").value === "/") {
+    _slashSession.active = true;
+  } else if (!typed || _isComposingEvent(e)) {
+    _slashSession.active = false;
+  }
+  _slashSession.pending = false;
+}
 
 // Fetched once per page load and cached — the catalog doesn't change
 // mid-session. A failure (network blip, chat not granted after all)
@@ -13501,68 +13528,114 @@ function _refreshSlashMenuSelection() {
 async function openSlashMenu(needle) {
   const wrap = $("chat-slash-menu");
   if (!wrap) return;
+  const gen = ++_slashMenu.gen;
   _slashMenu.open = true;
   _slashMenu.selected = 0;
+  _slashMenu.needle = null;
   wrap.hidden = false;
   const items = await _fetchSlashItems();
   // The composer may have moved on (menu closed, query changed) while the
   // fetch was in flight — bail rather than render stale/mismatched results.
-  if (!_slashMenu.open) return;
+  if (!_slashMenu.open || gen !== _slashMenu.gen || _slashQuery() !== needle) return;
   _renderSlashMenuResults(items, needle);
+  _slashMenu.needle = needle;
 }
 
 function closeSlashMenu() {
+  _slashSession.active = false;
+  _slashMenu.gen += 1;
   if (!_slashMenu.open) return;
   _slashMenu.open = false;
   _slashMenu.filtered = [];
+  _slashMenu.needle = null;
   const wrap = $("chat-slash-menu");
   if (wrap) wrap.hidden = true;
 }
 
+function _slashCompletionIsCurrent(it) {
+  const ta = $("chat-input");
+  const q = _slashQuery();
+  if (!ta || !it || !_slashSession.active || document.activeElement !== ta) return false;
+  if (q === null || q !== _slashMenu.needle || !it.name.toLowerCase().startsWith(q.toLowerCase())) return false;
+  return ta.selectionStart === ta.value.length && ta.selectionEnd === ta.value.length;
+}
+
 function _slashMenu_selectCurrent() {
   const it = _slashMenu.filtered[_slashMenu.selected];
-  if (!it) return;
-  const ta = $("chat-input");
-  if (ta) {
-    _setComposerText(ta, `/${it.name} `);
-    autosizeComposer();
-    ta.focus();
-    ta.setSelectionRange(ta.value.length, ta.value.length);
+  if (!_slashCompletionIsCurrent(it)) {
+    closeSlashMenu();
+    return false;
   }
+  const ta = $("chat-input");
+  _setComposerText(ta, `/${it.name} `);
+  autosizeComposer();
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
   closeSlashMenu();
+  return true;
 }
 
 function _onSlashInputChanged() {
   const q = _slashQuery();
-  if (q === null) {
+  if (q === null || !_slashSession.active || document.activeElement !== $("chat-input")) {
     closeSlashMenu();
     return;
   }
   openSlashMenu(q);
 }
 
-// Global keyboard shortcuts. ``targetIsTypeable`` keeps shortcuts
-// inert while the user is typing in any input / textarea /
-// contenteditable so a sentence like "no good" doesn't fire 'N'.
-function _targetIsTypeable(el) {
-  if (!el) return false;
-  const tag = el.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || el.isContentEditable;
+$("chat-input").addEventListener("blur", () => closeSlashMenu());
+$("chat-input").addEventListener("compositionstart", () => closeSlashMenu());
+$("chat-slash-menu")?.addEventListener("mousedown", (e) => e.preventDefault());
+
+let _shortcutArmed = false;
+let _shortcutArmingEvent = null;
+const _MODIFIER_ONLY_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"]);
+
+function _modalSurfaceOpen() {
+  return [...document.querySelectorAll("dialog[open], [aria-modal='true']")].some(
+    (el) => el.getClientRects().length > 0,
+  );
 }
+
+function _shortcutContextAllows(e) {
+  if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || _isComposingEvent(e)) return false;
+  const ta = $("chat-input");
+  if (!ta || ta.value !== "" || ta.readOnly || ta.disabled || _composerHeld) return false;
+  const background = [document.body, document.documentElement, null];
+  if (!background.includes(document.activeElement) || !background.includes(e.target)) return false;
+  if (_modalSurfaceOpen()) return false;
+  const selection = window.getSelection?.();
+  return !(selection && selection.rangeCount > 0 && !selection.isCollapsed);
+}
+
+function _disarmShortcut() {
+  _shortcutArmed = false;
+}
+
+document.addEventListener("compositionstart", () => {
+  _imeComposing = true;
+  _disarmShortcut();
+}, true);
+document.addEventListener("compositionend", () => {
+  _imeComposing = false;
+}, true);
+document.addEventListener("focusout", () => {
+  _imeComposing = false;
+}, true);
+document.addEventListener("pointerdown", _disarmShortcut, true);
+document.addEventListener("focusin", _disarmShortcut, true);
+window.addEventListener("blur", _disarmShortcut);
+
 document.addEventListener("keydown", (e) => {
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if (_targetIsTypeable(e.target)) return;
-  if (e.key === "n" || e.key === "N") {
-    e.preventDefault();
-    startNewChatFromGesture();
-  } else if (e.key === "/") {
-    // Slash focuses the composer — matches Twitter/Discord muscle
-    // memory for "start typing". Pre-existing Cmd+K still opens
-    // the palette for switching conversations.
-    e.preventDefault();
-    const ta = $("chat-input");
-    if (ta) ta.focus();
-  }
+  if (e === _shortcutArmingEvent) return;
+  const armed = _shortcutArmed;
+  const k = e.key || "";
+  if (!_MODIFIER_ONLY_KEYS.has(k) || _isComposingEvent(e)) _disarmShortcut();
+  if (!armed || (k !== "n" && k !== "N" && k !== "/") || !_shortcutContextAllows(e)) return;
+  e.preventDefault();
+  if (k === "/") $("chat-input").focus();
+  else startNewChatFromGesture();
 });
 
 $("cancel-btn").onclick = () => ws?.send(JSON.stringify({ type: "cancel" }));
