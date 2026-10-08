@@ -162,3 +162,35 @@ def test_an_edited_policy_replaces_only_the_middle_layer():
     assert edited.startswith(system_prompt().split("\n\n")[0])
     assert "Only propose definitions of metrics." in edited
     assert edited.endswith(system_prompt().split("\n\n")[-1])
+
+
+def test_a_non_list_domain_ids_is_treated_as_empty():
+    decision = parse_decision(_reply(domain_ids=5), SIGNAL, RANKED, KNOWN)
+    assert (decision.action, decision.fallback) == ("update", False)
+    assert decision.domain_ids == ("md_finance",)
+
+
+@pytest.mark.parametrize("conflicts", [True, 7, "mem_2", {"mem_2": 1}])
+def test_a_non_list_conflict_item_ids_turns_a_resolve_conflict_into_an_update(conflicts):
+    decision = parse_decision(_reply(action="resolve_conflict", conflict_item_ids=conflicts), SIGNAL, RANKED, KNOWN)
+    assert decision.action == "update"
+    assert decision.conflict_item_ids == ()
+
+
+def test_off_schema_scalars_never_raise():
+    decision = parse_decision(
+        _reply(title=["x"], statement=12, reason={"a": 1}, target_id=["mem_1"]), SIGNAL, RANKED, KNOWN
+    )
+    assert decision.action == "create" and decision.fallback is True
+
+
+def test_contact_details_in_the_title_and_reason_are_masked():
+    decision = parse_decision(_reply(title="Ask ops@example.com", reason="Per ops@example.com"), SIGNAL, RANKED, KNOWN)
+    assert "ops@example.com" not in decision.title and "[email]" in decision.title
+    assert "ops@example.com" not in decision.reason and "[email]" in decision.reason
+
+
+def test_contact_details_in_the_signal_subject_are_masked_in_the_fallback():
+    signal = dict(SIGNAL, subject="bench list from ops@example.com")
+    decision = parse_decision("not a dict", signal, RANKED, KNOWN)
+    assert "ops@example.com" not in decision.title and "[email]" in decision.title

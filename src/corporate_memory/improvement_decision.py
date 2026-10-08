@@ -37,12 +37,16 @@ def _collapse(value: Any, limit: int) -> str:
     return " ".join(str(value or "").split())[:limit]
 
 
+def _strings(value: Any) -> list[str]:
+    return [str(entry) for entry in value] if isinstance(value, list) else []
+
+
 def _fallback(signal: dict, reason: str) -> Decision:
     return Decision(
         action="create",
         target_id=None,
         conflict_item_ids=(),
-        title=_collapse(signal.get("subject"), MAX_TITLE_CHARS),
+        title=redact_contact_details(_collapse(signal.get("subject"), MAX_TITLE_CHARS)),
         statement=redact_contact_details(_collapse(signal.get("statement"), MAX_STATEMENT_CHARS)),
         domain_ids=(),
         reason=reason,
@@ -66,7 +70,7 @@ def parse_decision(
     if action in ("create", "no_change"):
         target = None
     conflicts = tuple(
-        dict.fromkeys(str(i) for i in payload.get("conflict_item_ids") or [] if str(i) in items and str(i) != target)
+        dict.fromkeys(i for i in _strings(payload.get("conflict_item_ids")) if i in items and i != target)
     )
     if action == "resolve_conflict" and not conflicts:
         action = "update"
@@ -75,17 +79,19 @@ def parse_decision(
     statement = redact_contact_details(_collapse(payload.get("statement"), MAX_STATEMENT_CHARS))
     if action in ("create", "update", "resolve_conflict") and not statement:
         statement = redact_contact_details(_collapse(signal.get("statement"), MAX_STATEMENT_CHARS))
-    domains = tuple(dict.fromkeys(str(d) for d in payload.get("domain_ids") or [] if str(d) in known_domain_ids))
+    domains = tuple(dict.fromkeys(d for d in _strings(payload.get("domain_ids")) if d in known_domain_ids))
     if not domains and target in items:
         domains = items[target].domain_ids
     return Decision(
         action=action,
         target_id=target,
         conflict_item_ids=conflicts,
-        title=_collapse(payload.get("title"), MAX_TITLE_CHARS) or _collapse(signal.get("subject"), MAX_TITLE_CHARS),
+        title=redact_contact_details(
+            _collapse(payload.get("title"), MAX_TITLE_CHARS) or _collapse(signal.get("subject"), MAX_TITLE_CHARS)
+        ),
         statement=statement,
         domain_ids=domains,
-        reason=_collapse(payload.get("reason"), 500),
+        reason=redact_contact_details(_collapse(payload.get("reason"), 500)),
         fallback=False,
     )
 
