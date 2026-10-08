@@ -964,6 +964,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_facets",
     "artifact_tag",
     "artifact_set_summary",
+    "artifact_set_cover",
+    "artifact_clear_cover",
     "artifact_suggest_summary",
     "artifact_versions",
     "artifact_diff",
@@ -2646,7 +2648,13 @@ def register_foundation_tools(
         from app.chat import runner as chat_runner
 
         params: dict[str, Any] = {"limit": max(1, min(200, int(limit)))}
-        for name, value in (("agent", agent), ("status", status), ("since", since), ("until", until), ("cursor", cursor)):
+        for name, value in (
+            ("agent", agent),
+            ("status", status),
+            ("since", since),
+            ("until", until),
+            ("cursor", cursor),
+        ):
             if value.strip():
                 params[name] = value.strip()
         status_code, data = await _wallet_call("GET", "/api/v1/wallet/my/purchases", params=params)
@@ -3278,15 +3286,18 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False)
-    async def collection_folder_reindex(collection_id: str, path: str, confirm_large: bool = False) -> dict:
+    async def collection_folder_reindex(
+        collection_id: str, path: str = "", link: str = "", confirm_large: bool = False
+    ) -> dict:
         """Reindex one SharePoint folder of a Collection now, apart from the connection's background sync.
 
         Use when a user says files they just added to (or deleted from) a
-        SharePoint folder are missing from a Collection. New and changed files
-        in the folder and all its subfolders are indexed, and files deleted
-        from it are removed. Pick the deepest folder that holds what the user
-        is missing: a smaller folder finishes sooner. Any reader of the
-        Collection may ask for it.
+        SharePoint folder are missing from a Collection, or pastes a link to
+        a SharePoint folder and asks to bring it up to date. New and changed
+        files in the folder and all its subfolders are indexed, and files
+        deleted from it are removed. Give exactly one of ``path`` or ``link``.
+        Pick the deepest folder that holds what the user is missing: a smaller
+        folder finishes sooner.
 
         A folder of more than 5,000 files is not started on the first call:
         the answer is ``{"error": "folder_is_large", "path", "files_in_folder",
@@ -3295,20 +3306,25 @@ def register_foundation_tools(
         minutes; "warning": hours, suggest a subfolder), and call again with
         ``confirm_large=true`` only after they agree. Otherwise the answer is
         the queued job; the user sees the result in the Library. A 404
-        ``folder_not_reindexable`` means the path is not a folder this
-        Collection already shows.
+        ``folder_not_reindexable`` means the folder is not part of this
+        Collection that the caller may reindex.
 
         Args:
             collection_id: Collection id from ``collections_list`` (``col_...``).
             path: Folder path inside the SharePoint library, as the Collection
-                shows it in file paths (e.g. ``Projects/Aurora``).
+                shows it in file paths (e.g. ``Projects/Aurora``). The
+                Collection must already show a file under it.
+            link: A SharePoint link to the folder exactly as the user pasted it
+                (the address-bar URL or a "Copy link" sharing link). Works for
+                a brand-new folder the Collection does not show yet.
             confirm_large: True only after the user agreed to reindex a folder
                 this tool reported as ``folder_is_large``.
         """
+        target = {"link": link} if link else {"path": path}
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/collections/{_path_segment(collection_id)}/folder-reindex",
-                json={"path": path, "confirm_large": confirm_large},
+                json={**target, "confirm_large": confirm_large},
                 headers=headers_fn(),
                 timeout=60,
             )
@@ -8652,7 +8668,7 @@ def register_foundation_tools(
 
         Returns ``{"id", "share_id", "title", "status", "visibility",
         "head_version", "comments_open", "comments_visible", "form_responses",
-        "reader_menu", "reader_menu_hidden", "url", "raw_url", "meta_url", "versions_url",
+        "cover_source", "cover_url", "reader_menu", "reader_menu_hidden", "url", "raw_url", "meta_url", "versions_url",
         "review_url", "head_summary", "head_keywords", ...}``. ``status`` is the DOCUMENT's ``"draft"`` /
         ``"final"`` / ``"trashed"`` — read it before calling
         ``artifact_update``/``artifact_comment``, both of which 409 once
@@ -10441,6 +10457,51 @@ def register_foundation_tools(
         """
         artifact_id = await _artifact_id(artifact_id)
         return await _artifact_call("delete", f"/api/artifacts/{_path_segment(artifact_id)}")
+
+    @tool(read_only=False, idempotent=True, title="Set Artifact Cover Image")
+    async def artifact_set_cover(artifact_id: str, image: str, mime: str | None = None) -> dict:
+        """Set an artifact's cover image — the picture shown in link previews and library tiles.
+
+        For Editors. Setting a cover publishes no new version. Without one,
+        Agnes uses an image found inside the document, else draws a card from
+        the title and summary.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            image:       The image as base64, or as a data URL
+                         (``data:image/png;base64,...``). PNG, JPEG, WebP or
+                         GIF, about 2 MB at most; it is scaled to 1200x630.
+            mime:        ``image/png``, ``image/jpeg``, ``image/webp`` or
+                         ``image/gif`` — only needed when ``image`` is bare
+                         base64 (default ``image/png``).
+
+        Returns ``{"cover_source", "cover_url"}`` (``cover_source`` is
+        ``"author"``). Mirrors ``PUT /api/artifacts/{id}/cover`` and
+        ``agnes artifact cover set``. 400 ``cover_image_invalid`` when the
+        image cannot be used, 413 ``cover_image_too_large``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        data_url = image.strip()
+        if not data_url.startswith("data:"):
+            data_url = f"data:{(mime or 'image/png').strip()};base64,{data_url}"
+        return await _artifact_call(
+            "put", f"/api/artifacts/{_path_segment(artifact_id)}/cover", json={"image": data_url}
+        )
+
+    @tool(read_only=False, destructive=True, idempotent=True, title="Remove Artifact Cover Image")
+    async def artifact_clear_cover(artifact_id: str) -> dict:
+        """Remove an artifact's uploaded cover image — Editors.
+
+        The cover found inside the document, or the generated card, takes over.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+
+        Returns ``{"ok": true}``. Mirrors
+        ``DELETE /api/artifacts/{id}/cover`` and ``agnes artifact cover clear``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("delete", f"/api/artifacts/{_path_segment(artifact_id)}/cover")
 
     @tool(read_only=False, idempotent=True, title="Remove Artifact from Trash (Restore)")
     async def artifact_restore(artifact_id: str) -> dict:

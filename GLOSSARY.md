@@ -241,6 +241,10 @@ _Avoid_: Publication, page, report (as the name of the thing); artifact (for an 
 A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
 _Avoid_: Permission request, share request, invite (the owner's side of sharing)
 
+**Cover image**:
+The picture that stands for an Artifact in link previews on other services and in Library tiles. It is an author cover an Editor uploaded, else one extracted from the head version's own document, else a card Agnes generates from the title and summary, and it is shown at 1200 by 630 pixels. Only a public link without a password shows a preview.
+_Avoid_: Thumbnail (that is the live preview of the page, not an image), preview image (alone), banner
+
 **Artifact Object Store**:
 Where an instance keeps the files of every Artifact: an S3-compatible bucket, a Google Cloud Storage bucket or a directory on the server's disk. Its access keys, when it needs any, are its object store credentials: an admin sets them and Agnes never shows them again.
 _Avoid_: Store (the community marketplace), artifact storage, blob store
@@ -308,6 +312,18 @@ _Avoid_: Knowledge base (alone), shared memory, memory (alone)
 **Memory Signal**:
 A sign, found by session analysis in a conversation, that a person taught or corrected knowledge about the organization, that what is written down about its data is wrong, out of date or silent, or that knowledge the conversation needed is missing — stored with a verbatim quote as evidence wherever one exists. Input to Corporate Memory, never delivered to agents on its own.
 _Avoid_: Signal (alone), lesson, insight
+
+**Memory Item**:
+One approved statement of organizational knowledge — a definition, a source of truth, a business rule — with an audience, domains, and immutable revisions that each trace back to the proposal that produced them.
+_Avoid_: Knowledge item (the legacy store), memory (alone), fact
+
+**Improvement Proposal**:
+A proposed change to what shapes agent behavior, with its evidence and how many distinct users support it, waiting for a reviewer or an explicit policy. For memory it creates, updates or retires an item, or resolves a conflict between items. Nothing changes an item except an applied proposal, a reviewer retiring it, or the legacy import.
+_Avoid_: Suggestion, candidate, pending item
+
+**Memory Curator**:
+Someone who may decide improvement proposals and retire items for a memory domain without being an admin, through a `memory_domain_curation` grant on that domain.
+_Avoid_: Moderator, knowledge admin
 
 **Memory Notebook**:
 An agent's private set of Memory Notes, kept between conversations and used only by that agent; its owner can inspect and curate it. The owner decides whether the agent may write to it: not at all, by proposing notes for approval, or directly.

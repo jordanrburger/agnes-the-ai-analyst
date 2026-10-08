@@ -1769,6 +1769,26 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read memory signals: cross-user verbatim conversation quotes.",
     ),
+    "memory.proposals_browse": AuditEvent(
+        "memory.proposals_browse",
+        "read",
+        "A reviewer read memory proposals, including cross-user conversation quotes as evidence.",
+    ),
+    "memory.items_browse": AuditEvent(
+        "memory.items_browse",
+        "read",
+        "A reviewer read the corporate memory item store.",
+    ),
+    "memory.proposal_decide": AuditEvent(
+        "memory.proposal_decide",
+        "mutation",
+        "A reviewer approved or rejected a memory proposal; an approval changed the item store.",
+    ),
+    "memory.item_retire": AuditEvent(
+        "memory.item_retire",
+        "mutation",
+        "A reviewer retired a memory item.",
+    ),
     "sharepoint_connection.acl_snapshot_read": AuditEvent(
         "sharepoint_connection.acl_snapshot_read",
         "read",
@@ -2330,6 +2350,12 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.password.clear": AuditEvent("artifact.password.clear", "mutation", "An artifact's password was removed."),
     "artifact.link.rotate": AuditEvent(
         "artifact.link.rotate", "mutation", "An artifact's share_id was rotated, invalidating the old link."
+    ),
+    "artifact.cover.set": AuditEvent(
+        "artifact.cover.set", "mutation", "An artifact's author cover image was set or replaced."
+    ),
+    "artifact.cover.clear": AuditEvent(
+        "artifact.cover.clear", "mutation", "An artifact's author cover image was removed."
     ),
     "artifact.trash": AuditEvent("artifact.trash", "mutation", "An artifact was moved to trash."),
     "artifact.restore": AuditEvent("artifact.restore", "mutation", "A trashed artifact was restored."),

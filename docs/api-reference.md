@@ -531,7 +531,7 @@ Response (`200`):
   "blocked_by": "people_outside_group",
   "people_outside_group": 3,
   "non_people_inside_group": 0,
-  "withheld_types": ["memory_domain", "memory_item", "slack_channel", "table"],
+  "withheld_types": ["memory_domain", "memory_domain_curation", "memory_item", "slack_channel", "table"],
   "dry_run": false
 }
 ```
@@ -4615,6 +4615,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/visibility
 - /api/artifacts/{artifact_id}/password
 - /api/artifacts/{artifact_id}/rotate-link
+- /api/artifacts/{artifact_id}/cover — the artifact's cover image, always 1200x630. `GET` (read level) returns the image bytes: the uploaded cover, else the one extracted from the head version's own `data:` image, else a generated card; `Cache-Control: private, max-age=300`, and `cover_url` on every artifact row carries an `h` parameter that changes with the image. `PUT {image}` (Editor) sets the uploaded cover from a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB, 6000 px per side, 25 megapixels; SVG refused) and returns `{cover_source, cover_url}`; it publishes no version. `DELETE` (Editor) removes it and answers `204`. `400 cover_image_invalid` (with `reason`: `not_a_data_url`, `not_base64`, `svg_refused`, `unsupported_format`, `undecodable`, `dimensions_too_large`, `decompression_bomb`) and `413 cover_image_too_large`. `POST /api/artifacts` accepts the same data URL as optional `cover`. `GET /api/artifacts` rows and `GET /api/artifacts/{id}` carry `cover_source` (`author` | `extracted` | `generated`) and `cover_url`.
 - /api/artifacts/{artifact_id}/restore
 - /api/artifacts/{artifact_id}/purge
 - /api/artifacts/{artifact_id}/versions
@@ -5709,10 +5710,13 @@ restricted principal cannot own an artifact).
 
 `POST …/folder-reindex` (Folder Reindex, #3622) queues a reindex of one
 SharePoint folder of the collection, apart from the connection's background
-sync. Body `{path, confirm_large}`: the folder's drive-relative path as the
-collection shows it in file paths, and `confirm_large` (default `false`). Any reader of the collection may call it; the caller must
+sync. Body `{path}` — the folder's drive-relative path as the collection shows
+it in file paths — or `{link}`, a SharePoint URL to the folder (address bar or
+"Copy link"); exactly one, plus `confirm_large` (default `false`). A `link` must be `https` on the host of a drive that
+feeds the collection, is resolved with Graph `/shares/{token}/driveItem`, and
+works for a folder the collection does not show yet. Any reader of the collection may call it; the caller must
 also be able to read every collection the folder's files are routed to. It
-answers `202 {job_id, state, files_in_folder, size_level}` — `size_level` is
+answers `202 {job_id, state, path, files_in_folder, size_level}` — `size_level` is
 `null`, `notice` (over 5,000 indexed files) or `warning` (over 50,000), and
 `files_in_folder` is capped at 50,001. A folder over 5,000 indexed files with
 `confirm_large` false queues nothing and answers `409 {"error":
@@ -5721,8 +5725,10 @@ person and repeats the request with `confirm_large: true`. Every refusal (a path
 does not show, an anonymised or ambiguous source, an excluded subtree, a
 folder routed to another collection, a destination the caller cannot read)
 is the same `404 {"error": "folder_not_reindexable"}`, so the endpoint cannot
-be used to probe for folders; the reason goes to the server log. `403` for an
-agent or co-session principal, `502 sharepoint_unavailable` when Graph does
+be used to probe for folders; the reason goes to the server log. An agent
+principal is authorized through its own effective scope for every destination
+collection, and the audit record names the agent; `403` for a co-session or
+data-app viewer principal, `502 sharepoint_unavailable` when Graph does
 not answer, `501` on the DuckDB app-state backend. A second request for the
 same folder while one is queued or running returns that job.
 `GET …/folder-reindex/{job_id}` reports `state` (`queued`/`running`/`done`/
@@ -6847,11 +6853,16 @@ page is `/me/profile`.
 - /api/memory/bundle
 - /api/memory/domains
 - /api/memory/domains/{slug}
+- /api/memory/items
+- /api/memory/items/{item_id}
 - /api/memory/items/{item_id}/mark-mandatory
 - /api/memory/items/{item_id}/mark-unmandatory
+- /api/memory/items/{item_id}/retire
 - /api/memory/my-contributions
 - /api/memory/my-votes
 - /api/memory/overview
+- /api/memory/proposals
+- /api/memory/proposals/{proposal_id}
 - /api/memory/signals
 - /api/memory/stats
 - /api/memory/tree
@@ -6877,6 +6888,43 @@ default 50) and `kind` (one of `user_taught`, `user_corrected`,
 Response: `{signals: [...], counts: {kind: n}}`, both limited to signals from
 the current signals prompt version. Postgres-only: the typed
 `501` on the DuckDB app-state backend.
+
+`GET /api/memory/proposals` (`status`, `limit`), `GET /api/memory/proposals/{proposal_id}`
+and `PATCH /api/memory/proposals/{proposal_id}` are the rebuilt memory's review
+queue, for an admin or a holder of a `memory_domain_curation` grant. A curator
+sees the proposals that touch a domain they curate. A curator rejects only a
+proposal whose domains are all domains they curate, and approves only when they
+also curate every domain an edit sets, every current domain of the item an
+`update` or `retire` changes, and every current domain of each item a
+`resolve_conflict` retires; a proposal or item with no domain is the admins'. A
+reject ignores edits. PATCH takes `{"decision": "approve" | "reject", "note"?,
+"title"?, "statement"?, "entities"?, "audience"?, "domain_ids"?}` and returns
+`{proposal, item}`; an approval applies the proposal in one transaction, and a
+decided proposal answers `409 proposal_not_open`. An unknown body field is a
+`422`, and `entities` and `domain_ids` take at most 50 entries. Errors are
+`{"detail": {"error": <code>}}`; a caller with no curation gets
+`403 not_a_curator`, and an admin who paused their admin elevation and holds no
+curation grant gets `403 admin_elevation_paused` (re-enable elevation, or a
+curation grant gives them curator scope while paused).
+
+All six routes need a person's own credential: a browser session or the
+person's own personal access token. A credential acting for someone — a web-chat
+runner or brokered chat token, an MCP-OAuth connector token, an agent or
+co-session token, an agent PAT, a delegated PAT, a service account, the
+scheduler's identity, or the `X-StorageApi-Token` header — gets `403` with a
+plain-string `detail` naming the person-credential requirement, even when its
+owner is an admin, so an agent never decides what goes into its own memory.
+
+`GET /api/memory/items` (`status`, `domain_id`, `limit`),
+`GET /api/memory/items/{item_id}` (with its `revisions`) and
+`POST /api/memory/items/{item_id}/retire` (`{"note"?}`, an unknown field is a
+`422`) are the rebuilt memory's item store, under the same rules: a curator
+reads the items that touch their domains, sees only the revisions written while
+the item was in a domain they curate, and retires only one whose domains they
+all curate. A retired
+item answers `409 target_not_active` on a second retire, and an unknown one
+`404 item_not_found`. All six routes are
+Postgres-only: the typed `501` on the DuckDB app-state backend.
 
 ### `/api/metrics` — Metric catalog (user-facing)
 

@@ -5134,6 +5134,11 @@ def library_detail(
 
     cf_repo = corpus_files_repo()
     q_norm = (q or "").strip() or None
+    from app.api.collection_folder_reindex import folder_link_target, folder_reindex_panel
+
+    folder_link = folder_link_target(col["id"], q_norm, user)
+    if folder_link is not None and folder_link.path is not None:
+        q_norm = folder_link.path
     status_norm = (status or "").strip() or None
 
     # The collection's TRUE size, ignoring `q`/`status` — this is what drives
@@ -5274,15 +5279,14 @@ def library_detail(
         "facts_page": facts_page_clamped,
     }
 
-    from app.api.collection_folder_reindex import folder_reindex_panel
-
     ctx = _build_context(
         request,
         user=user,
         conn=conn,
         is_admin=is_admin,
         collection=col,
-        folder_reindex=folder_reindex_panel(col["id"], q_norm),
+        folder_reindex=folder_reindex_panel(col["id"], q_norm, folder_link),
+        folder_link_refused=folder_link is not None and folder_link.path is None,
         files=files,
         files_total=files_total,
         files_total_all=files_total_all,
@@ -13832,7 +13836,10 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         offset=offset,
         owner=owner,
     )
+    from src.artifacts.covers import cover_fields
+
     for row in rows:
+        row.update(cover_fields(row))
         escaped = snippet_html(row.get("search_snippet"))
         row["search_snippet"] = Markup(escaped) if escaped else None
         if q and q.strip():
