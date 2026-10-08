@@ -6,6 +6,8 @@ export interface SectionTab {
   active: boolean
   /** A stage of the section's pipeline; arrows run between these. */
   chain?: boolean
+  /** A number shown next to the label (what is waiting there); hidden at 0. */
+  count?: number
 }
 
 /** The admin section's tab strip, as `app/web/templates/_admin_tabs.html`
@@ -40,6 +42,12 @@ export function SectionTabs({ items }: { items: readonly SectionTab[] }) {
                 aria-selected={t.active ? 'true' : 'false'}
               >
                 {t.label}
+                {t.count ? (
+                  <>
+                    {' '}
+                    <span className="tab-strip__count">{t.count}</span>
+                  </>
+                ) : null}
               </a>
             </Fragment>
           )

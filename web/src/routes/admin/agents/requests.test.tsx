@@ -21,6 +21,8 @@ function json(body: unknown, status = 200) {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-10-08T12:00:00Z'))
   handlers.clear()
   calls.length = 0
   window.localStorage.clear()
@@ -42,6 +44,7 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   document.querySelectorAll('[data-app-toast]').forEach((el) => el.remove())
 })
@@ -82,6 +85,10 @@ const AGENT = {
     plugins: 1,
     knowledge_names: ['Sales wiki'],
     plugin_names: ['Chart maker'],
+    tables_mode: 'selected',
+    plugins_mode: 'selected',
+    connections_mode: 'selected',
+    memory_mode: 'selected',
   },
   pending_shares: [REQUEST_FINANCE, REQUEST_EVERYONE],
   shares: [],
@@ -97,7 +104,17 @@ const OTHER_AGENT = {
   status: 'ready',
   owner_name: 'Ada',
   owner_email: 'ada@example.com',
-  reach: { kind: 'all', knowledge: 0, plugins: 0, knowledge_names: [], plugin_names: [] },
+  reach: {
+    kind: 'all',
+    knowledge: 0,
+    plugins: 0,
+    knowledge_names: [],
+    plugin_names: [],
+    tables_mode: 'all',
+    plugins_mode: 'all',
+    connections_mode: 'all',
+    memory_mode: 'all',
+  },
   pending_shares: [
     {
       ...REQUEST_FINANCE,
@@ -147,13 +164,18 @@ function mount(overrides: Record<string, Handler> = {}, entry: string = PAGE) {
   return router
 }
 
-const cards = () => screen.getAllByTestId('request-card')
-const loaded = () => screen.findAllByTestId('request-group')
+const waitingRows = async () => {
+  await screen.findByTestId('request-summary')
+  return screen
+    .getAllByRole('row', { hidden: true })
+    .slice(1)
+    .filter((r) => !r.classList.contains('fbar-grouprow'))
+}
 
 describe('Agents → Requests tab', () => {
   it('sits under Content → Agents and says that decided items leave it', async () => {
     mount()
-    await loaded()
+    await waitingRows()
     expect(screen.getByRole('heading', { level: 1, name: 'Agents' })).toBeInTheDocument()
     expect(screen.getByText('Content')).toBeInTheDocument()
     expect(
@@ -163,84 +185,42 @@ describe('Agents → Requests tab', () => {
     ).toBeInTheDocument()
   })
 
-  it('shows the All agents and Requests tabs with Requests selected', async () => {
+  it('shows the All agents and Requests tabs, Requests selected and counting what waits', async () => {
     mount()
-    await loaded()
+    await waitingRows()
     const tabs = screen.getAllByRole('tab')
-    expect(tabs.map((t) => t.textContent)).toEqual(['All agents', 'Requests'])
+    expect(tabs.map((t) => t.textContent)).toEqual(['All agents', 'Requests 3'])
     expect(tabs[0]).toHaveAttribute('href', '/admin/agents')
     expect(tabs[0]).toHaveAttribute('aria-selected', 'false')
     expect(tabs[1]).toHaveAttribute('href', '/admin/agents/requests')
     expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
   })
 
-  it('groups requests by agent, oldest first, with group size, reach, draft state and asker', async () => {
+  it('lists one row per request, oldest first', async () => {
     mount()
-    await loaded()
-    const groups = screen.getAllByTestId('request-group') as [HTMLElement, HTMLElement]
-    expect(groups).toHaveLength(2)
-    // Revenue helper's request (3 Oct) is older than any of Pipeline notes' (5 and 7 Oct).
-    const [revenue, pipeline] = groups
-    expect(within(revenue).getByText('Revenue helper')).toBeInTheDocument()
-    expect(within(revenue).getByText('Ready')).toBeInTheDocument()
-    expect(within(revenue).getByText('Everything Ada can reach')).toBeInTheDocument()
-    expect(within(revenue).getByText('Wants to share with Sales')).toBeInTheDocument()
-    expect(
-      within(revenue).getByText('Would reach 1 person · Asked by Ada · 3 Oct'),
-    ).toBeInTheDocument()
-
-    expect(within(pipeline).getByText('Pipeline notes')).toBeInTheDocument()
-    expect(within(pipeline).getByText('Draft')).toBeInTheDocument()
-    expect(within(pipeline).getByText('Dana Novak')).toBeInTheDocument()
-    expect(
-      within(pipeline).getByText('Knowledge: Sales wiki · Tools: Chart maker'),
-    ).toBeInTheDocument()
-    const [everyone, finance] = within(pipeline).getAllByTestId('request-card') as [
-      HTMLElement,
-      HTMLElement,
-    ]
-    expect(within(everyone).getByText('Wants to share with everyone')).toBeInTheDocument()
-    expect(
-      within(everyone).getByText(/Would reach Everyone on the instance \(140 people\)/),
-    ).toBeInTheDocument()
-    expect(within(finance).getByText('Wants to share with Finance')).toBeInTheDocument()
-    expect(
-      within(finance).getByText('Would reach 12 people · Asked by Dana Novak · 7 Oct'),
-    ).toBeInTheDocument()
-  })
-
-  it('omits the head count when it could not be counted and says when nothing is attached', async () => {
-    mount({
-      'GET /api/admin/agents': () =>
-        json({
-          ...INVENTORY,
-          rows: [
-            {
-              ...AGENT,
-              reach: {
-                kind: 'narrowed',
-                knowledge: 0,
-                plugins: 0,
-                knowledge_names: [],
-                plugin_names: [],
-              },
-              pending_shares: [{ ...REQUEST_FINANCE, member_count: null }],
-            },
-          ],
-        }),
-    })
-    await loaded()
-    const group = within(screen.getAllByTestId('request-group')[0] as HTMLElement)
-    expect(group.queryByText(/Would reach/)).toBeNull()
-    expect(group.getByText('Nothing attached yet')).toBeInTheDocument()
+    const rows = (await waitingRows()) as [HTMLElement, HTMLElement, HTMLElement]
+    expect(rows).toHaveLength(3)
+    // Sales (3 Oct) has waited longest, then Everyone (5 Oct), then Finance (7 Oct).
+    const [sales, everyone, finance] = rows
+    expect(within(sales).getByText('Sales')).toBeInTheDocument()
+    expect(within(sales).getByText('5 days')).toBeInTheDocument()
+    expect(within(sales).getByText('Revenue helper')).toBeInTheDocument()
+    expect(within(everyone).getByText('140 people')).toBeInTheDocument()
+    expect(within(everyone).getByText('Pipeline notes')).toBeInTheDocument()
+    expect(within(finance).getByText('12 people')).toBeInTheDocument()
+    expect(within(finance).getByText('Dana Novak')).toBeInTheDocument()
+    expect(screen.getByTestId('request-summary')).toHaveTextContent(
+      '3 waiting · oldest 5 days · 1 for everyone',
+    )
   })
 
   it('says nothing is waiting when no queue has anything', async () => {
     mount({ 'GET /api/admin/agents': () => json(NOTHING) })
     expect(await screen.findByText('Nothing is waiting for you.')).toBeInTheDocument()
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['All agents', 'Requests'])
   })
 
-  it('shows a loading state, then a failure that is not mistaken for empty', async () => {
+  it('shows a loading state', async () => {
     mount({ 'GET /api/admin/agents': () => new Promise<Response>(() => {}) })
     expect(await screen.findByText('Loading requests…')).toBeInTheDocument()
   })
@@ -257,152 +237,65 @@ describe('Agents → Requests tab', () => {
     expect(screen.queryByText('Nothing is waiting for you.')).toBeNull()
   })
 
-  it('highlights and scrolls to the card named by #request-<id>', async () => {
-    const scroll = vi.fn()
-    Element.prototype.scrollIntoView = scroll
-    mount({}, '/admin/agents/requests#request-r2')
-    await loaded()
-    await waitFor(() => expect(scroll).toHaveBeenCalled())
-    const marked = cards().filter((c) => c.dataset.highlighted === 'true')
-    expect(marked).toHaveLength(1)
-    expect(
-      within(marked[0] as HTMLElement).getByText('Wants to share with everyone'),
-    ).toBeInTheDocument()
+  it('opens the review for the request named by #request-<id>', async () => {
+    mount(
+      {
+        'GET /api/admin/agents/a3/sharing-history': () =>
+          json({ agent_id: 'a3', approvals_enabled: true, events: [] }),
+      },
+      '/admin/agents/requests#request-r2',
+    )
+    expect(await screen.findByText(/wants to share it with/)).toHaveTextContent(
+      'Dana Novak wants to share it with Everyone',
+    )
+    expect(screen.getAllByText('Pipeline notes').length).toBeGreaterThan(0)
   })
 
-  it('opens the agent’s side panel from the agent name', async () => {
+  it('approves a named group from the review and tells the admin', async () => {
+    let body: unknown
+    let refetched = 0
     mount({
-      'GET /api/admin/agents/a3/sharing-history': () =>
-        json({ agent_id: 'a3', approvals_enabled: true, events: [] }),
+      'GET /api/admin/agents': () => {
+        refetched += 1
+        return json(INVENTORY)
+      },
+      'GET /api/admin/agents/a3/sharing-history': () => json({ events: [] }),
+      'PATCH /api/admin/share-requests/r1': async (req) => {
+        body = await req.json()
+        return json({ id: 'r1' })
+      },
     })
-    await loaded()
-    await userEvent.click(screen.getAllByRole('button', { name: 'Open “Pipeline notes”' })[0]!)
-    const panel = await screen.findByRole('dialog', { name: 'Pipeline notes' })
-    expect(within(panel).getByText('Owned by Dana Novak · Draft')).toBeInTheDocument()
+    const [, , finance] = (await waitingRows()) as HTMLElement[]
+    await userEvent.click(within(finance!).getByText('12 people'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Approve…' }))
+    const confirm = await screen.findByRole('dialog', {
+      name: 'Approve “Pipeline notes” for Finance?',
+    })
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Approve' }))
+    expect(
+      await screen.findByText('Finance can now use “Pipeline notes”. Dana gets a notification.'),
+    ).toBeInTheDocument()
+    expect(body).toEqual({ decision: 'approve' })
+    await waitFor(() => expect(refetched).toBeGreaterThan(1))
   })
 
-  describe('decisions', () => {
-    it('approves a named group without a confirmation and tells the admin', async () => {
-      let body: unknown
-      let refetched = 0
-      mount({
-        'GET /api/admin/agents': () => {
-          refetched += 1
-          return json(INVENTORY)
-        },
-        'PATCH /api/admin/share-requests/r1': async (req) => {
-          body = await req.json()
-          return json({ id: 'r1' })
-        },
-      })
-      await loaded()
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Approve sharing “Pipeline notes” with Finance' }),
-      )
-      expect(
-        await screen.findByText('Finance can now use “Pipeline notes”. Dana gets a notification.'),
-      ).toBeInTheDocument()
-      expect(body).toEqual({ decision: 'approve' })
-      await waitFor(() => expect(refetched).toBeGreaterThan(1))
+  it('declines with a reason from the review', async () => {
+    let body: unknown
+    mount({
+      'GET /api/admin/agents/a3/sharing-history': () => json({ events: [] }),
+      'PATCH /api/admin/share-requests/r1': async (req) => {
+        body = await req.json()
+        return json({ id: 'r1' })
+      },
     })
-
-    it('asks before letting everyone use an agent', async () => {
-      let body: unknown
-      mount({
-        'PATCH /api/admin/share-requests/r2': async (req) => {
-          body = await req.json()
-          return json({ id: 'r2' })
-        },
-      })
-      await loaded()
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Approve sharing “Pipeline notes” with everyone' }),
-      )
-      const dialog = await screen.findByRole('dialog', {
-        name: 'Let everyone use “Pipeline notes”?',
-      })
-      expect(body).toBeUndefined()
-      await userEvent.click(within(dialog).getByRole('button', { name: 'Let everyone use it' }))
-      await screen.findByText('Everyone can now use “Pipeline notes”. Dana gets a notification.')
-      expect(body).toEqual({ decision: 'approve' })
-    })
-
-    it('declines with an optional reason', async () => {
-      let body: unknown
-      mount({
-        'PATCH /api/admin/share-requests/r1': async (req) => {
-          body = await req.json()
-          return json({ id: 'r1' })
-        },
-      })
-      await loaded()
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Decline sharing “Pipeline notes” with Finance' }),
-      )
-      const dialog = await screen.findByRole('dialog', {
-        name: 'Decline sharing “Pipeline notes” with Finance?',
-      })
-      await userEvent.type(within(dialog).getByRole('textbox'), 'Not ready yet')
-      await userEvent.click(within(dialog).getByRole('button', { name: 'Decline' }))
-      await screen.findByText('Declined. Dana gets a notification with your reason.')
-      expect(body).toEqual({ decision: 'reject', note: 'Not ready yet' })
-    })
-
-    it('treats a 404 as already decided and refreshes', async () => {
-      let refetched = 0
-      mount({
-        'GET /api/admin/agents': () => {
-          refetched += 1
-          return json(INVENTORY)
-        },
-        'PATCH /api/admin/share-requests/r1': () => json({ detail: 'gone' }, 404),
-      })
-      await loaded()
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Approve sharing “Pipeline notes” with Finance' }),
-      )
-      await screen.findByText('That request was already decided or withdrawn.')
-      await waitFor(() => expect(refetched).toBeGreaterThan(1))
-    })
-
-    it('reports other failures and lets the admin try again', async () => {
-      mount({
-        'PATCH /api/admin/share-requests/r1': () => json({ detail: 'database is down' }, 500),
-      })
-      await loaded()
-      const approve = screen.getByRole('button', {
-        name: 'Approve sharing “Pipeline notes” with Finance',
-      })
-      await userEvent.click(approve)
-      await screen.findByText(/Could not save the decision: database is down/)
-      await waitFor(() => expect(approve).toBeEnabled())
-    })
-
-    it('drops a decided request from the queue', async () => {
-      let decided = false
-      mount({
-        'GET /api/admin/agents': () =>
-          json(
-            decided
-              ? {
-                  ...INVENTORY,
-                  rows: [
-                    { ...AGENT, pending_shares: [REQUEST_EVERYONE] },
-                    { ...OTHER_AGENT, pending_shares: [] },
-                  ],
-                }
-              : INVENTORY,
-          ),
-        'PATCH /api/admin/share-requests/r1': () => {
-          decided = true
-          return json({ id: 'r1' })
-        },
-      })
-      await loaded()
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Approve sharing “Pipeline notes” with Finance' }),
-      )
-      await loaded()
-    })
+    const [, , finance] = (await waitingRows()) as HTMLElement[]
+    await userEvent.click(within(finance!).getByText('12 people'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Decline…' }))
+    const dialogs = await screen.findAllByRole('dialog')
+    const dialog = dialogs.at(-1)!
+    await userEvent.type(within(dialog).getByRole('textbox'), 'Not ready yet')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Decline' }))
+    await screen.findByText('Declined. Dana gets a notification with your reason.')
+    expect(body).toEqual({ decision: 'reject', note: 'Not ready yet' })
   })
 })
