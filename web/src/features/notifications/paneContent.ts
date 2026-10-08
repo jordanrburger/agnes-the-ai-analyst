@@ -6,7 +6,9 @@ export const INBOX_PATH = '/inbox'
 export type PaneRoute = ServerRoute & { stylesheets?: string[] }
 
 export type PaneContent =
-  { kind: 'native'; href: string; stylesheets: string[] } | { kind: 'summary' }
+  | { kind: 'native'; href: string; stylesheets: string[] }
+  | { kind: 'framed'; src: string }
+  | { kind: 'summary' }
 
 export function localHref(url: string | null | undefined, origin: string): string | null {
   if (!url) return null
@@ -33,13 +35,17 @@ function routeFor(routes: PaneRoute[], pathname: string): PaneRoute | undefined 
 }
 
 export function paneContent(
-  item: Pick<NotificationItem, 'url'>,
+  item: Pick<NotificationItem, 'url' | 'frame_url'>,
   routes: PaneRoute[],
   origin: string = window.location.origin,
 ): PaneContent {
   const href = localHref(item.url, origin)
   if (!href) return { kind: 'summary' }
   const pathname = new URL(href, origin).pathname
-  if (pathname === INBOX_PATH || !servedAsSpa(routes, pathname)) return { kind: 'summary' }
-  return { kind: 'native', href, stylesheets: routeFor(routes, pathname)?.stylesheets ?? [] }
+  if (pathname === INBOX_PATH) return { kind: 'summary' }
+  if (servedAsSpa(routes, pathname)) {
+    return { kind: 'native', href, stylesheets: routeFor(routes, pathname)?.stylesheets ?? [] }
+  }
+  const src = localHref(item.frame_url, origin)
+  return src ? { kind: 'framed', src } : { kind: 'summary' }
 }

@@ -1,6 +1,6 @@
 import { Badge, Button } from '@keboola/design'
 import { ArrowLeftIcon, Maximize2Icon, XIcon } from '@keboola/design/icons'
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from 'react'
 import { FactList, StateView, type Fact } from '../../patterns'
 import type { NotificationItem } from './api'
 import { isHandled } from './state'
@@ -8,6 +8,7 @@ import { activityAt, relativeTime } from './format'
 import type { PaneContent } from './paneContent'
 import { kindStyle } from './kinds'
 import { NativePage } from './NativePage'
+import { FramedPage } from './FramedPage'
 
 export interface InboxPaneProps {
   item: NotificationItem | undefined
@@ -57,6 +58,7 @@ function PageLink({
 
 const PANE_STYLE = { height: '100%', minHeight: 0 } as const
 const BODY_STYLE = { flex: 1, minHeight: 0, overflow: 'auto' } as const
+const FRAMED_BODY_STYLE = { flex: 1, minHeight: 0, overflow: 'hidden' } as const
 
 function Summary({
   item,
@@ -134,8 +136,12 @@ export function InboxPane({
   onLeave,
 }: InboxPaneProps) {
   const nativeHref = content.kind === 'native' ? content.href : null
+  const framedSrc = content.kind === 'framed' ? content.src : null
   const [current, setCurrent] = useState(nativeHref)
-  useEffect(() => setCurrent(nativeHref), [nativeHref])
+  useEffect(() => setCurrent(nativeHref), [nativeHref, item?.id])
+  const [unavailable, setUnavailable] = useState<string | null>(null)
+  const frameFailed = framedSrc !== null && unavailable === framedSrc
+  const markUnavailable = useCallback(() => setUnavailable(framedSrc), [framedSrc])
   const fullHref = current ?? item?.url ?? null
   const kind = item ? kindStyle(item.kind) : null
   return (
@@ -161,7 +167,7 @@ export function InboxPane({
           </span>
         )}
         <div className="tw:ml-auto tw:flex tw:items-center tw:gap-1">
-          {item && fullHref && content.kind !== 'summary' && (
+          {item && fullHref && content.kind !== 'summary' && !frameFailed && (
             <PageLink
               item={item}
               href={fullHref}
@@ -186,7 +192,7 @@ export function InboxPane({
           )}
         </div>
       </div>
-      <div style={BODY_STYLE}>
+      <div style={framedSrc && !frameFailed ? FRAMED_BODY_STYLE : BODY_STYLE}>
         {!item && loading ? (
           <StateView state="loading" message="Loading the notification…" />
         ) : !item ? (
@@ -203,6 +209,15 @@ export function InboxPane({
               onLeave={onLeave}
             />
           </div>
+        ) : framedSrc && !frameFailed ? (
+          <FramedPage
+            key={item.id}
+            src={framedSrc}
+            title={item.title}
+            onLocation={setCurrent}
+            onEscape={onClose}
+            onUnavailable={markUnavailable}
+          />
         ) : (
           <Summary item={item} now={now} onOpenPage={onOpenPage} onMarkRead={onMarkRead} />
         )}

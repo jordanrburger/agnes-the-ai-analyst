@@ -29537,6 +29537,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "frame_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Url"
+          },
           "id": {
             "title": "Id",
             "type": "string"

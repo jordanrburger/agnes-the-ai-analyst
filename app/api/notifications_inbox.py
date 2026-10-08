@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.auth.dependencies import require_session_or_user_pat
+from app.middleware.frame_embedding import frame_url_for
 from app.notifications import NEEDS_YOU_KINDS, inbox_reason, needs_you
 
 Section = Literal["needs_you", "updates"]
@@ -26,6 +27,7 @@ class NotificationItem(BaseModel):
     title: str
     body: str | None = None
     url: str | None = None
+    frame_url: str | None = None
     reason: str
     target_type: str | None = None
     target_id: str | None = None
@@ -87,6 +89,7 @@ def _item(row: dict[str, Any]) -> NotificationItem:
         title=row["title"],
         body=row.get("body"),
         url=row.get("url"),
+        frame_url=frame_url_for(row.get("url")),
         reason=inbox_reason(row["kind"]),
         target_type=row.get("target_type"),
         target_id=row.get("target_id"),

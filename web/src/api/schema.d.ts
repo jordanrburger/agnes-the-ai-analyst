@@ -38369,6 +38369,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Frame Url */
+            frame_url?: string | null;
             /** Id */
             id: string;
             /** Kind */
