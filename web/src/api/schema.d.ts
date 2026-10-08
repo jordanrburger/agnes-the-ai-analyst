@@ -26543,34 +26543,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/catalog/t/{table_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Catalog Table Detail
-         * @description Per-table drill-down — sample questions, columns, things to know,
-         *     pairs-well-with. Closes the "/catalog detail bounces into /admin"
-         *     UX gap: this is the user-facing surface for table docs, and admins
-         *     edit those docs inline on the same page instead of round-tripping
-         *     through /admin/tables.
-         *
-         *     RBAC: admin god-mode or grant on ANY data package containing this
-         *     table. Falls back to 403 otherwise — analysts only see tables that
-         *     belong to packages they're granted on.
-         */
-        get: operations["catalog_table_detail_catalog_t__table_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/chat": {
         parameters: {
             query?: never;
@@ -95357,39 +95329,6 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    catalog_table_detail_catalog_t__table_id__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                table_id: string;
-            };
             cookie?: never;
         };
         requestBody?: never;

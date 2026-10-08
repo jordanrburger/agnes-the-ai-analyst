@@ -994,7 +994,6 @@ class TestSemanticPagesAreWhiteSheets:
     # semantic-layer document page (an opt-in above, since it is not on the
     # shared detail shell).
     DETAIL_FAMILY = (
-        "catalog_table_detail.html",
         "catalog_recipe_detail.html",
         "marketplace_plugin_detail.html",
         "marketplace_item_detail.html",
