@@ -58,6 +58,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from src.artifacts import usage_telemetry
+from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
 from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, build_from_markdown
 from src.artifacts.diff import FORMATS as DIFF_FORMATS
 from src.artifacts.diff import DiffError, VersionText, compute_diff
@@ -1592,7 +1593,7 @@ class ArtifactsService:
                 _resolve_expiry_notices(artifact_id, _expiry_outcome(resulting_status, patch))
             if resulting_status == "trashed":
                 _resolve_code_review_notices(artifact_id, "Moved to the bin")
-                _resolve_access_request_notices(artifact_id, "Artifact moved to the bin")
+                _resolve_access_request_notices(artifact_id, ARTIFACT_BINNED)
             return self._require(artifact_id)
         if not bump:
             return self.repo.update_settings(artifact_id, **patch)
@@ -1951,7 +1952,7 @@ class ArtifactsService:
             self.repo.enqueue_blob_deletions(conn, artifact_id, keys)
         _resolve_expiry_notices(artifact_id, "Deleted")
         _resolve_code_review_notices(artifact_id, "Deleted")
-        _resolve_access_request_notices(artifact_id, "Artifact deleted", request_ids)
+        _resolve_access_request_notices(artifact_id, ARTIFACT_DELETED, request_ids)
 
     # ------------------------------------------------------------------
     # comments — the one way someone else contributes

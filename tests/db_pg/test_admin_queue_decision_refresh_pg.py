@@ -31,6 +31,20 @@ def test_a_burst_of_requests_queues_the_job_once(pg_only):
     assert len(_queued()) == before + 1
 
 
+def test_a_decision_during_a_running_refresh_still_queues_one(pg_only):
+    from src.repositories import jobs_repo
+
+    running = jobs_repo().enqueue("admin-queue-notifications", {}, idempotency_key="admin-queue-notifications")
+    from sqlalchemy import text
+
+    with jobs_repo()._engine.begin() as conn:
+        conn.execute(text("UPDATE jobs SET status = 'running' WHERE id = :i"), {"i": running["id"]})
+    before = len(_queued())
+    aqn.request_refresh()
+    aqn.request_refresh()
+    assert len(_queued()) == before + 1
+
+
 def test_resolving_an_issue_queues_a_refresh_right_away(pg_only):
     c = pg_only["client"]
     created = c.post(
