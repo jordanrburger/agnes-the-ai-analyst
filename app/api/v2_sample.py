@@ -666,10 +666,10 @@ def build_sample(
                     assert_unique_output_columns(_out_cols, relation.table_id)
                 except PolicyError as exc:
                     raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
-                df = c.execute(f"SELECT * FROM {from_sql} LIMIT {n}", relation.params).fetchdf()
+                df = c.execute(f"SELECT * FROM {from_sql} LIMIT {int(n)}", relation.params).fetchdf()
             else:
                 df = c.execute(
-                    f"SELECT * FROM {LOCAL_PARQUET_READ_EXPR} LIMIT {n}",
+                    f"SELECT * FROM {LOCAL_PARQUET_READ_EXPR} LIMIT {int(n)}",
                     [parquet],
                 ).fetchdf()
             rows = df.to_dict(orient="records")

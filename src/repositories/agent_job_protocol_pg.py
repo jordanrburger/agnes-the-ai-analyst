@@ -10,7 +10,15 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.repositories.agent_runs_pg import close_run_on, open_run_on
+from src.repositories.agent_runs_pg import (
+    BIND_CANCELLED,
+    BIND_DISPATCHABLE,
+    BIND_MISSING,
+    RunDispatchRefused,
+    bind_dispatch_on,
+    close_run_on,
+    open_run_on,
+)
 from src.repositories.chat_messages_pg import insert_message_on
 from src.repositories.jobs_pg import decode_job_row, insert_job_row, notify_job_waiters, select_live_job_by_key
 
@@ -235,7 +243,15 @@ class AgentJobProtocolPgRepository:
         require_sql: str | None = None,
         require_params: dict | None = None,
         lock_key: str | None = None,
+        bind: bool = True,
     ) -> dict[str, Any] | None:
+        if job_kind == DURABLE_AGENT_JOB_KIND and run is None and run_id is None:
+            raise ValueError("a durable agent job needs its run")
+        if not bind and job_kind == DURABLE_AGENT_JOB_KIND:
+            raise ValueError("a durable agent job is always bound")
+        new_run_id = run["id"] if run is not None else run_id
+        if not bind and new_run_id is not None:
+            payload = {**payload, "run_id": new_run_id}
         now = _now()
         with self._engine.begin() as conn:
             if lock_key is not None:
@@ -274,21 +290,25 @@ class AgentJobProtocolPgRepository:
             if deduped:
                 bound_run_id = self._existing_run_id(conn, job["id"])
             else:
-                bound_run_id = run["id"] if run is not None else run_id
+                bound_run_id = new_run_id
                 if run is not None:
                     open_run_on(conn, **{**run, "job_id": job["id"]})
                 elif run_id is not None:
-                    conn.execute(
+                    attached = conn.execute(
                         sa.text("UPDATE agent_runs SET job_id = :job_id WHERE id = :id"),
                         {"job_id": job["id"], "id": run_id},
                     )
-                conn.execute(
-                    sa.text(
-                        """INSERT INTO agent_job_bindings (job_id, run_id, generation, state, created_at, updated_at)
-                           VALUES (:job_id, :run_id, 0, 'not_started', :now, :now)"""
-                    ),
-                    {"job_id": job["id"], "run_id": bound_run_id, "now": now},
-                )
+                    if attached.rowcount != 1:
+                        raise RuntimeError(f"agent job create: run {run_id} does not exist")
+                if bind:
+                    conn.execute(
+                        sa.text(
+                            """INSERT INTO agent_job_bindings
+                               (job_id, run_id, generation, state, created_at, updated_at)
+                               VALUES (:job_id, :run_id, 0, 'not_started', :now, :now)"""
+                        ),
+                        {"job_id": job["id"], "run_id": bound_run_id, "now": now},
+                    )
         if not deduped:
             notify_job_waiters(self._engine)
         job["deduped"] = deduped
@@ -345,8 +365,16 @@ class AgentJobProtocolPgRepository:
         return dict(row) if row else None
 
     def begin_dispatch(
-        self, job_id: str, lease_token: str, chat_id: str, turn_id: str, owner_gateway: str
+        self,
+        job_id: str,
+        lease_token: str,
+        chat_id: str,
+        turn_id: str,
+        owner_gateway: str,
+        *,
+        deliveries_for: Callable[[str], Iterable[Mapping[str, Any]]] | None = None,
     ) -> int | None:
+        refused: RunDispatchRefused | None = None
         with self._engine.begin() as conn:
             _lock_chat(conn, chat_id)
             job = _lock_job(conn, job_id)
@@ -361,16 +389,37 @@ class AgentJobProtocolPgRepository:
             ).first()
             if taken is not None:
                 return None
-            generation = conn.execute(
-                sa.text(
-                    """UPDATE agent_job_bindings
+            run_id = binding["run_id"]
+            bind = BIND_MISSING if run_id is None else bind_dispatch_on(conn, run_id, chat_id, turn_id, job_id=job_id)
+            if bind not in BIND_DISPATCHABLE:
+                refused = RunDispatchRefused(bind, run_id)
+                self._finalize_locked(
+                    conn,
+                    job,
+                    binding,
+                    None,
+                    "failed",
+                    result=None,
+                    error=f"{refused.code}: {refused}",
+                    outcome=OUTCOME_FAILED,
+                    run_status="cancelled" if bind == BIND_CANCELLED else None,
+                    run_fields={"error_code": refused.code, "error_message": str(refused)},
+                    deliveries=deliveries_for("failed") if deliveries_for is not None else (),
+                )
+                generation = None
+            else:
+                generation = conn.execute(
+                    sa.text(
+                        """UPDATE agent_job_bindings
                        SET state = 'dispatching', chat_id = :c, turn_id = :t, owner_gateway = :o,
                            generation = generation + 1, updated_at = :now
                        WHERE job_id = :j
                        RETURNING generation"""
-                ),
-                {"c": chat_id, "t": turn_id, "o": owner_gateway, "now": _now(), "j": job_id},
-            ).scalar_one()
+                    ),
+                    {"c": chat_id, "t": turn_id, "o": owner_gateway, "now": _now(), "j": job_id},
+                ).scalar_one()
+        if refused is not None:
+            raise refused
         return int(generation)
 
     def hand_off(

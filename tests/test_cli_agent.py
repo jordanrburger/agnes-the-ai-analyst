@@ -488,7 +488,7 @@ class TestAsk:
         assert result.exit_code == 1
         # bounded: a handful of polls, not unbounded
         assert m_get.call_count <= 10
-        assert "Timed out" in result.output
+        assert "Wait budget exhausted (--timeout=4s)" in result.output
 
     def test_ask_error_renders_detail_code(self):
         with patch(
@@ -543,6 +543,24 @@ class TestAsk:
             result = runner.invoke(app, ["agent", "ask", "research", "q", "--timeout", "10"])
         assert result.exit_code == 0
         assert m_poll.call_args.args[1] == 1  # max(1, ...) floor, never <= 0
+
+    def test_ask_timeout_reports_the_whole_wait_budget(self):
+        import itertools
+
+        from cli.commands import agent as agent_mod
+
+        job_queued = {"id": "job_1", "status": "queued", "result": None, "error": None}
+        with (
+            patch.object(agent_mod, "api_post", return_value=_resp(202, {"job_id": "job_1"})),
+            patch.object(agent_mod, "api_get", return_value=_resp(200, job_queued)),
+            patch.object(agent_mod, "time") as m_time,
+        ):
+            m_time.monotonic.side_effect = itertools.chain([0.0, 149.0, 149.0, 149.0], itertools.repeat(150.0))
+            result = runner.invoke(app, ["agent", "ask", "research", "q", "--timeout", "150"])
+        assert result.exit_code == 1
+        assert "Wait budget exhausted (--timeout=150s) waiting for job job_1 (status=queued)" in result.output
+        assert "Timed out after 1s" not in result.output
+        assert "not cancelled" in result.output
 
 
 class TestPollJobDeadline:
@@ -1486,7 +1504,7 @@ class TestAskBackgroundAndJob:
     def test_ids_are_printed_before_polling(self):
         order = []
 
-        def poll(job_id, timeout):
+        def poll(job_id, timeout, **kwargs):
             order.append("poll")
             return {"status": "completed", "result": {"answer": "ok"}}
 
@@ -1530,6 +1548,8 @@ class TestAskBackgroundAndJob:
             result = runner.invoke(app, ["agent", "job", "job_9", "--wait", "--timeout", "1"])
         assert result.exit_code == 1
         assert "not cancelled" in result.output
+        assert "Timed out after 1s waiting for job job_9 (status=running)" in result.output
+        assert "Wait budget exhausted" not in result.output
 
 
 class TestRetryAndCancelSafety:

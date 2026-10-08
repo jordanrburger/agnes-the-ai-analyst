@@ -1,3 +1,0 @@
-### Fixed
-
-- `agnes self-upgrade` (and the background `agnes update` that runs it) now reinstalls the CLI on the Python interpreter its tool environment was built from, instead of letting uv pick one again from `PATH`. An update started from a client hook — whose `PATH` puts the system Python first — could move the CLI to another Python, and with an older uv onto the macOS system Python 3.9, where it no longer starts. The rollback after a failed update keeps the interpreter too. When that interpreter cannot be located, the update asks uv for the same Python version instead; on Windows, a tool environment whose settings cannot be read is reinstalled as before.

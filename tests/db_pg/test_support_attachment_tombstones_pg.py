@@ -927,7 +927,7 @@ class TestTheSenderRespectsARemoval:
         monkeypatch.setattr(
             sender,
             "post_comment",
-            lambda cm, attachment_ids=(): named.append(list(attachment_ids)) or sender.SendResult(external_id="120388"),
+            lambda cm, attachment_ids=(), link_lines=(): named.append(list(attachment_ids)) or sender.SendResult(external_id="120388"),
         )
         assert sender.deliver_comment(_repo().get_comment(comment["id"])) is True
         assert named == [[]]
