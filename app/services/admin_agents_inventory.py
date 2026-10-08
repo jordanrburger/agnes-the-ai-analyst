@@ -42,6 +42,12 @@ class AdminAgentReach(BaseModel):
     #: share request ("what would this group be able to reach?").
     knowledge_names: list[str] = []
     plugin_names: list[str] = []
+    #: Per area: does the agent use everything its owner has ("all") or only
+    #: what was attached ("selected")? Lets an admin say which areas open up.
+    tables_mode: Literal["all", "selected"] = "selected"
+    plugins_mode: Literal["all", "selected"] = "selected"
+    connections_mode: Literal["all", "selected"] = "selected"
+    memory_mode: Literal["all", "selected"] = "selected"
 
 
 class AdminAgentShare(BaseModel):
@@ -151,6 +157,10 @@ def reach_of(agent: Dict[str, Any]) -> Dict[str, Any]:
         "kind": "narrowed" if narrowed else "all",
         "knowledge": len(knowledge),
         "plugins": len(plugins) + len(connections),
+        "tables_mode": "all" if agent.get("tables_mode") == "all" else "selected",
+        "plugins_mode": "all" if agent.get("plugins_mode") == "all" else "selected",
+        "connections_mode": "all" if agent.get("connections_mode") == "all" else "selected",
+        "memory_mode": "all" if agent.get("memory_mode") == "all" else "selected",
     }
 
 

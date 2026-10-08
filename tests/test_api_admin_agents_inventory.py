@@ -29,6 +29,10 @@ REPRESENTATIVE_ROW = {
         "plugins": 1,
         "knowledge_names": ["Finance pack", "Sales memory"],
         "plugin_names": ["Ticketing"],
+        "tables_mode": "all",
+        "plugins_mode": "selected",
+        "connections_mode": "selected",
+        "memory_mode": "selected",
     },
     "shares": [
         {
@@ -116,4 +120,8 @@ def test_the_inventory_makes_no_per_agent_lookups(world, monkeypatch):
         "plugins": 0,
         "knowledge_names": [],
         "plugin_names": [],
+        "tables_mode": "all",
+        "plugins_mode": "all",
+        "connections_mode": "all",
+        "memory_mode": "all",
     }

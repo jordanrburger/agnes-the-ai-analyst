@@ -6,7 +6,7 @@ import { formatDateTime, formatDay } from './format'
 import { PendingBlock, firstName, ownerLabel, type PendingActions } from './PendingBlock'
 import type { AdminAgentRow, AdminAgentShare, AgentShareEvent, AgentShareHistory } from './types'
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="tw:flex tw:flex-col tw:gap-2">
       <h3 className="tw:m-0 tw:text-sm tw:font-semibold">{title}</h3>
@@ -41,7 +41,7 @@ export function grantedHow(share: AdminAgentShare): string {
   return 'shared directly'
 }
 
-function ShareLine({ share }: { share: AdminAgentShare }) {
+export function ShareLine({ share }: { share: AdminAgentShare }) {
   const day = formatDay(share.granted_at)
   const meta = [
     share.granted_by ? `Granted by ${share.granted_by}` : 'Granted',
@@ -113,7 +113,7 @@ function HistoryItem({ event, ownerName }: { event: AgentShareEvent; ownerName: 
   )
 }
 
-function History({
+export function History({
   query,
   ownerName,
 }: {

@@ -1138,3 +1138,52 @@ tr.is-expired,
     border-bottom: none;
   }
 }
+
+/* A table whose rows stack on a phone (`tableExtraClassName="data-table--stack"`):
+   the header goes, each row becomes a block with its first cell and its
+   `.stack-end` cell sharing the top line and every other cell on its own line.
+   On a wider screen it is a fixed-layout table, so a long cell truncates
+   instead of widening the table. */
+.data-table--stack {
+  table-layout: fixed;
+}
+
+@media (max-width: 640px) {
+  .data-table-wrap .data-table.data-table--stack,
+  .data-table.data-table--stack tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .data-table--stack colgroup,
+  .data-table--stack thead {
+    display: none;
+  }
+
+  .data-table.data-table--stack tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--ds-border);
+  }
+
+  .data-table.data-table--stack td {
+    display: block;
+    grid-column: 1 / -1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .data-table.data-table--stack td:first-child {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .data-table.data-table--stack td.stack-end {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}

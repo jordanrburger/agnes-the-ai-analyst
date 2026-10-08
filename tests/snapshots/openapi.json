@@ -1197,6 +1197,15 @@
       },
       "AdminAgentReach": {
         "properties": {
+          "connections_mode": {
+            "default": "selected",
+            "enum": [
+              "all",
+              "selected"
+            ],
+            "title": "Connections Mode",
+            "type": "string"
+          },
           "kind": {
             "enum": [
               "all",
@@ -1217,6 +1226,15 @@
             "title": "Knowledge Names",
             "type": "array"
           },
+          "memory_mode": {
+            "default": "selected",
+            "enum": [
+              "all",
+              "selected"
+            ],
+            "title": "Memory Mode",
+            "type": "string"
+          },
           "plugin_names": {
             "default": [],
             "items": {
@@ -1228,6 +1246,24 @@
           "plugins": {
             "title": "Plugins",
             "type": "integer"
+          },
+          "plugins_mode": {
+            "default": "selected",
+            "enum": [
+              "all",
+              "selected"
+            ],
+            "title": "Plugins Mode",
+            "type": "string"
+          },
+          "tables_mode": {
+            "default": "selected",
+            "enum": [
+              "all",
+              "selected"
+            ],
+            "title": "Tables Mode",
+            "type": "string"
           }
         },
         "required": [

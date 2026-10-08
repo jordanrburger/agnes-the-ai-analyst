@@ -13,6 +13,7 @@ import {
   type FacetSelection,
 } from '../../../patterns'
 import { adminAgentsApi } from '../../../features/admin-agents/api'
+import { withRequestCount } from '../../../features/agent-sharing/api'
 import { AgentPanel } from '../../../features/admin-agents/AgentPanel'
 import { useShareDecisions } from '../../../features/admin-agents/decisions'
 import {
@@ -174,7 +175,14 @@ function AdminAgentsRoute() {
   return (
     <IndexPage
       header={{ eyebrow: 'Content', title: 'Agents', subtitle: SUBTITLE }}
-      tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/agents')} />}
+      tabs={
+        <SectionTabs
+          items={withRequestCount(
+            sectionTabsFor(bootstrap, '/admin/agents'),
+            q.data?.pending_total,
+          )}
+        />
+      }
       notice={
         inventory && (
           <>

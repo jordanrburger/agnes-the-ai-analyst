@@ -28955,6 +28955,12 @@ export interface components {
         /** AdminAgentReach */
         AdminAgentReach: {
             /**
+             * Connections Mode
+             * @default selected
+             * @enum {string}
+             */
+            connections_mode: "all" | "selected";
+            /**
              * Kind
              * @enum {string}
              */
@@ -28967,12 +28973,30 @@ export interface components {
              */
             knowledge_names: string[];
             /**
+             * Memory Mode
+             * @default selected
+             * @enum {string}
+             */
+            memory_mode: "all" | "selected";
+            /**
              * Plugin Names
              * @default []
              */
             plugin_names: string[];
             /** Plugins */
             plugins: number;
+            /**
+             * Plugins Mode
+             * @default selected
+             * @enum {string}
+             */
+            plugins_mode: "all" | "selected";
+            /**
+             * Tables Mode
+             * @default selected
+             * @enum {string}
+             */
+            tables_mode: "all" | "selected";
         };
         /** AdminAgentRow */
         AdminAgentRow: {

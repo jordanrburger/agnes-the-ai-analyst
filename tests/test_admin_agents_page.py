@@ -306,6 +306,10 @@ def test_reach_is_decided_by_the_scope_modes_not_by_attachments():
         "kind": "narrowed",
         "knowledge": 1,
         "plugins": 0,
+        "tables_mode": "selected",
+        "plugins_mode": "all",
+        "connections_mode": "all",
+        "memory_mode": "all",
     }
 
 
@@ -317,7 +321,18 @@ def test_reach_counts_connections_as_tools():
         "kind": "narrowed",
         "knowledge": 0,
         "plugins": 2,
+        "tables_mode": "selected",
+        "plugins_mode": "selected",
+        "connections_mode": "selected",
+        "memory_mode": "selected",
     }
+
+
+def test_reach_modes_default_to_selected_when_unset():
+    from app.services.admin_agents_inventory import reach_of
+
+    reach = reach_of({})
+    assert {reach[k] for k in ("tables_mode", "plugins_mode", "connections_mode", "memory_mode")} == {"selected"}
 
 
 def test_the_default_agent_cannot_be_deleted_even_by_an_admin(world):

@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { adminAgentsApi } from '../admin-agents/api'
+import type { SectionTab } from '../../patterns'
 import type { AdminAgentRow } from '../admin-agents/types'
-import { requestsByAgent, shareRequestsOldestFirst } from './RequestCard'
+import { shareRequestsOldestFirst } from './requests'
 
 /** Shares the agents inventory's key prefix, so a decision made on the Requests
     tab, in the side panel or in the inventory refreshes all of them at once. */
@@ -31,7 +32,7 @@ export function useAgentSharingHistory(client: Client, agentId: string | null) {
   })
 }
 
-/** Waiting requests, oldest first, narrowed by *filter* and grouped by agent. */
+/** Waiting requests, oldest first, narrowed by *filter*. */
 export function useShareRequests(
   rows: readonly AdminAgentRow[] | undefined,
   { agentId, requestedBy }: ShareRequestFilter,
@@ -43,6 +44,14 @@ export function useShareRequests(
         (!agentId || row.id === agentId) &&
         (!asker || (request.requested_by_email || row.owner_email || '').toLowerCase() === asker),
     )
-    return { requests, groups: requestsByAgent(requests) }
+    return { requests }
   }, [rows, agentId, requestedBy])
+}
+
+/** The section tabs with the number of waiting requests on the Requests tab. */
+export function withRequestCount(
+  tabs: readonly SectionTab[],
+  count: number | null | undefined,
+): SectionTab[] {
+  return tabs.map((t) => (t.href === '/admin/agents/requests' && count ? { ...t, count } : t))
 }
