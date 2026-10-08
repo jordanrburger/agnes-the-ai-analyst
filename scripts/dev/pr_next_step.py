@@ -65,6 +65,7 @@ class State(StrEnum):
     CI_PENDING = "ci-pending"
     BRIDGE_STALLED = "bridge-stalled"
     AWAITING_APPROVAL = "awaiting-approval"
+    STACKED = "stacked"
     AUTO_MERGE_OFF = "auto-merge-off"
     IN_QUEUE = "in-queue"
     AWAITING_QUEUE = "awaiting-queue"
@@ -128,6 +129,9 @@ class Signals:
     devin_verdict: DevinVerdict | None = None
     devin_retry_at: datetime | None = None
     approved_at: datetime | None = None
+    base_ref: str = "main"
+    default_branch: str = "main"
+    parent_pr: int | None = None
 
     @property
     def devin_on_head(self) -> DevinStatus | None:
@@ -416,6 +420,14 @@ RULES: tuple[Rule, ...] = (
         "needs a human approval: ask a teammate.",
     ),
     Rule(
+        State.STACKED,
+        Verdict.WAIT,
+        lambda s, now: s.base_ref != s.default_branch and s.queued_since is None,
+        "Stacked on {base} ({parent}). Do not arm auto-merge: it would merge into {base}, not {default}. Keep this "
+        "PR's own CI and threads green, and follow the parent with this command. When the parent merges, GitHub "
+        "retargets this PR to {default}; then run this command again.",
+    ),
+    Rule(
         State.AUTO_MERGE_OFF,
         Verdict.ACT,
         lambda s, now: s.auto_merge_since is None and s.queued_since is None,
@@ -453,6 +465,9 @@ def _context(s: Signals, now: datetime) -> dict[str, object]:
     status = s.devin_on_head
     return {
         "n": s.number,
+        "base": s.base_ref,
+        "default": s.default_branch,
+        "parent": f"PR #{s.parent_pr}" if s.parent_pr else "no open PR has that branch as its head",
         "head": s.head_sha[:9],
         "failed": ", ".join(s.failed_checks),
         "pending": ", ".join(s.required_pending),
@@ -481,8 +496,9 @@ class SignalsUnavailable(RuntimeError):
 QUERY = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
+    defaultBranchRef { name }
     pullRequest(number: $number) {
-      number state isDraft closedAt headRefName headRefOid mergeable reviewDecision
+      number state isDraft closedAt baseRefName headRefName headRefOid mergeable reviewDecision
       author { login }
       autoMergeRequest { enabledAt }
       mergeQueueEntry { enqueuedAt }
@@ -566,7 +582,14 @@ def _devin_verdict(reviews: list[dict]) -> DevinVerdict | None:
     return DevinVerdict(kind, (latest.get("commit") or {}).get("oid") or "", _ts_required(latest["submittedAt"]))
 
 
-def parse_signals(pr: dict, *, pushed_at: datetime, bridge_last_run_at: datetime | None) -> Signals:
+def parse_signals(
+    pr: dict,
+    *,
+    pushed_at: datetime,
+    bridge_last_run_at: datetime | None,
+    default_branch: str = "main",
+    parent_pr: int | None = None,
+) -> Signals:
     threads_page = pr["reviewThreads"]
     commit = pr["commits"]["nodes"][0]["commit"]
     rollup = commit.get("statusCheckRollup") or {"contexts": {"nodes": [], "pageInfo": {"hasNextPage": False}}}
@@ -617,6 +640,9 @@ def parse_signals(pr: dict, *, pushed_at: datetime, bridge_last_run_at: datetime
         devin_verdict=_devin_verdict(reviews),
         devin_retry_at=max(retries, default=None),
         approved_at=max(approvals, default=None),
+        base_ref=pr["baseRefName"],
+        default_branch=default_branch,
+        parent_pr=parent_pr,
     )
 
 
@@ -670,7 +696,8 @@ def collect(repo: str, number: int) -> Signals:
             f"number={number}",
         )
     )
-    pr = (data.get("data") or {}).get("repository", {}).get("pullRequest")
+    repository = (data.get("data") or {}).get("repository") or {}
+    pr = repository.get("pullRequest")
     if pr is None:
         raise SignalsUnavailable(f"no pull request #{number} in {repo}")
     if pr["state"] != "OPEN":
@@ -694,7 +721,20 @@ def collect(repo: str, number: int) -> Signals:
         )
     )
     bridge_last_run_at = _ts(runs[0]["createdAt"]) if runs else None
-    return parse_signals(pr, pushed_at=pushed_at, bridge_last_run_at=bridge_last_run_at)
+    default_branch = repository["defaultBranchRef"]["name"]
+    parent_pr = None
+    if pr["baseRefName"] != default_branch:
+        parents = json.loads(
+            _gh("pr", "list", "-R", repo, "--head", pr["baseRefName"], "--state", "open", "--json", "number")
+        )
+        parent_pr = parents[0]["number"] if parents else None
+    return parse_signals(
+        pr,
+        pushed_at=pushed_at,
+        bridge_last_run_at=bridge_last_run_at,
+        default_branch=default_branch,
+        parent_pr=parent_pr,
+    )
 
 
 def render(decision: Decision, *, as_json: bool) -> str:

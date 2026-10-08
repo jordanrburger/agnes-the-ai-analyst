@@ -62,6 +62,7 @@ could wait for.
 | `ci-pending` | WAIT 60 min | required `test` or `docker-build` not finished | Wait. `test` takes 6–29 min; shards time out at 45. The 60 min count from each pending required check's own start (from the push before it starts), so a re-run gets its own hour and a stalled check is not hidden by one that started later. After that: escalate (a run parked in `queued` or `action_required` needs a maintainer). |
 | `bridge-stalled` | ESCALATE | not approved and the bridge's newest scheduled run is over 30 min old | The bridge is a 10-minute cron; it has stopped. Tell the human you work for. |
 | `awaiting-approval` | WAIT 30 min | Devin done, its threads settled, not yet approved | The bridge approves on its next poll (seen: 8–19 min). After 30 min: read its log for your PR (below), then escalate. |
+| `stacked` | WAIT | the PR's base is not the default branch (it sits on another PR) | Do not arm auto-merge: it would merge into the parent's branch. Keep this PR's own CI and threads green and follow the parent with this command; its verdict is this PR's deadline. When the parent merges, GitHub retargets this PR to `main`. |
 | `auto-merge-off` | ACT | approved, Devin done, required checks green, auto-merge not armed | `gh pr merge <N> --merge --auto`. |
 | `in-queue` | WAIT 60 min | `mergeQueueEntry` present | The queue tests `main` + your PR and merges. Seen: 13–54 min. After 60 min: escalate. |
 | `awaiting-queue` | WAIT 15 min | auto-merge armed, approved and green, not in the queue | The queue picks it up. After 15 min: escalate. |
@@ -87,7 +88,11 @@ count.
 re-push of the same patch). No review follows, and `/devin review` changes
 nothing. It is done, not skipped.
 
-**Who resolved a thread matters.** A Devin finding counts as addressed when
+**Who resolved a thread matters.** This is where "never resolve a Devin
+thread yourself" comes from; it is not in `CLAUDE.md` or `REVIEW.md` yet. Until
+PR #3624 lands, the bridge counts any resolved thread, which is exactly why an
+author resolving a disputed finding gets an approval nobody gave. Do not use
+that gap: a rebuttal goes to a teammate. A Devin finding counts as addressed when
 Devin resolved it (after a fix) or a teammate resolved it (after reading the
 reply). A thread the PR author resolved is the author approving their own
 PR (issue #3619, Devin approval bridge lets the PR author self-approve by
@@ -128,7 +133,10 @@ the REST timeline shows `removed_from_merge_queue` with no reason.
    never with a bare `git stash`): say so in the PR body and re-run once,
    `gh run rerun <run-id> --failed`. Red again: escalate. Do not wait for
    someone else to fix `main` without telling anyone.
-4. A `CANCELLED` row on the head is a run that was superseded or stopped:
+4. A shard log that stops part-way (for example at an enormous parametrize id)
+   hides every failure after that point. Do not conclude from the last
+   visible line; read the job's summary, or run that shard's tests locally.
+5. A `CANCELLED` row on the head is a run that was superseded or stopped:
    re-run it.
 
 ## Commands that never end

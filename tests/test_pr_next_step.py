@@ -148,6 +148,13 @@ def test_a_devin_success_from_before_the_last_push_does_not_count():
 
 
 STATE_CASES = [
+    ({"base_ref": "feature-parent", "parent_pr": 7}, 30, State.STACKED, Verdict.WAIT),
+    (
+        {"base_ref": "feature-parent", "threads": (_devin_thread(resolved=False),)},
+        30,
+        State.DEVIN_FINDINGS_OPEN,
+        Verdict.ACT,
+    ),
     ({"checks": (Check("test", "IN_PROGRESS", _at(-20), None),)}, 41, State.CI_PENDING, Verdict.WAIT),
     ({"state": "MERGED"}, 30, State.MERGED, Verdict.DONE),
     ({"state": "CLOSED"}, 30, State.CLOSED, Verdict.DONE),
@@ -357,3 +364,9 @@ def test_a_retry_hidden_behind_a_full_page_of_newer_comments_refuses_to_classify
     }
     with pytest.raises(SignalsUnavailable):
         parse_signals(raw, pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC), bridge_last_run_at=None)
+
+
+def test_a_stacked_pr_names_its_parent_and_never_says_arm():
+    decision = _decide(_ready(base_ref="feature-parent", parent_pr=7))
+    assert "PR #7" in decision.step
+    assert "gh pr merge" not in decision.step

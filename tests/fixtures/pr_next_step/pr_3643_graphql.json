@@ -3,7 +3,6 @@
  "state": "OPEN",
  "isDraft": false,
  "closedAt": null,
- "headRefName": "tomasfejfar-3622-slice1-folder-reindex",
  "headRefOid": "051ecf33ca2e6b059b07af2fb57546be2b09da92",
  "mergeable": "MERGEABLE",
  "reviewDecision": "APPROVED",
@@ -1252,5 +1251,7 @@
     }
    }
   ]
- }
+ },
+ "baseRefName": "main",
+ "headRefName": "tomasfejfar-3622-slice1-folder-reindex"
 }
