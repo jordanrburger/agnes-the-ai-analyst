@@ -75,6 +75,10 @@ def _strict_static_config() -> dict:
         return load_instance_config()
     except FileNotFoundError:
         return {}
+    except ValueError as exc:
+        if str(exc) == "instance.yaml is empty":
+            return {}
+        raise
 
 
 def _strict_overlay() -> dict:

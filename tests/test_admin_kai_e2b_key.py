@@ -306,3 +306,19 @@ def test_cli_domain_resolves_env_refs_in_the_static_config(seeded_app, overlay_d
     capsys.readouterr()
     assert cli.main(["domain"]) == 0
     assert capsys.readouterr().out == "e2b-juliett.dev"
+
+
+def test_cli_domain_treats_an_empty_static_config_as_unset(tmp_path, monkeypatch, capsys):
+    from config import loader
+    from scripts import kai_e2b_key as cli
+
+    static_dir = tmp_path / "static-config"
+    static_dir.mkdir()
+    (static_dir / "instance.yaml").write_text("", encoding="utf-8")
+    monkeypatch.setattr(loader, "CONFIG_DIR", static_dir)
+    state = tmp_path / "data"
+    (state / "state").mkdir(parents=True)
+    monkeypatch.setenv("DATA_DIR", str(state))
+
+    assert cli.main(["domain"]) == 3
+    assert capsys.readouterr().out == ""
