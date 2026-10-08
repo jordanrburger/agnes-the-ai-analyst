@@ -987,6 +987,12 @@ def _emit_share_telemetry(
         logger.warning("sharing: usage telemetry failed for %s", resource_id, exc_info=True)
 
 
+def _reconcile_access_request_notices(artifact_id: str) -> None:
+    from src.artifacts.access_requests import reconcile_open_notices
+
+    reconcile_open_notices(artifact_id=artifact_id)
+
+
 def _after_share_commit(resource_id: str, diff: GrantDiff | None, sharer: dict, background: BackgroundTasks) -> None:
     """Post-commit hook for an artifact share: the ONE place that acts on
     the committed direct-grant diff (telling a person they were given access,
@@ -1157,6 +1163,7 @@ async def put_share_state(
                 "removed_user_ids": sorted(uid for uid, _level in (diff.removed if diff else [])),
             },
         )
+        _reconcile_access_request_notices(resource_id)
         _after_share_commit(resource_id, diff, user, background)
         _emit_share_telemetry(resource_id, result, users, diff, user)
     return {

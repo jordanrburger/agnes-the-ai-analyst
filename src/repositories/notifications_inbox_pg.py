@@ -8,7 +8,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-_COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at, resolved_at, resolution"
+_COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at, resolved_at, resolution, resolved_by"
 
 _ACTIVITY_AT = "COALESCE(resolved_at, created_at)"
 _NEEDS_YOU = "(kind = ANY(CAST(:nyk AS text[])) AND resolved_at IS NULL)"
@@ -95,7 +95,7 @@ class NotificationsInboxPgRepository:
                     "kind = EXCLUDED.kind, title = EXCLUDED.title, body = EXCLUDED.body, url = EXCLUDED.url, "
                     "target_type = EXCLUDED.target_type, target_id = EXCLUDED.target_id, "
                     "read_at = CASE WHEN :rearm THEN NULL ELSE notifications.read_at END, "
-                    "resolved_at = NULL, resolution = NULL, "
+                    "resolved_at = NULL, resolution = NULL, resolved_by = NULL, "
                     "created_at = CASE WHEN :rearm THEN now() ELSE notifications.created_at END "
                     "RETURNING (xmax = 0) AS inserted"
                 ),
@@ -137,7 +137,7 @@ class NotificationsInboxPgRepository:
                     "ON CONFLICT (user_id, event_key) DO UPDATE SET "
                     "kind = EXCLUDED.kind, title = EXCLUDED.title, body = EXCLUDED.body, url = EXCLUDED.url, "
                     "target_type = EXCLUDED.target_type, target_id = EXCLUDED.target_id, "
-                    "read_at = NULL, resolved_at = NULL, resolution = NULL, created_at = now() "
+                    "read_at = NULL, resolved_at = NULL, resolution = NULL, resolved_by = NULL, created_at = now() "
                     "RETURNING user_id"
                 ),
                 {
@@ -177,13 +177,17 @@ class NotificationsInboxPgRepository:
 
     def open_target_rows(self, kind: str, target_type: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    "SELECT user_id, target_id, title, body, url FROM notifications "
-                    "WHERE kind = :kind AND target_type = :tt AND target_id IS NOT NULL AND resolved_at IS NULL"
-                ),
-                {"kind": kind, "tt": target_type},
-            ).mappings().all()
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT user_id, target_id, title, body, url FROM notifications "
+                        "WHERE kind = :kind AND target_type = :tt AND target_id IS NOT NULL AND resolved_at IS NULL"
+                    ),
+                    {"kind": kind, "tt": target_type},
+                )
+                .mappings()
+                .all()
+            )
         return [dict(r) for r in rows]
 
     def update_open_text(
@@ -268,7 +272,9 @@ class NotificationsInboxPgRepository:
                         f"SELECT "
                         f"count(*) FILTER (WHERE read_at IS NULL AND resolved_at IS NULL) AS unread, "
                         f"count(*) FILTER (WHERE {_NEEDS_YOU}) AS needs_you, "
-                        f"count(*) FILTER (WHERE {_NEEDS_YOU} AND read_at IS NULL) AS needs_you_new, "
+                        f"count(*) FILTER (WHERE {_NEEDS_YOU} AND created_at > "
+                        f"COALESCE((SELECT seen_at FROM notification_inbox_seen WHERE user_id = :uid), 'epoch'::timestamptz)) "
+                        f"AS needs_you_new, "
                         f"count(*) FILTER (WHERE NOT ({_NEEDS_YOU}) AND read_at IS NULL AND resolved_at IS NULL) "
                         f"AS updates_unread "
                         f"FROM notifications WHERE user_id = :uid"
@@ -318,9 +324,7 @@ class NotificationsInboxPgRepository:
     def delete_read_updates(self, user_id: str, needs_you_kinds: Sequence[str]) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text(
-                    f"DELETE FROM notifications WHERE user_id = :uid AND read_at IS NOT NULL AND NOT {_NEEDS_YOU}"
-                ),
+                sa.text(f"DELETE FROM notifications WHERE user_id = :uid AND read_at IS NOT NULL AND NOT {_NEEDS_YOU}"),
                 {"uid": user_id, "nyk": list(needs_you_kinds)},
             )
             return int(result.rowcount or 0)
@@ -336,16 +340,39 @@ class NotificationsInboxPgRepository:
             )
             return int(result.rowcount or 0)
 
-    def resolve(self, event_key: str, resolution: str | None = None) -> int:
+    def resolve(self, event_key: str, resolution: str | None = None, by_user_id: str | None = None) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
-                    "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text) "
+                    "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text), "
+                    "resolved_by = CAST(:by AS text) "
                     "WHERE event_key = :ek AND resolved_at IS NULL"
+                ),
+                {"ek": event_key, "res": resolution, "by": by_user_id},
+            )
+            return int(result.rowcount or 0)
+
+    def reopen(self, event_key: str, resolution: str) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE notifications SET resolved_at = NULL, resolution = NULL, resolved_by = NULL, "
+                    "read_at = NULL, created_at = now() "
+                    "WHERE event_key = :ek AND resolved_at IS NOT NULL AND resolution = :res"
                 ),
                 {"ek": event_key, "res": resolution},
             )
             return int(result.rowcount or 0)
+
+    def mark_seen(self, user_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO notification_inbox_seen (user_id, seen_at) VALUES (:uid, now()) "
+                    "ON CONFLICT (user_id) DO UPDATE SET seen_at = now()"
+                ),
+                {"uid": user_id},
+            )
 
     def resolve_target(
         self,
@@ -355,6 +382,7 @@ class NotificationsInboxPgRepository:
         resolution: str | None = None,
         user_id: str | None = None,
         except_event_key: str | None = None,
+        by_user_id: str | None = None,
     ) -> int:
         where = "kind = :kind AND target_type = :tt AND resolved_at IS NULL"
         if target_id is not None:
@@ -365,7 +393,10 @@ class NotificationsInboxPgRepository:
             where += " AND event_key <> :xek"
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text(f"UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text) WHERE {where}"),
+                sa.text(
+                    "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text), "
+                    f"resolved_by = CAST(:by AS text) WHERE {where}"
+                ),
                 {
                     "kind": kind,
                     "tt": target_type,
@@ -373,6 +404,7 @@ class NotificationsInboxPgRepository:
                     "uid": user_id,
                     "res": resolution,
                     "xek": except_event_key,
+                    "by": by_user_id,
                 },
             )
             return int(result.rowcount or 0)

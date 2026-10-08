@@ -15,6 +15,10 @@ def _actor(column: str) -> str:
     )
 
 
+def _actor_id(column: str) -> str:
+    return f"(SELECT u.id FROM users u WHERE u.id = {column} OR u.email = {column} LIMIT 1)"
+
+
 @dataclass(frozen=True)
 class _Queue:
     source: str
@@ -39,7 +43,7 @@ _QUEUES: dict[str, _Queue] = {
         waiting="s.status = ANY(CAST(:statuses AS text[]))",
         display="s.name AS name, s.version AS version, s.type AS type, s.status AS status, "
         "COALESCE(NULLIF(su.name, ''), s.submitter_email, su.email) AS submitter",
-        state=f"s.status AS state, {_actor('s.override_by')} AS actor, s.reviewed_by_model AS model",
+        state=f"s.status AS state, {_actor('s.override_by')} AS actor, {_actor_id('s.override_by')} AS actor_id, s.reviewed_by_model AS model",
     ),
     "store_verification": _Queue(
         source="store_entities e LEFT JOIN users eu ON eu.id = e.owner_user_id",
@@ -48,7 +52,7 @@ _QUEUES: dict[str, _Queue] = {
         waiting="e.verification_state = 'requested'",
         display="e.name AS name, e.title AS title, e.type AS type, "
         "COALESCE(NULLIF(eu.name, ''), eu.email, e.owner_username) AS owner",
-        state=f"e.verification_state AS state, {_actor('e.verified_by')} AS actor",
+        state=f"e.verification_state AS state, {_actor('e.verified_by')} AS actor, {_actor_id('e.verified_by')} AS actor_id",
     ),
     "agent_share_requests": _Queue(
         source="share_requests r "
@@ -61,7 +65,7 @@ _QUEUES: dict[str, _Queue] = {
         "AND EXISTS (SELECT 1 FROM agents wa WHERE wa.id = r.resource_id AND wa.deleted_at IS NULL)",
         display="COALESCE(ag.name, r.resource_id) AS resource_name, ug.name AS group_name, "
         "COALESCE(NULLIF(ru.name, ''), ru.email, r.requested_by) AS requester",
-        state=f"r.status AS state, {_actor('r.decided_by')} AS actor",
+        state=f"r.status AS state, {_actor('r.decided_by')} AS actor, {_actor_id('r.decided_by')} AS actor_id",
     ),
     "memory_items": _Queue(
         source="knowledge_items k",
@@ -74,7 +78,11 @@ _QUEUES: dict[str, _Queue] = {
         "SELECT COALESCE(NULLIF(u.name, ''), u.email) FROM audit_log a "
         "JOIN users u ON u.id = a.user_id OR u.email = a.user_id "
         "WHERE a.resource = k.id AND a.action IN ('corporate_memory.approve', 'corporate_memory.reject') "
-        "ORDER BY a.timestamp DESC LIMIT 1) AS actor",
+        "ORDER BY a.timestamp DESC LIMIT 1) AS actor, ("
+        "SELECT u.id FROM audit_log a "
+        "JOIN users u ON u.id = a.user_id OR u.email = a.user_id "
+        "WHERE a.resource = k.id AND a.action IN ('corporate_memory.approve', 'corporate_memory.reject') "
+        "ORDER BY a.timestamp DESC LIMIT 1) AS actor_id",
     ),
     "studio_suggestions": _Queue(
         source="authoring_suggestions a",
@@ -83,7 +91,7 @@ _QUEUES: dict[str, _Queue] = {
         waiting="a.status = 'pending'",
         display="a.domain AS domain, a.payload ->> 'name' AS payload_name, "
         f"COALESCE({_actor('a.created_by')}, a.created_by) AS created_by",
-        state=f"a.status AS state, {_actor('a.resolved_by')} AS actor",
+        state=f"a.status AS state, {_actor('a.resolved_by')} AS actor, {_actor_id('a.resolved_by')} AS actor_id",
     ),
     "issue_reports": _Queue(
         source="issue_reports i LEFT JOIN users iu ON iu.id = i.created_by",
@@ -92,7 +100,7 @@ _QUEUES: dict[str, _Queue] = {
         waiting="i.status <> 'resolved'",
         display="i.number AS number, i.title AS title, i.kind AS kind, "
         "COALESCE(NULLIF(iu.name, ''), i.created_by_email, iu.email) AS reporter",
-        state=f"i.status AS state, {_actor('i.resolved_by')} AS actor",
+        state=f"i.status AS state, {_actor('i.resolved_by')} AS actor, {_actor_id('i.resolved_by')} AS actor_id",
     ),
 }
 
