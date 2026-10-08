@@ -375,8 +375,18 @@ class VoiceCallsPgRepository:
     def set_reconciled(self, call_id: str, *, cost_usd: float, twilio_minutes: int | None) -> None:
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("UPDATE voice_calls SET reconciled_cost_usd = :c, twilio_minutes = :m WHERE id = :id"),
+                sa.text(
+                    "UPDATE voice_calls SET reconciled_cost_usd = :c, "
+                    "twilio_minutes = COALESCE(CAST(:m AS INTEGER), twilio_minutes) WHERE id = :id"
+                ),
                 {"id": call_id, "c": cost_usd, "m": twilio_minutes},
+            )
+
+    def set_twilio_minutes(self, call_id: str, minutes: int) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE voice_calls SET twilio_minutes = :m WHERE id = :id"),
+                {"id": call_id, "m": minutes},
             )
 
     def mark_reported(self, call_id: str, user_id: str) -> dict[str, Any] | None:

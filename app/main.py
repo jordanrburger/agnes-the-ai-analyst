@@ -682,6 +682,7 @@ from app.api.agents_admin import router as agents_admin_router
 from app.api.agent_instructions import router as agent_instructions_router
 from app.api.agent_voice import router as agent_voice_router
 from app.api.voice_browser import router as voice_browser_router, ws_router as voice_browser_ws_router
+from app.api.voice_twilio import router as voice_twilio_router, ws_router as voice_twilio_ws_router
 from app.api.admin_agents import router as admin_agents_router
 from app.api.agent_runtime import router as agent_runtime_router  # noqa: E402
 from app.api.agent_sessions import router as agent_sessions_router  # noqa: E402
@@ -3388,6 +3389,8 @@ def create_app() -> FastAPI:
     app.include_router(agent_voice_router)
     app.include_router(voice_browser_router)
     app.include_router(voice_browser_ws_router)
+    app.include_router(voice_twilio_router)
+    app.include_router(voice_twilio_ws_router)
     app.include_router(admin_agents_router)
     app.include_router(agent_runtime_router)
     app.include_router(agent_sessions_router)

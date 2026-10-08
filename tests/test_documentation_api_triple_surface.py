@@ -1814,6 +1814,15 @@ _EXEMPT: dict[str, str] = {
         "restore call presence after a reload; a call is browser/phone audio, "
         "which neither the CLI nor an MCP client can carry"
     ),
+    "/api/voice/twilio/incoming": (
+        "Twilio voice webhook for an agent's phone number - Twilio is the only "
+        "caller, signed with the account's auth token; a phone call is audio "
+        "that neither the CLI nor an MCP client can carry"
+    ),
+    "/api/voice/twilio/status": (
+        "Twilio status callback that closes a phone call when the caller hangs "
+        "up - Twilio is the only caller, signed; no human or agent surface"
+    ),
     "/api/admin/voice-secrets": (
         "voice-call secrets presence (never a value) - CLI-reachable via "
         "`agnes admin voice-secret status`, deliberately never MCP-exposed per "

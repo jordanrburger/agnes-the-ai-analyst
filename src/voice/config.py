@@ -94,6 +94,15 @@ def voice_credentials() -> VoiceCredentials | None:
     )
 
 
+def twilio_credentials() -> tuple[str, str] | None:
+    repo = system_secrets_repo()
+    account_sid = _secret(repo, "twilio_account_sid")
+    auth_token = _secret(repo, "twilio_auth_token")
+    if account_sid is None or auth_token is None:
+        return None
+    return account_sid, auth_token
+
+
 def require_voice_ready(*, phone: bool = False) -> tuple[VoiceConfig, VoiceCredentials]:
     config = voice_config()
     if not config.enabled:
