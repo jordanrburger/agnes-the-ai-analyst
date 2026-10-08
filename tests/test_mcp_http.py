@@ -397,6 +397,8 @@ class TestToolRegistration:
             # with GET /api/collections/{cid}/files/{fid}/preview +
             # `agnes collections cat`.
             "collection_file_read",
+            "collection_folder_reindex",
+            "collection_folder_reindex_status",
             # Unified knowledge search (K2, #797) — one query across
             # Collections chunks + knowledge items + table catalog cards.
             # Triple-surface with GET /api/knowledge/search + `agnes search`.
