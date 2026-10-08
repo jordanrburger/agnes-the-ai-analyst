@@ -1648,7 +1648,10 @@ def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes
     try:
         from app.chat.user_memory_rules import render_user_memory_rules
 
-        text = render_user_memory_rules(_active_notes_in_budget(agent["id"], getattr(session, "started_at", None)))
+        text = render_user_memory_rules(
+            _active_notes_in_budget(agent["id"], getattr(session, "started_at", None)),
+            write_mode=agent.get("memory_write_mode") or "propose",
+        )
     except Exception:
         logger.exception("kai workspace: user memory rule file failed")
         return {}
