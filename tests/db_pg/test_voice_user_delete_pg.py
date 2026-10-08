@@ -48,6 +48,20 @@ def _add_phone_call(engine, call_id, user_id, number):
             ),
             {"id": call_id, "u": user_id, "n": number},
         )
+        conn.execute(
+            sa.text(
+                "INSERT INTO voice_call_transcript_chunks (call_id, seq, speaker, text) "
+                "VALUES (:id, 1, 'caller', 'Hi, this is me calling')"
+            ),
+            {"id": call_id},
+        )
+
+
+def _chunks(engine, call_id):
+    with engine.connect() as conn:
+        return conn.execute(
+            sa.text("SELECT count(*) FROM voice_call_transcript_chunks WHERE call_id = :c"), {"c": call_id}
+        ).scalar()
 
 
 def _count(engine, table, user_id):
@@ -89,6 +103,8 @@ def test_deleting_user_purges_phone_data_and_anonymises_calls(engine):
     assert rows["call-gone"].agent_id == "agent1"
     assert rows["call-kept"].caller_user_id == "kept"
     assert rows["call-kept"].caller_number == "+420600000102"
+    assert _chunks(engine, "call-gone") == 0
+    assert _chunks(engine, "call-kept") == 1
 
 
 def test_phone_rows_cascade_on_raw_user_delete(engine):

@@ -1,10 +1,3 @@
-"""Delete a user's phone numbers and enrolment challenges with the user.
-
-Revision ID: 0237_voice_phone_user_fk
-Revises: 0230_ingest_runs_corpus_gin
-Create Date: 2026-10-08
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -27,6 +20,13 @@ def upgrade() -> None:
     for table, constraint in _TABLES:
         op.execute(sa.text(f"DELETE FROM {table} t WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = t.user_id)"))
         op.create_foreign_key(constraint, table, "users", ["user_id"], ["id"], ondelete="CASCADE")
+    op.execute(
+        sa.text(
+            "DELETE FROM voice_call_transcript_chunks t USING voice_calls c "
+            "WHERE t.call_id = c.id AND c.caller_user_id IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = c.caller_user_id)"
+        )
+    )
     op.execute(
         sa.text(
             "UPDATE voice_calls c SET caller_user_id = NULL, caller_number = NULL "
