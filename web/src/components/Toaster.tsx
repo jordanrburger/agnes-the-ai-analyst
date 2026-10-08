@@ -103,11 +103,15 @@ declare global {
     call is a no-op. */
 export function useAppToast() {
   return useCallback((text: string, kind: ToastKind = '', options: ToastOptions = {}) => {
-    window.appToast?.({
+    const shown = window.appToast?.({
       msg: text,
       kind: kind || 'info',
       ...(options.action ? { action: options.action } : {}),
       ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
     })
+    return () => {
+      if (shown && typeof (shown as { remove?: unknown }).remove === 'function')
+        (shown as { remove: () => void }).remove()
+    }
   }, [])
 }

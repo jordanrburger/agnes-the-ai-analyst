@@ -33,10 +33,11 @@ export function notificationsApi(api: ApiClient) {
           params: { path: { notification_id: id } },
         }),
       ),
-    remove: (id: string) =>
+    remove: (id: string, init: { keepalive?: boolean } = {}) =>
       unwrap(
         api.DELETE('/api/notifications/{notification_id}', {
           params: { path: { notification_id: id } },
+          ...init,
         }),
       ),
     removeReadUpdates: () =>

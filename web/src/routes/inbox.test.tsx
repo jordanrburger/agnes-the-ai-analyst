@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../api/client'
@@ -1103,6 +1103,58 @@ describe('Inbox row actions', () => {
       expect(await screen.findByText('First')).toBeInTheDocument()
       await act(async () => vi.advanceTimersByTime(6000))
       expect(calls.filter((c) => c.method === 'DELETE')).toEqual([])
+    })
+
+    it('commits the delete when the page is left, and takes the dead Undo off the screen', async () => {
+      const dismissToast = vi.fn()
+      vi.stubGlobal('appToast', vi.fn().mockReturnValue({ remove: dismissToast }))
+      handlers.set('DELETE /api/notifications/m1', () => json({ id: 'm1', deleted: true }))
+      mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
+      await screen.findByText('First')
+      await userEvent.keyboard('{ArrowDown}')
+      await userEvent.keyboard('{Delete}')
+      expect(calls.filter((c) => c.method === 'DELETE')).toEqual([])
+      cleanup()
+      await waitFor(() =>
+        expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
+          '/api/notifications/m1',
+        ]),
+      )
+      expect(dismissToast).toHaveBeenCalledTimes(1)
+    })
+
+    it('sends the delete with keepalive when the tab is closed', async () => {
+      const keepalive: boolean[] = []
+      handlers.set('DELETE /api/notifications/m1', (req) => {
+        keepalive.push(req.keepalive)
+        return json({ id: 'm1', deleted: true })
+      })
+      mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
+      await screen.findByText('First')
+      await userEvent.keyboard('{ArrowDown}')
+      await userEvent.keyboard('{Delete}')
+      window.dispatchEvent(new Event('pagehide'))
+      await waitFor(() => expect(keepalive).toEqual([true]))
+    })
+
+    it('treats a 404 on the delete as already gone, with no error toast', async () => {
+      const appToast = vi.fn()
+      vi.stubGlobal('appToast', appToast)
+      handlers.set('DELETE /api/notifications/m1', () =>
+        json({ detail: 'notification_not_found' }, 404),
+      )
+      mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
+      await screen.findByText('First')
+      await userEvent.keyboard('{ArrowDown}')
+      await userEvent.keyboard('{Delete}')
+      await act(async () => vi.advanceTimersByTime(5100))
+      await waitFor(() =>
+        expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
+          '/api/notifications/m1',
+        ]),
+      )
+      await act(async () => vi.advanceTimersByTime(100))
+      expect(appToast).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'error' }))
     })
 
     it('shows the server’s sentence in a toast when the delete is refused', async () => {
