@@ -66,5 +66,6 @@ def test_every_tool_is_still_documented(surface):
 def test_skill_resumes_a_draft_through_the_relay_without_minting():
     body = SKILL.read_text(encoding="utf-8")
     assert "mint a fresh credential" not in body
-    assert "re-point the clone's remote at the relay (section 0b)" in body
+    assert "set the clone's remote the way section 0b says for your sandbox" in body
+    assert "`AGNES_SERVER_BASE` set, re-point it at the relay rather than minting" in body
     assert "mint no token: they return `$AGNES_SERVER_BASE/data-apps.git/<slug>` as text" in body
