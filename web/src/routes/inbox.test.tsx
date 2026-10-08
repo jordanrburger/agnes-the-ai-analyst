@@ -1091,7 +1091,10 @@ describe('Inbox header fit', () => {
       if (this.hasAttribute('data-inbox-header')) return box(rowWidth)
       if (this.tagName === 'H1') return box(40)
       if (this.getAttribute('role') === 'tablist') return box((this.textContent ?? '').length * 10)
-      if (this.hasAttribute('data-header-actions')) return box(118)
+      if (this.hasAttribute('data-header-actions')) {
+        const buttons = this.querySelectorAll('button').length
+        return box(buttons * 28 + Math.max(0, buttons - 1) * 2)
+      }
       return box(0)
     })
   }
@@ -1138,6 +1141,84 @@ describe('Inbox header fit', () => {
     )
     document.dispatchEvent(new Event('visibilitychange'))
     await waitFor(() => expect(tab(/Updates/).textContent).toContain('99+'))
+    await waitFor(() => expect(titleHidden()).toBe(true))
+  })
+
+  it('decides from the widest state, so switching tabs never flips the title', async () => {
+    measure(343)
+    mount(
+      [request('r1', 'Lucie wants access', { read_at: read })],
+      [[item('m1', 'First', { read_at: read })]],
+      {
+        updatesUnread: 2,
+      },
+    )
+    await screen.findByText('Lucie wants access')
+    expect(titleHidden()).toBe(true)
+    await userEvent.click(tab(/Updates/))
+    await screen.findByText('First')
+    expect(titleHidden()).toBe(true)
+    await userEvent.click(tab(/Needs you/))
+    await screen.findByText('Lucie wants access')
+    expect(titleHidden()).toBe(true)
+  })
+
+  it('keeps the title on both tabs when the widest state fits', async () => {
+    measure(390)
+    mount(
+      [request('r1', 'Lucie wants access', { read_at: read })],
+      [[item('m1', 'First', { read_at: read })]],
+      {
+        updatesUnread: 2,
+      },
+    )
+    await screen.findByText('Lucie wants access')
+    expect(titleHidden()).toBe(false)
+    await userEvent.click(tab(/Updates/))
+    await screen.findByText('First')
+    expect(titleHidden()).toBe(false)
+  })
+
+  it('does not change when the bulk buttons appear or disappear', async () => {
+    measure(380)
+    mount([], [[item('m1', 'First'), item('m2', 'Second')]], {
+      at: `${PAGE}?tab=updates`,
+      updatesUnread: 2,
+    })
+    await screen.findByText('First')
+    expect(screen.queryByRole('button', { name: 'Delete all read' })).not.toBeInTheDocument()
+    expect(titleHidden()).toBe(false)
+    cleanup()
+    handlers.delete(`GET ${LIST}`)
+    mount([], [[item('m1', 'First', { read_at: read }), item('m2', 'Second')]], {
+      at: `${PAGE}?tab=updates`,
+      updatesUnread: 2,
+    })
+    await screen.findByText('First')
+    expect(screen.getByRole('button', { name: 'Delete all read' })).toBeInTheDocument()
+    expect(titleHidden()).toBe(false)
+  })
+
+  it('re-checks on resize', async () => {
+    let resized: () => void = () => undefined
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resized = callback
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+    measure(380)
+    mountUpdates()
+    await screen.findByText('First')
+    expect(titleHidden()).toBe(false)
+    vi.restoreAllMocks()
+    measure(340)
+    act(() => resized())
     await waitFor(() => expect(titleHidden()).toBe(true))
   })
 
