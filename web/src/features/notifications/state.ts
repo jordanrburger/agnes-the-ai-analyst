@@ -20,7 +20,8 @@ export function rowStatus(item: NotificationItem): RowStatus {
   if (isHandled(item)) return 'handled'
   if (item.kind === 'admin_queue' && item.target_type === 'store_submissions') return 'blocked'
   if (item.kind === 'agent_schedule_attention') return 'blocked'
-  if (item.kind === 'store_submission' && /\bwas blocked\b/i.test(item.title)) return 'blocked'
+  if (item.kind === 'store_submission' && /\bblocked\b/i.test(`${item.title} ${item.body ?? ''}`))
+    return 'blocked'
   if (item.kind === 'artifact_expiry') return 'expiring'
   return null
 }
