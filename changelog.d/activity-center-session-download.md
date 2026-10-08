@@ -1,9 +1,13 @@
-### Fixed
+### Added
 - **Sessions received over telemetry can be downloaded from the Activity
-  center.** A Claude Code or Codex session sent with `agnes telemetry enable`
-  has no uploaded file, so its row showed no Download link. The link now
-  appears and saves the session as JSONL, rebuilt from what the server stored.
-  Only the person who owns the session can download it there.
+  center, behind the `telemetry_session_download` switch (off by default).** A
+  Claude Code or Codex session sent with `agnes telemetry enable` has no
+  uploaded file, so its row showed no Download link. With the switch on in
+  `/admin/server-config`, the link appears and saves the session as JSONL,
+  rebuilt from what the server stored. Only the person who owns the session can
+  download it there.
+
+### Fixed
 - **A tab opened before view-as started or ended says so.** The view-as ticket
   applies to the whole browser, so a tab loaded earlier kept showing one
   account while its requests already ran as another, and a Download there

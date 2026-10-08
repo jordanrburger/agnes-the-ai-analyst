@@ -15,8 +15,30 @@ def _h(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _download_switch(monkeypatch, on: bool) -> None:
+    from app import switches
+    from app.api import me_stats
+
+    real = switches.switch_value
+
+    def value(name):
+        return on if name == "telemetry_session_download" else real(name)
+
+    monkeypatch.setattr(switches, "switch_value", value)
+    monkeypatch.setattr(me_stats, "switch_value", value)
+
+
 @pytest.fixture
-def stored(seeded_app_both):
+def stored_off(seeded_app_both, monkeypatch):
+    return _stored(seeded_app_both, monkeypatch, on=False)
+
+
+@pytest.fixture
+def stored(seeded_app_both, monkeypatch):
+    return _stored(seeded_app_both, monkeypatch, on=True)
+
+
+def _stored(seeded_app_both, monkeypatch, *, on: bool):
     if seeded_app_both["backend"] != "pg":
         pytest.skip("telemetry sessions are Postgres-only")
     from src import db_pg
@@ -30,6 +52,7 @@ def stored(seeded_app_both):
     with engine.connect() as conn:
         (sid,) = set(conn.execute(sa.text("select id from client_sessions")).scalars()) - before
     session_file = project_session(sid)["session_file"]
+    _download_switch(monkeypatch, on)
     return {**seeded_app_both, "session_file": session_file, "basename": session_file.rsplit("/", 1)[-1]}
 
 
@@ -99,3 +122,11 @@ def test_ownership_is_looked_up_only_for_the_page_returned(stored, monkeypatch):
     assert r.status_code == 200
     assert r.json()["rows"] == []
     assert seen == [[]]
+
+
+def test_with_the_switch_off_a_telemetry_session_has_no_download(stored_off):
+    listing = stored_off["client"].get("/api/me/stats/sessions", headers=_h(stored_off["analyst_token"])).json()
+    [row] = [x for x in listing["rows"] if x["session_file"] == stored_off["session_file"]]
+    assert row["download_url"] is None
+    r = stored_off["client"].get(f"/profile/sessions/{stored_off['basename']}", headers=_h(stored_off["analyst_token"]))
+    assert r.status_code == 404

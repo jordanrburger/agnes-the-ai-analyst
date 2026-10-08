@@ -56,9 +56,10 @@ passwords or keys into one.
 
 You, in your [Activity center](/me/activity), and the administrators of this
 {{ brand }} instance, in their session overviews. Your sessions show up
-attributed to you because the token is yours. **Download** on a session in the
-Activity center saves it as a JSONL file, the same format an uploaded session
-has; nobody else can download your sessions there.
+attributed to you because the token is yours. When your administrator has
+turned it on, **Download** on a session in the Activity center saves it as a
+JSONL file, the same format an uploaded session has; nobody else can download
+your sessions there.
 
 ## Stop
 

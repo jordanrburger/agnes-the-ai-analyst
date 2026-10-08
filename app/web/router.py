@@ -11176,8 +11176,9 @@ def profile_session_download(
     """Download one of the caller's own sessions as JSONL.
 
     An uploaded session is served from `${DATA_DIR}/user_sessions/<current_user.id>/`.
-    A session received over telemetry has no file and is rebuilt from its stored
-    events, but only when the caller owns it. The filename is a single path
+    A session received over telemetry has no file; with the
+    `telemetry_session_download` switch on it is rebuilt from its stored events,
+    but only when the caller owns it. The filename is a single path
     component ending in `.jsonl`; only a name without a leading `.` or a `..`
     is looked up on disk. Anything else, including another person's
     session, answers 404, never 403, so the existence of other people's
@@ -11185,6 +11186,7 @@ def profile_session_download(
     """
     import pathlib
 
+    from app.switches import switch_value
     from src.session_telemetry.stored import owned_stored_session, stored_session_turns
 
     if "/" in filename or "\\" in filename or not filename.endswith(".jsonl"):
@@ -11203,7 +11205,9 @@ def profile_session_download(
         if target.is_file():
             return FileResponse(path=str(target), filename=filename, media_type="application/x-ndjson", headers=headers)
 
-    session = owned_stored_session((f"telemetry/{filename}", f"{user_id}/{filename}"), user_id)
+    session = None
+    if switch_value("telemetry_session_download"):
+        session = owned_stored_session((f"telemetry/{filename}", f"{user_id}/{filename}"), user_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Not found")
     payload = "".join(_json.dumps(turn, ensure_ascii=False) + "\n" for turn in stored_session_turns(session))

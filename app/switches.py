@@ -1166,6 +1166,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="telemetry_session_download",
+        config_keys=("features", "telemetry_session_download"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Offer Download in /me/activity for a session received over telemetry "
+            "(agnes telemetry enable), which has no uploaded file. The session is rebuilt "
+            "as JSONL from its stored events and served only to the person who owns it. "
+            "Off: telemetry sessions are listed without a Download link and "
+            "/profile/sessions/<file> serves uploaded files only, as before. Needs a "
+            "Postgres-backed instance; on DuckDB there are no stored sessions."
+        ),
+    ),
+    Switch(
         name="activity_leaderboard",
         config_keys=("instance", "activity_leaderboard"),
         env_var="AGNES_ACTIVITY_LEADERBOARD",

@@ -40,6 +40,7 @@ from fastapi import APIRouter, Depends, Query
 
 from app.auth.dependencies import _get_db, get_current_user
 from app.services import usage_stats
+from app.switches import switch_value
 from src.repositories import (
     audit_repo,
     session_processor_state_repo,
@@ -206,15 +207,17 @@ def list_self_sessions(
     uploaded_names: set[str] = set()
     if uploaded_dir.is_dir():
         uploaded_names = {p.name for p in uploaded_dir.glob("*.jsonl") if ".." not in p.name}
-    stored_keys = owned_stored_keys(
-        (
-            r.get("session_file", "")
-            for r in page
-            if Path(r.get("session_file", "")).name not in uploaded_names
-            and Path(r.get("session_file", "")).parent.name in ("telemetry", user_id)
-        ),
-        user_id,
-    )
+    stored_keys: set[str] = set()
+    if switch_value("telemetry_session_download"):
+        stored_keys = owned_stored_keys(
+            (
+                r.get("session_file", "")
+                for r in page
+                if Path(r.get("session_file", "")).name not in uploaded_names
+                and Path(r.get("session_file", "")).parent.name in ("telemetry", user_id)
+            ),
+            user_id,
+        )
     for row in page:
         fname = Path(row.get("session_file", "")).name
         if fname in uploaded_names or row.get("session_file") in stored_keys:
