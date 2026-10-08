@@ -28,6 +28,12 @@ class GenerationLedger(logging.Handler):
         with self._lock:
             return {purpose: dict(row) for purpose, row in self.by_purpose.items()}
 
+    def drain(self) -> dict[str, dict[str, float]]:
+        with self._lock:
+            snapshot = {purpose: dict(row) for purpose, row in self.by_purpose.items()}
+            self.by_purpose.clear()
+            return snapshot
+
 
 def install() -> GenerationLedger:
     handler = GenerationLedger()

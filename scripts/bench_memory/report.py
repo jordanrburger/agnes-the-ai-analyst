@@ -70,13 +70,21 @@ def _ingest_summary(settings: Settings, items: list[Item], arm: str) -> dict[str
     return {d: {k: round(v, 4) for k, v in s.items()} for d, s in by_dataset.items()}
 
 
+def persist_cost(settings: Settings, ledger: cost.GenerationLedger | None) -> None:
+    if ledger is None:
+        return
+    snapshot = ledger.drain()
+    if not snapshot:
+        return
+    log = settings.run_dir / "harness_cost.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a") as handle:
+        handle.write(json.dumps(snapshot) + "\n")
+
+
 def _harness_cost(settings: Settings, ledger: cost.GenerationLedger | None) -> dict[str, dict[str, float]]:
     log = settings.run_dir / "harness_cost.jsonl"
-    if ledger is not None and ledger.snapshot():
-        log.parent.mkdir(parents=True, exist_ok=True)
-        with log.open("a") as handle:
-            handle.write(json.dumps(ledger.snapshot()) + "\n")
-        ledger.by_purpose.clear()
+    persist_cost(settings, ledger)
     totals: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for snapshot in read_jsonl(log):
         for purpose, row in snapshot.items():

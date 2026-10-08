@@ -85,13 +85,16 @@ def main() -> None:
         for arm in arms:
             if arm in CONTEXT_ARMS:
                 answer(settings, items, arm)
+                report.persist_cost(settings, ledger)
     if args.phase in ("judge", "all"):
         for arm in arms:
             judge(settings, arm)
+            report.persist_cost(settings, ledger)
     if args.phase in ("diagnose", "all"):
         for arm in arms:
             if arm in NOTEBOOK_ARMS:
                 diagnose(settings, items, arm)
+                report.persist_cost(settings, ledger)
     path = report.write(settings, items, ledger)
     print(path.read_text())
     print(f"per-question results: {settings.run_dir}/<arm>/judged.jsonl")
