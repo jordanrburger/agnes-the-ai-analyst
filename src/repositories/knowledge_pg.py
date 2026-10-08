@@ -924,11 +924,19 @@ class KnowledgePgRepository:
                 {"a": a, "b": b, "rt": relation_type, "score": score},
             )
 
+    _OPEN_ITEMS_ONLY_SQL = (
+        " AND EXISTS (SELECT 1 FROM knowledge_items a"
+        " WHERE a.id = knowledge_item_relations.item_a_id AND a.status IN ('pending', 'approved'))"
+        " AND EXISTS (SELECT 1 FROM knowledge_items b"
+        " WHERE b.id = knowledge_item_relations.item_b_id AND b.status IN ('pending', 'approved'))"
+    )
+
     def list_relations(
         self,
         relation_type: Optional[str] = None,
         resolved: Optional[bool] = None,
         limit: int = 100,
+        open_items_only: bool = False,
     ) -> List[Dict[str, Any]]:
         sql_parts = ["SELECT * FROM knowledge_item_relations WHERE 1=1"]
         params: Dict[str, Any] = {"limit": limit}
@@ -938,6 +946,8 @@ class KnowledgePgRepository:
         if resolved is not None:
             sql_parts.append(" AND resolved = :r")
             params["r"] = resolved
+        if open_items_only:
+            sql_parts.append(self._OPEN_ITEMS_ONLY_SQL)
         sql_parts.append(" ORDER BY created_at DESC LIMIT :limit")
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text("".join(sql_parts)), params).mappings().all()
@@ -947,6 +957,7 @@ class KnowledgePgRepository:
         self,
         relation_type: Optional[str] = None,
         resolved: Optional[bool] = None,
+        open_items_only: bool = False,
     ) -> int:
         sql_parts = ["SELECT COUNT(*) FROM knowledge_item_relations WHERE 1=1"]
         params: Dict[str, Any] = {}
@@ -956,6 +967,8 @@ class KnowledgePgRepository:
         if resolved is not None:
             sql_parts.append(" AND resolved = :r")
             params["r"] = resolved
+        if open_items_only:
+            sql_parts.append(self._OPEN_ITEMS_ONLY_SQL)
         with self._engine.connect() as conn:
             return conn.execute(sa.text("".join(sql_parts)), params).scalar_one()
 

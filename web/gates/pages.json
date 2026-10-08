@@ -680,6 +680,18 @@
       "seed": "mcp-connection"
     },
     {
+      "path": "/catalog/r/{slug}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "recipe"
+    },
+    {
+      "path": "/documentation/{slug}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "doc-page"
+    },
+    {
       "path": "/catalog/t/{table_id}",
       "maxDiffRatio": 0.001,
       "masks": [],

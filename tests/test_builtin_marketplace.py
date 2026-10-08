@@ -102,6 +102,7 @@ def test_builtin_plugin_skills_are_discoverable():
         # artifact-collaboration (wave 3) teaches both sides of the feedback
         # loop; artifact-live-data and artifact-publisher predate it.
         "agent-wallet": ["agent-wallet"],
+        "data-app-builder": ["agnes-data-apps-extras", "dataapp-development"],
         "artifact-publisher": [
             "artifact-collaboration",
             "artifact-content-systems",
@@ -307,6 +308,7 @@ def test_seed_builtin_marketplace_seeds_rbac_grants(tmp_path, monkeypatch):
         f"{slug}/agnes-operator": "Admin",
         f"{slug}/artifact-publisher": "Everyone",
         f"{slug}/agent-wallet": "Everyone",
+        f"{slug}/data-app-builder": "Everyone",
     }
     for resource_id, group_name in expected.items():
         row = conn.execute(
@@ -740,3 +742,30 @@ def test_agent_wallet_skill_routes_only_to_references_that_exist():
     present = {p.name for p in (skill_dir / "references").glob("*.md")}
     assert routed == present
 
+
+
+def _data_apps_switch(monkeypatch, on: bool):
+    monkeypatch.setattr("app.switches.switch_value", lambda name: on if name == "data_apps" else False)
+
+
+def test_data_app_builder_is_served_only_while_data_apps_are_on(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    user = {"id": "u-plain"}
+    _data_apps_switch(monkeypatch, True)
+    assert "data-app-builder" in _served_plugin_names(conn, user)
+    _data_apps_switch(monkeypatch, False)
+    assert "data-app-builder" not in _served_plugin_names(conn, user)
+    conn.close()
+
+
+def test_data_app_builder_carries_the_scaffold_inside_the_skill_and_the_upstream_licence():
+    from src.marketplace import _BUILTIN_CONTENT_DIR
+
+    plugin_dir = _BUILTIN_CONTENT_DIR / "plugins" / "data-app-builder"
+    scaffold = plugin_dir / "skills" / "agnes-data-apps-extras" / "scaffolds" / "nodejs-dashboard"
+    assert (scaffold / "package.json").is_file()
+    assert (scaffold / "server" / "index.ts").is_file()
+    licence = (plugin_dir / "LICENSE").read_text(encoding="utf-8")
+    assert licence.startswith("MIT License")
+    readme = (plugin_dir / "README.md").read_text(encoding="utf-8")
+    assert "github.com/keboola/ai-kit" in readme and "794dbfb4adda74fcc9e3ca3f1df0468d86742ee0" in readme

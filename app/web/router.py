@@ -1945,43 +1945,6 @@ async def me_mcp_redirect(request: Request):
     return RedirectResponse("/me/ai-connector", status_code=302)
 
 
-@router.get("/mcp-connect", response_class=HTMLResponse)
-async def mcp_connect_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Headless MCP editor connect page — generates a PAT + config snippets
-    for Cursor, VS Code / GitHub Copilot, and any client accepting a URL.
-
-    Any authenticated user (not admin-only) can reach this page.
-    """
-    # Entry points: the AI Connector page (`/me/ai-connector`) links here as the
-    # token fallback to its OAuth flow, plus a Cmd/Ctrl-K palette entry. It is
-    # deliberately NOT a nav item — "connect an AI client" is one job and
-    # `/me/ai-connector` owns it. Both links are guarded by
-    # `tests/test_web_nav_agents.py`; don't drop them. (Comment, not docstring:
-    # FastAPI copies docstrings into the OpenAPI description.)
-    #
-    # Same #1024 gate as /me/ai-connector — this page IS install instructions
-    # for the surface being hidden.
-    if not get_mcp_connector_ui_enabled():
-        from fastapi.responses import RedirectResponse
-
-        return RedirectResponse("/", status_code=302)
-
-    from app.web.agent_registry import token_snippet_agents
-
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_user_admin(user["id"], conn),
-        token_snippet_agents=token_snippet_agents(),
-    )
-    return templates.TemplateResponse(request, "mcp_connect.html", ctx)
-
-
 @router.get("/me/activity", response_class=HTMLResponse)
 async def me_activity_page(
     request: Request,
@@ -2166,30 +2129,6 @@ async def admin_news_editor(
         news_versions=repo.list_versions(limit=50),
     )
     return templates.TemplateResponse(request, "admin/news_editor.html", ctx)
-
-
-@router.get("/setup-advanced", response_class=HTMLResponse)
-async def setup_advanced_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Advanced setup reference — VS Code layout, recommended plugins,
-    multi-model second opinions, custom skills, cost guidance.
-
-    Pulls the deeper Chief-of-Stuff guide content out of /home so /home
-    stays scannable for first-hour onboarding. Linked from /home's
-    "Want to look around first?" explore card and from any deep-link
-    anchors emitted by other pages (e.g. /home's auto-mode block points
-    at #yolo).
-    """
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_user_admin(user["id"], conn),
-    )
-    return templates.TemplateResponse(request, "setup_advanced.html", ctx)
 
 
 def _resolve_in_stack_is_local(explicit: bool | None) -> bool:
@@ -3408,8 +3347,29 @@ async def agents_page(
         agent_attention_by_agent=attention_by_agent(user["id"]) if get_agent_profiles_enabled() else {},
         daily_spend_limit=_daily_spend_limit(request, user.get("email") or ""),
         wallet_spending=_wallet_spending(user["id"]),
+        voice_state=_voice_page_state(),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _voice_page_state() -> dict[str, bool]:
+    from src.voice.config import VoiceNotConfigured, require_voice_ready, voice_config
+
+    try:
+        available = bool(voice_config().enabled)
+    except Exception:
+        logger.warning("agents page: voice configuration read failed", exc_info=True)
+        return {"available": False, "ready": False}
+    if not available:
+        return {"available": False, "ready": False}
+    try:
+        require_voice_ready()
+    except VoiceNotConfigured:
+        return {"available": True, "ready": False}
+    except Exception:
+        logger.warning("agents page: voice readiness check failed", exc_info=True)
+        return {"available": True, "ready": False}
+    return {"available": True, "ready": True}
 
 
 def _wallet_spending(user_id: str) -> dict[str, Any] | None:
@@ -5314,12 +5274,15 @@ def library_detail(
         "facts_page": facts_page_clamped,
     }
 
+    from app.api.collection_folder_reindex import folder_reindex_panel
+
     ctx = _build_context(
         request,
         user=user,
         conn=conn,
         is_admin=is_admin,
         collection=col,
+        folder_reindex=folder_reindex_panel(col["id"], q_norm),
         files=files,
         files_total=files_total,
         files_total_all=files_total_all,
@@ -5467,46 +5430,6 @@ def library_graph_section(
         else "library_graph_standalone.html"
     )
     return templates.TemplateResponse(request, template, ctx)
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/catalog/r/{{slug}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/catalog/r/{slug}", response_class=HTMLResponse)
-async def catalog_recipe_detail(
-    slug: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Per-recipe drill-down — title, description, SQL template, related
-    tables. Admins see every recipe (incl. drafts); non-admins see only
-    ``prod`` recipes their groups have a ``resource_grants`` row for.
-    Returns 404 (not 403) so unprivileged callers can't probe for the
-    existence of a recipe they aren't allowed to know about.
-    """
-    from app.api.recipes import visible_recipe_by_slug
-
-    recipe = visible_recipe_by_slug(slug, user, conn)
-    if recipe is None:
-        raise HTTPException(status_code=404, detail="recipe_not_found")
-
-    table_repo = table_registry_repo()
-    related_tables = []
-    for tid in recipe.get("related_table_ids") or []:
-        full = table_repo.get(tid)
-        if full:
-            related_tables.append({"id": full["id"], "name": full["name"]})
-
-    ctx = _build_context(
-        request,
-        user=user,
-        recipe=recipe,
-        related_tables=related_tables,
-    )
-    return templates.TemplateResponse(request, "catalog_recipe_detail.html", ctx)
 
 
 def _memory_domain_entry_dict(
@@ -6394,7 +6317,7 @@ async def corporate_memory_admin(
             }
 
     # Duplicate-candidate badge count (issue #62) — unresolved relations only.
-    duplicates_count = repo.count_relations(relation_type="likely_duplicate", resolved=False)
+    duplicates_count = repo.count_relations(relation_type="likely_duplicate", resolved=False, open_items_only=True)
 
     # Mandate-form audience picker needs RBAC user_groups, not the
     # `corporate_memory.groups` YAML section — those are unrelated.
@@ -7096,22 +7019,6 @@ async def store_new(
     return templates.TemplateResponse(request, "store_upload.html", ctx)
 
 
-@router.get("/store/examples", response_class=HTMLResponse)
-async def store_examples(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Examples of well-formed flea-market submissions.
-
-    Linked from the content-guardrail rejection banner so a submitter
-    whose bundle failed review can see what 'good' looks like
-    side-by-side with the rule that bit them.
-    """
-    ctx = _build_context(request, user=user, guardrail=_guardrail_thresholds())
-    return templates.TemplateResponse(request, "store_examples.html", ctx)
-
-
 @router.get("/marketplace/flea/{entity_id}/edit", response_class=HTMLResponse)
 async def store_edit(
     entity_id: str,
@@ -7683,40 +7590,6 @@ async def documentation_api(
     )
 
 
-@router.get("/documentation/{slug}", response_class=HTMLResponse)
-async def documentation_page(
-    slug: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """One page of the user guide, rendered. 404 for an unknown slug or a
-    page whose feature is switched off on this instance."""
-    from app import documentation
-
-    page = documentation.get_page(slug)
-    if page is None:
-        raise HTTPException(status_code=404, detail="Documentation page not found")
-    brand = get_instance_brand_short()
-    server_url = str(request.base_url).rstrip("/")
-
-    def _sub(text: str) -> str:
-        return documentation.substitute(text, brand=brand, server_url=server_url)
-
-    sections = [
-        (name, [{"slug": p.slug, "title": _sub(p.title)} for p in pages])
-        for name, pages in documentation.sections(documentation.visible_pages())
-    ]
-    ctx = _build_context(
-        request,
-        user=user,
-        doc_slug=page.slug,
-        doc_title=_sub(page.title),
-        doc_summary=_sub(page.summary),
-        doc_section=page.section,
-        rendered_html=documentation.render_html(documentation.page_markdown(page, brand=brand, server_url=server_url)),
-        sections=sections,
-    )
-    return templates.TemplateResponse(request, "documentation_page.html", ctx)
 
 
 @router.get("/admin", response_class=HTMLResponse)
@@ -10289,161 +10162,6 @@ async def admin_linked_apps_page(
     return templates.TemplateResponse(request, "admin_linked_apps.html", ctx)
 
 
-@router.get("/admin/contribute-skill", response_class=HTMLResponse)
-async def admin_contribute_skill_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Paste a generated SKILL.md and publish it into the contributed
-    marketplace. This is the landing target for an external "Load skill to
-    Agnes" button: the external tool copies the skill to the clipboard and
-    opens this page (optionally with ?prefill=1 to auto-read the clipboard)."""
-    # Hidden since the admin cleanup (features.contribute_skill_enabled, off by
-    # default) — the Library's skill builder is the supported path. Both POSTs
-    # below carry the same gate: an external "Load skill to Agnes" button that
-    # still points here must not be able to publish past a hidden page.
-    if not get_contribute_skill_enabled():
-        return RedirectResponse("/", status_code=302)
-
-    from src.repositories import user_groups_repo
-
-    ctx = _build_context(request, user=user)
-    ctx["groups"] = user_groups_repo().list_all()
-    csrf_token = _get_or_mint_web_csrf(request)
-    ctx["csrf_token"] = csrf_token
-    response = templates.TemplateResponse(request, "contribute_skill.html", ctx)
-    _set_web_csrf_cookie(response, request, csrf_token)
-    return response
-
-
-@router.post("/admin/contribute-skill", response_class=HTMLResponse)
-def admin_contribute_skill_submit(
-    request: Request,
-    user: dict = Depends(require_admin),
-    skill_md: str = Form(...),
-    grant_group: str = Form("Admin"),
-    csrf_token: str = Form(""),
-):
-    """Publish the pasted SKILL.md, then re-render the page with a deep link
-    to the new plugin (the "open it in Agnes" advert loop).
-
-    Declared ``def`` (not ``async def``) so FastAPI dispatches it to the thread
-    pool: ``contribute_skill()`` acquires the process-wide marketplace ``_lock``,
-    which the nightly bulk sync can hold for minutes across git clones. Blocking
-    on it from the event-loop thread would freeze every concurrent request, so
-    the blocking work must run off-loop — same rationale as ``trigger_sync_all``
-    (app/api/marketplaces.py)."""
-    if not get_contribute_skill_enabled():
-        return RedirectResponse("/", status_code=302)
-
-    from app.marketplace_server.packager import invalidate_etag_cache
-    from src.skill_contribution import SkillContributionError, contribute_skill
-
-    ctx = _build_context(request, user=user)
-    ctx["groups"] = user_groups_repo().list_all()
-    issued_token = _get_or_mint_web_csrf(request)
-    ctx["csrf_token"] = issued_token
-    if not _web_csrf_ok(request, csrf_token):
-        ctx["error"] = "Security check failed (missing or stale form token) — reload the page and try again."
-        ctx["skill_md"] = skill_md
-        resp = templates.TemplateResponse(request, "contribute_skill.html", ctx, status_code=400)
-        _refresh_web_csrf_cookie(resp, request, issued_token)
-        return resp
-    try:
-        result = contribute_skill(
-            skill_md,
-            registered_by=user.get("email") or user.get("id"),
-            grant_group=(grant_group or "Admin").strip(),
-        )
-        invalidate_etag_cache()
-        # Assign result only after every fallible step succeeded, so a failure
-        # never leaves both the success and error banners rendered at once.
-        ctx["result"] = result
-    except SkillContributionError as e:
-        ctx["error"] = str(e)
-        ctx["skill_md"] = skill_md
-    except Exception as e:
-        logger.exception("contribute-skill failed")
-        ctx["error"] = f"Unexpected error: {e}"
-        ctx["skill_md"] = skill_md
-    return templates.TemplateResponse(request, "contribute_skill.html", ctx)
-
-
-@router.post("/admin/contribute-skill/{name}/delete", response_class=HTMLResponse)
-def admin_contribute_skill_delete(
-    name: str,
-    request: Request,
-    user: dict = Depends(require_admin),
-    csrf_token: str = Form(""),
-):
-    """Delete a contributed skill plugin and redirect back to the list page."""
-    import json as _json
-    import shutil
-
-    from fastapi.responses import RedirectResponse
-
-    if not get_contribute_skill_enabled():
-        return RedirectResponse("/", status_code=302)
-
-    from app.marketplace_server.packager import invalidate_etag_cache
-    from app.utils import get_marketplaces_dir
-    from src.marketplace import _lock, _refresh_plugin_cache
-    from src.skill_contribution import CONTRIBUTED_MARKETPLACE_SLUG
-
-    if not _web_csrf_ok(request, csrf_token):
-        from src.repositories import user_groups_repo
-
-        ctx = _build_context(request, user=user)
-        ctx["groups"] = user_groups_repo().list_all()
-        issued_token = _get_or_mint_web_csrf(request)
-        ctx["csrf_token"] = issued_token
-        ctx["error"] = "Security check failed (missing or stale form token) — reload the page and try again."
-        resp = templates.TemplateResponse(request, "contribute_skill.html", ctx, status_code=400)
-        _refresh_web_csrf_cookie(resp, request, issued_token)
-        return resp
-
-    repo_root = get_marketplaces_dir() / CONTRIBUTED_MARKETPLACE_SLUG
-    plugins_dir = repo_root / "plugins"
-    plugin_dir = (plugins_dir / name).resolve()
-    if not str(plugin_dir).startswith(str(plugins_dir.resolve())):
-        from src.repositories import user_groups_repo
-
-        ctx = _build_context(request, user=user)
-        ctx["groups"] = user_groups_repo().list_all()
-        ctx["csrf_token"] = _get_or_mint_web_csrf(request)
-        ctx["error"] = "Invalid plugin name."
-        return templates.TemplateResponse(request, "contribute_skill.html", ctx)
-
-    with _lock:
-        if not plugin_dir.exists():
-            from src.repositories import user_groups_repo
-
-            ctx = _build_context(request, user=user)
-            ctx["groups"] = user_groups_repo().list_all()
-            ctx["csrf_token"] = _get_or_mint_web_csrf(request)
-            ctx["error"] = f"Plugin '{name}' not found."
-            return templates.TemplateResponse(request, "contribute_skill.html", ctx)
-        shutil.rmtree(plugin_dir)
-        manifest_path = repo_root / ".claude-plugin" / "marketplace.json"
-        if manifest_path.is_file():
-            try:
-                data = _json.loads(manifest_path.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    old_plugins = data.get("plugins")
-                    if isinstance(old_plugins, list):
-                        data["plugins"] = [
-                            p for p in old_plugins if not (isinstance(p, dict) and p.get("name") == name)
-                        ]
-                    manifest_path.write_text(_json.dumps(data, indent=2) + "\n", encoding="utf-8")
-            except (OSError, ValueError):
-                pass
-        _refresh_plugin_cache(CONTRIBUTED_MARKETPLACE_SLUG)
-        resource_grants_repo().delete_by_resource("marketplace_plugin", f"{CONTRIBUTED_MARKETPLACE_SLUG}/{name}")
-        invalidate_etag_cache()
-
-    return RedirectResponse("/admin/contribute-skill", status_code=303)
-
-
 @router.get("/admin/initial-workspace", response_class=HTMLResponse)
 async def admin_initial_workspace_page(
     request: Request,
@@ -10495,12 +10213,21 @@ async def admin_mcp_source_detail_page(
         connect_error = "no public URL is configured for this server — set one at /admin/server-config, then reconnect"
     else:
         connect_error = CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else ""
+    from src import mcp_source_health
+    from src.repositories import mcp_sources_repo
+
+    health = mcp_source_health.health_fields([source_id])[source_id]
+    row = mcp_sources_repo().get(source_id) or {}
+    created_at = row.get("created_at")
     ctx = _build_context(
         request,
         user=user,
         source_id=source_id,
         connect_error=connect_error,
         just_connected=just_connected,
+        last_check=health["last_check"],
+        created_by=health["created_by"],
+        created_at=created_at.isoformat() if hasattr(created_at, "isoformat") else created_at,
     )
     return templates.TemplateResponse(request, "admin_mcp_source_detail.html", ctx)
 
@@ -11048,21 +10775,11 @@ async def profile_page(
     # plus a display_name that shortens raw Workspace emails for
     # google_sync rows (`grp_acme_legal@workspace.example.com` → `Legal`). The
     # Jinja template just renders these without env lookups.
-    from app.api.access import _derive_origin
+    from app.api.access import _derive_origin, google_group_display_name
 
-    prefix = os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip().lower()
     for m in memberships:
         m["origin"] = _derive_origin(m)
-        if m["origin"] == "google_sync" and m["name"] and m["name"] not in ("Admin", "Everyone"):
-            local = m["name"].split("@", 1)[0]
-            if prefix and local.lower().startswith(prefix):
-                local = local[len(prefix) :]
-            local = local.lstrip("_- \t")
-            if not local:
-                local = m["name"].split("@", 1)[0]
-            m["display_name"] = local[:1].upper() + local[1:]
-        else:
-            m["display_name"] = m["name"]
+        m["display_name"] = google_group_display_name(m["name"], m["origin"])
 
     # Session-diagnostics context (formerly the /me/debug page). The
     # troubleshooting section renders the caller's OWN decoded JWT +
@@ -11098,10 +10815,18 @@ async def profile_page(
     except Exception:
         external_identity = None
 
+    try:
+        from src.voice.config import voice_config
+
+        voice_enabled = voice_config().enabled
+    except Exception:
+        voice_enabled = False
+
     ctx = _build_context(
         request,
         user=user,
         memberships=memberships,
+        voice_enabled=voice_enabled,
         is_admin=is_user_admin(user["id"], conn),
         # Subject-scoped, not the bare no-argument form (task-13 brief parked
         # item, aligning with `app.auth_context.build_auth_context`'s own
@@ -14107,7 +13832,10 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         offset=offset,
         owner=owner,
     )
+    from src.artifacts.covers import cover_fields
+
     for row in rows:
+        row.update(cover_fields(row))
         escaped = snippet_html(row.get("search_snippet"))
         row["search_snippet"] = Markup(escaped) if escaped else None
         if q and q.strip():

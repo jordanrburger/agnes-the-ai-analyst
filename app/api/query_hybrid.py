@@ -15,8 +15,8 @@ reference inside a larger, otherwise-policied query.
 
 import logging
 import time
-from typing import Dict
 
+import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
@@ -27,17 +27,16 @@ from connectors.bigquery.labels import job_labels_for
 from src.audit_helpers import client_kind_from_user
 from src.db import get_analytics_db_readonly
 from src.remote_query import RemoteQueryEngine, RemoteQueryError, load_config
+from src.repositories import (
+    audit_repo,
+)
 from src.source_access.catalog_names import assert_catalog_names_only
 from src.source_access.refusals import (
     refuse_passthrough_bigquery_sql,
     refuse_passthrough_statement,
     refuse_unregistered_bigquery_paths,
 )
-import duckdb
 
-from src.repositories import (
-    audit_repo,
-)
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/query", tags=["query"])
 
@@ -47,10 +46,19 @@ HYBRID_PASSTHROUGH_HINT = (
     "Run the BigQuery part through /api/query or the MCP query tool, which run under your own credential."
 )
 
+_GATE_STATUS_CODES = frozenset({"sql_too_long_to_inspect", "catalog_gate_unavailable"})
+
+
+def _gate_refusal_status(error: RemoteQueryError) -> int:
+    status = error.details.get("status")
+    if error.details.get("error") in _GATE_STATUS_CODES and isinstance(status, int):
+        return status
+    return 400
+
 
 class HybridQueryRequest(BaseModel):
     sql: str
-    register_bq: Dict[str, str] = {}
+    register_bq: dict[str, str] = {}
 
 
 @router.post("/hybrid")
@@ -67,9 +75,7 @@ async def hybrid_query(
     assert_catalog_names_only(user, request.sql, admin=True)
     t0 = time.monotonic()
     bq_table = next(iter(request.register_bq), None) if request.register_bq else None
-    resource = (
-        f"hybrid:{bq_table}" if bq_table else "hybrid:multi" if request.register_bq else "hybrid:local"
-    )[:256]
+    resource = (f"hybrid:{bq_table}" if bq_table else "hybrid:multi" if request.register_bq else "hybrid:local")[:256]
     config = load_config()
     analytics = get_analytics_db_readonly()
     try:
@@ -89,10 +95,12 @@ async def hybrid_query(
                         user_id=user.get("id"),
                         action="query.hybrid",
                         resource=resource,
-                        params={"sql_preview": (request.sql or "")[:200],
-                                "bq_subqueries_count": len(request.register_bq),
-                                "error": f"BQ '{alias}': {e.error_type}: {e}"[:200],
-                                "duration_ms": int((time.monotonic() - t0) * 1000)},
+                        params={
+                            "sql_preview": (request.sql or "")[:200],
+                            "bq_subqueries_count": len(request.register_bq),
+                            "error": f"BQ '{alias}': {e.error_type}: {e}"[:200],
+                            "duration_ms": int((time.monotonic() - t0) * 1000),
+                        },
                         result="error.400",
                         client_kind=client_kind_from_user(user),
                     )
@@ -102,21 +110,24 @@ async def hybrid_query(
         try:
             result = engine.execute(request.sql)
         except RemoteQueryError as e:
+            status = _gate_refusal_status(e)
             try:
                 audit_repo().log(
                     user_id=user.get("id"),
                     action="query.hybrid",
                     resource=resource,
-                    params={"sql_preview": (request.sql or "")[:200],
-                            "bq_subqueries_count": len(request.register_bq),
-                            "error": f"Query: {e.error_type}: {e}"[:200],
-                            "duration_ms": int((time.monotonic() - t0) * 1000)},
-                    result="error.400",
+                    params={
+                        "sql_preview": (request.sql or "")[:200],
+                        "bq_subqueries_count": len(request.register_bq),
+                        "error": f"Query: {e.error_type}: {e}"[:200],
+                        "duration_ms": int((time.monotonic() - t0) * 1000),
+                    },
+                    result=f"error.{status}",
                     client_kind=client_kind_from_user(user),
                 )
             except Exception:
                 logger.exception("audit_log write failed for query.hybrid (exec error); continuing")
-            raise HTTPException(status_code=400, detail=f"Query: {e.error_type}: {e}")
+            raise HTTPException(status_code=status, detail=f"Query: {e.error_type}: {e}")
         # bytes_scanned is not directly surfaced by RemoteQueryEngine; deferred TODO.
         rows_returned = len(result.get("rows", [])) if isinstance(result, dict) else None
         # Soft-enforce semantic check (consumption loop), same as `POST /api/query`

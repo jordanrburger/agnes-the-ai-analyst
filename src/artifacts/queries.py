@@ -32,10 +32,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 from dataclasses import dataclass
 from typing import Any
 
+from cachetools import LRUCache
+
 from src.artifacts.errors import ArtifactError
+from src.sql_length import max_sql_bytes
 
 #: Schema version of the document itself. Only ``1`` exists; an unknown
 #: value is refused rather than guessed at, because guessing means running
@@ -188,10 +192,16 @@ def validate_manifest(raw: Any, *, remote_allowed: bool, catalog: Any) -> Manife
         raise InvalidQueries(findings)
 
     remote_rows = _remote_rows(catalog) if not remote_allowed else []
+    sql_limit = max_sql_bytes()
+    rows_fingerprint = _rows_fingerprint(remote_rows)
     for index, query in enumerate(manifest.queries):
-        error = _sql_error(query.sql)
+        error = _memoized_allowance(_SQL_ERROR_CACHE, (query.sql, sql_limit), lambda sql=query.sql: _sql_error(sql))
         if error is None and not remote_allowed:
-            remote = _remote_reference(query.sql, remote_rows)
+            remote = _memoized_allowance(
+                _REMOTE_REFERENCE_CACHE,
+                (query.sql, rows_fingerprint),
+                lambda sql=query.sql: _remote_reference(sql, remote_rows),
+            )
             if remote is not None:
                 error = f"{remote}; turn on 'allow remote tables' in the artifact's data settings to query it"
         if error is not None:
@@ -294,6 +304,39 @@ def _sql_error(sql: str) -> str | None:
     return None
 
 
+_VERDICT_CACHE_SIZE = 1024
+_SQL_ERROR_CACHE: LRUCache = LRUCache(maxsize=_VERDICT_CACHE_SIZE)
+_REMOTE_REFERENCE_CACHE: LRUCache = LRUCache(maxsize=_VERDICT_CACHE_SIZE)
+_CACHE_LOCK = threading.Lock()
+_IN_FLIGHT: dict[tuple, threading.Lock] = {}
+
+
+def _memoized_allowance(cache: LRUCache, key: tuple, compute: Any) -> str | None:
+    flight_key = (id(cache), key)
+    with _CACHE_LOCK:
+        if key in cache:
+            return None
+        key_lock = _IN_FLIGHT.setdefault(flight_key, threading.Lock())
+    with key_lock:
+        with _CACHE_LOCK:
+            if key in cache:
+                return None
+        try:
+            verdict = compute()
+        finally:
+            with _CACHE_LOCK:
+                _IN_FLIGHT.pop(flight_key, None)
+        if verdict is None:
+            with _CACHE_LOCK:
+                cache[key] = True
+    return verdict
+
+
+def _rows_fingerprint(rows: list[dict[str, Any]]) -> str:
+    canonical = sorted(json.dumps(row, sort_keys=True, default=str) for row in rows)
+    return hashlib.sha256("\n".join(canonical).encode("utf-8")).hexdigest()
+
+
 def _remote_rows(catalog: Any) -> list[dict[str, Any]]:
     rows = catalog.list_all() if hasattr(catalog, "list_all") else (catalog or [])
     return [row for row in rows if isinstance(row, dict) and str(row.get("query_mode") or "").lower() == "remote"]
@@ -315,12 +358,8 @@ def _remote_reference(sql: str, remote_rows: list[dict[str, Any]]) -> str | None
       rather than refusing them, so a registered one runs remotely; refusing
       the shape outright here fails closed without a second copy of that
       gate, and an unregistered one would be refused at execution anyway.
-
-    Matching is textual, so a name inside a literal over-matches: refusing a
-    statement the author can rewrite beats running one on a warehouse the
-    artifact opted out of.
     """
-    from app.api.query import _BACKTICK_FULL_PATH, KBC_PATH, SF_PATH, _sql_reference_test
+    from app.api.query import _BACKTICK_FULL_PATH, KBC_PATH, SF_PATH, _dependency_reading
     from src.remote_engines import (
         mask_backticks,
         qualified_path_re,
@@ -330,7 +369,7 @@ def _remote_reference(sql: str, remote_rows: list[dict[str, Any]]) -> str | None
 
     stripped = sql.strip()
     lowered = stripped.lower()
-    references = _sql_reference_test(lowered)
+    references, _qualified = _dependency_reading(stripped, lowered)
     named = sorted(str(r["id"]) for r in remote_rows if r.get("id") and references(str(r["id"]).lower()))
     if named:
         return f"{named[0]} is a remote table"

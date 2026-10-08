@@ -218,3 +218,36 @@ def test_with_neither_span_the_id_stands_in():
     kept = [s for s in spans if s.name == "claude_code.tool"]
     names = {e.agent for e in events_from_spans(kept) if e.agent}
     assert names and "general-purpose" not in names
+
+
+def test_desktop_code_tab_service_name_is_claude_code():
+    from src.session_telemetry.otlp import LogRecord, Span
+
+    def log(service):
+        return LogRecord(
+            service=service,
+            resource={},
+            attrs={
+                "session.id": "s1",
+                "event.timestamp": "2026-10-08T10:00:00Z",
+                "event.name": "user_prompt",
+                "prompt.id": "p1",
+                "prompt": "hi",
+            },
+            time_ns=0,
+        )
+
+    def span(service):
+        return Span(
+            service=service,
+            resource={},
+            name="claude_code.tool",
+            attrs={"session.id": "s1", "tool_use_id": "t1", "full_command": "ls"},
+            start_ns=1_000_000_000,
+            end_ns=2_000_000_000,
+            events=(),
+        )
+
+    assert [e.event_key for e in events_from_logs([log("claude-code-desktop")])] == ["p:p1"]
+    assert {e.event_key for e in events_from_spans([span("claude-code-desktop")])} == {"t:t1", "r:t1"}
+    assert events_from_logs([log("claude-code-unknown")]) == []

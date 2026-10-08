@@ -119,6 +119,10 @@ task — not how to query data.
 Then test it in Preview with the questions real users will ask, including
 one it should refuse.
 
+Instructions can also come from an artifact, so the people who edit that
+document shape how the agent behaves; on instances with voice calls, people
+can also call an agent. See [Calling an agent](/documentation/voice-calls).
+
 ## Using an agent
 
 - **In chat:** choose the agent in the agent picker when you start a new
@@ -191,6 +195,23 @@ person signs in with their own login offers three choices under
   changes as you.
 - **Nobody else**: nobody but you gets that connection's tools in this agent.
 
+Someone the agent is shared with sees, on the agent's card and under each
+connection, which of its tools are **not available to you** and why — the
+owner kept the connection to themselves, or your groups have no grant on the
+tool. A tool or connection your groups may not see at all is counted, not
+named. `agnes agent show <id>` prints the same warning, `agnes agent ask`
+prints it before the answer, and the agent itself is told at the start of a
+conversation, so it says so in its first reply instead of promising a step it
+cannot take.
+
+**Runs of a shared agent.** Everyone who may use a shared agent sees its
+list of runs, but what a run was asked and answered is shown only to the
+person who started it, to the owner, and to admins. For a run someone else
+started you see that it happened, its status and when it ran — not its
+question, answer, errors or cost. As the owner you see every run in that list;
+the full record of what a run did (below) you see only for runs that ran as
+you.
+
 A token you gave the agent itself for a connection is the agent's own and
 works for everyone, whatever you choose. From the command line:
 `agnes agent sign-ins <agent> --mine <connection>`, `--only-me <connection>`
@@ -230,6 +251,7 @@ agnes agent update <slug> --prompt-file prompt.txt --status ready
 agnes agent update <slug> --clear-model --clear-budget
 agnes chat <slug>                         # interactive terminal chat with the agent
 agnes chat <slug> --once "Summarise last week's churn"   # one prompt, then exit
+agnes chat --session <id> --once "And for last month?"   # one more message to an existing conversation
 printf 'Line one\nLine two' | agnes chat --session <id>   # piped input is sent as one message
 agnes chat --session <id> --jsonl         # machine mode for scripts: JSON lines on stdin and stdout
 agnes agent ask <slug> "Top 5 accounts by MRR?"          # one-shot answer
@@ -239,10 +261,27 @@ agnes agent memory archive <slug> <memory-id>
 agnes agent schedule list [<slug>]        # every schedule you own when no slug is given
 agnes agent schedule edit <slug> <name> --prompt "…"
 agnes agent schedule run <slug> <name>    # Run now
-agnes agent runs <slug>                   # recent runs and their status
+agnes agent runs <slug>                   # recent runs, their status and a link to each conversation
+agnes agent run show <slug> <run-id>      # one run: status, prompt, summary
+agnes agent run show <slug> <run-id> --transcript   # what the run said and did, with purchases
 agnes agent ask <slug> "…" --background   # start a long run, print job and run ids, exit
 agnes agent job <job-id> --wait           # fetch a background run's answer
 ```
+
+**Reading what a run did.** `agnes agent run show <slug> <run-id>
+--transcript` prints the run's messages in order, every tool it called with the
+result it got, and the purchases it made (amount, merchant, state and any
+refusal reason); add `--json` for the raw record. You can read it for a run you
+started yourself, for a run of your own agent that ran as you (one you started,
+or a schedule or webhook run), and as an admin for any run. A run someone else
+started on your agent ran with their access, so it is theirs to read, not
+yours. Values of request and response headers that look like credentials —
+sign-in tokens, cookies, API keys, payment signatures — are hidden; nothing
+else is, so a secret written into an argument or a result stays visible. Very
+long texts and results are shortened and say how long they were. For a run
+recorded before this existed, the transcript may say it cannot tell which
+messages belonged to the run, and then shows none. The MCP tool is
+`agent_run_transcript`.
 
 For an agent shared with you, use its id (shown in `agnes agent list`) instead
 of the slug: a slug is only unique among its owner's agents. If a slug matches
@@ -262,6 +301,17 @@ the turn finished, the conversation is kept instead, because the agent may still
 working on it. The error names the session: read what it saved with
 `agnes chat transcript <id>` before you send the prompt again, so an action the agent
 already took is not repeated.
+
+`agnes chat --session <id> --once "<prompt>"` sends one message to a conversation you
+already have and exits with the answer. It never opens a new conversation and never
+closes the existing one, whatever happens. If the agent is still working on an earlier
+message in that conversation, the command says so and exits without sending.
+
+**When an agent cannot be found.** If `agnes chat <slug>` or `agnes agent ask <slug>`
+answers `agent_not_found`, the agent may not exist, or you may not have access to it.
+If it answers `chat_access_denied`, your account cannot use chat, so no agent can be
+started for you. In either case, if you expected it to work, ask your admin to check
+your access.
 
 **Runs that wait too long are not started.** A background run, a scheduled run or a
 triggered run waits in a queue until the server has room for it. If it is still waiting
@@ -309,6 +359,22 @@ once.
 
 If {{ brand }} cannot record the run, the call answers `503` with
 `run_record_unavailable` and nothing runs; retry it.
+
+If the agent's conversation is deleted while the call is waiting, the call
+answers `409` with `session_purged` and whatever the agent had answered so far
+as `partial_answer`. A background job ends `failed` with the same code. A
+partial answer is not a finished one, and the deleted conversation is not
+resumed.
+
+**Limits a script runs into.** Every run opens a conversation, and conversations
+are limited per person, across every surface — see
+[If you hit your conversation limit](/documentation/chats#if-you-hit-your-conversation-limit).
+A start the limit refuses answers `429` with `code: concurrency_cap`, `open`, `cap`
+and the ids of the conversations holding the slots (`agnes agent ask` and `agnes
+chat` print the same); `agnes status` and `GET /api/me` show the count before you
+start. A message sent too soon after the previous one ends the turn with a
+`RUN_ERROR` whose code is `rate_limited` and whose `retry_after_seconds` says how
+long to wait. Neither refusal is a lost message — the conversation is unchanged.
 
 **Fetching a run's generated files.** A one-shot run (`agent_ask` /
 `POST /responses`) that writes a file — a report, a spreadsheet, a generated

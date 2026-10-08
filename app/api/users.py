@@ -81,6 +81,18 @@ class GroupBrief(BaseModel):
     # (Admin yellow, Everyone gray, google_sync green, custom purple) and
     # needs the origin to pick the right swatch.
     origin: str = "custom"
+    display_name: str
+
+
+class UsersSummaryResponse(BaseModel):
+    total: int
+    allowed_domains: list[str]
+    google_synced_group_count: int
+
+
+class ResetPasswordResponse(BaseModel):
+    reset_url: str
+    email_sent: bool
 
 
 class UserResponse(BaseModel):
@@ -134,20 +146,22 @@ def _user_groups(user_id: str, conn: duckdb.DuckDBPyConnection | None = None) ->
     ``conn`` is ignored — kept only for backward-compat signature
     stability. Pulls through the repo factory.
     """
-    from app.api.access import _derive_origin
+    from app.api.access import _derive_origin, google_group_display_name
 
     rows = user_group_members_repo().list_groups_with_meta_for_user(user_id)
-    return [
-        GroupBrief(
-            id=r["group_id"],
-            name=r["name"],
-            is_system=bool(r["is_system"]),
-            origin=_derive_origin(
-                {"is_system": bool(r["is_system"]), "name": r["name"], "created_by": r["created_by"]}
-            ),
+    briefs = []
+    for r in rows:
+        origin = _derive_origin({"is_system": bool(r["is_system"]), "name": r["name"], "created_by": r["created_by"]})
+        briefs.append(
+            GroupBrief(
+                id=r["group_id"],
+                name=r["name"],
+                is_system=bool(r["is_system"]),
+                origin=origin,
+                display_name=google_group_display_name(r["name"], origin),
+            )
         )
-        for r in rows
-    ]
+    return briefs
 
 
 def _is_sso_user(user_id: str, conn: duckdb.DuckDBPyConnection | None = None) -> bool:
@@ -294,6 +308,23 @@ async def list_users(
     # One grant read for the whole page — see `_data_package_grants_by_group`.
     pkg_grants = _data_package_grants_by_group()
     return [_to_response(u, pkg_grants=pkg_grants) for u in rows]
+
+
+@router.get("/summary", response_model=UsersSummaryResponse)
+async def users_summary(user: dict = Depends(require_admin)):
+    """Headline numbers for the /admin/users page: total accounts, the
+    sign-in domains the instance allows, and how many groups the Google
+    Workspace sync owns."""
+    from app.instance_config import get_allowed_domains
+
+    groups = user_groups_repo().list_all()
+    return UsersSummaryResponse(
+        total=users_repo().count_all(),
+        allowed_domains=list(get_allowed_domains()),
+        google_synced_group_count=sum(
+            1 for g in groups if str(g.get("created_by") or "").startswith("system:google-sync")
+        ),
+    )
 
 
 @router.get("/{user_id}", response_model=UserResponse)
@@ -638,7 +669,7 @@ async def delete_user(
         _purge_user_chat_data(conn, request, target_email, actor_id=user["id"], target_user_id=target["id"])
 
 
-@router.post("/{user_id}/reset-password")
+@router.post("/{user_id}/reset-password", response_model=ResetPasswordResponse)
 async def reset_password(
     user_id: str,
     request: Request,
@@ -667,10 +698,7 @@ async def reset_password(
 
     reset_url = build_reset_url(request, target["email"], token)
     email_sent = send_reset_email(request, target["email"], token)
-    return {
-        "reset_url": reset_url,
-        "email_sent": email_sent,
-    }
+    return ResetPasswordResponse(reset_url=reset_url, email_sent=email_sent)
 
 
 @router.post("/{user_id}/set-password", status_code=204)

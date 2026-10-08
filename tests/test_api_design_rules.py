@@ -333,10 +333,6 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         # Saved-view upsert — ON CONFLICT updates existing name rather than creating
         "/api/admin/observability/views",
         "/api/admin/mcp-tools/{tool_id}/grants",
-        # Skill contribution — admin web-form page POST that re-renders HTML (200)
-        # and upserts the pasted skill into the contributed marketplace; not a
-        # JSON resource create. GET on the same path renders the form.
-        "/admin/contribute-skill",
         # Slack identity bind — the POST redeems a bind code from a web form and
         # re-renders HTML (200), not a JSON resource create. The GET on the same
         # path renders the confirmation form (security audit F2 CSRF fix).

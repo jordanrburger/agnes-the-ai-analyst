@@ -40,6 +40,13 @@ A few things on the new-chat page are worth knowing:
 - **Jumping between conversations.** Press **Ctrl+K** (**Cmd+K** on a Mac)
   on any page, or choose **Search** in the navigation, and type part of a
   conversation's title to open it.
+- **Single-key shortcuts.** With the message box empty, press **Esc** to
+  leave it; the next key can then be **N** to start a new chat or **/** to
+  go back to the message box. Each **Esc** allows one shortcut, and any
+  other key, a click or moving to another field cancels it, so typing while
+  the message box is not selected never starts a new chat or opens the
+  skills list. That text is not captured either: click the message box, or
+  press **Esc** and then **/**, before you type.
 
 ### Commands {{ brand }} will not run
 
@@ -116,7 +123,18 @@ question puts that question in the box instead.
 Sending several messages within a few seconds trips a short burst limit.
 {{ brand }} asks you to wait, says how many seconds, and keeps the
 conversation as it was; the message you sent was not lost, send it again after
-the wait.
+the wait. A script reading the conversation through the API gets the same
+wait as `retry_after_seconds` on the `RUN_ERROR` event (code `rate_limited`).
+
+### If an answer is paused to prevent runaway spend
+
+An answer that uses an unusually large amount of AI in one go — many tool
+calls, several background tasks running at once — is paused partway through
+as a safety measure. It is not a limit anyone set and has nothing to do with
+your budget. {{ brand }} says the answer was paused, and anything it had
+started in the background is stopped too. Press **Continue**, or send
+"continue" from Slack, to pick up where it left off; the background tasks do
+not restart on their own, so ask again for any you still need.
 
 ### If you hit your conversation limit
 
@@ -126,6 +144,18 @@ it — one that has finished, or is waiting on your answer to a question,
 does not hold a slot even if you leave it open in a tab. If you reach the
 limit, {{ brand }} tells you and lets you either wait for one of your running
 conversations to finish or delete one to free a slot.
+
+The limit is yours, not the conversation's: web chat, Slack, `agnes chat`,
+`agnes agent ask` and the agent API all count against the same number, so a
+script that drives several agents in parallel shares it with the chat you
+have open in the browser. `agnes status` shows where you stand
+(`Conversations: 2/5 running`), and so does `GET /api/me` (`conversations:
+{running, limit}`). A refused start answers `429 concurrency_cap` with `open`
+and `cap` and the ids of the conversations holding the slots; the CLI prints
+the same numbers. There is no fixed wait to retry after — a slot opens when
+one of those conversations finishes its turn or is deleted — so a script
+should start conversations one at a time and retry a refused start with a
+backoff, not a fixed delay.
 
 ## The chats list
 
@@ -258,9 +288,12 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   the answer that made each file. Helper scripts an agent leaves next to a
   document do not get a chip. Every file of the conversation, scripts
   included, is in the **Files** panel, opened with the **Files** button at the top
-  of the conversation, where you can **Preview** a file too. On a phone, tap
-  the "N files" link under the conversation title, or **Session files** in
-  the ⋮ menu.
+  of the conversation. On a phone, tap the "N files" link under the
+  conversation title, or **Session files** in the ⋮ menu. Click a file's name
+  to preview it. Each file has a **Download** button, and its **⋮** menu shows
+  the full name with **Preview**, **Download**, **Save to Library** (**Open in
+  Library** once saved) and, for HTML and Markdown files, **Publish as
+  artifact**.
 - **As pictures:** when {{ brand }} saves PNG, JPEG, WebP or GIF images,
   they appear as a gallery of thumbnails above the file chips of that answer
   (twelve at first, then **+N more**). Click a thumbnail to open the full
@@ -342,9 +375,12 @@ you found:
   steps {{ brand }} took — as text you can paste into an email, a document
   or a ticket. This is also the most useful thing to send someone who is
   helping you with a wrong or confusing answer. On a phone it's in the
-  conversation's ⋮ menu. Token, cookie and API-key values in the request
-  and response headers of a step are masked in the copied text, as they are
-  on screen; what is stored for the conversation is unchanged.
+  conversation's ⋮ menu. Each step appears where it happened in the answer,
+  with what it was given and what came back (or the error it hit); a very
+  long result is shortened and says how long it was. `agnes chat transcript
+  <id>` prints the same. Token, cookie, API-key and payment values in the
+  request and response headers of a step are masked in the copied text, as
+  they are on screen; what is stored for the conversation is unchanged.
 - **Share the result, not the chat.** Save a file to your
   [Library](/library) and share it from there (see
   [Finding and adding data](/documentation/finding-data)), or publish it as

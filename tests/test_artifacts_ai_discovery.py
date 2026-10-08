@@ -109,13 +109,13 @@ def test_raw_stays_byte_exact(reader_client, doc):
 
 def test_document_without_head_gets_hints_after_the_html_tag(reader_client, reader_state):
     reader_state["service"].html = b"<html><body>Hello world</body></html>"
-    text = reader_client.get(f"/p/{SHARE}").text
+    text = _fx.strip_preview(reader_client.get(f"/p/{SHARE}").text)
     assert text.startswith("<html><!-- For AI assistants:")
 
 
 def test_fragment_gets_hints_at_the_very_top(reader_client, reader_state):
     reader_state["service"].html = b"<p>just a fragment</p>"
-    text = reader_client.get(f"/p/{SHARE}").text
+    text = _fx.strip_preview(reader_client.get(f"/p/{SHARE}").text)
     assert text.startswith("<!-- For AI assistants:")
     assert "<p>just a fragment</p>" in text
 

@@ -532,7 +532,7 @@ def duplicates_resolve(
 @signals_app.command("list")
 def signals_list(
     kind: Optional[str] = typer.Option(
-        None, "--kind", help="user_taught, user_corrected, agent_discovered or knowledge_missing"
+        None, "--kind", help="user_taught, user_corrected, source_gap or knowledge_missing"
     ),
     limit: int = typer.Option(50, "--limit"),
     as_json: bool = typer.Option(False, "--json"),

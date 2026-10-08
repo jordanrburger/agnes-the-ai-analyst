@@ -89,7 +89,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
-from app.api.agent_runtime import AgentRuntimePrincipal, require_agent_runtime_principal
+from app.api.agent_runtime import AgentRuntimePrincipal, concurrency_cap_detail, require_agent_creation_principal
 from app.api.agent_sse import SSE_TERMINAL_TYPES, frame_to_agui, sse_bytes
 from app.auth.access import can_access, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user, refuse_driving_another_session
@@ -121,6 +121,7 @@ from src.source_access.session_origin import (
     mark_driven_by_foreign_principal,
     origin_for_request,
 )
+from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -504,7 +505,7 @@ async def create_agent_session(
     slug: str,
     body: CreateAgentSessionBody,
     request: Request,
-    principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+    principal: AgentRuntimePrincipal = Depends(require_agent_creation_principal),
 ) -> dict:
     user, agent = principal.user, principal.agent
     manager = get_current_chat_manager()
@@ -526,7 +527,11 @@ async def create_agent_session(
             origin=await asyncio.to_thread(origin_for_request, request, user),
         )
     except ConcurrencyCapHit as exc:
-        raise HTTPException(status_code=429, detail={"code": "concurrency_cap", "hint": str(exc)}) from exc
+        raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
+    except InstructionAccessDenied as exc:
+        raise HTTPException(status_code=403, detail={"code": exc.code, "message": str(exc)}) from exc
+    except InstructionsUnavailable as exc:
+        raise HTTPException(status_code=503, detail={"code": exc.code, "message": exc.message}) from exc
     except RuntimeError as exc:
         # `ChatManager.create_session` raises this specific message when
         # `chat.enabled` is false at the config level — normally unreachable
@@ -938,7 +943,7 @@ async def post_session_message(
             await manager.detach_sink(session_id, sink)
         finally:
             await _release_lease()
-        raise HTTPException(status_code=429, detail={"code": "concurrency_cap", "hint": str(exc)}) from exc
+        raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
     except Exception:
         # Unlike attach() above, the sink IS seated by this point (attach()
         # already returned successfully) — leaving it attached would leak it

@@ -17,6 +17,8 @@ why (the older parametrized-fixture + module-dict pattern was dead under
 
 from __future__ import annotations
 
+import pytest
+
 from ._parity_sweep_util import (
     assert_pg_only_exemptions_fail_clean,
     build_seeded_client,
@@ -57,6 +59,13 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/me/phone-numbers": (
+        "user_phone_numbers_repo() is PG-only (0224_agent_voice_calls, A3 ratchet); see "
+        "src/repositories/user_phone_numbers_pg.py"
+    ),
+    "GET /api/me/phone-calls": (
+        "voice_calls_repo() is PG-only (0224_agent_voice_calls, A3 ratchet); see src/repositories/voice_calls_pg.py"
+    ),
     "GET /api/source-credentials": (
         "source_user_credentials_repo() is PG-only (0184_source_user_credentials, source-native "
         "permissions Phase 1, A3 ratchet) -- DuckDB has no implementation to resolve; see "
@@ -278,6 +287,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/v1/wallet/services": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
+    "GET /api/admin/wallet/catalog": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
     "GET /api/v1/wallet/allowances": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
@@ -304,6 +316,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
     "GET /api/v1/wallet/notice-settings": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/voice/calls/current": (
+        "voice_calls_repo() is PG-only (0224_agent_voice_calls, A3 ratchet); see src/repositories/voice_calls_pg.py"
     ),
     "GET /api/v1/wallet/finance/ledger": (
         "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
@@ -350,6 +365,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
 # will say so plainly (a real, un-exempted mismatch), not fail silently.
 
 
+@pytest.mark.timeout(180)
 def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engine):
     # graph.enabled defaults OFF (the router-level 404 gate would otherwise
     # make BOTH backends answer 404 identically, hiding the PG-only

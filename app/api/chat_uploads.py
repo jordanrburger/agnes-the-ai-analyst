@@ -314,7 +314,7 @@ async def _stream_to_temp(file: UploadFile) -> tuple[Path, int]:
             tmp.flush()
         except HTTPException:
             raise
-        except Exception:
+        except BaseException:
             tmp_path.unlink(missing_ok=True)
             raise
     return tmp_path, total

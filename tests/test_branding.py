@@ -174,13 +174,19 @@ def test_default_brand_font_and_radii_are_identity_over_paper():
     base_mono = _css_decl("app/web/static/css/design-tokens.css", r":root", "--ds-font-mono")
     assert overrides["--ds-font-mono"].replace('"', "'") == base_mono.replace('"', "'")
     for step in ("sm", "md", "lg"):
-        assert overrides[f"--radius-{step}"] == _css_decl("app/web/static/style-custom.css", r":root", f"--radius-{step}")
+        assert overrides[f"--radius-{step}"] == _css_decl(
+            "app/web/static/style-custom.css", r":root", f"--radius-{step}"
+        )
     assert overrides["--radius"] == overrides["--radius-lg"]
 
 
 def test_operator_brand_typography_and_radii_reach_the_chrome(tmp_path, monkeypatch):
     doc = copy.deepcopy(VALID)
-    doc["theme"]["typography"] = {"fontFamily": "Georgia, 'Times New Roman', serif", "fontDisplay": "Georgia", "fontMono": "Menlo"}
+    doc["theme"]["typography"] = {
+        "fontFamily": "Georgia, 'Times New Roman', serif",
+        "fontDisplay": "Georgia",
+        "fontMono": "Menlo",
+    }
     doc["theme"]["radii"] = {"sm": "2px", "md": "16px", "lg": "24px"}
     monkeypatch.setenv(branding.BRAND_FILE_ENV, str(_write(tmp_path, doc)))
     overrides = branding.brand_css_overrides()
@@ -204,7 +210,9 @@ def test_a_quoted_brand_font_renders_unescaped_in_theme_html(tmp_path, monkeypat
     doc["theme"]["typography"] = {"fontFamily": "'Source Sans 3', sans-serif"}
     doc["extensions"]["agnes"]["tokens"]["--ds-font-mono"] = "'JetBrains Mono', monospace"
     monkeypatch.setenv(branding.BRAND_FILE_ENV, str(_write(tmp_path, doc)))
-    html = templates.env.get_template("_theme.html").render(config=SimpleNamespace(theme_overrides=get_theme_css_overrides))
+    html = templates.env.get_template("_theme.html").render(
+        config=SimpleNamespace(theme_overrides=get_theme_css_overrides)
+    )
     assert "--ds-font: 'Source Sans 3', sans-serif;" in html
     assert "--ds-font-mono: 'JetBrains Mono', monospace;" in html
     assert "&#39;" not in html
@@ -361,9 +369,7 @@ def test_spa_theme_css_vars_matches_the_shared_ds_contract_fixture():
     test.tsx mounts the real @keboola/design ThemeProvider on the SAME fixture
     and asserts the same expected*Vars — proving this function is not a guess
     at the design system's (unexported) internal tokensToCssVars."""
-    fixture_path = (
-        Path(__file__).resolve().parent.parent / "web" / "src" / "theme" / "spa-brand-theme.fixture.json"
-    )
+    fixture_path = Path(__file__).resolve().parent.parent / "web" / "src" / "theme" / "spa-brand-theme.fixture.json"
     fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
     assert branding.spa_theme_css_vars(fixture["theme"], "light") == fixture["expectedLightVars"]
     assert branding.spa_theme_css_vars(fixture["theme"], "dark") == fixture["expectedDarkVars"]
@@ -382,14 +388,21 @@ def test_spa_token_selector_outranks_the_design_systems_own_scope():
     compound is doubled to settle it by weight, wherever the tags end up."""
     mine = [c.strip() for c in branding.SPA_TOKEN_SELECTOR.split(",")]
     theirs = [c.strip() for c in branding.SPA_DESIGN_TOKEN_SELECTOR.split(",")]
-    assert theirs == ["#agnes-spa", ".tailwindcss-preflight"]
-    mount, mount_components, portal, portal_components = mine
+    assert theirs == ["#agnes-spa", ".tailwindcss-preflight", "body > [role=toolbar]"]
+    mount, mount_components, portal, portal_components, toolbar, toolbar_components, body_level_components = mine
     assert _specificity(mount) > _specificity("#agnes-spa")
+    assert body_level_components == ".tailwindcss-preflight.tailwindcss-preflight"
+    assert _specificity(body_level_components) > _specificity(".tailwindcss-preflight")
     assert _specificity(portal) > _specificity(".tailwindcss-preflight")  # the portal div carries both
+    assert _specificity(toolbar) > _specificity("body > [role=toolbar]")
     # Every @keboola/design component re-declares the stock tokens on its own
     # `.tailwindcss-preflight` root, which beats anything inherited from the
     # mount; the brand has to land on those roots too, by weight.
-    for components, scope in ((mount_components, mount), (portal_components, portal)):
+    for components, scope in (
+        (mount_components, mount),
+        (portal_components, portal),
+        (toolbar_components, toolbar),
+    ):
         assert components == f"{scope} .tailwindcss-preflight"
         assert _specificity(components) > _specificity(".tailwindcss-preflight")
 
