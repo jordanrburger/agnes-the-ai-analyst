@@ -4287,6 +4287,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "started finish on the path they began on."
             ),
         },
+        "agent_run_cancel": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_run_cancel", False),
+            "hint": (
+                "Agent run cancel: the run's starter, the agent owner for runs under the owner's "
+                "permissions, and Admins can request a stop of an agent run from the API, the CLI "
+                "and MCP. OFF answers 409 feature_disabled. Turn on only once every gateway, API "
+                "process and worker runs a release with the cancellation core."
+            ),
+        },
         "stack_auto_membership": {
             "kind": "bool",
             "default": _flag_default("features", "stack_auto_membership", False),

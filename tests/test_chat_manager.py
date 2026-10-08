@@ -865,6 +865,45 @@ def test_kill_revokes_broker_tickets(manager: ChatManager):
     asyncio.run(_run())
 
 
+@pytest.mark.parametrize("outlives", [True, False])
+def test_kill_destroys_a_sandbox_only_when_it_outlives_its_handle(manager: ChatManager, outlives: bool):
+    async def _run():
+        handle = FakeHandle()
+        manager._provider.spawn = AsyncMock(return_value=handle)
+        manager._provider.destroy = AsyncMock()
+        manager._provider.sandbox_outlives_handle = outlives
+        s = await manager.create_session(user_email="u@x", surface=Surface.API)
+        attach_task = asyncio.create_task(manager.attach(s.id, FakeWS()))
+        await _wait_until(lambda: s.id in manager._live)
+        await manager.kill(s.id, reason="test_done")
+        handle.emit_eof()
+        await attach_task
+        if outlives:
+            manager._provider.destroy.assert_awaited_once_with(sandbox_id=handle.sandbox_id)
+        else:
+            manager._provider.destroy.assert_not_called()
+
+    asyncio.run(_run())
+
+
+def test_kill_survives_a_destroy_that_fails(manager: ChatManager):
+    async def _run():
+        handle = FakeHandle()
+        manager._provider.spawn = AsyncMock(return_value=handle)
+        manager._provider.destroy = AsyncMock(side_effect=RuntimeError("engine down"))
+        manager._provider.sandbox_outlives_handle = True
+        s = await manager.create_session(user_email="u@x", surface=Surface.API)
+        attach_task = asyncio.create_task(manager.attach(s.id, FakeWS()))
+        await _wait_until(lambda: s.id in manager._live)
+        await manager.kill(s.id, reason="test_done")
+        handle.emit_eof()
+        await attach_task
+        manager._provider.destroy.assert_awaited_once()
+        assert manager._repo.get_session(s.id).sandbox_id is None
+
+    asyncio.run(_run())
+
+
 def test_send_writes_to_stdin(manager: ChatManager):
     async def _run():
         handle = FakeHandle()
