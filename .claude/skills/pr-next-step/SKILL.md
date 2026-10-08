@@ -26,7 +26,8 @@ prints `WAIT (until HH:MM UTC)`, `ACT`, `ESCALATE` or `DONE` with the next
 step. Do what it says. When it says WAIT, check again at the deadline it
 printed, not sooner in a loop; when the deadline passes, the same command
 returns that state's overdue verdict: ESCALATE, except `devin-not-started`,
-which turns ACT (ask Devin once) and then escalates as `devin-retried`. It never answers WAIT from data it could not read: a failed
+which turns ACT (ask Devin once) and then escalates as `devin-retried`. Run in a checkout of the PR's branch, it also notes commits you have not
+pushed yet; that is information, not a verdict. It never answers WAIT from data it could not read: a failed
 `gh` call, an unknown PR number, more than 100 threads or checks, or an open
 PR's head whose push it cannot find is `ESCALATE [signals-unavailable]` (exit
 code 2). A merged or closed PR is answered from the PR alone, so a deleted
@@ -55,7 +56,7 @@ could wait for.
 | `devin-errored` | ESCALATE | `Devin Review` is neither pending nor success | Tell the human you work for. |
 | `devin-settling` | WAIT 2 min | `Devin Review` turned success less than 120 s ago | Devin posts a findings review just before it flips the status; give it the same 120 s the bridge does. |
 | `devin-findings-open` | ACT | an unresolved thread opened by Devin whose last comment is Devin's | Fix the finding and push, or reply why no change is needed. **Never resolve a Devin thread yourself.** |
-| `devin-reply-unseen` | ESCALATE | an unresolved Devin thread ends with a reply newer than Devin's last `success` on the head | Devin will not see the reply on this head: a reply starts no analysis, only a push does (and Devin re-checks its open threads on every push). A fix you have not pushed yet: push it first. Otherwise ask a teammate on the PR to read the reply and resolve the thread if they agree. |
+| `devin-reply-unseen` | WAIT 15 min | an unresolved Devin thread ends with a reply newer than Devin's last `success` on the head | Wait for Devin to answer or resolve it. No answer in 15 min: Devin is not responding, ask a teammate on the PR to read the reply and resolve the thread if they agree. |
 | `devin-reply-unanswered` | ESCALATE | an unresolved Devin thread ends with a reply, and Devin's `success` on the head is newer than that reply | Devin saw the reply and the code and left the thread open; it will not act again on this head. Ask a teammate on the PR to read the reply and resolve the thread if they agree. |
 | `devin-thread-self-resolved` | ESCALATE | a Devin thread resolved by the PR author (or by an unknown account) | A thread you resolved yourself is not a review. Ask a teammate to read it and confirm; do not arm auto-merge until they have. |
 | `devin-security-verdict` | ESCALATE | Devin's latest verdict says `Devin Review: N security issue`, and no current approval came after it | The bridge never approves on a security verdict, and resolving threads does not clear it. Ask a teammate to review the fix and approve. |

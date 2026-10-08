@@ -28,6 +28,7 @@ DEVIN_SETTLE = timedelta(seconds=120)
 DEVIN_START_TIMEOUT = timedelta(minutes=10)
 DEVIN_RETRY_TIMEOUT = timedelta(minutes=10)
 DEVIN_ANALYSIS_TIMEOUT = timedelta(minutes=15)
+DEVIN_REPLY_TIMEOUT = timedelta(minutes=15)
 CI_TIMEOUT = timedelta(minutes=60)
 APPROVAL_TIMEOUT = timedelta(minutes=30)
 BRIDGE_STALE_AFTER = timedelta(minutes=30)
@@ -134,6 +135,7 @@ class Signals:
     devin_retry_at: datetime | None = None
     approved_at: datetime | None = None
     base_ref: str = "main"
+    head_ref: str = ""
     default_branch: str = "main"
     parent_pr: int | None = None
 
@@ -154,6 +156,10 @@ class Signals:
     @property
     def replies_after_devin(self) -> tuple[Thread, ...]:
         return tuple(t for t in self.open_devin_threads if t.last_at is None or t.last_at > self.devin_done_at)
+
+    @property
+    def last_reply_at(self) -> datetime:
+        return max((t.last_at for t in self.replies_after_devin if t.last_at), default=self.pushed_at)
 
     @property
     def self_resolved_devin_threads(self) -> tuple[Thread, ...]:
@@ -378,12 +384,13 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         State.DEVIN_REPLY_UNSEEN,
-        Verdict.ESCALATE,
+        Verdict.WAIT,
         lambda s, now: bool(s.replies_after_devin),
-        "{unseen} open Devin thread(s) end with a reply newer than Devin's last analysis of {head}. Devin will not "
-        "see it on this head: a reply starts no analysis, only a push does. If the reply points to a fix you have "
-        "not pushed, push it first. Otherwise ask a teammate on the PR: 'Please read my reply on Devin's finding "
-        "and resolve the thread if you agree.'",
+        "{unseen} open Devin thread(s) end with a reply newer than Devin's last analysis of {head}. Wait for Devin "
+        "to answer or resolve them.",
+        deadline=lambda s: s.last_reply_at + DEVIN_REPLY_TIMEOUT,
+        escalation="{unseen} open Devin thread(s) end with your reply, and Devin has not answered in 15 minutes. "
+        "Ask a teammate on the PR: 'Please read my reply on Devin's finding and resolve the thread if you agree.'",
     ),
     Rule(
         State.DEVIN_REPLY_UNANSWERED,
@@ -677,6 +684,7 @@ def parse_signals(
         devin_retry_at=max(retries, default=None),
         approved_at=max(approvals, default=None),
         base_ref=pr["baseRefName"],
+        head_ref=pr["headRefName"],
         default_branch=default_branch,
         parent_pr=parent_pr,
     )
@@ -773,11 +781,24 @@ def collect(repo: str, number: int) -> Signals:
     )
 
 
-def render(decision: Decision, *, as_json: bool) -> str:
+def unpushed_commits(head_ref: str, head_sha: str) -> int:
+    branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=False)
+    if branch.returncode != 0 or branch.stdout.strip() != head_ref:
+        return 0
+    count = subprocess.run(
+        ["git", "rev-list", "--count", f"{head_sha}..HEAD"], capture_output=True, text=True, check=False
+    )
+    return int(count.stdout.strip()) if count.returncode == 0 else 0
+
+
+def render(decision: Decision, *, as_json: bool, unpushed: int = 0) -> str:
     if as_json:
-        return json.dumps(decision.as_dict())
+        return json.dumps({**decision.as_dict(), "unpushed_commits": unpushed})
     until = f" (until {decision.wait_until:%H:%M} UTC)" if decision.wait_until else ""
-    return f"{decision.verdict}{until} [{decision.state}] PR #{decision.pr} at {decision.head[:9]}\n{decision.step}"
+    text = f"{decision.verdict}{until} [{decision.state}] PR #{decision.pr} at {decision.head[:9]}\n{decision.step}"
+    if unpushed:
+        text += f"\nNote: this checkout has {unpushed} commit(s) on {decision.head[:9]}'s branch that are not pushed."
+    return text
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -800,7 +821,8 @@ def main(argv: list[str] | None = None) -> int:
             else message
         )
         return 2
-    print(render(classify(signals, now=datetime.now(UTC)), as_json=args.json))
+    decision = classify(signals, now=datetime.now(UTC))
+    print(render(decision, as_json=args.json, unpushed=unpushed_commits(signals.head_ref, signals.head_sha)))
     return 0
 
 

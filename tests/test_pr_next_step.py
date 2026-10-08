@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -25,6 +26,8 @@ from scripts.dev.pr_next_step import (
     collect,
     parse_signals,
     pushed_at_of,
+    render,
+    unpushed_commits,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -158,7 +161,13 @@ def test_a_devin_success_from_before_the_last_push_does_not_count():
 STATE_CASES = [
     (
         {"threads": (_devin_thread(resolved=False, last_by=AUTHOR, last_minutes=5),)},
-        30,
+        19,
+        State.DEVIN_REPLY_UNSEEN,
+        Verdict.WAIT,
+    ),
+    (
+        {"threads": (_devin_thread(resolved=False, last_by=AUTHOR, last_minutes=5),)},
+        21,
         State.DEVIN_REPLY_UNSEEN,
         Verdict.ESCALATE,
     ),
@@ -386,3 +395,21 @@ def test_a_stacked_pr_names_its_parent_and_never_says_arm():
     decision = _decide(_ready(base_ref="feature-parent", parent_pr=7))
     assert "PR #7" in decision.step
     assert "gh pr merge" not in decision.step
+
+
+def test_unpushed_commits_are_a_note_not_a_verdict(tmp_path, monkeypatch):
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q", "-b", "topic")
+    git("-c", "user.email=a@example.com", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "pushed")
+    pushed = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=tmp_path, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    git("-c", "user.email=a@example.com", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "local")
+    monkeypatch.chdir(tmp_path)
+    assert unpushed_commits("topic", pushed) == 1
+    assert unpushed_commits("other-branch", pushed) == 0
+    decision = _decide(_ready(head_sha=pushed))
+    assert "not pushed" in render(decision, as_json=False, unpushed=1)
+    assert decision.verdict == Verdict.ACT
