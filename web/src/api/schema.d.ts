@@ -16059,6 +16059,10 @@ export interface paths {
          * Mint Git Credential
          * @description Mint the app owner's 24-hour `data-app-git:<slug>` push credential.
          *
+         *     A chat-session caller gets the credential-free relay URL
+         *     (`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no
+         *     push token reaches the conversation transcript.
+         *
          *     Deliberately gated by `get_current_user`, NOT `require_session_token`:
          *     `agnes app git-credential` authenticates with the PAT `agnes login` wrote
          *     (`cli/config.py::get_token`), and the same is true of this route's MCP
