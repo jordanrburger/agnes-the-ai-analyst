@@ -409,13 +409,10 @@ def _serialize(
     `list_agents`'s own `scope_by_agent` pattern.
 
     `uid`, when given, adds `mine` (Task C1.2) — the caller's OWN builder
-    field name for "did I create this row", used by the web chat agent
-    picker (`app/web/static/js/chat.js::_refreshAgents`, pinned by
-    `tests/test_chat_session_as_agent.py::test_the_picker_offers_only_
-    agents_the_caller_owns`) to filter out agents merely SHARED with them —
-    `_resolve_agent_id` in `app/api/chat.py` only ever resolves a slug
-    against the caller's OWN rows, so a shared agent in that menu would 404
-    on click. Every route below passes its caller's id, matching the
+    field name for "did I create this row". The web chat agent picker
+    (`app/web/static/js/chat.js::_refreshAgents`) uses it to group agents
+    shared with the caller under "Shared with you", and /agents to render
+    them read-only. Every route below passes its caller's id, matching the
     builder's own `_agent_out`, which computed `mine` unconditionally.
     """
     from app.api.agents_builder_shared import _decode, _hydrate_builder_axes
