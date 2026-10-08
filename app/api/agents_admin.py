@@ -545,11 +545,25 @@ def _serialize(
         # A recipient reads what the agent does through `/reach`, which names
         # only what they could see themselves. The raw attachment ids would
         # tell them what exists on the instance, so they are not sent. The
-        # card's counts (numbers only) were derived above and stay.
+        # card's counts (numbers only) were derived above and stay;
+        # `attachments_withheld` tells a script reading both why they differ.
         out["knowledge"] = []
         out["plugins"] = []
         out["connections"] = []
-        out["sign_in_modes"] = {}
+        out["attachments_withheld"] = True
+        # Sign-in modes say whose login a connection uses — the one thing a
+        # recipient must not be misled about — so keep the modes for the
+        # connections they can see and drop only the ones they can't.
+        modes = out.get("sign_in_modes") or {}
+        if modes:
+            from app.api.mcp_policy import visible_mcp_source_ids
+
+            try:
+                visible = visible_mcp_source_ids(uid, list(modes))
+            except Exception:
+                logger.warning("agents: sign-in mode visibility check failed for %s", out.get("id"), exc_info=True)
+                visible = frozenset()
+            out["sign_in_modes"] = {k: v for k, v in modes.items() if k in visible}
     return out
 
 

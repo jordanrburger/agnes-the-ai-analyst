@@ -35,9 +35,13 @@
 - Chat-off wording is the same on the Agents list, the About page and Preview,
   and an agent card (yours or shared) shows Chat only when you can chat.
 - For someone using an agent they don't own (not an admin), `GET /api/v1/agents`
-  and `GET /api/v1/agents/{id}` return empty `knowledge`, `plugins`,
-  `connections` and `sign_in_modes` and no `scope`, so the ids of what the
-  owner attached are no longer exposed. Owners and admins are unchanged.
+  and `GET /api/v1/agents/{id}` return empty `knowledge`, `plugins` and
+  `connections`, mark the row `attachments_withheld: true`, keep
+  `sign_in_modes` only for connections they can see, and omit `scope`, so the
+  ids of what the owner attached are no longer exposed. Owners and admins are
+  unchanged.
+- An owner's voice Call stays on an agent card when web chat is switched off
+  but the person still has chat access.
 - A notification whose inbox entry already exists (same event) no longer pops
   up live a second time.
 

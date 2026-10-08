@@ -26,7 +26,7 @@ DOCS = (ROOT / "app" / "user_docs" / "agents.md").read_text(encoding="utf-8")
 
 FNS = [
     "cardOf", "mayEdit", "isRecipient", "ownerLabel", "ownerFirstName", "viaGroupsText", "viaEveryone", "viaCardText",
-    "sharedMetaHtml", "canChatWith", "statusPill", "possessive", "aboutCallout", "aboutStateCallout",
+    "sharedMetaHtml", "canChatWith", "callButtonHtml", "statusPill", "possessive", "aboutCallout", "aboutStateCallout",
     "aboutViaLineHtml", "aboutToolsHtml", "reachAreaHtml", "reachInnerHtml", "aboutActionsHtml",
     "withheldCardLine", "metaLineHtml", "trailingControlHtml", "agentName", "agentMarkHtml", "attentionLineHtml",
     "agentCounts", "plannedSurfaces", "sharingSummary", "sharingTip", "sharingChips", "sharingChip", "sharingChipHtml", "sharingFactHtml", "trailingControlHtml", "statusPill", "withheldCardLine", "agentCard", "ownedByHtml",
@@ -209,6 +209,20 @@ def test_owner_cards_follow_the_same_chat_gating_as_shared_cards():
     assert "/chat?agent=" not in _out("agentCard(a)", owner, "CAN_CHAT = false;")
     owner_draft = dict(owner, status="draft")
     assert "Edit" in _out("agentCard(a)", owner_draft, "CAN_CHAT = false;")
+
+
+def test_call_needs_the_chat_grant_but_not_web_chat():
+    """Voice tickets check only the person's chat grant, so an owner keeps Call
+    on an instance with web chat switched off; Chat needs both."""
+    voice = "var AgnesVoiceCall = { available: function () { return true; } };"
+    owner = _row(mine=True, ownership={"kind": "mine"}, voice_enabled=True)
+    owner["card"]["sharing"] = None
+    chat_off = _out("agentCard(a)", owner, voice + "CHAT_ENABLED = false;")
+    assert "data-ag-call=" in chat_off and "/chat?agent=" not in chat_off
+    assert "data-ag-call=" not in _out("agentCard(a)", owner, voice + "CAN_CHAT = false;")
+    shared = _row(voice_enabled=True)
+    assert "data-ag-call=\"a1\"" in _out("agentCard(a)", shared, voice + "CHAT_ENABLED = false;")
+    assert "data-ag-call=" not in _out("agentCard(a)", dict(shared, status="draft"), voice)
 
 
 def test_chat_and_preview_are_disabled_when_the_caller_cannot_chat():

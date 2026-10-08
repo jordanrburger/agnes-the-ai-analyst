@@ -913,6 +913,13 @@
      for the instance and granted to one of their groups, and there has to be
      an address to chat with. */
   function canChatWith(a) { return !!(a && a.slug && CHAT_ENABLED && CAN_CHAT); }
+  /* A voice call needs the person's chat grant but not web chat itself: voice
+     tickets check only the grant, so an instance with web chat switched off
+     can still take calls. */
+  function callButtonHtml(a, key) {
+    if (!(a && a.slug && CAN_CHAT && a.voice_enabled && typeof AgnesVoiceCall !== 'undefined' && AgnesVoiceCall.available())) return '';
+    return '<button type="button" class="ag-chat" data-ag-call="' + esc(key) + '" data-ag-call-name="' + esc(agentName(a)) + '">Call</button>';
+  }
 
   function sharingSummary(a) {
     var sh = cardOf(a).sharing;
@@ -1170,20 +1177,14 @@
     var alt = '';
     if (isRecipient(a)) {
       // Not theirs to edit: the one action is Chat, and only when they can chat.
-      if (canChatWith(a)) {
-        alt = '<a class="ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat<span class="ag-chat-arrow" aria-hidden="true">→</span></a>';
-        if (a.voice_enabled && AgnesVoiceCall.available()) {
-          alt = '<button type="button" class="ag-chat" data-ag-call="' + esc(a.id) + '" data-ag-call-name="' + esc(agentName(a)) + '">Call</button>' + alt;
-        }
-      }
+      if (canChatWith(a)) alt = '<a class="ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat<span class="ag-chat-arrow" aria-hidden="true">→</span></a>';
+      if (a.status !== 'draft') alt = callButtonHtml(a, a.id) + alt;
     } else if (a.status === 'draft') {
       alt = a.mine === false ? ''
         : '<button type="button" class="ag-chat" data-ag-open="' + esc(a.id) + '">Edit<span class="ag-chat-arrow" aria-hidden="true">→</span></button>';
-    } else if (canChatWith(a)) {
-      alt = '<a class="ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat<span class="ag-chat-arrow" aria-hidden="true">→</span></a>';
-      if (a.voice_enabled && AgnesVoiceCall.available()) {
-        alt = '<button type="button" class="ag-chat" data-ag-call="' + esc(a.mine ? a.slug : a.id) + '" data-ag-call-name="' + esc(agentName(a)) + '">Call</button>' + alt;
-      }
+    } else if (a.slug) {
+      if (canChatWith(a)) alt = '<a class="ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat<span class="ag-chat-arrow" aria-hidden="true">→</span></a>';
+      alt = callButtonHtml(a, a.mine ? a.slug : a.id) + alt;
     }
     // A shared card carries no footprint counts: they describe the owner's
     // configuration, which a recipient cannot act on.

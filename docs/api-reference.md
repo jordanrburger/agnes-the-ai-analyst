@@ -7556,7 +7556,7 @@ until the remediation-program's "one agent model" Track C1 folded it into
 this API (Task C1.1) and deleted the router (Task C1.2). `GET /api/v1/agents`
 and `GET /api/v1/agents/{agent_id}` are grant-aware (owner ∪ shared into one
 of the caller's groups via `/api/sharing/agent/{id}`); a grant conveys *use*
-only — mutations and token issuance stay owner-or-admin. For a caller who is neither owner nor admin, `knowledge`, `plugins`, `connections` and `sign_in_modes` come back empty and the detail route omits `scope` (attachment ids stay private; use `/reach` for names).
+only — mutations and token issuance stay owner-or-admin. For a caller who is neither owner nor admin, `knowledge`, `plugins` and `connections` come back empty, the row carries `attachments_withheld: true` (so `card.counts` and the empty lists don't read as a contradiction), `sign_in_modes` keeps only the connections the caller can see (whose login a connection uses is never hidden from someone who can use it), and the detail route omits `scope`. Attachment ids stay private; use `/reach` for names.
 
 On a row the caller does not own, `slug` carries the agent's id (the owner's slug is only unique inside the owner's namespace) and the additive `owner_slug` carries the real slug so a client can match what a person sees in the web UI; own rows and the admin-manageable system agents have no `owner_slug`.
 

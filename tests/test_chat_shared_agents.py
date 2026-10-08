@@ -140,8 +140,9 @@ def _picker(own: list, runnable: list, *, sessions=(), current_id=None, filter_t
               listRole: e.children[1]._attrs.role, labelledby: e.children[1]._attrs['aria-labelledby'],
               headId: e.children[0].id, options: e.children[1].children.length }); });
             const top = list.children.map((c) => c.className);
-            const heads = list.children.filter((c) => c.className.includes('own-head')).map((c) => text(c));
-            const headAt = list.children.findIndex((c) => c.className.includes('own-head'));
+            const ownGroup = (c) => c.className === 'cloud-chat-agent-select-group' && c.children[0].className.includes('own-head');
+            const heads = list.children.filter(ownGroup).map((c) => text(c.children[0]));
+            const headAt = list.children.findIndex(ownGroup);
             // pick the last option and report what it would post
             let picked = null;
             walk(list, (e) => { if (e._attrs.role === 'option') picked = e; });
@@ -157,7 +158,9 @@ class TestPicker:
     def test_own_agents_get_a_heading_only_when_shared_group_is_shown(self):
         got = _picker([_own("a1", "Mine")], [_own("a1", "Mine"), _shared("s1", "Pipeline digest")])
         assert got["heads"] == ["Your agents"]
-        assert got["headAt"] == 1  # after the default row, before the first own agent
+        assert got["headAt"] == 1  # after the default row; own agents sit inside it
+        own = got["groups"][0]
+        assert own["listRole"] == "group" and own["labelledby"] == own["headId"] and own["options"] == 1
         assert got["top"][-1] == "cloud-chat-agent-select-group"
 
     def test_no_heading_without_shared_agents(self):
@@ -187,8 +190,8 @@ class TestPicker:
         assert [r["name"] for r in got["rows"]] == ["Agnes", "Mine", "Pipeline digest"]
         assert got["rows"][2]["secondary"] == "Dana Novak"
         assert got["rows"][1]["secondary"] == "Mine role"
-        assert got["groups"][0]["head"] == "Shared with you"
-        assert got["groups"][0]["options"] == 1
+        assert [g["head"] for g in got["groups"]] == ["Your agents", "Shared with you"]
+        assert got["groups"][-1]["options"] == 1
         # group is last, after every own row
         assert got["top"][-1] == "cloud-chat-agent-select-group"
 

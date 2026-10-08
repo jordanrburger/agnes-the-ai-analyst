@@ -95,6 +95,7 @@ def rendered() -> dict:
             extract_function(template_src, "viaCardText"),
             extract_function(template_src, "sharedMetaHtml"),
             extract_function(template_src, "canChatWith"),
+            extract_function(template_src, "callButtonHtml"),
             extract_function(template_src, "plannedSurfaces"),
             extract_function(template_src, "agentCounts"),
             extract_function(template_src, "statusPill"),

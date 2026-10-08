@@ -491,8 +491,36 @@ def test_recipients_do_not_receive_attachment_ids_but_owner_and_admin_do(tmp_pat
     for body in (detail, rows(w["tok"]["tomas"])):
         assert body["knowledge"] == [] and body["plugins"] == [] and body["connections"] == []
         assert body["sign_in_modes"] == {}
+        assert body["attachments_withheld"] is True
         assert pipeline not in json.dumps(body)
     assert pipeline in json.dumps(client.get("/api/v1/agents/ag1", headers=_auth(w["tok"]["dana"])).json())
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_recipients_keep_the_sign_in_modes_of_connections_they_can_see(tmp_path, monkeypatch, pg_engine, backend):
+    """Whose login a connection uses must never read as "each person" to a
+    recipient when the owner lends theirs — but a hidden connection's id
+    still isn't sent."""
+    client, admin_token = _client(backend, tmp_path, monkeypatch, pg_engine)
+    w = _world()
+    _agent("ag1")
+    _grant(w["sales"])
+    monkeypatch.setattr(
+        "app.api.agents_admin._sign_in_modes_by_agent",
+        lambda ids: {i: {"src_visible": "owner", "src_hidden": "owner"} for i in ids},
+    )
+    monkeypatch.setattr(
+        "app.api.mcp_policy.visible_mcp_source_ids",
+        lambda uid, ids: frozenset(i for i in ids if i == "src_visible"),
+    )
+    detail = client.get("/api/v1/agents/ag1", headers=_auth(w["tok"]["tomas"])).json()
+    listed = next(r for r in client.get("/api/v1/agents", headers=_auth(w["tok"]["tomas"])).json()["data"] if r["id"] == "ag1")
+    for body in (detail, listed):
+        assert body["sign_in_modes"] == {"src_visible": "owner"}
+        assert "src_hidden" not in json.dumps(body)
+    owner = client.get("/api/v1/agents/ag1", headers=_auth(w["tok"]["dana"])).json()
+    assert owner["sign_in_modes"] == {"src_visible": "owner", "src_hidden": "owner"}
+    assert "attachments_withheld" not in owner
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

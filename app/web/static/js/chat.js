@@ -5491,7 +5491,7 @@ function _renderAgentSelectMenu(filter) {
   let sharedList = null;
   // "Your agents" only appears once there is a second group to tell it from.
   const hasShared = rows.some(a => a._shared);
-  let ownHeadAdded = false;
+  let ownList = null;
   for (const a of rows) {
     const li = document.createElement("li");
     li.className = "cloud-chat-agent-select-item";
@@ -5593,15 +5593,29 @@ function _renderAgentSelectMenu(filter) {
       }
       sharedList.appendChild(li);
     } else {
-      if (hasShared && !a.is_default && !ownHeadAdded) {
-        ownHeadAdded = true;
-        const own = document.createElement("li");
-        own.setAttribute("role", "presentation");
-        own.className = "cloud-chat-agent-select-group-head cloud-chat-agent-select-own-head";
-        own.textContent = "Your agents";
-        list.appendChild(own);
+      // With a Shared with you group showing, the caller's own agents are a
+      // labelled group too, so a screen reader announces both the same way.
+      if (hasShared && !a.is_default) {
+        if (!ownList) {
+          const group = document.createElement("li");
+          group.setAttribute("role", "presentation");
+          group.className = "cloud-chat-agent-select-group";
+          const head = document.createElement("span");
+          head.id = "chat-agent-select-own-head";
+          head.className = "cloud-chat-agent-select-group-head cloud-chat-agent-select-own-head";
+          head.textContent = "Your agents";
+          ownList = document.createElement("ul");
+          ownList.className = "cloud-chat-agent-select-group-list";
+          ownList.setAttribute("role", "group");
+          ownList.setAttribute("aria-labelledby", head.id);
+          group.appendChild(head);
+          group.appendChild(ownList);
+          list.appendChild(group);
+        }
+        ownList.appendChild(li);
+      } else {
+        list.appendChild(li);
       }
-      list.appendChild(li);
     }
   }
 }
