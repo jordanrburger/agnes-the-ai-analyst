@@ -947,7 +947,13 @@ def test_reindex_folder_stops_on_a_large_folder_until_yes_is_given():
         posts.append(payload)
         if not payload["confirm_large"]:
             raise V2ClientError(status_code=409, body=large)
-        return {"job_id": "job_1", "state": "queued", "files_in_folder": 12_000, "size_level": "notice"}
+        return {
+            "job_id": "job_1",
+            "state": "queued",
+            "path": "Projects",
+            "files_in_folder": 12_000,
+            "size_level": "notice",
+        }
 
     with (
         patch("cli.commands.collections.api_post_json", fake_post),
@@ -1021,5 +1027,5 @@ def test_reindex_folder_sends_a_pasted_sharepoint_link_as_a_link():
         r = runner.invoke(collections_app, ["reindex-folder", "col_1", link])
 
     assert r.exit_code == 0, r.output
-    assert posts == [{"link": link}]
+    assert posts == [{"link": link, "confirm_large": False}]
     assert "in Projects/New" in r.output
