@@ -198,6 +198,7 @@ def _public_error(raw: object) -> str:
 class Requester:
     user_id: str
     agent_id: str | None
+    notify_user_id: str
     can_access: Callable[[str], bool]
 
 
@@ -206,11 +207,13 @@ def _requester(user: Any) -> Requester:
         return Requester(
             user_id=user.owner_user_id,
             agent_id=user.agent_id,
+            notify_user_id=user.caller_user_id or user.owner_user_id,
             can_access=lambda collection_id: can_access_session(user, ResourceType.COLLECTION.value, collection_id),
         )
     return Requester(
         user_id=user["id"],
         agent_id=None,
+        notify_user_id=user["id"],
         can_access=lambda collection_id: can_access_collection(user["id"], collection_id),
     )
 
@@ -296,6 +299,7 @@ async def request_folder_reindex(
             "destination_collection_ids": list(resolved.destination_collection_ids),
             "requested_by": requester.user_id,
             "requested_by_agent": requester.agent_id,
+            "notify_user_id": requester.notify_user_id,
         },
         idempotency_key=folder_reindex_idempotency_key(resolved.connection_id, resolved.folder_item_id),
         max_attempts=job_max_attempts(FOLDER_REINDEX_JOB_KIND),

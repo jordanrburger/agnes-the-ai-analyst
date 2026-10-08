@@ -1205,7 +1205,7 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/collections/{collection_id}/folder-reindex/{job_id}": (
         "progress of a folder reindex for the Library page and `agnes collections reindex-folder --job`; "
-        "an agent starts the reindex and hands the person back to the Library instead of polling it"
+        "an agent starts the reindex and does not poll it; the person who asked gets an inbox notification when it ends"
     ),
     "/api/otlp/v1/{signal}": "machine ingest endpoint for OpenTelemetry exporters; no CLI or MCP surface",
     "/api/ui-previews/{key}": "person-only UI experiment feedback",

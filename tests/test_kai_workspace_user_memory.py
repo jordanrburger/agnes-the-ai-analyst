@@ -81,6 +81,13 @@ def test_the_rule_file_carries_the_notes_and_the_recipe(world):
     assert "## Proposing a note" in text
 
 
+def test_an_auto_mode_agent_gets_the_saving_recipe(world):
+    world.agent = _agent(memory_write_mode="auto")
+    text = kai_mod._user_memory_members(_session(), world.agent)[ARCNAME].decode("utf-8")
+    assert "## Saving a note" in text
+    assert "## Proposing a note" not in text
+
+
 def test_a_conversation_without_memory_and_a_user_who_turned_it_off_get_nothing(world):
     assert kai_mod._user_memory_members(_session(memory_off=True), world.agent) == {}
     assert kai_mod._user_memory_members(_session(), _agent(memory_write_mode="off")) == {}

@@ -19378,7 +19378,7 @@ export interface paths {
         put?: never;
         /**
          * Start Phone Number Enrolment
-         * @description Start verifying a phone number: Agnes calls it and reads a six-digit code twice.
+         * @description Start verifying a phone number: Agnes calls it and reads a six-digit code three times, slowly.
          */
         post: operations["start_phone_number_enrolment_api_me_phone_numbers_post"];
         delete?: never;
