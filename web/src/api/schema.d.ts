@@ -26946,27 +26946,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/documentation/{slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Documentation Page
-         * @description One page of the user guide, rendered. 404 for an unknown slug or a
-         *     page whose feature is switched off on this instance.
-         */
-        get: operations["documentation_page_documentation__slug__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/first-time-setup": {
         parameters: {
             query?: never;
@@ -27718,29 +27697,6 @@ export interface paths {
         };
         /** Marketplace Info */
         get: operations["marketplace_info_marketplace_info_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/mcp-connect": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Mcp Connect Page
-         * @description Headless MCP editor connect page — generates a PAT + config snippets
-         *     for Cursor, VS Code / GitHub Copilot, and any client accepting a URL.
-         *
-         *     Any authenticated user (not admin-only) can reach this page.
-         */
-        get: operations["mcp_connect_page_mcp_connect_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -37480,6 +37436,8 @@ export interface components {
         McpConnectEditor: {
             /** Hint */
             hint: string;
+            /** Icon Url */
+            icon_url?: string | null;
             /** Id */
             id: string;
             /** Label */
@@ -95933,39 +95891,6 @@ export interface operations {
             };
         };
     };
-    documentation_page_documentation__slug__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     setup_wizard_first_time_setup_get: {
         parameters: {
             query?: never;
@@ -96864,37 +96789,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    mcp_connect_page_mcp_connect_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */

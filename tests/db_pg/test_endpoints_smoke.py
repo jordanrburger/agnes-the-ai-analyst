@@ -1443,7 +1443,6 @@ class TestUserDocumentationSmoke:
     COVERED_ROUTES = {
         "GET /api/documentation",
         "GET /api/documentation/{slug}",
-        "GET /documentation/{slug}",
     }
 
     def test_api_list_and_get(self, seeded_app_both):
@@ -5085,7 +5084,6 @@ KNOWN_UNTESTED = {
     "POST /api/admin/run-knowledge-digests",
     "POST /api/admin/run-knowledge-migration",
     "POST /api/mcp-connect/token",  # tested in tests/test_mcp_connect.py
-    "GET /mcp-connect",  # web UI page tested in tests/test_mcp_connect.py
     "POST /api/admin/run-session-collector",
     "POST /api/admin/run-session-processor",
     "POST /api/admin/uploads/cover-image",

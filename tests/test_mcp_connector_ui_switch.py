@@ -104,7 +104,9 @@ class TestAiConnectorRouteRedirect:
 
 class TestMcpConnectPage:
     def test_redirects_home_when_disabled(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
+        from app.web import spa
+
+        monkeypatch.setitem(spa.GUARDS, "mcp_connector_ui", lambda: False)
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
         resp = c.get(

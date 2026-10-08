@@ -27068,6 +27068,17 @@
             "title": "Hint",
             "type": "string"
           },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -123751,65 +123762,6 @@
         ]
       }
     },
-    "/documentation/{slug}": {
-      "get": {
-        "description": "One page of the user guide, rendered. 404 for an unknown slug or a\npage whose feature is switched off on this instance.",
-        "operationId": "documentation_page_documentation__slug__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Documentation Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/first-time-setup": {
       "get": {
         "description": "First-time setup wizard. Redirects to login if users already exist.\n\nCounts users through the repo factory, not a raw ``_get_db`` connection:\non a Postgres instance the users live in PG, so a raw DuckDB count returned\n0 and the wizard stayed open forever even on a fully-provisioned instance.",
@@ -125437,56 +125389,6 @@
         "summary": "Marketplace Info",
         "tags": [
           "marketplace"
-        ]
-      }
-    },
-    "/mcp-connect": {
-      "get": {
-        "description": "Headless MCP editor connect page \u2014 generates a PAT + config snippets\nfor Cursor, VS Code / GitHub Copilot, and any client accepting a URL.\n\nAny authenticated user (not admin-only) can reach this page.",
-        "operationId": "mcp_connect_page_mcp_connect_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Mcp Connect Page",
-        "tags": [
-          "web"
         ]
       }
     },
