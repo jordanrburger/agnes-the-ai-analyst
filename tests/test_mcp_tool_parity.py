@@ -481,6 +481,7 @@ _TITLE_VERBS = {
     "read",
     "create",
     "update",
+    "reindex",
     "delete",
     "add",
     "remove",

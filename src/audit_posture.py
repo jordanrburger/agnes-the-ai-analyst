@@ -322,6 +322,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/wallet/key": "wallet.key.set",
     "DELETE /api/admin/wallet/key": "wallet.key.delete",
     "PUT /api/admin/wallet/rpc-url": "wallet.rpc.set",
+    "POST /api/admin/wallet/catalog/refreshes": "wallet.catalog.refresh",
     "PUT /api/v1/wallet/allowances/{user_id}": "wallet.allowance.set",
     "PUT /api/v1/wallet/allowances/{user_id}/freeze": "wallet.allowance.freeze",
     "POST /api/v1/wallet/mandates": "wallet.mandate.create",
@@ -503,6 +504,7 @@ POSTURE: dict[str, str] = {
     "POST /api/collections/{collection_id}/files": "collection.file_add",
     "POST /api/collections/{collection_id}/files/{file_id}/move": "collection.file_move",
     "POST /api/collections/{collection_id}/files/{file_id}/reingest": "collection.file_reingest",
+    "POST /api/collections/{collection_id}/folder-reindex": "collection.folder_reindex_requested",
     # -- app.api.cowork_bundle -------------------------------------------------
     "DELETE /api/user/setup-tokens/{token_id}": "setup_token.revoke",
     "POST /api/auth/exchange-setup-token": "setup_token.exchange",
@@ -1303,6 +1305,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_slack_secrets --
     "GET /api/admin/slack-secrets": "slack.secret.read",
     "GET /api/admin/wallet/secrets": "wallet.secrets.read",
+    "GET /api/admin/wallet/catalog": "wallet.catalog.read",
     "GET /api/v1/wallet/allowances": "wallet.allowance.read",
     "GET /api/v1/wallet/mandates": "wallet.mandate.read",
     "GET /api/v1/wallet/status": "wallet.status.read",
@@ -1541,6 +1544,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/collections/search": "collection.search",
     "GET /api/collections/{collection_id}": "exempt:ui_support",
     "GET /api/collections/{collection_id}/files": "exempt:ui_support",
+    "GET /api/collections/{collection_id}/folder-reindex/{job_id}": "exempt:ui_support",
     "GET /api/collections/{collection_id}/files/{file_id}/preview": "collection.file_preview",
     "GET /api/collections/{collection_id}/files/{file_id}/raw": "collection.file_download",
     # -- app.api.config_surface --
@@ -1846,6 +1850,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/service-accounts/{service_account_id}/artifact-audience": "exempt:ui_support",
     # -- app.api.users --
     "GET /api/users": "exempt:ui_support",
+    "GET /api/users/summary": "exempt:ui_support",
     "GET /api/users/{user_id}": "exempt:ui_support",
     # -- app.api.v2_catalog --
     "GET /api/v2/catalog": "catalog.list",
@@ -2505,6 +2510,7 @@ JOB_POSTURE: dict[str, str] = {
     # writes its own `issue.external_filed` per successful send.
     "support-sync": "job.run",
     "sharepoint-subtree-sweep": "job.run",
+    "sharepoint-folder-reindex": "job.run",
     "sharepoint-facts-extraction": "job.run",
     # Conditionally registered (only on a process hosting a live ChatManager
     # -- see register_all_kinds()'s docstring) but still a real, enumerable
@@ -2562,6 +2568,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "collection_update": "collection.update",
     "collections_search": "collection.search",
     "collection_file_read": "collection.file_preview",
+    "collection_folder_reindex": "collection.folder_reindex_requested",
     "knowledge_search": "knowledge.search",
     "glossary_search": "exempt:ui_support",
     "glossary_get": "exempt:ui_support",
@@ -2585,6 +2592,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "wallet_status": "wallet.status.read",
     "wallet_my_purchases": "wallet.history.read",
     "wallet_discover": "wallet.discover.read",
+    "wallet_catalog_status": "wallet.catalog.read",
     "wallet_buy_access": "wallet.access.buy",
     "wallet_access_list": "wallet.access.read",
     "wallet_access_share": "wallet.access.share",

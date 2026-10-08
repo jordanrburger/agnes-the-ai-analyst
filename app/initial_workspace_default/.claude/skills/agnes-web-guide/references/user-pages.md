@@ -39,7 +39,11 @@ user sees there, and when to send them.
   *Edit details* renames it and rewrites its description, *Delete* removes it,
   and each file row has its own delete. A collection fed by a source
   connection shows "managed by …" instead — its name and content come from
-  that source. Renaming never changes the `/library/{slug}` URL.
+  that source. Renaming never changes the `/library/{slug}` URL. On a
+  collection fed by SharePoint, searching for a folder path the collection
+  shows (for example `Projects/Aurora`) adds a **Reindex folder** button and
+  a **Files up to date as of** time: any reader can bring that one folder up
+  to date there, without an admin, while the background sync lags or is stuck.
 - `/marketplace` — (only when `named_browse_destinations` is on; otherwise
   it forwards to the Library) skills, plugins and agent templates in one
   place, under two tabs: **Verified** — published or verified by the

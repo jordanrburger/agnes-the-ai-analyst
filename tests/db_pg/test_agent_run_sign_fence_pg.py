@@ -522,3 +522,27 @@ def test_a_run_finished_on_verified_completion_refuses_the_cancel_and_keeps_payi
     env.runs.close_run(run, "succeeded", completion_verified=True)
     assert env.runs.request_cancel(run, "u1")["state"] == "finished"
     assert _sign(env, purchase) is True
+
+
+def test_a_cancelled_run_stops_sending_its_signed_purchase(env):
+    session = _session(env, "chat_a")
+    _run(env, "run_a", session)
+    purchase = _reserve(env, _mandate(env), session)
+    assert _sign(env, purchase) is True
+    assert env.wallet_repo.send_authority_refusal(purchase["id"], NOW) is None
+    with env.engine.begin() as conn:
+        conn.execute(sa.text(CANCEL_SQL), {"id": "run_a"})
+    assert env.wallet_repo.send_authority_refusal(purchase["id"], NOW) is Refusal.run_cancelled
+    assert _state(env, purchase["id"]) == ("signed", None)
+
+
+def test_a_delegate_whose_conversation_is_gone_stops_sending(env):
+    parent = _session(env, "chat_parent")
+    child = _session(env, "chat_child", delegated_from=parent)
+    _run(env, "run_chat", parent, trigger_kind="chat")
+    purchase = _reserve(env, _mandate(env), child)
+    assert _sign(env, purchase) is True
+    with env.engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM chat_sessions WHERE id = :i"), {"i": parent})
+    assert env.wallet_repo.send_authority_refusal(purchase["id"], NOW) is Refusal.run_cancelled
+    assert _state(env, purchase["id"]) == ("signed", None)

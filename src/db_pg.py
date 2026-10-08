@@ -96,6 +96,7 @@ _DEFAULT_POOL_TIMEOUT_S = 30
 _POOL_SIZE_ENV = "AGNES_PG_POOL_SIZE"
 _MAX_OVERFLOW_ENV = "AGNES_PG_MAX_OVERFLOW"
 _POOL_TIMEOUT_ENV = "AGNES_PG_POOL_TIMEOUT_S"
+_INTERACTIVE_LANE_SLOTS = 2
 
 #: Ceiling for the extraction-worker-role pool_size DEFAULT computed below —
 #: not a hard cap on `AGNES_PG_POOL_SIZE` itself, which an operator may set
@@ -127,8 +128,7 @@ def _clamped_int(raw: object, *, default: int, lo: int, hi: int) -> int:
 
 
 def _extraction_worker_pool_size_hint() -> Optional[int]:
-    """Best-effort ``extraction.concurrency + extraction.facts.concurrency``
-    sizing hint for the pool_size DEFAULT on a process running the
+    """Best-effort sizing hint for the pool_size DEFAULT on a process running the
     ``extraction`` worker lane. Returns ``None`` when this process is not
     running that lane (every other role/process — api, gateway, a
     single-process all-in-one deployment — is unaffected and keeps
@@ -177,7 +177,7 @@ def _extraction_worker_pool_size_hint() -> Optional[int]:
         facts_raw = 3
     facts_n = _clamped_int(facts_raw, default=3, lo=1, hi=64)
 
-    return min(extraction_n + facts_n, _EXTRACTION_ROLE_POOL_SIZE_CAP)
+    return min(extraction_n + facts_n + _INTERACTIVE_LANE_SLOTS, _EXTRACTION_ROLE_POOL_SIZE_CAP)
 
 
 def _resolve_pool_settings() -> tuple[int, int, int]:

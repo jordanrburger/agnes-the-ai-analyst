@@ -289,6 +289,7 @@ from app.worker.registry import (
     AGENT_LANE,
     EXTRACTION_LANE,
     HEAVY_LANE,
+    INTERACTIVE_LANE,
     JOB_KINDS,
     LIGHT_LANE,
     ClaimContext,
@@ -1938,6 +1939,21 @@ def _run_corpus_extraction_shard(payload: dict) -> dict:
     return run_shard_crawl(payload)
 
 
+def _run_sharepoint_folder_reindex(payload: dict) -> dict:
+    from app.instance_config import feature_enabled
+
+    if not feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False):
+        raise RuntimeError("sharepoint-folder-reindex: sharepoint.enabled is false — refusing to run")
+
+    from app.auth.access import can_access_collection
+    from connectors.sharepoint.folder_reindex import run_folder_reindex
+
+    requested_by = str(payload["requested_by"])
+    return run_folder_reindex(
+        payload, can_access=lambda collection_id: can_access_collection(requested_by, collection_id)
+    )
+
+
 def _run_sharepoint_acl_sync(payload: dict) -> dict:
     """Thin delegate to ``connectors.sharepoint.acl_sync.run_acl_sync`` — the
     sync body (read → classify → resolve → diff → write, per-connection
@@ -2702,6 +2718,16 @@ def register_all_kinds() -> None:
             retry_in_seconds=None,
             # ...UNLESS the raised exception is a TRANSIENT infrastructure
             # fault (TCRD-296 C.11) — see `_TRANSIENT_INGEST_RETRY_S`.
+            transient_retry_in_seconds=_TRANSIENT_INGEST_RETRY_S,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sharepoint-folder-reindex",
+            handler=_run_sharepoint_folder_reindex,
+            lane=INTERACTIVE_LANE,
+            lease_seconds=_DEFAULT_EXTRACTION_LEASE_S,
+            retry_in_seconds=None,
             transient_retry_in_seconds=_TRANSIENT_INGEST_RETRY_S,
         )
     )

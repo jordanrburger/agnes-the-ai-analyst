@@ -52,6 +52,30 @@ describe('/wallet/mandates/$mandate_id', () => {
     )
   })
 
+  it('shows the payment window for newly signed payments', async () => {
+    render()
+    await screen.findByRole('heading', { level: 1, name: TITLE })
+    const usage = section('usage')
+    expect(usage.getByText('For newly signed payments: up to 15 min')).toBeTruthy()
+    expect(usage.getByText(/can collect a signed payment until its window ends/)).toBeTruthy()
+    expect(
+      section('controls').getByText(/does not recall a payment the merchant already received/),
+    ).toBeTruthy()
+  })
+
+  it('says the payment window is misconfigured instead of showing a number', async () => {
+    render({
+      [`GET ${DETAIL}`]: () =>
+        json({
+          ...MANDATE,
+          authorization_ceiling_seconds: null,
+          authorization_ceiling_error: 'invalid',
+        }),
+    })
+    await screen.findByRole('heading', { level: 1, name: TITLE })
+    expect(section('usage').getByText(/For newly signed payments: misconfigured/)).toBeTruthy()
+  })
+
   it('shows an unknown wallet balance as unknown, never zero', async () => {
     render({
       [`GET ${DETAIL}`]: () =>

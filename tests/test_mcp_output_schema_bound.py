@@ -412,9 +412,9 @@ def test_the_passthrough_route_answers_a_502_while_the_api_loop_keeps_turning(se
 
     assert longest_silence < _LONGEST_SILENCE_S, f"the API's event loop was silent for {longest_silence:.1f} s"
     assert response.status_code == 502, response.text
-    assert response.json()["detail"] == "upstream call failed: " + _unevaluable(
-        f"it did not finish within {_TEST_BOUND_S} seconds of CPU time", tool="lookup"
-    )
+    reason = _unevaluable(f"it did not finish within {_TEST_BOUND_S} seconds of CPU time", tool="lookup")
+    assert "the source answered, but its reply could not be processed (Other: " in response.json()["detail"]
+    assert reason.removeprefix("RuntimeError: ") in response.json()["detail"]
 
 
 def test_a_reference_to_a_url_is_never_fetched():

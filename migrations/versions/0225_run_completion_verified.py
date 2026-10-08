@@ -1,7 +1,7 @@
 """Agent runs: record when a run closed on verified completion
 
-Revision ID: 0223_run_completion_verified
-Revises: 0222_agent_scope_plugin_ids
+Revision ID: 0225_run_completion_verified
+Revises: 0223_mcp_source_status
 Create Date: 2026-10-08
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0223_run_completion_verified"
-down_revision: str | Sequence[str] | None = "0222_agent_scope_plugin_ids"
+revision: str = "0225_run_completion_verified"
+down_revision: str | Sequence[str] | None = "0223_mcp_source_status"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

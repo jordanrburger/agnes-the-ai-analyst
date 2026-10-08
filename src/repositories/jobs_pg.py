@@ -375,6 +375,21 @@ class JobsPgRepository:
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [self._decode(dict(r)) for r in rows]
 
+    def latest_clean_folder_job_start(self, kind: str, collection_id: str, folder: str) -> Optional[datetime]:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT started_at FROM jobs "
+                    "WHERE kind = :kind AND status = 'done' "
+                    "AND CAST(payload_json AS jsonb)->>'collection_id' = :collection_id "
+                    "AND (LOWER(:folder) = LOWER(CAST(payload_json AS jsonb)->>'rel_path') "
+                    "  OR starts_with(LOWER(:folder), LOWER(CAST(payload_json AS jsonb)->>'rel_path') || '/')) "
+                    "AND COALESCE((CAST(payload_json AS jsonb)->'result'->>'files_failed')::int, 0) = 0 "
+                    "ORDER BY started_at DESC LIMIT 1"
+                ),
+                {"kind": kind, "collection_id": collection_id, "folder": folder},
+            ).scalar_one_or_none()
+
     def counts_by_kind(self, kinds: List[str]) -> Dict[str, Dict[str, int]]:
         """``{kind: {"queued": n, "running": n}}`` for each of ``kinds``, in
         ONE grouped query — the extraction fleet header's lane-starvation

@@ -188,6 +188,14 @@ class CorpusFilesRepository:
         row = self.conn.execute(f"SELECT COUNT(*) FROM corpus_files WHERE {where_sql}", params).fetchone()
         return int(row[0]) if row else 0
 
+    def count_under_folder(self, corpus_id: str, folder: str, *, cap: int) -> int:
+        row = self.conn.execute(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM corpus_files "
+            "WHERE corpus_id = ? AND LOWER(path) LIKE LOWER(?) ESCAPE '\\' LIMIT ?) AS under_folder",
+            [corpus_id, f"{self._escape_like(folder)}/%", cap],
+        ).fetchone()
+        return int(row[0]) if row else 0
+
     def count_by_storage_path(self, corpus_id: str, storage_path: str) -> int:
         """How many rows in this corpus reference ``storage_path``.
 
