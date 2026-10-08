@@ -22,7 +22,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--answerer-model", default="claude-sonnet-5-5")
     parser.add_argument("--judge-model", default="claude-opus-5-5")
     parser.add_argument("--workers", type=int, default=8, help="parallel answerer and judge calls")
-    parser.add_argument("--pool-size", type=int, default=4, help="bench users, i.e. notebooks ingested in parallel")
+    parser.add_argument("--pool-size", type=int, default=2, help="bench users, i.e. notebooks ingested in parallel")
     parser.add_argument("--relay-timeout-s", type=float, default=900.0)
     return parser
 

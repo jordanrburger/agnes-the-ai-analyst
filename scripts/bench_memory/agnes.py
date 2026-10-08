@@ -6,6 +6,7 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 
@@ -56,7 +57,10 @@ class Admin:
     def provision(self, email: str) -> BenchUser:
         user_id = self._create_user(email)
         password = secrets.token_hex(16)
-        self.request("POST", f"/api/users/{user_id}/set-password", json={"password": password})
+        reset_url = self.request("POST", f"/api/users/{user_id}/reset-password").json()["reset_url"]
+        token = parse_qs(urlparse(reset_url).query)["token"][0]
+        form = {"email": email, "token": token, "password": password, "confirm_password": password}
+        httpx.post(f"{self.base_url}/auth/password/reset/confirm", data=form, timeout=60.0, follow_redirects=False)
         login = self.request("POST", "/auth/password/login", json={"email": email, "password": password}).json()
         jwt = login["access_token"]
         pat = self.request("POST", "/auth/tokens", token=jwt, json={"name": "memory-bench"}).json()["token"]

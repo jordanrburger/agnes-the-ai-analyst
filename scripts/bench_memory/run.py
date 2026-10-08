@@ -28,6 +28,7 @@ ARM_NAMES = {
     "b1e2e": "B1 end-to-end agent answer (secondary)",
 }
 A2_TOP_K = 10
+RELAY_BACKOFF_S = (30, 60, 0)
 TIERS_FILE = Path(__file__).with_name("tiers.yaml")
 _write_lock = threading.Lock()
 
@@ -101,11 +102,14 @@ def _e2e_questions(settings: Settings, item: Item) -> list[Question]:
 
 
 def _relay_with_retry(settings: Settings, user: agnes.BenchUser, prompt: str) -> dict[str, Any]:
-    try:
-        return agnes.relay(settings.base_url, user, prompt, timeout_s=settings.relay_timeout_s)
-    except Exception:  # noqa: BLE001
-        time.sleep(30)
-        return agnes.relay(settings.base_url, user, prompt, timeout_s=settings.relay_timeout_s)
+    for attempt, pause in enumerate(RELAY_BACKOFF_S):
+        try:
+            return agnes.relay(settings.base_url, user, prompt, timeout_s=settings.relay_timeout_s)
+        except Exception:
+            if attempt == len(RELAY_BACKOFF_S) - 1:
+                raise
+            time.sleep(pause)
+    raise RuntimeError("unreachable")
 
 
 def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, arm: str, item: Item) -> None:
@@ -114,6 +118,7 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
         return
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "ingest.jsonl").unlink(missing_ok=True)
+    (directory / "failed.json").unlink(missing_ok=True)
     agnes.reset_notebook(user.agent_id)
     for session in item.sessions:
         before_costs = admin.user_costs()
@@ -138,8 +143,9 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
         if status != "ok":
             (directory / "failed.json").write_text(json.dumps(row))
             return
-    if arm == "b1" and E2E_ARM in settings.arms:
-        _e2e_item(settings, admin, user, item)
+    if arm == "b1" and E2E_ARM in settings.arms and not _e2e_item(settings, admin, user, item):
+        (directory / "failed.json").write_text(json.dumps({"reason": "an end-to-end question failed"}))
+        return
     notebook = agnes.read_notebook(user.agent_id)
     (directory / "notebook.md").write_text(notebook.text)
     (directory / "notebook_all.md").write_text(notebook.all_notes_text)
@@ -151,20 +157,26 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
     )
 
 
-def _e2e_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, item: Item) -> None:
+def _e2e_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, item: Item) -> bool:
     path = settings.run_dir / E2E_ARM / "answers.jsonl"
+    done = {r["question_id"] for r in read_jsonl(path) if not r.get("error")}
+    ok = True
     for question in _e2e_questions(settings, item):
+        if question.question_id in done:
+            continue
         before_costs = admin.user_costs()
         try:
             result = _relay_with_retry(settings, user, f"On {question.today}: {question.question}")
             response, error = str(result.get("answer") or "").strip(), None
         except Exception as exc:  # noqa: BLE001
             response, error = "", str(exc)[:300]
+            ok = False
         append_jsonl(
             path,
             _answer_row(item, question, response, error, 0)
             | {"cost": agnes.cost_delta(before_costs, admin.user_costs(), user.user_id)},
         )
+    return ok
 
 
 def ingest(settings: Settings, items: list[Item]) -> None:
@@ -278,7 +290,8 @@ def _judge_row(extractor: Any, row: dict) -> dict:
 def judge(settings: Settings, arm: str) -> None:
     from src.observability.llm_context import llm_context
 
-    answers = read_jsonl(settings.run_dir / arm / "answers.jsonl")
+    rows = sorted(read_jsonl(settings.run_dir / arm / "answers.jsonl"), key=lambda r: r.get("error") is None)
+    answers = list({r["question_id"]: r for r in rows}.values())
     path = settings.run_dir / arm / "judged.jsonl"
     done = {row["question_id"] for row in read_jsonl(path)}
     pending = [row for row in answers if row["question_id"] not in done]
