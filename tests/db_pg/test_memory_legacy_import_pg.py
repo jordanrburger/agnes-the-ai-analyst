@@ -311,3 +311,21 @@ def test_reconciliation_across_chunk_boundaries_retires_only_items_no_longer_app
     assert result == _result(skipped_existing=4, skipped_personal=1, retired_out_of_sync=3)
     statuses = {item_id: items.get(item_id)["status"] for item_id in ids}
     assert {k for k, v in statuses.items() if v == "retired"} == {"km_chunk_0", "km_chunk_3", "km_chunk_6"}
+
+
+def test_import_completes_on_a_single_connection_pool(store, monkeypatch):
+    from src import db_pg
+    from src.corporate_memory.legacy_import import import_legacy_items
+
+    knowledge, items = store
+    for n in range(5):
+        _legacy(knowledge, f"km_pool_{n}")
+    monkeypatch.setenv("AGNES_PG_POOL_SIZE", "1")
+    monkeypatch.setenv("AGNES_PG_MAX_OVERFLOW", "0")
+    monkeypatch.setenv("AGNES_PG_POOL_TIMEOUT_S", "2")
+    db_pg.dispose()
+    try:
+        assert import_legacy_items(batch_size=2) == _result(imported=5)
+        assert import_legacy_items(batch_size=2) == _result(skipped_existing=5)
+    finally:
+        db_pg.dispose()

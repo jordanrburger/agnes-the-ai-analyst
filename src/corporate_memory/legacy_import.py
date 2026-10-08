@@ -95,7 +95,8 @@ def import_legacy_items(*, batch_size: int = 500) -> dict:
     items = memory_items_repo()
     legacy = KnowledgeItem.__table__
     counts = {"imported": 0, "skipped_existing": 0, "skipped_unknown_audience": 0}
-    with get_engine().connect() as conn:
+    engine = get_engine()
+    with engine.connect() as conn:
         skipped_personal = int(
             conn.execute(
                 sa.select(sa.func.count())
@@ -104,18 +105,21 @@ def import_legacy_items(*, batch_size: int = 500) -> dict:
             ).scalar()
             or 0
         )
-        last_id: str | None = None
-        while True:
-            page = sa.select(legacy).where(_shared_approved(legacy)).order_by(legacy.c.id).limit(batch_size)
-            if last_id is not None:
-                page = page.where(legacy.c.id > last_id)
+    last_id: str | None = None
+    while True:
+        page = sa.select(legacy).where(_shared_approved(legacy)).order_by(legacy.c.id).limit(batch_size)
+        if last_id is not None:
+            page = page.where(legacy.c.id > last_id)
+        with engine.connect() as conn:
             rows = conn.execute(page).all()
-            if not rows:
-                break
-            _import_batch(items, rows, _domain_map(conn, [row.id for row in rows]), counts)
-            conn.rollback()
-            last_id = rows[-1].id
-        out_of_sync = _out_of_sync(conn, legacy, items.unrevised_legacy_ids(), batch_size)
+            domains = _domain_map(conn, [row.id for row in rows]) if rows else {}
+        if not rows:
+            break
+        _import_batch(items, rows, domains, counts)
+        last_id = rows[-1].id
+    candidates = items.unrevised_legacy_ids()
+    with engine.connect() as conn:
+        out_of_sync = _out_of_sync(conn, legacy, candidates, batch_size)
     return {
         "imported": counts["imported"],
         "skipped_existing": counts["skipped_existing"],
