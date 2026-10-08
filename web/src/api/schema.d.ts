@@ -25637,7 +25637,12 @@ export interface paths {
          *     when the last check or that block is older than the stale threshold. `reconciliation.failure` is a short code
          *     (`provider_refused_range`, `provider_capacity_insufficient`, `provider_unavailable`, `not_configured`, `other`)
          *     for why the last scan failed, with `failed_at` the first failure of the streak; both are null after a scan
-         *     succeeds, which alone does not mean reconciliation has caught up.
+         *     succeeds, which alone does not mean reconciliation has caught up. `balance_check` compares the chain balance
+         *     at one recent block with what the ledger can account for (the ledger balance minus every signed Wallet Purchase)
+         *     and does not depend on reconciliation having caught up: `shortfall` means the wallet holds less than that, with
+         *     `shortfall_usd` the gap, `block` the block read and `observed_at` the time; `unknown` (with `unknown_reason`)
+         *     means no verdict was possible and is never a clean bill. A shortfall is a lower bound and does not attribute or
+         *     prove a loss.
          */
         get: operations["wallet_overview_api_v1_wallet_overview_get"];
         put?: never;
@@ -31846,6 +31851,25 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** BalanceCheck */
+        BalanceCheck: {
+            /** Block */
+            block: number | null;
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /** Shortfall Usd */
+            shortfall_usd: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "shortfall" | "unknown";
+            /** Unknown Reason */
+            unknown_reason: ("chain_mismatch" | "not_configured" | "chain_unavailable" | "block_behind_scan" | "block_changed" | "ledger_unknown") | null;
+        };
         /** BannerResponse */
         BannerResponse: {
             /** Content */
@@ -37777,7 +37801,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "low_balance" | "reconciliation_halted" | "reconciliation_stale" | "unexplained_outflow" | "overdue_settlement";
+            kind: "low_balance" | "reconciliation_halted" | "reconciliation_stale" | "unexplained_outflow" | "overdue_settlement" | "balance_shortfall";
             /**
              * Severity
              * @enum {string}
@@ -45531,6 +45555,7 @@ export interface components {
              * @constant
              */
             asset: "USDC";
+            balance_check: components["schemas"]["BalanceCheck"];
             /** Can Control */
             can_control: boolean;
             /** Can Manage Notices */

@@ -801,3 +801,76 @@ def test_reconciliation_current_exposes_the_scan_failure(env, chain):
     assert current["scan_failure"] == "provider_unavailable"
     assert datetime.fromisoformat(current["scan_failed_at"]) == now
     assert datetime.fromisoformat(current["checked_through"]) == now
+
+
+def _live_kinds(body):
+    return [i["kind"] for i in body["action_items"] if i["source"] == "live"]
+
+
+def test_overview_balance_check_is_ok_when_the_chain_covers_the_ledger(env, chain):
+    _topup(env, 20 * USD)
+    chain.balances[ADDR.lower()] = 20 * USD
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    check = body["balance_check"]
+    assert check["status"] == "ok" and check["shortfall_usd"] is None and check["unknown_reason"] is None
+    assert check["block"] == 0 and check["observed_at"]
+    assert "balance_shortfall" not in _live_kinds(body)
+
+
+def test_overview_reports_a_shortfall_beyond_the_signed_purchases(env, chain):
+    _topup(env, 20 * USD)
+    _sign(env, _reserve(env, amount=2 * USD))
+    _reserve(env, amount=3 * USD)
+    chain.balances[ADDR.lower()] = 15 * USD
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert body["balance_check"]["status"] == "shortfall"
+    assert body["balance_check"]["shortfall_usd"] == "3"
+    item = next(i for i in body["action_items"] if i["kind"] == "balance_shortfall")
+    assert item["severity"] == "urgent"
+    assert item["title"] == "3 USD below the amount Agnes can account for"
+    assert item["action_href"] == "/wallet/reconciliation"
+    assert body["chain"]["balance_usd"] == "15"
+
+
+def test_overview_shows_the_shortfall_while_reconciliation_is_halted(env, chain):
+    _topup(env, 20 * USD)
+    chain.balances[ADDR.lower()] = 5 * USD
+    _halt(env)
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert body["reconciliation"]["status"] == "halted"
+    assert {"reconciliation_halted", "balance_shortfall"} <= set(_live_kinds(body))
+
+
+def test_overview_shows_the_shortfall_without_a_low_balance_threshold(env, chain, monkeypatch):
+    _topup(env, 20 * USD)
+    chain.balances[ADDR.lower()] = 5 * USD
+    monkeypatch.setattr("app.api.wallet_finance._low_balance_threshold", lambda: None)
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert "balance_shortfall" in _live_kinds(body)
+
+
+def test_overview_balance_check_is_unknown_when_the_chain_cannot_be_read(env, chain):
+    _topup(env, 20 * USD)
+    chain.unavailable = True
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert body["balance_check"]["status"] == "unknown"
+    assert body["balance_check"]["unknown_reason"] == "chain_unavailable"
+    assert body["balance_check"]["shortfall_usd"] is None
+    assert "balance_shortfall" not in _live_kinds(body)
+
+
+def test_overview_reads_the_chain_balance_before_the_database_snapshot(env, chain, monkeypatch):
+    from src.repositories import wallet_finance_repo
+
+    repo = wallet_finance_repo()
+    real = type(repo).finance_snapshot
+    seen = []
+
+    def spy(self, wallet_id, now):
+        seen.append(list(chain.calls))
+        return real(self, wallet_id, now)
+
+    monkeypatch.setattr(type(repo), "finance_snapshot", spy)
+    chain.balances[ADDR.lower()] = 20 * USD
+    env["client"].get(f"{API}/overview", headers=env["fin"])
+    assert seen and "balance_at" in seen[0]
