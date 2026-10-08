@@ -21,25 +21,24 @@ import { useAppToast } from '../../components/Toaster'
 import {
   FacetChips,
   FacetFilter,
-  FilterTabs,
-  PageHeader,
   StateView,
   useFacetMenu,
   type Facet,
   type FacetSelection,
 } from '../../patterns'
 import { Button } from '@keboola/design'
+import { Inbox as InboxIcon } from '@keboola/design/icons'
 import { failureText } from '../user-memory/format'
 import { notificationsApi, type NotificationItem, type NotificationPage } from './api'
 import { isUnread, type CellState } from './state'
-import { activityAt, DAY_GROUPS, dayGroup } from './format'
-import { InboxList, type InboxGroup } from './InboxList'
+import { InboxList } from './InboxList'
+import { InboxToolbar } from './InboxToolbar'
+import { groupRows, useInboxDisplay } from './display'
 import { InboxPane } from './InboxPane'
 import { paneContent, type PaneRoute } from './paneContent'
 import { typesOf, withTypes, type InboxSearch, type InboxTab } from './inboxSearch'
 import { kindStyle } from './kinds'
 import { LoadMore } from './LoadMore'
-import { MarkUpdatesRead } from './MarkUpdatesRead'
 import { syncRailBadge } from './railBadge'
 import { useInboxKeys } from './useInboxKeys'
 import { useNarrow } from './useNarrow'
@@ -61,20 +60,16 @@ const UNAVAILABLE =
   'The Inbox is not available on this instance: it needs the Postgres app-state backend.'
 
 const MIN_SPLIT_HEIGHT = 384
-const LIST_OPEN_STYLE: CSSProperties = {
+const LIST_STYLE: CSSProperties = {
   flex: '0 0 26rem',
   maxWidth: '26rem',
   minWidth: 0,
   height: '100%',
-  overflowY: 'auto',
+  display: 'flex',
+  flexDirection: 'column',
 }
-const LIST_ALONE_STYLE: CSSProperties = {
-  flex: '1 1 auto',
-  maxWidth: '60rem',
-  minWidth: 0,
-  height: '100%',
-  overflowY: 'auto',
-}
+const LIST_ALONE_STYLE: CSSProperties = { minWidth: 0 }
+const LIST_SCROLL_STYLE: CSSProperties = { flex: 1, minHeight: 0, overflowY: 'auto' }
 const PANE_STYLE: CSSProperties = { flex: '1 1 auto', minWidth: 0, height: '100%' }
 
 function useViewportRest(ref: RefObject<HTMLElement | null>, active: boolean): number {
@@ -106,6 +101,15 @@ function seenKey(item: NotificationItem): string {
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
+}
+
+function EmptyPane({ text }: { text: string }) {
+  return (
+    <div className="tw:flex tw:h-full tw:flex-col tw:items-center tw:justify-center tw:gap-3 tw:text-muted-foreground">
+      <InboxIcon aria-hidden size={56} strokeWidth={1} />
+      <p className="tw:m-0 tw:text-sm">{text}</p>
+    </div>
+  )
 }
 
 export interface InboxPageProps {
@@ -278,21 +282,12 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
       : tabRows
   }, [tabRows, typeKey])
 
-  const groups: InboxGroup[] = useMemo(() => {
-    if (tab === 'updates')
-      return DAY_GROUPS.map((label) => ({
-        key: label,
-        label,
-        rows: shown.filter((item) => dayGroup(activityAt(item), now) === label),
-      })).filter((group) => group.rows.length > 0)
-    const admin = shown.filter((item) => item.kind === 'admin_queue')
-    const own = shown.filter((item) => item.kind !== 'admin_queue')
-    if (admin.length === 0) return own.length ? [{ key: 'own', label: null, rows: own }] : []
-    return [
-      { key: 'admin', label: 'Admin queues', rows: admin },
-      ...(own.length ? [{ key: 'own', label: 'Your work', rows: own }] : []),
-    ]
-  }, [tab, shown, now])
+  const [display, setDisplay] = useInboxDisplay()
+  const isNew = useCallback(
+    (item: NotificationItem) => seen.current.has(seenKey(item)) || isUnread(item),
+    [],
+  )
+  const groups = useMemo(() => groupRows(shown, display, isNew, now), [shown, display, isNew, now])
 
   const order = useMemo(() => groups.flatMap((group) => group.rows), [groups])
   const selected = openId
@@ -337,7 +332,7 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
   const query = tab === 'updates' ? updates : needsYou
   const listError = query.error
   const cellState: CellState = {
-    isNew: (item) => seen.current.has(seenKey(item)) || isUnread(item),
+    isNew,
     hideLabel: (item) => tab === 'needs_you' && item.kind === 'admin_queue',
   }
 
@@ -396,46 +391,34 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
   )
 
   const updatesUnread = counts.data?.updates_unread ?? 0
+  const needsYouCount = counts.data?.needs_you ?? 0
   const list = (
-    <div data-pane="list" style={openId && !narrow ? LIST_OPEN_STYLE : LIST_ALONE_STYLE}>
-      <PageHeader
-        eyebrow="Account"
-        title="Inbox"
-        subtitle="Work waiting on you, and everything else that happened. Kept for 90 days."
+    <div data-pane="list" style={narrow ? LIST_ALONE_STYLE : LIST_STYLE}>
+      <InboxToolbar
+        tab={tab}
+        needsYouCount={needsYouCount}
+        updatesCount={updatesUnread}
+        onTab={(next) => setTab(next)}
+        filter={
+          tabRows.length > 0 ? (
+            <FacetFilter
+              label="Filter the Inbox"
+              facets={[TYPE_FACET]}
+              rows={tabRows}
+              selection={selection}
+              onChange={setSelection}
+              menu={menu}
+              counts
+            />
+          ) : null
+        }
+        display={display}
+        onDisplay={setDisplay}
+        markUpdatesBusy={markUpdates.isPending}
+        onMarkUpdates={() => markUpdates.mutate()}
       />
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:px-4 tw:pb-2">
-        <FilterTabs
-          label="Inbox sections"
-          value={tab}
-          onChange={setTab}
-          tabs={[
-            {
-              value: 'needs_you',
-              label: 'Needs you',
-              count: counts.data?.needs_you || undefined,
-            },
-            { value: 'updates', label: 'Updates', count: updatesUnread || undefined },
-          ]}
-        />
-        {tabRows.length > 0 && (
-          <FacetFilter
-            label="Filter the Inbox"
-            facets={[TYPE_FACET]}
-            rows={tabRows}
-            selection={selection}
-            onChange={setSelection}
-            menu={menu}
-            counts
-          />
-        )}
-        {tab === 'updates' && !updates.isError && (
-          <div className="tw:ml-auto">
-            <MarkUpdatesRead busy={markUpdates.isPending} onClick={() => markUpdates.mutate()} />
-          </div>
-        )}
-      </div>
       {types.length > 0 && (
-        <div className="tw:px-4 tw:pb-2">
+        <div className="tw:px-4 tw:py-2">
           <FacetChips
             facets={[TYPE_FACET]}
             selection={selection}
@@ -444,7 +427,7 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
           />
         </div>
       )}
-      {listBody}
+      <div style={narrow ? undefined : LIST_SCROLL_STYLE}>{listBody}</div>
       <p className="tw:sr-only" aria-live="polite">
         {selected ? `Opened: ${selected.title}` : ''}
       </p>
@@ -469,11 +452,21 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
   return (
     <div ref={split} style={{ display: 'flex', height: splitHeight || undefined }}>
       {list}
-      {pane && (
-        <div className="tw:border-l tw:border-border" style={PANE_STYLE}>
-          {pane}
-        </div>
-      )}
+      <div className="tw:border-l tw:border-border" style={PANE_STYLE}>
+        {pane ?? (
+          <EmptyPane
+            text={
+              tab === 'updates'
+                ? updatesUnread > 0
+                  ? plural(updatesUnread, 'unread update', 'unread updates')
+                  : 'You are all caught up'
+                : needsYouCount > 0
+                  ? `${plural(needsYouCount, 'item needs', 'items need')} you`
+                  : 'Nothing needs you right now'
+            }
+          />
+        )}
+      </div>
     </div>
   )
 }

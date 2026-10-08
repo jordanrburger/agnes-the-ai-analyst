@@ -1,9 +1,9 @@
-import { Badge } from '@keboola/design'
+import { Circle, CircleCheck } from '@keboola/design/icons'
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import type { NotificationItem } from './api'
 import { isHandled, type CellState } from './state'
-import { activityAt, relativeTime } from './format'
+import { activityAt, relativeTime, shortTime } from './format'
 import type { InboxSearch } from './inboxSearch'
 import { kindStyle, queueArea } from './kinds'
 
@@ -24,21 +24,13 @@ export interface InboxListProps {
   footer?: ReactNode
 }
 
-const ROW =
-  'tw:flex tw:items-start tw:gap-3 tw:border-b tw:border-border tw:px-4 tw:py-2 tw:text-foreground tw:no-underline'
+const ROW = 'tw:flex tw:items-center tw:gap-3 tw:px-4 tw:py-2.5 tw:text-foreground tw:no-underline'
 const ONE_LINE = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } as const
-const TWO_LINES = {
-  overflow: 'hidden',
-  display: '-webkit-box',
-  WebkitLineClamp: 2,
-  WebkitBoxOrient: 'vertical',
-} as const
 const DOT = {
-  width: 8,
-  height: 8,
+  width: 7,
+  height: 7,
   borderRadius: 999,
   flex: '0 0 auto',
-  marginTop: 6,
   background: 'currentColor',
 } as const
 
@@ -51,6 +43,24 @@ export function contextLine(item: NotificationItem, hideLabel: boolean): string 
       : (item.body ?? (item.kind === 'admin_queue' ? null : item.reason))
   if (hideLabel) return detail ?? label
   return detail ? `${label} · ${detail}` : label
+}
+
+function StatusMark({ item }: { item: NotificationItem }) {
+  if (isHandled(item))
+    return (
+      <span title="Handled" className="tw:flex tw:text-primary">
+        <CircleCheck aria-hidden size={16} />
+        <span className="tw:sr-only">Handled</span>
+      </span>
+    )
+  if (item.needs_you)
+    return (
+      <span title="Waiting on you" className="tw:flex tw:text-muted-foreground">
+        <Circle aria-hidden size={16} />
+        <span className="tw:sr-only">Waiting on you</span>
+      </span>
+    )
+  return <span aria-hidden className="tw:inline-block tw:size-4" />
 }
 
 function InboxRow({
@@ -89,45 +99,44 @@ function InboxRow({
         onOpen(item)
       }}
     >
-      <span className="tw:mt-0.5 tw:flex tw:size-8 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:bg-muted tw:text-muted-foreground">
+      <span className="tw:flex tw:size-8 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:bg-muted tw:text-muted-foreground">
         <Icon className="tw:size-4" aria-hidden />
       </span>
-      <span className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
-        <span className="tw:flex tw:min-w-0 tw:items-start tw:gap-2">
+      <span className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-0.5">
+        <span className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
           {isNew && <span className="tw:text-primary" style={DOT} aria-hidden data-new-dot />}
+          {isNew && <span className="tw:sr-only">Unread:</span>}
           <span
             className={
               isNew
-                ? 'tw:text-sm tw:font-semibold tw:text-foreground'
+                ? 'tw:min-w-0 tw:flex-1 tw:text-sm tw:font-semibold tw:text-foreground'
                 : handled
-                  ? 'tw:text-sm tw:text-muted-foreground'
-                  : 'tw:text-sm tw:text-foreground'
+                  ? 'tw:min-w-0 tw:flex-1 tw:text-sm tw:text-muted-foreground'
+                  : 'tw:min-w-0 tw:flex-1 tw:text-sm tw:text-foreground'
             }
-            style={TWO_LINES}
+            style={ONE_LINE}
             title={item.title}
           >
             {item.title}
           </span>
+          <StatusMark item={item} />
         </span>
-        <span className="tw:text-xs tw:text-muted-foreground" style={ONE_LINE}>
-          {contextLine(item, state.hideLabel?.(item) ?? false)}
+        <span className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
+          <span
+            className="tw:min-w-0 tw:flex-1 tw:text-xs tw:text-muted-foreground"
+            style={ONE_LINE}
+          >
+            {contextLine(item, state.hideLabel?.(item) ?? false)}
+          </span>
+          <time
+            className="tw:shrink-0 tw:text-xs tw:text-muted-foreground"
+            dateTime={at}
+            title={absolute}
+          >
+            <span aria-hidden>{shortTime(at, now)}</span>
+            <span className="tw:sr-only">{relativeTime(at, now)}</span>
+          </time>
         </span>
-      </span>
-      <span className="tw:flex tw:shrink-0 tw:flex-col tw:items-end tw:gap-1">
-        <time className="tw:text-xs tw:text-muted-foreground" dateTime={at} title={absolute}>
-          <span aria-hidden>{relativeTime(at, now)}</span>
-          <span className="tw:sr-only">{absolute}</span>
-        </time>
-        {isNew && (
-          <Badge variant="pill" color="blue-inverse">
-            New
-          </Badge>
-        )}
-        {handled && (
-          <Badge variant="pill" color="green-inverse">
-            Handled
-          </Badge>
-        )}
       </span>
     </Link>
   )
@@ -148,7 +157,7 @@ export function InboxList({
       {groups.map((group) => (
         <section key={group.key} aria-label={group.label ?? undefined}>
           {group.label && (
-            <h2 className="tw:border-b tw:border-border tw:px-4 tw:pt-4 tw:pb-2 tw:text-xs tw:font-medium tw:uppercase tw:tracking-wide tw:text-muted-foreground">
+            <h2 className="tw:m-0 tw:px-4 tw:pt-4 tw:pb-1 tw:text-xs tw:font-medium tw:text-muted-foreground">
               {group.label}
             </h2>
           )}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activityAt, dayGroup } from './format'
+import { activityAt, dayGroup, shortTime } from './format'
 
 const wednesday = new Date(2026, 9, 7, 15, 0)
 
@@ -16,5 +16,16 @@ describe('dayGroup', () => {
   it('puts a handled item at the time it was handled', () => {
     expect(activityAt({ created_at: 'a', resolved_at: 'b' })).toBe('b')
     expect(activityAt({ created_at: 'a', resolved_at: null })).toBe('a')
+  })
+})
+
+describe('shortTime', () => {
+  it('says how long ago in the fewest characters, like a mail list', () => {
+    expect(shortTime(new Date(2026, 9, 7, 14, 59, 40).toISOString(), wednesday)).toBe('now')
+    expect(shortTime(new Date(2026, 9, 7, 14, 48).toISOString(), wednesday)).toBe('12m')
+    expect(shortTime(new Date(2026, 9, 7, 10, 0).toISOString(), wednesday)).toBe('5h')
+    expect(shortTime(new Date(2026, 9, 5, 15, 0).toISOString(), wednesday)).toBe('2d')
+    expect(shortTime(new Date(2026, 8, 20, 9).toISOString(), wednesday)).toBe('Sep 20')
+    expect(shortTime(new Date(2025, 8, 20, 9).toISOString(), wednesday)).toBe('Sep 2025')
   })
 })

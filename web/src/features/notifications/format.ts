@@ -12,6 +12,23 @@ export function relativeTime(iso: string, now: Date = new Date()): string {
   return then.toLocaleDateString('en', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
+export function shortTime(iso: string, now: Date = new Date()): string {
+  const then = new Date(iso)
+  if (isNaN(then.getTime())) return ''
+  const minutes = Math.max(0, Math.floor((now.getTime() - then.getTime()) / 60_000))
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h`
+  const days = Math.floor(hours / 24)
+  if (days < 7) return `${days}d`
+  const sameYear = then.getFullYear() === now.getFullYear()
+  return then.toLocaleDateString(
+    'en',
+    sameYear ? { day: 'numeric', month: 'short' } : { month: 'short', year: 'numeric' },
+  )
+}
+
 export type DayGroup = 'Today' | 'Yesterday' | 'This week' | 'Last week' | 'Earlier'
 
 export const DAY_GROUPS: DayGroup[] = ['Today', 'Yesterday', 'This week', 'Last week', 'Earlier']
