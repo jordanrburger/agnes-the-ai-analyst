@@ -41,6 +41,7 @@ def _conditions(**overrides):
         "checked_through": NOW - timedelta(minutes=15),
         "failure": None,
         "started_at": NOW - timedelta(days=30),
+        "failure_detail": None,
     }
     settings = {"stale_after": STALE, "urgent_after": timedelta(hours=4), "alert_after": timedelta(minutes=15)}
     rename = {"scan_checked_at": "checked_at"}

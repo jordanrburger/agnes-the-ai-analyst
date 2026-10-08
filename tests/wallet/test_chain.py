@@ -546,6 +546,20 @@ def test_a_message_naming_any_part_of_the_rpc_url_is_dropped(segment):
     assert error.display == "eth_getLogs: HTTP 429; RPC -32011"
 
 
+@pytest.mark.parametrize(
+    ("message", "url"),
+    [
+        ("invalid password p@ss.word9", "https://alice:p%40ss.word9@rpc.example/endpoint"),
+        ("unknown user al ice", "https://al%20ice:pw@rpc.example/endpoint"),
+        ("no project k/ey", "https://rpc.example/v1/k%2Fey"),
+    ],
+)
+def test_a_message_naming_a_percent_decoded_part_of_the_rpc_url_is_dropped(message, url):
+    error = _detail_of(message, url=url)
+    assert error.detail is None
+    assert error.display == "eth_getLogs: HTTP 429; RPC -32011"
+
+
 def test_control_characters_are_stripped_from_the_detail():
     error = _detail_of("request\x00 limit\nreached\x07\x1b[31m")
     assert error.detail == "request limit reached [31m"

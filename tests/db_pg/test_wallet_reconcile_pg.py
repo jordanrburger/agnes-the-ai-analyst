@@ -1350,7 +1350,7 @@ def test_the_receipt_budget_is_shared_by_every_wallet_of_a_run(env):
     _mark_failed(env, new["id"])
     chain.receipt_calls.clear()
     report = _run(env)
-    assert report.failures == []
+    assert [f["wallet_id"] for f in report.failures] == [new["id"]]
     rows = {r["id"]: r for r in _rows(env, "SELECT * FROM wallets")}
     assert rows[old["id"]]["scan_cursor_block"] == 60
     assert rows[new["id"]]["scan_cursor_block"] == 0
@@ -1358,6 +1358,29 @@ def test_the_receipt_budget_is_shared_by_every_wallet_of_a_run(env):
     assert rows[new["id"]]["scan_failure"] == "provider_rate_limited"
     assert len(chain.receipt_calls) == 60
     assert chain.calls.count("events") == 1
+
+
+def test_a_rate_limited_scan_that_cannot_start_receipts_records_the_rate_limit(env):
+    chain = env["chain"]
+    _run(env)
+    _grow(chain, 20)
+    assert _wallet(env)["scan_failure"] is None
+    chain.rate_limited = True
+
+    class Clock:
+        now = 1000.0
+
+        def __call__(self):
+            self.now += 40
+            return self.now
+
+    report = _run(env, clock=Clock())
+    assert [f["wallet_id"] for f in report.failures] == [env["wallet"]["id"]]
+    wallet = _wallet(env)
+    assert wallet["scan_cursor_block"] == 0
+    assert wallet["scan_failure"] == "provider_rate_limited"
+    assert "429" in wallet["scan_failure_detail"]
+    assert chain.receipt_calls == []
 
 
 def test_the_receipt_time_budget_stops_new_blocks_and_bounds_each_request(env):

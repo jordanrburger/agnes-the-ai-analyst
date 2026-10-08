@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 import httpx
 from eth_abi import decode, encode
@@ -197,6 +197,7 @@ def _url_fragments(rpc_url: str) -> list[str]:
             fragments += [key, value]
     except ValueError:
         pass
+    fragments += [unquote(fragment) for fragment in fragments]
     return [fragment.lower() for fragment in fragments if fragment]
 
 

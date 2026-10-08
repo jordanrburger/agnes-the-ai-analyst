@@ -62,11 +62,12 @@ class _Run:
     blocks_left: int = MAX_RECEIPT_BLOCKS_PER_RUN
     receipt_networks: set[str] = field(default_factory=set)
     ceilings: dict[str, Block] = field(default_factory=dict)
-    starved: set[str] = field(default_factory=set)
+    limits: dict[str, ChainRateLimited] = field(default_factory=dict)
 
-    def use_receipts(self, network: str, ceiling: Block) -> None:
+    def use_receipts(self, network: str, ceiling: Block, limited: ChainRateLimited) -> None:
         self.receipt_networks.add(network)
         self.ceilings.setdefault(network, ceiling)
+        self.limits.setdefault(network, limited)
 
     def start_block(self) -> float | None:
         remaining = RECEIPT_RUN_SECONDS - (self.clock() - self.started)
@@ -216,8 +217,7 @@ def _reconcile_wallet(
         _resolve_signed(repo, chain, wallet, cursor, now, report)
     except ChainUnavailable as exc:
         raise _scan_failed(exc, wallet, cursor) from None
-    if wallet["id"] not in run.starved:
-        _clear_failure(repo, wallet["id"], now)
+    _clear_failure(repo, wallet["id"], now)
     if wallet["status"] != "retired":
         _low_balance(repo, chain, wallet, now, report)
 
@@ -308,8 +308,8 @@ def _scan(
         try:
             try:
                 reach = _events_within_reach(chain, wallet, cursor.number, finalized.number, span, budget)
-            except ChainRateLimited:
-                run.use_receipts(network, finalized)
+            except ChainRateLimited as limited:
+                run.use_receipts(network, finalized, limited)
                 return _scan_receipts(repo, chain, wallet, cursor, finalized, now, report, run)
             if reach is None:
                 break
@@ -347,7 +347,7 @@ def _scan_receipts(
         timeout = run.start_block()
         if timeout is None:
             if scanned == 0:
-                run.starved.add(wallet["id"])
+                return cursor, run.limits.get(wallet["network"])
             break
         number = cursor.number + 1
         try:
