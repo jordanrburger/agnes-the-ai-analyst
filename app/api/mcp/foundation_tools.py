@@ -876,6 +876,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # with POST /api/v1/agents/{slug}/runs/{run_id}/outcome +
     # `agnes agent run outcome`. The retrospective loop's write.
     "agent_run_report_outcome",
+    "agent_run_cancel",
     # Hosted data apps (data-apps platform plan, Task 11) — triple-surface
     # with /api/data-apps* + `agnes app list/show/deploy/logs`.
     "data_apps_list",
@@ -1189,6 +1190,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_attention",
         "agent_schedules",
         "agent_run_report_outcome",
+        "agent_run_cancel",
         "agent_job_get",
         "agent_job_files",
         "agent_job_file_download",
@@ -1402,6 +1404,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         memory_available = False
     if not memory_available:
         hidden |= CHAT_SESSION_TOOL_NAMES
+    try:
+        from app.switches import switch_value
+
+        run_cancel_on = bool(switch_value("agent_run_cancel"))
+    except Exception:  # noqa: BLE001
+        run_cancel_on = False
+    if not run_cancel_on:
+        hidden.add("agent_run_cancel")
     return frozenset(hidden)
 
 
@@ -7411,6 +7421,37 @@ def register_foundation_tools(
                 json=body,
                 headers=headers_fn(),
                 timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, idempotent=True)
+    async def agent_run_cancel(run_id: str) -> dict:
+        """Request a stop of one agent run, by its run id.
+
+        Allowed for the person who started the run, the agent's owner for runs
+        under the owner's own permissions, and an Admin; anyone else, and any
+        agent credential, gets ``404 run_not_found``. ``state`` is ``stopped``
+        (it never reached a runner and is closed), ``requested`` (it was
+        running; a stop was signalled and counts only once confirmed, and its
+        further purchases are refused at once) or ``already_cancelled``.
+        ``409 run_already_finished`` when it finished on its own first,
+        ``409 run_is_chat_turn`` for a chat turn, ``409 feature_disabled`` when
+        the ``agent_run_cancel`` switch is off. ``payments`` lists what the run
+        bought: paid, remaining exposure (signed, not settled), reserved,
+        refused.
+
+        Args:
+            run_id: Run id (from ``agent_runs``).
+
+        Mirrors ``POST /api/v1/agent-runs/{run_id}/cancel`` and
+        ``agnes agent run cancel``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/v1/agent-runs/{_path_segment(run_id)}/cancel",
+                headers=headers_fn(),
+                timeout=60,
             )
             _raise_for_status_with_detail(r)
             return r.json()

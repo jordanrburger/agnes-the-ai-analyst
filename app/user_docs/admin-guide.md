@@ -258,6 +258,19 @@ The card needs the Postgres app-state backend. The same actions are
 available as `agnes admin process restart` and `agnes admin process
 restarts`.
 
+When the Cloud chat provider is `kai-agent` and its engine secret is set,
+**Chat sandboxes — E2B API key** appears in the same page. Paste the E2B key
+there to store it in the secrets vault; it is never shown again. The key takes
+effect after the operator runs `sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply` on the server
+or at the next server boot. The apply restarts only the Kai engine and
+interrupts any turns running at that moment. The **E2B domain** field in the
+same panel picks which of the two E2B endpoints the key's team lives on,
+`e2b.dev` or `e2b-juliett.dev` (EU); "Not set here" keeps the deployment's
+setting. It takes effect the same way. The same settings are available as
+`agnes admin kai e2b-key status|set|clear` and `agnes admin kai e2b-domain
+set`. Storing the key or the domain requires the Postgres app-state backend; on a
+DuckDB-backed instance the save is refused with a message saying so.
+
 To send the instance's traces (model calls, agent turns) to your own
 OpenTelemetry collector, enter its address under **Trace export (OTLP)**
 and store the collector's credential in the **Trace export — auth
