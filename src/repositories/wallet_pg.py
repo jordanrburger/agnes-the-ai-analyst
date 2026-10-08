@@ -229,7 +229,10 @@ def _upsert_open_notice(conn: Connection, notice: NoticeDraft) -> bool:
             " VALUES (:id, :key, :kind, CAST(:recipients AS jsonb), CAST(:payload AS jsonb))"
             " ON CONFLICT (dedupe_key) DO UPDATE SET"
             " payload = n.payload || (EXCLUDED.payload - 'first_observed_at'), updated_at = CURRENT_TIMESTAMP"
-            " WHERE n.resolved_at IS NULL RETURNING (xmax = 0) AS inserted"
+            " WHERE n.resolved_at IS NULL"
+            " AND COALESCE(CAST(n.payload->>'block_number' AS bigint), -1)"
+            " <= COALESCE(CAST(EXCLUDED.payload->>'block_number' AS bigint), -1)"
+            " RETURNING (xmax = 0) AS inserted"
         ),
         {
             "id": _new_id(),

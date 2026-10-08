@@ -267,6 +267,28 @@ def test_an_observation_older_than_the_incident_does_not_clear_it(env):
     assert _open(env) == []
 
 
+def test_an_older_shortfall_reading_never_rewinds_the_incident(env):
+    _started(env, balance=60 * USD)
+    chain = env["chain"]
+    chain.add_block(20)
+    chain.finalized = 5
+    chain.latest = 20
+    _run(env)
+    chain.add_block(10)
+    chain.finalized = 5
+    chain.latest = 10
+    _chain_balance(env, 50 * USD)
+    _run(env)
+    payload = _open(env)[0]["payload"]
+    assert (payload["block_number"], payload["chain_balance_atomic"]) == (20, 60 * USD)
+    chain.add_block(15)
+    chain.finalized = 5
+    chain.latest = 15
+    _chain_balance(env, 100 * USD)
+    _run(env)
+    assert len(_open(env)) == 1
+
+
 def test_an_unknown_observation_does_not_clear_an_incident(env):
     _started(env, balance=60 * USD)
     _run(env)
