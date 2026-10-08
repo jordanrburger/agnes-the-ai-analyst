@@ -1,0 +1,348 @@
+from __future__ import annotations
+
+import os
+from typing import Any, Literal, cast
+
+import yaml  # type: ignore[import-untyped]
+from pydantic import BaseModel
+
+from app.api.server_config_layout import AREAS, CARDS, FIELDS
+
+SettingKind = Literal["text", "integer", "number", "toggle", "select", "list", "map", "json", "secret", "readonly"]
+SettingSource = Literal["default", "changed", "config_file", "env"]
+Effect = Literal["live", "restart", "deploy"]
+
+_MISSING = object()
+
+_REGISTRY_KINDS: dict[str, SettingKind] = {
+    "string": "text",
+    "int": "integer",
+    "float": "number",
+    "bool": "toggle",
+    "select": "select",
+    "array": "list",
+    "map": "map",
+    "secret": "secret",
+    "object": "json",
+}
+
+_SWITCH_KINDS: dict[str, SettingKind] = {"bool": "toggle", "int": "integer", "select": "select"}
+
+_UNREGISTERED_KINDS: dict[str, tuple[SettingKind, list[str] | None]] = {
+    "ai.provider": ("select", ["anthropic", "openai_compat", "vertex"]),
+    "ai.api_key": ("secret", None),
+    "auth.providers": ("list", None),
+    "instance.overview": ("text", None),
+}
+
+_SUMMARY_LIMIT = 120
+
+
+class SettingsArea(BaseModel):
+    id: str
+    name: str
+    about: str
+    operator: bool
+
+
+class SettingsCard(BaseModel):
+    card_id: str
+    title: str
+    area: str
+    group: str
+    items: list[str]
+    href: str
+
+
+class SettingEntry(BaseModel):
+    key: str
+    section: str
+    path: list[str]
+    label: str
+    help: str | None = None
+    area: str
+    group: str
+    essential: int | None = None
+    control: str | None = None
+    option_labels: dict[str, list[str]] | None = None
+    tier: Literal["basic", "advanced"]
+    kind: SettingKind
+    options: list[str] | None = None
+    unit: str | None = None
+    display_scale: int | None = None
+    value: Any = None
+    default: Any = None
+    source: SettingSource
+    env_var: str | None = None
+    locked: bool = False
+    lock_reason: str | None = None
+    effect: Effect
+    needs_confirmation: bool = False
+    secret_set: bool | None = None
+    inactive: bool = False
+    # Whether this page's own override holds the leaf, and what applies once that
+    # override is removed: the static config file's value if it sets one, else the
+    # default. "Reset" only ever removes the override, so the page must say which.
+    overridden: bool = False
+    reset_value: Any = None
+    reset_source: Literal["default", "config_file"] = "default"
+
+
+class ServerConfigSettingsResponse(BaseModel):
+    areas: list[SettingsArea]
+    settings: list[SettingEntry]
+    cards: list[SettingsCard]
+
+
+class ServerConfigUpdateResponse(BaseModel):
+    status: Literal["ok"]
+    restart_required: bool
+    sections_effect: dict[str, Effect]
+    restart_targets: list[str]
+    sections_updated: list[str]
+    diff_count: int
+    danger_fields: list[str]
+
+
+def _dig(tree: Any, path: list[str]) -> Any:
+    node = tree
+    for part in path:
+        if not isinstance(node, dict) or part not in node:
+            return _MISSING
+        node = node[part]
+    return node
+
+
+def _nested(path: list[str], value: Any) -> dict[str, Any]:
+    out: Any = value
+    for part in reversed(path):
+        out = {part: out}
+    return out
+
+
+def _walk_registry(known: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    leaves: dict[str, dict[str, Any]] = {}
+
+    def walk(prefix: list[str], fields: dict[str, Any]) -> None:
+        for name, spec in fields.items():
+            here = [*prefix, name]
+            if spec.get("kind") == "object" and isinstance(spec.get("fields"), dict):
+                walk(here, spec["fields"])
+            else:
+                leaves[".".join(here)] = spec
+
+    for section, fields in known.items():
+        walk([section], fields)
+    return leaves
+
+
+def _option_values(options: Any) -> list[str] | None:
+    if not options:
+        return None
+    return [str(o["value"]) if isinstance(o, dict) and "value" in o else str(o) for o in options]
+
+
+def _kind_from_value(value: Any) -> SettingKind:
+    if isinstance(value, bool):
+        return "toggle"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "number"
+    if isinstance(value, list):
+        return "list"
+    if isinstance(value, dict):
+        return "json"
+    return "text"
+
+
+def _safe_value(kind: SettingKind, value: Any, leaf: str) -> Any:
+    """The value as the page may see it: never a secret, and any value whose key
+    looks like a credential (``*_token``, ``*_password``…) is masked the same way
+    ``GET /api/admin/server-config`` masks it, whatever kind it was given."""
+    from app.api.admin import _redact
+
+    if kind == "secret" or value is _MISSING:
+        return None
+    return _redact(value, leaf)
+
+
+def _summary(tree: Any, path: list[str]) -> str:
+    node = _dig(tree, path)
+    if not isinstance(node, dict) or not node:
+        return "Not set"
+    text = "Keys set: " + ", ".join(sorted(str(k) for k in node))
+    return text if len(text) <= _SUMMARY_LIMIT else text[: _SUMMARY_LIMIT - 1] + "…"
+
+
+def _env_reason(env_var: str) -> str:
+    return f"Set by the {env_var} environment variable"
+
+
+def _load_static_config() -> dict:
+    """The static instance.yaml alone (no overlay), or empty when there is none."""
+    try:
+        from config.loader import load_instance_config
+
+        loaded = load_instance_config()
+    except (FileNotFoundError, ValueError, OSError, yaml.YAMLError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def build_settings_response() -> ServerConfigSettingsResponse:
+    from app.api import admin
+    from app.switches import SWITCHES
+
+    registry = _walk_registry(admin._known_fields_resolved())
+    switches = {tuple(s.config_keys): s for s in SWITCHES if s.config_keys}
+    inventory = {entry["name"]: entry for entry in admin._feature_flags_inventory()}
+    merged = admin._load_current_instance_yaml()
+    overlay = admin._load_raw_overlay()
+    static = _load_static_config()
+    editable = set(admin._EDITABLE_SECTIONS)
+
+    settings: list[SettingEntry] = []
+    for key, meta in FIELDS.items():
+        parts = key.split(".")
+        wildcard = parts[-1] == "*"
+        path = parts[1:-1] if wildcard else parts[1:]
+        section = parts[0]
+        spec = registry.get(key)
+        switch = None if wildcard else switches.get(tuple(parts))
+        in_merged = _dig(merged, parts[:-1] if wildcard else parts)
+        raw_value = in_merged
+
+        options: list[str] | None = None
+        default: Any = None
+        env_var: str | None = None
+        locked = False
+        lock_reason: str | None = None
+        pinned = False
+        secret_set: bool | None = None
+
+        if wildcard:
+            kind: SettingKind = "readonly"
+        elif spec is not None:
+            kind = _REGISTRY_KINDS.get(spec.get("kind", "string"), "text")
+            options = _option_values(spec.get("options"))
+            default = spec.get("default")
+        elif switch is not None:
+            kind = _SWITCH_KINDS.get(switch.kind, "text")
+            options = list(switch.options) or None
+        elif key in _UNREGISTERED_KINDS:
+            kind, options = _UNREGISTERED_KINDS[key]
+        else:
+            kind = _kind_from_value(raw_value) if raw_value is not _MISSING else "text"
+
+        if switch is not None:
+            options = options or (list(switch.options) or None)
+            default = switch.default if default is None else default
+            entry = inventory.get(switch.name)
+            if entry is not None:
+                if "value_label" in entry:
+                    label = entry["value_label"]
+                    raw_value = int(label) if switch.kind == "int" and str(label).lstrip("-").isdigit() else label
+                else:
+                    raw_value = entry["effective"]
+                source_hint = entry["source"]
+                if source_hint == "env":
+                    pinned = True
+                    env_var = switch.env_var
+                if not entry["editable"]:
+                    locked = True
+                    lock_reason = entry["lock_reason"] or "Not editable here"
+        if spec is not None and spec.get("env_locked"):
+            pinned = True
+            env_var = spec.get("env_var")
+            raw_value = spec.get("default")
+
+        if wildcard and section == "auth" and path == ["google"] and os.environ.get("GOOGLE_CLIENT_ID"):
+            pinned = True
+            env_var = "GOOGLE_CLIENT_ID"
+
+        if pinned and env_var:
+            locked = True
+            lock_reason = _env_reason(env_var)
+
+        if section not in editable and not locked:
+            locked = True
+            lock_reason = "Not editable from this page"
+
+        if wildcard:
+            value: Any = "Set by the server environment" if pinned else _summary(merged, parts[:-1])
+            if not locked:
+                locked = True
+                lock_reason = "Not editable on this page"
+        else:
+            if raw_value is _MISSING:
+                raw_value = default
+            value = _safe_value(kind, raw_value, parts[-1])
+
+        if kind == "secret":
+            secret_set = admin._is_meaningfully_set(None if in_merged is _MISSING else in_merged)
+            default = None
+
+        overridden = not wildcard and _dig(overlay, parts) is not _MISSING
+        in_static = _MISSING if wildcard else _dig(static, parts)
+        reset_source: Literal["default", "config_file"] = "config_file" if in_static is not _MISSING else "default"
+        reset_raw = in_static if in_static is not _MISSING else default
+
+        if pinned:
+            source: SettingSource = "env"
+        elif _dig(overlay, parts[:-1] if wildcard else parts) is not _MISSING:
+            source = "changed"
+        elif in_merged is not _MISSING and in_merged not in (None, "", [], {}):
+            source = "config_file"
+        else:
+            source = "default"
+
+        patch = _nested(path, True) if path else {}
+        effect = admin._effect_for_section(section, patch)
+        danger_fields = admin._DANGER_FIELDS.get(section, ())
+        needs_confirmation = section in admin._DANGER_SECTIONS or (bool(path) and path[0] in danger_fields)
+
+        settings.append(
+            SettingEntry(
+                key=key,
+                section=section,
+                path=path,
+                label=meta["label"],
+                help=meta.get("help"),
+                area=meta["area"],
+                group=meta["group"],
+                essential=meta.get("essential"),
+                control=meta.get("control"),
+                option_labels=meta.get("option_labels"),
+                tier=cast(Literal["basic", "advanced"], meta["tier"]),
+                kind=kind,
+                options=options,
+                unit=meta.get("unit"),
+                display_scale=meta.get("display_scale"),
+                value=value,
+                default=_safe_value(kind, default, parts[-1]) if default is not None else None,
+                source=source,
+                env_var=env_var,
+                locked=locked,
+                lock_reason=lock_reason,
+                effect=cast(Effect, effect),
+                needs_confirmation=needs_confirmation,
+                secret_set=secret_set,
+                inactive=bool(meta.get("inactive", False)),
+                overridden=overridden,
+                reset_value=None if kind == "secret" or reset_raw is None else _safe_value(kind, reset_raw, parts[-1]),
+                reset_source=reset_source,
+            )
+        )
+
+    cards = [
+        SettingsCard(
+            **card,
+            href="/admin/initial-workspace"
+            if card["card_id"] == "iw-section"
+            else f"/admin/server-config#{card['card_id']}",
+        )
+        for card in CARDS
+    ]
+    areas = [SettingsArea(**area) for area in AREAS]
+    return ServerConfigSettingsResponse(areas=areas, settings=settings, cards=cards)

@@ -1143,6 +1143,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/registry/{table_id}/policy/revisions": "access_policy.revisions_view",
     "GET /api/admin/server-config": "server_config.read",
     "GET /api/admin/server-config/overlay": "server_config.read",
+    "GET /api/admin/server-config/history": "server_config.read",
+    "GET /api/admin/server-config/overview": "server_config.read",
+    "GET /api/admin/server-config/settings": "server_config.read",
     # Same fold the /admin/data-sources template inlines at render time, for
     # the page's own repaint — no data content, secrets, or other users' data.
     "GET /api/admin/source-pipelines": "exempt:ui_support",
@@ -1951,6 +1954,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/semantic-layer": "exempt:ui_support",
     "GET /admin/semantic-sources": "exempt:ui_support",
     "GET /admin/server-config": "exempt:ui_support",
+    "GET /admin/server-config-next": "exempt:ui_support",
+    "GET /admin/server-config-next/history": "exempt:ui_support",
+    "GET /admin/server-config-next/{area}": "exempt:ui_support",
     "GET /admin/session-analysis": "exempt:ui_support",
     "GET /admin/sessions": "exempt:ui_support",
     "GET /admin/sessions/{username}/{session_file}": "exempt:ui_support",

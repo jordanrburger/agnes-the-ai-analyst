@@ -1,0 +1,457 @@
+"""Overview and history read models behind the redesigned Server config page."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from app.api.server_config_layout import AREAS, CARDS, FIELDS
+from app.api.server_config_overview import (
+    HISTORY_ACTIONS,
+    build_history_response,
+    compute_pending_restart,
+)
+
+OVERVIEW_URL = "/api/admin/server-config/overview"
+HISTORY_URL = "/api/admin/server-config/history"
+
+
+def _auth(seeded_app) -> dict:
+    return {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+
+
+def _overview(seeded_app) -> dict:
+    response = seeded_app["client"].get(OVERVIEW_URL, headers=_auth(seeded_app))
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _attention(body: dict) -> dict[str, dict]:
+    return {item["id"]: item for item in body["attention"]}
+
+
+@pytest.fixture
+def quiet(monkeypatch):
+    """A healthy baseline: restricted sign-in, AI key, email, no pending restart."""
+    monkeypatch.setattr("app.auth.providers.google.is_available", lambda: True)
+    monkeypatch.setattr("app.instance_config.get_allowed_domains", lambda: ["example.com"])
+    monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: True)
+    monkeypatch.setattr("app.auth._common.smtp_configured", lambda: True)
+    monkeypatch.setattr("app.web.router._keboola_credentialed", lambda: False)
+    monkeypatch.setattr("app.web.router._bigquery_credentialed", lambda: False)
+    monkeypatch.setattr("app.api.server_config_overview._slack_connected", lambda: False)
+    monkeypatch.delenv("AGNES_CHAT_ENABLED", raising=False)
+
+
+def _row(action, params, *, minutes_ago=1, user_id="u1", row_id="r1"):
+    return {
+        "id": row_id,
+        "timestamp": datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=minutes_ago),
+        "user_id": user_id,
+        "action": action,
+        "params": params,
+    }
+
+
+# -- auth ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("url", [OVERVIEW_URL, HISTORY_URL])
+def test_requires_auth_and_admin(seeded_app, url):
+    client = seeded_app["client"]
+    assert client.get(url).status_code == 401
+    analyst = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
+    assert client.get(url, headers=analyst).status_code == 403
+
+
+# -- attention checks --------------------------------------------------------
+
+
+def test_healthy_instance_has_nothing_needing_attention(seeded_app, quiet):
+    assert _overview(seeded_app)["attention"] == []
+
+
+def test_signin_open_only_when_google_is_on_and_no_domain(seeded_app, quiet, monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_allowed_domains", list)
+    body = _overview(seeded_app)
+    item = _attention(body)["signin_open"]
+    assert item["severity"] == "bad" and item["area"] == "access" and item["target"] == "auth.allowed_domain"
+    assert body["areas"]["access"] == {"status": "bad", "summary": "Open to any Google account"}
+    monkeypatch.setattr("app.auth.providers.google.is_available", lambda: False)
+    assert "signin_open" not in _attention(_overview(seeded_app))
+
+
+def test_ai_key_missing(seeded_app, quiet, monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: False)
+    body = _overview(seeded_app)
+    assert _attention(body)["ai_key_missing"]["severity"] == "bad"
+    assert body["areas"]["ai"] == {"status": "bad", "summary": "AI key missing"}
+    steps = {s["id"]: s for s in body["setup"]}
+    assert steps["ai_key"]["done"] is False
+
+
+def test_email_relay_warning(seeded_app, quiet, monkeypatch):
+    monkeypatch.setattr("app.auth._common.smtp_configured", lambda: False)
+    body = _overview(seeded_app)
+    assert _attention(body)["email_relay"]["severity"] == "warn"
+    assert "Email can't send" in body["areas"]["integrations"]["summary"]
+
+
+def test_a_failing_check_is_reported_not_raised(seeded_app, quiet, monkeypatch):
+    def broken():
+        raise RuntimeError("relay probe exploded")
+
+    monkeypatch.setattr("app.auth._common.smtp_configured", broken)
+    body = _overview(seeded_app)
+    item = _attention(body)["unchecked_email"]
+    assert item["severity"] == "warn"
+    assert item["text"].startswith("Couldn't check email")
+    # An unknown result is not reported as broken email either.
+    assert "email_relay" not in _attention(body)
+
+
+def test_google_excluded_from_providers_is_not_open_sign_in(seeded_app, quiet, monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_allowed_domains", list)
+    monkeypatch.setattr("app.auth.provider_registry.provider_allowed", lambda name: name != "google")
+    assert "signin_open" not in _attention(_overview(seeded_app))
+
+
+def test_chat_without_key_warns_and_chat_off_does_not(seeded_app, quiet, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert "chat_no_key" not in _attention(_overview(seeded_app))
+    monkeypatch.setenv("AGNES_CHAT_ENABLED", "1")
+    body = _overview(seeded_app)
+    assert _attention(body)["chat_no_key"]["target"] == "card:chat-section"
+    assert body["areas"]["chat"] == {"status": "warn", "summary": "On, but has no key"}
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-key-value")
+    body = _overview(seeded_app)
+    assert "chat_no_key" not in _attention(body)
+    assert body["areas"]["chat"] == {"status": "ok", "summary": "On"}
+    assert {s["id"]: s["done"] for s in body["setup"]}["chat_on"] is True
+
+
+def test_attention_targets_exist_in_the_layout(seeded_app, monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_allowed_domains", list)
+    monkeypatch.setattr("app.auth.providers.google.is_available", lambda: True)
+    monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: False)
+    monkeypatch.setattr("app.auth._common.smtp_configured", lambda: False)
+    monkeypatch.setenv("AGNES_CHAT_ENABLED", "1")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    body = _overview(seeded_app)
+    card_ids = {c["card_id"] for c in CARDS}
+    targets = [i["target"] for i in body["attention"]] + [s["target"] for s in body["setup"]]
+    assert len(body["attention"]) == 4
+    for target in targets:
+        assert target in FIELDS or target.removeprefix("card:") in card_ids, target
+
+
+# -- area summaries and setup -------------------------------------------------
+
+
+def test_every_area_has_a_status(seeded_app, quiet):
+    body = _overview(seeded_app)
+    assert set(body["areas"]) == {a["id"] for a in AREAS}
+    for area in body["areas"].values():
+        assert area["status"] in ("ok", "warn", "bad", "off")
+        assert area["summary"]
+
+
+def test_access_summary_counts_domains(seeded_app, quiet, monkeypatch):
+    assert _overview(seeded_app)["areas"]["access"]["summary"] == "1 domain allowed"
+    monkeypatch.setattr("app.instance_config.get_allowed_domains", lambda: ["a.com", "b.com"])
+    assert _overview(seeded_app)["areas"]["access"]["summary"] == "2 domains allowed"
+
+
+def test_data_area_and_setup_step_follow_the_connection_probes(seeded_app, quiet, monkeypatch):
+    body = _overview(seeded_app)
+    assert body["areas"]["data"] == {"status": "off", "summary": "No data source connected"}
+    assert {s["id"]: s["done"] for s in body["setup"]}["data_source"] is False
+    monkeypatch.setattr("app.web.router._keboola_credentialed", lambda: True)
+    body = _overview(seeded_app)
+    # Address and key present is "set up"; only the card's test can say it works.
+    assert body["areas"]["data"] == {"status": "ok", "summary": "Keboola set up"}
+    monkeypatch.setattr("app.web.router._bigquery_credentialed", lambda: True)
+    assert _overview(seeded_app)["areas"]["data"]["summary"] == "Keboola and BigQuery set up"
+
+
+def test_a_chosen_but_unconnected_source_needs_attention(seeded_app, quiet, monkeypatch):
+    real = __import__("app.instance_config", fromlist=["get_value"]).get_value
+
+    def chosen(*path, default=None):
+        return "keboola" if path == ("data_source", "type") else real(*path, default=default)
+
+    monkeypatch.setattr("app.instance_config.get_value", chosen)
+    item = _attention(_overview(seeded_app))["data_not_connected"]
+    assert item["severity"] == "warn"
+    assert item["area"] == "data"
+    assert item["target"] == "card:source-keboola"
+    monkeypatch.setattr("app.web.router._keboola_credentialed", lambda: True)
+    assert "data_not_connected" not in _attention(_overview(seeded_app))
+
+
+def test_slack_connected_shows_in_integrations(seeded_app, quiet, monkeypatch):
+    monkeypatch.setattr("app.api.server_config_overview._slack_connected", lambda: True)
+    assert _overview(seeded_app)["areas"]["integrations"] == {"status": "ok", "summary": "Slack connected"}
+
+
+def test_privacy_summary_for_forever_and_days(seeded_app, quiet, monkeypatch):
+    assert _overview(seeded_app)["areas"]["privacy"]["summary"] == "Conversations kept forever"
+    assert "retention_forever" not in _attention(_overview(seeded_app))
+    real = __import__("app.instance_config", fromlist=["get_value"]).get_value
+
+    def fake(*keys, default=None):
+        return 30 if keys == ("retention", "session_transcripts_days") else real(*keys, default=default)
+
+    monkeypatch.setattr("app.instance_config.get_value", fake)
+    assert _overview(seeded_app)["areas"]["privacy"] == {"status": "ok", "summary": "Conversations kept 30 days"}
+
+
+def test_setup_has_six_steps_and_a_default_spend_limit_is_not_done(seeded_app, quiet):
+    steps = _overview(seeded_app)["setup"]
+    assert [s["id"] for s in steps] == [
+        "branding",
+        "data_source",
+        "signin_restricted",
+        "ai_key",
+        "spend_limit",
+        "chat_on",
+    ]
+    done = {s["id"]: s["done"] for s in steps}
+    # The built-in default doesn't count as someone having set a limit.
+    assert done["spend_limit"] is False
+    assert done["signin_restricted"] is True
+    assert done["chat_on"] is False
+    assert {s["area"] for s in steps} <= {a["id"] for a in AREAS}
+
+
+def test_costs_summary_shows_the_daily_cap(seeded_app, quiet):
+    assert _overview(seeded_app)["areas"]["costs"]["summary"] == "$20 per person a day"
+
+
+# -- pending restart ---------------------------------------------------------
+
+
+_STARTED = datetime.now(UTC) - timedelta(hours=1)
+
+
+def _diff(*items):
+    return {"diff": [{"path": p, "before": b, "after": a} for p, b, a in items]}
+
+
+def test_pending_restart_from_a_postgres_style_dict_row():
+    rows = [_row("instance_config.update", _diff(("chat.enabled", False, True)))]
+    pending = compute_pending_restart(rows, _STARTED)
+    assert [(p.key, p.label, p.area) for p in pending] == [("chat.enabled", FIELDS["chat.enabled"]["label"], "chat")]
+    assert pending[0].saved_by == "Unknown"
+
+
+def test_pending_restart_from_a_duckdb_style_json_string_row():
+    rows = [_row("instance_config.update", json.dumps(_diff(("auth.allowed_domain", "", "example.com"))))]
+    assert [p.key for p in compute_pending_restart(rows, _STARTED)] == ["auth.allowed_domain"]
+
+
+def test_live_changes_and_old_saves_are_not_pending():
+    rows = [
+        _row("instance_config.update", _diff(("instance.name", "A", "B"))),
+        _row("instance_config.update", _diff(("auth.allowed_domain", "", "x.com")), minutes_ago=24 * 60),
+    ]
+    assert compute_pending_restart(rows, _STARTED) == []
+
+
+def test_pending_restart_keeps_the_latest_save_per_key():
+    rows = [  # newest first, like the repository returns them
+        _row("instance_config.update", _diff(("auth.allowed_domain", "a.com", "b.com")), minutes_ago=1, row_id="new"),
+        _row("instance_config.update", _diff(("auth.allowed_domain", "", "a.com")), minutes_ago=30, row_id="old"),
+    ]
+    pending = compute_pending_restart(rows, _STARTED)
+    assert len(pending) == 1
+    assert datetime.fromisoformat(pending[0].saved_at) > datetime.now(UTC) - timedelta(minutes=5)
+    assert pending[0].targets == ["api"]
+
+
+def test_a_change_saved_back_to_the_running_value_is_not_pending():
+    rows = [
+        _row("instance_config.update", _diff(("auth.allowed_domain", "a.com", None)), minutes_ago=1),
+        _row("instance_config.update", _diff(("auth.allowed_domain", "", "a.com")), minutes_ago=30),
+    ]
+    assert compute_pending_restart(rows, _STARTED) == []
+
+
+def test_worker_changes_saved_before_the_api_started_stay_pending_with_restart_acks(monkeypatch):
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+
+    class NoRequests:
+        def list_recent(self, *, limit):
+            return []
+
+    monkeypatch.setattr("src.repositories.process_restart_requests_repo", lambda: NoRequests())
+    before_start = _STARTED - timedelta(minutes=10)
+    minutes = int((datetime.now(UTC) - before_start).total_seconds() // 60)
+    rows = [_row("instance_config.update", _diff(("data_source.type", "local", "keboola")), minutes_ago=minutes)]
+    # An API restart alone doesn't apply a scheduler/worker setting.
+    pending = compute_pending_restart(rows, _STARTED, acks=True)
+    assert [p.targets for p in pending] == [["scheduler", "worker"]]
+    # Without acks (all-in-one server) the API's start covers it.
+    assert compute_pending_restart(rows, _STARTED) == []
+
+
+def test_chat_key_update_is_pending():
+    pending = compute_pending_restart([_row("chat.secrets.update", {"changed": ["anthropic_api_key"]})], _STARTED)
+    assert [(p.key, p.label, p.area) for p in pending] == [("card:chat-section", "Chat key", "chat")]
+
+
+def test_pending_restart_drops_items_acknowledged_as_restarting(monkeypatch):
+    class FakeRepo:
+        def list_recent(self, *, limit):
+            at = (datetime.now(UTC) + timedelta(minutes=1)).isoformat()
+            return [{"target": t, "requested_at": at, "acks": [{"outcome": "restarting"}]} for t in ("api", "gateway")]
+
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr("src.repositories.process_restart_requests_repo", lambda: FakeRepo())
+    rows = [_row("instance_config.update", _diff(("chat.enabled", False, True)))]
+    assert compute_pending_restart(rows, _STARTED) == []
+
+
+def test_pending_restart_is_kept_on_duckdb(monkeypatch):
+    monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+    rows = [_row("instance_config.update", _diff(("chat.enabled", False, True)))]
+    assert len(compute_pending_restart(rows, _STARTED)) == 1
+
+
+def test_restart_block_on_duckdb_cannot_restart_and_a_saved_change_shows_up(seeded_app, quiet, monkeypatch):
+    from src.repositories import audit_repo, use_pg
+
+    if use_pg():
+        pytest.skip("DuckDB-only expectation")
+    audit_repo().log(
+        user_id="admin1",
+        action="instance_config.update",
+        resource="instance.yaml",
+        params=_diff(("chat.enabled", False, True)),
+    )
+    body = _overview(seeded_app)
+    restart = body["restart"]
+    assert restart["can_restart"] is False
+    assert restart["reason"]
+    assert restart["last_started_at"]
+    assert [p["key"] for p in restart["pending"]] == ["chat.enabled"]
+    assert body["areas"]["server"] == {"status": "warn", "summary": "Restart needed"}
+    assert body["areas"]["chat"]["summary"] in ("On after restart", "Off after restart")
+
+
+def test_overview_is_audited_as_a_server_config_read(seeded_app, quiet):
+    from src.repositories import audit_repo
+
+    _overview(seeded_app)
+    rows, _ = audit_repo().query(action="server_config.read", limit=20)
+    assert any("overview" in str(r.get("params")) for r in rows)
+
+
+# -- history -------------------------------------------------------------------
+
+
+def _log(action, params, user_id=None):
+    from src.repositories import audit_repo
+
+    audit_repo().log(user_id=user_id, action=action, resource="instance.yaml", params=params)
+
+
+def _history(seeded_app, **query) -> list[dict]:
+    response = seeded_app["client"].get(HISTORY_URL, params=query, headers=_auth(seeded_app))
+    assert response.status_code == 200, response.text
+    return response.json()["entries"]
+
+
+def test_history_formats_config_diffs_with_layout_labels(seeded_app):
+    _log(
+        "instance_config.update",
+        _diff(
+            ("chat.enabled", False, True),
+            ("instance.name", "Old", "New Co"),
+            ("auth.allowed_domain", "", "example.com"),
+            ("auth.keboola.client_secret", "***", "***"),
+        ),
+    )
+    entries = _history(seeded_app)
+    assert len(entries) == 1
+    items = entries[0]["items"]
+    assert f"{FIELDS['chat.enabled']['label']}: off → on" in items
+    assert f"{FIELDS['instance.name']['label']}: Old → New Co" in items
+    assert f"{FIELDS['auth.allowed_domain']['label']}: not set → example.com" in items
+    assert f"{FIELDS['auth.keboola.client_secret']['label']}: updated" in items
+    # One save touching several areas has no single area.
+    assert entries[0]["area"] is None
+    assert entries[0]["at"]
+
+
+def test_history_card_actions_use_fixed_phrases(seeded_app):
+    _log("slack.secret.set", {})
+    _log("chat.secrets.update", {"changed": ["anthropic_api_key"]})
+    _log("process.restart.request", {"target": "worker"})
+    _log("slack.secret.read", {})  # reads are not changes
+    items = [i for e in _history(seeded_app) for i in e["items"]]
+    assert "Slack secret: updated" in items
+    assert "Chat key: updated" in items
+    assert "Restart requested: worker" in items
+    assert len(items) == 3
+
+
+def test_history_area_filter_and_limit(seeded_app):
+    _log("slack.secret.set", {})
+    _log("instance_config.update", _diff(("instance.name", "A", "B")))
+    _log("chat.secrets.update", {"changed": ["anthropic_api_key"]})
+    assert {e["area"] for e in _history(seeded_app, area="integrations")} == {"integrations"}
+    assert {e["area"] for e in _history(seeded_app, area="look")} == {"look"}
+    assert _history(seeded_app, area="privacy") == []
+    assert len(_history(seeded_app)) == 3
+    assert len(_history(seeded_app, limit=2)) == 2
+
+
+def test_history_skips_saves_with_no_changes(seeded_app):
+    _log("instance_config.update", {"diff": [], "diff_count": 0})
+    assert _history(seeded_app) == []
+
+
+def test_history_resolves_who_from_the_users_table(seeded_app):
+    _log("slack.secret.set", {}, user_id=seeded_app.get("admin_id"))
+    entries = _history(seeded_app)
+    assert entries[0]["who"]
+
+
+def test_history_actions_cover_the_card_actions():
+    assert "instance_config.update" in HISTORY_ACTIONS
+    assert "process.restart.request" in HISTORY_ACTIONS
+    assert all(not a.endswith((".read", ".test")) for a in HISTORY_ACTIONS)
+
+
+def test_history_builder_works_through_the_repository_factory(seeded_app):
+    _log("jira.secret.clear", {})
+    assert build_history_response().entries[0].items == ["Jira secret: removed"]
+
+
+def test_history_is_audited_as_a_server_config_read(seeded_app):
+    from src.repositories import audit_repo
+
+    _history(seeded_app)
+    rows, _ = audit_repo().query(action="server_config.read", limit=20)
+    assert any("history" in str(r.get("params")) for r in rows)
+
+
+def test_a_key_saved_on_the_page_counts_as_an_ai_key(seeded_app, quiet, monkeypatch):
+    # The AI features read ai.api_key before the environment, so a saved key is not "missing".
+    monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: False)
+    real = __import__("app.instance_config", fromlist=["get_value"]).get_value
+
+    def saved(*path, default=None):
+        return "sk-ant-saved" if path == ("ai", "api_key") else real(*path, default=default)
+
+    monkeypatch.setattr("app.instance_config.get_value", saved)
+    assert "ai_key_missing" not in _attention(_overview(seeded_app))
+
+    def env_ref(*path, default=None):
+        return "${UNSET_VAR}" if path == ("ai", "api_key") else real(*path, default=default)
+
+    monkeypatch.setattr("app.instance_config.get_value", env_ref)
+    assert "ai_key_missing" in _attention(_overview(seeded_app))

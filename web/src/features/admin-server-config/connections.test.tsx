@@ -1,0 +1,278 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
+import { describe, expect, it, vi } from 'vitest'
+import type {
+  ChatReadiness,
+  DatasourceSecrets,
+  OverviewResponse,
+  ServerConfigApi,
+  SettingsResponse,
+} from './api'
+import { AreaConnections } from './connections'
+
+function settings(type: string, stackUrl = ''): SettingsResponse {
+  const s = (key: string, value: unknown) =>
+    ({ key, value }) as unknown as SettingsResponse['settings'][number]
+  return {
+    areas: [],
+    settings: [s('data_source.type', type), s('data_source.keboola.stack_url', stackUrl)],
+    cards: [
+      {
+        card_id: 'cfg-s-data_source',
+        title: 'Data source',
+        area: 'data',
+        group: 'Keboola',
+        items: [],
+        href: '#',
+      },
+      {
+        card_id: 'chat-section',
+        title: 'Cloud chat',
+        area: 'chat',
+        group: 'Chat',
+        items: [],
+        href: '#',
+      },
+      {
+        card_id: 'slack-secrets-section',
+        title: 'Slack bot secrets',
+        area: 'chat',
+        group: 'Slack',
+        items: [],
+        href: '/slack',
+      },
+    ],
+  }
+}
+
+function readiness(
+  over: Partial<ChatReadiness> = {},
+  key = { set: false, required: true },
+): ChatReadiness {
+  return {
+    enabled: true,
+    provider: 'kai-agent',
+    llm_provider: 'anthropic',
+    secrets: { anthropic_api_key: key },
+    missing: key.required && !key.set ? ['anthropic_api_key'] : [],
+    ready: false,
+    unmetered_caps: [],
+    llm_runtime: null,
+    ...over,
+  }
+}
+
+const OVERVIEW = {
+  attention: [],
+  signin_methods: [],
+  areas: {},
+  setup: [],
+  restart: { can_restart: false, reason: null, last_started_at: '', pending: [] },
+} as unknown as OverviewResponse
+
+const NO_SECRETS: DatasourceSecrets = {
+  can_store_secrets: true,
+  secrets: [
+    { name: 'KEBOOLA_STORAGE_TOKEN', source: 'unset', has_value: false },
+    { name: 'BIGQUERY_SERVICE_ACCOUNT_JSON', source: 'unset', has_value: false },
+  ],
+}
+
+function client(over: Partial<ServerConfigApi> = {}): ServerConfigApi {
+  return {
+    chatReadiness: vi.fn().mockResolvedValue(readiness()),
+    overview: vi.fn().mockResolvedValue(OVERVIEW),
+    datasourceSecrets: vi.fn().mockResolvedValue(NO_SECRETS),
+    testKeboola: vi.fn(),
+    testBigQuery: vi.fn(),
+    testChatKey: vi.fn(),
+    ...over,
+  } as unknown as ServerConfigApi
+}
+
+function renderIn(ui: ReactNode) {
+  const rootRoute = createRootRoute({ component: () => <>{ui}</> })
+  const router = createRouter({
+    routeTree: rootRoute,
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+}
+
+function aiSettings(over: Record<string, unknown> = {}): SettingsResponse {
+  const base = settings('keboola')
+  return {
+    ...base,
+    settings: [
+      ...base.settings,
+      { key: 'ai.provider', value: 'anthropic' } as unknown as SettingsResponse['settings'][number],
+      {
+        key: 'ai.api_key',
+        value: null,
+        secret_set: true,
+        source: 'changed',
+        locked: false,
+        ...over,
+      } as unknown as SettingsResponse['settings'][number],
+    ],
+  }
+}
+
+describe('AreaConnections', () => {
+  it('never calls a saved AI key working until a test passes', async () => {
+    const testAiKey = vi
+      .fn()
+      .mockResolvedValue({
+        ok: false,
+        text: 'The provider rejected the credentials in the AI settings.',
+      })
+    renderIn(<AreaConnections data={aiSettings()} area="ai" client={client({ testAiKey })} />)
+    expect(await screen.findByText('Key saved, not tested')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Test the key' }))
+    expect(await screen.findByText(/rejected the credentials/)).toBeInTheDocument()
+    expect(screen.getByText('Test failed')).toBeInTheDocument()
+  })
+
+  it('asks for an AI key when none is saved', async () => {
+    renderIn(
+      <AreaConnections data={aiSettings({ secret_set: false })} area="ai" client={client()} />,
+    )
+    expect(await screen.findByText('No key yet')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Test the key' })).toBeDisabled()
+  })
+
+  it('says chat cannot answer when it is on without a key, and keeps other classic links', async () => {
+    renderIn(<AreaConnections data={settings('keboola')} area="chat" client={client()} />)
+    expect(await screen.findByText("Missing, chat can't answer")).toBeInTheDocument()
+    expect(screen.getByText('Still on the classic settings page for now')).toBeInTheDocument()
+    // The rebuilt card replaces its classic link instead of showing both.
+    const links = screen.getAllByRole('link', { name: /Open classic settings/ })
+    expect(links).toHaveLength(1)
+    expect(links[0]).toHaveAttribute('href', '/slack')
+  })
+
+  it('needs no key when chat signs in another way, and can still test', async () => {
+    const c = client({
+      chatReadiness: vi.fn().mockResolvedValue(readiness({}, { set: false, required: false })),
+    })
+    renderIn(<AreaConnections data={settings('keboola')} area="chat" client={c} />)
+    expect(await screen.findByText('No key needed')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Anthropic key for chat')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Manage' }))
+    expect(screen.getByRole('button', { name: 'Test chat' })).toBeEnabled()
+  })
+
+  it('names other things chat is missing', async () => {
+    const c = client({
+      chatReadiness: vi
+        .fn()
+        .mockResolvedValue(
+          readiness({ missing: ['kai_host_jwt_secret'] }, { set: true, required: true }),
+        ),
+    })
+    renderIn(<AreaConnections data={settings('keboola')} area="chat" client={c} />)
+    expect(await screen.findByText('Chat is missing something')).toBeInTheDocument()
+    expect(screen.getByText(/the chat engine secret on the server/)).toBeInTheDocument()
+  })
+
+  it('says a new chat key waits for a restart', async () => {
+    const c = client({
+      chatReadiness: vi
+        .fn()
+        .mockResolvedValue(readiness({ enabled: false }, { set: true, required: false })),
+      overview: vi.fn().mockResolvedValue({
+        ...OVERVIEW,
+        restart: {
+          ...OVERVIEW.restart,
+          pending: [
+            {
+              key: 'card:chat-section',
+              label: 'Chat key',
+              area: 'chat',
+              saved_at: '',
+              saved_by: '',
+              targets: [],
+            },
+          ],
+        },
+      }),
+    })
+    renderIn(<AreaConnections data={settings('keboola')} area="chat" client={c} />)
+    expect(await screen.findByText('Saved, applies after restart')).toBeInTheDocument()
+  })
+
+  it('shows both sources, the main one first, with what it still needs', async () => {
+    renderIn(<AreaConnections data={settings('keboola')} area="data" client={client()} />)
+    expect(await screen.findByText('Keboola (main data source)')).toBeInTheDocument()
+    expect(screen.getByText('BigQuery')).toBeInTheDocument()
+    expect(screen.getByText('Keboola address missing')).toBeInTheDocument()
+    const keboola = document.getElementById('card-source-keboola') as HTMLElement
+    expect(within(keboola).getByRole('button', { name: 'Test connection' })).toBeDisabled()
+    expect(within(keboola).getByText('Add the Keboola address first.')).toBeInTheDocument()
+  })
+
+  it('never calls an untested source working, and tests it on request', async () => {
+    const testKeboola = vi
+      .fn()
+      .mockResolvedValue({ ok: true, text: 'Agnes reached Keboola and can see 3 buckets.' })
+    const c = client({
+      testKeboola,
+      datasourceSecrets: vi.fn().mockResolvedValue({
+        can_store_secrets: true,
+        secrets: [{ name: 'KEBOOLA_STORAGE_TOKEN', source: 'vault', has_value: true }],
+      }),
+    })
+    renderIn(
+      <AreaConnections
+        data={settings('keboola', 'https://connection.example.com')}
+        area="data"
+        client={c}
+      />,
+    )
+    expect(await screen.findByText('Key saved, not tested')).toBeInTheDocument()
+    const keboola = document.getElementById('card-source-keboola') as HTMLElement
+    await userEvent.click(within(keboola).getByRole('button', { name: 'Test connection' }))
+    expect(await screen.findByText(/can see 3 buckets/)).toBeInTheDocument()
+    expect(within(keboola).getByText('Working')).toBeInTheDocument()
+  })
+
+  it('says when no main source is chosen yet', async () => {
+    renderIn(<AreaConnections data={settings('local')} area="data" client={client()} />)
+    expect(await screen.findByText(/No main data source is chosen yet/)).toBeInTheDocument()
+  })
+
+  it('explains a key set on the server instead of offering a field', async () => {
+    const c = client({
+      datasourceSecrets: vi.fn().mockResolvedValue({
+        can_store_secrets: true,
+        secrets: [{ name: 'KEBOOLA_STORAGE_TOKEN', source: 'env', has_value: true }],
+      }),
+    })
+    renderIn(<AreaConnections data={settings('keboola')} area="data" client={c} />)
+    await screen.findByText('Keboola (main data source)')
+    const keboola = document.getElementById('card-source-keboola') as HTMLElement
+    expect(
+      within(keboola).getByText(/Set on the server \(KEBOOLA_STORAGE_TOKEN\)/),
+    ).toBeInTheDocument()
+  })
+
+  it('says when the keys could not be loaded', async () => {
+    const c = client({ datasourceSecrets: vi.fn().mockRejectedValue(new Error('boom')) })
+    renderIn(<AreaConnections data={settings('keboola')} area="data" client={c} />)
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load the data source keys")
+  })
+})

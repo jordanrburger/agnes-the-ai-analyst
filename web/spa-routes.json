@@ -78,6 +78,34 @@
       "admin": true
     },
     {
+      "path": "/admin/server-config-next",
+      "spa": true,
+      "title": "Server config",
+      "chrome": "admin",
+      "guard": "server_config_redesign",
+      "admin": true,
+      "legacy": false
+    },
+    {
+      "path": "/admin/server-config-next/history",
+      "spa": true,
+      "title": "Server config history",
+      "chrome": "admin",
+      "guard": "server_config_redesign",
+      "admin": true,
+      "legacy": false
+    },
+    {
+      "path": "/admin/server-config-next/{area}",
+      "entity": "server_config_area",
+      "spa": true,
+      "title": "Server config",
+      "chrome": "admin",
+      "guard": "server_config_redesign",
+      "admin": true,
+      "legacy": false
+    },
+    {
       "path": "/admin/studio",
       "spa": true,
       "legacy": false,

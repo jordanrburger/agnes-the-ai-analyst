@@ -44,6 +44,9 @@ import { Route as WalletReconciliationRouteImport } from './routes/wallet/reconc
 import { Route as WalletSettingsRouteImport } from './routes/wallet/settings'
 import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-packages/index'
 import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/data-packages/$package_id'
+import { Route as AdminServerConfigNextIndexRouteImport } from './routes/admin/server-config-next/index'
+import { Route as AdminServerConfigNextAreaRouteImport } from './routes/admin/server-config-next/$area'
+import { Route as AdminServerConfigNextHistoryRouteImport } from './routes/admin/server-config-next/history'
 import { Route as AdminStoreIndexRouteImport } from './routes/admin/store/index'
 import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
 import { Route as AdminStudioIndexRouteImport } from './routes/admin/studio/index'
@@ -244,6 +247,24 @@ const AdminDataPackagesPackage_idRoute =
     path: '/admin/data-packages/$package_id',
     getParentRoute: () => rootRouteImport,
   } as any)
+const AdminServerConfigNextIndexRoute =
+  AdminServerConfigNextIndexRouteImport.update({
+    id: '/admin/server-config-next/',
+    path: '/admin/server-config-next/',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const AdminServerConfigNextAreaRoute =
+  AdminServerConfigNextAreaRouteImport.update({
+    id: '/admin/server-config-next/$area',
+    path: '/admin/server-config-next/$area',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const AdminServerConfigNextHistoryRoute =
+  AdminServerConfigNextHistoryRouteImport.update({
+    id: '/admin/server-config-next/history',
+    path: '/admin/server-config-next/history',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AdminStoreIndexRoute = AdminStoreIndexRouteImport.update({
   id: '/admin/store/',
   path: '/admin/store/',
@@ -396,6 +417,8 @@ export interface FileRoutesByFullPath {
   '/documentation/': typeof DocumentationIndexRoute
   '/wallet/': typeof WalletIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
+  '/admin/server-config-next/$area': typeof AdminServerConfigNextAreaRoute
+  '/admin/server-config-next/history': typeof AdminServerConfigNextHistoryRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/apps/detail/$slug': typeof AppsDetailSlugRoute
@@ -410,6 +433,7 @@ export interface FileRoutesByFullPath {
   '/wallet/merchants/$merchant_id': typeof WalletMerchantsMerchant_idRoute
   '/wallet/purchases/$purchase_id': typeof WalletPurchasesPurchase_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
+  '/admin/server-config-next/': typeof AdminServerConfigNextIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
   '/admin/studio/': typeof AdminStudioIndexRoute
   '/wallet/allowances/': typeof WalletAllowancesIndexRoute
@@ -455,6 +479,8 @@ export interface FileRoutesByTo {
   '/documentation': typeof DocumentationIndexRoute
   '/wallet': typeof WalletIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
+  '/admin/server-config-next/$area': typeof AdminServerConfigNextAreaRoute
+  '/admin/server-config-next/history': typeof AdminServerConfigNextHistoryRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/apps/detail/$slug': typeof AppsDetailSlugRoute
@@ -469,6 +495,7 @@ export interface FileRoutesByTo {
   '/wallet/merchants/$merchant_id': typeof WalletMerchantsMerchant_idRoute
   '/wallet/purchases/$purchase_id': typeof WalletPurchasesPurchase_idRoute
   '/admin/data-packages': typeof AdminDataPackagesIndexRoute
+  '/admin/server-config-next': typeof AdminServerConfigNextIndexRoute
   '/admin/store': typeof AdminStoreIndexRoute
   '/admin/studio': typeof AdminStudioIndexRoute
   '/wallet/allowances': typeof WalletAllowancesIndexRoute
@@ -515,6 +542,8 @@ export interface FileRoutesById {
   '/documentation/': typeof DocumentationIndexRoute
   '/wallet/': typeof WalletIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
+  '/admin/server-config-next/$area': typeof AdminServerConfigNextAreaRoute
+  '/admin/server-config-next/history': typeof AdminServerConfigNextHistoryRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/apps/detail/$slug': typeof AppsDetailSlugRoute
@@ -529,6 +558,7 @@ export interface FileRoutesById {
   '/wallet/merchants/$merchant_id': typeof WalletMerchantsMerchant_idRoute
   '/wallet/purchases/$purchase_id': typeof WalletPurchasesPurchase_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
+  '/admin/server-config-next/': typeof AdminServerConfigNextIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
   '/admin/studio/': typeof AdminStudioIndexRoute
   '/wallet/allowances/': typeof WalletAllowancesIndexRoute
@@ -576,6 +606,8 @@ export interface FileRouteTypes {
     | '/documentation/'
     | '/wallet/'
     | '/admin/data-packages/$package_id'
+    | '/admin/server-config-next/$area'
+    | '/admin/server-config-next/history'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
     | '/apps/detail/$slug'
@@ -590,6 +622,7 @@ export interface FileRouteTypes {
     | '/wallet/merchants/$merchant_id'
     | '/wallet/purchases/$purchase_id'
     | '/admin/data-packages/'
+    | '/admin/server-config-next/'
     | '/admin/store/'
     | '/admin/studio/'
     | '/wallet/allowances/'
@@ -635,6 +668,8 @@ export interface FileRouteTypes {
     | '/documentation'
     | '/wallet'
     | '/admin/data-packages/$package_id'
+    | '/admin/server-config-next/$area'
+    | '/admin/server-config-next/history'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
     | '/apps/detail/$slug'
@@ -649,6 +684,7 @@ export interface FileRouteTypes {
     | '/wallet/merchants/$merchant_id'
     | '/wallet/purchases/$purchase_id'
     | '/admin/data-packages'
+    | '/admin/server-config-next'
     | '/admin/store'
     | '/admin/studio'
     | '/wallet/allowances'
@@ -694,6 +730,8 @@ export interface FileRouteTypes {
     | '/documentation/'
     | '/wallet/'
     | '/admin/data-packages/$package_id'
+    | '/admin/server-config-next/$area'
+    | '/admin/server-config-next/history'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
     | '/apps/detail/$slug'
@@ -708,6 +746,7 @@ export interface FileRouteTypes {
     | '/wallet/merchants/$merchant_id'
     | '/wallet/purchases/$purchase_id'
     | '/admin/data-packages/'
+    | '/admin/server-config-next/'
     | '/admin/store/'
     | '/admin/studio/'
     | '/wallet/allowances/'
@@ -754,6 +793,8 @@ export interface RootRouteChildren {
   DocumentationIndexRoute: typeof DocumentationIndexRoute
   WalletIndexRoute: typeof WalletIndexRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
+  AdminServerConfigNextAreaRoute: typeof AdminServerConfigNextAreaRoute
+  AdminServerConfigNextHistoryRoute: typeof AdminServerConfigNextHistoryRoute
   AdminStoreLintRoute: typeof AdminStoreLintRoute
   AdminStudioSuggestionsRoute: typeof AdminStudioSuggestionsRoute
   AppsDetailSlugRoute: typeof AppsDetailSlugRoute
@@ -768,6 +809,7 @@ export interface RootRouteChildren {
   WalletMerchantsMerchant_idRoute: typeof WalletMerchantsMerchant_idRoute
   WalletPurchasesPurchase_idRoute: typeof WalletPurchasesPurchase_idRoute
   AdminDataPackagesIndexRoute: typeof AdminDataPackagesIndexRoute
+  AdminServerConfigNextIndexRoute: typeof AdminServerConfigNextIndexRoute
   AdminStoreIndexRoute: typeof AdminStoreIndexRoute
   AdminStudioIndexRoute: typeof AdminStudioIndexRoute
   WalletAllowancesIndexRoute: typeof WalletAllowancesIndexRoute
@@ -1026,6 +1068,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminDataPackagesPackage_idRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/server-config-next/': {
+      id: '/admin/server-config-next/'
+      path: '/admin/server-config-next'
+      fullPath: '/admin/server-config-next/'
+      preLoaderRoute: typeof AdminServerConfigNextIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/server-config-next/$area': {
+      id: '/admin/server-config-next/$area'
+      path: '/admin/server-config-next/$area'
+      fullPath: '/admin/server-config-next/$area'
+      preLoaderRoute: typeof AdminServerConfigNextAreaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/server-config-next/history': {
+      id: '/admin/server-config-next/history'
+      path: '/admin/server-config-next/history'
+      fullPath: '/admin/server-config-next/history'
+      preLoaderRoute: typeof AdminServerConfigNextHistoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/store/': {
       id: '/admin/store/'
       path: '/admin/store'
@@ -1218,6 +1281,8 @@ const rootRouteChildren: RootRouteChildren = {
   DocumentationIndexRoute: DocumentationIndexRoute,
   WalletIndexRoute: WalletIndexRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
+  AdminServerConfigNextAreaRoute: AdminServerConfigNextAreaRoute,
+  AdminServerConfigNextHistoryRoute: AdminServerConfigNextHistoryRoute,
   AdminStoreLintRoute: AdminStoreLintRoute,
   AdminStudioSuggestionsRoute: AdminStudioSuggestionsRoute,
   AppsDetailSlugRoute: AppsDetailSlugRoute,
@@ -1232,6 +1297,7 @@ const rootRouteChildren: RootRouteChildren = {
   WalletMerchantsMerchant_idRoute: WalletMerchantsMerchant_idRoute,
   WalletPurchasesPurchase_idRoute: WalletPurchasesPurchase_idRoute,
   AdminDataPackagesIndexRoute: AdminDataPackagesIndexRoute,
+  AdminServerConfigNextIndexRoute: AdminServerConfigNextIndexRoute,
   AdminStoreIndexRoute: AdminStoreIndexRoute,
   AdminStudioIndexRoute: AdminStudioIndexRoute,
   WalletAllowancesIndexRoute: WalletAllowancesIndexRoute,

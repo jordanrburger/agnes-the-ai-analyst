@@ -31,7 +31,25 @@ an optional sibling nav and footer. It renders through the design system's
 reaches it from an author or an API is never a second sanitizer's job; it
 cannot express raw HTML, `<details>` or images from a trusted source. Import
 `ProseView` from `patterns/ProseView`, not the barrel, for the same reason as
-`FormPage`. The other
+`FormPage`. `SettingsOverview` and `SettingsArea` are for a large settings surface split into
+areas. `SettingsOverview` is the front page: what needs attention, setup progress,
+one card per area with its health in plain words, recent changes, and search
+across every area that can answer a question with a link to the right setting
+(`mode="history"` renders the full change history). `SettingsArea` is one area:
+its few essential settings on top as plain controls (choice cards, chips,
+segmented toggles, money and duration inputs, secrets, an SVG upload),
+connection cards for other services, and everything else folded into "Advanced
+settings" by group. Edits stay in a draft for that area only and are reviewed in
+a dialog before one save; a change marked `needsConfirmation` needs an
+acknowledgement and shows its consequence, and saved changes that wait for a
+restart show in a banner on both pages. Shared parts live in
+`patterns/settingsParts.tsx` (not an archetype). `ConnectionCard` (from
+`patterns/ConnectionCard`) is a connection to another service inside an area:
+a status in words, the address and key it needs (keys are write-only and never
+shown again), saving that runs the test by itself, and a Test button with a
+plain result; only a passing test may read as working. Import each from its own file.
+`/admin/server-config-next` is the reference consumer; reach for `FormPage`
+first and these only when the settings outgrow it. The other
 missing patterns and the pages they unlock are listed in #3131. A route file
 under `web/src/routes/` is data hooks (queries, mutations, local state) plus
 exactly one archetype — never hand-built layout, and never a `@keboola/design`

@@ -7149,6 +7149,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/server-config/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Server Config History
+         * @description Plain-language list of recent configuration changes, newest first.
+         *
+         *     Read from the audit log: settings saves (with layout labels and readable
+         *     values, secrets only as "updated") and the secret / connection actions of
+         *     the hand-built cards.
+         */
+        get: operations["get_server_config_history_api_admin_server_config_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/server-config/overlay": {
         parameters: {
             query?: never;
@@ -7203,6 +7227,54 @@ export interface paths {
          *     prompt-injected chat session, not an agent affordance.
          */
         get: operations["get_server_config_overlay_api_admin_server_config_overlay_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/server-config/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Server Config Overview
+         * @description What needs attention, one status line per area, setup progress and
+         *     settings still waiting for a restart: the redesigned page's home view.
+         *
+         *     Every item comes from a real check (sign-in domains, AI key, email relay,
+         *     chat key, connected sources) or the audit log; nothing is sampled.
+         */
+        get: operations["get_server_config_overview_api_admin_server_config_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/server-config/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Server Config Settings
+         * @description Every setting of the redesigned server-config page as one typed list.
+         *
+         *     Presentation comes from ``app.api.server_config_layout``; value, source,
+         *     env locks, effect and danger come from the same registry and helpers the
+         *     ``GET /server-config`` editor uses. Secret values are never returned.
+         */
+        get: operations["get_server_config_settings_api_admin_server_config_settings_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -29368,6 +29440,16 @@ export interface components {
             /** Archived */
             archived: boolean;
         };
+        /** AreaStatus */
+        AreaStatus: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "warn" | "bad" | "off";
+            /** Summary */
+            summary: string;
+        };
         /**
          * ArtifactAudienceRequest
          * @description ``None`` clears the account's authority to back a ``shared`` artifact
@@ -30917,6 +30999,24 @@ export interface components {
             /** Schedule Id */
             schedule_id?: string | null;
         };
+        /** AttentionItem */
+        AttentionItem: {
+            /** Action */
+            action: string;
+            /** Area */
+            area: string;
+            /** Id */
+            id: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "bad" | "warn";
+            /** Target */
+            target: string;
+            /** Text */
+            text: string;
+        };
         /**
          * AttentionSummaryOut
          * @description One schedule's line in the Needs-you panel — see
@@ -31689,10 +31789,83 @@ export interface components {
             /** Observed At */
             observed_at: string | null;
         };
+        /**
+         * ChatLlmRuntime
+         * @description The last classified LLM-credential failure chat hit at runtime.
+         */
+        ChatLlmRuntime: {
+            /** At */
+            at?: string | null;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Reason */
+            reason: string;
+            /** Status Code */
+            status_code?: number | null;
+        };
+        /** ChatProbeResult */
+        ChatProbeResult: {
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Ok */
+            ok: boolean;
+        };
+        /**
+         * ChatReadinessResponse
+         * @description Presence-only chat readiness; never carries a secret value.
+         */
+        ChatReadinessResponse: {
+            /** Enabled */
+            enabled: boolean;
+            /** Llm Provider */
+            llm_provider: string;
+            llm_runtime?: components["schemas"]["ChatLlmRuntime"] | null;
+            /** Missing */
+            missing: string[];
+            /** Provider */
+            provider: string;
+            /** Ready */
+            ready: boolean;
+            /** Secrets */
+            secrets: {
+                [key: string]: components["schemas"]["ChatSecretState"];
+            };
+            /**
+             * Unmetered Caps
+             * @default []
+             */
+            unmetered_caps: string[];
+        };
+        /** ChatSecretState */
+        ChatSecretState: {
+            /** Required */
+            required: boolean;
+            /** Set */
+            set: boolean;
+        };
         /** ChatSecretsBody */
         ChatSecretsBody: {
             /** Anthropic Api Key */
             anthropic_api_key?: string | null;
+        };
+        /** ChatSecretsSaveResponse */
+        ChatSecretsSaveResponse: {
+            /** Changed */
+            changed: string[];
+            /** Restart Required */
+            restart_required: boolean;
+            status: components["schemas"]["ChatReadinessResponse"];
+        };
+        /** ChatSecretsTestResponse */
+        ChatSecretsTestResponse: {
+            anthropic_api_key: components["schemas"]["ChatProbeResult"];
+            docker_sandbox?: components["schemas"]["ChatProbeResult"] | null;
         };
         /** ChatUploadListItem */
         ChatUploadListItem: {
@@ -35481,6 +35654,19 @@ export interface components {
             /** Number */
             number?: number | null;
         };
+        /** HistoryEntry */
+        HistoryEntry: {
+            /** Area */
+            area?: string | null;
+            /** At */
+            at: string;
+            /** Id */
+            id: string;
+            /** Items */
+            items: string[];
+            /** Who */
+            who: string;
+        };
         /** HistoryFilters */
         HistoryFilters: {
             /** Agent Id */
@@ -36369,6 +36555,19 @@ export interface components {
             expires_at: number;
             /** Token */
             token: string;
+        };
+        /** KeboolaTestConnectionResponse */
+        KeboolaTestConnectionResponse: {
+            /** Bucket Count */
+            bucket_count: number;
+            /** Elapsed Ms */
+            elapsed_ms: number;
+            /** Ok */
+            ok: boolean;
+            /** Scope */
+            scope: string;
+            /** Stack Url */
+            stack_url: string;
         };
         /** KnobEntry */
         KnobEntry: {
@@ -38949,6 +39148,24 @@ export interface components {
             /** Title */
             title?: string | null;
         };
+        /** PendingRestart */
+        PendingRestart: {
+            /** Area */
+            area: string;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Saved At */
+            saved_at: string;
+            /** Saved By */
+            saved_by: string;
+            /**
+             * Targets
+             * @default []
+             */
+            targets: string[];
+        };
         /** PersonRef */
         PersonRef: {
             /** Deleted */
@@ -40258,6 +40475,17 @@ export interface components {
             latest_id: number;
             pending: components["schemas"]["RestartRequestOut"] | null;
         };
+        /** RestartState */
+        RestartState: {
+            /** Can Restart */
+            can_restart: boolean;
+            /** Last Started At */
+            last_started_at: string;
+            /** Pending */
+            pending: components["schemas"]["PendingRestart"][];
+            /** Reason */
+            reason?: string | null;
+        };
         /** ResumeScanBody */
         ResumeScanBody: {
             /** Reason */
@@ -40990,6 +41218,37 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** ServerConfigHistoryResponse */
+        ServerConfigHistoryResponse: {
+            /** Entries */
+            entries: components["schemas"]["HistoryEntry"][];
+        };
+        /** ServerConfigOverviewResponse */
+        ServerConfigOverviewResponse: {
+            /** Areas */
+            areas: {
+                [key: string]: components["schemas"]["AreaStatus"];
+            };
+            /** Attention */
+            attention: components["schemas"]["AttentionItem"][];
+            restart: components["schemas"]["RestartState"];
+            /** Setup */
+            setup: components["schemas"]["SetupStep"][];
+            /**
+             * Signin Methods
+             * @default []
+             */
+            signin_methods: string[];
+        };
+        /** ServerConfigSettingsResponse */
+        ServerConfigSettingsResponse: {
+            /** Areas */
+            areas: components["schemas"]["SettingsArea"][];
+            /** Cards */
+            cards: components["schemas"]["SettingsCard"][];
+            /** Settings */
+            settings: components["schemas"]["SettingEntry"][];
+        };
         /**
          * ServerConfigUpdateRequest
          * @description Patch payload for POST /api/admin/server-config.
@@ -41029,6 +41288,28 @@ export interface components {
                     [key: string]: unknown;
                 };
             };
+        };
+        /** ServerConfigUpdateResponse */
+        ServerConfigUpdateResponse: {
+            /** Danger Fields */
+            danger_fields: string[];
+            /** Diff Count */
+            diff_count: number;
+            /** Restart Required */
+            restart_required: boolean;
+            /** Restart Targets */
+            restart_targets: string[];
+            /** Sections Effect */
+            sections_effect: {
+                [key: string]: "live" | "restart" | "deploy";
+            };
+            /** Sections Updated */
+            sections_updated: string[];
+            /**
+             * Status
+             * @constant
+             */
+            status: "ok";
         };
         /** ServiceAccountResponse */
         ServiceAccountResponse: {
@@ -41245,6 +41526,121 @@ export interface components {
              */
             users?: components["schemas"]["ShareUser"][] | null;
         };
+        /** SettingEntry */
+        SettingEntry: {
+            /** Area */
+            area: string;
+            /** Control */
+            control?: string | null;
+            /** Default */
+            default?: unknown;
+            /** Display Scale */
+            display_scale?: number | null;
+            /**
+             * Effect
+             * @enum {string}
+             */
+            effect: "live" | "restart" | "deploy";
+            /** Env Var */
+            env_var?: string | null;
+            /** Essential */
+            essential?: number | null;
+            /** Group */
+            group: string;
+            /** Help */
+            help?: string | null;
+            /**
+             * Inactive
+             * @default false
+             */
+            inactive: boolean;
+            /** Key */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "text" | "integer" | "number" | "toggle" | "select" | "list" | "map" | "json" | "secret" | "readonly";
+            /** Label */
+            label: string;
+            /** Lock Reason */
+            lock_reason?: string | null;
+            /**
+             * Locked
+             * @default false
+             */
+            locked: boolean;
+            /**
+             * Needs Confirmation
+             * @default false
+             */
+            needs_confirmation: boolean;
+            /** Option Labels */
+            option_labels?: {
+                [key: string]: string[];
+            } | null;
+            /** Options */
+            options?: string[] | null;
+            /**
+             * Overridden
+             * @default false
+             */
+            overridden: boolean;
+            /** Path */
+            path: string[];
+            /**
+             * Reset Source
+             * @default default
+             * @enum {string}
+             */
+            reset_source: "default" | "config_file";
+            /** Reset Value */
+            reset_value?: unknown;
+            /** Secret Set */
+            secret_set?: boolean | null;
+            /** Section */
+            section: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "default" | "changed" | "config_file" | "env";
+            /**
+             * Tier
+             * @enum {string}
+             */
+            tier: "basic" | "advanced";
+            /** Unit */
+            unit?: string | null;
+            /** Value */
+            value?: unknown;
+        };
+        /** SettingsArea */
+        SettingsArea: {
+            /** About */
+            about: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Operator */
+            operator: boolean;
+        };
+        /** SettingsCard */
+        SettingsCard: {
+            /** Area */
+            area: string;
+            /** Card Id */
+            card_id: string;
+            /** Group */
+            group: string;
+            /** Href */
+            href: string;
+            /** Items */
+            items: string[];
+            /** Title */
+            title: string;
+        };
         /** SettingsUpdate */
         SettingsUpdate: {
             /** Chat Agent Id */
@@ -41308,6 +41704,19 @@ export interface components {
             expires_at: string;
             /** Server Url */
             server_url: string;
+        };
+        /** SetupStep */
+        SetupStep: {
+            /** Area */
+            area: string;
+            /** Done */
+            done: boolean;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Target */
+            target: string;
         };
         /** SetupTokenItem */
         SetupTokenItem: {
@@ -44726,7 +45135,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ChatReadinessResponse"];
                 };
             };
             /** @description Validation Error */
@@ -44761,7 +45170,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ChatSecretsSaveResponse"];
                 };
             };
             /** @description Validation Error */
@@ -44792,7 +45201,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ChatSecretsTestResponse"];
                 };
             };
             /** @description Validation Error */
@@ -51475,7 +51884,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["KeboolaTestConnectionResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -58972,7 +59381,56 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ServerConfigUpdateResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_server_config_history_api_admin_server_config_history_get: {
+        parameters: {
+            query?: {
+                /** @description Only changes that touched this area */
+                area?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerConfigHistoryResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -59018,6 +59476,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_server_config_overview_api_admin_server_config_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerConfigOverviewResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_server_config_settings_api_admin_server_config_settings_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerConfigSettingsResponse"];
                 };
             };
             /** @description Not authenticated */

@@ -70,7 +70,7 @@ PR rather than letting it land ungated.
    produce is a pattern change (`.claude/rules/frontend-patterns.md`) and is
    reported to #3131, not hand-styled in the feature.
 4. **Compose the route from an archetype** in `web/src/patterns/`
-   (`IndexPage`, `DetailPage`, `FormPage`, `ProseView`) — a route file is data
+   (`IndexPage`, `DetailPage`, `FormPage`, `ProseView`, `SettingsOverview`, `SettingsArea`) — a route file is data
    hooks plus one archetype, never hand-built layout
    (`.claude/rules/frontend-patterns.md`).
    `IndexPage` and `DetailPage` come from the `patterns` barrel; `FormPage` is
@@ -82,6 +82,11 @@ PR rather than letting it land ungated.
    (stored / not stored, or pinned read-only by an environment variable) and
    read-only fields, per-section badges and intro, and a "Test connection"
    action; `/admin/datasource-credentials` is the reference consumer.
+   `SettingsOverview` and `SettingsArea` (each from its own file) compose a
+   large settings surface split into areas instead: an overview with
+   attention items, setup progress and area cards, and one page per area with
+   essentials on top, advanced settings by group and a per-area draft reviewed
+   before saving; `/admin/server-config-next` is their reference consumer.
    Page-specific parts (columns, forms, API calls) live under
    `web/src/features/<page>/`. The archetype guard
    (`web/src/patterns/archetype-guard.test.ts`) fails a route whose root is

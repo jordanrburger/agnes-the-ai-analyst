@@ -1,0 +1,53 @@
+import { useQuery } from '@tanstack/react-query'
+import { createFileRoute } from '@tanstack/react-router'
+import { HISTORY_QUERY_KEY } from '../../../features/admin-server-config/api'
+import { answers, SYNONYMS } from '../../../features/admin-server-config/copy'
+import {
+  areaCards,
+  attentionItems,
+  HISTORY_HREF,
+  historyEntries,
+  navFor,
+  searchIndex,
+  setupSteps,
+} from '../../../features/admin-server-config/model'
+import { ClassicPageLink } from '../../../features/admin-server-config/TransferActions'
+import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
+import { StateView } from '../../../patterns'
+import { SettingsOverview } from '../../../patterns/SettingsOverview'
+
+export const Route = createFileRoute('/admin/server-config-next/')({
+  component: ServerConfigOverviewRoute,
+})
+
+function ServerConfigOverviewRoute() {
+  const { api } = Route.useRouteContext()
+  const { client, settings, overview, restart } = useServerConfig(api)
+  const history = useQuery({ queryKey: HISTORY_QUERY_KEY, queryFn: () => client.history() })
+
+  return (
+    <SettingsOverview
+      query={settings}
+      header={() => ({
+        eyebrow: 'Admin',
+        title: 'Server config',
+        subtitle: 'How this Agnes instance is set up. Start with anything that needs attention.',
+      })}
+      nav={(data) => navFor(data, overview.data, 'overview')}
+      attention={() => attentionItems(overview.data)}
+      setup={() => setupSteps(overview.data)}
+      areas={(data) => areaCards(data, overview.data)}
+      restart={restart}
+      history={(data) => historyEntries(data, history.data)}
+      loadState={{
+        checks: overview.isPending ? 'loading' : overview.isError ? 'failed' : 'ready',
+        history: history.isPending ? 'loading' : history.isError ? 'failed' : 'ready',
+      }}
+      historyHref={HISTORY_HREF}
+      search={{ index: searchIndex, synonyms: SYNONYMS, answers }}
+      actions={() => <ClassicPageLink />}
+      loading={<StateView state="loading" message="Loading settings…" />}
+      failed={<StateView state="failed" message="Failed to load settings" />}
+    />
+  )
+}

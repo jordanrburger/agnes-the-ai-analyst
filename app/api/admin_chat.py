@@ -132,7 +132,50 @@ class ChatSecretsBody(BaseModel):
     anthropic_api_key: str | None = None
 
 
-@router.get("/readiness")
+class ChatSecretState(BaseModel):
+    set: bool
+    required: bool
+
+
+class ChatLlmRuntime(BaseModel):
+    """The last classified LLM-credential failure chat hit at runtime."""
+
+    reason: str
+    detail: str = ""
+    status_code: int | None = None
+    at: str | None = None
+
+
+class ChatReadinessResponse(BaseModel):
+    """Presence-only chat readiness; never carries a secret value."""
+
+    enabled: bool
+    provider: str
+    llm_provider: str
+    secrets: dict[str, ChatSecretState]
+    missing: list[str]
+    ready: bool
+    unmetered_caps: list[str] = []
+    llm_runtime: ChatLlmRuntime | None = None
+
+
+class ChatSecretsSaveResponse(BaseModel):
+    changed: list[str]
+    restart_required: bool
+    status: ChatReadinessResponse
+
+
+class ChatProbeResult(BaseModel):
+    ok: bool
+    detail: str = ""
+
+
+class ChatSecretsTestResponse(BaseModel):
+    anthropic_api_key: ChatProbeResult
+    docker_sandbox: ChatProbeResult | None = None
+
+
+@router.get("/readiness", response_model=ChatReadinessResponse)
 async def chat_readiness(request: Request, _admin: dict = Depends(require_admin)):
     """Presence-only readiness snapshot (no secret values leak).
 
@@ -146,7 +189,7 @@ async def chat_readiness(request: Request, _admin: dict = Depends(require_admin)
     return status
 
 
-@router.post("/secrets")
+@router.post("/secrets", response_model=ChatSecretsSaveResponse)
 async def set_chat_secrets(
     body: ChatSecretsBody,
     request: Request,
@@ -188,7 +231,7 @@ async def set_chat_secrets(
     }
 
 
-@router.post("/secrets/test")
+@router.post("/secrets/test", response_model=ChatSecretsTestResponse, response_model_exclude_none=True)
 async def test_chat_secrets(request: Request, _admin: dict = Depends(require_admin)):
     """Live-probe the currently-configured credentials. Per-key ``{ok, detail}``.
 

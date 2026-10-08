@@ -1,0 +1,260 @@
+from __future__ import annotations
+
+import yaml
+
+from app.api import admin
+from app.api.server_config_layout import AREAS, CARDS, FIELDS
+from app.api.server_config_settings import ServerConfigUpdateResponse
+from app.instance_config import reset_cache
+from app.secrets import _state_dir
+
+SETTINGS_URL = "/api/admin/server-config/settings"
+
+
+def _auth(seeded_app) -> dict:
+    return {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+
+
+def _settings(seeded_app) -> dict[str, dict]:
+    response = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app))
+    assert response.status_code == 200, response.text
+    return {row["key"]: row for row in response.json()["settings"]}
+
+
+def _registry_leaf_keys() -> set[str]:
+    keys: set[str] = set()
+
+    def walk(prefix: list[str], fields: dict) -> None:
+        for name, spec in fields.items():
+            here = [*prefix, name]
+            if spec.get("kind") == "object" and isinstance(spec.get("fields"), dict):
+                walk(here, spec["fields"])
+            else:
+                keys.add(".".join(here))
+
+    for section, fields in admin._known_fields_resolved().items():
+        walk([section], fields)
+    return keys
+
+
+def _write_overlay(data: dict) -> None:
+    path = _state_dir() / "instance.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data))
+    reset_cache()
+
+
+def test_every_registry_leaf_has_a_layout_entry():
+    missing = sorted(_registry_leaf_keys() - set(FIELDS))
+    assert not missing, f"registry leaves without a FIELDS entry in server_config_layout.py: {missing}"
+
+
+def test_layout_entries_point_at_real_areas_and_groups():
+    area_ids = {area["id"] for area in AREAS}
+    assert len(area_ids) == len(AREAS)
+    for key, meta in FIELDS.items():
+        assert meta["area"] in area_ids, key
+        assert meta["group"].strip(), key
+        assert meta["tier"] in ("basic", "advanced"), key
+        assert meta["label"].strip(), key
+        if "option_labels" in meta:
+            assert all(len(v) == 2 for v in meta["option_labels"].values()), key
+
+
+def test_essentials_are_ordered_uniquely_and_carry_a_control():
+    orders = [meta["essential"] for meta in FIELDS.values() if "essential" in meta]
+    assert len(orders) == len(set(orders))
+    for key, meta in FIELDS.items():
+        if "essential" in meta:
+            assert meta.get("control"), key
+
+
+def test_cards_point_at_real_areas():
+    area_ids = {area["id"] for area in AREAS}
+    for card in CARDS:
+        assert card["area"] in area_ids, card["card_id"]
+        assert card["group"].strip(), card["card_id"]
+
+
+def test_settings_requires_auth_and_admin(seeded_app):
+    client = seeded_app["client"]
+    assert client.get(SETTINGS_URL).status_code == 401
+    analyst = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
+    assert client.get(SETTINGS_URL, headers=analyst).status_code == 403
+
+
+def test_settings_returns_every_layout_entry_and_registry_leaf(seeded_app):
+    rows = _settings(seeded_app)
+    assert set(rows) == set(FIELDS)
+    assert _registry_leaf_keys() <= set(rows)
+
+
+def test_settings_cards_carry_a_link(seeded_app):
+    body = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app)).json()
+    assert [c["card_id"] for c in body["cards"]] == [c["card_id"] for c in CARDS]
+    for card in body["cards"]:
+        assert card["href"].startswith(("/admin/server-config#", "/admin/initial-workspace"))
+    assert [a["id"] for a in body["areas"]] == [a["id"] for a in AREAS]
+    assert "categories" not in body
+    for card in body["cards"]:
+        assert {"area", "group"} <= set(card)
+
+
+def test_settings_never_leak_secret_values(seeded_app):
+    _write_overlay(
+        {
+            "auth": {"keboola": {"client_secret": "LITERAL-SECRET-VALUE-1"}},
+            "ai": {"api_key": "LITERAL-SECRET-VALUE-2"},
+        }
+    )
+    response = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app))
+    assert response.status_code == 200
+    assert "LITERAL-SECRET-VALUE" not in response.text
+    rows = {row["key"]: row for row in response.json()["settings"]}
+    for key in ("auth.keboola.client_secret", "ai.api_key"):
+        assert rows[key]["kind"] == "secret"
+        assert rows[key]["value"] is None
+        assert rows[key]["secret_set"] is True
+
+
+def test_secret_not_stored_reports_secret_set_false(seeded_app):
+    _write_overlay({})
+    assert _settings(seeded_app)["auth.keboola.client_secret"]["secret_set"] is False
+
+
+def test_overlay_key_reports_source_changed(seeded_app):
+    _write_overlay({"features": {"news_enabled": True}})
+    row = _settings(seeded_app)["features.news_enabled"]
+    assert row["source"] == "changed"
+    assert row["value"] is True
+    assert row["path"] == ["news_enabled"]
+    assert row["section"] == "features"
+
+
+def test_unset_key_reports_source_default(seeded_app):
+    _write_overlay({})
+    row = _settings(seeded_app)["features.news_enabled"]
+    assert row["source"] == "default"
+    assert row["locked"] is False
+
+
+def test_env_pinned_endpoint_leaf_is_locked(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_CONFIG_ENDPOINT_LOCKS", "data_source.databricks.host=https://pinned.example")
+    reset_cache()
+    row = _settings(seeded_app)["data_source.databricks.host"]
+    assert row["source"] == "env"
+    assert row["locked"] is True
+    assert row["env_var"] == "AGNES_CONFIG_ENDPOINT_LOCKS"
+    assert row["lock_reason"]
+    assert row["value"] == "https://pinned.example"
+
+
+def test_env_pinned_switch_is_locked(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "1")
+    row = _settings(seeded_app)["sharepoint.enabled"]
+    assert row["source"] == "env"
+    assert row["locked"] is True
+    assert row["env_var"] == "AGNES_SHAREPOINT_ENABLED"
+    assert row["value"] is True
+    assert row["kind"] == "toggle"
+
+
+def test_auth_leaf_and_danger_field_need_confirmation(seeded_app):
+    rows = _settings(seeded_app)
+    assert rows["auth.allowed_domain"]["needs_confirmation"] is True
+    assert rows["server.public_url"]["needs_confirmation"] is True
+    assert rows["instance.logo_svg"]["needs_confirmation"] is True
+    assert rows["instance.name"]["needs_confirmation"] is False
+
+
+def test_effect_matches_the_save_classification(seeded_app):
+    rows = _settings(seeded_app)
+    assert rows["instance.name"]["effect"] == "live"
+    assert rows["auth.allowed_domain"]["effect"] == "restart"
+    assert rows["chat.enabled"]["effect"] == admin._effect_for_section("chat", {"enabled": True})
+
+
+def test_wildcard_and_unregistered_keys_get_sensible_kinds(seeded_app):
+    rows = _settings(seeded_app)
+    assert rows["auth.google.*"]["kind"] == "readonly"
+    assert rows["auth.google.*"]["locked"] is True
+    assert rows["theme.*"]["kind"] == "readonly"
+    assert rows["auth.providers"]["kind"] == "list"
+    assert rows["ai.provider"]["kind"] == "select"
+    assert rows["ai.provider"]["options"]
+    assert rows["email.from_address"]["kind"] == "text"
+
+
+def test_select_options_are_plain_strings(seeded_app):
+    for row in _settings(seeded_app).values():
+        if row["kind"] == "select":
+            assert row["options"], row["key"]
+            assert all(isinstance(option, str) for option in row["options"]), row["key"]
+        else:
+            assert row["options"] is None, row["key"]
+
+
+def test_save_response_model_matches_the_real_response(seeded_app):
+    response = seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": {"instance": {"name": "Layout Test Instance"}}},
+        headers=_auth(seeded_app),
+    )
+    assert response.status_code == 200, response.text
+    parsed = ServerConfigUpdateResponse.model_validate(response.json())
+    assert parsed.model_dump() == response.json()
+    assert parsed.sections_effect == {"instance": "live"}
+    assert parsed.restart_required is False
+
+
+def test_settings_mask_any_value_whose_key_looks_like_a_credential():
+    """A credential-looking leaf is masked even when it is not declared as a secret."""
+    from app.api.server_config_settings import _safe_value
+
+    assert _safe_value("text", "abc123", "client_secret") != "abc123"
+    assert _safe_value("text", "${KEBOOLA_TOKEN}", "token_env") != "${KEBOOLA_TOKEN}"
+    assert _safe_value("text", "Acme", "name") == "Acme"
+    assert _safe_value("secret", "abc", "anything") is None
+
+
+def test_reset_goes_back_to_the_default_when_the_config_file_is_silent(seeded_app, monkeypatch):
+    monkeypatch.setattr("app.api.server_config_settings._load_static_config", dict)
+    _write_overlay({"features": {"news_enabled": True}})
+    row = _settings(seeded_app)["features.news_enabled"]
+    assert row["overridden"] is True
+    assert row["reset_source"] == "default"
+    assert row["reset_value"] == row["default"]
+
+
+def test_reset_goes_back_to_the_config_file_value_when_it_sets_one(seeded_app, monkeypatch):
+    monkeypatch.setattr(
+        "app.api.server_config_settings._load_static_config",
+        lambda: {"instance": {"name": "From the file"}},
+    )
+    _write_overlay({"instance": {"name": "From the page"}})
+    row = _settings(seeded_app)["instance.name"]
+    assert row["overridden"] is True
+    assert row["reset_source"] == "config_file"
+    assert row["reset_value"] == "From the file"
+
+
+def test_needs_confirmation_matches_the_servers_danger_rules(seeded_app):
+    """The page always sends confirm_danger after its own acknowledgement, so its flag
+    must cover exactly what POST /server-config refuses without one."""
+    for key, row in _settings(seeded_app).items():
+        section, path = row["section"], row["path"]
+        expected = section in admin._DANGER_SECTIONS or (
+            bool(path) and path[0] in admin._DANGER_FIELDS.get(section, ())
+        )
+        assert row["needs_confirmation"] is expected, key
+
+
+def test_settings_carry_area_group_and_presentation_hints(seeded_app):
+    rows = _settings(seeded_app)
+    name = rows["instance.name"]
+    assert (name["area"], name["group"]) == (FIELDS["instance.name"]["area"], FIELDS["instance.name"]["group"])
+    assert name["essential"] == FIELDS["instance.name"]["essential"]
+    assert name["control"] == "text"
+    assert rows["ai.provider"]["option_labels"]["anthropic"][0] == "Anthropic"
+    assert all("category" not in row and "subgroup" not in row for row in rows.values())
+    assert any(row["essential"] is None and row["control"] is None for row in rows.values())

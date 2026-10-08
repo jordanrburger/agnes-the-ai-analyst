@@ -56,6 +56,7 @@ from app.instance_config import (
     get_store_moderation_enabled,
     get_studio_enabled,
 )
+from app.switches import switch_value
 from app.web.admin_nav import resolve_section_tabs
 from app.web.router import (
     _artifacts_enabled,
@@ -111,6 +112,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "chat_user_memory": _chat_user_memory_available,
     "contribute_skill": get_contribute_skill_enabled,
     "mcp_connector_ui": get_mcp_connector_ui_enabled,
+    "server_config_redesign": lambda: bool(switch_value("server_config_redesign")),
 }
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,
@@ -291,6 +293,12 @@ def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
         return False
 
 
+def _server_config_area_exists(area_id: str, user: dict[str, Any]) -> bool:
+    from app.api.server_config_layout import AREAS
+
+    return any(area["id"] == area_id for area in AREAS)
+
+
 def _wallet_person_exists(user_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend, wallet_repo
 
@@ -340,6 +348,7 @@ def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], que
 
 # name in spa-routes.json "entity" -> lookup; a parameterized route must name one
 ENTITIES: dict[str, EntityLookup] = {
+    "server_config_area": EntityLookup(exists=_server_config_area_exists, not_found="area_not_found"),
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
     "mcp_source": EntityLookup(exists=_mcp_source_exists, not_found="connection_not_found"),
     "mcp_tool": EntityLookup(exists=_mcp_tool_exists, not_found="mcp_tool_not_found"),

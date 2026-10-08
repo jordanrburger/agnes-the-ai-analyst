@@ -1252,6 +1252,20 @@ SWITCHES: tuple[Switch, ...] = (
             "the fast path skips the console UTF-8 setup the full CLI performs."
         ),
     ),
+    Switch(
+        name="server_config_redesign",
+        config_keys=("features", "server_config_redesign"),
+        env_var="AGNES_SERVER_CONFIG_REDESIGN",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Shows the redesigned Server config page at /admin/server-config-next, "
+            "next to the current one. Off hides it."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

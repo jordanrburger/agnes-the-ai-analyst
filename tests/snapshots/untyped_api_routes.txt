@@ -249,7 +249,6 @@ POST /api/admin/initial-workspace/sync
 POST /api/admin/initial-workspace/sync-if-configured
 POST /api/admin/issues/{issue_id}/resolve
 POST /api/admin/issues/{issue_id}/unlink-external
-POST /api/admin/keboola/test-connection
 POST /api/admin/mcp-sources/builder/turn
 POST /api/admin/mcp-sources/preview-introspect
 POST /api/admin/mcp-sources/{source_id}/classify
@@ -305,7 +304,6 @@ POST /api/admin/semantic-model/coverage/tags
 POST /api/admin/semantic-models
 POST /api/admin/semantic-models/{model_id}/detach
 POST /api/admin/semantic-models/{model_id}/reattach
-POST /api/admin/server-config
 POST /api/admin/session-analysis/backfill/estimate
 POST /api/admin/session-analysis/facets/{source}/{thread_id}/reextract
 POST /api/admin/session-analysis/run
