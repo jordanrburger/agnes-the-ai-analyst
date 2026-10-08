@@ -1327,6 +1327,12 @@ async def get_agent_usage(
 # needs me" spans an owner's agents rather than belonging to any one of them.
 
 
+async def _conversation_links(user: Any, rows: list[dict[str, Any]]) -> ConversationLinks:
+    return await asyncio.to_thread(
+        ConversationLinks.resolve, viewer_email(user), [row.get("session_id") for row in rows]
+    )
+
+
 def _serialize_run(row: dict[str, Any], links: ConversationLinks | None = None) -> dict[str, Any]:
     """Public shape of one run.
 
@@ -1513,7 +1519,7 @@ async def list_agent_runs(
     )
     has_more = len(rows) > page_size
     rows = rows[:page_size]
-    links = ConversationLinks(viewer_email(principal.user))
+    links = await _conversation_links(principal.user, rows)
     return {
         "data": [_serialize_run(r, links) for r in rows],
         "has_more": has_more,
@@ -1536,7 +1542,7 @@ async def get_agent_run(
     list both wide and expensive.
     """
     row = _load_own_run(principal.agent, run_id)
-    links = ConversationLinks(viewer_email(principal.user))
+    links = await _conversation_links(principal.user, [row])
     return {**_serialize_run(row, links), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
 
 
@@ -1557,7 +1563,8 @@ async def acknowledge_agent_run(
     repo.acknowledge(row["id"], principal.user["id"])
     if row.get("trigger_kind") == "schedule":
         resolve_if_settled(row.get("trigger_ref"), principal.user["id"], "Dismissed")
-    return _serialize_run(_load_own_run(principal.agent, run_id), ConversationLinks(viewer_email(principal.user)))
+    acknowledged = _load_own_run(principal.agent, run_id)
+    return _serialize_run(acknowledged, await _conversation_links(principal.user, [acknowledged]))
 
 
 class ScheduleRunOut(BaseModel):
@@ -1855,7 +1862,7 @@ async def record_agent_run_outcome(
 
     updated = _load_own_run(agent, run_id)
     return {
-        **_serialize_run(updated, ConversationLinks(viewer_email(principal.user))),
+        **_serialize_run(updated, await _conversation_links(principal.user, [updated])),
         "outcome": updated.get("outcome_json"),
         "feedback_id": feedback["id"],
         "turn_id": turn_id,
@@ -1877,7 +1884,7 @@ async def list_agent_run_attention(
         raise HTTPException(status_code=403, detail={"code": "session_required"})
     repo = agent_runs_repo()
     rows = repo.list_attention_for_owner(user["id"], limit=limit)
-    links = ConversationLinks(viewer_email(user))
+    links = await _conversation_links(user, rows)
     return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r, links) for r in rows]}
 
 

@@ -37,38 +37,33 @@ _GRANTEE = {"id": "u_grantee", "email": "grantee@example.com"}
 _PARTICIPANT = {"id": "u_part", "email": "participant@example.com"}
 _LEFT = {"id": "u_left", "email": "left@example.com"}
 
+_OWNERS = {f"chat_{i}": _SESSION_OWNER["email"] for i in range(50)} | {"chat_abc": _SESSION_OWNER["email"]}
+_LIVE = {("chat_abc", _PARTICIPANT["email"])}
+
 
 @pytest.fixture
 def sessions(monkeypatch):
     import src.repositories as repos
 
-    session = SimpleNamespace(id="chat_abc", user_email=_SESSION_OWNER["email"])
-    participants = [
-        SimpleNamespace(user_email=_PARTICIPANT["email"], left_at=None),
-        SimpleNamespace(user_email=_LEFT["email"], left_at=datetime(2026, 10, 1, tzinfo=UTC)),
-    ]
-    lookups: list[str] = []
+    calls: list[tuple[list[str], str]] = []
 
-    def _get_session(chat_id):
-        lookups.append(chat_id)
-        return session if chat_id == "chat_abc" else None
+    def _openable(session_ids, email):
+        calls.append((list(session_ids), email))
+        return {sid for sid in session_ids if _OWNERS.get(sid) == email or (sid, email) in _LIVE}
 
-    monkeypatch.setattr(repos, "chat_session_repo", lambda: SimpleNamespace(get_session=_get_session))
-    monkeypatch.setattr(
-        repos,
-        "chat_session_participants_repo",
-        lambda: SimpleNamespace(get_session_participants=lambda chat_id: participants),
-    )
-    return lookups
+    monkeypatch.setattr(repos, "chat_session_repo", lambda: SimpleNamespace(openable_session_ids=_openable))
+    return calls
 
 
 def _url_for(viewer, **overrides):
-    return _serialize_run(_run_row(**overrides), ConversationLinks(viewer_email(viewer)))["url"]
+    row = _run_row(**overrides)
+    return _serialize_run(row, ConversationLinks.resolve(viewer_email(viewer), [row["session_id"]]))["url"]
 
 
 def test_the_session_owner_gets_the_conversation_url(sessions):
     assert _url_for(_SESSION_OWNER) == "/chat?session=chat_abc"
-    body = _serialize_run(_run_row(), ConversationLinks(viewer_email(_SESSION_OWNER)))
+    row = _run_row()
+    body = _serialize_run(row, ConversationLinks.resolve(viewer_email(_SESSION_OWNER), [row["session_id"]]))
     assert AgentRunOut.model_validate(body).url == "/chat?session=chat_abc"
 
 
@@ -92,7 +87,7 @@ def test_an_unknown_session_gets_null(sessions):
     assert _url_for(_SESSION_OWNER, session_id="chat_gone") is None
 
 
-def test_a_viewer_without_an_email_gets_null(sessions):
+def test_a_viewer_without_an_email_gets_null_without_a_query(sessions):
     assert _url_for(object()) is None
     assert sessions == []
 
@@ -102,15 +97,48 @@ def test_serializing_without_a_viewer_never_links(sessions):
     assert sessions == []
 
 
-def test_one_listing_looks_each_session_up_once(sessions):
-    links = ConversationLinks(viewer_email(_SESSION_OWNER))
-    urls = [_serialize_run(_run_row(id=f"run_{i}"), links)["url"] for i in range(3)]
-    assert urls == ["/chat?session=chat_abc"] * 3
-    assert sessions == ["chat_abc"]
+def test_a_page_of_distinct_sessions_is_resolved_in_one_query(sessions):
+    rows = [_run_row(id=f"run_{i}", session_id=f"chat_{i}") for i in range(50)]
+    rows += [_run_row(id="run_dup", session_id="chat_0"), _run_row(id="run_none", session_id=None)]
+    links = ConversationLinks.resolve(viewer_email(_SESSION_OWNER), [r["session_id"] for r in rows])
+    urls = [_serialize_run(r, links)["url"] for r in rows]
+    assert len(sessions) == 1
+    assert sorted(sessions[0][0]) == sorted(f"chat_{i}" for i in range(50))
+    assert urls[:50] == [f"/chat?session=chat_{i}" for i in range(50)]
+    assert urls[50] == "/chat?session=chat_0"
+    assert urls[51] is None
+
+
+def test_a_repo_failure_degrades_to_no_links(monkeypatch):
+    import src.repositories as repos
+
+    def _boom(session_ids, email):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(repos, "chat_session_repo", lambda: SimpleNamespace(openable_session_ids=_boom))
+    assert _url_for(_SESSION_OWNER) is None
+
+
+def test_the_listing_handlers_resolve_links_off_the_event_loop(sessions, monkeypatch):
+    import asyncio
+
+    import app.api.agent_runtime as runtime
+
+    offloaded: list[object] = []
+    real = asyncio.to_thread
+
+    async def _spy(fn, *args, **kwargs):
+        offloaded.append(fn)
+        return await real(fn, *args, **kwargs)
+
+    monkeypatch.setattr(runtime.asyncio, "to_thread", _spy)
+    links = asyncio.run(runtime._conversation_links(_SESSION_OWNER, [_run_row()]))
+    assert offloaded == [ConversationLinks.resolve]
+    assert links.url_for("chat_abc") == "/chat?session=chat_abc"
 
 
 def test_a_run_without_a_session_has_a_null_url(sessions):
-    body = _serialize_run(_run_row(session_id=None), ConversationLinks(viewer_email(_SESSION_OWNER)))
+    body = _serialize_run(_run_row(session_id=None), ConversationLinks.resolve(viewer_email(_SESSION_OWNER), [None]))
     assert body["url"] is None
     page = AgentRunListOut.model_validate({"data": [body], "has_more": False, "next_cursor": None})
     assert page.model_dump()["data"][0]["url"] is None
