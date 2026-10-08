@@ -340,7 +340,7 @@ scripts/bench_memory/
   datasets/        locomo.py, longmemeval.py — loaders, pinned URLs + SHA-256
   tiers.yaml       fixed slices: item ids, seeds
   arms/            base.py (Arm protocol), baseline.py (A0, A1, A2), notes.py (B1, B2)
-  agnes.py         provisioning, relayed replay, workspace-archive read, E2E ask (wraps ChatSurface)
+  agnes.py         provisioning, relayed replay, in-process notebook render, E2E ask (wraps ChatSurface)
   answer.py        the pinned answerer prompt
   judges/          locomo_f1.py, locomo_j.py, lme_official.py, sensitivity.py — prompts verbatim, with source SHA
   cost.py          captures `llm generation` log records; reads instance-side cost from the ledger
@@ -572,7 +572,7 @@ benchmarks, proposed as a third dataset loader for the same harness:
 3. **Relay conv-26's 19 sessions in order.** Record each turn's cost from the
    ledger, its duration, and the notes written.
 4. **Answer and judge the 152 category 1–4 questions** for B1 (fixed answerer
-   over the notebook from the workspace archive) and A1 (full context). Use
+   over the notebook rendered in-process, as in §4.2) and A1 (full context). Use
    token F1 and the J judge.
 5. **Report:**
    - per-category scores for both arms
@@ -601,9 +601,9 @@ It lives on its own branch and is not merged.
    disclosed stratified subset.
 4. **Session tokens for the owner memory routes.** `GET`, `PATCH` and `DELETE`
    on `/api/v1/agents/{id}/memories` refuse PATs. The harness needs no writes
-   there; it reads notes through the workspace archive. Diagnostics that list
-   archived notes may need a session token, and the plan has to say how one is
-   minted headlessly.
+   there; it renders the notebook in-process (§4.2) against the instance's
+   Postgres. Diagnostics that list archived notes read the same repository
+   in-process, so no session token is needed.
 
 ## 11. Out of scope
 
