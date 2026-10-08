@@ -26,7 +26,6 @@ export function KindSummary({
   const view = summaryFor(item)
   const handled = isHandled(item)
   const at = activityAt(item)
-  const showTitle = view.headline !== item.title
   return (
     <div className="tw:flex tw:flex-col tw:gap-4" style={{ padding: '20px 24px' }}>
       <div className="tw:flex tw:flex-col tw:gap-1">
@@ -36,7 +35,6 @@ export function KindSummary({
         >
           {view.headline}
         </h2>
-        {showTitle && <p className="tw:text-base tw:text-foreground">{item.title}</p>}
         <p className="tw:text-sm tw:text-muted-foreground">
           {view.detail && `${view.detail} · `}
           <time dateTime={at} title={new Date(at).toLocaleString()}>

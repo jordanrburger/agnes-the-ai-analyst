@@ -30,8 +30,8 @@ describe('KindSummary', () => {
       reason: 'You asked for access to an artifact',
     })
     expect(screen.getByRole('heading', { name: 'Access declined' })).toBeInTheDocument()
-    expect(screen.getByText('Q3 revenue plan')).toBeInTheDocument()
-    expect(screen.getByText(/Jana Nováková/)).toBeInTheDocument()
+    expect(screen.queryByText('Q3 revenue plan')).toBeNull()
+    expect(screen.getByText(/^Jana Nováková/)).toBeInTheDocument()
     expect(screen.getByText('You asked for access to an artifact')).toBeInTheDocument()
     expect(screen.queryByRole('link')).toBeNull()
     expect(screen.queryByText(/no page to open/i)).toBeNull()
