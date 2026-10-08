@@ -25,19 +25,37 @@ def _interrupted(tool_calls: Any) -> bool:
     return isinstance(tool_calls, list) and any(isinstance(c, dict) and c.get("interrupted") for c in tool_calls)
 
 
+def _compact(text: str) -> str:
+    return "".join(text.split())
+
+
+def _after_compact_prefix(text: str, length: int) -> str:
+    seen = 0
+    for index, char in enumerate(text):
+        if seen == length:
+            return text[index:]
+        if not char.isspace():
+            seen += 1
+    return ""
+
+
 def interruption_notice(content: str | None, parts: list[dict[str, Any]]) -> str:
     text = (content or "").strip()
-    written = "".join(p.get("text") or "" for p in parts if p.get("type") == "text" and isinstance(p.get("text"), str))
-    if text.startswith(written.strip()):
-        text = text[len(written.strip()) :].strip()
-    return "" if not text or text in written else text
+    written = _compact(
+        "".join(p.get("text") or "" for p in parts if p.get("type") == "text" and isinstance(p.get("text"), str))
+    )
+    compact = _compact(text)
+    if written and compact.startswith(written):
+        text = _after_compact_prefix(text, len(written)).strip()
+        compact = _compact(text)
+    return "" if not compact or compact in written else text
 
 
 def synthesize_parts(*, content: str | None, parts: Any, tool_calls: Any) -> list[dict[str, Any]]:
     if isinstance(parts, list) and parts:
         stored = [p for p in parts if isinstance(p, dict)]
         notice = interruption_notice(content, stored) if _interrupted(tool_calls) else ""
-        return [*stored, {"type": "text", "text": notice}] if notice else stored
+        return [*stored, {"type": "text", "text": notice, "notice": True}] if notice else stored
     out: list[dict[str, Any]] = []
     if content:
         out.append({"type": "text", "text": content})
@@ -122,9 +140,11 @@ def _bound_tool(part: dict[str, Any]) -> dict[str, Any]:
 
 
 def bound_parts(parts: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-    kept = parts[:MAX_PARTS_PER_MESSAGE]
+    notices = [p for p in parts if p.get("notice")][:MAX_PARTS_PER_MESSAGE]
+    others = [p for p in parts if not p.get("notice")]
+    kept = others[: MAX_PARTS_PER_MESSAGE - len(notices)] + notices
     out = [_bound_tool(p) if p.get("type") == "tool" else _bound_text(p) for p in kept]
-    return out, len(parts) - len(kept)
+    return out, len(others) - (len(kept) - len(notices))
 
 
 def transcript_message(message: dict[str, Any]) -> dict[str, Any]:
