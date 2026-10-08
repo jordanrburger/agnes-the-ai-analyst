@@ -199,10 +199,22 @@ def judge(settings: Settings, arm: str) -> None:
     print(f"{arm}: judged {len(pending)} answers ({len(done)} already done)", flush=True)
 
 
-def _summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def _subject(question: str, owner: str, partner: str) -> str:
+    mentions_owner = owner.lower() in question.lower()
+    mentions_partner = partner.lower() in question.lower()
+    if mentions_owner and not mentions_partner:
+        return "about the notebook owner"
+    if mentions_partner and not mentions_owner:
+        return "about the conversation partner"
+    return "about both or neither"
+
+
+def _summary(rows: list[dict[str, Any]], owner: str, partner: str) -> dict[str, Any]:
     by_category: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_subject: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
         by_category[row["category_name"]].append(row)
+        by_subject[_subject(row["question"], owner, partner)].append(row)
 
     def score(items: list[dict[str, Any]]) -> dict[str, Any]:
         return {
@@ -213,7 +225,11 @@ def _summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "answer_errors": sum(1 for r in items if r.get("error")),
         }
 
-    return {"overall": score(rows), "by_category": {name: score(items) for name, items in sorted(by_category.items())}}
+    return {
+        "overall": score(rows),
+        "by_category": {name: score(items) for name, items in sorted(by_category.items())},
+        "by_subject": {name: score(items) for name, items in sorted(by_subject.items())},
+    }
 
 
 def report(settings: Settings, ledger: cost.GenerationLedger | None) -> dict[str, Any]:
@@ -225,12 +241,15 @@ def report(settings: Settings, ledger: cost.GenerationLedger | None) -> dict[str
         "dataset": {"url": locomo.LOCOMO_URL, "sha256": locomo.LOCOMO_SHA256},
         "arms": {},
     }
+    conversation = _conversation(settings)
+    result["owner"] = conversation.speaker_a
+    result["partner"] = conversation.speaker_b
     for arm in ARMS:
         rows = _read_jsonl(settings.run_dir / arm / "judged.jsonl")
         if not rows:
             continue
         context_path = settings.run_dir / arm / "context.json"
-        result["arms"][arm] = _summary(rows) | {
+        result["arms"][arm] = _summary(rows, conversation.speaker_a, conversation.speaker_b) | {
             "context": json.loads(context_path.read_text()) if context_path.exists() else None
         }
     result["ingest"] = {}
@@ -239,7 +258,8 @@ def report(settings: Settings, ledger: cost.GenerationLedger | None) -> dict[str
         if not ingest_rows:
             continue
         result["ingest"][arm] = {
-            "sessions": len(ingest_rows),
+            "sessions": sum(1 for r in ingest_rows if r["status"] == "ok"),
+            "attempts": len(ingest_rows),
             "seconds": round(sum(r["seconds"] or 0 for r in ingest_rows), 1),
             "cost_usd": round(sum(r["cost"]["cost_usd"] for r in ingest_rows), 4),
             "llm_calls": int(sum(r["cost"]["calls"] for r in ingest_rows)),
@@ -284,11 +304,23 @@ def _markdown(result: dict[str, Any]) -> str:
             + " | ".join(cells)
             + f" | {context} |"
         )
+    subjects = sorted({c for arm in result["arms"].values() for c in arm["by_subject"]})
+    lines += [
+        "",
+        f"By question subject (notebook owner = {result['owner']}, partner = {result['partner']}), J accuracy:",
+        "",
+        "| Arm | " + " | ".join(f"{c} (n)" for c in subjects) + " |",
+        "|" + "---|" * (1 + len(subjects)),
+    ]
+    for arm, data in result["arms"].items():
+        cells = [f"{data['by_subject'][c]['j']} ({data['by_subject'][c]['n']})" for c in subjects]
+        lines.append(f"| {ARM_NAMES[arm]} | " + " | ".join(cells) + " |")
     for arm, i in result.get("ingest", {}).items():
         lines += [
             "",
             (
-                f"{ARM_NAMES[arm]} ingest: {i['sessions']} relayed sessions, {i['notes_written']} notes written, "
+                f"{ARM_NAMES[arm]} ingest: {i['sessions']} relayed sessions ({i['attempts']} attempts), "
+                f"{i['notes_written']} notes written, "
                 f"{i['llm_calls']} instance LLM calls, ${i['cost_usd']}, {i['seconds']} s."
             ),
         ]
