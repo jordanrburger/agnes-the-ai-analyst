@@ -408,7 +408,7 @@ class VoiceSession:
                 logger.warning("voice call %s: stop request check failed", self.call_id, exc_info=True)
                 requested = None
             if requested is not None:
-                self.stop("ended", "hangup")
+                self.stop(*requested)
                 return
             try:
                 renewed = await asyncio.to_thread(

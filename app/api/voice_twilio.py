@@ -366,7 +366,7 @@ async def twilio_status(request: Request) -> Response:
     if live is not None:
         call_id, state, reason = live
         try:
-            await asyncio.to_thread(request_stop, call_id, reason)
+            await asyncio.to_thread(request_stop, call_id, state, reason)
         except CoordinationUnavailable:
             logger.warning("voice call %s: stop request not stored", call_id, exc_info=True)
         _stop_local_session(call_id, state, reason)

@@ -366,4 +366,4 @@ def test_status_for_call_held_elsewhere_stops_the_remote_session(signed, registe
     assert _row()["state"] in ("ringing", "connected")
     monkeypatch.setattr("src.voice.session.LEASE_RENEW_SECONDS", 0)
     asyncio.run(asyncio.wait_for(session._keep_lease(), timeout=5))
-    assert session.outcome == ("ended", "hangup")
+    assert session.outcome == ("ended", "twilio_completed")

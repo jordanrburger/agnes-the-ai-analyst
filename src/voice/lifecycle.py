@@ -218,16 +218,22 @@ def mark_connected(call_id: str) -> bool:
     return True
 
 
-def request_stop(call_id: str, reason: str) -> None:
+def request_stop(call_id: str, state: str, reason: str) -> None:
     from app.coordination.factory import coordination
 
-    coordination().kv_set(f"{STOP_REQUEST_PREFIX}{call_id}", reason, ttl_s=STOP_REQUEST_TTL_SECONDS)
+    coordination().kv_set(f"{STOP_REQUEST_PREFIX}{call_id}", f"{state}:{reason}", ttl_s=STOP_REQUEST_TTL_SECONDS)
 
 
-def take_stop_request(call_id: str) -> str | None:
+def take_stop_request(call_id: str) -> tuple[str, str] | None:
     from app.coordination.factory import coordination
 
-    return coordination().kv_delete(f"{STOP_REQUEST_PREFIX}{call_id}")
+    value = coordination().kv_delete(f"{STOP_REQUEST_PREFIX}{call_id}")
+    if value is None:
+        return None
+    state, _, reason = value.partition(":")
+    if state not in ("ended", "failed") or not reason:
+        return "ended", "hangup"
+    return state, reason
 
 
 def acquire_lease(call_id: str) -> int | None:
