@@ -70,10 +70,8 @@ when this provider is configured. A pre-existing ``chat_<hex>`` session
 attached under this provider gets a DEAD handle that answers every message
 with a clear error frame instead of an opaque engine 400 or a bare WS drop.
 
-Lifecycle mapping: the handle holds no remote resource, so ``pause`` is a
-plain teardown (the engine parks its own sandbox and keeps the transcript in
-its own Postgres), ``resume`` builds a fresh handle for the same chat id, and
-``keepalive``/``destroy`` are no-ops. A handle only resolves ``wait()``
+Lifecycle mapping: the handle holds no remote resource, ``resume`` builds a
+fresh handle for the same chat id, and ``keepalive`` is a no-op. A handle only resolves ``wait()``
 non-zero when its internal loop dies unexpectedly — the manager's
 crash-respawn then rebuilds it, and conversation continuity comes from the
 engine's own store rather than a restore-context upload (``stage_file`` is
@@ -127,6 +125,7 @@ from app.chat import runner, sandbox_uploads
 # three providers' handle streams behave identically for host-side readers.
 from app.chat.provider import _coerce_to_bytes, _StreamReaderAdapter
 from app.chat.tool_approvals import KAI_HOST_MCP_SERVER
+from app.chat.types import Surface
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
 from src.agent_runs import COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED, COMPLETION_UNVERIFIED
 
@@ -230,6 +229,7 @@ def _rate_limited_message(retry_after: int | None) -> str:
 #: MCP connects it blocks on) — but bounded, because a pre-warm is speculative
 #: work nobody is waiting on and must never hold a task open indefinitely.
 _PREPARE_TIMEOUT_SECONDS = 90.0
+_CLOSE_TIMEOUT_SECONDS = 30.0
 
 #: The one tool whose approval request is not an approval request at all.
 #:
@@ -2216,10 +2216,8 @@ class KaiEngineProvider:
         return True
 
     async def pause(self, handle: KaiEngineHandle) -> None:
-        # Nothing to snapshot: the transcript lives in the engine's own store
-        # and its sandbox lifecycle is its own. Tear the handle down; resume
-        # rebuilds one for the same chat id.
         await handle.kill(grace_sec=0.0)
+        await self._close_unattended_sandbox(handle.sandbox_id)
 
     async def resume(self, *, sandbox_id: str, runner_pid: int, env: dict) -> KaiEngineHandle:
         if not sandbox_id.startswith(_SANDBOX_ID_PREFIX):
@@ -2249,9 +2247,40 @@ class KaiEngineProvider:
         return None
 
     async def destroy(self, *, sandbox_id: str) -> None:
-        # No provider-side resource outlives a handle; the engine reaps its
-        # own sandboxes.
-        return None
+        await self._close_unattended_sandbox(sandbox_id)
+
+    async def _close_unattended_sandbox(self, sandbox_id: str) -> None:
+        if not sandbox_id.startswith(_SANDBOX_ID_PREFIX):
+            return
+        chat_id = sandbox_id[len(_SANDBOX_ID_PREFIX) :]
+        try:
+            uuid.UUID(chat_id)
+        except ValueError:
+            return
+        try:
+            from src.repositories import chat_session_repo
+
+            session = await asyncio.to_thread(chat_session_repo().get_session, chat_id)
+        except Exception:
+            logger.warning("kai engine close: could not look up session %s", chat_id, exc_info=True)
+            return
+        if session is None or session.surface != Surface.API:
+            return
+        try:
+            token = await self._prepare_bearer(chat_id, session.user_email)
+            async with httpx.AsyncClient(
+                transport=self._transport,
+                timeout=httpx.Timeout(_CLOSE_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS),
+            ) as client:
+                resp = await client.delete(
+                    f"{self._base_url.rstrip('/')}/api/chat/{chat_id}/sandbox",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+        except Exception:
+            logger.warning("kai engine close: request failed for %s", chat_id, exc_info=True)
+            return
+        if resp.status_code not in (204, 404):
+            logger.warning("kai engine close for %s refused: HTTP %s", chat_id, resp.status_code)
 
     verifies_termination = False
 

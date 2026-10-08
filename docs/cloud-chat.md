@@ -258,7 +258,12 @@ is never lost), then holds the session alive for a linger window
 during the linger window, the session is **paused** — `docker pause`
 (SIGSTOP, process memory preserved while the daemon lives) under the
 docker provider; bookkeeping only under kai-agent, where the engine keeps
-the transcript and parks its own sandbox.
+the transcript and parks its own sandbox. The exception is an API session
+(an agent run, a schedule, `agnes chat <slug>`): pausing or destroying it
+asks the engine to end its sandbox (`DELETE /api/chat/{id}/sandbox`), so a
+batch of one-shot runs does not hold a paused sandbox each for the
+retention window. A later turn on that session gets a fresh sandbox; the
+transcript stays in the engine.
 
 When the user reconnects (web or Slack), Agnes **resumes** the paused
 session — unpause + reattach under docker, a fresh engine connection by
@@ -1487,7 +1492,8 @@ already harvested into the Files panel, but neither is copied back into the
 fresh sandbox the next turn builds from the workspace template. This is why
 `KAI_SANDBOX_PAUSED_MAX_AGE_S` stays at 14 days: shortening it would lose the
 same files with no memory pressure to justify it, and the stop above already
-releases the memory. The cap is not a memory budget: up to an hour after their
+releases the memory. API sessions do not wait for it: Agnes ends their
+sandbox when it pauses the session (see *Session lifecycle*). The cap is not a memory budget: up to an hour after their
 last turn, 20 paused sandboxes at `KAI_SANDBOX_MEM_LIMIT=1g` can still hold
 20 GB, so size it against the host.
 
