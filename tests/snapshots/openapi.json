@@ -21842,6 +21842,34 @@
         "title": "GroupResponse",
         "type": "object"
       },
+      "GuardrailThresholds": {
+        "properties": {
+          "min_body_chars": {
+            "title": "Min Body Chars",
+            "type": "integer"
+          },
+          "min_command_description_chars": {
+            "title": "Min Command Description Chars",
+            "type": "integer"
+          },
+          "min_description_chars": {
+            "title": "Min Description Chars",
+            "type": "integer"
+          },
+          "min_distinct_words": {
+            "title": "Min Distinct Words",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "min_description_chars",
+          "min_command_description_chars",
+          "min_distinct_words",
+          "min_body_chars"
+        ],
+        "title": "GuardrailThresholds",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -105069,7 +105097,7 @@
     },
     "/api/semantic-models/{slug}/objects/{object_id}": {
       "get": {
-        "description": "One semantic-layer object, the same computation the Jinja route renders, as JSON.",
+        "description": "One semantic-layer object as JSON \u2014 the read model of the `/semantic-layer/{slug}/{object_id}` page.",
         "operationId": "get_semantic_object_api_semantic_models__slug__objects__object_id__get",
         "parameters": [
           {
@@ -108472,6 +108500,62 @@
           }
         },
         "summary": "Restore Version",
+        "tags": [
+          "store"
+        ]
+      }
+    },
+    "/api/store/guardrails": {
+      "get": {
+        "description": "The content guardrail's length and word-count floors a submission must clear.",
+        "operationId": "guardrail_thresholds_api_store_guardrails_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuardrailThresholds"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Guardrail Thresholds",
         "tags": [
           "store"
         ]
@@ -122839,65 +122923,6 @@
         ]
       }
     },
-    "/catalog/t/{table_id}": {
-      "get": {
-        "description": "Per-table drill-down \u2014 sample questions, columns, things to know,\npairs-well-with. Closes the \"/catalog detail bounces into /admin\"\nUX gap: this is the user-facing surface for table docs, and admins\nedit those docs inline on the same page instead of round-tripping\nthrough /admin/tables.\n\nRBAC: admin god-mode or grant on ANY data package containing this\ntable. Falls back to 403 otherwise \u2014 analysts only see tables that\nbelong to packages they're granted on.",
-        "operationId": "catalog_table_detail_catalog_t__table_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "table_id",
-            "required": true,
-            "schema": {
-              "title": "Table Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Catalog Table Detail",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/chat": {
       "get": {
         "description": "Web chat UI \u2014 streams Claude Code sessions over WebSocket.\n\nGoes through ``_build_context`` so the page inherits the standard\nAgnes chrome from ``base_ds.html``: ``_app_rail.html`` (nav),\n``static_url(...)``-resolved CSS, ``config.INSTANCE_NAME``,\n``session.user.is_admin`` for the admin dropdown, footer copyright.\nWithout this, the head's four ``<link rel=\"stylesheet\" href=\"\">``\ntags render with empty href and the nav block short-circuits on\n``{% if session.user %}``.",
@@ -126218,84 +126243,6 @@
           }
         },
         "summary": "Semantic Layer Detail",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/semantic-layer/{slug}/{object_id}": {
-      "get": {
-        "description": "Level 3 \u2014 one object, rendering everything the flat projection drops:\na dataset's ``fields[]`` as a Name/Type/Role/Description table, the\n``ai_context`` block in five groups (keywords, synonyms, anti_keywords,\nhints, warnings), a metric's SQL fragment(s) with their dialect, a\nrelationship with both sides linked.\n\n``object_id`` is ``\"<type>:<name>\"`` \u2014 a ``:path`` parameter, not a single\nsegment, so a ``name``/``term`` carrying a ``/`` (a glossary phrase like\n\"ARR/MRR\") is captured whole instead of 404ing; ``partition(\":\")`` splits\non the FIRST colon, so a colon in the name survives too. ``type`` one of\ndataset/metric/relationship/constraint/ glossary, ``name`` the object's\n``name`` (``term`` for glossary),\ncase-insensitively matched.\n\n``model_id`` (Devin review, #2534): the same pin the level-2 detail page\naccepts, via the same ``_readable_model_for_link`` resolver. That page's\nown object links now carry it forward whenever the row they resolved\nwas not simply \"the newest for this slug\" \u2014 without it, a model reached\nby pinning an OLDER same-slug row (two sources sharing a slug, one\nnarrowed via `source_ref`) would have every one of its object links\nsilently resolve back to the NEWEST row instead, opening a different\nsource's document or 404ing.",
-        "operationId": "semantic_layer_object_semantic_layer__slug___object_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "object_id",
-            "required": true,
-            "schema": {
-              "title": "Object Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "model_id",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Model Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Semantic Layer Object",
         "tags": [
           "web"
         ]

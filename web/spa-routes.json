@@ -321,11 +321,14 @@
     },
     {
       "path": "/catalog/t/{table_id}",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
+      "sheet": true,
       "title": "Table",
       "chrome": "app",
       "admin": false,
-      "entity": "table"
+      "entity": "table",
+      "detail_back": "data_package"
     },
     {
       "path": "/catalog/r/{slug}",
@@ -476,11 +479,13 @@
     },
     {
       "path": "/semantic-layer/{slug}/$",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Semantic object",
       "chrome": "app",
       "admin": false,
-      "entity": "semantic_model"
+      "entity": "semantic_model",
+      "sheet": true
     },
     {
       "path": "/apps/detail/{slug}",

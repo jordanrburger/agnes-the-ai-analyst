@@ -1822,6 +1822,12 @@ _EXEMPT: dict[str, str] = {
         "name filled in; the guide is for people reading a page, so it has no "
         "CLI or MCP surface"
     ),
+    "/api/store/guardrails": (
+        "web-page-only read backing the /store/examples SPA migration — the "
+        "content guardrail's thresholds only explain a rejected submission, "
+        "and the upload paths that enforce them already report each floor in "
+        "their error detail to the CLI and MCP callers"
+    ),
     "/api/marketplace/format-guide": (
         "web-page-only read backing the /marketplace/format-guide SPA "
         "migration (issue #3132) — it serves docs/curated-marketplace-format.md, "

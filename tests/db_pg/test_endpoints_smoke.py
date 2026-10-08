@@ -2165,6 +2165,7 @@ class TestAdminSessionsSmoke:
 class TestStoreSmoke:
     COVERED_ROUTES = {
         "GET /api/store/categories",
+        "GET /api/store/guardrails",
         "GET /api/store/owners",
         "GET /api/store/entities",
         "GET /api/store/entities/{entity_id}",
@@ -2204,6 +2205,16 @@ class TestStoreSmoke:
         r = seeded_app_both["client"].get("/api/store/categories", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
         assert isinstance(r.json(), list)
+
+    def test_guardrails(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/store/guardrails", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200
+        assert set(r.json()) == {
+            "min_description_chars",
+            "min_command_description_chars",
+            "min_distinct_words",
+            "min_body_chars",
+        }
 
     def test_owners(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/store/owners", headers=_admin_headers(seeded_app_both))
@@ -4688,7 +4699,6 @@ KNOWN_UNTESTED = {
     # declared here (mirroring GET /catalog/semantics and GET /library).
     "GET /semantic-layer",
     "GET /semantic-layer/{slug}",
-    "GET /semantic-layer/{slug}/{object_id}",
     # The authoring page reached from Definitions' "+ New model" card. Same
     # reason as the three above: rendering + authority-gating covered by
     # tests/test_web_semantic_model_builder.py, outside the scanned modules.
