@@ -113,4 +113,4 @@ def test_skipped_steps_survive_cross_page_hops():
     the hop must not be re-counted after it."""
     js = _js()
     assert "rec.skipped = Array.from(skipped)" in js
-    assert "_startTour(id, steps, index, skipped)" in js
+    assert "_startTour(id, steps, index, skipped, direction)" in js
