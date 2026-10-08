@@ -591,6 +591,14 @@ The conversations a person has with Agnes on the web, in Slack or Telegram, and 
 The isolated container an agent works in during one chat: its shell, its files and its tools. A sandbox the chat is not using is paused and kept so the next message resumes it; a paused one still holds its memory, so after a while it is stopped, which releases the memory and keeps its files, and the next message starts it again. The number kept on one host is limited, and the one paused longest is removed first.
 _Avoid_: VM, workspace (the workspace is the template a sandbox starts from), container (as the user-facing name)
 
+**End Reason**:
+Why an agent run ended, as one word from a closed list (`completed`, `background_wait`, `context_exhausted`, `max_turns`, `budget_exhausted`, `error`, `cancelled`, `unknown`, and a few more). It is worked out when the run is read, from what the server and the engine reported. `completed` means the engine's turn finished normally and says nothing about whether the task succeeded; `unknown` means the engine gave no clear sign of how it ended.
+_Avoid_: Stop reason (that is the engine's own field, one input to the end reason), exit code, result
+
+**Compaction**:
+The engine shortening a long conversation to stay inside the model's context window. A run records how many it went through; the count is unknown only for a run recorded before this existed or on an instance without Postgres app-state, which is different from zero.
+_Avoid_: Summarization, truncation, context reset
+
 **Paused Turn**:
 A chat turn the engine stopped partway because it was using an unusually large amount of AI in one go. It is a safety stop, not a limit anyone sets, and it says nothing about a budget. The next message, usually "continue", resumes it; background tasks it had started are stopped and do not resume.
 _Avoid_: Spend limit, budget exhausted, cancelled turn

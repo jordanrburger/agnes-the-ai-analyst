@@ -1,7 +1,7 @@
 """memory_signal_captures.consumed_end: how far the improvement agent has processed a conversation
 
-Revision ID: 0229_memory_signal_consumption
-Revises: 0228_memory_items_and_proposals
+Revision ID: 0230_memory_signal_consumption
+Revises: 0229_agent_run_end_facts
 Create Date: 2026-10-06
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0229_memory_signal_consumption"
-down_revision: str | None = "0228_memory_items_and_proposals"
+revision: str = "0230_memory_signal_consumption"
+down_revision: str | None = "0229_agent_run_end_facts"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
