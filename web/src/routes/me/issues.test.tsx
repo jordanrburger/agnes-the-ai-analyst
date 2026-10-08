@@ -662,6 +662,23 @@ describe('MyIssuesPage attachments', () => {
       expect(chipNames()).toEqual(['trace.log'])
     })
 
+    it('attaches the files of a drop and skips a folder in it', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      dropOn(box, { files: [LOG()], folders: ['logs'] })
+      await within(panel).findByText('trace.log')
+      expect(chipNames()).toEqual(['trace.log'])
+    })
+
+    it('attaches and inserts nothing for a folder dropped on its own', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      const drop = dropOn(box, { folders: ['logs'] })
+      expect(drop.defaultPrevented).toBe(true)
+      expect(document.getElementById('iss-attach-chips')).toBeNull()
+      expect(box.textContent).toBe('Half a sentence')
+    })
+
     it('leaves a text drop to the editor', async () => {
       const panel = await openPanel()
       const box = await editorIn(panel)
@@ -694,6 +711,20 @@ describe('MyIssuesPage attachments', () => {
       expect(form).not.toHaveAttribute('data-dropping')
     })
 
+    it('clears the mark when an element the drag entered is removed', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      const form = box.closest('form') as HTMLElement
+      dropOn(box, { files: [LOG()] })
+      const remove = await within(panel).findByRole('button', { name: 'Remove trace.log' })
+      dragOn(box, 'dragenter', { files: [SHOT()] })
+      dragOn(remove, 'dragenter', { files: [SHOT()] })
+      await userEvent.click(remove)
+      expect(within(panel).queryByText('trace.log')).toBeNull()
+      dragOn(box, 'dragleave', { files: [SHOT()] })
+      expect(form).not.toHaveAttribute('data-dropping')
+    })
+
     it('does not mark the reply area for a text drag', async () => {
       const panel = await openPanel()
       const box = await editorIn(panel)
@@ -712,14 +743,23 @@ describe('MyIssuesPage attachments', () => {
       expect(box.textContent).toBe('Half a sentence')
     })
 
-    it('attaches a pasted file that also carries text without inserting the text', async () => {
+    it('attaches an image copied from a page without inserting its markup', async () => {
       const panel = await openPanel()
       const box = await editorIn(panel)
       placeCaretAtEnd(box)
-      pasteInto(box, { files: [SHOT()], text: 'shot.png' })
+      pasteInto(box, { files: [SHOT()], html: '<p>shot caption</p>' })
       await within(panel).findByText('shot.png')
       expect(chipNames()).toEqual(['shot.png'])
       expect(box.textContent).toBe('Half a sentence')
+    })
+
+    it('pastes the text of a clipboard that also carries an image of it', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      placeCaretAtEnd(box)
+      pasteInto(box, { files: [SHOT()], text: ' cells' })
+      await vi.waitFor(() => expect(box.textContent).toBe('Half a sentence cells'))
+      expect(document.getElementById('iss-attach-chips')).toBeNull()
     })
 
     it('leaves a plain text paste to the editor', async () => {

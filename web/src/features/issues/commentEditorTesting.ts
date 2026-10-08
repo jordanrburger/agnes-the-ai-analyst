@@ -56,17 +56,38 @@ export function placeCaretAtEnd(box: HTMLElement) {
 
 export interface Transfer {
   files?: File[]
+  folders?: string[]
   text?: string
   html?: string
 }
 
-function fakeDataTransfer({ files = [], text, html }: Transfer) {
+function fileItem(file: File) {
+  return {
+    kind: 'file',
+    type: file.type,
+    getAsFile: () => file,
+    webkitGetAsEntry: () => ({ isFile: true, isDirectory: false, name: file.name }),
+  }
+}
+
+function folderItem(name: string) {
+  return {
+    kind: 'file',
+    type: '',
+    getAsFile: () => new File([], name),
+    webkitGetAsEntry: () => ({ isFile: false, isDirectory: true, name }),
+  }
+}
+
+function fakeDataTransfer({ files = [], folders = [], text, html }: Transfer) {
   const data = new Map<string, string>()
   if (html !== undefined) data.set('text/html', html)
   if (text !== undefined) data.set('text/plain', text)
+  const carried = files.length + folders.length > 0
   return {
-    types: [...data.keys(), ...(files.length > 0 ? ['Files'] : [])],
-    files,
+    types: [...data.keys(), ...(carried ? ['Files'] : [])],
+    files: [...files, ...folders.map((name) => new File([], name))],
+    items: [...files.map(fileItem), ...folders.map(folderItem)],
     dropEffect: 'none',
     effectAllowed: 'all',
     getData: (type: string) => data.get(type) ?? '',
@@ -91,17 +112,20 @@ class ClipboardEvent extends Event {
   }
 }
 
-function installEventClass(name: string, klass: unknown) {
-  if (name in globalThis) return
-  Object.defineProperty(globalThis, name, { configurable: true, writable: true, value: klass })
-}
+const EVENT_CLASSES = { DragEvent, ClipboardEvent }
 
 function fire(target: Element, event: Event): Event {
-  installEventClass('DragEvent', DragEvent)
-  installEventClass('ClipboardEvent', ClipboardEvent)
-  act(() => {
-    target.dispatchEvent(event)
-  })
+  const installed = Object.entries(EVENT_CLASSES).filter(([name]) => !(name in globalThis))
+  for (const [name, value] of installed) {
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+  try {
+    act(() => {
+      target.dispatchEvent(event)
+    })
+  } finally {
+    for (const [name] of installed) Reflect.deleteProperty(globalThis, name)
+  }
   return event
 }
 

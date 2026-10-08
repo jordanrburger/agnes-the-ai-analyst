@@ -267,7 +267,7 @@ describe('AdminIssuesPage', () => {
     expect(box.textContent).toBe('See attached')
   })
 
-  it('attaches nothing dropped on a closed report', async () => {
+  it('attaches nothing dropped on a closed report and keeps the browser from opening it', async () => {
     mount(
       { 'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: true }) },
       PILOT + '?report=i1',
@@ -276,9 +276,17 @@ describe('AdminIssuesPage', () => {
     const notice = await within(panel).findByText(
       'This report is closed in the support tracker, so replies are turned off.',
     )
-    dropOn(notice, { files: [new File(['png'], 'shot.png', { type: 'image/png' })] })
+    const drop = dropOn(notice, { files: [new File(['png'], 'shot.png', { type: 'image/png' })] })
+    expect(drop.defaultPrevented).toBe(true)
     expect(within(panel).queryByText('shot.png')).toBeNull()
     expect(document.getElementById('iss-attach-chips')).toBeNull()
+  })
+
+  it('leaves a text drop on the resolution note to the browser', async () => {
+    mount(DETAIL_HANDLERS, PILOT + '?report=i1')
+    const panel = await screen.findByRole('dialog')
+    const note = await within(panel).findByLabelText('Resolution note (optional)')
+    expect(dropOn(note, { text: 'moved words' }).defaultPrevented).toBe(false)
   })
 
   it('starts the resolve note and the clear reason empty on another report', async () => {

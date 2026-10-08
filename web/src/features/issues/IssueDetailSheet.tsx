@@ -380,7 +380,7 @@ export function IssueDetailSheetBody({
 
   return (
     <TooltipProvider>
-      <div className="tw:flex tw:flex-col tw:gap-6">
+      <div className="tw:flex tw:flex-col tw:gap-6" {...replyDrop.sheet}>
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           {detail.external_category && <Badge variant="tag">{detail.external_category}</Badge>}
           {statusBadge(detail, viewer)}
@@ -460,7 +460,7 @@ export function IssueDetailSheetBody({
               event.preventDefault()
               if (canSend) composer.submit()
             }}
-            {...replyDrop.handlers}
+            {...replyDrop.form}
           >
             <Suspense fallback={<Skeleton height="2xl" count={2} />}>
               <IssueCommentEditor

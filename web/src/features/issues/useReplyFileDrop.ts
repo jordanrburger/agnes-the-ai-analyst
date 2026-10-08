@@ -4,32 +4,52 @@ function carriesFiles(data: DataTransfer | null): data is DataTransfer {
   return data !== null && Array.from(data.types).includes('Files')
 }
 
-function insideEditor(target: EventTarget): boolean {
-  return target instanceof Element && target.closest('[contenteditable="true"]') !== null
+function isEditable(target: EventTarget): boolean {
+  return (
+    target instanceof Element &&
+    target.closest('[contenteditable="true"], textarea, input:not([type="file"])') !== null
+  )
+}
+
+function droppedFiles(data: DataTransfer): File[] {
+  const items = Array.from(data.items ?? [])
+  if (items.length === 0) return Array.from(data.files)
+  return items
+    .filter((item) => item.kind === 'file' && item.webkitGetAsEntry?.()?.isDirectory !== true)
+    .map((item) => item.getAsFile())
+    .filter((file): file is File => file !== null)
+}
+
+function pastedFiles(data: DataTransfer | null): File[] {
+  if (!data || Array.from(data.types).includes('text/plain')) return []
+  return Array.from(data.files)
 }
 
 export function useReplyFileDrop(
   onFiles: (files: File[]) => void,
   dropZone: RefObject<HTMLElement | null>,
 ) {
-  const depth = useRef(0)
+  const entered = useRef<EventTarget[]>([])
   const [dragging, setDragging] = useState(false)
 
   const settle = () => {
-    depth.current = 0
+    entered.current = []
     setDragging(false)
   }
 
-  const handlers = {
+  const form = {
     onDragEnter: (event: DragEvent<HTMLElement>) => {
       if (!carriesFiles(event.dataTransfer)) return
-      depth.current += 1
+      entered.current = [...entered.current, event.target]
       setDragging(true)
     },
     onDragLeave: (event: DragEvent<HTMLElement>) => {
       if (!carriesFiles(event.dataTransfer)) return
-      depth.current = Math.max(0, depth.current - 1)
-      if (depth.current === 0) setDragging(false)
+      const root = event.currentTarget
+      entered.current = entered.current.filter(
+        (target) => target !== event.target && root.contains(target as Node),
+      )
+      if (entered.current.length === 0) setDragging(false)
     },
     onDragOverCapture: (event: DragEvent<HTMLElement>) => {
       if (!carriesFiles(event.dataTransfer)) return
@@ -42,20 +62,27 @@ export function useReplyFileDrop(
       if (dropZone.current?.contains(event.target as Node)) return
       event.preventDefault()
       event.stopPropagation()
-      const files = Array.from(event.dataTransfer.files)
+      const files = droppedFiles(event.dataTransfer)
       if (files.length > 0) onFiles(files)
     },
-    onDrop: (event: DragEvent<HTMLElement>) => {
-      if (insideEditor(event.target)) event.stopPropagation()
-    },
     onPasteCapture: (event: ClipboardEvent<HTMLElement>) => {
-      const files = event.clipboardData?.files
-      if (!files || files.length === 0) return
+      const files = pastedFiles(event.clipboardData)
+      if (files.length === 0) return
       event.preventDefault()
       event.stopPropagation()
-      onFiles(Array.from(files))
+      onFiles(files)
     },
   }
 
-  return { dragging, handlers }
+  const sheet = {
+    onDragOver: (event: DragEvent<HTMLElement>) => {
+      if (carriesFiles(event.dataTransfer)) event.preventDefault()
+    },
+    onDrop: (event: DragEvent<HTMLElement>) => {
+      if (carriesFiles(event.dataTransfer)) event.preventDefault()
+      else if (isEditable(event.target)) event.stopPropagation()
+    },
+  }
+
+  return { dragging, form, sheet }
 }
