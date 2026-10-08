@@ -245,10 +245,12 @@ available directly, without a conversation behind it:
 
 - **Admin finding.** `POST /api/admin/semantic-findings` (and the CLI and MCP
   equivalents in §9) takes a target address or entity names, a statement, an
-  optional draft text and an optional claim (§5.2). It writes a `memory_signals`
-  row of kind `source_gap`, with source `admin_finding`, `confirmed_by_user =
-  true` and the caller as author. The improvement agent then fast-tracks it, the
-  same way it handles an explicit capture (rebuild §5.8).
+  optional draft text and an optional claim (§5.2). A finding is already distilled
+  and authored by a reviewer, so it does not go through a conversation signal
+  and the improvement agent's grouping. It opens an improvement proposal
+  directly, with the caller recorded as `reviewer` evidence (M2's evidence kind).
+  An open proposal for the same address and `replace_text` refuses a second
+  one with `409 duplicate_open_proposal`.
 - **Flag.** `flag_semantic_issue` (MCP) and `POST /api/semantic-feedback` keep
   writing a `semantic_feedback` row. Under `corporate_memory_v2` they also write
   a `source_gap` signal that links to the row. The feedback row is resolved when
@@ -538,10 +540,21 @@ of this design's first release.
 
 ### 7.1 One effective document
 
-`src/semantic/effective.py::effective_document(model_row) -> EffectiveDocument`
-returns the source's document with active annotations applied, plus
-`effective_hash = sha256(content_hash, sorted active annotation ids)`. It is the
-only function that may return a model's document to a reader.
+`src/semantic/effective.py` applies a model's active annotations to its parsed
+document, `document_json` (`{"semantic_model": [...]}`). Every content reader
+uses that parsed form; the raw YAML in `document` is served only by the export
+route (below). `effective_row(row)` returns a copy of a `semantic_models` row
+with `document_json` replaced by the effective document and `content_hash`
+replaced by the **effective hash**. The source's own hash moves to
+`document_content_hash`. The effective hash is the row's `content_hash` when the
+model has no active annotations, and otherwise `sha256(content_hash + sorted
+active annotation ids)`. A model without annotations is therefore served exactly
+as today, hash included.
+
+These are module functions, not repository methods. `semantic_model_repo()` is a
+frozen DuckDB↔Postgres pair, and annotations are Postgres-only. On the DuckDB
+app-state backend, or with the switch off, `effective_row` returns the row
+unchanged.
 
 - An `append_caveat` lands in `ai_context`. A string `ai_context` gains the
   sentence on a new line. A structured one gains it in `instructions`. A missing
@@ -562,21 +575,33 @@ only function that may return a model's document to a reader.
   annotations are listed in the model-level `AGNES` data instead, under
   `annotations` with their `address`. Any reader can then tell which words came
   from Agnes, and a raw export can drop them.
-- The result is validated with `validate_document`. If validation fails, the
-  annotation that broke it is not served and a health finding names it.
+- Validation happens when an annotation is applied (approval refuses with
+  `422 effective_document_invalid`) and again when a sync reconciles (§6.3), not
+  on every read.
 
 ### 7.2 Read paths
 
-Every path that serves a model reads through `effective_document`:
+Every path that serves a model's content reads through `effective_row`. Most of
+them already pass through a few choke points:
 
-| Reader | Today reads |
+| Choke point | Serves |
 |---|---|
-| MCP `semantic_model_get`, `semantic_model_search` | `semantic_models.document` |
-| MCP `get_semantic_context`, `get_semantic_schema` (`src/semantic_context.py`) | document |
-| `/api/v2/schema` blank-description fill (`app/api/v2_schema.py:120`), behind MCP `schema` / `describe` and `agnes schema` / `agnes describe` | document |
-| `agnes pull` semantic cache (`src/semantic/cache_render.py:155`): `tables/*.yml`, `glossary.md`, `_brief.md` | document |
-| CLAUDE.md and persona semantic sections (`src/claude_md.py:165`, `app/chat/agent_profile.py:690`), chat data overview (`app/chat/data_overview.py:231`) | document |
-| Projection (`src/semantic/projection.py::project_document`): metric descriptions, glossary definitions, column descriptions | document |
+| `app/api/semantic_models.py::_accessible_valid_documents` | the context endpoint behind MCP `get_semantic_context`; validate-query; `semantic_validation_for_query` in `app/api/query.py` and `query_hybrid.py` |
+| `app/api/semantic_models.py::_accessible_valid_rows` | the bundle `agnes pull` renders its cache from; the context endpoint's `model_hashes`; Kai's workspace cache (`app/api/kai.py`) |
+| `app/api/semantic_models.py::search_semantic_models` | REST search rows (MCP `semantic_model_search` strips the document) |
+| `app/api/semantic_models.py::export_semantic_model` (`GET /api/semantic-models/{slug}.yaml`) | MCP `semantic_model_get`, `agnes semantic-model export` |
+| `app/web/semantic_layer_view.py::model_of` | the semantic-layer browse pages and object detail |
+| `app/api/v2_schema.py::_ossie_field_descriptions` | `/api/v2/schema` blank-description fill, behind MCP `schema` / `describe` and `agnes schema` / `agnes describe` |
+| `src/claude_md.py::_semantic_layer_models` | CLAUDE.md, persona and data-overview semantic sections |
+| `connectors/sharepoint/facts_extraction.py::_ontology_models` | the ontology given to claim extraction |
+| the two sync sites, `src/semantic/importer.py::import_documents` and `connectors/keboola/semantic_layer.py::sync_semantic_layer` | projection into `metric_definitions`, `glossary_terms`, `column_metadata` |
+
+The export route promises the stored YAML byte for byte, with the hash as its
+`ETag`. It keeps that promise for a model with no active annotations. For an
+annotated model it serves the effective document re-serialised as YAML, with
+the effective hash as `ETag`, so an agent reading through `semantic_model_get`
+sees the caveats. `?layer=source` returns the stored bytes and is limited to
+reviewers (below).
 
 When a model's annotation set changes, the projection is re-run so that
 `glossary_search`, `metric_get` and the catalog see the change. It is re-run for
@@ -611,14 +636,15 @@ own `caveats` the same way. The full form needs no change, because it returns
 the effective `ai_context` as is.
 
 So that a new reader cannot bypass annotations, the rule is enforced in
-structure, not in prose. `semantic_model_repo()` gains `get_effective` /
-`list_effective`, and a static guard (`tests/test_semantic_effective_reads.py`)
-fails any module outside `src/semantic/` and the admin source routes that reads
-`semantic_models.document` directly. Existing direct readers are frozen in a
-ratchet list and migrated in the slice that introduces the guard (§12).
+structure, not in prose. A static guard (`tests/test_semantic_effective_reads.py`)
+walks every production function that reads `document_json` or a row's
+`document` key. It fails unless the function calls an `effective_*` helper or is
+listed, with its reason, in the guard's allowlist of raw readers. Raw readers
+are sync and source management, admin edit routes, prune and coverage bookkeeping,
+and functions that only receive rows a caller has already made effective.
 
-`GET /api/semantic-models/{id}` and MCP `semantic_model_get` take
-`layer=effective|source` (default `effective`). `layer=source` is limited to
+`GET /api/semantic-models/{slug}.yaml` takes `layer=effective|source` (default
+`effective`), and so does MCP `semantic_model_get`. `layer=source` is limited to
 reviewers (admins, and curators of a domain tagged to the model's connection).
 A reader with model access gets `403 source_layer_restricted`. The same rule
 covers `base_text` wherever it appears (proposal payloads, the annotation list,
@@ -711,7 +737,7 @@ second review queue. It adds:
 | `GET /api/admin/semantic-annotations/{id}` | admin or curator | one annotation, its versions and proposal |
 | `GET /api/admin/semantic-annotations/export` | admin | handoff export (§6.4) |
 | `GET /api/semantic-models/{id}/annotations` | model read access | the annotations a reader of the model is shown: address, op, text, proposal link; never `base_text` |
-| `GET /api/semantic-models/{id}?layer=` | model read access; `layer=source` reviewers only | existing route, new parameter (§7.2) |
+| `GET /api/semantic-models/{slug}.yaml?layer=` | model read access; `layer=source` reviewers only | existing route, new parameter (§7.2) |
 
 Retiring an annotation goes through a `retire` proposal, not a route of its own.
 
@@ -720,7 +746,7 @@ Retiring an annotation goes through a `retire` proposal, not a route of its own.
 - `agnes admin semantic findings submit|from-memory-item`
 - `agnes admin semantic probes preview|list`
 - `agnes admin semantic annotations list|show|export`
-- `agnes semantic-model show --layer source|effective`
+- `agnes semantic-model export --layer source|effective`
 - `agnes semantic-model annotations <id>`
 
 Review uses the rebuild's `agnes admin memory proposals …`, with
@@ -826,23 +852,30 @@ source's document unchanged and no proposal of this target kind is opened.
 Stored annotations are kept, so turning the switch off and on again is safe.
 
 1. **Effective document and annotations.** `semantic_annotations`,
-   `src/semantic/addresses.py`, `src/semantic/effective.py`, every reader in
+   `src/semantic/addresses.py`, `src/semantic/effective.py`, every choke point in
    §7.2 moved to it with the static guard, the compact-context `caveats` fix,
-   apply from M2's review queue, admin findings, and the volatile-count lint.
-   Probes do not exist yet, so every finding is `unverified`. Approving one
-   requires the reviewer's verification note, which says how they checked it or
-   why it is not checkable against data (goal 2). This is how §1.1's admin
-   verified by hand. Approval without a note answers `422 verification_note_required`, and the
-   note is stored as the proposal's `decision_note`. The drift rule of §6.3 is
-   in this slice too. With no probes, every annotation is in the "not checked
-   against data" branch, so any change to its base suspends it. This alone
-   fixes §1.2's blocker. Depends on M2.
+   both sync sites projecting effective documents, the scope re-projection on
+   apply, admin findings, apply and reject from M2's review queue (with a
+   `target_kind` filter), and the volatile-count lint. Probes do not exist yet,
+   so every finding is `unverified`. Approving one requires the reviewer's
+   verification note, which says how they checked it or why it is not checkable
+   against data (goal 2). This is how §1.1's admin verified by hand. Approval
+   without a note answers `422 verification_note_required`, and the note is
+   stored as the proposal's `decision_note`. The drift rule of §6.3 is in this
+   slice too: with no probes, every annotation is in the "not checked against
+   data" branch, so any change to its base suspends it, and an address that no
+   longer resolves orphans it. This alone fixes §1.2's blocker. Two limits keep
+   the slice small. Only admins review semantic proposals; curators come with
+   slice 4, which needs the domain tags anyway. Findings target source-owned
+   models only (`422 model_not_source_owned`); proposals against an Agnes-owned
+   model (§6.1) also come with slice 4, when the pipeline can produce them.
+   Depends on M2.
 2. **Probes.** `semantic_probe_runs`, the claim vocabulary, the verification
    identity and budgets, preview. A probe `supports` verdict then replaces the
    reviewer's note as the default, and the note stays required for anything a
    probe did not support.
 3. **Sync reconcile.** The data-backed drift branch (re-probe, contradiction
-   check), orphaning, landing, re-addressing, the health findings, export and
+   check), landing, re-addressing, the health findings, export and
    notification.
 4. **Routing in the improvement agent.** §4.2, `flag_semantic_issue` → signal,
    `supersedes_memory_item_ids`, stopgap conversion (§8.2). Depends on M2b.
