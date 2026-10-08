@@ -11,11 +11,11 @@ _SENSITIVE_HEADER_RE = re.compile(
 )
 _HEADER_LINE_RE = re.compile(r"([ \t]*)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)")
 _CREDENTIAL_HEADER_RE = re.compile(
-    r"(proxy-)?authorization|(set-)?cookie|(x[-_])?api[-_]?key|x-payment(-response)?|payment-signature",
+    r"(proxy-)?authorization|(set-)?cookie|(x[-_])?api[-_]?key|x-payment(-response)?|payment-signature"
+    r"|token|secret|password|passwd",
     re.IGNORECASE,
 )
 _CREDENTIAL_SUFFIX_RE = re.compile(r".+[-_](token|secret|key|password|signature)", re.IGNORECASE)
-_CREDENTIAL_VALUE_RE = re.compile(r"([A-Za-z][A-Za-z0-9-]*[ \t]+)?\S+")
 MASKED_HEADER_VALUE = "•" * 8
 
 
@@ -36,10 +36,8 @@ def _mask_header_line(line: str) -> str:
     match = _HEADER_LINE_RE.fullmatch(body)
     if match is None or not match.group(4).strip():
         return line
-    name, value = match.group(2), match.group(4).strip()
-    exact = _CREDENTIAL_HEADER_RE.fullmatch(name) is not None
-    suffixed = _CREDENTIAL_SUFFIX_RE.fullmatch(name) is not None and _CREDENTIAL_VALUE_RE.fullmatch(value) is not None
-    if not exact and not suffixed:
+    name = match.group(2)
+    if _CREDENTIAL_HEADER_RE.fullmatch(name) is None and _CREDENTIAL_SUFFIX_RE.fullmatch(name) is None:
         return line
     return f"{match.group(1)}{match.group(2)}{match.group(3)}{MASKED_HEADER_VALUE}{ending}"
 

@@ -9944,9 +9944,8 @@ const _HEADER_CONTAINER_RE = /headers$/i;
 const _SENSITIVE_HEADER_RE = /(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature|payment)($|[-_])/i;
 const _MASKED_HEADER_VALUE = "••••••••";
 const _HEADER_LINE_RE = /^([ \t]*)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)$/;
-const _CREDENTIAL_HEADER_RE = /^(?:(proxy-)?authorization|(set-)?cookie|(x[-_])?api[-_]?key|x-payment(-response)?|payment-signature)$/i;
+const _CREDENTIAL_HEADER_RE = /^(?:(proxy-)?authorization|(set-)?cookie|(x[-_])?api[-_]?key|x-payment(-response)?|payment-signature|token|secret|password|passwd)$/i;
 const _CREDENTIAL_SUFFIX_RE = /^.+[-_](token|secret|key|password|signature)$/i;
-const _CREDENTIAL_VALUE_RE = /^([A-Za-z][A-Za-z0-9-]*[ \t]+)?\S+$/;
 
 function _maskHeaderLine(line) {
   const ending = line.endsWith("\r") ? "\r" : "";
@@ -9954,10 +9953,7 @@ function _maskHeaderLine(line) {
   const match = _HEADER_LINE_RE.exec(body);
   if (!match || !match[4].trim()) return line;
   const name = match[2];
-  const value = match[4].trim();
-  const exact = _CREDENTIAL_HEADER_RE.test(name);
-  const suffixed = _CREDENTIAL_SUFFIX_RE.test(name) && _CREDENTIAL_VALUE_RE.test(value);
-  if (!exact && !suffixed) return line;
+  if (!_CREDENTIAL_HEADER_RE.test(name) && !_CREDENTIAL_SUFFIX_RE.test(name)) return line;
   return `${match[1]}${match[2]}${match[3]}${_MASKED_HEADER_VALUE}${ending}`;
 }
 
