@@ -156,13 +156,6 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return self._get(conn, proposal_id)
 
-    def exists(self, proposal_id: str) -> bool:
-        with self._engine.connect() as conn:
-            return (
-                conn.execute(sa.select(self._proposals.c.id).where(self._proposals.c.id == proposal_id)).first()
-                is not None
-            )
-
     def list(
         self,
         *,
@@ -185,11 +178,9 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
-    def lock_open(self, proposal_id: str, *, conn: Connection) -> dict | None:
+    def lock(self, proposal_id: str, *, conn: Connection) -> dict | None:
         row = conn.execute(
-            sa.select(self._proposals)
-            .where(self._proposals.c.id == proposal_id, self._proposals.c.status.in_(OPEN_STATUSES))
-            .with_for_update()
+            sa.select(self._proposals).where(self._proposals.c.id == proposal_id).with_for_update()
         ).first()
         return dict(row._mapping) if row is not None else None
 

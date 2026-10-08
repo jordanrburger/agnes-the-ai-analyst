@@ -400,10 +400,13 @@ def test_retiring_an_item_directly(store):
 
     _, items = store
     _item(items)
-    assert retire_item("mem_1", actor_id="admin1", note="outdated")["status"] == "retired"
+    assert retire_item("mem_1")["status"] == "retired"
     with pytest.raises(ReviewError) as excinfo:
-        retire_item("mem_1", actor_id="admin1", note=None)
+        retire_item("mem_1")
     assert excinfo.value.code == "target_not_active"
+    with pytest.raises(ReviewError) as missing:
+        retire_item("mem_never")
+    assert (missing.value.code, missing.value.status) == ("item_not_found", 404)
 
 
 def _verified_auto_proposal(proposals, pg_engine_with_schema, statement):

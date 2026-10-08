@@ -6547,9 +6547,12 @@ Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
 `GET /api/memory/proposals` (`status`, `limit`), `GET /api/memory/proposals/{proposal_id}`
 and `PATCH /api/memory/proposals/{proposal_id}` are the rebuilt memory's review
 queue, for an admin or a holder of a `memory_domain_curation` grant. A curator
-sees the proposals that touch a domain they curate and decides only one whose
-domains, before and after any edit, are all domains they curate; a proposal with
-no domain is the admins'. PATCH takes `{"decision": "approve" | "reject", "note"?,
+sees the proposals that touch a domain they curate. A curator rejects only a
+proposal whose domains are all domains they curate, and approves only when they
+also curate every domain an edit sets, every current domain of the item an
+`update` or `retire` changes, and every current domain of each item a
+`resolve_conflict` retires; a proposal or item with no domain is the admins'. A
+reject ignores edits. PATCH takes `{"decision": "approve" | "reject", "note"?,
 "title"?, "statement"?, "entities"?, "audience"?, "domain_ids"?}` and returns
 `{proposal, item}`; an approval applies the proposal in one transaction, and a
 decided proposal answers `409 proposal_not_open`. An unknown body field is a
@@ -6560,7 +6563,7 @@ curation grant gets `403 admin_elevation_paused` (re-enable elevation, or a
 curation grant gives them curator scope while paused).
 
 All six routes need a person's own credential: a browser session or the
-person's own `cli-login` PAT. A credential acting for someone — a web-chat
+person's own personal access token. A credential acting for someone — a web-chat
 runner or brokered chat token, an MCP-OAuth connector token, an agent or
 co-session token, an agent PAT, a delegated PAT, a service account, the
 scheduler's identity, or the `X-StorageApi-Token` header — gets `403` with a
@@ -6572,7 +6575,8 @@ owner is an admin, so an agent never decides what goes into its own memory.
 `POST /api/memory/items/{item_id}/retire` (`{"note"?}`) are the rebuilt
 memory's item store, under the same rules: a curator reads the items that touch
 their domains and retires only one whose domains they all curate. A retired
-item answers `409 target_not_active` on a second retire. All six routes are
+item answers `409 target_not_active` on a second retire, and an unknown one
+`404 item_not_found`. All six routes are
 Postgres-only: the typed `501` on the DuckDB app-state backend.
 
 ### `/api/metrics` — Metric catalog (user-facing)

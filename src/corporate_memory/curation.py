@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
-
 from app.auth.access import is_admin_session
 from app.resource_types import ResourceType
 from src.repositories import resource_grants_repo
@@ -10,12 +8,8 @@ from src.repositories import resource_grants_repo
 def curated_domain_ids(user: dict) -> set[str] | None:
     if is_admin_session(user):
         return None
-    return set(resource_grants_repo().list_resource_ids_for_user(user["id"], ResourceType.MEMORY_DOMAIN_CURATION.value))
-
-
-def may_decide(user: dict, domain_ids: Sequence[str]) -> bool:
-    curated = curated_domain_ids(user)
-    if curated is None:
-        return True
-    wanted = set(domain_ids)
-    return bool(wanted) and wanted <= curated
+    return set(
+        resource_grants_repo().list_resource_ids_for_user(
+            user["id"], ResourceType.MEMORY_DOMAIN_CURATION.value, include_everyone=False
+        )
+    )

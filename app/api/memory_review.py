@@ -129,12 +129,6 @@ class _Reviewer:
     def sees(self, domain_ids: Sequence[str]) -> bool:
         return self.curated is None or bool(set(domain_ids) & self.curated)
 
-    def decides(self, domain_ids: Sequence[str]) -> bool:
-        if self.curated is None:
-            return True
-        wanted = set(domain_ids)
-        return bool(wanted) and wanted <= self.curated
-
 
 def _forbidden() -> HTTPException:
     return HTTPException(status_code=403, detail={"error": "not_a_curator"})
@@ -260,16 +254,20 @@ def decide_memory_proposal(
 ) -> MemoryDecisionOut:
     """Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.
 
-    A curator decides only a proposal whose domains, before and after any edit, are all domains they curate.
+    A curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they
+    also curate every domain the approval touches: the domains after any edit, and the current domains of the
+    item it updates or retires and of every item a conflict resolution retires. A reject ignores edits.
     """
-    row = _proposal_or_404(proposal_id)
-    current_domains = _proposal_domains(row)
-    target_domains = body.domain_ids if body.domain_ids is not None else current_domains
-    if not reviewer.decides(current_domains) or not reviewer.decides(target_domains):
-        raise _forbidden()
-    edits = body.model_dump(exclude={"decision", "note"}, exclude_none=True)
+    edits = body.model_dump(exclude={"decision", "note"}, exclude_none=True) if body.decision == "approve" else {}
     try:
-        result = decide(proposal_id, decision=body.decision, actor_id=reviewer.id, note=body.note, edits=edits)
+        result = decide(
+            proposal_id,
+            decision=body.decision,
+            actor_id=reviewer.id,
+            note=body.note,
+            edits=edits,
+            curated=reviewer.curated,
+        )
     except ReviewError as exc:
         raise _review_error(exc) from exc
     item = result["item"]
@@ -279,7 +277,7 @@ def decide_memory_proposal(
         resource=f"improvement_proposal:{proposal_id}",
         params={
             "decision": body.decision,
-            "action": row["action"],
+            "action": result["proposal"]["action"],
             "item_id": item["id"] if item else None,
             "edited": sorted(edits),
             "note": body.note,
@@ -322,11 +320,8 @@ def retire_memory_item(item_id: str, body: MemoryRetireIn, reviewer: _Reviewer =
 
     A curator retires only an item whose domains are all domains they curate.
     """
-    row = _item_or_404(item_id)
-    if not reviewer.decides(row["domain_ids"]):
-        raise _forbidden()
     try:
-        retired = retire_item(item_id, actor_id=reviewer.id, note=body.note)
+        retired = retire_item(item_id, curated=reviewer.curated)
     except ReviewError as exc:
         raise _review_error(exc) from exc
     log_safe(

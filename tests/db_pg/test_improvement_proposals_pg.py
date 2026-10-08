@@ -86,12 +86,12 @@ def test_listing_by_domain_tolerates_a_null_domain_ids_payload(repo):
     assert nulled["id"] not in {r["id"] for r in repo.list(domain_ids=["md_finance"], include_unassigned=False)}
 
 
-def test_lock_open_returns_nothing_for_a_decided_proposal(repo):
+def test_lock_returns_the_row_whatever_its_status(repo):
     proposal = repo.create(action="create", subject="s", payload=_payload())
     from src.repositories import memory_items_repo
 
     with memory_items_repo().transaction() as conn:
-        locked = repo.lock_open(proposal["id"], conn=conn)
+        locked = repo.lock(proposal["id"], conn=conn)
         assert locked["id"] == proposal["id"]
         repo.mark_decided(
             proposal["id"],
@@ -104,7 +104,8 @@ def test_lock_open_returns_nothing_for_a_decided_proposal(repo):
             conn=conn,
         )
     with memory_items_repo().transaction() as conn:
-        assert repo.lock_open(proposal["id"], conn=conn) is None
+        assert repo.lock(proposal["id"], conn=conn)["status"] == "rejected"
+        assert repo.lock("prop_missing", conn=conn) is None
     stored = repo.get(proposal["id"])
     assert stored["status"] == "rejected"
     assert stored["decided_by"] == "admin1"

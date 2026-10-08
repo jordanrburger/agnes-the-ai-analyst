@@ -43,7 +43,7 @@ def api(pg_engine_with_schema, monkeypatch, tmp_path):
         assert decided.status_code == 200, decided.text
         return decided.json()["item"]["id"]
 
-    def propose(domains=("md_finance",), action="create", target_id=None):
+    def propose(domains=("md_finance",), action="create", target_id=None, conflicts=()):
         return proposals.create(
             action=action,
             subject="definition of bench",
@@ -54,7 +54,7 @@ def api(pg_engine_with_schema, monkeypatch, tmp_path):
                 "entities": [],
                 "audience": "all",
                 "domain_ids": list(domains),
-                "conflict_item_ids": [],
+                "conflict_item_ids": list(conflicts),
             },
             evidence=[
                 {
@@ -455,3 +455,96 @@ def test_an_unknown_or_oversized_field_is_rejected(api, body):
     response = api["client"].patch(f"/api/memory/proposals/{proposal['id']}", json=body, headers=api["admin"])
     assert response.status_code == 422, response.text
     assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+
+
+def _decide_as_curator(api, proposal_id, decision="approve"):
+    return api["client"].patch(f"/api/memory/proposals/{proposal_id}", json={"decision": decision}, headers=api["curator"])
+
+
+def _state(item_id):
+    from src.repositories import memory_items_repo
+
+    item = memory_items_repo().get(item_id)
+    return item["status"], item["revision"], item["domain_ids"]
+
+
+def test_a_curator_cannot_update_an_item_in_a_domain_they_do_not_curate(api):
+    from src.repositories import improvement_proposals_repo
+
+    other = api["approve"](("md_data",))
+    before = _state(other)
+    proposal = api["propose"](("md_finance",), action="update", target_id=other)
+    refused = _decide_as_curator(api, proposal["id"])
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"]["error"] == "not_a_curator"
+    assert _state(other) == before
+    assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+
+
+def test_a_curator_cannot_retire_an_item_in_a_domain_they_do_not_curate_through_a_proposal(api):
+    from src.repositories import improvement_proposals_repo
+
+    other = api["approve"](("md_data",))
+    before = _state(other)
+    proposal = api["propose"](("md_finance",), action="retire", target_id=other)
+    refused = _decide_as_curator(api, proposal["id"])
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"]["error"] == "not_a_curator"
+    assert _state(other) == before
+    assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+
+
+def test_a_curator_cannot_resolve_a_conflict_that_retires_an_item_they_do_not_curate(api):
+    from src.repositories import improvement_proposals_repo
+
+    mine = api["approve"](("md_finance",))
+    other = api["approve"](("md_data",))
+    before = (_state(mine), _state(other))
+    proposal = api["propose"](("md_finance",), action="resolve_conflict", target_id=mine, conflicts=(other,))
+    refused = _decide_as_curator(api, proposal["id"])
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"]["error"] == "not_a_curator"
+    assert (_state(mine), _state(other)) == before
+    assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+
+
+def test_a_curator_updates_and_resolves_conflicts_inside_their_domain(api):
+    mine = api["approve"](("md_finance",))
+    loser = api["approve"](("md_finance",))
+    update = api["propose"](("md_finance",), action="update", target_id=mine)
+    updated = _decide_as_curator(api, update["id"])
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["item"]["revision"] == 2
+    resolve = api["propose"](("md_finance",), action="resolve_conflict", target_id=mine, conflicts=(loser,))
+    resolved = _decide_as_curator(api, resolve["id"])
+    assert resolved.status_code == 200, resolved.text
+    assert _state(loser)[0] == "retired"
+    assert _state(mine)[:2] == ("active", 3)
+
+
+def test_a_curator_may_reject_a_proposal_in_their_domain_whatever_it_targets(api):
+    other = api["approve"](("md_data",))
+    before = _state(other)
+    proposal = api["propose"](("md_finance",), action="retire", target_id=other)
+    rejected = _decide_as_curator(api, proposal["id"], decision="reject")
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["proposal"]["status"] == "rejected"
+    assert _state(other) == before
+
+
+def test_a_reject_ignores_edits_and_does_not_record_them(api):
+    import json as _json
+
+    from src.repositories import audit_repo
+
+    proposal = api["propose"](("md_finance",))
+    rejected = api["client"].patch(
+        f"/api/memory/proposals/{proposal['id']}",
+        json={"decision": "reject", "domain_ids": ["md_data"], "statement": "x"},
+        headers=api["curator"],
+    )
+    assert rejected.status_code == 200, rejected.text
+    rows, _ = audit_repo().query(action="memory.proposal_decide", limit=10)
+    params = rows[0]["params"]
+    params = _json.loads(params) if isinstance(params, str) else params
+    assert params["edited"] == []

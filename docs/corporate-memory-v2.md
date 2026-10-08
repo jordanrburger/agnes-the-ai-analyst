@@ -24,7 +24,8 @@ cuts over to the new store — nothing here replaces it yet.
   (which only inserts items that do not exist yet).
 - **A review queue** (`GET`/`PATCH /api/memory/proposals`, `agnes admin
   memory proposals ...`) where an admin, or a curator holding the
-  `memory_domain_curation` grant for every domain on the proposal, approves
+  `memory_domain_curation` grant for every domain the decision touches (see
+  [Who can decide a proposal](#who-can-decide-a-proposal)), approves
   (optionally editing the title, statement, entities, audience or domains
   first) or rejects it. Approving applies the proposal to the item store in
   one step.
@@ -92,9 +93,15 @@ account or scheduler credential gets `403`.
   `403 admin_elevation_paused`.
 - A curator can **read** a proposal or item that touches any domain they
   curate (if it touches several, seeing it needs only one in common), but can
-  **decide** (approve/reject a proposal) or **retire** an item only when they
-  curate every domain it carries. A proposal with no domain at all can only
-  be decided by an admin.
+  **decide** a proposal or **retire** an item only when they curate every
+  domain the decision touches. Rejecting needs every domain on the proposal.
+  Approving also needs every domain an edit sets, every current domain of
+  the item an `update` or `retire` changes, and every current domain of each
+  item a `resolve_conflict` retires — a finance curator cannot approve a
+  finance-labelled proposal that rewrites or retires a data item. The check
+  runs under the same lock as the write, so a domain change made between
+  reading and deciding is caught. An item or proposal with no domain at all
+  can only be decided by an admin.
 - The `memory_domain_curation` grant is one of the withheld resource types:
   it can never be given to the `Everyone` group, only to a named group.
 

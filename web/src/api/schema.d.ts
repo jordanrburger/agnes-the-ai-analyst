@@ -20347,7 +20347,9 @@ export interface paths {
          * Decide Memory Proposal
          * @description Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.
          *
-         *     A curator decides only a proposal whose domains, before and after any edit, are all domains they curate.
+         *     A curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they
+         *     also curate every domain the approval touches: the domains after any edit, and the current domains of the
+         *     item it updates or retires and of every item a conflict resolution retires. A reject ignores edits.
          */
         patch: operations["decide_memory_proposal_api_memory_proposals__proposal_id__patch"];
         trace?: never;

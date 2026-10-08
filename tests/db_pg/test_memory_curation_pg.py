@@ -29,21 +29,15 @@ def people(pg_engine_with_schema, monkeypatch, tmp_path):
 
 
 def test_an_admin_curates_everything(people):
-    from src.corporate_memory.curation import curated_domain_ids, may_decide
+    from src.corporate_memory.curation import curated_domain_ids
 
     assert curated_domain_ids(people["admin"]) is None
-    assert may_decide(people["admin"], []) is True
-    assert may_decide(people["admin"], ["md_finance", "md_data"]) is True
 
 
-def test_a_curator_decides_only_inside_their_domains(people):
-    from src.corporate_memory.curation import curated_domain_ids, may_decide
+def test_a_curator_curates_only_their_granted_domains(people):
+    from src.corporate_memory.curation import curated_domain_ids
 
-    curator = people["curator"]
-    assert curated_domain_ids(curator) == {"md_finance"}
-    assert may_decide(curator, ["md_finance"]) is True
-    assert may_decide(curator, ["md_finance", "md_data"]) is False
-    assert may_decide(curator, []) is False
+    assert curated_domain_ids(people["curator"]) == {"md_finance"}
 
 
 def test_the_type_is_offered_on_the_access_page(people):

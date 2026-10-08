@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from typing import Any
 
 from sqlalchemy.engine import Connection
@@ -9,7 +10,7 @@ from app.instance_config import get_memory_config
 from src.corporate_memory.policy import policy_decision as decide_policy
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_items_repo
-from src.repositories.improvement_proposals_pg import STATUS_APPLIED, STATUS_REJECTED
+from src.repositories.improvement_proposals_pg import OPEN_STATUSES, STATUS_APPLIED, STATUS_REJECTED
 from src.repositories.memory_items_pg import ITEM_ACTIVE, new_item_id
 
 logger = logging.getLogger(__name__)
@@ -52,10 +53,41 @@ def _validate(action: str, payload: dict[str, Any]) -> None:
         raise ReviewError("invalid_audience", 422)
 
 
+def _require_curated(curated: set[str] | None, *domain_sets: Sequence[str]) -> None:
+    if curated is None:
+        return
+    for domains in domain_sets:
+        wanted = set(domains)
+        if not wanted or not wanted <= curated:
+            raise ReviewError("not_a_curator", 403)
+
+
+def _lock_targets(
+    conn: Connection, target: str | None, losers: list[str], curated: set[str] | None
+) -> dict[str, str]:
+    if not target:
+        raise ReviewError("target_not_active", 409)
+    items = memory_items_repo()
+    statuses = items.lock_items([target, *losers], conn=conn)
+    domains = items.domain_ids_for(list(statuses), conn=conn)
+    _require_curated(curated, *(domains.get(item_id, []) for item_id in statuses))
+    if statuses.get(target) != ITEM_ACTIVE:
+        raise ReviewError("target_not_active", 409)
+    if any(loser not in statuses for loser in losers):
+        raise ReviewError("unknown_conflict_item", 422)
+    return statuses
+
+
 def _apply(
-    conn: Connection, action: str, proposal: dict[str, Any], payload: dict[str, Any], actor_id: str | None
+    conn: Connection,
+    proposal: dict[str, Any],
+    payload: dict[str, Any],
+    actor_id: str | None,
+    curated: set[str] | None,
 ) -> dict | None:
     items = memory_items_repo()
+    action = proposal["action"]
+    target = proposal.get("target_id")
     fields = {
         "title": payload["title"] or proposal["subject"],
         "statement": payload["statement"],
@@ -68,33 +100,27 @@ def _apply(
     try:
         if action == "create":
             return items.create_item(item_id=new_item_id(), provenance="proposal", conn=conn, **fields)
-        target = proposal.get("target_id")
-        if not target:
-            raise ReviewError("target_not_active", 409)
+        if action == "update":
+            _lock_targets(conn, target, [], curated)
+            return items.add_revision(target, conn=conn, **fields)
         if action == "retire":
-            if not items.retire(target, conn=conn):
-                raise ReviewError("target_not_active", 409)
+            _lock_targets(conn, target, [], curated)
+            items.retire(target, conn=conn)
             return items.get(target, conn=conn)
-        losers = (
-            list(dict.fromkeys(i for i in payload["conflict_item_ids"] if i != target))
-            if action == "resolve_conflict"
-            else []
-        )
-        statuses = items.lock_items([target, *losers], conn=conn)
-        if statuses.get(target) != ITEM_ACTIVE:
-            raise ReviewError("target_not_active", 409)
-        if any(loser not in statuses for loser in losers):
-            raise ReviewError("unknown_conflict_item", 422)
-        item = items.add_revision(target, conn=conn, **fields)
-        for loser in losers:
-            items.retire(loser, conn=conn)
-        return item
+        if action == "resolve_conflict":
+            losers = list(dict.fromkeys(i for i in payload["conflict_item_ids"] if i != target))
+            _lock_targets(conn, target, losers, curated)
+            item = items.add_revision(target, conn=conn, **fields)
+            for loser in losers:
+                items.retire(loser, conn=conn)
+            return item
     except LookupError as exc:
         raise ReviewError("target_not_active", 409) from exc
     except ValueError as exc:
         if str(exc).startswith("unknown_domain"):
             raise ReviewError("unknown_domain", 422) from exc
         raise
+    raise ReviewError("unsupported_action", 422)
 
 
 def decide(
@@ -105,6 +131,7 @@ def decide(
     note: str | None = None,
     edits: dict[str, Any] | None = None,
     policy_decision: str = "review",
+    curated: set[str] | None = None,
 ) -> dict:
     if decision not in ("approve", "reject"):
         raise ReviewError("invalid_decision", 422)
@@ -112,14 +139,17 @@ def decide(
         raise ReviewError("invalid_policy_decision", 422)
     proposals = improvement_proposals_repo()
     items = memory_items_repo()
-    if not proposals.exists(proposal_id):
-        raise ReviewError("proposal_not_found", 404)
     with items.transaction() as conn:
-        proposal = proposals.lock_open(proposal_id, conn=conn)
+        proposal = proposals.lock(proposal_id, conn=conn)
         if proposal is None:
-            raise ReviewError("proposal_not_open", 409)
+            raise ReviewError("proposal_not_found", 404)
         original = proposal["payload"] or {}
+        _require_curated(curated, original.get("domain_ids") or [])
+        if proposal["status"] not in OPEN_STATUSES:
+            raise ReviewError("proposal_not_open", 409)
         payload = _merged_payload(original, edits) if decision == "approve" else original
+        if decision == "approve":
+            _require_curated(curated, payload["domain_ids"])
         findings = [f.to_dict() for f in scan_for_agent_directives(str(payload.get("statement") or ""))]
         if policy_decision == "auto":
             rechecked = {**proposal, "payload": payload, "directive_findings": findings}
@@ -128,7 +158,7 @@ def decide(
         item = None
         if decision == "approve":
             _validate(proposal["action"], payload)
-            item = _apply(conn, proposal["action"], proposal, payload, actor_id)
+            item = _apply(conn, proposal, payload, actor_id, curated)
         proposals.mark_decided(
             proposal_id,
             status=STATUS_APPLIED if decision == "approve" else STATUS_REJECTED,
@@ -157,8 +187,13 @@ def auto_apply_if_allowed(proposal_id: str) -> dict | None:
         return None
 
 
-def retire_item(item_id: str, *, actor_id: str, note: str | None) -> dict:
+def retire_item(item_id: str, *, curated: set[str] | None = None) -> dict:
     items = memory_items_repo()
-    if not items.retire(item_id):
-        raise ReviewError("target_not_active", 409)
-    return items.get(item_id)
+    with items.transaction() as conn:
+        statuses = items.lock_items([item_id], conn=conn)
+        if item_id not in statuses:
+            raise ReviewError("item_not_found", 404)
+        _require_curated(curated, items.domain_ids_for([item_id], conn=conn).get(item_id, []))
+        if not items.retire(item_id, conn=conn):
+            raise ReviewError("target_not_active", 409)
+        return items.get(item_id, conn=conn)

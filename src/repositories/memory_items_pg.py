@@ -172,6 +172,9 @@ class MemoryItemsPgRepository:
         )
         return {row.id: row.status for row in rows}
 
+    def domain_ids_for(self, item_ids: Sequence[str], *, conn: Connection) -> dict[str, list[str]]:
+        return self._domain_map(conn, list(dict.fromkeys(item_ids)))
+
     def _select_current(self) -> sa.Select:
         items, revisions = self._items, self._revisions
         return sa.select(
