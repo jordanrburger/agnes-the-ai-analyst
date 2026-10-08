@@ -607,6 +607,7 @@ def test_agent_digest_runs_once_as_the_watching_user(env, monkeypatch, pg_engine
     # The subscriber's identity — never the artifact owner's.
     assert payload["owner_user_id"] == READER and payload["owner_email"] == f"{READER}@example.com"
     assert payload["agent_id"] == agent_id
+    assert payload["origin"] == "artifact_watch"
     assert payload["metadata"]["trigger"] == "artifact_watch" and payload["metadata"]["channel_id"] == ch["id"]
     prompt = payload["prompt"]
     assert prompt.startswith("When an artifact changes, assess the change")
@@ -653,6 +654,45 @@ def test_a_retried_agent_batch_never_runs_twice(env, monkeypatch, pg_engine):
 
     assert len(_jobs(pg_engine, "agent_response")) == 1
     assert artifact_watches_repo().get_channel(ch["id"])["pending_count"] == 0
+
+
+def test_a_durable_watch_run_creates_its_job_binding_and_run_and_retries_reuse_it(env, monkeypatch, pg_engine):
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import deliver_digest
+    from app.chat import agent_jobs
+    from src.repositories import agent_runs_repo
+    from src.repositories.artifact_watches_pg import ArtifactWatchesPgRepository
+
+    monkeypatch.setattr(agent_jobs, "durable_runs_enabled", lambda: True)
+    _agent(pg_engine)
+    pub = _artifact(env)
+    ch = w.create_channel(
+        READER, name="policy", target_kind="agent", agent="policy-bot", instruction="Tell me what changed."
+    )
+    env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="policy")
+    _new_version(env, pub["id"], "# x\n\nv2\n", 1)
+    real_ack = ArtifactWatchesPgRepository.ack_batch
+    failures = iter([True])
+
+    def _flaky_ack(self, channel_id, batch_id):
+        if next(failures, False):
+            raise RuntimeError("transient database failure")
+        return real_ack(self, channel_id, batch_id)
+
+    monkeypatch.setattr(ArtifactWatchesPgRepository, "ack_batch", _flaky_ack)
+    with pytest.raises(RuntimeError, match="transient"):
+        deliver_digest({"channel_id": ch["id"]})
+    deliver_digest({"channel_id": ch["id"]})
+
+    assert _jobs(pg_engine, "agent_response") == []
+    durable = _jobs(pg_engine, "agent_run")
+    assert len(durable) == 1
+    from src.repositories import jobs_repo
+
+    job_id = jobs_repo().list_by_idempotency_prefix(durable[0]["key"])[0]["id"]
+    run = agent_runs_repo().get_by_job_id(job_id)
+    assert (run["trigger_ref"], run["triggered_by_user_id"]) == (ch["id"], READER)
+    assert agent_jobs.protocol().get_binding(job_id)["run_id"] == run["id"]
 
 
 def test_agent_digest_with_agent_profiles_off_is_skipped(env, monkeypatch, pg_engine):
@@ -799,7 +839,7 @@ def test_relay_to_agnes_notifies_in_app(env, monkeypatch, pg_engine):
     _agent(pg_engine)
     ch = w.create_channel(READER, name="policy", target_kind="agent", agent="policy-bot", instruction="Assess.")
     sent = []
-    monkeypatch.setattr(d, "notify_in_app", lambda uid, payload: sent.append((uid, payload)))
+    monkeypatch.setattr(d, "notify_in_app", lambda uid, payload: sent.append((uid, payload)) or True)
     job = _finished_run(pg_engine, ch["id"])
 
     d.relay_agent_result({"channel_id": ch["id"], "job_id": job["id"], "status": "completed"})

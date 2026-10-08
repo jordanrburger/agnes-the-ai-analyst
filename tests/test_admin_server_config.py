@@ -15,6 +15,7 @@ Covers:
 
 import json
 import os
+from pathlib import Path
 
 import pytest
 import yaml
@@ -750,6 +751,11 @@ class TestPostServerConfigServerSection:
             "https://user:pw@data.acme.com",
             "https://data.acme.com:99999",
             "https://data.acme.com:0",
+            "https://data.acme.com?",
+            "https://data.acme.com#",
+            "https://data.acme.com/?",
+            "https://data.acme.com\\@evil.example",
+            "https://data.acme.com\\",
         ],
     )
     def test_a_malformed_public_url_is_refused_rather_than_stored(self, seeded_app, tmp_path, monkeypatch, bad_url):
@@ -2315,3 +2321,8 @@ class TestServerConfigCopyMatchesReality:
         assert len(_EDITABLE_SECTIONS) > 10
         assert "currently <strong>guardrails</strong> and <strong>library</strong>" not in body
         assert "_EDITABLE_SECTIONS" in body
+
+
+def test_array_renderer_shows_default_for_null_value():
+    body = (Path(__file__).resolve().parents[1] / "app/web/templates/admin_server_config.html").read_text()
+    assert "value == null && Array.isArray(spec.default)" in body

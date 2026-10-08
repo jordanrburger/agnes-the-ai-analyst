@@ -196,7 +196,7 @@ git commit -m "feat(memory): approval_policy and min_distinct_users, read live"
 - Create: `src/models/memory_items.py`
 - Create: `src/models/improvement_proposals.py`
 - Modify: `src/models/__init__.py` (import + `__all__`)
-- Create: `migrations/versions/0211_memory_items_and_proposals.py` (renumber to head + 1 if `main` moved)
+- Create: `migrations/versions/0226_memory_items_and_proposals.py` (renumber to head + 1 if `main` moved)
 - Modify: `migrations/shipped_revision_ids.txt` (append the revision id)
 - Modify: `scripts/migrate_duckdb_to_pg/__init__.py` (`_PK_COLUMNS["memory_item_domains"]`)
 - Test: `tests/db_pg/test_memory_items_schema_pg.py`
@@ -431,13 +431,13 @@ and add the five names to `__all__` in alphabetical position.
 
 - [ ] **Step 4: Write the migration**
 
-`migrations/versions/0211_memory_items_and_proposals.py`:
+`migrations/versions/0226_memory_items_and_proposals.py`:
 
 ```python
 """memory items with revisions and domains, and improvement proposals with evidence
 
-Revision ID: 0211_memory_items_and_proposals
-Revises: 0210_notifications
+Revision ID: 0226_memory_items_and_proposals
+Revises: 0225_purchases_session_turn
 Create Date: 2026-10-06
 """
 
@@ -449,8 +449,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0211_memory_items_and_proposals"
-down_revision: str | None = "0210_notifications"
+revision: str = "0226_memory_items_and_proposals"
+down_revision: str | None = "0225_purchases_session_turn"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -567,7 +567,7 @@ def downgrade() -> None:
     op.drop_table("memory_items")
 ```
 
-Append `0211_memory_items_and_proposals` to `migrations/shipped_revision_ids.txt`. In `scripts/migrate_duckdb_to_pg/__init__.py`, add next to the `memory_signal_captures` entry:
+Append `0226_memory_items_and_proposals` to `migrations/shipped_revision_ids.txt`. In `scripts/migrate_duckdb_to_pg/__init__.py`, add next to the `memory_signal_captures` entry:
 
 ```python
     "memory_item_domains": ["item_id", "domain_id"],
@@ -576,12 +576,12 @@ Append `0211_memory_items_and_proposals` to `migrations/shipped_revision_ids.txt
 - [ ] **Step 5: Run to verify it passes**
 
 Run: `.venv/bin/pytest tests/db_pg/test_memory_items_schema_pg.py tests/db_pg/test_data_migration.py -q && alembic heads`
-Expected: PASS, and `alembic heads` prints one head, `0211_memory_items_and_proposals`.
+Expected: PASS, and `alembic heads` prints one head, `0226_memory_items_and_proposals`.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/models/memory_items.py src/models/improvement_proposals.py src/models/__init__.py migrations/versions/0211_memory_items_and_proposals.py migrations/shipped_revision_ids.txt scripts/migrate_duckdb_to_pg/__init__.py tests/db_pg/test_memory_items_schema_pg.py
+git add src/models/memory_items.py src/models/improvement_proposals.py src/models/__init__.py migrations/versions/0226_memory_items_and_proposals.py migrations/shipped_revision_ids.txt scripts/migrate_duckdb_to_pg/__init__.py tests/db_pg/test_memory_items_schema_pg.py
 git commit -m "feat(memory): memory items, revisions, domains and improvement proposals tables"
 ```
 

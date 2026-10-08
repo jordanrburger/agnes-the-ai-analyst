@@ -10,7 +10,7 @@ import {
   TextInput,
 } from '@keboola/design'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { StateView } from '../../patterns'
+import { CopyValue, StateView } from '../../patterns'
 import { McpIcon } from './McpIcon'
 import type {
   CatalogEntry,
@@ -359,7 +359,9 @@ export function OAuthManual({ entry, detail, onSave }: OAuthManualProps) {
           {entry.name} docs
         </a>
       </p>
-      {detail.redirectUri && <RedirectUrl url={detail.redirectUri} />}
+      {detail.redirectUri && (
+        <CopyValue label="Redirect URL to give the app" value={detail.redirectUri} />
+      )}
       {found && (
         <p style={NOTE}>The authorization and token endpoints were found and are filled in.</p>
       )}
@@ -413,37 +415,6 @@ export function OAuthManual({ entry, detail, onSave }: OAuthManualProps) {
         />
       </Field>
     </form>
-  )
-}
-
-const COPY_LABELS = {
-  idle: 'Copy',
-  copied: 'Copied',
-  failed: 'Copy failed, select the URL and copy it',
-} as const
-
-function RedirectUrl({ url }: { url: string }) {
-  const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
-  const copyUrl = () => {
-    if (!navigator.clipboard) {
-      setCopy('failed')
-      return
-    }
-    navigator.clipboard.writeText(url).then(
-      () => setCopy('copied'),
-      () => setCopy('failed'),
-    )
-  }
-  return (
-    <div className="tw:flex tw:flex-col tw:gap-1.5">
-      <Label htmlFor="oauth-redirect-url">Redirect URL to give the app</Label>
-      <div className="tw:flex tw:items-center tw:gap-2">
-        <TextInput id="oauth-redirect-url" value={url} readOnly />
-        <Button type="button" variant="outline" onClick={copyUrl}>
-          {COPY_LABELS[copy]}
-        </Button>
-      </div>
-    </div>
   )
 }
 

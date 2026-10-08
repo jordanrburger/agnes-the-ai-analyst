@@ -22,6 +22,7 @@ from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_cha
 from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import inbound
+from app.chat.agent_job_turns import JOB_SESSION_BUSY_MESSAGE, JobSessionBusy, TakeoverDeferred
 from app.chat.agent_display import (
     AgentDisplay,
     hidden_session_agent_ids,
@@ -37,6 +38,7 @@ from app.chat.artifact_sources import (
     derivation_guard,
 )
 from app.chat.audit import write_audit
+from app.chat.conversation_link import conversation_url
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
 from app.chat.manager import (
@@ -98,6 +100,10 @@ from src.repositories import (
     user_journey_repo,
 )
 from src.session_purge import PurgeReport, purge_chat_sessions
+from src.source_access import session_audience
+from src.source_access.refusals import SourceAccessRefusal
+from src.source_access.session_origin import mark_driven_by_foreign_principal, origin_for_request
+from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -479,10 +485,15 @@ async def create_session(
             preview_skill=body.preview_skill.model_dump() if body.preview_skill else None,
             profile_context=context_text,
             profile_context_json=bound.binding.as_dict() if bound is not None else None,
+            origin=await asyncio.to_thread(origin_for_request, request, user),
             memory_off=bool(body.memory_off) and chat_user_memory_available(),
         )
     except ConcurrencyCapHit as exc:
         raise _concurrency_cap_http(exc) from exc
+    except InstructionAccessDenied as exc:
+        raise HTTPException(status_code=403, detail={"kind": exc.code, "hint": str(exc)}) from exc
+    except InstructionsUnavailable as exc:
+        raise HTTPException(status_code=503, detail={"kind": exc.code, "hint": exc.message}) from exc
     attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
     ticket = _issue_ticket(s.id, user["email"])
     audit_params: dict[str, Any] = {"surface": body.surface}
@@ -590,6 +601,10 @@ def _without_hidden_agents(user_id: str, rows: list[Any]) -> list[Any]:
     if not hidden:
         return rows
     return [s for s in rows if s.agent_id not in hidden]
+
+
+def _without_private_under_view_as(rows: list[Any], user: dict) -> list[Any]:
+    return [s for s in rows if not session_audience.hidden_under_view_as(s, user)]
 
 
 def _project_sessions(
@@ -753,6 +768,7 @@ def _session_row(
         # show the same "Discussing" line it opened with. None otherwise.
         "subject": subject_of(s) if subject_of is not None else None,
         "memory_off": bool(getattr(s, "memory_off", False) or False),
+        "url": conversation_url(s.id),
     }
     bound = _companion_bound_version(s)
     if bound is not None:
@@ -994,7 +1010,7 @@ async def list_sessions(
             )
         else:
             found = repo.find_profile_session(user["email"], profile, subject, version=bound)
-        if found is None:
+        if found is None or session_audience.hidden_under_view_as(found, user):
             return []
 
         engine = _provider_cannot_refresh_persona(request)
@@ -1018,7 +1034,9 @@ async def list_sessions(
     agent_label_cache: dict[str, str] = {}
     paged = archived or all_ or limit is not None or cursor is not None
     if not paged:
-        sessions = _without_hidden_agents(user["id"], repo.list_sessions(user["email"]))
+        sessions = _without_private_under_view_as(
+            _without_hidden_agents(user["id"], repo.list_sessions(user["email"])), user
+        )
         subject_map = await asyncio.to_thread(_resolve_session_subjects, sessions, user)
         return _project_sessions(user["id"], sessions, agent_label_cache, _subject_resolver(subject_map))
 
@@ -1061,7 +1079,7 @@ async def list_sessions(
     next_cursor = encode_key_cursor((mode, *_session_sort_key(window[-1]))) if more and window else None
     # Project only the page (task-5-review Important 4): `_session_row` does
     # an agent-label lookup per distinct agent id.
-    window = _without_hidden_agents(user["id"], window)
+    window = _without_private_under_view_as(_without_hidden_agents(user["id"], window), user)
     subject_map = await asyncio.to_thread(_resolve_session_subjects, window, user)
     page = _project_sessions(user["id"], window, agent_label_cache, _subject_resolver(subject_map))
     return {"sessions": page, "next_cursor": next_cursor}
@@ -1223,6 +1241,7 @@ async def open_in_full_chat(
     # `create_session` makes for a "Discuss in Agnes" session.
     context_text = await asyncio.to_thread(render_profile_context, ARTIFACT_DISCUSS_SLUG, {"artifact_id": ref}, user)
     mgr = _get_manager(request)
+    origin = await asyncio.to_thread(origin_for_request, request, user)
 
     async def _create_discuss():
         return await mgr.create_session(
@@ -1237,6 +1256,7 @@ async def open_in_full_chat(
             # EMPTY companion whose runner the retry below released would
             # otherwise be archived by the create that copies it.
             keep_session_ids={chat_id},
+            origin=origin,
         )
 
     try:
@@ -1771,6 +1791,8 @@ async def memory_next_actions(
     s = repo.get_session(chat_id)
     if s is None or not _is_owner_or_live_participant(repo, s, user):
         raise HTTPException(404)
+    if session_audience.hidden_under_view_as(s, user):
+        raise HTTPException(404)
     message = _assistant_message_for_turn_or_404(repo, chat_id, turn_id)
     conn = getattr(request.state, "db", None)
     rows = follow_ups_for_turn(message=message, session=s, user=user, conn=conn, repo=follow_ups_repo, limit=1)
@@ -2124,6 +2146,25 @@ async def set_session_archived(
     return {"id": chat_id, "archived": body.archived}
 
 
+def fence_runs_before_teardown(session_ids: list[str], *, user_id: str | None = None) -> None:
+    from src.repositories import agent_runs_repo
+
+    try:
+        agent_runs_repo().fence_sessions(session_ids, user_id=user_id)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("purge: could not stop the runs of %s / user %s before teardown", session_ids, user_id)
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "run_fence_unavailable", "message": "the running agents could not be stopped; retry"},
+        ) from None
+
+
+async def tear_down_for_purge(request: Request, chat_id: str) -> tuple[bool, str]:
+    return await _kill_quietly(request, chat_id, reason=PERMANENT_DELETE_KILL_REASON, confirm=True)
+
+
 @router.delete("/sessions/{chat_id}/permanent", status_code=204)
 async def delete_session_permanently(
     chat_id: str,
@@ -2164,6 +2205,7 @@ async def delete_session_permanently(
         # `require_archived=` on the delete below, which decides the
         # condition inside the statement.
         raise HTTPException(409, detail=dict(_NOT_ARCHIVED_DETAIL))
+    await asyncio.to_thread(fence_runs_before_teardown, [chat_id])
     # A teardown that FAILED must not be followed by deleting the row
     # (Devin Review on #2529, round 10): the session row is the only handle
     # an operator has on a sandbox that is still running, so deleting it
@@ -2778,6 +2820,8 @@ async def list_messages(
     s = repo.get_session(chat_id)
     if s is None or (s.user_email != user["email"] and not _is_live_participant(repo, s, user)):
         raise HTTPException(404)
+    if session_audience.hidden_under_view_as(s, user):
+        raise HTTPException(404)
     paged = limit is not None or cursor is not None
     if not paged:
         # The historical bare array keeps the repository's own default
@@ -3381,6 +3425,23 @@ async def _deliver_user_msg(
                     {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "companion_access"},
                 )
             return
+        except JobSessionBusy:
+            busy_error: dict[str, Any] = {
+                "type": "error",
+                "kind": "job_session_busy",
+                "persisted": False,
+                "message": JOB_SESSION_BUSY_MESSAGE,
+            }
+            if client_msg_id:
+                busy_error["client_msg_id"] = client_msg_id
+            await _send_answer_frame(ws, chat_id, busy_error)
+            if client_msg_id:
+                await _send_answer_frame(
+                    ws,
+                    chat_id,
+                    {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "job_session_busy"},
+                )
+            return
         except ConcurrencyCapHit:
             # TEAG-214: `send_user_message` refused to resume an idle/
             # awaiting-answer conversation into a running turn because the
@@ -3617,6 +3678,8 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         # dropped-connection retry, which would just retry into the same
         # drain.
         await ws.close(code=4512, reason="chat_shutting_down")
+    except TakeoverDeferred:
+        await ws.close(code=1013, reason="takeover_deferred")
     finally:
         await mgr.detach_sink(chat_id_v, gate)
 
@@ -3667,6 +3730,11 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
     if not any(p.user_email == participant_email and p.left_at is None for p in parts):
         await ws.close(code=4403, reason="not_a_live_participant")
         return
+    joined = repo.get_session(session_id)
+    if joined is not None and getattr(joined, "private_since", None) is not None:
+        await ws.close(code=4403, reason="session_private")
+        return
+    drives_for_someone_else = joined is None or (joined.user_email or "").lower() != participant_email.lower()
 
     await ws.accept()
     # CRITICAL fix (2026-07-18): same seat-before-replay gate as ws_stream
@@ -3716,6 +3784,12 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     )
                     if composed is None:
                         continue
+                    if drives_for_someone_else:
+                        try:
+                            await asyncio.to_thread(mark_driven_by_foreign_principal, session_id)
+                        except SourceAccessRefusal:
+                            await ws.close(code=4403, reason="session_private")
+                            return
                     await _deliver_user_msg(
                         ws, mgr, session_id, composed, sender_email=participant_email, client_msg_id=client_msg_id
                     )

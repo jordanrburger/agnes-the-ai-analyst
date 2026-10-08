@@ -177,8 +177,8 @@ SWITCHES: tuple[Switch, ...] = (
             'entry — the landing target for an external "Load skill to Agnes" button. '
             "Off by default since the admin cleanup: the Library's skill builder "
             "(/library '+ New') is the supported path, and this page duplicated it with "
-            "a worse flow. Its POST handlers are gated with the page, so a stale "
-            "external button gets a redirect home rather than a silent publish."
+            "a worse flow. While it is off, a stale external button lands on the home "
+            "page rather than a publish form."
         ),
     ),
     Switch(
@@ -515,7 +515,9 @@ SWITCHES: tuple[Switch, ...] = (
             "The rebuilt corporate memory. Session analysis records what users teach, "
             "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
             "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
-            "Postgres-only."
+            "Postgres-only. While on, the legacy corporate memory pipeline (the CLAUDE.local.md "
+            "collector, the transcript verification detector, next-action mining and memory "
+            "mining) does not run and its `corporate_memory` settings are hidden."
         ),
     ),
     Switch(
@@ -594,10 +596,11 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Offers every user the new artifacts list at /artifacts-preview: a banner on "
-            "/artifacts invites them and the preview collects visits and a thumbs vote with "
-            "an optional, admin-visible comment. Off hides the banner, the page and the "
-            "feedback API. Requires artifacts and the Postgres app-state backend."
+            "Offers every user two new artifacts lists to compare, /artifacts-preview (a "
+            "sidebar) and /artifacts-filters (search and filters): a banner on /artifacts "
+            "invites them and each page collects visits and a thumbs vote with an optional, "
+            "admin-visible comment. Off hides the banner, both pages and the feedback API. "
+            "Requires artifacts and the Postgres app-state backend."
         ),
     ),
     Switch(
@@ -1036,6 +1039,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="voice_calls",
+        config_keys=("voice", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Voice calls to agents: users call an agent from its card on /agents or by "
+            "dialling the agent's phone number, and a speech-to-speech model answers with "
+            "the agent's instructions. Needs the Gemini API key (and the Twilio credentials "
+            "for phone calls) in the voice secrets. Also gates instructions from an artifact: "
+            "binding an agent to an artifact as its instructions. Postgres-only. Experimental - "
+            "off by default."
+        ),
+    ),
+    Switch(
         name="graph",
         config_keys=("graph", "enabled"),
         env_var="AGNES_GRAPH_ENABLED",
@@ -1216,6 +1237,24 @@ SWITCHES: tuple[Switch, ...] = (
             "Register the hosted HTTP MCP server (`agnes_server`) in Claude Code next to the "
             "local stdio server when the CLI converges the user-scope layer. Off: Claude Code "
             "keeps the local stdio server only, as before. Codex is unaffected by this switch."
+        ),
+    ),
+    Switch(
+        name="agent_job_durable_runs",
+        config_keys=("features", "agent_job_durable_runs"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Agent runs (the agent API, schedules, webhook triggers, artifact watches) are created as "
+            "durable `agent_run` jobs that the gateway hosting the session completes when the turn ends, "
+            "instead of a worker slot waiting for the answer. Off: every producer uses the existing "
+            "`agent_response` path unchanged. Needs a Postgres-backed instance with chat on; anywhere else "
+            "the producers keep the existing path. Turn on only once every gateway and worker runs a release "
+            "that consumes `agent_run` jobs."
         ),
     ),
     Switch(

@@ -97,6 +97,7 @@ Surface (all gated by ``Depends(require_admin)``):
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import re
@@ -120,7 +121,12 @@ from app.secrets_vault import (
     passphrase_secret_key,
 )
 from connectors.keboola.semantic_layer import MasterTokenRequiredError, require_master_token
-from connectors.keboola.storage_api import KeboolaStorageClient, StorageApiError, is_upstream_client_error
+from connectors.keboola.storage_api import (
+    KeboolaStorageClient,
+    StorageApiError,
+    is_upstream_client_error,
+    redact_storage_token,
+)
 from src.audit_helpers import log_safe
 from src.keboola_chat_tools import (
     build_stdio_spec,
@@ -228,6 +234,7 @@ class CreateConnectionBody(BaseModel):
     # registrations` override contract as `UpdateConnectionBody`'s field of
     # the same name. See `_guard_default_repoint`.
     confirm_connection_change: bool = False
+    confirm_widen: bool = False
 
 
 class UpdateConnectionBody(BaseModel):
@@ -244,6 +251,8 @@ class UpdateConnectionBody(BaseModel):
     # `app.api.admin.ServerConfigUpdateRequest.confirm_connection_change`,
     # just re-keyed to the row. See `_guard_row_repoint`.
     confirm_connection_change: bool = False
+    enforcement_mode: str | None = None
+    confirm_widen: bool = False
 
 
 class SecretBody(BaseModel):
@@ -381,6 +390,19 @@ def _with_secret_status(row: dict[str, Any] | None) -> dict[str, Any] | None:
     except Exception:
         row["has_chat_tools"] = False
         row["chat_tools_source_id"] = None
+    return _with_enforcement_mode(row)
+
+
+def _with_enforcement_mode(row: dict[str, Any]) -> dict[str, Any]:
+    if row.get("source_type") == "bigquery":
+        from src.source_access.modes import connection_enforcement_mode
+        from src.source_access.refusals import EnforcementUnresolvable
+
+        try:
+            row["enforcement_mode"] = connection_enforcement_mode(row)
+        except EnforcementUnresolvable as exc:
+            row["enforcement_mode"] = None
+            row["enforcement_error"] = exc.cause
     return row
 
 
@@ -452,6 +474,7 @@ def _with_secret_status_many(rows: list[dict[str, Any]]) -> list[dict[str, Any]]
         derived = derived_by_id.get(derived_source_id(cid))
         row["has_chat_tools"] = bool(derived) and derived.get("enabled", True) is not False
         row["chat_tools_source_id"] = derived["id"] if derived else None
+        _with_enforcement_mode(row)
     return rows
 
 
@@ -800,6 +823,35 @@ def _guard_default_repoint(source_type: str, demoted_id: str | None, confirmed: 
     )
 
 
+def _normalize_bigquery_enforcement_mode(config: dict[str, Any]) -> dict[str, Any]:
+    if "enforcement_mode" not in config:
+        return config
+    from src.source_access.modes import parse_connection_mode_input
+
+    normalized = parse_connection_mode_input(config["enforcement_mode"])
+    out = {k: v for k, v in config.items() if k != "enforcement_mode"}
+    if normalized is not None:
+        out["enforcement_mode"] = normalized
+    return out
+
+
+def _top_level_enforcement_mode(existing_row: dict[str, Any], body: UpdateConnectionBody) -> str | None:
+    if body.enforcement_mode is None:
+        return None
+    if existing_row.get("source_type") != "bigquery":
+        raise HTTPException(status_code=422, detail="enforcement_mode applies to BigQuery connections only")
+    if body.config is not None and "enforcement_mode" in body.config:
+        raise HTTPException(
+            status_code=422, detail="send enforcement_mode either at the top level or inside config, not both"
+        )
+    from src.source_access.modes import parse_connection_mode_input
+
+    normalized = parse_connection_mode_input(body.enforcement_mode)
+    if normalized is None:
+        raise HTTPException(status_code=422, detail="enforcement_mode must be 'service' or 'passthrough'")
+    return normalized
+
+
 def _validate_config_for_source_type(source_type: str, config: dict[str, Any] | None) -> dict[str, Any]:
     """400 on an unknown ``source_type`` or a malformed config, naming the
     offending field (spec 2026-08-26 Track D2 task D2.1).
@@ -1137,6 +1189,8 @@ async def create_connection(
     # already checked here. Now it is. (Devin Review on this PR.)
     _validate_stack_url(body.config, required=False, resolve=False)
     config = _validate_config_for_source_type(body.source_type, body.config)
+    if body.source_type == "bigquery":
+        config = _normalize_bigquery_enforcement_mode(config)
     _reject_disallowed_config_token_envs(body.source_type, config)
     if body.is_default:
         # RBAC review Finding 1: promoting a NEW row to default demotes
@@ -1150,7 +1204,9 @@ async def create_connection(
             body.confirm_connection_change,
         )
     conn_id = str(uuid4())
-    projects_before = await run_in_threadpool(_create_connection_row, body, conn_id, config, _user.get("id"))
+    mode_audit, projects_before = await run_in_threadpool(
+        _create_connection_row, body, conn_id, config, _user.get("id")
+    )
     await run_in_threadpool(_rebuild_bigquery_extract_after, background, projects_before)
     row = _with_secret_status(repo.get(conn_id))
     if body.source_type == "keboola" and body.seed_from_instance_credentials and row is not None:
@@ -1159,25 +1215,35 @@ async def create_connection(
         user_id=_user.get("id"),
         action="source_connection.create",
         resource=f"source_connection:{conn_id}",
-        params={"name": body.name, "source_type": body.source_type},
+        params={"name": body.name, "source_type": body.source_type, **mode_audit},
     )
     return row
 
 
 def _create_connection_row(
     body: CreateConnectionBody, conn_id: str, config: dict[str, Any], created_by: str | None
-) -> object:
-    projects_before = _bigquery_projects_now(body.source_type)
-    source_connections_repo().create(
-        id=conn_id,
-        name=body.name,
-        source_type=body.source_type,
-        config=config,
-        token_env=body.token_env,
-        is_default=body.is_default,
-        created_by=created_by,
-    )
-    return projects_before
+) -> tuple[dict[str, Any], object]:
+    mode_audit: dict[str, Any] = {}
+    with _enforcement_write_lease(body.source_type):
+        projects_before = _bigquery_projects_now(body.source_type)
+        if body.source_type == "bigquery":
+            from src.source_access.modes import gate_connection_write
+
+            mode_audit = gate_connection_write(
+                {"id": conn_id, "source_type": "bigquery", "config": config},
+                make_default=True if body.is_default else None,
+                confirm_widen=body.confirm_widen,
+            ).audit_params()
+        source_connections_repo().create(
+            id=conn_id,
+            name=body.name,
+            source_type=body.source_type,
+            config=config,
+            token_env=body.token_env,
+            is_default=body.is_default,
+            created_by=created_by,
+        )
+    return mode_audit, projects_before
 
 
 @router.get("/{connection_id}")
@@ -1262,6 +1328,14 @@ def update_connection(
     connection-CREATE time rather than via an ``....update(...)`` call —
     is carried forward the same hand-maintained way, for the same reason.
     """
+    peeked = source_connections_repo().get(connection_id)
+    with _enforcement_write_lease(peeked.get("source_type") if peeked else None):
+        return _update_connection_under_lease(connection_id, body, background, _user)
+
+
+def _update_connection_under_lease(
+    connection_id: str, body: UpdateConnectionBody, background: BackgroundTasks, _user: dict
+) -> dict:
     repo = source_connections_repo()
     existing_row = repo.get(connection_id)
     if existing_row is None:
@@ -1273,9 +1347,20 @@ def update_connection(
     _reject_disallowed_token_env(body.token_env)
     _validate_stack_url(body.config, required=False, resolve=False)  # see create_connection
     config = body.config
+    top_level_mode = _top_level_enforcement_mode(existing_row, body)
     if config is not None:
         config = _validate_config_for_source_type(existing_row.get("source_type"), config)
+        if existing_row.get("source_type") == "bigquery":
+            stored_mode = (existing_row.get("config") or {}).get("enforcement_mode")
+            config = _normalize_bigquery_enforcement_mode(config)
+            if "enforcement_mode" not in body.config and stored_mode not in (None, ""):
+                config = {**config, "enforcement_mode": stored_mode}
         _reject_disallowed_config_token_envs(existing_row.get("source_type"), config)
+    if top_level_mode is not None:
+        config = {
+            **(config if config is not None else existing_row.get("config") or {}),
+            "enforcement_mode": top_level_mode,
+        }
     if config is not None or body.token_env is not None:
         # Third RBAC review round (2026-08-26): this must run even when
         # `config` is untouched — `PUT {token_env: <other>}` with no
@@ -1450,7 +1535,16 @@ def update_connection(
             # default — demoting an already-non-default row changes nothing.
             demoted_id = connection_id if current_default_id == connection_id else None
         _guard_default_repoint(source_type, demoted_id, body.confirm_connection_change)
+    mode_audit: dict[str, Any] = {}
     projects_before = _bigquery_projects_now(existing_row.get("source_type"))
+    if existing_row.get("source_type") == "bigquery" and (config is not None or body.is_default is not None):
+        from src.source_access.modes import gate_connection_write
+
+        mode_audit = gate_connection_write(
+            {**existing_row, "config": config if config is not None else existing_row.get("config")},
+            make_default=body.is_default,
+            confirm_widen=body.confirm_widen,
+        ).audit_params()
     repo.update(
         connection_id,
         name=body.name,
@@ -1466,8 +1560,11 @@ def update_connection(
         resource=f"source_connection:{connection_id}",
         params={
             "fields": sorted(
-                k for k, v in body.model_dump(exclude_unset=True).items() if k != "confirm_connection_change"
-            )
+                k
+                for k, v in body.model_dump(exclude_unset=True).items()
+                if k not in ("confirm_connection_change", "confirm_widen")
+            ),
+            **mode_audit,
         },
     )
     return _with_secret_status(repo.get(connection_id))
@@ -1479,17 +1576,25 @@ _NOT_BIGQUERY = object()
 def _bigquery_projects_now(source_type: object) -> object:
     if source_type != "bigquery":
         return _NOT_BIGQUERY
-    from app.api.admin import resolved_bigquery_projects
+    from app.api.admin import bigquery_state_now
 
-    return resolved_bigquery_projects()
+    return bigquery_state_now()
 
 
 def _rebuild_bigquery_extract_after(background: BackgroundTasks, projects_before: object) -> None:
     if projects_before is _NOT_BIGQUERY:
         return
-    from app.api.admin import rebuild_bigquery_extract_if_projects_moved
+    from app.api.admin import rebuild_bigquery_extract_if_changed
 
-    rebuild_bigquery_extract_if_projects_moved(background, projects_before)
+    rebuild_bigquery_extract_if_changed(background, projects_before)
+
+
+def _enforcement_write_lease(source_type: object) -> contextlib.AbstractContextManager[None]:
+    if source_type != "bigquery":
+        return contextlib.nullcontext()
+    from src.source_access.modes import enforcement_write_lease
+
+    return enforcement_write_lease()
 
 
 def _resync_derived_chat_tools(connection_id: str) -> None:
@@ -1560,6 +1665,9 @@ def _resync_derived_chat_tools(connection_id: str) -> None:
             )
             return
         mcp_sources_repo().upsert(**spec)
+        from src import mcp_source_health
+
+        mcp_source_health.reset_for(source_id, previous=existing)
     except Exception:
         logger.warning(
             "updated connection %s but could not re-sync its chat-tools source",
@@ -1605,6 +1713,7 @@ def delete_connection(
     response: Response,
     background: BackgroundTasks,
     confirm_connection_change: bool = False,
+    confirm_widen: bool = False,
     _user: dict = Depends(require_admin),
 ):
     """Delete a source connection. 404 if not found; 409 if tables still
@@ -1645,6 +1754,7 @@ def delete_connection(
     # "affected registrations" notion as the `is_default` PUT case.
     if row.get("is_default"):
         _guard_default_repoint(row.get("source_type"), connection_id, confirm_connection_change)
+    mode_audit: dict[str, Any] = {}
     # BEFORE the row goes, not after. A derived chat-tools source outlives its
     # connection otherwise, keeping a live Keboola credential in the vault and
     # still offering the project's tools to the agent — and since this step now
@@ -1655,15 +1765,20 @@ def delete_connection(
     # reload. Running first makes the failure honest and the operation
     # repeatable — nothing has been removed yet, so "retry" is the right
     # advice. (Devin Review on this PR.)
-    projects_before = _bigquery_projects_now(row.get("source_type"))
-    _remove_chat_tools(connection_id)
-    repo.delete(connection_id)
+    with _enforcement_write_lease(row.get("source_type")):
+        projects_before = _bigquery_projects_now(row.get("source_type"))
+        if row.get("source_type") == "bigquery":
+            from src.source_access.modes import gate_connection_delete
+
+            mode_audit = gate_connection_delete(row, confirm_widen=confirm_widen).audit_params()
+        _remove_chat_tools(connection_id)
+        repo.delete(connection_id)
     _rebuild_bigquery_extract_after(background, projects_before)
     log_safe(
         user_id=_user.get("id"),
         action="source_connection.delete",
         resource=f"source_connection:{connection_id}",
-        params={"source_type": row.get("source_type")},
+        params={"source_type": row.get("source_type"), **mode_audit},
     )
     # Best-effort: clear any vault secret — ignore if none exists.
     try:
@@ -1870,6 +1985,9 @@ async def _store_connection_secret(connection_id: str, row: dict[str, Any], valu
             # (Devin Review on this PR.)
             if mcp_sources_repo().get(derived) is not None:
                 shared_secrets_repo().upsert(derived, value)
+                from src import mcp_source_health
+
+                mcp_source_health.reset_for(derived)
         except Exception:
             logger.warning(
                 "stored a new token for connection %s but could not re-sync the chat-tools copy",
@@ -2478,6 +2596,12 @@ async def enable_chat_tools(
         else:
             shared_secrets_repo().upsert(spec["id"], previous_secret)
         raise
+    from src import mcp_source_health
+
+    if was_enabled:
+        mcp_source_health.reset_for(spec["id"])
+    else:
+        mcp_source_health.record_creator(spec["id"], "user", _user["id"])
 
     # Registering is a separate failure domain: this one really is "the
     # upstream did not answer", and it is the step most likely to fail on a
@@ -2889,7 +3013,10 @@ async def test_connection(
             probe_body = resp.text
         if _reads_as_token_refusal(resp.status_code, probe_body):
             return {"ok": False, "error": token_refused_message(stack_url, what="connection's token")}
-        return {"ok": False, "error": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+        return {
+            "ok": False,
+            "error": f"HTTP {resp.status_code}: {redact_storage_token(resp.text, token, 200)}",
+        }
     except Exception as exc:
         # Scrub the resolved token before logging (replace, then cap, so a
         # token straddling the cap can't survive). The client-visible error
@@ -2899,9 +3026,9 @@ async def test_connection(
             "connection test for %s (%s): failed — %s",
             connection_id,
             _log_host(stack_url),
-            str(exc).replace(token, "<redacted-storage-token>")[:300],
+            redact_storage_token(str(exc), token, 300),
         )
-        return {"ok": False, "error": str(exc)[:300]}
+        return {"ok": False, "error": redact_storage_token(str(exc), token, 300)}
 
 
 def _scoped_listing(client: KeboolaStorageClient, connection_id: str) -> tuple[list[dict] | None, list[dict] | None]:
@@ -2937,7 +3064,7 @@ def _scoped_listing(client: KeboolaStorageClient, connection_id: str) -> tuple[l
                 "connection %s: listing tables of bucket %s failed: %s",
                 connection_id,
                 bucket_id,
-                exc,
+                client._redact(exc),
             )
             last_exc = exc
             continue
@@ -2950,7 +3077,7 @@ def _scoped_listing(client: KeboolaStorageClient, connection_id: str) -> tuple[l
                 "connection %s: bucket detail for %s failed (%s); rendering from id",
                 connection_id,
                 bucket_id,
-                exc,
+                client._redact(exc),
             )
             stage, _, rest = bucket_id.partition(".")
             bucket = {"id": bucket_id, "name": rest or bucket_id, "stage": stage, "description": ""}
@@ -3068,16 +3195,18 @@ async def list_connection_tables(
             "connection %s: project-wide bucket/table listing was refused (%s); "
             "retrying per-bucket via the token's bucketPermissions",
             connection_id,
-            exc,
+            client._redact(exc),
         )
         try:
             buckets, tables = await run_in_threadpool(_scoped_listing, client, connection_id)
         except (StorageApiError, requests.RequestException) as scoped_exc:
-            raise HTTPException(status_code=502, detail=f"keboola_storage_api_error: {scoped_exc}") from scoped_exc
+            redacted = client._redact(scoped_exc)
+            raise HTTPException(status_code=502, detail=f"keboola_storage_api_error: {redacted}") from scoped_exc
         if buckets is None or tables is None:
             # Token has no bucketPermissions to enumerate — the original
             # project-wide failure is the real story.
-            raise HTTPException(status_code=502, detail=f"keboola_storage_api_error: {exc}") from exc
+            redacted = client._redact(exc)
+            raise HTTPException(status_code=502, detail=f"keboola_storage_api_error: {redacted}") from exc
         scope = "token_buckets"
     else:
         # A refusal is not the only way a scoped token hides the project: some
@@ -3100,7 +3229,7 @@ async def list_connection_tables(
                     "connection %s: empty project-wide listing, and the per-bucket "
                     "retry failed too (%s); reporting the empty project view",
                     connection_id,
-                    scoped_exc,
+                    client._redact(scoped_exc),
                 )
                 scoped_buckets = scoped_tables = None
             if scoped_buckets:

@@ -137,6 +137,8 @@ describe('connectReducer', () => {
       sourceId: 's1',
       title: 'Fetch connected',
       lines: ['Done'],
+      toolsRegistered: true,
+      accessGranted: false,
     })
     expect(next.phase).toEqual({
       kind: 'result',
@@ -144,6 +146,8 @@ describe('connectReducer', () => {
       sourceId: 's1',
       title: 'Fetch connected',
       lines: ['Done'],
+      toolsRegistered: true,
+      accessGranted: false,
     })
     expect(next.error).toBeNull()
   })

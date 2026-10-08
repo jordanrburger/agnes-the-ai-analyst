@@ -1,2 +1,0 @@
-### Fixed
-- **A file you attach to a chat message now shows as a chip with its name in the sent message.** The sent bubble no longer prints the internal instruction line ("open it with the Read tool…"); the original text stays one click away under **Show original text**. The **Files** panel also refreshes as soon as an upload finishes, so an open panel no longer waits for the next answer to list it (TEAG-211).

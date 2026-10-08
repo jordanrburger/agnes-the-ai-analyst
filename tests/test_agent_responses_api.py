@@ -20,6 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.jwt import create_access_token
+from app.worker.registry import DEFAULT_JOB_MAX_ATTEMPTS
 
 
 def _auth(token: str) -> dict:
@@ -93,11 +94,19 @@ def _register_agent_pat_row(owner_id: str, agent_id: str, token: str, token_id: 
     )
 
 
-def _patch_run_one_shot(monkeypatch, *, chat_id="chat-1", answer="hi there", timed_out=False, calls=None, error=None):
+def _patch_run_one_shot(
+    monkeypatch, *, chat_id="chat-1", answer="hi there", timed_out=False, calls=None, error=None, turn_ended=False
+):
     async def _fake_run_one_shot(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
         if calls is not None:
             calls.append({"user_email": user_email, "agent_id": agent_id, "prompt": prompt, "timeout_s": timeout_s})
-        return {"chat_id": chat_id, "answer": answer, "timed_out": timed_out, "error": error}
+        return {
+            "chat_id": chat_id,
+            "answer": answer,
+            "timed_out": timed_out,
+            "turn_ended": turn_ended or not timed_out,
+            "error": error,
+        }
 
     from app.api import agent_runtime
 
@@ -237,7 +246,11 @@ def test_shared_agent_slug_from_list_resolves_for_grantee(env, monkeypatch):
     assert shared_row["mine"] is False
     assert shared_row["slug"] == env["agent_id"]
     assert shared_row["owner_slug"] == "support-bot"
-    own_row = next(a for a in env["client"].get("/api/v1/agents", headers=_auth(env["owner_token"])).json()["data"] if a["id"] == env["agent_id"])
+    own_row = next(
+        a
+        for a in env["client"].get("/api/v1/agents", headers=_auth(env["owner_token"])).json()["data"]
+        if a["id"] == env["agent_id"]
+    )
     assert "owner_slug" not in own_row
 
     r = env["client"].post(
@@ -323,16 +336,36 @@ def test_sync_timeout_degrades_to_background_job(env, monkeypatch):
     job = jobs_repo().get(job_id)
     assert job["kind"] == "agent_response"
     assert job["payload_json"]["mode"] == "continue"
+    assert job["max_attempts"] == DEFAULT_JOB_MAX_ATTEMPTS
     assert job["payload_json"]["chat_id"] == "chat-timeout"
     assert job["payload_json"]["owner_user_id"] == "owner1"
 
 
-def test_sync_timeout_with_partial_answer_returns_200_not_job(env, monkeypatch):
-    """Review carry-over: `timed_out=True` but the sink already collected an
-    answer before the wait timed out — serve it now (200) instead of
-    degrading to a background job for an answer already in hand."""
+def test_sync_timeout_with_partial_answer_degrades_while_the_turn_runs(env, monkeypatch):
+    _patch_run_one_shot(monkeypatch, chat_id="chat-partial", answer="partial, still writi", timed_out=True)
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "slow one"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 202, r.text
+    from src.repositories import jobs_repo
+
+    job = jobs_repo().get(r.json()["job_id"])
+    assert job["payload_json"]["mode"] == "continue"
+    assert job["payload_json"]["chat_id"] == "chat-partial"
+
+
+def test_sync_timeout_after_the_turn_ended_returns_200_not_job(env, monkeypatch):
     calls = []
-    _patch_run_one_shot(monkeypatch, chat_id="chat-partial", answer="partial but usable", timed_out=True, calls=calls)
+    _patch_run_one_shot(
+        monkeypatch,
+        chat_id="chat-partial",
+        answer="partial but usable",
+        timed_out=True,
+        calls=calls,
+        turn_ended=True,
+    )
     r = env["client"].post(
         "/api/v1/agents/support-bot/responses",
         json={"input": "slow one"},
@@ -361,7 +394,9 @@ def test_sync_concurrency_cap_hit_returns_429(env, monkeypatch):
     from app.chat.manager import ConcurrencyCapHit
 
     async def _boom(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
-        raise ConcurrencyCapHit("user owner@test.com has 3 active sessions; cap = 3")
+        raise ConcurrencyCapHit(
+            "user owner@test.com has 3 active sessions; cap = 3", active=3, cap=3, session_ids=("s1", "s2", "s3")
+        )
 
     from app.api import agent_runtime
 
@@ -374,7 +409,10 @@ def test_sync_concurrency_cap_hit_returns_429(env, monkeypatch):
         headers=_auth(env["owner_token"]),
     )
     assert r.status_code == 429
-    assert r.json()["detail"]["code"] == "concurrency_cap"
+    detail = r.json()["detail"]
+    assert detail["code"] == "concurrency_cap"
+    assert (detail["open"], detail["cap"], detail["sessions"]) == (3, 3, ["s1", "s2", "s3"])
+    assert "Retry-After" not in r.headers
 
 
 # ---------------------------------------------------------------------------
@@ -403,6 +441,7 @@ def test_background_true_enqueues_job_without_calling_run_one_shot(env, monkeypa
     assert job["kind"] == "agent_response"
     assert job["payload_json"]["mode"] == "fresh"
     assert job["payload_json"]["prompt"] == "do this later"
+    assert job["max_attempts"] == 1
     assert job["status"] == "queued"
 
 
@@ -597,9 +636,7 @@ def test_background_idempotency_replay_returns_the_original_job(env, monkeypatch
 
     from src.repositories import jobs_repo
 
-    queued = [
-        j for j in jobs_repo().list(kind="agent_response") if j["payload_json"].get("prompt") == "do this later"
-    ]
+    queued = [j for j in jobs_repo().list(kind="agent_response") if j["payload_json"].get("prompt") == "do this later"]
     assert len(queued) == 1
 
 
@@ -835,7 +872,9 @@ def test_mcp_error_helper_keeps_a_structured_refusal_message():
     request = httpx.Request("GET", "http://x/api/v1/agents")
     response = httpx.Response(
         403,
-        json={"detail": {"code": "sandbox_credential_not_allowed", "message": "Ask the person to do it in the web UI."}},
+        json={
+            "detail": {"code": "sandbox_credential_not_allowed", "message": "Ask the person to do it in the web UI."}
+        },
         request=request,
     )
     with pytest.raises(httpx.HTTPStatusError) as exc:

@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
-import { DialogShell } from './DialogShell'
+import { DialogHost, DialogShell } from './DialogShell'
 import { dialogDocs, sampleGroups } from './fixtures/dialogs'
 
 const meta = {
@@ -57,4 +57,15 @@ export const TitleOnly: Story = {
 
 export const Closed: Story = {
   args: { open: false },
+}
+
+export const InsideAnotherDialog: Story = {
+  render: (args) => {
+    const host = typeof document === 'undefined' ? null : document.body
+    return (
+      <DialogHost host={host}>
+        <DialogShell {...args} />
+      </DialogHost>
+    )
+  },
 }

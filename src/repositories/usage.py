@@ -13,9 +13,12 @@ import duckdb
 
 from services.session_processors.usage_lib import (
     _MARKETPLACE_30D_TRACKER,
+    _MARKETPLACE_ATTRIBUTION_TRACKER,
+    MARKETPLACE_ATTRIBUTION_VERSION,
     WINDOW_30D_REFRESH_SECONDS,
     _aggregate_events,
 )
+from src.marketplace_item_index import BareNameIndex, load_bare_name_index
 from src.repository_errors import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
@@ -686,6 +689,10 @@ class UsageRepository:
             where.append(f"({UsageRepository._CHAT_FILE_PREDICATE})")
         elif source == "cli":
             where.append(f"NOT ({UsageRepository._CHAT_FILE_PREDICATE})")
+        elif source == "upload":
+            where.append(f"NOT ({UsageRepository._CHAT_FILE_PREDICATE})")
+        elif source == "telemetry":
+            where.append("1 = 0")
         return " AND ".join(where), params
 
     # Any surface reporting "tool calls" to a user means ALL agent-initiated
@@ -1419,7 +1426,8 @@ class UsageRepository:
     # Mirrored in the sibling backend; the copies are pinned equal by a test.
     REAL_SESSION_PREDICATE = """NOT (COALESCE(primary_model, '') = '<synthetic>'
                                   AND COALESCE(tool_calls, 0) = 0
-                                  AND COALESCE(active_seconds, 0) = 0)"""
+                                  AND COALESCE(active_seconds, 0) = 0)
+                                  AND username IS NOT NULL"""
 
     def adoption_kpis(self, since: datetime) -> dict:
         s = self.conn.execute(
@@ -1689,6 +1697,49 @@ class UsageRepository:
             sql, [[r.get(c) if c != "processor_version" else processor_version for c in cols] for r in rows]
         )
         return len(rows)
+
+    def replace_session_events(self, session_file: str, rows: list[dict], *, processor_version: int) -> int:
+        self.conn.execute("DROP TABLE IF EXISTS _usage_fresh_events")
+        self.conn.execute(
+            "CREATE TEMP TABLE _usage_fresh_events "
+            "(id VARCHAR, source VARCHAR, ref_id VARCHAR, processor_version INTEGER, is_error BOOLEAN)"
+        )
+        try:
+            if rows:
+                self.conn.executemany(
+                    "INSERT INTO _usage_fresh_events VALUES (?, ?, ?, ?, ?)",
+                    [
+                        [r.get("id"), r.get("source"), r.get("ref_id"), processor_version, bool(r.get("is_error"))]
+                        for r in rows
+                    ],
+                )
+            self.conn.execute(
+                """
+                DELETE FROM usage_events
+                WHERE session_file = ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM _usage_fresh_events f
+                      WHERE f.id = usage_events.id
+                        AND f.source IS NOT DISTINCT FROM usage_events.source
+                        AND f.ref_id IS NOT DISTINCT FROM usage_events.ref_id
+                        AND f.processor_version = usage_events.processor_version
+                  )
+                """,
+                [session_file],
+            )
+            self.conn.execute(
+                """
+                UPDATE usage_events SET is_error = f.is_error
+                FROM _usage_fresh_events f
+                WHERE usage_events.id = f.id
+                  AND usage_events.session_file = ?
+                  AND usage_events.is_error IS DISTINCT FROM f.is_error
+                """,
+                [session_file],
+            )
+        finally:
+            self.conn.execute("DROP TABLE IF EXISTS _usage_fresh_events")
+        return self.upsert_events(rows, processor_version=processor_version)
 
     def upsert_summary(self, summary: dict, *, processor_version: int) -> None:
         """Upsert on session_file PK.
@@ -2039,6 +2090,43 @@ class UsageRepository:
         flea_plugins = {synthetic for synthetic, ent_type in flea_entities.items() if ent_type == "plugin"}
         return curated_plugins, flea_entities, flea_plugins
 
+    def _bare_name_index(self) -> BareNameIndex | None:
+        try:
+            curated = [
+                (r[0], r[1], r[2])
+                for r in self.conn.execute("SELECT marketplace_id, name, raw FROM marketplace_plugins").fetchall()
+            ]
+            flea = [
+                (r[0], r[1], r[2])
+                for r in self.conn.execute(
+                    "SELECT id, synthetic_name, type FROM store_entities WHERE visibility_status='approved'"
+                ).fetchall()
+            ]
+        except Exception:
+            logger.warning("usage rollup: marketplace registry unreadable, bare names stay unattributed", exc_info=True)
+            return None
+        return load_bare_name_index(curated, flea)
+
+    def _attribution_upgrade_due(self) -> bool:
+        row = self.conn.execute(
+            "SELECT items_extracted FROM session_processor_state WHERE processor_name = ? AND session_file = '__rollup__'",
+            [_MARKETPLACE_ATTRIBUTION_TRACKER],
+        ).fetchone()
+        return row is None or row[0] is None or row[0] < MARKETPLACE_ATTRIBUTION_VERSION
+
+    def _mark_attribution_upgraded(self) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO session_processor_state
+                (processor_name, session_file, username, processed_at, items_extracted)
+            VALUES (?, '__rollup__', 'system', ?, ?)
+            ON CONFLICT (processor_name, session_file) DO UPDATE SET
+                processed_at = EXCLUDED.processed_at,
+                items_extracted = EXCLUDED.items_extracted
+            """,
+            [_MARKETPLACE_ATTRIBUTION_TRACKER, datetime.now(UTC), MARKETPLACE_ATTRIBUTION_VERSION],
+        )
+
     def _last_30d_due(self) -> bool:
         row = self.conn.execute(
             "SELECT processed_at FROM session_processor_state WHERE processor_name = ? AND session_file = '__rollup__'",
@@ -2105,7 +2193,13 @@ class UsageRepository:
         self.conn.execute("DROP TABLE _rollup_fresh_keys")
 
     def _rebuild_window(
-        self, period_label: str, cutoff_day, curated_plugins: set, flea_entities: dict, flea_plugins: set
+        self,
+        period_label: str,
+        cutoff_day,
+        curated_plugins: set,
+        flea_entities: dict,
+        flea_plugins: set,
+        bare_index: BareNameIndex | None = None,
     ) -> None:
         events = self.conn.execute(
             """
@@ -2122,7 +2216,9 @@ class UsageRepository:
             """,
             [cutoff_day],
         ).fetchall()
-        buckets = _aggregate_events(events, curated_plugins, flea_entities, flea_plugins, group_by_day=False)
+        buckets = _aggregate_events(
+            events, curated_plugins, flea_entities, flea_plugins, group_by_day=False, bare_index=bare_index
+        )
         # DuckDB 1.5.4: a DELETE of the whole period_label followed by a bulk
         # re-INSERT of overlapping keys in the same transaction can hit an
         # internal PRIMARY KEY index assertion (duplicate-key false positive)
@@ -2162,7 +2258,9 @@ class UsageRepository:
                 [period_label],
             )
 
-    def rebuild_rollups(self, *, since_day: date | None = None, force_30d: bool = False) -> None:
+    def rebuild_rollups(
+        self, *, since_day: date | None = None, force_30d: bool = False, upgrade_attribution: bool = False
+    ) -> None:
         """Rebuild marketplace + legacy tool rollups from usage_events.
 
         ``since_day=None`` triggers a FULL rebuild: the effective cutoff
@@ -2175,6 +2273,7 @@ class UsageRepository:
         All updates run in a single transaction so a partial failure never
         leaves the rollup set inconsistent.
         """
+        bare_index = self._bare_name_index()
         try:
             # The PG sibling wraps these same reads in its engine.begin()
             # block; keep them inside the transaction here too so both
@@ -2182,6 +2281,15 @@ class UsageRepository:
             # the same isolation.
             self.conn.execute("BEGIN")
 
+            stamp_attribution = (
+                upgrade_attribution
+                and bare_index is not None
+                and bare_index.complete
+                and self._attribution_upgrade_due()
+            )
+            if stamp_attribution:
+                since_day = None
+                force_30d = True
             if since_day is None:
                 row = self.conn.execute("SELECT MIN(CAST(occurred_at AS DATE)) FROM usage_events").fetchone()
                 since_day = row[0] if row and row[0] else datetime.now(UTC).date()
@@ -2262,7 +2370,7 @@ class UsageRepository:
                 [since_day],
             ).fetchall()
             daily_buckets = _aggregate_events(
-                daily_events, curated_plugins, flea_entities, flea_plugins, group_by_day=True
+                daily_events, curated_plugins, flea_entities, flea_plugins, group_by_day=True, bare_index=bare_index
             )
             # Same DELETE-then-bulk-INSERT-of-overlapping-keys hazard as
             # usage_tool_daily above — see that comment. ON CONFLICT DO
@@ -2301,13 +2409,16 @@ class UsageRepository:
 
             # ---- usage_marketplace_item_window period_label='last_7d' (full) ----
             cutoff_7d = (datetime.now(UTC) - timedelta(days=7)).date()
-            self._rebuild_window("last_7d", cutoff_7d, curated_plugins, flea_entities, flea_plugins)
+            self._rebuild_window("last_7d", cutoff_7d, curated_plugins, flea_entities, flea_plugins, bare_index)
 
             # ---- usage_marketplace_item_window period_label='last_30d' (hourly) ----
             if do_30d:
                 cutoff_30d = (datetime.now(UTC) - timedelta(days=30)).date()
-                self._rebuild_window("last_30d", cutoff_30d, curated_plugins, flea_entities, flea_plugins)
+                self._rebuild_window("last_30d", cutoff_30d, curated_plugins, flea_entities, flea_plugins, bare_index)
                 self._mark_last_30d_refreshed()
+
+            if stamp_attribution:
+                self._mark_attribution_upgraded()
 
             self.conn.execute("COMMIT")
         except Exception:

@@ -386,3 +386,30 @@ class TestFencedTrailers:
         from app.api.builder_core import strip_fenced
 
         assert strip_fenced("Prose\n```next_actions\n- a\n- b\n```\n", "next_actions").strip() == "Prose"
+
+
+class TestMessageLimits:
+    def test_a_six_thousand_character_message_is_accepted_by_every_builder(self):
+        from app.api.agent_builder import BuilderTurnRequest as AgentTurn
+        from app.api.entity_builder import EntityTurnRequest as EntityTurn
+        from app.api.mcp_builder import McpTurnRequest as McpTurn
+        from app.api.package_builder import PackageTurnRequest as PackageTurn
+        from app.api.semantic_model_builder import SemanticModelTurnRequest as SemanticTurn
+
+        for model in (AgentTurn, McpTurn, PackageTurn, SemanticTurn):
+            assert len(model(message="m" * 6000).message) == 6000
+        assert len(EntityTurn(type="skill", message="m" * 6000).message) == 6000
+
+    def test_a_message_over_the_limit_is_refused(self):
+        import pytest
+        from pydantic import ValidationError
+
+        from app.api.agent_builder import BuilderTurnRequest
+
+        BuilderTurnRequest(message="m" * builder_core.MAX_MESSAGE_CHARS)
+        with pytest.raises(ValidationError):
+            BuilderTurnRequest(message="m" * (builder_core.MAX_MESSAGE_CHARS + 1))
+
+    def test_a_replayed_turn_is_still_clipped_to_the_history_limit(self):
+        clipped = BuilderMessage(role="user", text="h" * 9000).text
+        assert len(clipped) == builder_core.MAX_HISTORY_MESSAGE_CHARS == 4000

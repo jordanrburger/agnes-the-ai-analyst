@@ -151,3 +151,16 @@ checkout's `config/`.
 2. Stop the engine; `pnpm db:down` if you want its Postgres gone too.
 3. Stop the Agnes server started with the kai-agent env and start your normal
    one again.
+4. Sandboxes the engine left running on E2B: the key is the **team** key, so
+   `e2b sandbox list` shows every developer's `kai-agent` sandboxes, and a
+   kill filtered by template takes theirs down with yours. The engine stamps
+   each sandbox with `userId`, `projectId` and `chatId` (the Metadata column
+   of the listing). The engine pauses idle sandboxes and the listing shows
+   only running ones by default, so ask for both states. List yours, check
+   that every row's `projectId` is this stack's (`agnes` in the setup above),
+   and kill those ids one by one — never pipe a listing into `kill`:
+
+   ```bash
+   e2b sandbox list -s running,paused -m userId=<your-email>
+   e2b sandbox kill <sandbox-id>
+   ```

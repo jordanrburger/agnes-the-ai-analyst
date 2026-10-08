@@ -83,3 +83,24 @@ def test_list_forwards_the_cursor(tools):
         client.return_value.__aenter__.return_value.get = get
         asyncio.run(tools["notifications_list"](before="CUR1"))
     assert get.call_args.kwargs["params"] == {"limit": 50, "before": "CUR1"}
+
+
+def test_list_forwards_the_section(tools):
+    get = AsyncMock(return_value=_resp({"items": [], "next_cursor": None}))
+    with patch("httpx.AsyncClient") as client:
+        client.return_value.__aenter__.return_value.get = get
+        asyncio.run(tools["notifications_list"](section="needs_you"))
+    assert get.call_args.kwargs["params"] == {"limit": 50, "section": "needs_you"}
+
+
+def test_mark_read_all_forwards_the_section(tools):
+    post = AsyncMock(return_value=_resp({"marked": 1}))
+    with patch("httpx.AsyncClient") as client:
+        client.return_value.__aenter__.return_value.post = post
+        asyncio.run(tools["notification_mark_read"](all=True, section="updates"))
+    assert post.call_args.kwargs["params"] == {"section": "updates"}
+
+
+def test_a_section_needs_all(tools):
+    with pytest.raises(ValueError):
+        asyncio.run(tools["notification_mark_read"](notification_id="n1", section="updates"))

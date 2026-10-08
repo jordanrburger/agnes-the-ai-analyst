@@ -12,6 +12,7 @@ WALLET_KEYS = (
     "low_balance_usd",
     "unresolved_alert_minutes",
     "intent_check_timeout_seconds",
+    "manifest_refetch_seconds",
 )
 
 
@@ -74,6 +75,19 @@ def test_wallet_section_editable():
     assert _SECTION_BASELINE_EFFECT["wallet"] == "live"
     for key in WALLET_KEYS:
         assert key in _KNOWN_FIELDS["wallet"]
+
+
+def test_authorization_ceiling_defaults_to_900_seconds_everywhere(monkeypatch):
+    from pathlib import Path
+
+    from app.api.admin import _KNOWN_FIELDS
+    from src.wallet import settings as wallet_settings
+
+    monkeypatch.setattr(wallet_settings, "get_value", lambda *keys, default=None: default)
+    example = (Path(__file__).resolve().parents[1] / "config" / "instance.yaml.example").read_text()
+    assert _KNOWN_FIELDS["wallet"]["authorization_validity_seconds"]["default"] == 900
+    assert wallet_settings.authorization_ceiling_seconds() == 900
+    assert "#   authorization_validity_seconds: 900" in example
 
 
 def test_wallet_resource_type_registered():

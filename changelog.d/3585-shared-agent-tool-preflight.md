@@ -1,0 +1,2 @@
+### Added
+- A shared agent says up front which of its tools the person using it cannot reach, and why (the owner kept a connection to themselves, or the person's groups hold no grant on the tool): on its card and under each connection in the agent builder, as `tools_unavailable` on `GET /api/v1/agents/{id}` and on a `POST …/responses` answer, as a warning in `agnes agent show` and `agnes agent ask`, and in the agent's own instructions, so it names the missing tool in its first reply instead of discovering it mid-conversation (#3585).

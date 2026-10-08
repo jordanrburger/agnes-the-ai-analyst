@@ -67,6 +67,21 @@ folder, not just an Agnes workspace. Clients are remembered in the CLI config;
 marketplace registration stays. `agnes global status` prints one block per
 enabled client, one row per capability.
 
+## What `agnes telemetry enable` writes
+
+`agnes telemetry enable [--client <id>]…` sends live sessions to the server and
+is independent of `agnes global enable`. It writes the same kind of grant,
+removed exactly by `agnes telemetry disable`; `agnes update` converges it.
+
+| | Claude Code | Codex |
+|---|---|---|
+| Endpoint | `OTEL_EXPORTER_OTLP_ENDPOINT=<server>/api/otlp` in the `env` of `~/.claude/settings.json` | `endpoint = "<server>/api/otlp/v1/logs"` in `[otel.exporter.otlp-http]` of `$CODEX_HOME/config.toml` |
+| Token | `otelHeadersHelper` = `<agnes> --profile <profile> telemetry headers`; no token in the file | `headers = { Authorization = "Bearer <token>" }` in the same table, file mode 0600 |
+| Content | `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_TOOL_CONTENT` set to `1` | `log_user_prompt` and `log_agent_responses` in `[otel]` |
+
+Machine-wide variants for fleets:
+[`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md).
+
 ### Reviewing the Codex hooks (`/hooks`)
 
 Codex runs a hook only after the person trusts it. Agnes ships its two hooks
@@ -115,8 +130,10 @@ the workspace's clients in `.agnes/workspace.json` and, for Codex, writes:
   `AGENTS.md` from it (the `@` imports dropped, a "generated from CLAUDE.md"
   header added) and regenerates it on every update; a template that ships its
   own `AGENTS.md` is left as it is. A workspace whose only client is Claude
-  Code is not touched. When Agnes makes the split it leaves an empty marker,
-  `.agnes/instructions-split`; a workspace where `CLAUDE.md` already imported
+  Code is not touched. When Agnes makes the split it leaves a marker,
+  `.agnes/instructions-split`, holding the `CLAUDE.md` text it split (refreshed
+  whenever Agnes rewrites `AGENTS.md`), so removal can put that file back byte for
+  byte; a workspace where `CLAUDE.md` already imported
   an `AGENTS.md` before Agnes came has no marker, and Agnes neither refreshes
   nor removes those two files.
 - **`.agents/skills/<name>`**, a relative symlink to `../../.claude/skills/<name>`
@@ -153,8 +170,10 @@ Adding Codex to an existing Claude workspace does not touch Claude's files:
 `agnes onboard --client codex` from that folder adds the Codex files to the
 workspace, runs `agnes global enable --client codex` and converges the rest.
 `agnes init --remove-client codex` removes exactly the files above
-(`CLAUDE.md` is restored from an `@AGENTS.md` split Agnes made, generated
-`AGENTS.md` and the skill links are deleted, the CLI-access block is taken out).
+(`CLAUDE.md` is restored from an `@AGENTS.md` split Agnes made — exactly as it was
+when neither file was edited since, otherwise the current `AGENTS.md` followed by
+the imports — generated `AGENTS.md` and the skill links are deleted, the
+CLI-access block is taken out).
 
 An exec-policy allow rule for `agnes` is deliberately not written: it runs the
 command fully unsandboxed. If you accept Codex's own escalation prompt, Codex
@@ -164,7 +183,14 @@ writes such a rule itself, unpinned to a path.
 
 A workspace that is not a git repository has no project root for Codex. Agnes
 adds `.agnes/workspace.json` to `project_root_markers` in the Codex user config
-(`[".git", …, ".agnes/workspace.json"]`). A bare `.agnes` marker would not work:
+(`[".git", …, ".agnes/workspace.json"]`) and records that it did in
+`$CODEX_HOME/agnes-root-marker.json`, beside the config it edited, so every CLI
+profile sees the same record. A marker that was already there (set by hand, or by
+an Agnes version from before the record existed) is never claimed. It is shared by
+every Codex workspace, so removing Codex from one workspace leaves it;
+`agnes global disable --client codex` takes it back only when Agnes added it, and
+drops `project_root_markers` only when Agnes created the key and `.git` alone
+would remain. The next `agnes update` in a remaining Codex workspace adds it back. A bare `.agnes` marker would not work:
 `~/.agnes` exists on every Agnes machine and would make the home directory the
 project root of every non-git folder.
 
@@ -184,7 +210,14 @@ warns (`instruction-budget`) when the root `AGENTS.md` leaves less than 8 KiB.
 
 `agnes push` uploads the transcripts of the workspace's clients
 (`--client <id>` narrows it; `--transcript <path>` uploads one file, which is how
-`agnes hook session-end` avoids a scan).
+`agnes hook session-end` avoids a scan). The workspace is the one `agnes init` set
+up last, unless `--workspace <folder>` names a folder inside another workspace: the
+SessionEnd hook of both clients passes the session's folder (Codex from the hook
+payload's `cwd`, Claude Code as `.`, the folder the hook runs in), so a session uploads to
+its own workspace even after a second workspace was set up. A moved workspace is
+not followed: its profile binding records the old path and refuses a marker found
+elsewhere (the copied-marker protection), so run `agnes onboard` again in the new
+location.
 
 Codex sessions are the rollout files under `$CODEX_HOME/sessions/**/rollout-*.jsonl`
 and `$CODEX_HOME/archived_sessions/*.jsonl`. The rules:

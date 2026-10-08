@@ -14,10 +14,14 @@ key. The money comes from one company wallet that your finance team funds,
 and the agent can spend only what you gave it for one task: a Spending
 Mandate.
 
-This feature is **experimental**. It runs on the Base Sepolia test network
-(test USDC with no monetary value) by default, or on Base mainnet with real
-USDC when an admin chooses it (see [Mainnet](#mainnet)). It needs a Postgres-backed
-{{ brand }} instance, and an admin has to switch it on in
+This feature is **experimental**. A new instance runs it on the Base Sepolia
+test network (test USDC with no monetary value); an admin can move it to Base
+mainnet, where every purchase spends real USDC (see [Mainnet](#mainnet)). Do
+not assume which one your instance uses: `agnes wallet status` and the agent's
+`wallet_status` tool print the network and whether it spends real or test
+funds, and the [wallet page](/wallet), for those who can open it, shows the
+same next to the wallet's status. It needs a Postgres-backed {{ brand }}
+instance, and an admin has to switch it on in
 [server configuration](/admin/server-config) (the `wallet` switch). Nothing is
 spent until a person gives an agent a budget.
 
@@ -89,6 +93,15 @@ the task, even when the agent's project name differs from the task's, but the
 good actually bought has to fit: a merchant that matches by address alone is not
 enough.
 
+`authorization_validity_seconds` is the payment window ceiling: the longest time
+a merchant can collect a payment the wallet signs. The wallet uses the
+merchant's `maxTimeoutSeconds` (60 seconds if unset), up to this value; the
+default is 900 seconds (15 minutes). A change applies to payments signed after
+it; earlier ones keep their window. It must be a whole number of seconds above
+0: the server configuration page refuses anything else, and a hand-edited
+invalid value stops all signing with `authorization_ceiling_invalid` until it is
+fixed, rather than signing with a guessed window.
+
 **What a key leak means.** The operating key can move everything in the wallet
 directly on the chain, around {{ brand }}. Allowances, mandates and freezes
 limit what agents can do through {{ brand }}; they do not protect against
@@ -155,6 +168,18 @@ The Overview separates what needs a person from what only informs.
   purchase that stays unresolved past `wallet.unresolved_alert_minutes`
   (overdue settlement). It cannot be dismissed. It leaves the list when the
   condition ends, and it says what to do next.
+- **While reconciliation is delayed or halted** there is one item for it, not
+  one per consequence: it says how long {{ brand }} has not checked the
+  wallet's payments, how many signed purchases (and how much) it cannot
+  confirm in the meantime, why the last check failed when it knows, and that
+  an {{ brand }} administrator must restore checking. Not being able to
+  confirm a payment says nothing about whether it succeeded or failed. The
+  item turns urgent once the delay exceeds
+  `wallet.reconciliation_urgent_minutes` (240 by default) or when a purchase
+  was already overdue before checking stopped. A separate overdue-settlement
+  item ("N purchases not confirmed on chain") appears only while
+  reconciliation is current, because only then is a missing payment a real
+  payment problem.
 - **A notice about a condition** is the message {{ brand }} raised when such a
   state began: a low balance, a purchase that stays signed, a halted
   reconciliation, an RPC that points at the wrong chain, a paid Purchased
@@ -316,8 +341,15 @@ The same for the current calendar month, UTC.
 The check that {{ brand }}'s books and the chain agree. Opening balance, plus
 deposits, minus settled purchases and outflows nobody can explain, plus or
 minus adjustments, gives the closing balance, which is compared with the
-balance the chain reports. The status is current, delayed (the last check is
-older than `wallet.reconciliation_stale_minutes`, 30 by default) or halted.
+balance the chain reports. The status is current, delayed (the last check, or
+the last block it has read, is older than `wallet.reconciliation_stale_minutes`,
+30 by default) or halted. "Payments checked through" is the time of that last
+block: a check that runs but is still catching up with the chain is delayed,
+not current. When the last check failed, the page says why in plain words:
+the blockchain data provider refuses the queries as too large, accepts
+queries too small to catch up, is not answering, is not configured, or the
+job failed internally. These are causes for an {{ brand }} administrator to
+fix on the server, not something to change in the wallet.
 
 The unreconciled difference (chain minus ledger) is shown only while the
 status is current. A non-zero difference then usually means movements
@@ -393,7 +425,7 @@ page, and none of them protects against someone who holds the operating key
 
 A Finance Reader sees everything on the Wallet page and can download every
 export, but the controls are not shown and the server refuses them. Finance
-Readers do not receive wallet notices; those go to managers and admins. An
+Readers also receive wallet notices, like managers and admins. An
 agent credential never gets a control, whoever owns it.
 
 ### Exports
@@ -423,6 +455,11 @@ Reads take `--json`; lists take `--limit`, `--cursor` and `--all`. A manager
 revokes someone else's mandate with `agnes admin wallet mandate revoke`; the
 `agnes wallet mandate revoke` command is for the person who made the mandate.
 
+To see what one agent run bought, and why it bought it, read the run's
+transcript: `agnes agent run show <agent> <run-id> --transcript` lists the
+purchases of that run beside the conversation that led to them (see
+[Agents](/documentation/agents)).
+
 ## Set up a Finance group
 
 1. On [Access](/admin/access), create a group, for example "Finance", and add
@@ -440,15 +477,19 @@ default` (or `... wallet finance-investigate` for notices without controls, or
 
 ## A finance agent
 
-An agent run by a finance member can read `wallet_overview`,
-`wallet_purchases`, `wallet_purchase`, `wallet_reconciliation`, `wallet_ledger`,
-`wallet_exposure`, `wallet_mandates` and `wallet_funding_users` over MCP, summarise the wallet every day, and propose that
+An agent run by a finance member, in a chat or agent session, can read
+`wallet_overview`, `wallet_purchases`, `wallet_purchase`,
+`wallet_reconciliation`, `wallet_ledger`, `wallet_exposure`, `wallet_mandates`,
+`wallet_mandate`, `wallet_funding_users`, `wallet_spend_trend`,
+`wallet_top_spend`, `wallet_agents`, `wallet_notice` and
+`wallet_access_overview`, summarise the wallet every day, and propose that
 a merchant be blocked or the wallet frozen. It cannot do either, and no agent credential can reach a control: every write
 stays with a person on [Wallet](/wallet).
 
-This split is deliberate: reads need no human credential, so the agent reads
-with its owner's grant (Agent Wallet or Finance Reader) through MCP or an
-agent token, while every control needs a person signed in.
+This split is deliberate: the agent reads with its owner's grant (Agent Wallet
+or Finance Reader) in a chat or agent session, while every control needs a
+person signed in. An agent token (the desktop agent credential) cannot read
+finance data at all.
 
 ## Mainnet
 
@@ -521,6 +562,19 @@ budget belongs to one agent and one task.
   retries and is judged against the new task. Raising the amount, removing or
   raising the ceiling, extending the expiry or changing the task needs your
   spending allowance to exist and not be frozen, as setting a budget does.
+- **Payment window.** Each budget shows the payment window for newly signed
+  payments, for example "up to 15 min" (the instance's ceiling; the merchant can
+  ask for less). A merchant can collect a signed payment until its window ends.
+  Until it is collected, or confirmed unused after the window, the amount counts
+  as outstanding: a payment that is never collected stays outstanding for the
+  window plus the time the chain check takes, about 15 to 20 minutes at the
+  default. A collected one stays outstanding until it is seen as settled.
+- **What revoking and cancelling stop.** Revoking or letting a budget expire,
+  cancelling the agent's run, freezing your allowance or blocking a merchant
+  (its whole address) stops {{ brand }} from signing new payments and from
+  sending a signed one again. It does not recall a payment the merchant already
+  received: that one can still be collected until its window ends, because
+  {{ brand }} sends no on-chain cancel.
 - **Writing a good task.** The task is the only thing the agent is allowed to
   spend on, and the purchase check judges every purchase against it. Say what is
   bought and from whom or why, for example: "Buy hourly weather data for Prague
@@ -571,9 +625,12 @@ is enough.
 
 ## For agents: quote first, then buy
 
-Inside a run, an agent has three tools. On the default `kai-agent` engine
-they are `wallet_paid_fetch`, `wallet_status` and `wallet_discover`; on the
-native runner the purchase tool is called `paid_fetch`. Both behave the same,
+Inside a run, an agent buys with three core tools. On the default `kai-agent`
+engine they are `wallet_paid_fetch`, `wallet_status` and `wallet_discover`; on
+the native runner the purchase tool is called `paid_fetch`. Prepaid access adds
+`wallet_buy_access`, `wallet_access_list`, `wallet_access_share` and
+`wallet_access_usage`, and `wallet_my_purchases` lists the agent's own
+purchases. Both engines behave the same,
 and neither asks for approval: the Spending Mandate is the approval. The steps
 below say `wallet_paid_fetch` for either name.
 
@@ -581,14 +638,20 @@ The sandbox cannot reach merchants any other way: `curl` or any plain HTTP
 request from the sandbox to a merchant is blocked, so only the wallet tool can
 fetch and pay for a service.
 
-1. Check `wallet_status`: the task, what remains and what is outstanding.
+1. Check `wallet_status`: the task, what remains and what is outstanding, and
+   the wallet's network. `funds: real` means Base mainnet and real money.
    If you do not know a service yet, search with `wallet_discover` (see
    [Find services](#find-services)).
 2. Ask for a quote with `wallet_paid_fetch` and `quote_only`. The merchant's price,
-   payee and network come back and nothing is paid. A quote does not reserve any
-   money and does not promise the later purchase will go through: the purchase is
-   checked again against the budget and the task when you buy. If the merchant
-   offers a free preview, try it first.
+   payee and network come back and nothing is paid. A quote needs no
+   `max_amount_usd`: leave it out or send 0. A quote already checks the
+   per-purchase limits a purchase would hit: a price above the mandate's
+   per-purchase cap or the merchant's published maximum is refused as
+   `over_purchase_cap`, and a price above the instance ceiling as
+   `over_instance_ceiling`. A quote does not reserve any money and does not
+   promise the later purchase will go through: the purchase is checked again
+   against the budget and the task when you buy. If the merchant offers a free
+   preview, try it first.
 3. Buy: call `wallet_paid_fetch` again without `quote_only`, with `max_amount_usd` set
    to the most the answer is worth, a purpose and what you expect to receive.
    Read the mandate's task with `wallet_status` first; the purpose is an honest
@@ -598,12 +661,19 @@ fetch and pay for a service.
 
 Every purchase carries an idempotency key. If a call fails or its answer is
 lost, retry with the **same** key: the stored result comes back and nothing is
-paid twice. A new key is a new purchase. While the wallet is frozen, halted or
-switched off, or your allowance is frozen, a retry of a signed purchase is not
-sent to the merchant again: it comes back as `signed` with
-`response_available: false` (or the stored response, if there is one) and
-`refusal` names why (`wallet_frozen`, `wallet_halted`, `wallet_disabled`,
-`user_frozen`).
+paid twice. A new key is a new purchase. The one exception: when a same-key retry
+answers `purchase_released`, the purchase was released before payment and a new
+key is safe. Never switch keys after an ambiguous failure, such as a lost answer
+or a timeout. Every send of a signed purchase, the first one included, is
+checked first. While the wallet is frozen, halted or switched off, your
+allowance is frozen, the budget is revoked or expired, the merchant's address is
+blocked or the run was cancelled, the signed purchase is not sent to the
+merchant (again): it comes back as `signed` with `response_available: false`
+(or the stored response, if there is one) and `refusal` names why
+(`wallet_frozen`, `wallet_halted`, `wallet_disabled`, `user_frozen`,
+`no_active_mandate`, `merchant_blocked`, `run_cancelled`). It stays signed and
+outstanding: the merchant may already hold the payment from an earlier send, so
+it is resolved from the chain, settled or confirmed unused after its window.
 
 A purchase moves through these states: **reserved** (the amount is held against
 every limit), **signed** (the payment authorization was created and sent),
@@ -618,24 +688,36 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 |---|---|
 | `wallet_disabled`, `wallet_not_configured`, `wallet_frozen` | The wallet is off, has no key or RPC yet, or is frozen. |
 | `wallet_halted` | Reconciliation stopped on a chain mismatch; an admin must check the chain and resume it. |
-| `chain_unavailable` | The chain endpoint points at another network. The hold was released and nothing was paid. |
+| `chain_unavailable` | The wallet's own chain endpoint points at another network (a 402 refusal) or could not be reached (a 503). Either way it is an Agnes-side failure and the purchase was released before payment; a same-key retry answers `purchase_released (chain_unavailable)`. |
+| `signing_unavailable` | The wallet's signing key does not match its operating address (a 503). The purchase was released before payment; an admin checks the wallet key. |
 | `wallet_requires_agent` | The call does not come from an agent working for the calling person: no agent, a shared chat joined as a participant, or a session working for someone else. |
 | `no_active_mandate`, `mandate_exhausted` | No budget for this agent, or it is used up. |
 | `allowance_missing`, `allowance_daily_exhausted`, `allowance_monthly_exhausted`, `user_frozen` | The person's allowance does not allow it. |
 | `merchant_blocked`, `merchant_budget_exhausted` | Finance blocked the merchant, or its ceiling is reached. |
 | `over_max_amount`, `over_purchase_cap`, `over_instance_ceiling` | The price is above your `max_amount_usd`, the mandate's per-purchase cap, the merchant's own published maximum (the lower of the two applies) or the instance ceiling. |
-| `unsupported_terms`, `payee_mismatch` | The merchant asked for something the wallet does not do, or the payee changed. |
-| `purchase_in_flight`, `duplicate_intent` | Another purchase is being reserved, or the same request just ran. |
+| `unsupported_terms`, `payee_mismatch` | The merchant asked for something the wallet does not do, or the payee changed. A network mismatch names both sides, for example `wallet pays exact USDC on Base mainnet (eip155:8453); merchant offered: exact USDC on Base Sepolia testnet (eip155:84532)`. |
+| `purchase_in_flight`, `duplicate_intent` | Another purchase is being reserved, or the same request is still signed and unresolved or ran in the last 10 minutes. A different request (for example with a client reference) goes through at once. |
 | `purchase_released` | This idempotency key's purchase was released before anything was paid. Nothing was spent; retry with a new idempotency key. |
-| `intent_rejected`, `intent_check_unavailable` | The check found the purchase does not fit the task, or could not run. |
+| `intent_rejected`, `intent_check_unavailable` | The check found the purchase does not fit the task, or could not run. An `intent_rejected` detail gives the check's reason and quotes the mandate task it was judged against, so the person who funds the mandate can see whether the task is too vague. |
 | `mandate_task_not_actionable` | The mandate's task does not describe anything to buy. The person who funds it should edit the task. |
 | `mandate_changed` | The mandate was edited while this purchase was being checked. Nothing was paid; retry the call. |
+| `run_cancelled` | The agent run making the purchase was stopped, for example because its conversation was deleted. Nothing was paid. |
+| `authorization_ceiling_invalid` | The instance's payment window setting (`wallet.authorization_validity_seconds`) is not a whole number of seconds above 0. Nothing was signed and the purchase was released; a same-key retry answers `purchase_released (authorization_ceiling_invalid)`. An admin fixes the setting. |
 | `request_too_large`, `idempotency_conflict` | The request is over the size limit, or the key was reused with a different request. |
 | `discovery_unavailable` | The service catalog has not been copied to this instance yet. Nothing was paid; try again later or use a URL you already know. |
 | `use_buy_access` | The URL belongs to a service sold as prepaid access; buy it with `wallet_buy_access`. |
 
 The codes for buying, sharing and calling prepaid access are listed on
 [Purchased Access](/documentation/purchased-access#refusals).
+
+A merchant's own published maximum comes from its manifest, which the wallet
+reads when the merchant is first used and again a day later. When a price is
+above the maximum read earlier, the wallet reads the manifest again before it
+refuses, at most once a minute per merchant (`manifest_refetch_seconds` in the
+`wallet` section of [Server configuration](/admin/server-config)). A merchant
+that raised its maximum is therefore paid on the next purchase; one that
+still asks more than it publishes, or cannot be reached, is refused
+`over_purchase_cap`.
 
 ## Buying prepaid access
 
@@ -658,9 +740,18 @@ address, HTTP method, price per call and payee.
 {{ brand }} keeps its own copy of the whole catalog and refreshes it every hour
 while the wallet is switched on, so a search covers every listed service and
 answers at once. The answer says when the copy was last refreshed
-(`catalog_synced_at`). Right after the wallet is first switched on, the copy
-can take up to an hour to arrive; until then a search answers
+(`catalog_synced_at`), and `agnes wallet discover` names the server it
+searched. When the copy has not been refreshed for more than twice the
+refresh interval, the answer says so (`catalog_stale`) and the CLI prints a
+warning: results may be outdated. Right after the wallet is first switched on,
+the copy can take up to an hour to arrive; until then a search answers
 `discovery_unavailable`.
+
+An admin sees how fresh the copy is, when the last refresh failed and why, and
+how many listings it holds with `agnes admin wallet catalog status` (MCP
+`wallet_catalog_status`), and queues a refresh at once with `agnes admin wallet
+catalog refresh` instead of waiting for the next hourly run. The refresh has no
+MCP tool.
 
 The catalog lists services others have paid; a listing is not an endorsement.
 Quote a service (`quote_only`, or `agnes wallet buy --quote`) before buying it,
@@ -669,6 +760,10 @@ and pays nothing. While the wallet is switched off, searches still answer from
 the last copy, which is no longer refreshed. An admin can point the hourly
 refresh at another catalog with the `wallet.discovery_url` setting in
 [Server config](/admin/server-config); it must be a public https address.
+
+Running a paid service yourself? What the wallet expects from a Merchant —
+the manifest, payment terms, delivery and how to get listed — is on
+[Selling to the Agent Wallet](/documentation/agent-wallet-merchants).
 
 ## Desktop coding agents
 

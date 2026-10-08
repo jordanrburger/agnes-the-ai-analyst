@@ -114,10 +114,19 @@ def _jobs(env):
     import sqlalchemy as sa
 
     with env["engine"].connect() as conn:
-        rows = conn.execute(sa.text("SELECT kind, payload_json, idempotency_key FROM jobs ORDER BY created_at")).all()
+        rows = conn.execute(
+            sa.text("SELECT kind, payload_json, idempotency_key, max_attempts FROM jobs ORDER BY created_at")
+        ).all()
     out = []
-    for kind, payload, key in rows:
-        out.append({"kind": kind, "payload": payload if isinstance(payload, dict) else json.loads(payload), "key": key})
+    for kind, payload, key, max_attempts in rows:
+        out.append(
+            {
+                "kind": kind,
+                "payload": payload if isinstance(payload, dict) else json.loads(payload),
+                "key": key,
+                "max_attempts": max_attempts,
+            }
+        )
     return [j for j in out if j["kind"] == "agent_response"]
 
 
@@ -361,6 +370,27 @@ class TestManagement:
 
 
 class TestFire:
+    def test_a_durable_delivery_creates_the_job_binding_and_run_once(self, trig_env, monkeypatch):
+        from app.chat import agent_jobs
+        from src.repositories import agent_runs_repo, jobs_repo
+
+        monkeypatch.setattr(agent_jobs, "durable_runs_enabled", lambda: True)
+        env = trig_env
+        t = _created(env)
+        r = _agnes_fire(env, t, {"ticket": "T-7"}, delivery="d-7")
+        again = _agnes_fire(env, t, {"ticket": "T-7"}, delivery="d-7")
+
+        assert r.status_code == 202, r.text
+        run_id = r.json()["run_id"]
+        assert again.json()["run_id"] == run_id
+        assert _jobs(env) == []
+        run = agent_runs_repo().get(run_id)
+        assert (run["trigger_kind"], run["trigger_ref"]) == ("webhook", t["id"])
+        job = jobs_repo().get(run["job_id"])
+        assert job["kind"] == "agent_run"
+        assert job["idempotency_key"] == f"agent-trigger:{t['id']}:d-7"
+        assert agent_jobs.protocol().get_binding(job["id"])["run_id"] == run_id
+
     def test_an_accepted_delivery_enqueues_one_run_as_the_owner(self, trig_env):
         env = trig_env
         t = _created(env)
@@ -377,7 +407,9 @@ class TestFire:
         assert p["owner_email"] == "owner@test.com"
         assert p["agent_id"] == "ag_coder"
         assert p["mode"] == "fresh"
+        assert p["origin"] == "webhook"
         assert "T-42" in p["prompt"]
+        assert jobs[0]["max_attempts"] == 1
         assert "<untrusted_external_content>T-42</untrusted_external_content>" in p["prompt"]
         assert p["metadata"] == {
             "trigger": "agent_trigger",
@@ -415,26 +447,19 @@ class TestFire:
         not publish a second run id for that one job."""
         env = trig_env
         t = _created(env)
-        import app.api.agent_triggers as mod
+        from app.chat import agent_jobs
 
-        real = mod.jobs_repo
+        real = agent_jobs.create_legacy_job
         calls = {"n": 0}
 
-        class _PersistThenFail:
-            def __init__(self, inner):
-                self._inner = inner
+        def _persist_then_fail(*a, **kw):
+            job = real(*a, **kw)
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("connection lost after insert")
+            return job
 
-            def __getattr__(self, name):
-                return getattr(self._inner, name)
-
-            def enqueue(self, *a, **kw):
-                job = self._inner.enqueue(*a, **kw)
-                calls["n"] += 1
-                if calls["n"] == 1:
-                    raise RuntimeError("connection lost after insert")
-                return job
-
-        monkeypatch.setattr(mod, "jobs_repo", lambda: _PersistThenFail(real()))
+        monkeypatch.setattr(agent_jobs, "create_legacy_job", _persist_then_fail)
         first = _agnes_fire(env, t, delivery="retry-me")
         assert first.status_code == 503
         retry = _agnes_fire(env, t, delivery="retry-me")
@@ -460,25 +485,18 @@ class TestFire:
         t = _created(env)
         import threading
 
-        import app.api.agent_triggers as mod
+        from app.chat import agent_jobs
 
-        real = mod.jobs_repo
+        real = agent_jobs.create_legacy_job
         claimed = threading.Event()
         release = threading.Event()
 
-        class _BlockThenFail:
-            def __init__(self, inner):
-                self._inner = inner
+        def _block_then_fail(*a, **kw):
+            claimed.set()
+            assert release.wait(timeout=10), "second delivery never observed the claim"
+            raise RuntimeError("simulated enqueue failure")
 
-            def __getattr__(self, name):
-                return getattr(self._inner, name)
-
-            def enqueue(self, *a, **kw):
-                claimed.set()
-                assert release.wait(timeout=10), "second delivery never observed the claim"
-                raise RuntimeError("simulated enqueue failure")
-
-        monkeypatch.setattr(mod, "jobs_repo", lambda: _BlockThenFail(real()))
+        monkeypatch.setattr(agent_jobs, "create_legacy_job", _block_then_fail)
         results: dict[str, Any] = {}
 
         def _first() -> None:
@@ -497,7 +515,7 @@ class TestFire:
         assert second.status_code == 503
         assert second.json()["detail"]["code"] == "delivery_in_progress"
 
-        monkeypatch.setattr(mod, "jobs_repo", real)
+        monkeypatch.setattr(agent_jobs, "create_legacy_job", real)
         retry = _agnes_fire(env, t, delivery="race")
         assert retry.status_code == 202, retry.text
         assert retry.json()["status"] == "accepted"
@@ -728,37 +746,27 @@ class TestFire:
         assert again.json() == {"status": "accepted", "run_id": first.json()["run_id"]}
         assert len(_jobs(env)) == 1
 
-    def test_a_run_row_that_failed_to_record_is_repaired_by_the_retry(self, trig_env, monkeypatch):
-        """The job was queued but the run insert failed: the delivery answers
-        503, and the sender's retry opens the run bound to that same job."""
+    def test_a_job_an_older_replica_queued_without_its_run_is_bound_by_the_retry(self, trig_env, monkeypatch):
         env = trig_env
         t = _created(env)
-        import app.api.agent_triggers as mod
-        from src.repositories import agent_runs_repo
+        from app.chat import agent_jobs
+        from src.repositories import agent_runs_repo, jobs_repo
 
-        real = mod.agent_runs_repo
         calls = {"n": 0}
+        real = agent_jobs.create_legacy_job
 
-        class _FailFirstOpen:
-            def __init__(self, inner):
-                self._inner = inner
+        def _old_replica(payload, *, run, **kw):
+            calls["n"] += 1
+            if calls["n"] > 1:
+                return real(payload, run=run, **kw)
+            jobs_repo().enqueue("agent_response", payload, idempotency_key=kw["idempotency_key"], max_attempts=1)
+            raise RuntimeError("died before opening the run")
 
-            def open_run(self, **kw):
-                calls["n"] += 1
-                if calls["n"] == 1:
-                    raise RuntimeError("run table briefly unavailable")
-                return self._inner.open_run(**kw)
-
-            def __getattr__(self, name):
-                return getattr(self._inner, name)
-
-        monkeypatch.setattr(mod, "agent_runs_repo", lambda: _FailFirstOpen(real()))
+        monkeypatch.setattr(agent_jobs, "create_legacy_job", _old_replica)
         first = _agnes_fire(env, t, delivery="lost-row")
         assert first.status_code == 503, first.text
-        assert first.json()["detail"]["code"] == "run_not_recorded"
         retry = _agnes_fire(env, t, delivery="lost-row")
         assert retry.status_code == 202, retry.text
-        assert retry.json()["status"] == "duplicate"
         run = agent_runs_repo().get(retry.json()["run_id"])
         assert run is not None and run["job_id"]
         assert len(_jobs(env)) == 1

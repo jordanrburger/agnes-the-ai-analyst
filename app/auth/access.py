@@ -742,6 +742,13 @@ def require_wallet_spending_enabled() -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"kind": "wallet_disabled"})
 
 
+def require_voice_calls_enabled() -> None:
+    from src.voice.config import voice_config
+
+    if not voice_config().enabled:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"kind": "voice_calls_disabled"})
+
+
 WALLET_READ_IDS: tuple[str, ...] = ("default", "finance-investigate", "finance-read")
 WALLET_NOTICE_MANAGE_IDS: tuple[str, ...] = ("default", "finance-investigate")
 

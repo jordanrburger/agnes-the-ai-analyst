@@ -61,16 +61,12 @@
        topnav/blue instances. Mirrors base_ds.html. #}
     <link rel="stylesheet" href="{{ static_url('css/rail.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/paper-skin.css') }}">
-    {# Shared resource-detail layout — same attribute-scoped contract.
-       Loaded here too because catalog_package_detail.html and the other
-       catalog detail pages still extend this base. Must stay ABOVE
-       head_extra: the detail pages' own detail.styles() block is what it
-       overrides. Mirrors base_ds.html. #}
     <link rel="stylesheet" href="{{ static_url('css/detail-page.css') }}">
     <!-- v113: one trust vocabulary (Organization / Verified / Community) for the
          Library table + grid, catalog cards and every detail hero. Replaced four
          separate spellings, two of which read from different data. -->
     <link rel="stylesheet" href="{{ static_url('css/trustmark.css') }}">
+    {% include "_conversation_list_styles.html" %}
     {# Read-only view-as banner. Legacy base, but "every page" has to mean
        every page — the handful of templates still extending this one would
        otherwise be the only place the mode is invisible. #}

@@ -8,19 +8,6 @@ import type { LintFinding } from './types'
 export const dismissTarget = (f: Pick<LintFinding, 'entity_id' | 'rule_id'>): string =>
   f.entity_id + ':' + f.rule_id
 
-// One row per finding — the legacy page groups findings under a per-entity
-// card, but that grouping is an open-ended "however many entities have
-// findings" shape IndexSection isn't for (it's for a small fixed set of row
-// kinds); flattening keeps every column (entity, severity, rule, message,
-// doc link, dismiss) in one IndexPage table instead. Classes below are the
-// legacy ones (app/web/static/css/admin_store_lint.css) so the flattened
-// table still wears the same styling as the card layout did.
-//
-// The legacy card layout had no column captions (each card labels itself),
-// but a flattened table with a blank header row reads as broken, so the
-// React table prints them. The structure-parity gate masks this page's
-// `thead` (web/gates/pages.json) — the one record the twins differ on — and
-// `lint-th` (admin_store_lint.css) keeps the new captions above AA contrast.
 export const LINT_FINDING_COLUMNS: Column<LintFinding>[] = [
   {
     id: 'entity',

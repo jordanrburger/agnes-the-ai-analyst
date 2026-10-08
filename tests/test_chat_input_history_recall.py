@@ -105,7 +105,7 @@ def test_composer_keydown_recall_sits_between_slash_menu_and_enter_submit():
     start = js.index('$("chat-input").addEventListener("keydown"')
     end = js.index('$("chat-input").addEventListener("input"')
     handler = js[start:end]
-    slash_end = handler.index("_slashMenu_selectCurrent();")
+    slash_end = handler.index("_slashMenu_selectCurrent()")
     recall_up = handler.index('e.key === "ArrowUp" && (_historyBrowsing || atStart)')
     recall_down = handler.index('e.key === "ArrowDown" && _historyBrowsing')
     enter_submit = handler.index('e.key === "Enter" && !e.shiftKey && !e.isComposing')

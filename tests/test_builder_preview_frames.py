@@ -1209,6 +1209,8 @@ const current = () => a;
 const deepCopy = (v) => JSON.parse(JSON.stringify(v));
 const runtimeFingerprint = (x) => JSON.stringify(x);
 const saveAgent = () => Promise.resolve(saveOk ? { slug: a.slug } : null);
+const mayEdit = () => true;
+let lastSaveError = null;
 const agentsResolve = RESOLVE;
 (async () => {
   preview = P({ resolveSlug: agentsResolve, sessionKey: () => a.id });
@@ -1249,6 +1251,8 @@ const current = () => a;
 const deepCopy = (v) => JSON.parse(JSON.stringify(v));
 const runtimeFingerprint = (x) => JSON.stringify(x);
 const saveAgent = () => Promise.resolve(saveOk ? { slug: a.slug } : null);
+const mayEdit = () => true;
+let lastSaveError = null;
 const agentsResolve = RESOLVE;
 (async () => {
   const handed = [];
@@ -1433,3 +1437,96 @@ def test_the_nack_after_an_artifact_refusal_keeps_the_error_frames_sentence():
         "refused": ["read this"],
     }
     assert out["richer"] == "A richer nack.", "a nack that carries its own sentence still wins"
+
+
+def test_the_turn_keeps_a_trail_of_the_tools_it_ran_until_the_next_turn():
+    out = _run(
+        r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' });
+  const trail = () => BuilderPreview.activityTrail(p.state.ran);
+  const seen = [];
+  ws.frame({ type: 'activity', kind: 'tool_input', tool: 'mcp__agnes__agnes_catalog' }); seen.push(trail());
+  ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_catalog' }); seen.push(trail());
+  ws.frame({ type: 'tool_result', tool_use_id: 't1', tool: 'mcp__agnes__agnes_catalog' }); seen.push(trail());
+  ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_schema' });
+  ws.frame({ type: 'tool_result', tool_use_id: 't2', tool: 'mcp__agnes__agnes_schema' });
+  ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_schema' });
+  ws.frame({ type: 'tool_result', tool_use_id: 't3', tool: 'mcp__agnes__agnes_schema' }); seen.push(trail());
+  ws.frame({ type: 'token', text: 'x' }); seen.push(trail());
+  ws.frame({ type: 'assistant_message', content: 'x' });
+  ws.frame({ type: 'done' });
+  const afterTurn = trail();
+  const sent2 = p.send('again'); await tick(); await tick(); await sent2;
+  console.log(JSON.stringify({ seen, afterTurn, nextTurn: trail() }));
+})();
+"""
+    )
+    assert out["seen"] == [
+        "",
+        "",
+        "ran agnes_catalog",
+        "ran agnes_catalog, agnes_schema ×2",
+        "ran agnes_catalog, agnes_schema ×2",
+    ]
+    assert out["afterTurn"] == "ran agnes_catalog, agnes_schema ×2"
+    assert out["nextTurn"] == "", "a new turn starts with an empty trail"
+
+
+def test_a_tool_result_repaints_the_pane_even_when_the_phase_stays():
+    out = _run(
+        r"""
+(async () => {
+  let updates = 0;
+  const p = P({ resolveSlug: () => '', onUpdate: () => { updates += 1; } });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' }); ws.frame({ type: 'runner_ready' });
+  const before = updates;
+  ws.frame({ type: 'tool_result', tool: 'Bash' });
+  console.log(JSON.stringify({ repainted: updates > before, kind: p.state.phase.kind }));
+})();
+"""
+    )
+    assert out == {"repainted": True, "kind": "thinking"}
+
+
+def test_a_result_replayed_after_a_reconnect_is_not_counted_twice():
+    out = _run(
+        r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' });
+  ws.frame({ type: 'tool_call', id: 't1', tool: 'Bash' });
+  ws.frame({ type: 'tool_result', id: 't1', tool_use_id: 't1', tool: 'Bash' });
+  ws.frame({ type: 'tool_call', id: 't1', tool: 'Bash' });
+  ws.frame({ type: 'tool_result', id: 't1', tool_use_id: 't1', tool: 'Bash' });
+  console.log(JSON.stringify({ trail: BuilderPreview.activityTrail(p.state.ran) }));
+})();
+"""
+    )
+    assert out["trail"] == "ran Bash"
+
+
+def test_the_trail_tells_apart_tools_that_share_a_short_name_and_keeps_any_name():
+    out = _run(
+        r"""
+console.log(JSON.stringify({
+  clash: BuilderPreview.activityTrail([
+    { id: '1', tool: 'mcp__billing__lookup' }, { id: '2', tool: 'mcp__crm__lookup' }, { id: '3', tool: 'Bash' },
+  ]),
+  inherited: BuilderPreview.activityTrail([
+    { id: '1', tool: 'mcp__utilities__toString' }, { id: '2', tool: 'constructor' }, { id: '3', tool: 'hasOwnProperty' },
+  ]),
+  empty: BuilderPreview.activityTrail([]),
+}));
+"""
+    )
+    assert out["clash"] == "ran mcp__billing__lookup, mcp__crm__lookup, Bash"
+    assert out["inherited"] == "ran toString, constructor, hasOwnProperty"
+    assert out["empty"] == ""

@@ -8,10 +8,15 @@ import {
 } from './api'
 import { alternativeName, catalogSourceName } from './catalog'
 import * as copy from './connectCopy'
-import { isAbandonable, type ConnectAction, type ConnectState } from './connectReducer'
+import {
+  isAbandonable,
+  type ConnectAction,
+  type ConnectState,
+  type Reached,
+} from './connectReducer'
 import type { CatalogEntry, DiscoveredTool, OAuthClientConfigRequest } from './types'
 
-export type Notify = (message: string, kind: 'success' | 'error') => void
+export type Notify = (message: string, kind: copy.NoticeKind) => void
 
 export interface ConnectEffects {
   client: McpSourcesApi
@@ -29,14 +34,17 @@ export function staleGuard(epoch: { current: number }) {
   return () => run !== epoch.current
 }
 
+const NOTHING_REACHED: Reached = { toolsRegistered: false, accessGranted: false }
+
 async function showResult(
   fx: ConnectEffects,
   entry: CatalogEntry,
   sourceId: string,
   title: string,
   lines: string[],
+  reached: Reached,
 ) {
-  fx.dispatch({ type: 'result', entry, sourceId, title, lines })
+  fx.dispatch({ type: 'result', entry, sourceId, title, lines, ...reached })
   await fx.onChanged()
 }
 
@@ -67,7 +75,7 @@ export async function leave(
     }
   } else {
     const notice = copy.unfinishedNotice(from)
-    if (notice) fx.notify(notice, 'success')
+    if (notice) fx.notify(notice.text, notice.kind)
   }
   await fx.onChanged()
 }
@@ -190,7 +198,14 @@ export async function submit(fx: ConnectEffects, state: ConnectState, token: str
     }
     if (stale()) return
     if (tools.length === 0) {
-      await showResult(fx, entry, id, copy.connectedTitle(entry.name), copy.NO_TOOLS_REPORTED)
+      await showResult(
+        fx,
+        entry,
+        id,
+        copy.connectedTitle(entry.name),
+        copy.NO_TOOLS_REPORTED,
+        NOTHING_REACHED,
+      )
       return
     }
     fx.dispatch({ type: 'curation', entry, tools })
@@ -212,7 +227,14 @@ export async function registerTools(fx: ConnectEffects, state: ConnectState) {
   let attempted = 0
   try {
     if (selected.length === 0) {
-      await showResult(fx, entry, id, copy.connectedTitle(entry.name), copy.NO_TOOLS_SELECTED)
+      await showResult(
+        fx,
+        entry,
+        id,
+        copy.connectedTitle(entry.name),
+        copy.NO_TOOLS_SELECTED,
+        NOTHING_REACHED,
+      )
       return
     }
     for (const tool of selected) {
@@ -222,6 +244,8 @@ export async function registerTools(fx: ConnectEffects, state: ConnectState) {
       } catch (e) {
         if (stale()) return
         if (e instanceof ApiError && e.status === 409 && e.detail === 'tool_id_exists') {
+          await fx.client.adoptExistingTool(id, tool)
+          if (stale()) return
           attempted += 1
           continue
         }
@@ -279,6 +303,7 @@ export async function grant(fx: ConnectEffects, state: ConnectState) {
       id,
       copy.connectedTitle(entry.name),
       copy.grantedLines(phase.registered, groupIds.length, adminOnly, phase.skipped, fx.brand),
+      { toolsRegistered: true, accessGranted: true },
     )
   } catch (e) {
     if (!stale()) fx.dispatch({ type: 'fail', message: errorMessage(e, copy.GRANT_FAILED) })
@@ -296,6 +321,7 @@ export async function skipGrant(fx: ConnectEffects, state: ConnectState) {
     id,
     copy.connectedTitle(phase.entry.name),
     copy.grantSkippedLines(phase.registered, phase.entry.name),
+    { toolsRegistered: true, accessGranted: false },
   )
 }
 

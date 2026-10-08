@@ -138,7 +138,7 @@ active.
    lookalikes.** Every entity with a detail page — data package, plugin,
    skill, agent, file, collection, upload, memory domain, recipe, table —
    renders through `templates/macros/_detail.html` + `css/detail-page.css`.
-   The reference implementation is `catalog_package_detail.html`; read it
+   The reference implementation is `library_detail.html`; read it
    before building a new one. The contract:
 
    - **Header:** `detail.hero(...)` and nothing hand-written. It carries

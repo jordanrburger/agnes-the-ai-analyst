@@ -491,7 +491,9 @@ def _maybe_view_as(user: dict, conn: duckdb.DuckDBPyConnection) -> Optional[dict
     target = users_repo().get_by_id(ticket.target_user_id)
     if not target or not bool(target.get("active", True)):
         return None
-    return target
+    from src.source_access.principal import with_read_actor
+
+    return with_read_actor(target, actor_user_id=ticket.viewer_user_id, via="view_as_ticket")
 
 
 def _attach_admin_flag(user: dict, conn: duckdb.DuckDBPyConnection) -> None:
@@ -669,6 +671,18 @@ def revocable_credential_id(request: Request) -> Optional[str]:
     return payload.get("jti") or None
 
 
+def is_chat_session_credential(request: Request) -> bool:
+    token = bearer_token(request.headers.get("authorization", ""))
+    if not token:
+        token = request.cookies.get("access_token")
+    if not token:
+        return False
+    from app.auth.jwt import verify_token
+
+    payload = verify_token(token) or {}
+    return bool(payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") == "chat")
+
+
 def require_session_token(request: Request, user: dict = Depends(get_current_user)) -> dict:
     """Like get_current_user but rejects every non-interactive token kind —
     for endpoints that must not be callable via a long-lived service or CI
@@ -749,10 +763,7 @@ def _surface_refusal(surface: str, payload: dict) -> dict:
 
 def require_session_or_user_pat(*, allow_stack_surface: bool = False):
     """Factory for a dependency like ``require_session_token``, but ALSO
-    accepting a user PAT (``typ="pat"``) — for READ-ONLY agent-management
-    endpoints only. Mutating agent-management routes
-    (create/update/delete/scope/token issuance/memory writes) keep using
-    ``require_session_token`` unchanged.
+    accepting a user PAT (``typ="pat"``).
 
     Motivation: ``agnes agent list`` — the very command `agnes chat`'s own
     error text points a caller at — must work for a normally-logged-in

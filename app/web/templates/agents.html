@@ -256,7 +256,22 @@
   .aa-kv--block { flex-direction: column; gap: 4px; }
   .aa-pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--ds-font-mono); font-size: 12px; color: var(--ds-text-primary); max-height: 220px; overflow: auto; }
   .aa-offscreen { position: fixed; left: -9999px; top: 0; }
+  .vc-bar { position: fixed; right: 24px; bottom: 24px; z-index: 60; display: flex; align-items: center; gap: 12px; min-width: 300px; max-width: calc(100vw - 48px); padding: 12px 14px 12px 16px; background: var(--ds-surface); color: var(--ds-text-primary); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-lg); box-shadow: var(--ds-shadow-lg); }
+  .vc-bar[hidden] { display: none; }
+  .vc-dot { width: 10px; height: 10px; border-radius: var(--ds-radius-pill); background: var(--ds-text-muted); flex: 0 0 auto; }
+  .vc-bar[data-phase="ringing"] .vc-dot { background: var(--ds-primary); animation: vc-pulse 1.2s ease-in-out infinite; }
+  .vc-bar[data-phase="on_call"] .vc-dot { background: var(--ds-accent-success-ink); }
+  .vc-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+  .vc-name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vc-line { font-size: 12.5px; color: var(--ds-text-secondary); font-variant-numeric: tabular-nums; }
+  .vc-acts { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+  .vc-acts [hidden] { display: none; }
+  .vc-hangup { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); border-color: var(--ds-accent-danger-line); }
+  .vc-mute[aria-pressed="true"] { background: var(--ds-primary-light); border-color: var(--ds-primary); }
+  @keyframes vc-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+  @media (prefers-reduced-motion: reduce) { .vc-bar[data-phase="ringing"] .vc-dot { animation: none; } }
 </style>
+<script src="{{ static_url('js/voice_call.js') }}"></script>
 {% endblock %}
 
 {% block page_head %}
@@ -320,6 +335,7 @@
 {% if wallet_spending is defined and wallet_spending %}<script type="application/json" id="ag-wallet-data">{{ wallet_spending | tojson }}</script>{% endif %}
 <script type="application/json" id="ag-limits-data">{{ (daily_spend_limit if daily_spend_limit is defined else none) | tojson }}</script>
 
+<script type="application/json" id="ag-voice-config">{{ {'available': (voice_state.available if voice_state is defined and voice_state else false), 'ready': (voice_state.ready if voice_state is defined and voice_state else false), 'worklet_url': static_url('js/voice_worklet.js')} | tojson }}</script>
 <script type="application/json" id="ag-viewer">{{ {'is_admin': (true if (session and session.user and session.user.is_admin) else false)} | tojson }}</script>
 
 <div id="ag-list-view"></div>
@@ -346,6 +362,7 @@
    design) — sync for the same reason as builder_shell.js. #}
 <script src="{{ static_url('js/agents_autonomy.js') }}"></script>
 <script src="{{ static_url('js/agents_spending.js') }}"></script>
+<script src="{{ static_url('js/agents_voice.js') }}"></script>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
 <script src="{{ static_url('js/components/agent_mark.js') }}" defer></script>
 {# The card's "⋮" is the same row menu the chat list and the Activity table
@@ -424,6 +441,7 @@
   var baseline = null;      // JSON string, or null when no agent is open
   var isNewAgent = false;   // the open agent is a placeholder never yet saved
   var saving = false;
+  var lastSaveError = null;
 
   function snapshot(a) {
     if (!a) return null;
@@ -485,6 +503,7 @@
        flight never reaches the server, so it must still read as unsaved
        when the save resolves (see the baseline below). */
     var sentSnap = snapshot(a);
+    lastSaveError = null;
     saving = true; syncHeaderState();
     // `PUT /api/v1/agents/{id}` — re-pointed from this page's own now-deleted
     // `PATCH /api/agents/{id}` (Task C1.2). v1 takes the same builder wire
@@ -496,7 +515,11 @@
       credentials: 'same-origin',
       body: JSON.stringify(agentPayload(a))
     }).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
+      if (!r.ok) {
+        return r.json().catch(function () { return null; }).then(function (b) {
+          throw new Error(saveErrorText(b, r.status));
+        });
+      }
       return r.json();
     }).then(function (updated) {
       // A rename re-derives a draft's slug server-side (`_draft_slug_rename`);
@@ -520,9 +543,22 @@
       return updated;
     }).catch(function (e) {
       console.error('agents: save failed', e);
+      if (current() === a) lastSaveError = e.message;
       if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not save: ' + e.message });
       return null;
     }).finally(function () { saving = false; syncHeaderState(); });
+  }
+  function saveErrorText(body, status) {
+    var d = body && body.detail;
+    if (d && typeof d === 'object' && typeof d.message === 'string' && d.message.trim()) return d.message.trim();
+    if (typeof d === 'string' && d.trim()) return d.trim();
+    return 'HTTP ' + status;
+  }
+  function mayEdit(a) {
+    var card = cardOf(a);
+    if (card.ownership.kind !== 'shared') return true;
+    var edit = card.management && card.management.edit;
+    return !!(edit && edit.available);
   }
   function current() { return agents.find(function (a) { return a.id === currentId; }) || null; }
   /* Delegated, not duplicated: two escapers across two builder pages is two
@@ -900,6 +936,9 @@
         : '<button type="button" class="ag-chat" data-ag-open="' + esc(a.id) + '">Edit<span class="ag-chat-arrow" aria-hidden="true">→</span></button>';
     } else if (a.slug) {
       alt = '<a class="ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat<span class="ag-chat-arrow" aria-hidden="true">→</span></a>';
+      if (a.voice_enabled && AgnesVoiceCall.available()) {
+        alt = '<button type="button" class="ag-chat" data-ag-call="' + esc(a.mine ? a.slug : a.id) + '" data-ag-call-name="' + esc(agentName(a)) + '">Call</button>' + alt;
+      }
     }
     var facts = agentCounts(a);
     var name = agentName(a);
@@ -920,6 +959,7 @@
       '</div>' +
       '<div class="ag-card-role">' + (esc(cardOf(a).role) || '<span style="color:var(--ds-text-muted)">No role yet — open to configure.</span>') + '</div>' +
       attentionLineHtml(a) +
+      withheldCardLine(a) +
       '<div class="ag-card-foot">' +
         '<span class="ag-card-count">' + facts + '</span>' +
         '<span class="ag-card-acts">' + alt + '</span>' +
@@ -1095,6 +1135,7 @@
     collapsed = { identity: false, knowledge: true, capabilities: true, surfaces: true, schedules: true, boundaries: true };
     AgentAutonomy.KEYS.forEach(function (k) { collapsed[k] = true; });
     collapsed[AgentSpending.KEY] = true;
+    AgentVoice.KEYS.forEach(function (k) { collapsed[k] = true; });
     /* `opts.section` opens one section instead of the default Identity — the
        row menu's "Edit schedule", which named a section it then did not open.
        Identity collapses so the named one is the first thing on screen rather
@@ -1129,6 +1170,8 @@
     AgentAutonomy.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; }, focusTool: opts && opts.tool });
     AgentSpending.close();
     if (!isNewAgent) AgentSpending.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; } });
+    AgentVoice.close();
+    if (!isNewAgent) AgentVoice.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; } });
     // Late-arriving skills only swap the <select> options in place — a full
     // re-render here could pull the caret out of a form someone is typing in.
     loadSkills().then(refreshSkillSelect);
@@ -1167,6 +1210,7 @@
     resetBuilderPanes();
     AgentAutonomy.close();
     AgentSpending.close();
+    AgentVoice.close();
     currentId = null; baseline = null; isNewAgent = false;
     if (!(opts && opts.fromHistory)) {
       // `replaceUrl` is the delete path: the agent is gone, so its entry goes
@@ -1337,6 +1381,40 @@
      take opposite actions: the resource was deleted (remove the row) or it was
      un-shared from you (ask an admin, and removing it loses the attachment).
      Without that the row was a dead end with one button on it. */
+  function withheldTools(a, sourceId) {
+    return (a.tools_unavailable || []).filter(function (t) { return (t.source_id || null) === sourceId; });
+  }
+
+  function withheldToolsHtml(withheld) {
+    return '<div class="ag-row-desc ag-row-desc--warn">Not available to you:</div>' +
+      '<ul class="ag-row-desc ag-row-desc--warn ag-withheld">' +
+        withheld.map(function (t) {
+          return '<li>' + (t.name ? '<code>' + esc(t.name) + '</code>' : 'a tool') + ' — ' + esc(t.detail || t.reason) + '</li>';
+        }).join('') +
+      '</ul>';
+  }
+
+  function withheldConnectionRow(a, sourceId) {
+    var withheld = withheldTools(a, sourceId);
+    return '<div class="ag-row" data-added="yes">' +
+      '<div class="ag-row-body">' +
+        '<div class="ag-row-name">' + esc(withheld[0].source_name || 'A connection you cannot see') +
+          '<span class="ag-kind ag-kind--plugin">Connection</span>' +
+          '<span class="ag-row-meta ag-row-meta--warn">Not available to you</span>' +
+          (sourceId ? '' : '<span class="ag-row-meta">one of the unavailable connections above</span>') + '</div>' +
+        withheldToolsHtml(withheld) +
+      '</div>' +
+    '</div>';
+  }
+
+  function withheldCardLine(a) {
+    var n = (a.tools_unavailable || []).length;
+    if (!n) return '';
+    return '<div class="ag-card-role ag-row-desc--warn">' +
+      (n === 1 ? '1 tool of this agent is not available to you' : n + ' tools of this agent are not available to you') +
+      '</div>';
+  }
+
   function unknownRow(id, attr) {
     return '<div class="ag-row">' +
       '<div class="ag-row-body">' +
@@ -1570,6 +1648,8 @@
         owner: 'Signs in with <strong>its owner’s account</strong> — here you act as them.',
         owner_only: 'Kept to its owner — these tools are not available to you in this agent.'
       }[signInMode(a, c.id)];
+      var withheld = withheldTools(a, c.id);
+      if (withheld.length) body = withheldToolsHtml(withheld);
     } else {
       var mode = signInMode(a, c.id);
       line = 'When someone you share this agent with uses ' + name + ', whose account does it use?';
@@ -1733,7 +1813,10 @@
         attached.map(function (p) { return capabilityRow(a, p, 'attached'); }).join('') +
         unknown.map(function (id) { return unknownRow(id, 'data-ag-cap'); }).join('') +
         attachedConn.map(function (c) { return connectionRow(a, c, 'attached'); }).join('') +
-        unknownConn.map(function (id) { return unknownRow(id, 'data-ag-conn'); }).join('') +
+        unknownConn.map(function (id) {
+          return withheldTools(a, id).length ? withheldConnectionRow(a, id) : unknownRow(id, 'data-ag-conn');
+        }).join('') +
+        (withheldTools(a, null).length ? withheldConnectionRow(a, null) : '') +
       '</div>' +
       '<button type="button" class="ag-addrow" data-ag-add="capabilities">+ Add a plugin, skill or connection</button>';
   }
@@ -2538,6 +2621,17 @@
     sessionKey: function () { var a = current(); return a ? a.id : ''; },
     resolveSlug: function () {
       var a = current(); if (!a) return null;
+      if (!mayEdit(a)) {
+        return fetch('/api/v1/agents/' + encodeURIComponent(a.id), { credentials: 'same-origin' }).then(function (r) {
+          return r.json().catch(function () { return null; }).then(function (b) {
+            if (!r.ok || !b) {
+              throw new Error('The agent could not be loaded, so the preview did not start: ' + saveErrorText(b, r.status));
+            }
+            pendingConfigKey = runtimeFingerprint(Object.assign(deepCopy(a), b, { slug: a.slug }));
+            return a.slug;
+          });
+        });
+      }
       /* What the save SENDS, copied before it is sent: an edit made while
          the PUT is in flight never reached the server, so it must read as a
          change rather than be folded into the snapshot. */
@@ -2553,7 +2647,8 @@
            reticket can fail and fall through to a fresh session on the
            previous configuration. */
         if (!saved && !(preview.state.session && preview.state.socket)) {
-          throw new Error('The configuration could not be saved, so the preview did not start.');
+          throw new Error('The configuration could not be saved, so the preview did not start' +
+            (lastSaveError ? ': ' + lastSaveError : '.'));
         }
         /* The slug is the one the save returned (a draft's is re-derived
            from its name). The snapshot is only COMMITTED when the service
@@ -3140,6 +3235,8 @@
         return html;
       }
     } : null);
+    var voiceNo = autonomy ? 6 + AgentAutonomy.KEYS.length + (spendingRendered ? 1 : 0) : 6;
+    var voice = AgentVoice.sectionsHtml(a, voiceNo, isNewAgent);
     return section('identity', 1, 'Identity', '', 'Who it is and how it behaves.',
         (a.name || 'Unnamed') + ' · ' + a.tone, identityBody(a)) +
       section('knowledge', 2, 'Data & resources', 'what it knows',
@@ -3160,7 +3257,8 @@
          the sections are not rendered at all there — Boundaries then takes
          the next number rather than leaving a gap. */
       autonomy +
-      boundariesSection(autonomy ? 6 + AgentAutonomy.KEYS.length + (spendingRendered ? 1 : 0) : 6);
+      voice.html +
+      boundariesSection(voiceNo + voice.count);
   }
 
   /* ── Header actions ──
@@ -4451,6 +4549,11 @@
 
   /* ── Event delegation ── */
   document.addEventListener('click', function (e) {
+    var _call = e.target.closest('[data-ag-call]');
+    if (_call) {
+      AgnesVoiceCall.start(_call.getAttribute('data-ag-call'), _call.getAttribute('data-ag-call-name'));
+      return;
+    }
     // "Chat" sits INSIDE the card, whose own handler opens the builder — so
     // without this the click both navigated and swapped the view underneath it.
     // Let the anchor do what an anchor does. Only the ANCHOR: a draft card
@@ -5291,6 +5394,8 @@
       if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not load your agents.' });
     })
     .finally(function () { if (!routeFromQuery()) renderList(); });
+
+  AgnesVoiceCall.restore();
 })();
 </script>
 {# First-visit coach-mark (TOURS.agents) — one card, explaining what an agent

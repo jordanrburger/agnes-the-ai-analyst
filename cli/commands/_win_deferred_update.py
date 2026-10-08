@@ -121,6 +121,28 @@ def _venv_python() -> "str | None":
     return os.path.join(out.stdout.strip(), _TOOL_PKG, "Scripts", "python.exe")
 
 
+def _venv_base_python(py_path: "str | None") -> "str | None":
+    if not py_path:
+        return None
+    cfg = os.path.join(os.path.dirname(os.path.dirname(py_path)), "pyvenv.cfg")
+    try:
+        with open(cfg, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return None
+    values = {}
+    for line in lines:
+        key, _, value = line.partition("=")
+        values[key.strip()] = value.strip()
+    base = os.path.join(values.get("home", ""), "python.exe") if values.get("home") else ""
+    if base and os.path.isfile(base):
+        return base
+    parts = values.get("version_info", "").split(".")
+    if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+        return f"{parts[0]}.{parts[1]}"
+    return None
+
+
 def _venv_free(py_path: "str | None") -> bool:
     """Best-effort: ``True`` when the venv ``python.exe`` is NOT currently running
     — a running image is locked against write/delete on Windows, so opening it
@@ -203,6 +225,8 @@ def _uv_install(wheel: str, *, config_dir: "str | None" = None,
     retrying it would just waste the budget and, historically, get mislabeled
     as 'venv locked'."""
     py = _venv_python()
+    base = _venv_base_python(py)
+    pin = ["--python", base] if base else []
     deadline = time.monotonic() + max(0.0, budget_s)
     rc, err = 1, ""
     while True:
@@ -210,7 +234,7 @@ def _uv_install(wheel: str, *, config_dir: "str | None" = None,
         if _venv_free(py) or near_deadline:
             try:
                 p = subprocess.run(
-                    ["uv", "tool", "install", "--force", wheel],
+                    ["uv", "tool", "install", "--force", *pin, wheel],
                     capture_output=True, text=True, creationflags=_NO_WINDOW,
                 )
                 rc, err = p.returncode, (p.stderr or "").strip()

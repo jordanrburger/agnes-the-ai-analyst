@@ -384,12 +384,20 @@ def reader_level(user: Any, artifact: dict) -> str | None:
     from app.artifacts.access import effective_level
     from app.instance_config import artifacts_config
 
-    level = effective_level(user, artifact)
+    level = effective_level(_without_admin(user), artifact)
     if level is not None:
         return level
     if artifact.get("visibility") == "public" and artifacts_config().get("external_access") != "deny":
         return "read"
     return None
+
+
+def _without_admin(user: Any) -> Any:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not user.get("is_admin"):
+        return user
+    return {**user, "is_admin": False}
 
 
 def _artifacts_host() -> str:
@@ -1184,7 +1192,12 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
     from src.artifacts.audience import require_audience
 
     require_audience(artifact, status_code=403)
-    return DataContext(artifact=artifact, user=dict(user), level=str(level), claims=claims)
+    reader = dict(user)
+    if claims.get("vas"):
+        from src.source_access.principal import with_read_actor
+
+        reader = with_read_actor(reader, actor_user_id=None, via="reader_host_view_as")
+    return DataContext(artifact=artifact, user=reader, level=str(level), claims=claims)
 
 
 def renew_data_token(request: Request, share_id: str) -> tuple[str, int]:

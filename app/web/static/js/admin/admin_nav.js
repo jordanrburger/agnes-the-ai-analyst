@@ -9,11 +9,6 @@
 // This file's job is the one thing that HTML response could not have known: a
 // caller's own manually-opened/closed sections, which may disagree with the
 // server's "just the active one" default.
-//
-// The whole-sidebar collapse this file used to own (a 56px icon strip with
-// hover flyouts, the `agnes.adminNav.collapsed` key, and an inline
-// first-paint script inside the aside) is gone — the column does not collapse
-// any more. The primary rail beside it owns that behaviour for the window.
 (function () {
   "use strict";
 
@@ -44,7 +39,7 @@
 
   function setGroupOpen(group, open) {
     const toggle = group.querySelector("[data-admin-nav-toggle]");
-    const body = group.querySelector(".admin-nav__group-body");
+    const body = group.querySelector("[data-admin-nav-body]");
     if (!toggle || !body) return;
     body.hidden = !open;
     group.classList.toggle("is-open", open);
@@ -54,28 +49,43 @@
   const groups = nav.querySelectorAll("[data-admin-nav-group]");
   const storedSections = readSectionState();
 
+  function revealBody(group) {
+    const area = nav.querySelector("[data-admin-nav-scroll]");
+    const toggle = group.querySelector("[data-admin-nav-toggle]");
+    const body = group.querySelector("[data-admin-nav-body]");
+    if (!area || !toggle || !body || body.hidden) return;
+    const box = area.getBoundingClientRect();
+    const overflow = body.getBoundingClientRect().bottom - box.bottom + 8;
+    if (overflow <= 0) return;
+    const room = toggle.getBoundingClientRect().top - box.top;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    area.scrollBy({ top: Math.max(0, Math.min(overflow, room)), behavior: still ? "auto" : "smooth" });
+  }
+
+  let oneOpen = Array.prototype.some.call(groups, (g) => g.dataset.adminNavGroup === ACTIVE_KEY);
+
   groups.forEach((group) => {
     const key = group.dataset.adminNavGroup;
 
-    // A stored preference wins over the server default — EXCEPT the active
-    // section, which must never end up hidden regardless of what a previous
-    // visit stored (the caller is standing in it right now).
-    if (
-      key !== ACTIVE_KEY &&
-      Object.prototype.hasOwnProperty.call(storedSections, key)
-    ) {
-      setGroupOpen(group, !!storedSections[key]);
+    if (key !== ACTIVE_KEY && Object.prototype.hasOwnProperty.call(storedSections, key)) {
+      const reopen = !oneOpen && !!storedSections[key];
+      if (reopen) oneOpen = true;
+      setGroupOpen(group, reopen);
     }
 
     const toggle = group.querySelector("[data-admin-nav-toggle]");
     if (!toggle) return;
     toggle.addEventListener("click", () => {
-      const body = group.querySelector(".admin-nav__group-body");
+      const body = group.querySelector("[data-admin-nav-body]");
       const willOpen = !!(body && body.hidden);
+      if (willOpen) {
+        groups.forEach((other) => {
+          if (other !== group) setGroupOpen(other, false);
+        });
+      }
       setGroupOpen(group, willOpen);
-      const next = readSectionState();
-      next[key] = willOpen;
-      writeSectionState(next);
+      if (willOpen) revealBody(group);
+      writeSectionState({ [key]: willOpen });
     });
   });
 
@@ -97,8 +107,17 @@
   // Restored on `DOMContentLoaded` at the latest — this script is `defer`red,
   // so it runs after the document is parsed and the assignment lands in the
   // same frame the column first paints in, before the browser has shown it.
-  const scroller = nav.querySelector(".admin-nav__sections");
+  const scroller = nav.querySelector("[data-admin-nav-scroll]");
+  function syncFade() {
+    if (!scroller) return;
+    const top = scroller.scrollTop;
+    scroller.classList.toggle("is-fade-top", top > 2);
+    scroller.classList.toggle("is-fade-bottom", top + scroller.clientHeight < scroller.scrollHeight - 2);
+  }
   if (scroller) {
+    scroller.addEventListener("scroll", syncFade, { passive: true });
+    window.addEventListener("resize", syncFade);
+    nav.addEventListener("click", () => requestAnimationFrame(syncFade));
     try {
       const saved = parseInt(sessionStorage.getItem(SCROLL_STORAGE_KEY) || "0", 10);
       // Only when it is a real offset AND the column can actually scroll that
@@ -128,4 +147,5 @@
     // — the navigation this exists for — persists eagerly too.
     scroller.addEventListener("click", persist);
   }
+  syncFade();
 })();

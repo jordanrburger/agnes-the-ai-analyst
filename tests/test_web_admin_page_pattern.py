@@ -39,10 +39,9 @@ STATIC = Path("app/web/static")
 # section name → the templates that render a page of that section. The value
 # is what the h1 must say on every one of them.
 SECTION_PAGES: dict[str, tuple[str, ...]] = {
-    "People": ("admin_users.html", "admin_tokens.html"),
+    "People": ("admin_users.html",),
     "Data": (
         "admin_data_sources.html",
-        "admin_data_packages.html",
         "admin_semantic_layer.html",
     ),
     # One page: `admin_groups.html` was a second list of the same groups and

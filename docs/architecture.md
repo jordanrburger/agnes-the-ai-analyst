@@ -860,6 +860,15 @@ app (the new
 or MCP `data_app_set_data_identity`. Full rationale:
 [`docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md`](superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md).
 
+With a BigQuery table in `passthrough` enforcement mode, a viewer-identity
+app's reads of it run inside Agnes under the viewer's own delegated Google
+credential (`connectors/bigquery/delegated.py`); the credential never reaches the
+container, only result rows do. The app's code therefore receives exactly the
+rows the viewer may read, and the author's code decides where they go next.
+Under admin view-as the proxy mints no `X-Agnes-Viewer-Token` while any
+BigQuery table reads as passthrough (`403 principal_unresolvable`). See
+[`source-permissions.md`](source-permissions.md#limits-and-trade-offs).
+
 That token's `data-app:<slug>` scope is enforced fail-closed in
 `app/auth/pat_resolver.py`: it is admitted only on the app data surface —
 `/api/query`, `/api/data`, the `/api/catalog` read routes, `/api/metrics`,
@@ -1160,16 +1169,19 @@ Postgres — same dedup behavior, different mechanism per backend.
 
 **Worker loop** (`app/worker/runtime.py`, started from `app/main.py`'s
 lifespan when the process's `AGNES_ROLE` includes the worker plane): up to
-three lanes share one asyncio loop — heavy (concurrency 1), light
-(concurrency 2), and extraction (concurrency **configurable**, default 1 —
+four lanes share one asyncio loop — heavy (concurrency 1), light
+(concurrency 2), agent (concurrency 4, the long `agent_response` turns, kept
+apart so a 30-minute agent turn never holds up scheduled maintenance), and extraction (concurrency **configurable**, default 1 —
 `extraction.concurrency` / `AGNES_EXTRACTION_CONCURRENCY`, clamped to
 `[1, 8]`, resolved once at worker start; spec §7.5 — see below and
 `docs/DEPLOYMENT.md#multi-process`). Extraction's slot count is the only
-one of the three that isn't hardcoded — parallelism ACROSS connections
+one of the four that isn't hardcoded — parallelism ACROSS connections
 (the per-connection idempotency key still caps one in-flight job per
 connection), not sharding within one.
 Each lane slot repeats `claim_next()` → runs the kind's
-handler in a thread while a heartbeat extends the lease →
+handler on the worker's own thread pool (`agnes-worker-*` threads, one per
+slot, never the event loop's default executor that lease renewal and health
+probes share) while a heartbeat extends the lease →
 `complete()`/`fail()`. A fresh-per-claim `lease_token` (not just
 `worker_id`) guards every call so a stale slot can't clobber a fresh
 claim of the same job by another slot in the same process. A separate
@@ -1179,8 +1191,9 @@ them.
 
 **Which lanes a process spawns** is controlled by `AGNES_WORKER_LANES`
 (`app/worker/runtime.py::selected_lanes()`) — comma-separated lane names,
-unset defaulting to heavy+light exactly as before this env var existed
-(the extraction lane is opt-in; see below). Mirrors `AGNES_ROLE`'s
+unset defaulting to heavy+light+agent (the extraction lane is opt-in; see
+below). A process that lists lanes explicitly and omits `agent` never runs
+`agent_response` jobs. Mirrors `AGNES_ROLE`'s
 env-var convention, including failing loudly on an unknown token.
 
 **Kinds registry** (`app/worker/kinds.py::register_all_kinds()`,
@@ -1321,6 +1334,13 @@ The `/api/query` endpoint enforces a strict SQL allowlist:
   `CREATE`, `ATTACH`, `DETACH`, `LOAD`, `INSTALL`, `COPY`, `PRAGMA`, file functions
   (`read_parquet`, `read_csv`, `glob`, etc.), URL schemes (`s3://`, `gcs://`, `http://`),
   and multi-statement separator (`;`).
+- Function calls are also refused by name on DuckDB's own parse tree
+  (`json_serialize_sql`), so spacing, quoting or case cannot hide one: file readers and
+  listers (`glob`, `read_*`, `parquet_*`, `sniff_csv`, `*_scan`), engine introspection
+  (`duckdb_*`, `pragma_*`, `which_secret`), attach/scan functions of the database
+  extensions, and SQL passed as a string (`query`, `json_execute_serialized_sql`). A
+  statement DuckDB will not serialize falls back to a text scan that tolerates any
+  separator between the name and its parenthesis. The hybrid engine runs the same check.
 - Table-level RBAC: forbidden views are detected by word-boundary regex match against
   the SQL text. Query is rejected if user lacks access to any referenced table.
 - Analytics DB opened in `read_only=True` mode per request.

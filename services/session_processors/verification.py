@@ -88,6 +88,11 @@ class VerificationProcessor:
     def __init__(self, extractor: StructuredExtractor):
         self.extractor = extractor
 
+    def is_enabled(self) -> bool:
+        from app.instance_config import legacy_corporate_memory_enabled
+
+        return legacy_corporate_memory_enabled()
+
     def process_session(
         self,
         session_path: Path,
@@ -473,7 +478,7 @@ def dry_run_verification_detection(
     """
     import os
 
-    from app.instance_config import get_corporate_memory_config
+    from app.instance_config import get_corporate_memory_config, legacy_corporate_memory_enabled
     from services.session_pipeline.runner import resolve_user_identity
     from src.repositories import session_processor_state_repo
 
@@ -499,7 +504,7 @@ def dry_run_verification_detection(
         "disabled": False,
     }
 
-    if session_transcripts_config.get("enabled", True) is False:
+    if session_transcripts_config.get("enabled", True) is False or not legacy_corporate_memory_enabled():
         result["disabled"] = True
         record_detection_run(
             source="session_transcripts",

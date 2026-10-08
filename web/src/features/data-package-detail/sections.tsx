@@ -5,6 +5,7 @@ import {
   type Column,
   type DetailSection,
   type Fact,
+  useNarrow,
 } from '../../patterns'
 import { deliveryLines } from './delivery'
 import type { OverviewShare, OverviewTable, PackageOverview } from './types'
@@ -12,10 +13,6 @@ import type { OverviewShare, OverviewTable, PackageOverview } from './types'
 const editHref = (packageId: string) => `/admin/data-packages/${encodeURIComponent(packageId)}/edit`
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-/** Same three-bucket age phrasing the legacy template computes twice (once
-    per table row, once for the "At a glance" freshness fact) — `suffix` is
-    the one place the two wordings differ ("min ago" vs "min ago", but
-    "never" vs "never synced" for the null case, handled by each caller). */
 function ageAgo(minutes: number): string {
   if (minutes < 60) return `${minutes} min ago`
   if (minutes < 2880) return `${Math.floor(minutes / 60)} h ago`
@@ -49,41 +46,71 @@ function ShareRow({ share, isFrom }: { share: OverviewShare; isFrom: boolean }) 
   )
 }
 
+function tableCell(t: OverviewTable) {
+  return (
+    <>
+      <strong>{t.name}</strong>
+      {t.bucket && (
+        <div className="apd-bucket">
+          <code>{t.bucket}</code>
+        </div>
+      )}
+      {t.missing && <div className="apd-missing">no longer in the table registry</div>}
+    </>
+  )
+}
+
+function modeCell(t: OverviewTable) {
+  return (
+    <>
+      {t.mode.label}
+      <code>{t.mode.word}</code>
+    </>
+  )
+}
+
+function syncedCell(t: OverviewTable) {
+  return t.age_minutes != null ? ageAgo(t.age_minutes) : <span className="apd-nil">never</span>
+}
+
 const tableColumns: Column<OverviewTable>[] = [
-  {
-    id: 'table',
-    header: 'Table',
-    cell: (t) => (
-      <>
-        <strong>{t.name}</strong>
-        {t.bucket && (
-          <div className="apd-bucket">
-            <code>{t.bucket}</code>
-          </div>
-        )}
-        {t.missing && <div className="apd-missing">no longer in the table registry</div>}
-      </>
-    ),
-  },
-  {
-    id: 'mode',
-    header: 'Mode',
-    className: 'apd-mode',
-    cell: (t) => (
-      <>
-        {t.mode.label}
-        <code>{t.mode.word}</code>
-      </>
-    ),
-  },
-  {
-    id: 'synced',
-    header: 'Synced',
-    className: 'apd-synced',
-    cell: (t) =>
-      t.age_minutes != null ? ageAgo(t.age_minutes) : <span className="apd-nil">never</span>,
-  },
+  { id: 'table', header: 'Table', cell: tableCell },
+  { id: 'mode', header: 'Mode', className: 'apd-mode', cell: modeCell },
+  { id: 'synced', header: 'Synced', className: 'apd-synced', cell: syncedCell },
 ]
+
+function TableCard({ table }: { table: OverviewTable }) {
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-1">
+      <div className="tw:min-w-0 tw:break-words">{tableCell(table)}</div>
+      <div className="tw:text-sm">
+        <span className="apd-mode">{modeCell(table)}</span>
+        {' · '}
+        {table.age_minutes != null ? (
+          `synced ${ageAgo(table.age_minutes)}`
+        ) : (
+          <span className="apd-nil">never synced</span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function PackageTables({ tables }: { tables: OverviewTable[] }) {
+  const narrow = useNarrow()
+  return (
+    <IndexBody
+      columns={tableColumns}
+      rows={tables}
+      rowKey={(t) => t.id}
+      state="ready"
+      tableClassName="ds-table"
+      messages={{ loading: null, empty: null }}
+      view={narrow ? 'cards' : 'table'}
+      card={(t) => <TableCard table={t} />}
+    />
+  )
+}
 
 function glanceFacts(overview: PackageOverview): Fact[] {
   const {
@@ -125,7 +152,7 @@ function glanceFacts(overview: PackageOverview): Fact[] {
 }
 
 /** Tables + Sharing (with the delivery read-out inside it) — the left,
-    "things you act on" column of admin_package_detail.html's `.apd-cols`. */
+    "things you act on" column of the page's `.apd-cols`. */
 export function mainSections(overview: PackageOverview): DetailSection[] {
   const { package: pkg, tables, sharing, group } = overview
   const fromGroup = group?.group_id ?? null
@@ -147,18 +174,9 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
       ),
       body:
         tables.length > 0 ? (
-          <IndexBody
-            columns={tableColumns}
-            rows={tables}
-            rowKey={(t) => t.id}
-            state="ready"
-            tableClassName="ds-table"
-            messages={{ loading: null, empty: null }}
-          />
+          <PackageTables tables={tables} />
         ) : (
           <div className="dsec-empty" id="apd-empty">
-            {/* The space stands in for the Jinja template's line break between the two; without
-                it the copied text reads "No tables yetA table…". */}
             <strong>No tables yet</strong> A table reaches analysts only through a package — this
             one carries none, so it reaches nobody.
           </div>

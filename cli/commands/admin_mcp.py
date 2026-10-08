@@ -19,6 +19,8 @@ output. See M7 of the universal-MCP POC spec for context.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Optional
 
 import typer
@@ -26,12 +28,18 @@ from rich.console import Console
 from rich.table import Table
 
 from cli.client import api_delete, api_get, api_post, api_put
+from src.identifier_validation import is_safe_identifier
+from src.mcp_tool_shape import input_schema_problem
 
 mcp_app = typer.Typer(help="Admin: Universal MCP source + tool management")
 source_app = typer.Typer(help="MCP source registration and inspection")
 tool_app = typer.Typer(help="MCP tool registry CRUD")
 mcp_app.add_typer(source_app, name="source")
 mcp_app.add_typer(tool_app, name="tool")
+member_access_app = typer.Typer(
+    help="Enable a source for groups: they get every tool it offers, including tools found later"
+)
+source_app.add_typer(member_access_app, name="member-access")
 
 
 _console = Console()
@@ -99,6 +107,67 @@ def _resolve_source_id(ref: str) -> str:
     raise typer.Exit(1)
 
 
+def _age(iso: str | None) -> str:
+    if not iso:
+        return ""
+    try:
+        seen = datetime.fromisoformat(iso)
+    except ValueError:
+        return iso
+    if seen.tzinfo is None:
+        seen = seen.replace(tzinfo=UTC)
+    seconds = max(0, int((datetime.now(UTC) - seen).total_seconds()))
+    if seconds < 60:
+        return "<1m"
+    if seconds < 3600:
+        return f"{seconds // 60}m"
+    if seconds < 86400:
+        return f"{seconds // 3600}h"
+    return f"{seconds // 86400}d"
+
+
+def _last_check_cell(row: dict) -> str:
+    last = row.get("last_check") or {}
+    if not last.get("available"):
+        return "unavailable"
+    if not last.get("checked_at"):
+        return "\u2014"
+    outcome = "ok" if last.get("outcome") == "reachable" else str(last.get("outcome") or "?")
+    return f"{outcome} {_age(last.get('checked_at'))}"
+
+
+def _creator_cell(row: dict) -> str:
+    creator = row.get("created_by")
+    if not creator:
+        return "unknown"
+    display = creator.get("label") or creator.get("display") or creator.get("id") or "?"
+    if creator.get("kind") == "agent":
+        funded = creator.get("funded_by") or {}
+        suffix = f" (funded by {funded.get('display') or funded.get('id')})" if funded else ""
+        return f"agent {display}{suffix}"
+    return str(display)
+
+
+def _print_last_check(body: dict) -> None:
+    last = body.get("last_check") or {}
+    if not last.get("available"):
+        typer.echo("  last check         unavailable (needs Postgres)")
+        return
+    if not last.get("checked_at"):
+        typer.echo("  last check         not checked yet")
+    else:
+        typer.echo(f"  last check         {_last_check_cell(body)} ago ({last['checked_at']})")
+        typer.echo(f"  last ok            {last.get('ok_at') or 'never'}")
+    error = last.get("error")
+    if error:
+        parts = [error.get("class") or "?"]
+        if error.get("http_status"):
+            parts.append(f"HTTP {error['http_status']}")
+        if error.get("message"):
+            parts.append(error["message"])
+        typer.echo(f"  last error         {error.get('at')} [{error.get('phase')}] {' - '.join(parts)}")
+
+
 def _print_source_table(rows: list[dict]) -> None:
     table = Table(title=f"MCP sources ({len(rows)})")
     table.add_column("ID", style="cyan", no_wrap=True)
@@ -114,6 +183,9 @@ def _print_source_table(rows: list[dict]) -> None:
     # "ok". `no_wrap` so a narrow render squeezes ENDPOINT, never folds the
     # verdict mid-word.
     table.add_column("URL POLICY", no_wrap=True)
+    table.add_column("ENABLED", no_wrap=True)
+    table.add_column("LAST CHECK", no_wrap=True)
+    table.add_column("CREATED BY")
     for row in rows:
         endpoint = row.get("url") or row.get("command") or ""
         args = row.get("args") or []
@@ -131,6 +203,9 @@ def _print_source_table(rows: list[dict]) -> None:
             str(endpoint),
             str(auth),
             url_policy,
+            "yes" if row.get("enabled", True) else "no",
+            _last_check_cell(row),
+            _creator_cell(row),
         )
     _console.print(table)
 
@@ -228,7 +303,10 @@ def _print_proposals(rows: list[dict]) -> None:
 
 @source_app.command("add")
 def source_add(
-    name: str = typer.Argument(..., help="Human-friendly source name (e.g. 'crm-internal')"),
+    name: str = typer.Argument(
+        ...,
+        help="Source name: letters, digits and underscores, not starting with a digit, max 64 chars (e.g. 'crm_internal')",
+    ),
     transport: str = typer.Option(
         ...,
         "--transport",
@@ -280,6 +358,14 @@ def source_add(
     verbatim to the server. The actual secret value never leaves the agnes
     box — the CLI only passes the env-var name to dereference.
     """
+    if not is_safe_identifier(name.strip()):
+        typer.echo(
+            "source name must be a safe SQL identifier — letters, digits and underscores, "
+            "not starting with a digit, max 64 chars (the sync engine refuses to attach "
+            f"anything else); got {name!r}",
+            err=True,
+        )
+        raise typer.Exit(2)
     if transport not in ("stdio", "sse", "http"):
         typer.echo(
             f"--transport must be one of stdio | sse | http (got {transport!r})",
@@ -376,6 +462,8 @@ def source_show(
             if isinstance(val, (list, dict)):
                 val = json.dumps(val)
             typer.echo(f"  {key:18s} {val}")
+    typer.echo(f"  {'created_by':18s} {_creator_cell(body)}")
+    _print_last_check(body)
 
 
 @source_app.command("delete")
@@ -437,6 +525,78 @@ def source_grant(
         )
 
 
+def _print_member_access(access: dict) -> None:
+    if not access.get("enabled"):
+        typer.echo(f"Member access is off for {access.get('source_id')}")
+        return
+    writes = "on" if access.get("allow_writes") else "off"
+    typer.echo(
+        f"Member access for {access.get('source_id')}: groups {', '.join(access.get('group_ids') or [])}; write tools {writes}"
+    )
+
+
+@member_access_app.command("show")
+def member_access_show(
+    name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
+    as_json: bool = typer.Option(False, "--json", help="Print the raw JSON response"),
+):
+    """Show which groups an MCP source is enabled for."""
+    src_id = _resolve_source_id(name_or_id)
+    resp = api_get(f"/api/admin/mcp-sources/{src_id}/member-access")
+    if resp.status_code != 200:
+        _fail(resp)
+    if as_json:
+        typer.echo(json.dumps(resp.json(), indent=2))
+        return
+    _print_member_access(resp.json())
+
+
+@member_access_app.command("set")
+def member_access_set(
+    name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
+    groups: list[str] = typer.Option(..., "--group", help="User group id; repeat for several"),
+    allow_writes: bool = typer.Option(False, "--allow-writes", help="Also grant the tools that change data"),
+    as_json: bool = typer.Option(False, "--json", help="Print the raw JSON response"),
+):
+    """Enable an MCP source for exactly these groups. They get every tool it offers now and every tool found when a member connects; write tools only with --allow-writes."""
+    src_id = _resolve_source_id(name_or_id)
+    resp = api_put(
+        f"/api/admin/mcp-sources/{src_id}/member-access",
+        json={"group_ids": groups, "allow_writes": allow_writes},
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _print_member_access(body.get("access") or {})
+    grants = body.get("grants") or {}
+    typer.echo(
+        f"Tool grants: {grants.get('added', 0)} added, {grants.get('updated', 0)} updated, "
+        f"{grants.get('removed', 0)} removed"
+    )
+    discovery = body.get("discovery") or {}
+    if discovery.get("error"):
+        typer.echo(f"Could not list the source's tools yet ({discovery['error']}); the next connect tries again.")
+    elif discovery.get("attempted"):
+        typer.echo(f"Found {discovery.get('listed', 0)} tools, {discovery.get('registered', 0)} new")
+    else:
+        typer.echo("Tools are found the first time someone connects their account.")
+
+
+@member_access_app.command("clear")
+def member_access_clear(
+    name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
+):
+    """Stop granting the source's future tools automatically. Grants already written stay."""
+    src_id = _resolve_source_id(name_or_id)
+    resp = api_delete(f"/api/admin/mcp-sources/{src_id}/member-access")
+    if resp.status_code not in (200, 204):
+        _fail(resp)
+    typer.echo(f"Member access cleared for {name_or_id}; existing grants were kept")
+
+
 @tool_app.command("grant")
 def tool_grant(
     tool_id: str = typer.Argument(..., help="Tool id from `agnes admin mcp tool list`"),
@@ -475,9 +635,7 @@ def tool_grant(
     if allow_mutating is None:
         typer.echo(f"Granted tool {tool_id} to {group} (mutating setting unchanged; new grants are read-only)")
     else:
-        typer.echo(
-            f"Granted tool {tool_id} to {group}" + (" (mutating allowed)" if allow_mutating else " (read-only)")
-        )
+        typer.echo(f"Granted tool {tool_id} to {group}" + (" (mutating allowed)" if allow_mutating else " (read-only)"))
 
 
 @source_app.command("set-secret")
@@ -654,13 +812,16 @@ def source_test(
         typer.echo(json.dumps(body, indent=2))
         return
     ok = bool(body.get("ok"))
-    typer.echo(f"Source {name_or_id}: {'OK' if ok else 'FAILED'}")
-    for key, val in body.items():
-        if key == "ok":
-            continue
-        if isinstance(val, (list, dict)):
-            val = json.dumps(val)
-        typer.echo(f"  {key:18s} {val}")
+    checked = body.get("checked", True)
+    status = "OK" if ok else ("NOT CHECKED" if not checked else "FAILED")
+    typer.echo(f"Source {name_or_id}: {status}")
+    if not checked:
+        typer.echo(f"  {'blocked_reason':18s} {body.get('blocked_reason')}")
+    for key in ("tool_count", "error"):
+        if body.get(key) is not None:
+            typer.echo(f"  {key:18s} {body[key]}")
+    if checked:
+        _print_last_check(body)
     if not ok:
         raise typer.Exit(1)
 
@@ -938,6 +1099,26 @@ def tool_list(
     _print_tool_table(rows, title=f"MCP tools{' for ' + source if source else ''}")
 
 
+def _parse_input_schema(value: str) -> dict:
+    text = value
+    if value.startswith("@"):
+        try:
+            text = Path(value[1:]).expanduser().read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            typer.echo(f"--input-schema: cannot read {value[1:]!r}: {exc}", err=True)
+            raise typer.Exit(2) from exc
+    try:
+        parsed = json.loads(text)
+    except ValueError as exc:
+        typer.echo(f"--input-schema is not valid JSON: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    problem = input_schema_problem(parsed)
+    if problem:
+        typer.echo(f"--input-schema: {problem}", err=True)
+        raise typer.Exit(2)
+    return parsed
+
+
 @tool_app.command("register")
 def tool_register(
     source: str = typer.Option(
@@ -995,6 +1176,14 @@ def tool_register(
         "--rate-limit-pm",
         help="Per-minute, per-user cap on invocations of this tool (omit for no limit)",
     ),
+    input_schema: str | None = typer.Option(
+        None,
+        "--input-schema",
+        help=(
+            "The tool's JSON Schema for its arguments, as a JSON object or @path to a JSON file. "
+            "Without it a passthrough tool is exposed with no arguments."
+        ),
+    ),
 ):
     """Register a single tool entry directly (no classifier).
 
@@ -1013,6 +1202,7 @@ def tool_register(
             err=True,
         )
         raise typer.Exit(2)
+    schema = _parse_input_schema(input_schema) if input_schema is not None else None
     src_id = _resolve_source_id(source)
     payload: dict = {
         "source_id": src_id,
@@ -1039,6 +1229,8 @@ def tool_register(
             typer.echo("--rate-limit-pm must be >= 0 (0 = no limit)", err=True)
             raise typer.Exit(2)
         payload["rate_limit_pm"] = rate_limit_pm
+    if schema is not None:
+        payload["input_schema"] = schema
 
     resp = api_post("/api/admin/mcp-tools", json=payload)
     if resp.status_code not in (200, 201):

@@ -177,15 +177,13 @@ def test_an_unreadable_gate_hides_its_page(docs_dir, monkeypatch):
     assert documentation.visible_pages() == []
 
 
-def test_substitute_and_render(docs_dir):
-    _write(docs_dir, "p", body="Use {{brand}} at {{ server_url }}.\n\n## Set up {{ brand }}\n\n<script>x</script>\n")
+def test_substitute(docs_dir):
+    _write(docs_dir, "p", body="Use {{brand}} at {{ server_url }}.\n\n## Set up {{ brand }}\n")
     page = documentation.get_page("p")
     assert page is not None
     md = documentation.substitute(page.body, brand="Acme AI", server_url="https://ai.example.com")
     assert "Use Acme AI at https://ai.example.com." in md
-    html = documentation.render_html(md)
-    assert '<h2 id="set-up-acme-ai">' in html
-    assert "<script>" not in html  # raw HTML is text, never markup
+    assert "## Set up Acme AI" in md
 
 
 def test_links_to_a_hidden_page_become_text(docs_dir, monkeypatch):
@@ -266,42 +264,36 @@ def two_pages(docs_dir, monkeypatch):
 
 def test_web_index_and_page(seeded_app, two_pages):
     client, token = seeded_app["client"], seeded_app["analyst_token"]
-    index = client.get("/documentation", headers=_auth(token))
-    assert index.status_code == 200
-    assert 'href="/documentation/getting-started"' in index.text
-    assert "/documentation/apps" not in index.text  # feature off → not listed
+    for path in ("/documentation", "/documentation?q=first+steps"):
+        index = client.get(path, headers=_auth(token))
+        assert index.status_code == 200
+        assert 'id="agnes-spa"' in index.text and 'id="agnes-bootstrap"' in index.text
+    assert client.get("/_legacy/documentation", headers=_auth(token)).status_code == 404
 
     page = client.get("/documentation/getting-started", headers=_auth(token))
     assert page.status_code == 200
-    assert '<h2 id="first-steps">' in page.text
-    assert 'href="/library"' in page.text
-    assert "{{" not in page.text
+    assert 'id="agnes-spa"' in page.text
 
     assert client.get("/documentation/apps", headers=_auth(token)).status_code == 404
     assert client.get("/documentation/nope", headers=_auth(token)).status_code == 404
-
-
-def test_web_search(seeded_app, two_pages):
-    resp = seeded_app["client"].get("/documentation?q=first+steps", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    assert "1 result" in resp.text and 'href="/documentation/getting-started"' in resp.text
 
 
 def test_documentation_api_stays_its_own_page(seeded_app, two_pages):
     """`/documentation/{slug}` is registered after `/documentation/api`."""
     resp = seeded_app["client"].get("/documentation/api", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200
-    assert "docs-shell" not in resp.text
+    assert 'id="agnes-spa"' not in resp.text
 
 
-def test_web_requires_auth(seeded_app, two_pages):
-    resp = seeded_app["client"].get("/documentation", follow_redirects=False)
+@pytest.mark.parametrize("path", ["/documentation", "/documentation/getting-started"])
+def test_web_requires_auth(seeded_app, two_pages, path):
+    resp = seeded_app["client"].get(path, follow_redirects=False)
     assert resp.status_code in (302, 401, 403)
 
 
 def test_account_menu_links_the_documentation(seeded_app):
     resp = seeded_app["client"].get("/how-it-works", headers=_auth(seeded_app["analyst_token"]))
-    assert 'href="/documentation">Documentation</a>' in resp.text
+    assert 'href="/documentation">' in resp.text and "<span>Documentation</span></a>" in resp.text
 
 
 def test_how_it_works_hands_off_to_the_documentation(seeded_app):
@@ -404,3 +396,15 @@ def test_every_shipped_page_fits_in_one_documentation_list_call():
 def test_purchased_access_page_follows_the_wallet_switch():
     pages = {p.slug: p for p in documentation.all_pages()}
     assert pages["purchased-access"].requires == "wallet"
+
+
+@pytest.mark.parametrize(
+    ("voice", "agents", "visible"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+)
+def test_the_voice_calls_gate_needs_the_switch_and_agents(monkeypatch, voice, agents, visible):
+    import app.switches
+
+    monkeypatch.setattr(app.switches, "switch_value", lambda name: voice if name == "voice_calls" else None)
+    monkeypatch.setattr(documentation, "_gate_agent_profiles", lambda: agents)
+    assert documentation.FEATURE_GATES["voice_calls"]() is visible

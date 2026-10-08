@@ -282,7 +282,6 @@ _FOUNDATION_MCP_SERVER_NAME = "agnes-foundation"
 
 _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
     {
-        "activity",
         "agent_attention",
         "agent_builder_propose",
         "agent_job_file_download",
@@ -290,6 +289,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_job_get",
         "agent_list",
         "agent_run_get",
+        "agent_run_transcript",
         "agent_runs",
         "agent_schedules",
         "agent_usage",
@@ -348,11 +348,9 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "graph_neighbors",
         "graph_search",
         "graph_type_map",
-        "issue_queue_list",
         "knowledge_search",
         "library_list",
         "library_show",
-        "list_contributed_skills",
         "list_my_issues",
         "marketplace_detail",
         "marketplace_search",
@@ -361,15 +359,11 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "notifications_list",
         "query",
         "schema",
-        "semantic_feedback_list",
-        "semantic_layer_health",
-        "semantic_model_coverage",
         "semantic_model_get",
         "semantic_model_search",
-        "semantic_mutes_list",
-        "semantic_source_list",
         "server_info",
         "skills",
+        "source_credentials_status",
         "stack_artefacts_candidates",
         "stack_browse",
         "store_read_markdown",
@@ -2318,12 +2312,16 @@ _WALLET_UNDELIVERED_NOTE = (
 )
 PAID_FETCH_GUIDANCE = (
     "Quote first: call with quote_only true to get the merchant's price, payee and network without paying "
-    "anything; a resource that is not behind a paywall comes back unpaid either way. If the merchant "
+    "anything; a quote needs no max_amount_usd (omit it or send 0) and is refused with the same per-purchase "
+    "cap code the purchase would get. A resource that is not behind a paywall comes back unpaid either way. "
+    "If the merchant "
     "documents a free preview of the answer, use that before buying. Any call without quote_only can pay, "
     "whatever the URL looks like. A refusal returns `error` naming the reason (no mandate, mandate or "
     "allowance exhausted, merchant blocked, over your max amount, ...) so you can pick another path; do not "
     "retry a refusal unchanged. Every result carries an idempotency_key: to retry or re-read a purchase, "
-    "call again with the same key and the same request, never as a new purchase."
+    "call again with the same key and the same request, never as a new purchase. The one exception is a "
+    "`purchase_released` refusal: it confirms the purchase was released before payment, so a new key is safe. "
+    "Never switch keys after an ambiguous failure (a lost answer, a timeout, an unavailable error)."
 )
 _PAID_FETCH_DESCRIPTION = (
     "Fetch an HTTPS URL and, if the merchant asks for an x402 payment (HTTP 402), pay it in USDC from the "
@@ -2336,7 +2334,8 @@ _PAID_FETCH_DESCRIPTION = (
 )
 _WALLET_STATUS_DESCRIPTION = (
     "Show this run's Spending Mandate: its task, remaining and outstanding USD, and recent Wallet Purchases "
-    "with their states. Free; call it before buying to check what you can still spend."
+    "with their states, and the wallet's network with `funds` real (mainnet, real money) or test. Free; call it "
+    "before buying to check what you can still spend."
 )
 _WALLET_DISCOVER_DESCRIPTION = (
     "Search the public x402 discovery catalog for paid HTTP services the Agent Wallet can pay (its network, "
@@ -2358,7 +2357,10 @@ _PAID_FETCH_SCHEMA = {
     "properties": {
         "url": {"type": "string", "description": "HTTPS URL to fetch"},
         "method": {"type": "string", "description": "HTTP method, default GET"},
-        "max_amount_usd": {"type": "string", "description": 'Most you will pay for this request, e.g. "0.25"'},
+        "max_amount_usd": {
+            "type": "string",
+            "description": 'Most you will pay for this request, e.g. "0.25"; required to buy, omit it for a quote_only call',
+        },
         "purpose": {
             "type": "string",
             "description": "An honest explanation, in your own words, of how this purchase contributes to the mandate's task; call wallet_status first to read the task",
@@ -2372,7 +2374,7 @@ _PAID_FETCH_SCHEMA = {
             "description": "true: return the merchant's price and terms without paying; default false",
         },
     },
-    "required": ["url", "max_amount_usd", "purpose", "expected_deliverable"],
+    "required": ["url", "purpose", "expected_deliverable"],
 }
 
 
@@ -2473,7 +2475,9 @@ _BUY_ACCESS_DESCRIPTION = (
     "Agent Wallet, within the Spending Mandate your user gave this run; there is no approval prompt, the mandate is "
     "the approval. The credential stays in Agnes and is never shown to you. Quote first with quote_only true. Once "
     "bought, call the Merchant's tools (apify_search_actors, apify_call_actor, ...) directly. A refusal returns "
-    "`error` naming the reason; retry with the same idempotency_key, never as a new purchase."
+    "`error` naming the reason; retry with the same idempotency_key, never as a new purchase. A same-key retry of a "
+    "failed buy returns the access; when its `purchase_state` is `released`, the purchase was released before payment "
+    "and a new key is safe. Never switch keys after an ambiguous failure."
 )
 _BUY_ACCESS_SCHEMA = {
     "type": "object",

@@ -10,11 +10,16 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as ArtifactsAccessRouteImport } from './routes/artifacts-access'
+import { Route as ArtifactsFiltersRouteImport } from './routes/artifacts-filters'
 import { Route as ArtifactsPreviewRouteImport } from './routes/artifacts-preview'
-import { Route as DocumentationRouteImport } from './routes/documentation'
+import { Route as McpConnectRouteImport } from './routes/mcp-connect'
 import { Route as NotificationsRouteImport } from './routes/notifications'
+import { Route as SetupAdvancedRouteImport } from './routes/setup-advanced'
 import { Route as AdminAgentsRouteImport } from './routes/admin/agents'
+import { Route as AdminChatRouteImport } from './routes/admin/chat'
+import { Route as AdminContributeSkillRouteImport } from './routes/admin/contribute-skill'
 import { Route as AdminDatabaseRouteImport } from './routes/admin/database'
+import { Route as AdminDatasourceCredentialsRouteImport } from './routes/admin/datasource-credentials'
 import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
 import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
 import { Route as AdminMarketplacesRouteImport } from './routes/admin/marketplaces'
@@ -26,10 +31,13 @@ import { Route as AgentsSchedulesRouteImport } from './routes/agents/schedules'
 import { Route as AppsIndexRouteImport } from './routes/apps/index'
 import { Route as ArtifactsDesignSystemsRouteImport } from './routes/artifacts/design-systems'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
+import { Route as DocumentationIndexRouteImport } from './routes/documentation/index'
+import { Route as DocumentationSlugRouteImport } from './routes/documentation/$slug'
 import { Route as MeConnectionsRouteImport } from './routes/me/connections'
 import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoriesRouteImport } from './routes/me/memories'
 import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
+import { Route as StoreExamplesRouteImport } from './routes/store/examples'
 import { Route as WalletIndexRouteImport } from './routes/wallet/index'
 import { Route as WalletAccessRouteImport } from './routes/wallet/access'
 import { Route as WalletNoticesRouteImport } from './routes/wallet/notices'
@@ -43,7 +51,10 @@ import { Route as AdminStudioIndexRouteImport } from './routes/admin/studio/inde
 import { Route as AdminStudioSuggestionsRouteImport } from './routes/admin/studio/suggestions'
 import { Route as AppsDetailSlugRouteImport } from './routes/apps/detail.$slug'
 import { Route as CatalogPSlugRouteImport } from './routes/catalog/p/$slug'
+import { Route as CatalogRSlugRouteImport } from './routes/catalog/r/$slug'
 import { Route as CatalogTTable_idRouteImport } from './routes/catalog/t/$table_id'
+import { Route as MarketplaceGuideCuratedRouteImport } from './routes/marketplace/guide/curated'
+import { Route as MarketplaceGuideFleaRouteImport } from './routes/marketplace/guide/flea'
 import { Route as SemanticLayerSlugSplatRouteImport } from './routes/semantic-layer/$slug/$'
 import { Route as WalletAllowancesIndexRouteImport } from './routes/wallet/allowances/index'
 import { Route as WalletAllowancesUser_idRouteImport } from './routes/wallet/allowances/$user_id'
@@ -62,14 +73,19 @@ const ArtifactsAccessRoute = ArtifactsAccessRouteImport.update({
   path: '/artifacts-access',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ArtifactsFiltersRoute = ArtifactsFiltersRouteImport.update({
+  id: '/artifacts-filters',
+  path: '/artifacts-filters',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ArtifactsPreviewRoute = ArtifactsPreviewRouteImport.update({
   id: '/artifacts-preview',
   path: '/artifacts-preview',
   getParentRoute: () => rootRouteImport,
 } as any)
-const DocumentationRoute = DocumentationRouteImport.update({
-  id: '/documentation',
-  path: '/documentation',
+const McpConnectRoute = McpConnectRouteImport.update({
+  id: '/mcp-connect',
+  path: '/mcp-connect',
   getParentRoute: () => rootRouteImport,
 } as any)
 const NotificationsRoute = NotificationsRouteImport.update({
@@ -77,9 +93,24 @@ const NotificationsRoute = NotificationsRouteImport.update({
   path: '/notifications',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SetupAdvancedRoute = SetupAdvancedRouteImport.update({
+  id: '/setup-advanced',
+  path: '/setup-advanced',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminAgentsRoute = AdminAgentsRouteImport.update({
   id: '/admin/agents',
   path: '/admin/agents',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminChatRoute = AdminChatRouteImport.update({
+  id: '/admin/chat',
+  path: '/admin/chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminContributeSkillRoute = AdminContributeSkillRouteImport.update({
+  id: '/admin/contribute-skill',
+  path: '/admin/contribute-skill',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminDatabaseRoute = AdminDatabaseRouteImport.update({
@@ -87,6 +118,12 @@ const AdminDatabaseRoute = AdminDatabaseRouteImport.update({
   path: '/admin/database',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminDatasourceCredentialsRoute =
+  AdminDatasourceCredentialsRouteImport.update({
+    id: '/admin/datasource-credentials',
+    path: '/admin/datasource-credentials',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AdminIssuesRoute = AdminIssuesRouteImport.update({
   id: '/admin/issues',
   path: '/admin/issues',
@@ -142,6 +179,16 @@ const ConnectionsSource_idRoute = ConnectionsSource_idRouteImport.update({
   path: '/connections/$source_id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DocumentationIndexRoute = DocumentationIndexRouteImport.update({
+  id: '/documentation/',
+  path: '/documentation/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DocumentationSlugRoute = DocumentationSlugRouteImport.update({
+  id: '/documentation/$slug',
+  path: '/documentation/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const MeConnectionsRoute = MeConnectionsRouteImport.update({
   id: '/me/connections',
   path: '/me/connections',
@@ -160,6 +207,11 @@ const MeMemoriesRoute = MeMemoriesRouteImport.update({
 const MeMemoryMiningRoute = MeMemoryMiningRouteImport.update({
   id: '/me/memory-mining',
   path: '/me/memory-mining',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StoreExamplesRoute = StoreExamplesRouteImport.update({
+  id: '/store/examples',
+  path: '/store/examples',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WalletIndexRoute = WalletIndexRouteImport.update({
@@ -228,9 +280,24 @@ const CatalogPSlugRoute = CatalogPSlugRouteImport.update({
   path: '/catalog/p/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CatalogRSlugRoute = CatalogRSlugRouteImport.update({
+  id: '/catalog/r/$slug',
+  path: '/catalog/r/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CatalogTTable_idRoute = CatalogTTable_idRouteImport.update({
   id: '/catalog/t/$table_id',
   path: '/catalog/t/$table_id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MarketplaceGuideCuratedRoute = MarketplaceGuideCuratedRouteImport.update({
+  id: '/marketplace/guide/curated',
+  path: '/marketplace/guide/curated',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MarketplaceGuideFleaRoute = MarketplaceGuideFleaRouteImport.update({
+  id: '/marketplace/guide/flea',
+  path: '/marketplace/guide/flea',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SemanticLayerSlugSplatRoute = SemanticLayerSlugSplatRouteImport.update({
@@ -302,11 +369,16 @@ const AdminStoreSubmissionsSubmission_idRoute =
 
 export interface FileRoutesByFullPath {
   '/artifacts-access': typeof ArtifactsAccessRoute
+  '/artifacts-filters': typeof ArtifactsFiltersRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
-  '/documentation': typeof DocumentationRoute
+  '/mcp-connect': typeof McpConnectRoute
   '/notifications': typeof NotificationsRoute
+  '/setup-advanced': typeof SetupAdvancedRoute
   '/admin/agents': typeof AdminAgentsRoute
+  '/admin/chat': typeof AdminChatRoute
+  '/admin/contribute-skill': typeof AdminContributeSkillRoute
   '/admin/database': typeof AdminDatabaseRoute
+  '/admin/datasource-credentials': typeof AdminDatasourceCredentialsRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/marketplaces': typeof AdminMarketplacesRoute
@@ -317,22 +389,28 @@ export interface FileRoutesByFullPath {
   '/agents/schedules': typeof AgentsSchedulesRoute
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
+  '/documentation/$slug': typeof DocumentationSlugRoute
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
+  '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
   '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps/': typeof AppsIndexRoute
+  '/documentation/': typeof DocumentationIndexRoute
   '/wallet/': typeof WalletIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/apps/detail/$slug': typeof AppsDetailSlugRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
+  '/catalog/r/$slug': typeof CatalogRSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/marketplace/guide/curated': typeof MarketplaceGuideCuratedRoute
+  '/marketplace/guide/flea': typeof MarketplaceGuideFleaRoute
   '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
   '/wallet/allowances/$user_id': typeof WalletAllowancesUser_idRoute
   '/wallet/mandates/$mandate_id': typeof WalletMandatesMandate_idRoute
@@ -351,11 +429,16 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/artifacts-access': typeof ArtifactsAccessRoute
+  '/artifacts-filters': typeof ArtifactsFiltersRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
-  '/documentation': typeof DocumentationRoute
+  '/mcp-connect': typeof McpConnectRoute
   '/notifications': typeof NotificationsRoute
+  '/setup-advanced': typeof SetupAdvancedRoute
   '/admin/agents': typeof AdminAgentsRoute
+  '/admin/chat': typeof AdminChatRoute
+  '/admin/contribute-skill': typeof AdminContributeSkillRoute
   '/admin/database': typeof AdminDatabaseRoute
+  '/admin/datasource-credentials': typeof AdminDatasourceCredentialsRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/marketplaces': typeof AdminMarketplacesRoute
@@ -366,22 +449,28 @@ export interface FileRoutesByTo {
   '/agents/schedules': typeof AgentsSchedulesRoute
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
+  '/documentation/$slug': typeof DocumentationSlugRoute
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
+  '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
   '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps': typeof AppsIndexRoute
+  '/documentation': typeof DocumentationIndexRoute
   '/wallet': typeof WalletIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/apps/detail/$slug': typeof AppsDetailSlugRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
+  '/catalog/r/$slug': typeof CatalogRSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/marketplace/guide/curated': typeof MarketplaceGuideCuratedRoute
+  '/marketplace/guide/flea': typeof MarketplaceGuideFleaRoute
   '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
   '/wallet/allowances/$user_id': typeof WalletAllowancesUser_idRoute
   '/wallet/mandates/$mandate_id': typeof WalletMandatesMandate_idRoute
@@ -401,11 +490,16 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/artifacts-access': typeof ArtifactsAccessRoute
+  '/artifacts-filters': typeof ArtifactsFiltersRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
-  '/documentation': typeof DocumentationRoute
+  '/mcp-connect': typeof McpConnectRoute
   '/notifications': typeof NotificationsRoute
+  '/setup-advanced': typeof SetupAdvancedRoute
   '/admin/agents': typeof AdminAgentsRoute
+  '/admin/chat': typeof AdminChatRoute
+  '/admin/contribute-skill': typeof AdminContributeSkillRoute
   '/admin/database': typeof AdminDatabaseRoute
+  '/admin/datasource-credentials': typeof AdminDatasourceCredentialsRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/marketplaces': typeof AdminMarketplacesRoute
@@ -416,22 +510,28 @@ export interface FileRoutesById {
   '/agents/schedules': typeof AgentsSchedulesRoute
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
+  '/documentation/$slug': typeof DocumentationSlugRoute
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
+  '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
   '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps/': typeof AppsIndexRoute
+  '/documentation/': typeof DocumentationIndexRoute
   '/wallet/': typeof WalletIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/apps/detail/$slug': typeof AppsDetailSlugRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
+  '/catalog/r/$slug': typeof CatalogRSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/marketplace/guide/curated': typeof MarketplaceGuideCuratedRoute
+  '/marketplace/guide/flea': typeof MarketplaceGuideFleaRoute
   '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
   '/wallet/allowances/$user_id': typeof WalletAllowancesUser_idRoute
   '/wallet/mandates/$mandate_id': typeof WalletMandatesMandate_idRoute
@@ -452,11 +552,16 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/artifacts-access'
+    | '/artifacts-filters'
     | '/artifacts-preview'
-    | '/documentation'
+    | '/mcp-connect'
     | '/notifications'
+    | '/setup-advanced'
     | '/admin/agents'
+    | '/admin/chat'
+    | '/admin/contribute-skill'
     | '/admin/database'
+    | '/admin/datasource-credentials'
     | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/marketplaces'
@@ -467,22 +572,28 @@ export interface FileRouteTypes {
     | '/agents/schedules'
     | '/artifacts/design-systems'
     | '/connections/$source_id'
+    | '/documentation/$slug'
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
     | '/me/memory-mining'
+    | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
     | '/wallet/reconciliation'
     | '/wallet/settings'
     | '/apps/'
+    | '/documentation/'
     | '/wallet/'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
     | '/apps/detail/$slug'
     | '/catalog/p/$slug'
+    | '/catalog/r/$slug'
     | '/catalog/t/$table_id'
+    | '/marketplace/guide/curated'
+    | '/marketplace/guide/flea'
     | '/semantic-layer/$slug/$'
     | '/wallet/allowances/$user_id'
     | '/wallet/mandates/$mandate_id'
@@ -501,11 +612,16 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/artifacts-access'
+    | '/artifacts-filters'
     | '/artifacts-preview'
-    | '/documentation'
+    | '/mcp-connect'
     | '/notifications'
+    | '/setup-advanced'
     | '/admin/agents'
+    | '/admin/chat'
+    | '/admin/contribute-skill'
     | '/admin/database'
+    | '/admin/datasource-credentials'
     | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/marketplaces'
@@ -516,22 +632,28 @@ export interface FileRouteTypes {
     | '/agents/schedules'
     | '/artifacts/design-systems'
     | '/connections/$source_id'
+    | '/documentation/$slug'
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
     | '/me/memory-mining'
+    | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
     | '/wallet/reconciliation'
     | '/wallet/settings'
     | '/apps'
+    | '/documentation'
     | '/wallet'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
     | '/apps/detail/$slug'
     | '/catalog/p/$slug'
+    | '/catalog/r/$slug'
     | '/catalog/t/$table_id'
+    | '/marketplace/guide/curated'
+    | '/marketplace/guide/flea'
     | '/semantic-layer/$slug/$'
     | '/wallet/allowances/$user_id'
     | '/wallet/mandates/$mandate_id'
@@ -550,11 +672,16 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/artifacts-access'
+    | '/artifacts-filters'
     | '/artifacts-preview'
-    | '/documentation'
+    | '/mcp-connect'
     | '/notifications'
+    | '/setup-advanced'
     | '/admin/agents'
+    | '/admin/chat'
+    | '/admin/contribute-skill'
     | '/admin/database'
+    | '/admin/datasource-credentials'
     | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/marketplaces'
@@ -565,22 +692,28 @@ export interface FileRouteTypes {
     | '/agents/schedules'
     | '/artifacts/design-systems'
     | '/connections/$source_id'
+    | '/documentation/$slug'
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
     | '/me/memory-mining'
+    | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
     | '/wallet/reconciliation'
     | '/wallet/settings'
     | '/apps/'
+    | '/documentation/'
     | '/wallet/'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
     | '/apps/detail/$slug'
     | '/catalog/p/$slug'
+    | '/catalog/r/$slug'
     | '/catalog/t/$table_id'
+    | '/marketplace/guide/curated'
+    | '/marketplace/guide/flea'
     | '/semantic-layer/$slug/$'
     | '/wallet/allowances/$user_id'
     | '/wallet/mandates/$mandate_id'
@@ -600,11 +733,16 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   ArtifactsAccessRoute: typeof ArtifactsAccessRoute
+  ArtifactsFiltersRoute: typeof ArtifactsFiltersRoute
   ArtifactsPreviewRoute: typeof ArtifactsPreviewRoute
-  DocumentationRoute: typeof DocumentationRoute
+  McpConnectRoute: typeof McpConnectRoute
   NotificationsRoute: typeof NotificationsRoute
+  SetupAdvancedRoute: typeof SetupAdvancedRoute
   AdminAgentsRoute: typeof AdminAgentsRoute
+  AdminChatRoute: typeof AdminChatRoute
+  AdminContributeSkillRoute: typeof AdminContributeSkillRoute
   AdminDatabaseRoute: typeof AdminDatabaseRoute
+  AdminDatasourceCredentialsRoute: typeof AdminDatasourceCredentialsRoute
   AdminIssuesRoute: typeof AdminIssuesRoute
   AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
   AdminMarketplacesRoute: typeof AdminMarketplacesRoute
@@ -615,22 +753,28 @@ export interface RootRouteChildren {
   AgentsSchedulesRoute: typeof AgentsSchedulesRoute
   ArtifactsDesignSystemsRoute: typeof ArtifactsDesignSystemsRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
+  DocumentationSlugRoute: typeof DocumentationSlugRoute
   MeConnectionsRoute: typeof MeConnectionsRoute
   MeIssuesRoute: typeof MeIssuesRoute
   MeMemoriesRoute: typeof MeMemoriesRoute
   MeMemoryMiningRoute: typeof MeMemoryMiningRoute
+  StoreExamplesRoute: typeof StoreExamplesRoute
   WalletAccessRoute: typeof WalletAccessRoute
   WalletNoticesRoute: typeof WalletNoticesRoute
   WalletReconciliationRoute: typeof WalletReconciliationRoute
   WalletSettingsRoute: typeof WalletSettingsRoute
   AppsIndexRoute: typeof AppsIndexRoute
+  DocumentationIndexRoute: typeof DocumentationIndexRoute
   WalletIndexRoute: typeof WalletIndexRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
   AdminStoreLintRoute: typeof AdminStoreLintRoute
   AdminStudioSuggestionsRoute: typeof AdminStudioSuggestionsRoute
   AppsDetailSlugRoute: typeof AppsDetailSlugRoute
   CatalogPSlugRoute: typeof CatalogPSlugRoute
+  CatalogRSlugRoute: typeof CatalogRSlugRoute
   CatalogTTable_idRoute: typeof CatalogTTable_idRoute
+  MarketplaceGuideCuratedRoute: typeof MarketplaceGuideCuratedRoute
+  MarketplaceGuideFleaRoute: typeof MarketplaceGuideFleaRoute
   SemanticLayerSlugSplatRoute: typeof SemanticLayerSlugSplatRoute
   WalletAllowancesUser_idRoute: typeof WalletAllowancesUser_idRoute
   WalletMandatesMandate_idRoute: typeof WalletMandatesMandate_idRoute
@@ -657,6 +801,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ArtifactsAccessRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/artifacts-filters': {
+      id: '/artifacts-filters'
+      path: '/artifacts-filters'
+      fullPath: '/artifacts-filters'
+      preLoaderRoute: typeof ArtifactsFiltersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/artifacts-preview': {
       id: '/artifacts-preview'
       path: '/artifacts-preview'
@@ -664,11 +815,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ArtifactsPreviewRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/documentation': {
-      id: '/documentation'
-      path: '/documentation'
-      fullPath: '/documentation'
-      preLoaderRoute: typeof DocumentationRouteImport
+    '/mcp-connect': {
+      id: '/mcp-connect'
+      path: '/mcp-connect'
+      fullPath: '/mcp-connect'
+      preLoaderRoute: typeof McpConnectRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/notifications': {
@@ -678,6 +829,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof NotificationsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/setup-advanced': {
+      id: '/setup-advanced'
+      path: '/setup-advanced'
+      fullPath: '/setup-advanced'
+      preLoaderRoute: typeof SetupAdvancedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/agents': {
       id: '/admin/agents'
       path: '/admin/agents'
@@ -685,11 +843,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminAgentsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/chat': {
+      id: '/admin/chat'
+      path: '/admin/chat'
+      fullPath: '/admin/chat'
+      preLoaderRoute: typeof AdminChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/contribute-skill': {
+      id: '/admin/contribute-skill'
+      path: '/admin/contribute-skill'
+      fullPath: '/admin/contribute-skill'
+      preLoaderRoute: typeof AdminContributeSkillRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/database': {
       id: '/admin/database'
       path: '/admin/database'
       fullPath: '/admin/database'
       preLoaderRoute: typeof AdminDatabaseRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/datasource-credentials': {
+      id: '/admin/datasource-credentials'
+      path: '/admin/datasource-credentials'
+      fullPath: '/admin/datasource-credentials'
+      preLoaderRoute: typeof AdminDatasourceCredentialsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/issues': {
@@ -769,6 +948,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConnectionsSource_idRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/documentation/': {
+      id: '/documentation/'
+      path: '/documentation'
+      fullPath: '/documentation/'
+      preLoaderRoute: typeof DocumentationIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/documentation/$slug': {
+      id: '/documentation/$slug'
+      path: '/documentation/$slug'
+      fullPath: '/documentation/$slug'
+      preLoaderRoute: typeof DocumentationSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/me/connections': {
       id: '/me/connections'
       path: '/me/connections'
@@ -795,6 +988,13 @@ declare module '@tanstack/react-router' {
       path: '/me/memory-mining'
       fullPath: '/me/memory-mining'
       preLoaderRoute: typeof MeMemoryMiningRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/store/examples': {
+      id: '/store/examples'
+      path: '/store/examples'
+      fullPath: '/store/examples'
+      preLoaderRoute: typeof StoreExamplesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/wallet/': {
@@ -888,11 +1088,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CatalogPSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/catalog/r/$slug': {
+      id: '/catalog/r/$slug'
+      path: '/catalog/r/$slug'
+      fullPath: '/catalog/r/$slug'
+      preLoaderRoute: typeof CatalogRSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/catalog/t/$table_id': {
       id: '/catalog/t/$table_id'
       path: '/catalog/t/$table_id'
       fullPath: '/catalog/t/$table_id'
       preLoaderRoute: typeof CatalogTTable_idRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/marketplace/guide/curated': {
+      id: '/marketplace/guide/curated'
+      path: '/marketplace/guide/curated'
+      fullPath: '/marketplace/guide/curated'
+      preLoaderRoute: typeof MarketplaceGuideCuratedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/marketplace/guide/flea': {
+      id: '/marketplace/guide/flea'
+      path: '/marketplace/guide/flea'
+      fullPath: '/marketplace/guide/flea'
+      preLoaderRoute: typeof MarketplaceGuideFleaRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/semantic-layer/$slug/$': {
@@ -984,11 +1205,16 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   ArtifactsAccessRoute: ArtifactsAccessRoute,
+  ArtifactsFiltersRoute: ArtifactsFiltersRoute,
   ArtifactsPreviewRoute: ArtifactsPreviewRoute,
-  DocumentationRoute: DocumentationRoute,
+  McpConnectRoute: McpConnectRoute,
   NotificationsRoute: NotificationsRoute,
+  SetupAdvancedRoute: SetupAdvancedRoute,
   AdminAgentsRoute: AdminAgentsRoute,
+  AdminChatRoute: AdminChatRoute,
+  AdminContributeSkillRoute: AdminContributeSkillRoute,
   AdminDatabaseRoute: AdminDatabaseRoute,
+  AdminDatasourceCredentialsRoute: AdminDatasourceCredentialsRoute,
   AdminIssuesRoute: AdminIssuesRoute,
   AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,
   AdminMarketplacesRoute: AdminMarketplacesRoute,
@@ -999,22 +1225,28 @@ const rootRouteChildren: RootRouteChildren = {
   AgentsSchedulesRoute: AgentsSchedulesRoute,
   ArtifactsDesignSystemsRoute: ArtifactsDesignSystemsRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
+  DocumentationSlugRoute: DocumentationSlugRoute,
   MeConnectionsRoute: MeConnectionsRoute,
   MeIssuesRoute: MeIssuesRoute,
   MeMemoriesRoute: MeMemoriesRoute,
   MeMemoryMiningRoute: MeMemoryMiningRoute,
+  StoreExamplesRoute: StoreExamplesRoute,
   WalletAccessRoute: WalletAccessRoute,
   WalletNoticesRoute: WalletNoticesRoute,
   WalletReconciliationRoute: WalletReconciliationRoute,
   WalletSettingsRoute: WalletSettingsRoute,
   AppsIndexRoute: AppsIndexRoute,
+  DocumentationIndexRoute: DocumentationIndexRoute,
   WalletIndexRoute: WalletIndexRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
   AdminStoreLintRoute: AdminStoreLintRoute,
   AdminStudioSuggestionsRoute: AdminStudioSuggestionsRoute,
   AppsDetailSlugRoute: AppsDetailSlugRoute,
   CatalogPSlugRoute: CatalogPSlugRoute,
+  CatalogRSlugRoute: CatalogRSlugRoute,
   CatalogTTable_idRoute: CatalogTTable_idRoute,
+  MarketplaceGuideCuratedRoute: MarketplaceGuideCuratedRoute,
+  MarketplaceGuideFleaRoute: MarketplaceGuideFleaRoute,
   SemanticLayerSlugSplatRoute: SemanticLayerSlugSplatRoute,
   WalletAllowancesUser_idRoute: WalletAllowancesUser_idRoute,
   WalletMandatesMandate_idRoute: WalletMandatesMandate_idRoute,

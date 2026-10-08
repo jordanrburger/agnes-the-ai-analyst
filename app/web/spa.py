@@ -46,11 +46,13 @@ from app.auth.dependencies import get_current_user, is_local_dev_mode
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     get_agent_profiles_enabled,
+    get_contribute_skill_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_name,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
+    get_mcp_connector_ui_enabled,
     get_store_moderation_enabled,
     get_studio_enabled,
 )
@@ -105,7 +107,10 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "artifacts": _artifacts_enabled,
     "store_moderation": get_store_moderation_enabled,
     "artifacts_list_preview": lambda: preview_enabled("artifacts-list"),
+    "artifacts_filters_preview": lambda: preview_enabled("artifacts-filters"),
     "chat_user_memory": _chat_user_memory_available,
+    "contribute_skill": get_contribute_skill_enabled,
+    "mcp_connector_ui": get_mcp_connector_ui_enabled,
 }
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,
@@ -145,6 +150,8 @@ class SpaRoute:
     section_tabs: bool = False
     detail_back: str | None = None
     legacy: bool = True
+    sheet: bool = False
+    full_width: bool = False
     private: bool = False
 
 
@@ -162,6 +169,8 @@ _ROUTE_KEYS: Final = frozenset(
         "section_tabs",
         "detail_back",
         "legacy",
+        "sheet",
+        "full_width",
         "private",
     }
 )
@@ -191,6 +200,7 @@ class EntityLookup:
     exists: Callable[[str, dict[str, Any]], bool]
     not_found: str
     splat_exists: Callable[[str, str, dict[str, Any], Mapping[str, str]], bool] | None = None
+    denied: Callable[[str, dict[str, Any]], str | None] | None = None
 
 
 def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
@@ -217,10 +227,46 @@ def _table_exists(table_id: str, user: dict[str, Any]) -> bool:
     return table_registry_repo().get(table_id) is not None
 
 
-def _data_package_slug_exists(slug: str, user: dict[str, Any]) -> bool:
+def _table_denied(table_id: str, user: dict[str, Any]) -> str | None:
+    from contextlib import contextmanager
+
+    from app.api.catalog import table_not_shared_detail, table_parent_packages_and_access
+    from app.auth.dependencies import _get_db
+    from src.repositories import table_registry_repo
+
+    table = table_registry_repo().get(table_id)
+    if table is None:
+        return None
+    with contextmanager(_get_db)() as conn:
+        _, allowed = table_parent_packages_and_access(table_id, user, conn)
+    return None if allowed else table_not_shared_detail(table, table_id)
+
+
+def _recipe_slug_exists(slug: str, user: dict[str, Any]) -> bool:
+    from app.api.recipes import visible_recipe_by_slug
+
+    return visible_recipe_by_slug(slug, user) is not None
+
+
+def _doc_page_exists(slug: str, user: dict[str, Any]) -> bool:
+    from app import documentation
+
+    return documentation.get_page(slug) is not None
+
+
+def _data_package_slug_readable(slug: str, user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.api.stack_views import require_readable_package
+    from app.auth.dependencies import _get_db
     from src.repositories import data_packages_repo
 
-    return data_packages_repo().get_by_slug(slug) is not None
+    pkg = data_packages_repo().get_by_slug(slug)
+    if pkg is None:
+        return False
+    with contextmanager(_get_db)() as conn:
+        require_readable_package(user, pkg, conn)
+    return True
 
 
 def _store_submission_exists(submission_id: str, user: dict[str, Any]) -> bool:
@@ -297,8 +343,8 @@ ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
     "mcp_source": EntityLookup(exists=_mcp_source_exists, not_found="connection_not_found"),
     "mcp_tool": EntityLookup(exists=_mcp_tool_exists, not_found="mcp_tool_not_found"),
-    "table": EntityLookup(exists=_table_exists, not_found="table_not_found"),
-    "data_package_by_slug": EntityLookup(exists=_data_package_slug_exists, not_found="data_package_not_found"),
+    "table": EntityLookup(exists=_table_exists, not_found="table_not_found", denied=_table_denied),
+    "data_package_by_slug": EntityLookup(exists=_data_package_slug_readable, not_found="data_package_not_found"),
     "store_submission": EntityLookup(exists=_store_submission_exists, not_found="submission_not_found"),
     "wallet_purchase": EntityLookup(exists=_wallet_purchase_exists, not_found="purchase_not_found"),
     "wallet_person": EntityLookup(exists=_wallet_person_exists, not_found="user_not_found"),
@@ -310,6 +356,8 @@ ENTITIES: dict[str, EntityLookup] = {
         splat_exists=_semantic_object_exists,
     ),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found"),
+    "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
+    "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
 }
 
 
@@ -380,6 +428,8 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             section_tabs=_typed(raw, "section_tabs", bool, False, where),
             detail_back=detail_back,
             legacy=_typed(raw, "legacy", bool, True, where),
+            sheet=_typed(raw, "sheet", bool, False, where),
+            full_width=_typed(raw, "full_width", bool, False, where),
             private=_typed(raw, "private", bool, False, where),
         )
         if not route.path.startswith("/"):
@@ -673,9 +723,10 @@ def build_bootstrap(
     routes: list[SpaRoute],
     siblings: Mapping[str, list[str]] | None = None,
     can_chat: bool = False,
+    chat_return: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     uid = user.get("id")
-    return {
+    bootstrap: dict[str, Any] = {
         "user": {
             "id": str(uid) if uid is not None else None,
             "email": user.get("email"),
@@ -692,6 +743,9 @@ def build_bootstrap(
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in routes],
     }
+    if chat_return:
+        bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
+    return bootstrap
 
 
 def bootstrap_json(data: dict[str, Any]) -> Markup:
@@ -744,8 +798,18 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
     ctx.update(
         spa_title=route.title or route.path,
         spa_stylesheets=list(route.stylesheets),
+        spa_sheet=route.sheet,
+        spa_full_width=route.full_width,
         spa_bootstrap_json=bootstrap_json(
-            build_bootstrap(user, token, route, routes, siblings, can_chat=bool(ctx.get("can_chat")))
+            build_bootstrap(
+                user,
+                token,
+                route,
+                routes,
+                siblings,
+                can_chat=bool(ctx.get("can_chat")),
+                chat_return=ctx.get("chat_return"),
+            )
         ),
         spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
         spa_tokens_css=Markup(brand_tokens_css()),
@@ -783,6 +847,10 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             )
             if not found:
                 raise HTTPException(status_code=404, detail=lookup.not_found)
+            if lookup.denied is not None:
+                refusal = await run_in_threadpool(lookup.denied, value, user)
+                if refusal is not None:
+                    raise HTTPException(status_code=403, detail=refusal)
         return await run_in_threadpool(lambda: render_shell(request, user, route, routes))
 
     # `\W` also catches `{`/`}`, which a bare `.replace("/", "_").replace("-", "_")`
@@ -834,6 +902,12 @@ def _is_spa_route(route: Any) -> bool:
     return (getattr(route, "name", "") or "").startswith("spa:")
 
 
+def _serves_its_own_shell(route) -> bool:
+    responses = getattr(route, "responses", None) or {}
+    ok = responses.get(200) or responses.get("200") or {}
+    return "text/html" in (ok.get("content") or {})
+
+
 def anchor_literal_routes(app: FastAPI) -> None:
     routes = app.router.routes
     for route in [r for r in routes if _is_spa_route(r) and "{" not in (getattr(r, "path", "") or "")]:
@@ -842,7 +916,7 @@ def anchor_literal_routes(app: FastAPI) -> None:
             (i for i, r in enumerate(routes[:at]) if getattr(r, "path", None) == route.path and not _is_spa_route(r)),
             None,
         )
-        if twin is not None:
+        if twin is not None and not _serves_its_own_shell(routes[twin]):
             routes.remove(route)
             routes.insert(twin, route)
 
@@ -863,4 +937,5 @@ def build_spa_router(routes: list[SpaRoute]) -> APIRouter:
     return router
 
 
-spa_router = build_spa_router(load_spa_routes())
+SPA_ROUTES: Final = load_spa_routes()
+spa_router = build_spa_router(SPA_ROUTES)

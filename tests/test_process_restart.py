@@ -41,6 +41,8 @@ ALL_ROLES = ("api", "gateway", "worker")
         ("worker", "extraction", ("worker",), ("extraction",), False, True),
         ("worker", "extraction", ALL_ROLES, ("heavy", "light"), False, False),
         ("worker", "heavy", ALL_ROLES, ("heavy", "light"), False, True),
+        ("worker", "agent", ALL_ROLES, ("heavy", "light", "agent"), False, True),
+        ("worker", "agent", ("worker",), ("extraction",), False, False),
     ],
 )
 def test_request_matches(target, lane, roles, lanes, is_scheduler, expected):
@@ -62,6 +64,9 @@ def test_api_literals_match_the_shared_vocabulary():
     from app.worker.registry import _VALID_LANES
 
     assert tuple(_VALID_LANES) == pr.WORKER_LANES
+    from cli.commands.admin_process import _LANES
+
+    assert _LANES == pr.WORKER_LANES
 
 
 # ---------------------------------------------------------------------------
@@ -459,6 +464,7 @@ def test_every_restart_section_names_its_processes():
     restart_sections |= {
         sw.config_keys[0] for sw in SWITCHES if sw.editable and sw.config_keys and sw.effect == "restart"
     }
+    restart_sections |= {path[0] for path, effect in admin._KEY_EFFECT.items() if effect == "restart"}
     missing = restart_sections - set(admin._SECTION_RESTART_TARGETS)
     assert not missing, f"classify which processes {sorted(missing)} need restarted in _SECTION_RESTART_TARGETS"
     for targets in admin._SECTION_RESTART_TARGETS.values():

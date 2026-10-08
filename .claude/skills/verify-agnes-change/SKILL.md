@@ -86,27 +86,27 @@ earlier `uv run`) blocks the link: `rm -rf .venv` in the worktree first. The pos
 runs `ruff --fix` and format over the whole edited file, so check `git diff` for
 changes you did not make before committing.
 
-Two lanes, in order. **Neither of them is the full suite** — CI runs that on the
-push, across 16 parallel jobs, and running it locally as well is what turns a
-two-line fix into a two-hour merge.
+One lane. **It is not the full suite** — CI runs the impacted lane on the PR,
+the full suite there when the diff is too broad to target or carries the
+`full-ci` label, and the full suite in the merge queue. Running a broad suite
+locally as well is what turns a two-line fix into a two-hour merge.
 
 ```bash
 .venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q
-.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q
 ```
 
 - **`--lane impacted`** runs only the test files your branch's diff plausibly
   touches (it always includes test files you edited). When the diff is too broad
   to target — a merge magnet like `src/db.py`, or a match set covering more than
-  a quarter of the suite's runtime — it says so and degrades to `fast` rather
-  than quietly expanding to 24 000 tests. `python3 scripts/dev/impacted_tests.py --json`
-  shows the selection and the reason without running anything.
-- **`--lane fast`** (2:57 for 12 989 tests; 1:59 with `AGNES_TEST_MAX_WORKERS=10`) is everything under the ~150 ms floor
-  a test pays the moment it builds a `system.duckdb`, **plus every test with no
-  recorded duration** — so the test you just wrote is always in the lane, even
-  if it is slow.
+  a quarter of the suite's runtime — it stops before collection and says why.
+  Run the test files you changed by path and push: CI runs the full suite for
+  such a PR. `python3 scripts/dev/impacted_tests.py --json` shows the selection
+  and the reason without running anything.
+- **The fast lane and the whole suite** stop the same way outside CI. They are
+  not local gates; `--broad-local` runs one anyway, for reproducing a CI failure
+  a narrower run will not show.
 
-Both print the lane in the pytest header and a kept/deselected line in the
+It prints the lane in the pytest header and a kept/deselected line in the
 summary. Quote that line, not just "green": a lane passing is a different claim
 from the suite passing, and the difference is the whole point of the gate.
 
@@ -115,11 +115,12 @@ diff: confirm they reproduce on a clean branch (a detached worktree at
 `origin/main`, never a bare `git stash`), note them in the PR body, do not
 block on them.
 
-**Run the full suite locally only when** you touched a merge magnet
-(`src/db.py`, `src/repositories/__init__.py`, `tests/conftest.py`,
-`app/main.py`, `pyproject.toml`), or CI is red and the failure will not
-reproduce under a narrower lane. "I want to be sure" is not a reason — CI is
-already computing that answer, in parallel, for free.
+**Run the full suite locally only when** CI is red and the failure will not
+reproduce under a narrower run — with `--broad-local` and `-n 4`. A merge-magnet
+change (`src/db.py`, `src/repositories/__init__.py`, `tests/conftest.py`,
+`app/main.py`, `pyproject.toml`) gets the full suite from CI on the PR without
+asking. "I want to be sure" is not a reason — CI is already computing that
+answer, in parallel, for free.
 
 ## Gate 4 — review (judgment only)
 

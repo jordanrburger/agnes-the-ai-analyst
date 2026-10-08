@@ -163,7 +163,7 @@ Expected: FAIL, methods missing.
 """memory_signal_captures.consumed_end: how far the improvement agent has processed a conversation
 
 Revision ID: 0207_memory_signal_consumption
-Revises: 0211_memory_items_and_proposals
+Revises: 0226_memory_items_and_proposals
 Create Date: 2026-10-06
 """
 
@@ -175,7 +175,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0207_memory_signal_consumption"
-down_revision: str | None = "0211_memory_items_and_proposals"
+down_revision: str | None = "0226_memory_items_and_proposals"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

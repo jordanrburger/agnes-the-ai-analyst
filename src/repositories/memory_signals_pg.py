@@ -98,11 +98,16 @@ class MemorySignalsPgRepository:
         rows: list[dict[str, Any]],
     ) -> bool:
         table = self._table
-        same_conversation = sa.and_(
-            table.c.source == source,
-            table.c.thread_id == thread_id,
-            table.c.prompt_version == prompt_version,
-        )
+        superseded = table.c.prompt_version == prompt_version
+        if conversation_end is not None:
+            superseded = sa.or_(
+                superseded,
+                sa.and_(
+                    table.c.prompt_version < prompt_version,
+                    sa.or_(table.c.conversation_end.is_(None), table.c.conversation_end <= conversation_end),
+                ),
+            )
+        same_conversation = sa.and_(table.c.source == source, table.c.thread_id == thread_id, superseded)
         with self._engine.begin() as conn:
             self._lock(conn, source, thread_id)
             if self._is_stale(self._capture_state(conn, source, thread_id, prompt_version), conversation_end):
@@ -205,16 +210,22 @@ class MemorySignalsPgRepository:
                 deleted += result.rowcount or 0
         return deleted
 
-    def list_signals(self, *, limit: int = 50, kind: str | None = None) -> list[dict[str, Any]]:
+    def list_signals(
+        self, *, limit: int = 50, kind: str | None = None, prompt_version: int | None = None
+    ) -> list[dict[str, Any]]:
         table = self._table
         stmt = sa.select(table).order_by(table.c.created_at.desc(), table.c.id).limit(limit)
         if kind is not None:
             stmt = stmt.where(table.c.signal_kind == kind)
+        if prompt_version is not None:
+            stmt = stmt.where(table.c.prompt_version == prompt_version)
         with self._engine.connect() as conn:
             return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
 
-    def counts_by_kind(self) -> dict[str, int]:
+    def counts_by_kind(self, *, prompt_version: int | None = None) -> dict[str, int]:
         table = self._table
         stmt = sa.select(table.c.signal_kind, sa.func.count()).group_by(table.c.signal_kind)
+        if prompt_version is not None:
+            stmt = stmt.where(table.c.prompt_version == prompt_version)
         with self._engine.connect() as conn:
             return {kind: int(count) for kind, count in conn.execute(stmt)}

@@ -4666,3 +4666,120 @@ def test_existing_kai_wallet_classifications_unchanged():
         assert f"mcp__host__{name}" in kai_engine_provider._MANDATE_AUTHORIZED_TOOLS
     assert "mcp__host__wallet_overview" not in kai_engine_provider._MANDATE_AUTHORIZED_TOOLS
     assert "mcp__host__paid_fetch" not in kai_engine_provider._MANDATE_AUTHORIZED_TOOLS
+
+
+_COMPACTING = "\n\n*Compacting conversation...*\n\n"
+_COMPACTED = "*Conversation compacted.*\n\n"
+_PAUSED_TOOL_ERROR = "Paused to prevent runaway spend"
+
+
+def _turn_paused_for_spend() -> list[dict]:
+    return [
+        {"type": "start"},
+        {"type": "text-start", "id": "t1"},
+        {"type": "text-delta", "id": "t1", "delta": "Launching the analysis agents."},
+        {"type": "text-end", "id": "t1"},
+        {"type": "tool-input-available", "toolCallId": "c1", "toolName": "Task", "input": {"prompt": "a"}},
+        {"type": "tool-input-available", "toolCallId": "c2", "toolName": "Bash", "input": {"command": "ls"}},
+        {"type": "text-start", "id": "t2"},
+        {"type": "text-delta", "id": "t2", "delta": _COMPACTING},
+        {"type": "tool-output-error", "toolCallId": "c1", "errorText": _PAUSED_TOOL_ERROR},
+        {"type": "tool-output-error", "toolCallId": "c2", "errorText": _PAUSED_TOOL_ERROR},
+        {"type": "message-metadata", "messageMetadata": {"pausedReason": "turn-budget"}},
+    ]
+
+
+async def _run_one_turn(pre: list[dict]) -> list[dict]:
+    engine = FakeEngine()
+    engine.turns = [{"pre": pre}]
+    provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+    handle = await _spawn(provider)
+    await _send(handle, {"type": "user_msg", "text": "analyse everything"})
+    frames = await _drain_until_done(handle)
+    await handle.kill()
+    return frames
+
+
+def test_a_turn_paused_for_spend_ends_on_a_resumable_notice():
+    frames = asyncio.run(_run_one_turn(_turn_paused_for_spend()))
+
+    assert _types(frames)[-3:] == ["assistant_message", "error", "done"]
+    notice = frames[-2]
+    assert notice["kind"] == "turn_paused"
+    assert notice["resumable"] is True
+    assert "runaway spend" in notice["message"]
+    assert '"continue"' in notice["message"]
+    assert "background" in notice["message"]
+    assert frames[-3] == {
+        "type": "assistant_message",
+        "content": "Launching the analysis agents.",
+        "interrupted_reason": "turn_paused",
+        "interrupted_message": notice["message"],
+    }
+
+
+def test_a_compaction_the_pause_killed_leaves_no_dangling_marker():
+    frames = asyncio.run(_run_one_turn(_turn_paused_for_spend()))
+
+    streamed = "".join(f["text"] for f in frames if f["type"] == "token")
+    assert "Compacting" not in streamed
+    assert "Compacting" not in frames[-3]["content"]
+    assert {"type": "activity", "kind": "compacting"} in frames
+
+
+def test_a_finished_compaction_is_a_phase_not_part_of_the_answer():
+    frames = asyncio.run(
+        _run_one_turn(
+            [
+                {"type": "start"},
+                {"type": "text-start", "id": "t1"},
+                {"type": "text-delta", "id": "t1", "delta": "Before."},
+                {"type": "text-end", "id": "t1"},
+                {"type": "text-start", "id": "t2"},
+                {"type": "text-delta", "id": "t2", "delta": _COMPACTING},
+                {"type": "text-start", "id": "t3"},
+                {"type": "text-delta", "id": "t3", "delta": _COMPACTED},
+                {"type": "text-end", "id": "t3"},
+                {"type": "text-start", "id": "t4"},
+                {"type": "text-delta", "id": "t4", "delta": "After."},
+                {"type": "text-end", "id": "t4"},
+                {"type": "finish"},
+            ]
+        )
+    )
+
+    activities = [f["kind"] for f in frames if f["type"] == "activity"]
+    assert activities[-2:] == ["compacting", "thinking"]
+    assert [f["text"] for f in frames if f["type"] == "token"] == ["Before.", "After."]
+    assert frames[-2] == {"type": "assistant_message", "content": "Before.\n\nAfter."}
+    assert "error" not in _types(frames)
+
+
+def test_a_pause_with_nothing_said_still_tells_the_reader():
+    frames = asyncio.run(
+        _run_one_turn([{"type": "message-metadata", "messageMetadata": {"pausedReason": "turn-budget"}}])
+    )
+
+    assert _types(frames)[-3:] == ["assistant_message", "error", "done"]
+    assert frames[-3]["content"] == ""
+    assert frames[-3]["interrupted_reason"] == "turn_paused"
+    assert frames[-2]["kind"] == "turn_paused"
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [{}, {"pausedReason": "something-else"}, {"pausedReason": None}, "turn-budget"],
+)
+def test_metadata_that_is_not_a_spend_pause_ends_the_turn_normally(metadata):
+    frames = asyncio.run(
+        _run_one_turn(
+            [
+                {"type": "text-delta", "id": "t1", "delta": "Done."},
+                {"type": "message-metadata", "messageMetadata": metadata},
+                {"type": "finish"},
+            ]
+        )
+    )
+
+    assert "error" not in _types(frames)
+    assert frames[-2] == {"type": "assistant_message", "content": "Done."}

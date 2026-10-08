@@ -41,6 +41,20 @@ def _has_workspace_manifest(p: Path) -> bool:
     return p.resolve() != Path.home().resolve()
 
 
+def workspace_containing(path: Path) -> Path | None:
+    try:
+        start = path.resolve()
+    except OSError:
+        return None
+    home = Path.home().resolve()
+    for candidate in (start, *start.parents):
+        if candidate == home:
+            return None
+        if _has_workspace_manifest(candidate) or (candidate / ".claude" / "init-complete").exists():
+            return candidate
+    return None
+
+
 def workspace_anchor() -> Optional[Path]:
     """The configured ``workspace_root`` anchor, resolved (raw, not
     shape-checked).

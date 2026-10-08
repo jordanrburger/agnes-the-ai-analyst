@@ -1,6 +1,6 @@
 [project]
 name = "agnes-the-ai-analyst"
-version = "1.4.0"
+version = "1.5.1"
 description = "Agnes — self-hosted AI harness for organizations: governed data access, agents as an API, skills marketplace, corporate memory, hosted data apps, and agent surfaces (web chat, Slack, MCP, CLI)"
 requires-python = ">=3.11,<3.14"
 license = {file = "LICENSE"}
@@ -65,7 +65,7 @@ dependencies = [
     # stale-lock detection required). Used by cli/lib/push_lock.py and by
     # src/memory_rules.py, which serializes the corporate-memory rule
     # write+prune against concurrent chat-workspace convergences.
-    "filelock>=3.13,<5",
+    "filelock>=3.13,<3.30",
     # MCP (Model Context Protocol) server for Claude Desktop Cowork integration.
     # `agnes mcp` starts a stdio subprocess that Claude Desktop connects to;
     # the subprocess has full network access so tools like catalog/query can
@@ -138,6 +138,8 @@ server = [
     # ``connectors.snowflake.attach.install_snowflake_adbc_driver`` copies it from
     # the installed package at runtime, but the package must be on disk.
     "adbc-driver-snowflake>=1.0.0",
+    "soxr>=0.5",
+    "websockets>=13",
     "opentelemetry-sdk>=1.27.0",
     "opentelemetry-exporter-otlp-proto-http>=1.27.0",
     # Web framework (FastAPI). Upper-bounded below 0.137.0: that release
@@ -536,4 +538,4 @@ dev-dependencies = [
 override-dependencies = ["urllib3>=2.7.0"]
 
 [tool.agnes]
-released_changelog_sha256 = "964766a89930d4244fed514d4a6b72f91603ae5b178ba3dbc223e67279295bc6"
+released_changelog_sha256 = "8835ba5aaf73c3e2633e82d20120ba91145c7c35bb12f698d172f5e4481133e3"

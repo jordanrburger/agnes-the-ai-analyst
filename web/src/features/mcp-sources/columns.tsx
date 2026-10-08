@@ -1,7 +1,7 @@
-import { Badge, StatusDot } from '@keboola/design'
+import { StatusDot } from '@keboola/design'
 import type { Column } from '../../patterns'
 import { McpIcon } from './McpIcon'
-import { sourceStatus } from './status'
+import { creatorLabel, lastCheckView, sourceStatus } from './status'
 import type { MCPSource } from './types'
 
 export function matchesFilter(s: MCPSource, filter: string): boolean {
@@ -26,23 +26,20 @@ function Endpoint({ source }: { source: MCPSource }) {
   return source.url ? <>{source.url}</> : <span style={MUTED}>—</span>
 }
 
-// The spans and the .row-actions wrapper are not decoration: the shared
-// stylesheet (app/web/static/css/admin_mcp_sources.css) styles the cells
-// through them, so a row without them renders unlike its Jinja twin.
 export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
   {
     id: 'name',
     header: 'Name',
     cell: (s) => (
-      <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+      <span className="mcp-name-cell">
         <McpIcon slug={s.catalog_slug} name={s.catalog_icon_name || s.name || s.id} />
         <a className="mcp-name" href={`/admin/mcp-sources/${encodeURIComponent(s.id)}`}>
           {s.name || s.id}
         </a>
         {s.possible_duplicate ? (
-          <Badge color="amber" title="Another source points at the same endpoint">
+          <span className="mcp-dup-badge" title="Another source points at the same endpoint">
             Possible duplicate
-          </Badge>
+          </span>
         ) : null}
       </span>
     ),
@@ -50,6 +47,8 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
   {
     id: 'transport',
     header: 'Transport',
+    className: 'mcp-col-transport',
+    headClassName: 'mcp-col-transport',
     cell: (s) => (
       <span className={'transport-pill transport-' + (s.transport || 'stdio')}>
         {s.transport || 'stdio'}
@@ -92,6 +91,26 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
         ) : null}
       </>
     ),
+  },
+  {
+    id: 'last_check',
+    header: 'Last check',
+    headTitle: 'What the latest real call to this source observed, and how long ago',
+    cell: (s) => {
+      const view = lastCheckView(s)
+      return (
+        <span className="tw:inline-flex tw:items-center tw:gap-1.5" title={view.title}>
+          <StatusDot status={view.dot} />
+          {view.text}
+        </span>
+      )
+    },
+  },
+  {
+    id: 'created_by',
+    header: 'Created by',
+    cell: (s) =>
+      s.created_by ? <>{creatorLabel(s)}</> : <span style={MUTED}>{creatorLabel(s)}</span>,
   },
 ]
 

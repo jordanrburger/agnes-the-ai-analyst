@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
+import { detailBackFor } from '../../../bootstrap'
 import { DetailPage } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { tableDetailApi } from '../../../features/catalog-table-detail/api'
@@ -12,6 +13,8 @@ import type { CatalogTableDetail } from '../../../features/catalog-table-detail/
 export const Route = createFileRoute('/catalog/t/$table_id')({
   component: CatalogTableDetailRoute,
 })
+
+const ALL_DATA = { href: '/catalog?kind=data', label: 'All data' }
 
 function CatalogTableDetailRoute() {
   const { table_id } = Route.useParams()
@@ -35,14 +38,17 @@ function CatalogTableDetailRoute() {
     <DetailPage<CatalogTableDetail>
       query={query}
       header={(table) => ({
+        eyebrow: 'Table',
         title: table.name,
         subtitle: table.description || undefined,
-        back: table.parent_packages[0]
-          ? {
-              href: `/catalog/p/${encodeURIComponent(table.parent_packages[0].slug)}`,
-              label: table.parent_packages[0].name,
-            }
-          : { href: '/catalog?kind=data', label: 'All data' },
+        back:
+          bootstrap.chat_return ??
+          (table.parent_packages[0]
+            ? {
+                href: `/catalog/p/${encodeURIComponent(table.parent_packages[0].slug)}`,
+                label: table.parent_packages[0].name,
+              }
+            : (detailBackFor(bootstrap, `/catalog/t/${table_id}`) ?? ALL_DATA)),
         actions: (
           <HeaderActions
             tableName={table.name}

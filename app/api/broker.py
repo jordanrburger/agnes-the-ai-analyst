@@ -14,23 +14,6 @@ opaque, short-lived ticket (``src/repositories/ticket.py``). These routes:
   the broker call (``request.app``) via ``httpx.ASGITransport``. This keeps
   every access-control check (RBAC, admin gates, resource grants) exactly as
   live as a direct call — the broker adds no privilege of its own.
-
-Ticket scope ("main" vs "mcp") must match the route: a ticket minted for one
-CLI cannot be replayed against the other's route. Admin-*mutation* paths
-(``/api/admin/*`` and any route gated by ``require_admin``) are hard-rejected —
-the broker only ever re-authenticates the interactive-parity flows (catalog
-reads, queries, MCP tool calls), never privileged admin writes, regardless of
-the resolved identity's own grants. Read-only (``GET``/``HEAD``) admin routes
-ARE replayed for ``main``-scoped tickets only (the CLI's leg — the MCP
-subprocess's narrower ticket keeps the full refusal), switchable via
-``chat.broker_admin_reads`` (default on): the
-replay runs under the ticket's resolved identity and the route's own
-``require_admin`` still decides live — a non-admin caller (or an
-``AgentPrincipal``, which ``require_admin`` hard-denies) gets the route's own
-403, and the broker never adds privilege. Every secret-shaped value on those
-GET surfaces is masked server-side (``GET /api/admin/server-config`` redacts
-via ``_public_view``), and the repo-wide "never mutate on GET" invariant is
-what makes the method the correct read/write boundary here.
 """
 
 from __future__ import annotations
@@ -55,7 +38,9 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
+from starlette.requests import ClientDisconnect
 
+from app.api import broker_count_tokens_cache
 from app.api.broker_agent_policy import (
     cached_month_total,
     check_budget,
@@ -119,13 +104,6 @@ _SSE_EDGE_BYTES = 64 * 1024
 
 router = APIRouter(prefix="/api/broker", tags=["broker"])
 
-# Admin mutations are never brokered — the broker replays only the
-# interactive-parity surface (catalog/query/MCP), never admin writes,
-# regardless of the resolved identity's own grants. The `/api/admin/` prefix
-# is only a fast-path; the authoritative gate is `_route_requires_admin`,
-# which catches every `Depends(require_admin)` route wherever it lives
-# (e.g. `/api/users/*`, `/auth/admin/tokens/*`) — a bare path-prefix check
-# missed those (Devin/agnes-review on #846, §11).
 _ADMIN_PATH_PREFIX = "/api/admin/"
 
 #: Read-only methods a brokered admin route may be replayed with. Safe as the
@@ -1634,7 +1612,10 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         llm_scope_session = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
         if llm_scope_session is None:
             raise HTTPException(status_code=401, detail="ticket_session_gone")
-    raw_body = await request.body()
+    try:
+        raw_body = await request.body()
+    except ClientDisconnect:
+        return Response(status_code=499)
     headers = {
         k: v
         for k, v in request.headers.items()
@@ -1929,6 +1910,14 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         if use_dispatcher
         else (vertex_upstream_base(getattr(chat_cfg, "vertex_region", "")) if vertex_mode else _ANTHROPIC_BASE_URL)
     )
+    count_tokens_key: Optional[str] = None
+    if is_count_tokens_post:
+        count_tokens_key = broker_count_tokens_cache.cache_key(
+            upstream_base, outbound_path, request.url.query, outbound_body, headers
+        )
+        cached_count = broker_count_tokens_cache.get(count_tokens_key)
+        if cached_count is not None:
+            return Response(content=cached_count.content, status_code=200, media_type=cached_count.media_type)
     # Stream-open the upstream call: status + headers arrive immediately, the
     # body stays unread. A 2xx SSE completion is then forwarded chunk-by-chunk
     # (StreamingResponse below) instead of buffered whole — buffering here
@@ -2486,6 +2475,11 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             cost_usd=record.cost_usd if record is not None else None,
             workload=completion_context.workload if completion_context is not None else None,
             upstream_error_type=refusal,
+        )
+
+    if count_tokens_key is not None:
+        broker_count_tokens_cache.put(
+            count_tokens_key, resp.status_code, resp.content, resp.headers.get("content-type")
         )
 
     return _to_response(resp, budget_headers)

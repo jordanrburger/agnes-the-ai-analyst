@@ -671,6 +671,22 @@ def _facts_rails_enabled() -> bool:
     return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
 
 
+def _unavailable_tools_section(agent_row: dict, user_email: str | None) -> str:
+    if not user_email:
+        return ""
+    from src.agent_tool_preflight import tools_unavailable_to_caller, unavailable_tools_section
+    from src.repositories import users_repo
+
+    try:
+        caller = users_repo().get_by_email(user_email)
+    except Exception:
+        logger.warning("persona: could not resolve %s to a user; no tool-availability note", user_email, exc_info=True)
+        return ""
+    if not caller:
+        return ""
+    return unavailable_tools_section(tools_unavailable_to_caller(agent_row, str(caller["id"])))
+
+
 def _semantic_layer_section(user_email: str | None) -> str:
     """The same minimal semantic-layer pointer the sandbox/CLAUDE.md path
     gets (``src.claude_md``'s "## Semantic layer" section), condensed for a
@@ -948,6 +964,7 @@ def build_profile(
     claude_md += FILE_DELIVERY_RAILS
     claude_md += PROVENANCE_RAILS
     claude_md += _semantic_layer_section(user_email)
+    claude_md += _unavailable_tools_section(agent_row, user_email)
     return ChatProfile(
         slug=f"agent-{slug}",
         claude_md=claude_md,
@@ -1142,8 +1159,7 @@ def materialize_memories(agent_row: dict, session_dir: Path) -> int:
 
     Renders via the shared memory renderer (newest-first, capped to
     ``_MEMORY_BUDGET_CHARS`` via ``select_in_budget``) and writes the result
-    to ``session_dir / ".claude" / "agent-memory.md"``. No active memories
-    (or nothing fits the budget) -> no file is written, returns ``0``.
+    to ``session_dir / ".claude" / "agent-memory.md"``.
 
     This is the read side of agent memory; the write side is the remember
     tool (V1c Task 4).
@@ -1154,13 +1170,24 @@ def materialize_memories(agent_row: dict, session_dir: Path) -> int:
     never block the chat spawn the user is waiting on.
     """
     try:
+        import shutil
+
+        from app.chat.workdir import AGENT_MEMORY_FILENAME
+
         rendered, count = _rendered_memories_with_count(agent_row)
+        claude_dir = session_dir / ".claude"
         if rendered is None:
+            if claude_dir.is_dir() and not claude_dir.is_symlink():
+                (claude_dir / AGENT_MEMORY_FILENAME).unlink(missing_ok=True)
             return 0
 
-        claude_dir = session_dir / ".claude"
+        if claude_dir.is_symlink():
+            claude_dir.unlink()
+            shared = session_dir.parent.parent / "workspace" / ".claude"
+            if session_dir.parent.name == "sessions" and shared.is_dir() and not shared.is_symlink():
+                shutil.copytree(shared, claude_dir, ignore=shutil.ignore_patterns(AGENT_MEMORY_FILENAME))
         claude_dir.mkdir(parents=True, exist_ok=True)
-        (claude_dir / "agent-memory.md").write_text(rendered, encoding="utf-8")
+        (claude_dir / AGENT_MEMORY_FILENAME).write_text(rendered, encoding="utf-8")
         return count
     except Exception:
         logger.exception(
