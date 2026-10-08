@@ -8,6 +8,7 @@ html[data-embedded] .subs-form { grid-template-columns: repeat(auto-fill, minmax
 html[data-embedded] .subs-table :is(th, td):is(:nth-child(5), :nth-child(8), :nth-child(9), :nth-child(10)) { display: none; }
 html[data-embedded] .det-card > .data-table { display: block; overflow-x: auto; }
 html[data-embedded] .det-back { display: none; }
+html[data-embedded] .pd-stickybar { display: none; }
 html[data-embedded] .det-card { border: 0; border-radius: 0; padding: 20px 0 0; margin: 0 0 20px; background: transparent; border-top: 1px solid var(--ds-border); }
 html[data-embedded] .det-header { border: 0; border-radius: 0; padding: 0 0 20px; margin: 0; background: transparent; box-shadow: none; }
 html[data-embedded] .batch-actions { flex-wrap: wrap; }
@@ -130,6 +131,13 @@ html[data-embedded] .pd-form-row > * { max-width: 100%; }
   }, true);
   window.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape" && !escapeOwned && !ev.defaultPrevented) tellParent({ type: "agnes:embedded-escape" });
+  });
+  window.addEventListener("load", function () {
+    var id = window.location.hash ? decodeURIComponent(window.location.hash.slice(1)) : "";
+    var target = id ? document.getElementById(id) : null;
+    if (!target) return;
+    var block = (target.closest && target.closest("section, .det-card")) || target;
+    block.scrollIntoView({ block: "start" });
   });
 })();
 </script>
