@@ -21,7 +21,8 @@ cuts over to the new store — nothing here replaces it yet.
   `applied`. Each carries a `target_kind` (default `memory`); only memory
   proposals exist in M2a. Nothing writes to `memory_items` except an applied
   proposal, a reviewer retiring an item directly, and the legacy import
-  (which only inserts items that do not exist yet).
+  (which inserts items that do not exist yet and retires an unrevised
+  imported item whose legacy source was withdrawn).
 - **A review queue** (`GET`/`PATCH /api/memory/proposals`, `agnes admin
   memory proposals ...`) where an admin, or a curator holding the
   `memory_domain_curation` grant for every domain the decision touches (see
@@ -37,12 +38,41 @@ cuts over to the new store — nothing here replaces it yet.
   legacy knowledge items into `memory_items`, keeping their ids. Pending,
   rejected and personal legacy items are never imported, and a legacy item
   already imported is skipped on every later run — the import is safe to run
-  repeatedly and reports how many items it actually inserted.
+  repeatedly. See [The legacy import](#the-legacy-import) for what it copies
+  and what it does not keep in step.
 
 Nothing in M2a creates a proposal on its own. The improvement agent that
 turns memory signals into proposals is M2b; nothing is delivered to agents
 from `memory_items` until M3 wires up selection and retrieval. Until then
 this store only accumulates history that M2b and M3 will build on.
+
+## The legacy import
+
+The import is a one-way, insert-once copy, not a sync:
+
+- **Audience.** A legacy item with no audience or `all` becomes `all`; one
+  with a well-formed `group:<name>` keeps it. Any other audience is never
+  widened to `all`: the item is skipped and counted as
+  `skipped_unknown_audience`, so an admin can fix it at the source.
+- **Text.** The title is normalized to single spaces; the statement is kept
+  verbatim apart from leading and trailing whitespace, so line breaks, lists
+  and SQL blocks survive. An item with no content uses its title as the
+  statement. The same rule holds when a reviewer edits a proposal's
+  statement.
+- **Withdrawn sources.** On every run, an imported item that no proposal has
+  touched yet (still at revision 1, still active, `provenance="legacy"`) is
+  retired when its legacy source is no longer approved, has become personal,
+  or no longer exists. The count is reported as `retired_out_of_sync`. An
+  item a proposal has revised, an item from any other provenance, and an
+  item already retired are never touched.
+- **Edits are not copied.** A change to a legacy item's title, content,
+  audience or domains after it was imported does not reach the imported
+  item. Closing that gap — a final reconciliation, or freezing edits to the
+  legacy store — is a prerequisite of the M3 cutover, before agents read
+  from `memory_items`.
+
+Each run reports `imported`, `skipped_existing`, `skipped_personal`,
+`skipped_unknown_audience` and `retired_out_of_sync`.
 
 ## Configuration
 

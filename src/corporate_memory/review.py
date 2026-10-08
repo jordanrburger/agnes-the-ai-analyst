@@ -32,7 +32,7 @@ def _merged_payload(payload: dict[str, Any], edits: dict[str, Any] | None) -> di
     for key in _EDITABLE:
         if edits and edits.get(key) is not None:
             merged[key] = edits[key]
-    merged["statement"] = " ".join(str(merged.get("statement") or "").split())
+    merged["statement"] = str(merged.get("statement") or "").strip()
     merged["title"] = " ".join(str(merged.get("title") or "").split())
     merged["entities"] = [str(e) for e in merged.get("entities") or []]
     merged["domain_ids"] = list(dict.fromkeys(str(d) for d in merged.get("domain_ids") or []))

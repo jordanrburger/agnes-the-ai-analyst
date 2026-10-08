@@ -471,3 +471,20 @@ def test_decide_under_auto_declines_when_the_policy_no_longer_holds(store, monke
     assert (excinfo.value.code, excinfo.value.status) == ("policy_declined", 409)
     assert items.count() == 0
     assert proposals.get(proposal["id"])["status"] == "verified"
+
+
+def test_an_approved_edit_keeps_a_multi_line_statement_verbatim(store):
+    from src.corporate_memory.review import decide
+
+    proposals, _ = store
+    statement = "Revenue rules:\n\n- net of refunds\n- in EUR\n\n```sql\nSELECT SUM(amount)\n  FROM orders\n```"
+    proposal = proposals.create(action="create", subject="revenue", payload=_payload())
+    result = decide(
+        proposal["id"],
+        decision="approve",
+        actor_id="admin1",
+        edits={"statement": f"\n  {statement}  \n", "title": "  Revenue   rules  "},
+    )
+    assert result["item"]["statement"] == statement
+    assert result["item"]["title"] == "Revenue rules"
+    assert result["proposal"]["payload"]["statement"] == statement

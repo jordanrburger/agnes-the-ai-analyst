@@ -7,22 +7,32 @@ from src.models.knowledge import KnowledgeItem, KnowledgeItemDomain, MemoryDomai
 from src.repositories import memory_items_repo
 
 
+_GROUP_PREFIX = "group:"
+
+
+def _title(row) -> str:
+    return " ".join(str(row.title or "").split())
+
+
 def _statement(row) -> str:
-    content = " ".join(str(row.content or "").split())
-    return content or " ".join(str(row.title or "").split())
+    return str(row.content or "").strip() or _title(row)
 
 
-def _audience(raw: str | None) -> str:
-    return raw if raw and raw.startswith("group:") else "all"
+def _audience(raw: str | None) -> str | None:
+    if raw is None or raw == "all":
+        return "all"
+    if raw.startswith(_GROUP_PREFIX) and raw[len(_GROUP_PREFIX) :].strip():
+        return raw
+    return None
 
 
-def _item_kwargs(row, domain_ids: list[str]) -> dict:
+def _item_kwargs(row, audience: str, domain_ids: list[str]) -> dict:
     return {
         "item_id": row.id,
-        "title": " ".join(str(row.title or "").split()) or row.id,
+        "title": _title(row) or row.id,
         "statement": _statement(row),
         "entities": [str(e) for e in (row.entities or [])],
-        "audience": _audience(row.audience),
+        "audience": audience,
         "domain_ids": domain_ids,
         "provenance": "legacy",
         "proposal_id": None,
@@ -36,7 +46,7 @@ def import_legacy_items(*, batch_size: int = 500) -> dict:
     legacy = KnowledgeItem.__table__
     links = KnowledgeItemDomain.__table__
     domain_rows_table = MemoryDomain.__table__
-    imported = skipped_existing = 0
+    imported = skipped_existing = skipped_unknown_audience = 0
     engine = get_engine()
     with engine.connect() as conn:
         skipped_personal = int(
@@ -69,11 +79,23 @@ def import_legacy_items(*, batch_size: int = 500) -> dict:
             if row.id in existing:
                 skipped_existing += 1
                 continue
+            audience = _audience(row.audience)
+            if audience is None:
+                skipped_unknown_audience += 1
+                continue
             try:
-                items.create_item(**_item_kwargs(row, domains.get(row.id, [])))
+                items.create_item(**_item_kwargs(row, audience, domains.get(row.id, [])))
             except ValueError as exc:
                 if not str(exc).startswith("unknown_domain:"):
                     raise
-                items.create_item(**_item_kwargs(row, []))
+                items.create_item(**_item_kwargs(row, audience, []))
             imported += 1
-    return {"imported": imported, "skipped_existing": skipped_existing, "skipped_personal": skipped_personal}
+    still_approved = {row.id for row in rows}
+    out_of_sync = [item_id for item_id in items.unrevised_legacy_ids() if item_id not in still_approved]
+    return {
+        "imported": imported,
+        "skipped_existing": skipped_existing,
+        "skipped_personal": skipped_personal,
+        "skipped_unknown_audience": skipped_unknown_audience,
+        "retired_out_of_sync": items.retire_unrevised_legacy(out_of_sync),
+    }

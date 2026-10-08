@@ -253,6 +253,33 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as conn:
             return {r[0] for r in conn.execute(sa.select(self._items.c.id).where(self._items.c.id.in_(wanted)))}
 
+    def _unrevised_legacy(self) -> sa.ColumnElement[bool]:
+        items = self._items
+        return sa.and_(
+            items.c.provenance == "legacy", items.c.current_revision == 1, items.c.status == ITEM_ACTIVE
+        )
+
+    def unrevised_legacy_ids(self) -> list[str]:
+        with self._engine.connect() as conn:
+            return [
+                r[0]
+                for r in conn.execute(
+                    sa.select(self._items.c.id).where(self._unrevised_legacy()).order_by(self._items.c.id)
+                )
+            ]
+
+    def retire_unrevised_legacy(self, item_ids: Sequence[str]) -> int:
+        wanted = list(dict.fromkeys(item_ids))
+        if not wanted:
+            return 0
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.update(self._items)
+                .where(self._items.c.id.in_(wanted), self._unrevised_legacy())
+                .values(status=ITEM_RETIRED, retired_at=sa.func.now(), updated_at=sa.func.now())
+            )
+            return int(result.rowcount or 0)
+
     def count(self) -> int:
         with self._engine.connect() as conn:
             return int(conn.execute(sa.select(sa.func.count()).select_from(self._items)).scalar() or 0)
