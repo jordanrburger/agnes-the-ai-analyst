@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 
 _CHUNK = 64 * 1024  # 64 KiB read chunks
 _STALE_PART_SECONDS = 24 * 60 * 60
+_SWEEP_INTERVAL_SECONDS = 60 * 60
+_last_sweep: dict[Path, float] = {}
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,11 @@ def _new_tmp_path(directory: Path) -> Path:
 
 
 def _sweep_stale_parts(directory: Path) -> None:
+    now = time.monotonic()
+    last = _last_sweep.get(directory)
+    if last is not None and now - last < _SWEEP_INTERVAL_SECONDS:
+        return
+    _last_sweep[directory] = now
     cutoff = time.time() - _STALE_PART_SECONDS
     try:
         for part in directory.glob("*.part"):

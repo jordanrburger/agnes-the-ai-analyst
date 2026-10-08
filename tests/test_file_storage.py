@@ -279,8 +279,10 @@ def test_store_sweeps_stale_part_files_and_keeps_fresh_ones(tmp_path, monkeypatc
     import time
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src import file_storage
     from src.file_storage import store_corpus_bytes, store_corpus_file
 
+    monkeypatch.setattr(file_storage, "_last_sweep", {})
     corpus_dir = tmp_path / "file_corpora" / "col_sweep"
     corpus_dir.mkdir(parents=True)
     stale = corpus_dir / "dead.part"
@@ -297,6 +299,11 @@ def test_store_sweeps_stale_part_files_and_keeps_fresh_ones(tmp_path, monkeypatc
 
     stale.write_bytes(b"x")
     os.utime(stale, (old, old))
+    store_corpus_bytes("col_sweep", "b.txt", b"third")
+
+    assert stale.exists()
+
+    monkeypatch.setattr(file_storage, "_last_sweep", {})
     store_corpus_bytes("col_sweep", "b.txt", b"other")
 
     assert not stale.exists()
