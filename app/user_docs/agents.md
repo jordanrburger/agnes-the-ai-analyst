@@ -321,6 +321,20 @@ runs out while its conversation is being opened, that conversation stays empty).
 recorded as failed with the code `start_deadline_passed` and the message says how long
 it waited. Run it again if you still need it.
 
+**Why a run ended.** `agnes agent run show <slug> <run-id>` has an `ended:` line and a
+`compactions:` line. `completed` means the engine finished its turn normally; it says
+nothing about whether the task succeeded, which the run's status and summary tell you.
+`background_wait` means the agent ended its turn while work it started in the background
+was still running, so the answer may be early. `context_exhausted` means the
+conversation outgrew the model's context: split the task into smaller runs.
+`max_turns`, `budget_exhausted` and `timed_out` mean a limit stopped the run. `unknown`
+means the engine gave no clear sign of a normal ending, for example the connection
+dropped; read the conversation before relying on the result. `compactions` counts how
+often the engine had to compress the conversation to keep going: `0` means none, a number
+marked `at least` means the run ended before the count was complete, and `unknown` means
+the run was recorded before this existed. A turn the engine paused because it was using
+an unusually large amount of AI shows `budget_exhausted`; continue it to resume.
+
 `list`, `show`, `ask` and `chat` work with your normal CLI login.
 Changing settings with `agnes agent update` needs a full-surface personal
 token loaded with `agnes auth import-token` (or an interactive sign-in). That
@@ -365,6 +379,18 @@ answers `409` with `session_purged` and whatever the agent had answered so far
 as `partial_answer`. A background job ends `failed` with the same code. A
 partial answer is not a finished one, and the deleted conversation is not
 resumed.
+
+**Stopping a run.** When your administrator has turned run cancelling on, you
+can stop a run you started, a run of your own agent that runs with your
+permissions, or (as an Admin) any run: `agnes agent run cancel <run_id>`, or
+`POST {{ server_url }}/api/v1/agent-runs/<run_id>/cancel`. A run that had not
+started yet stops at once (`stopped`). A run that was already working answers
+`requested`: the stop was sent, and the run counts as stopped only once that is
+confirmed. Its further purchases are refused straight away. On some engines a
+stop can stay `requested` for good, because the engine cannot confirm it.
+The answer also lists what the run bought: paid, signed but not yet settled,
+reserved, and refused. A caller waiting on the run gets `409` with
+`run_cancelled` and the answer so far.
 
 **Limits a script runs into.** Every run opens a conversation, and conversations
 are limited per person, across every surface — see

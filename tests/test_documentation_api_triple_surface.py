@@ -336,6 +336,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/agents/{slug}/runs/{run_id}/transcript": ("agent run show", "agent_run_transcript"),
     # External outcomes (autonomous-coding-agents design §G).
     "/api/v1/agents/{slug}/runs/{run_id}/outcome": ("agent run outcome", "agent_run_report_outcome"),
+    "/api/v1/agent-runs/{run_id}/cancel": ("agent run cancel", "agent_run_cancel"),
     "/api/v1/agent-runs/attention": ("agent runs", "agent_attention"),
     # Owner-wide schedule listing (agent activity view). `agnes agent schedule
     # list` with no slug is the CLI half — the command-UX standard's
@@ -2019,6 +2020,21 @@ _EXEMPT: dict[str, str] = {
         "exemption in CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning "
         "writes' one — same reasoning as `/api/admin/artifacts/usage-telemetry/headers`"
     ),
+    "/api/admin/kai/e2b-key": (
+        "the Kai agent engine's E2B API key presence/set/clear — write-only vault "
+        "write; CLI-reachable via `agnes admin kai e2b-key status|set|clear`, "
+        "deliberately never MCP-exposed. GET (presence-only) is the "
+        "'operator security-posture diagnostics' standing exemption in "
+        "CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning writes' one "
+        "(same reasoning as `/api/admin/observability/otlp-headers`)"
+    ),
+    "/api/admin/kai/e2b-domain": (
+        "the Kai agent engine's E2B domain (`kai.e2b_domain` overlay leaf) set/clear — "
+        "a host-helper setting edited beside the E2B key in the same panel; "
+        "CLI-reachable via `agnes admin kai e2b-domain set`, deliberately never "
+        "MCP-exposed. PUT is the 'admin credential-provisioning "
+        "writes' exemption in CONTRIBUTING.md (same reasoning as `/api/admin/kai/e2b-key`)"
+    ),
     "/api/admin/observability/otlp-test": (
         "one synthetic span sent to the configured OTLP trace collector now "
         "(TEAG-176) — CLI-reachable via `agnes admin telemetry otlp-test`, "
@@ -3061,6 +3077,14 @@ _EXEMPT: dict[str, str] = {
         "/api/memory/bundle and /api/knowledge/digests/{digest_id}/content "
         "delivery channels — an agent's live read path is already "
         "`get_semantic_context`/`get_semantic_schema` (in _COHORT above)."
+    ),
+    "/api/semantic-models/{slug}/overview": (
+        "read model for the /semantic-layer/{slug} web page — the per-tab "
+        "object lists of a document the caller can already pull whole via "
+        "the grandfathered GET /api/semantic-models/{slug}.yaml "
+        "(`semantic-model export` / MCP `semantic_model_get`) or find via "
+        "`semantic-model search` / MCP `semantic_model_search`; no new "
+        "agent-reachable data, so no separate CLI/MCP surface"
     ),
     "/api/semantic-models/{slug}/objects/{object_id}": (
         "read model for the /semantic-layer/{slug}/{object_id} web page — "

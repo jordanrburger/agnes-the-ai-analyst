@@ -106,10 +106,12 @@ from src.agent_runs import (
     TRIGGER_KINDS,
     asks_owner,
     cleared_by,
+    end_reason,
     completion_verified,
     failure_attention_reason,
     fix_for,
     needs_attention,
+    public_end_detail,
     summarize_answer,
     unattended_denial_outcome,
     unattended_denied_tool,
@@ -1437,6 +1439,9 @@ def _serialize_run(row: dict[str, Any], links: ConversationLinks | None = None) 
         "cleared_by": cleared_by(row),
         # The one next step for a failed or waiting run (`src.agent_runs.fix_for`).
         "fix": fix_for(row),
+        "end_reason": end_reason(row),
+        "compactions": row.get("compactions"),
+        "end_detail": public_end_detail(row.get("end_detail")),
         "content_withheld": False,
     }
 
@@ -1453,6 +1458,9 @@ _WITHHELD_RUN_FIELDS = (
     "cleared_by",
     "fix",
     "url",
+    "end_reason",
+    "compactions",
+    "end_detail",
 )
 
 
@@ -1515,6 +1523,41 @@ class RunUsageOut(BaseModel):
     cache_creation: int | None = None
 
 
+EndReasonName = Literal[
+    "not_started",
+    "waiting_for_input",
+    "cancelled",
+    "timed_out",
+    "budget_exhausted",
+    "max_turns",
+    "context_exhausted",
+    "error",
+    "output_truncated",
+    "refused",
+    "interrupted",
+    "background_wait",
+    "completed",
+    "unknown",
+]
+
+
+class AgentRunEndDetailOut(BaseModel):
+    """What the engine reported when the turn ended. Only closed vocabularies and
+    counts; never message text, tool names or error strings."""
+
+    engine: Literal["claude-code", "kai-agent"] | None = None
+    local_cause: str | None = None
+    result_subtype: str | None = None
+    stop_reason: str | None = None
+    terminal_reason: str | None = None
+    num_turns: int | None = None
+    is_error: bool | None = None
+    api_error_status: int | None = None
+    context_exhausted: bool = False
+    background_tasks_pending: int | None = None
+    compactions_complete: bool = False
+
+
 class AgentRunOut(BaseModel):
     """Public shape of one run — mirrors :func:`_serialize_run`."""
 
@@ -1541,6 +1584,9 @@ class AgentRunOut(BaseModel):
     acknowledged_at: str | None = None
     cleared_by: Literal["person", "later_success"] | None = None
     fix: RunFixOut | None = None
+    end_reason: EndReasonName | None = None
+    compactions: int | None = None
+    end_detail: AgentRunEndDetailOut | None = None
     content_withheld: bool = False
 
 
@@ -2234,6 +2280,182 @@ async def acknowledge_agent_run_attention(
     acknowledged = repo.acknowledge_attention_for_owner(user["id"], user["id"], trigger_ref=schedule_id)
     resolve_schedule_attention(schedule_id, "Dismissed", owner_id=user["id"])
     return {"acknowledged": acknowledged, "count": repo.count_attention_for_owner(user["id"])}
+
+
+AGENT_RUN_CANCEL_SWITCH = "agent_run_cancel"
+RUN_NOT_FOUND = "run_not_found"
+RUN_ALREADY_FINISHED = "run_already_finished"
+RUN_IS_CHAT_TURN = "run_is_chat_turn"
+_CANCEL_STATUS = {"stopped": 200, "already_cancelled": 200, "requested": 202}
+
+
+class AgentRunCancelRunOut(BaseModel):
+    id: str
+    status: str
+    session_id: str | None = None
+    dispatched: bool
+    confirmed: bool
+    completion_verified: bool
+
+
+class AgentRunExposureOut(BaseModel):
+    count: int
+    amount_usd: str | None = None
+
+
+class AgentRunPaymentsOut(BaseModel):
+    paid: AgentRunExposureOut
+    remaining_exposure: AgentRunExposureOut
+    reserved: AgentRunExposureOut
+    refused: int
+    amounts_visible: bool
+
+
+class AgentRunCancelOut(BaseModel):
+    """Body of `POST /api/v1/agent-runs/{run_id}/cancel`."""
+
+    state: Literal["stopped", "requested", "already_cancelled"]
+    run: AgentRunCancelRunOut
+    payments: AgentRunPaymentsOut
+
+
+def _cancel_basis(
+    run: dict[str, Any], caller_id: str, caller_is_admin: bool, session_principal_id: str | None = None
+) -> str | None:
+    ran_as_caller = not run.get("session_id") or session_principal_id == caller_id
+    starter = run.get("triggered_by_user_id") or None
+    if ran_as_caller and starter is not None and starter == caller_id:
+        return "starter"
+    if ran_as_caller and run.get("owner_user_id") == caller_id and starter in (None, caller_id):
+        return "owner"
+    if caller_is_admin:
+        return "admin"
+    return None
+
+
+def _session_principal_id(run: dict[str, Any]) -> str | None:
+    if not run.get("session_id"):
+        return None
+    return run_provenance(run, {"owner_user_id": run.get("owner_user_id")}).principal_id
+
+
+def _run_payments(run: dict[str, Any], caller_id: str, caller_is_admin: bool) -> dict[str, Any]:
+    rows: list[dict[str, Any]] = []
+    if run.get("session_id") and run.get("turn_id"):
+        rows = wallet_repo().turn_exposure(run["session_id"], run["turn_id"])
+    visible = caller_is_admin or all(r["funding_user_id"] == caller_id for r in rows)
+
+    def bucket(state: str) -> dict[str, Any]:
+        picked = [r for r in rows if r["state"] == state]
+        amount = sum(r["amount_atomic"] for r in picked)
+        return {
+            "count": sum(r["count"] for r in picked),
+            "amount_usd": atomic_to_usd(amount) if visible else None,
+        }
+
+    return {
+        "paid": bucket("settled"),
+        "remaining_exposure": bucket("signed"),
+        "reserved": bucket("reserved"),
+        "refused": sum(r["count"] for r in rows if r["state"] in ("refused", "released")),
+        "amounts_visible": visible,
+    }
+
+
+def _cancel_run_block(decision: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": decision["run_id"],
+        "status": decision.get("status"),
+        "session_id": decision.get("session_id"),
+        "dispatched": bool(decision.get("dispatched")),
+        "confirmed": bool(decision.get("confirmed")),
+        "completion_verified": bool(decision.get("completion_verified")),
+    }
+
+
+def _cancel_not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail={"code": RUN_NOT_FOUND})
+
+
+@router.post(
+    "/agent-runs/{run_id}/cancel",
+    response_model=AgentRunCancelOut,
+    responses={202: {"model": AgentRunCancelOut, "description": "Stop requested, not yet confirmed"}},
+)
+async def cancel_agent_run(
+    run_id: str,
+    request: Request,
+    response: Response,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> dict:
+    """Request a stop of one agent run, by its id.
+
+    Allowed for the person who started the run, the agent's owner for runs
+    under the owner's own permissions, and an Admin. Anyone else, and any
+    agent credential, gets a uniform `404 run_not_found`. `200 stopped` means
+    the run was never handed to a runner and is closed; `202 requested` means
+    it was dispatched and a stop was signalled, confirmed only on evidence (it
+    may stay `requested` on a provider that cannot verify termination);
+    `200 already_cancelled` is a repeat after confirmation. A run that already
+    finished on its own verified end of turn answers `409 run_already_finished`;
+    a chat turn answers `409 run_is_chat_turn` (use Stop in the conversation).
+    `payments` lists what the run's turn bought: `paid` (settled),
+    `remaining_exposure` (signed, not yet settled), `reserved` and `refused`;
+    amounts are shown to the person who funded them and to an Admin, counts
+    to everyone else. `409 feature_disabled` while the `agent_run_cancel`
+    switch is off; `501` on a DuckDB app-state instance.
+    """
+    runs = agent_runs_repo()
+    from app.switches import switch_value
+
+    if not switch_value(AGENT_RUN_CANCEL_SWITCH):
+        raise HTTPException(status_code=409, detail={"code": "feature_disabled", "feature": AGENT_RUN_CANCEL_SWITCH})
+    audit = {"run_id": run_id}
+    if isinstance(user, PRINCIPAL_TYPES) or agent_id_from_request(request) is not None:
+        log_safe(user_id=None, action="agent_run.cancel", resource=f"agent_run:{run_id}", params=audit, result="denied")
+        raise _cancel_not_found()
+    run = await asyncio.to_thread(runs.get, run_id)
+    caller_is_admin = await asyncio.to_thread(is_user_admin, user["id"], conn)
+    principal_id = await asyncio.to_thread(_session_principal_id, run) if run else None
+    basis = _cancel_basis(run, user["id"], caller_is_admin, principal_id) if run else None
+    if run is None or basis is None:
+        log_safe(
+            user_id=user["id"], action="agent_run.cancel", resource=f"agent_run:{run_id}", params=audit, result="denied"
+        )
+        raise _cancel_not_found()
+    audit = {"run_id": run_id, "agent_id": run.get("agent_id"), "basis": basis}
+    if run.get("trigger_kind") == "chat":
+        log_safe(
+            user_id=user["id"],
+            action="agent_run.cancel",
+            resource=f"agent_run:{run_id}",
+            params={**audit, "state": RUN_IS_CHAT_TURN},
+            result="denied",
+        )
+        raise HTTPException(status_code=409, detail={"code": RUN_IS_CHAT_TURN})
+    from app.chat import agent_run_cancel
+
+    decision = await asyncio.to_thread(agent_run_cancel.request_cancel, run_id, user["id"])
+    state = decision["state"]
+    log_safe(
+        user_id=user["id"],
+        action="agent_run.cancel",
+        resource=f"agent_run:{run_id}",
+        params={**audit, "state": state},
+        result="success" if state in _CANCEL_STATUS else "denied",
+    )
+    if state == "finished":
+        raise HTTPException(
+            status_code=409,
+            detail={"code": RUN_ALREADY_FINISHED, "run": _cancel_run_block(decision)},
+        )
+    if state not in _CANCEL_STATUS:
+        raise _cancel_not_found()
+    refreshed = await asyncio.to_thread(runs.get, run_id) or run
+    payments = await asyncio.to_thread(_run_payments, refreshed, user["id"], caller_is_admin)
+    response.status_code = _CANCEL_STATUS[state]
+    return {"state": state, "run": _cancel_run_block(decision), "payments": payments}
 
 
 @router.get("/jobs/{job_id}")

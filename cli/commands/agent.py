@@ -726,6 +726,25 @@ def _fmt_duration(ms) -> str:
     return f"{seconds:.0f}s" if seconds < 60 else f"{int(seconds // 60)}m {int(seconds % 60):02d}s"
 
 
+def _fmt_end_reason(body: dict) -> str:
+    detail = body.get("end_detail") or {}
+    parts = []
+    if detail.get("stop_reason"):
+        parts.append(f"stop {detail['stop_reason']}")
+    if detail.get("num_turns") is not None:
+        parts.append(f"{detail['num_turns']} turns")
+    return f"{body['end_reason']} ({', '.join(parts)})" if parts else str(body["end_reason"])
+
+
+def _fmt_compactions(body: dict) -> str:
+    count = body.get("compactions")
+    if count is None:
+        return "unknown"
+    if (body.get("end_detail") or {}).get("compactions_complete") is False and body.get("end_reason"):
+        return f"at least {count}"
+    return str(count)
+
+
 def _print_run_row(row: dict) -> None:
     """One run as a single scannable line, attention first.
 
@@ -890,6 +909,9 @@ def agent_run_show(
     typer.echo(f"started:     {body.get('started_at')}")
     typer.echo(f"finished:    {body.get('finished_at') or '(still running)'}")
     typer.echo(f"took:        {_fmt_duration(body.get('duration_ms'))}")
+    if body.get("end_reason"):
+        typer.echo(f"ended:       {_fmt_end_reason(body)}")
+    typer.echo(f"compactions: {_fmt_compactions(body)}")
     if body.get("content_withheld"):
         typer.echo("cost:        withheld")
         typer.echo("tokens:      withheld")
@@ -1082,6 +1104,58 @@ def agent_run_outcome(
         + (f" on turn {body['turn_id']}" if body.get("turn_id") else "")
         + "."
     )
+
+
+_CANCEL_STATE_LINES = {
+    "stopped": "Stopped run {run_id}: it had not started, and nothing was sent to the agent.",
+    "requested": (
+        "Stop requested for run {run_id}. It was already running, so it counts as stopped only once the "
+        "stop is confirmed; check with `agnes agent run show`."
+    ),
+    "already_cancelled": "Run {run_id} was already stopped.",
+}
+
+
+def _payment_line(name: str, bucket: dict) -> str:
+    amount = f" (${bucket['amount_usd']})" if bucket.get("amount_usd") is not None else ""
+    return f"  {name}: {bucket.get('count', 0)}{amount}"
+
+
+@run_app.command("cancel")
+def agent_run_cancel(
+    run_id: str = typer.Argument(..., help="Run id (from `agnes agent runs`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Request a stop of an agent run.
+
+    Allowed for the person who started the run, the agent's owner for runs
+    under the owner's own permissions, and an Admin. A run that was already
+    running is reported stopped only once the stop is confirmed; until then
+    it stays requested, and further purchases by it are refused at once.
+
+    Maps to `POST /api/v1/agent-runs/{run_id}/cancel`.
+    """
+    resp = api_post(f"/api/v1/agent-runs/{_segment(run_id, 'run id')}/cancel")
+    if resp.status_code not in (200, 202):
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(
+        _CANCEL_STATE_LINES.get(body.get("state", ""), "Run {run_id}: {state}").format(
+            run_id=run_id, state=body.get("state")
+        )
+    )
+    payments = body.get("payments") or {}
+    if any((payments.get(k) or {}).get("count") for k in ("paid", "remaining_exposure", "reserved")) or payments.get(
+        "refused"
+    ):
+        typer.echo("Purchases by this run:")
+        typer.echo(_payment_line("paid", payments.get("paid") or {}))
+        typer.echo(_payment_line("signed, not yet settled", payments.get("remaining_exposure") or {}))
+        typer.echo(_payment_line("reserved", payments.get("reserved") or {}))
+        typer.echo(f"  refused: {payments.get('refused', 0)}")
 
 
 def _render_ask_answer(body: dict, as_json: bool) -> None:

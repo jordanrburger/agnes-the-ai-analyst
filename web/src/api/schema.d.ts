@@ -3836,6 +3836,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/kai/e2b-domain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set E2B Domain */
+        put: operations["set_e2b_domain_api_admin_kai_e2b_domain_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/kai/e2b-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get E2B Key Status */
+        get: operations["get_e2b_key_status_api_admin_kai_e2b_key_get"];
+        /** Set E2B Key */
+        put: operations["set_e2b_key_api_admin_kai_e2b_key_put"];
+        post?: never;
+        /** Clear E2B Key */
+        delete: operations["clear_e2b_key_api_admin_kai_e2b_key_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/keboola/test-connection": {
         parameters: {
             query?: never;
@@ -21274,6 +21310,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/semantic-models/{slug}/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Semantic Model Overview
+         * @description One semantic model's browse view, the same computation the Jinja route renders, as JSON.
+         *
+         *     ``tab`` selects which object list ``q`` narrows (case-insensitive substring); counts
+         *     always cover the whole model. ``model_id`` pins the row when a slug resolves to several.
+         */
+        get: operations["get_semantic_model_overview_api_semantic_models__slug__overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings": {
         parameters: {
             query?: never;
@@ -23346,6 +23405,41 @@ export interface paths {
          *     notices that exist to reach its owner, all of them in one call.
          */
         post: operations["acknowledge_agent_run_attention_api_v1_agent_runs_attention_acknowledge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-runs/{run_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Agent Run
+         * @description Request a stop of one agent run, by its id.
+         *
+         *     Allowed for the person who started the run, the agent's owner for runs
+         *     under the owner's own permissions, and an Admin. Anyone else, and any
+         *     agent credential, gets a uniform `404 run_not_found`. `200 stopped` means
+         *     the run was never handed to a runner and is closed; `202 requested` means
+         *     it was dispatched and a stop was signalled, confirmed only on evidence (it
+         *     may stay `requested` on a provider that cannot verify termination);
+         *     `200 already_cancelled` is a repeat after confirmation. A run that already
+         *     finished on its own verified end of turn answers `409 run_already_finished`;
+         *     a chat turn answers `409 run_is_chat_turn` (use Stop in the conversation).
+         *     `payments` lists what the run's turn bought: `paid` (settled),
+         *     `remaining_exposure` (signed, not yet settled), `reserved` and `refused`;
+         *     amounts are shown to the person who funded them and to an Admin, counts
+         *     to everyone else. `409 feature_disabled` while the `agent_run_cancel`
+         *     switch is off; `501` on a DuckDB app-state instance.
+         */
+        post: operations["cancel_agent_run_api_v1_agent_runs__run_id__cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -29598,6 +29692,34 @@ export interface components {
             timeout_s: number;
         };
         /**
+         * AgentRunCancelOut
+         * @description Body of `POST /api/v1/agent-runs/{run_id}/cancel`.
+         */
+        AgentRunCancelOut: {
+            payments: components["schemas"]["AgentRunPaymentsOut"];
+            run: components["schemas"]["AgentRunCancelRunOut"];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "stopped" | "requested" | "already_cancelled";
+        };
+        /** AgentRunCancelRunOut */
+        AgentRunCancelRunOut: {
+            /** Completion Verified */
+            completion_verified: boolean;
+            /** Confirmed */
+            confirmed: boolean;
+            /** Dispatched */
+            dispatched: boolean;
+            /** Id */
+            id: string;
+            /** Session Id */
+            session_id?: string | null;
+            /** Status */
+            status: string;
+        };
+        /**
          * AgentRunDetailOut
          * @description Body of `GET /api/v1/agents/{slug}/runs/{run_id}` — adds the prompt the
          *     run was given and its recorded external outcome, neither shown on the list.
@@ -29616,6 +29738,8 @@ export interface components {
             attention_reason?: string | null;
             /** Cleared By */
             cleared_by?: ("person" | "later_success") | null;
+            /** Compactions */
+            compactions?: number | null;
             /**
              * Content Withheld
              * @default false
@@ -29625,6 +29749,9 @@ export interface components {
             cost_usd?: number | null;
             /** Duration Ms */
             duration_ms?: number | null;
+            end_detail?: components["schemas"]["AgentRunEndDetailOut"] | null;
+            /** End Reason */
+            end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "completed" | "unknown") | null;
             /** Error Code */
             error_code?: string | null;
             /** Error Message */
@@ -29661,6 +29788,48 @@ export interface components {
             usage: components["schemas"]["RunUsageOut"];
         };
         /**
+         * AgentRunEndDetailOut
+         * @description What the engine reported when the turn ended. Only closed vocabularies and
+         *     counts; never message text, tool names or error strings.
+         */
+        AgentRunEndDetailOut: {
+            /** Api Error Status */
+            api_error_status?: number | null;
+            /** Background Tasks Pending */
+            background_tasks_pending?: number | null;
+            /**
+             * Compactions Complete
+             * @default false
+             */
+            compactions_complete: boolean;
+            /**
+             * Context Exhausted
+             * @default false
+             */
+            context_exhausted: boolean;
+            /** Engine */
+            engine?: ("claude-code" | "kai-agent") | null;
+            /** Is Error */
+            is_error?: boolean | null;
+            /** Local Cause */
+            local_cause?: string | null;
+            /** Num Turns */
+            num_turns?: number | null;
+            /** Result Subtype */
+            result_subtype?: string | null;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Terminal Reason */
+            terminal_reason?: string | null;
+        };
+        /** AgentRunExposureOut */
+        AgentRunExposureOut: {
+            /** Amount Usd */
+            amount_usd?: string | null;
+            /** Count */
+            count: number;
+        };
+        /**
          * AgentRunListOut
          * @description Body of `GET /api/v1/agents/{slug}/runs` — one page of this agent's runs.
          */
@@ -29690,6 +29859,8 @@ export interface components {
             attention_reason?: string | null;
             /** Cleared By */
             cleared_by?: ("person" | "later_success") | null;
+            /** Compactions */
+            compactions?: number | null;
             /**
              * Content Withheld
              * @default false
@@ -29699,6 +29870,9 @@ export interface components {
             cost_usd?: number | null;
             /** Duration Ms */
             duration_ms?: number | null;
+            end_detail?: components["schemas"]["AgentRunEndDetailOut"] | null;
+            /** End Reason */
+            end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "completed" | "unknown") | null;
             /** Error Code */
             error_code?: string | null;
             /** Error Message */
@@ -29729,6 +29903,16 @@ export interface components {
             /** Url */
             url?: string | null;
             usage: components["schemas"]["RunUsageOut"];
+        };
+        /** AgentRunPaymentsOut */
+        AgentRunPaymentsOut: {
+            /** Amounts Visible */
+            amounts_visible: boolean;
+            paid: components["schemas"]["AgentRunExposureOut"];
+            /** Refused */
+            refused: number;
+            remaining_exposure: components["schemas"]["AgentRunExposureOut"];
+            reserved: components["schemas"]["AgentRunExposureOut"];
         };
         /**
          * AgentRunTranscriptOut
@@ -35022,6 +35206,23 @@ export interface components {
             llm_safe?: boolean | null;
             /** Would Publish */
             would_publish: boolean;
+        };
+        /** E2bDomainBody */
+        E2bDomainBody: {
+            /** Domain */
+            domain: string;
+        };
+        /** E2bKeyBody */
+        E2bKeyBody: {
+            /** Value */
+            value: string;
+        };
+        /** E2bKeyStatus */
+        E2bKeyStatus: {
+            /** Domain */
+            domain: string;
+            /** Has Value */
+            has_value: boolean;
         };
         /** EditRequest */
         EditRequest: {
@@ -41555,6 +41756,8 @@ export interface components {
             attention_reason?: string | null;
             /** Cleared By */
             cleared_by?: ("person" | "later_success") | null;
+            /** Compactions */
+            compactions?: number | null;
             /**
              * Content Withheld
              * @default false
@@ -41564,6 +41767,9 @@ export interface components {
             cost_usd?: number | null;
             /** Duration Ms */
             duration_ms?: number | null;
+            end_detail?: components["schemas"]["AgentRunEndDetailOut"] | null;
+            /** End Reason */
+            end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "completed" | "unknown") | null;
             /** Error Code */
             error_code?: string | null;
             /** Error Message */
@@ -41991,6 +42197,57 @@ export interface components {
              */
             name: string;
         };
+        /** SemanticModelOverview */
+        SemanticModelOverview: {
+            /**
+             * Active Tab
+             * @enum {string}
+             */
+            active_tab: "datasets" | "metrics" | "constraints" | "relationships" | "glossary";
+            /** Constraints */
+            constraints: components["schemas"]["SemanticOverviewConstraint"][];
+            counts: components["schemas"]["SemanticOverviewCounts"];
+            /** Datasets */
+            datasets: components["schemas"]["SemanticOverviewDataset"][];
+            /** Description */
+            description?: string | null;
+            /** Detach Available */
+            detach_available: boolean;
+            /** Detached At */
+            detached_at?: string | null;
+            /** Glossary */
+            glossary: components["schemas"]["SemanticOverviewGlossaryTerm"][];
+            /** Is Imported */
+            is_imported: boolean;
+            /** Metrics */
+            metrics: components["schemas"]["SemanticOverviewMetric"][];
+            /** Model Id */
+            model_id?: string | null;
+            /** Model Name */
+            model_name: string;
+            /** Q */
+            q: string;
+            /** Relationships */
+            relationships: components["schemas"]["SemanticOverviewRelationship"][];
+            /** Slug */
+            slug: string;
+            /** Source */
+            source?: string | null;
+            /** Source Changed Since Detach */
+            source_changed_since_detach: boolean;
+            /** Source Label */
+            source_label: string;
+            /** Source Missing Since */
+            source_missing_since?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Sync Mode */
+            sync_mode: string;
+            /** Validation Errors */
+            validation_errors: unknown[];
+            /** Warehouse Only Metric Count */
+            warehouse_only_metric_count: number;
+        };
         /** SemanticModelPackageIds */
         SemanticModelPackageIds: {
             /** Package Ids */
@@ -42051,6 +42308,80 @@ export interface components {
             source_ref?: string | null;
             /** Sync Mode */
             sync_mode: string;
+        };
+        /** SemanticOverviewConstraint */
+        SemanticOverviewConstraint: {
+            /** Constraint Type */
+            constraint_type?: string | null;
+            /** Metrics */
+            metrics: string[];
+            /** Name */
+            name: string;
+            /** Rule */
+            rule: string;
+            /** Severity */
+            severity: string;
+        };
+        /** SemanticOverviewCounts */
+        SemanticOverviewCounts: {
+            /** Constraints */
+            constraints: number;
+            /** Datasets */
+            datasets: number;
+            /** Glossary */
+            glossary: number;
+            /** Metrics */
+            metrics: number;
+            /** Relationships */
+            relationships: number;
+        };
+        /** SemanticOverviewDataset */
+        SemanticOverviewDataset: {
+            /** Description */
+            description?: string | null;
+            /** Field Count */
+            field_count: number;
+            /** Name */
+            name: string;
+            /** Source */
+            source?: string | null;
+        };
+        /** SemanticOverviewGlossaryTerm */
+        SemanticOverviewGlossaryTerm: {
+            /** Definition */
+            definition?: string | null;
+            /** See Also */
+            see_also: string[];
+            /** Term */
+            term: string;
+        };
+        /** SemanticOverviewMetric */
+        SemanticOverviewMetric: {
+            /** Dataset */
+            dataset?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Dialects */
+            dialects: string[];
+            /** Name */
+            name: string;
+        };
+        /** SemanticOverviewRelationship */
+        SemanticOverviewRelationship: {
+            /** From Columns */
+            from_columns: string[];
+            /** From Linkable */
+            from_linkable: boolean;
+            /** From Name */
+            from_name: string;
+            /** Name */
+            name: string;
+            /** To Columns */
+            to_columns: string[];
+            /** To Linkable */
+            to_linkable: boolean;
+            /** To Name */
+            to_name: string;
         };
         /** SemanticQueryValidate */
         SemanticQueryValidate: {
@@ -52844,6 +53175,188 @@ export interface operations {
             path: {
                 name: string;
             };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_e2b_domain_api_admin_kai_e2b_domain_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["E2bDomainBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_e2b_key_status_api_admin_kai_e2b_key_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["E2bKeyStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_e2b_key_api_admin_kai_e2b_key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["E2bKeyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_e2b_key_api_admin_kai_e2b_key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -86088,6 +86601,57 @@ export interface operations {
             };
         };
     };
+    get_semantic_model_overview_api_semantic_models__slug__overview_get: {
+        parameters: {
+            query?: {
+                tab?: string;
+                q?: string;
+                model_id?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SemanticModelOverview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_settings_api_settings_get: {
         parameters: {
             query?: never;
@@ -90439,6 +91003,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AttentionAcknowledgeOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_agent_run_api_v1_agent_runs__run_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunCancelOut"];
+                };
+            };
+            /** @description Stop requested, not yet confirmed */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunCancelOut"];
                 };
             };
             /** @description Not authenticated */
