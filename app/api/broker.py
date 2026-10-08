@@ -14,21 +14,6 @@ opaque, short-lived ticket (``src/repositories/ticket.py``). These routes:
   the broker call (``request.app``) via ``httpx.ASGITransport``. This keeps
   every access-control check (RBAC, admin gates, resource grants) exactly as
   live as a direct call — the broker adds no privilege of its own.
-
-Ticket scope ("main" vs "mcp") must match the route: a ticket minted for one
-CLI cannot be replayed against the other's route. Admin-*mutation* paths
-(``/api/admin/*`` and any route gated by ``require_admin``) are hard-rejected
-regardless of the resolved identity's own grants. Read-only (``GET``/``HEAD``)
-admin routes ARE replayed for ``main``-scoped tickets only (the CLI's leg — the MCP
-subprocess's narrower ticket keeps the full refusal), switchable via
-``chat.broker_admin_reads`` (default on): the
-replay runs under the ticket's resolved identity and the route's own
-``require_admin`` still decides live — a non-admin caller (or an
-``AgentPrincipal``, which ``require_admin`` hard-denies) gets the route's own
-403, and the broker never adds privilege. Every secret-shaped value on those
-GET surfaces is masked server-side (``GET /api/admin/server-config`` redacts
-via ``_public_view``), and the repo-wide "never mutate on GET" invariant is
-what makes the method the correct read/write boundary here.
 """
 
 from __future__ import annotations
