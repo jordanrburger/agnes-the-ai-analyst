@@ -171,7 +171,7 @@ PROFILE_HINT="  curl -fsSL $SERVER/cli/install.sh | AGNES_PROFILE=<name> bash
   agnes --profile <name> auth whoami   (or export AGNES_PROFILE=<name>; AGNES_CONFIG_DIR=<dir> for a separate config root)"
 
 classify_config() {{
-    "$1" - "$CFG" "$SERVER" <<'PYEOF'
+    "$1" - "$2" "$SERVER" <<'PYEOF'
 import sys
 sys.path[:] = [p for p in sys.path if p not in ("", ".")]
 try:
@@ -188,6 +188,8 @@ def verdict():
         node = yaml.compose(source, Loader=yaml.SafeLoader)
         data = yaml.safe_load(source)
     except Exception:
+        return "UNKNOWN"
+    if any(line.startswith(("---", "...", "%")) for line in source.splitlines()):
         return "UNKNOWN"
     if node is None:
         return "ABSENT"
@@ -217,6 +219,7 @@ PYEOF
 
 if [ -f "$CFG" ]; then
     CFG_STATE=UNKNOWN
+    CFG_PY=""
     UV_PY=""
     if command -v uv >/dev/null 2>&1; then
         UV_TOOL_DIR=$(uv tool dir 2>/dev/null || true)
@@ -228,7 +231,8 @@ if [ -f "$CFG" ]; then
         if [ -z "$PY" ] || ! command -v "$PY" >/dev/null 2>&1; then
             continue
         fi
-        if CFG_STATE=$(classify_config "$PY" 2>/dev/null); then
+        if CFG_STATE=$(classify_config "$PY" "$CFG" 2>/dev/null); then
+            CFG_PY="$PY"
             break
         fi
         CFG_STATE=UNKNOWN
@@ -255,6 +259,13 @@ if [ -f "$CFG" ]; then
                 printf '\\n' >> "$CFG_TMP"
             fi
             printf 'server: %s\\n' "$SERVER" >> "$CFG_TMP"
+            if [ "$(classify_config "$CFG_PY" "$CFG_TMP" 2>/dev/null)" != "SAME" ]; then
+                rm -f "$CFG_TMP"
+                echo "error: adding the server to $CFG would not leave a readable CLI config; left it untouched." >&2
+                echo "Add 'server: $SERVER' to it by hand, or install $SERVER into a second profile:" >&2
+                echo "$PROFILE_HINT" >&2
+                exit 1
+            fi
             mv "$CFG_TMP" "$CFG"
             ;;
         *)

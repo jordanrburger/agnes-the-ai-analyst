@@ -142,7 +142,7 @@ An existing `config.yaml` is read as YAML before anything is written:
 | none | adds this server, keeps every other key |
 | the same server | leaves the file as it is |
 | another server | leaves the file as it is and prints the `AGNES_PROFILE=<name>` command for a second profile |
-| unreadable, malformed, duplicated or not a string | leaves the file as it is, prints the same hint, exits non-zero |
+| unreadable, malformed, duplicated or not a string, or a file with `---`, `...` or `%` document markers | leaves the file as it is, prints the same hint, exits non-zero |
 
 Scheme and host are compared case-insensitively and a trailing slash is
 ignored; the path is compared case-sensitively, and an explicit port (even

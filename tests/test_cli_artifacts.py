@@ -491,3 +491,31 @@ def test_install_protects_a_named_profile_pointing_elsewhere(tmp_path):
     assert result.returncode == 0, result.stderr
     assert cfg.read_text() == original
     assert "This CLI profile 'acme' already points at https://other.example.org" in result.stdout
+
+
+def test_install_leaves_a_config_with_document_markers_untouched(tmp_path):
+    for i, original in enumerate(
+        (
+            "workspace_root: /ws\n...\n",
+            "---\nworkspace_root: /ws\n",
+            "workspace_root: /ws\n---\nother: 1\n",
+            "%YAML 1.2\n---\nworkspace_root: /ws\n",
+        )
+    ):
+        sub = tmp_path / str(i)
+        sub.mkdir()
+        result, cfg = _install_over(sub, original)
+        assert result.returncode == 1, original
+        assert cfg.read_text() == original
+        assert "left it untouched" in result.stderr
+        assert "AGNES_PROFILE=<name> bash" in result.stderr
+
+
+def test_install_keeps_the_original_when_the_merged_config_does_not_read_back(tmp_path):
+    fake = '#!/usr/bin/env bash\ncat >/dev/null\ncase "$2" in\n  */config.yaml) echo ABSENT ;;\n  *) echo UNKNOWN ;;\nesac\n'
+    original = "workspace_root: /ws\n"
+    result, cfg = _install_over(tmp_path, original, python3=fake)
+    assert result.returncode == 1
+    assert cfg.read_text() == original
+    assert "would not leave a readable CLI config" in result.stderr
+    assert [p.name for p in cfg.parent.iterdir()] == ["config.yaml"]
