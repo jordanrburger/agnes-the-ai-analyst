@@ -2356,7 +2356,16 @@ def test_agentless_completion_feeds_turn_counters(broker_app, e2e_env, _fresh_tu
     }
 
 
-def _agentless_sse_client(real_cls):
+def test_agentless_sse_completion_feeds_turn_counters(broker_app, e2e_env, _fresh_turn_counters, monkeypatch):
+    """Streaming path: the passthrough iterator's finally-block mirror must
+    feed the counters too — for agent-less sessions it previously did not
+    even collect the bytes."""
+    import app.api.broker as broker_mod
+    from app.chat.turn_usage import drain_turn_usage
+
+    session_id, tok = _agentless_session_ticket()
+    real_cls = httpx.AsyncClient
+
     class _SSEClient(_StreamShimMixin):
         def __init__(self, *a, **k):
             self._real = real_cls(*a, **k) if "transport" in k else None
@@ -2388,64 +2397,7 @@ def _agentless_sse_client(real_cls):
         def __getattr__(self, name):
             return getattr(self._real, name)
 
-    return _SSEClient
-
-
-@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "sse"])
-def test_turn_counter_writes_run_off_the_event_loop(broker_app, e2e_env, _fresh_turn_counters, monkeypatch, stream):
-    import json as _json
-
-    import app.api.broker as broker_mod
-
-    session_id, tok = _agentless_session_ticket()
-    if stream:
-        monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _agentless_sse_client(httpx.AsyncClient))
-    else:
-        _StubResponseClient.status_code = 200
-        _StubResponseClient.body = _json.dumps(
-            {"id": "m1", "model": "claude-sonnet-5", "usage": {"input_tokens": 11, "output_tokens": 7}}
-        ).encode()
-        monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _StubResponseClient)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-static")
-
-    on_loop: dict[str, bool] = {}
-
-    def _recorder(name):
-        def _record(*_a, **_k):
-            try:
-                asyncio.get_running_loop()
-                on_loop[name] = True
-            except RuntimeError:
-                on_loop[name] = False
-
-        return _record
-
-    monkeypatch.setattr(broker_mod, "add_turn_usage", _recorder("usage"))
-    monkeypatch.setattr(broker_mod, "add_turn_timing", _recorder("timing"))
-
-    async def _run():
-        transport = httpx.ASGITransport(app=broker_app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
-            return await c.post(
-                "/api/broker/anthropic/v1/messages",
-                headers={"Authorization": f"Bearer {tok}"},
-                json={"model": "claude-sonnet-5", "messages": [], "stream": stream},
-            )
-
-    r = asyncio.run(_run())
-    assert r.status_code == 200, r.text
-    assert on_loop == {"usage": False, "timing": False}
-
-
-def test_agentless_sse_completion_feeds_turn_counters(broker_app, e2e_env, _fresh_turn_counters, monkeypatch):
-    """Streaming path: the passthrough iterator's finally-block mirror must
-    feed the counters too — for agent-less sessions it previously did not
-    even collect the bytes."""
-    import app.api.broker as broker_mod
-    from app.chat.turn_usage import drain_turn_usage
-
-    session_id, tok = _agentless_session_ticket()
-    monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _agentless_sse_client(httpx.AsyncClient))
+    monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _SSEClient)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-static")
 
     async def _run():

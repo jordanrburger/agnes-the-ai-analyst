@@ -368,3 +368,24 @@ def test_the_tool_call_row_is_written_off_the_event_loop(manager, monkeypatch, f
 
     asyncio.run(_run())
     assert written_on_loop == [False]
+
+
+def test_shutdown_waits_for_queued_tool_call_audit_writes(manager, monkeypatch):
+    import time
+
+    rows: list[dict] = []
+
+    def _slow_record(**kwargs):
+        time.sleep(0.2)
+        rows.append(kwargs)
+
+    monkeypatch.setattr("app.chat.manager.write_audit", _slow_record)
+
+    async def _run():
+        manager._write_audit_off_loop(
+            user_email="u@x", action="chat.tool_call", details={"tool": "Bash"}, duration_ms=5
+        )
+        await manager.shutdown()
+        return list(rows)
+
+    assert [r["details"] for r in asyncio.run(_run())] == [{"tool": "Bash"}]

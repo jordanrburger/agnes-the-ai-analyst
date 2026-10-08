@@ -2768,6 +2768,17 @@ class ChatManager:
             await self._drain_live_sessions(deadline, _remaining)
         finally:
             await self._settle_bound_outcomes(_remaining())
+            await self._settle_audit_writes(_remaining())
+
+    async def _settle_audit_writes(self, remaining: float | None) -> None:
+        writes = list(self._audit_writes)
+        if not writes:
+            return
+        _done, pending = await asyncio.wait(writes, timeout=None if remaining is None else max(remaining, 0.0))
+        if pending:
+            logger.warning(
+                "chat shutdown: %d tool-call audit write(s) not finished within the drain budget", len(pending)
+            )
 
     async def _drain_live_sessions(self, deadline: float | None, _remaining: Callable[[], float | None]) -> None:
         handled: set[str] = set()

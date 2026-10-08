@@ -38,7 +38,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import collections
-import functools
 import json
 import logging
 import os
@@ -51,7 +50,6 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from urllib.parse import unquote, urlsplit
 
-import anyio
 import httpcore
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -2342,7 +2340,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                                 budget_ttl_s=budget_ttl_s,
                             )
                         if usage and turn_session_id:
-                            await _write_off_loop(add_turn_usage, turn_session_id, usage)
+                            add_turn_usage(turn_session_id, usage)
                     except Exception:
                         logger.exception(
                             "llm usage recording failed for agent %s (stream already forwarded)",
@@ -2391,7 +2389,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     # every latency average toward whatever aborted it.
                     # The partial usage above is still recorded: tokens
                     # were spent either way, time was not fully measured.
-                    await _record_completion_timing(
+                    _record_completion_timing(
                         turn_session_id, forward_started, state["first_byte_at"] or upstream_head_at
                     )
                 if otel_span is not None:
@@ -2444,11 +2442,11 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     # span) — the same figures, by construction.
     usage = parse_usage(resp.content, ctype) if resp.status_code == 200 else None
     if turn_session_id and resp.status_code == 200:
-        await _record_completion_timing(turn_session_id, forward_started, upstream_head_at)
+        _record_completion_timing(turn_session_id, forward_started, upstream_head_at)
     if (agent_row is not None or turn_session_id is not None) and resp.status_code == 200:
         try:
             if usage and turn_session_id:
-                await _write_off_loop(add_turn_usage, turn_session_id, usage)
+                add_turn_usage(turn_session_id, usage)
             if usage and agent_row is not None:
                 usage_accumulator.add(
                     {
@@ -2572,20 +2570,14 @@ def _log_upstream_client_error(resp: httpx.Response, *, upstream: str, path: str
         logger.debug("broker: could not log the upstream error body", exc_info=True)
 
 
-async def _write_off_loop(func: Any, *args: Any, **kwargs: Any) -> None:
-    with anyio.CancelScope(shield=True):
-        await anyio.to_thread.run_sync(functools.partial(func, *args, **kwargs))
-
-
-async def _record_completion_timing(session_id: str, started: float, first_byte_at: float) -> None:
+def _record_completion_timing(session_id: str, started: float, first_byte_at: float) -> None:
     """Hand one 2xx completion's wall time and first-byte latency to the
     session's turn counters (``app/chat/turn_usage.py``), where ChatManager
     sums them per turn onto the assistant message. ``started`` /
     ``first_byte_at`` are ``time.perf_counter()`` marks; "now" is the last
     upstream byte. Never raises — ``add_turn_timing`` swallows everything."""
     now = time.perf_counter()
-    await _write_off_loop(
-        add_turn_timing,
+    add_turn_timing(
         session_id,
         duration_ms=int((now - started) * 1000),
         ttfb_ms=int((first_byte_at - started) * 1000),
