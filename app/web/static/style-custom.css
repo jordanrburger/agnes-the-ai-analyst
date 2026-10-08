@@ -272,9 +272,9 @@ body {
 .container--full   { max-width: none; padding-left: var(--space-4); padding-right: var(--space-4); }
 
 body:has(.container--app-screen) { overflow: hidden; }
-.container--app-screen { max-width: none; padding: 0; }
-.container--app-screen > footer { display: none; }
-.container--app-screen > main { margin: 0; padding: 0; }
+.container.container--app-screen { max-width: none; padding: 0; }
+.container.container--app-screen > footer { display: none; }
+.container.container--app-screen > main { margin: 0; padding: 0; }
 
 /* ── A content page as a white SHEET ──────────────────────────────────────
    `.idx` below (index pages) and `.container--full` in admin_page.css (every

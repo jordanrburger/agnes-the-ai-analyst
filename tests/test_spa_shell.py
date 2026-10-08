@@ -1287,7 +1287,7 @@ def test_an_app_screen_route_marks_the_body_and_the_stylesheet_strips_the_page_c
     real = (Path(spa.__file__).parent / "templates" / "spa_shell.html").read_text()
     assert "{% if spa_app_screen %} container--app-screen{% endif %}" in real
     css = (Path(spa.__file__).parent / "static" / "style-custom.css").read_text()
-    assert ".container--app-screen > footer { display: none; }" in css
+    assert ".container.container--app-screen { max-width: none; padding: 0; }" in css
 
 
 class TestRecipeShellHidesWhatTheApiHides:
