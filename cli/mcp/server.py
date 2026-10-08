@@ -1173,8 +1173,11 @@ def data_app_create(slug: str, name: str, description: str = "") -> dict:
     ``data_app_create_draft`` needs an app to draft FROM, so an agent starting
     there got ``404 data_app_not_found`` with no way forward.
 
-    The app is created empty. Seed it before deploying: clone with
-    ``data_app_git_credential``, copy the baked scaffold from
+    The app is created empty. Seed it before deploying: in a chat sandbox clone
+    the repo through the relay (``git clone
+    "$AGNES_SERVER_BASE/data-apps.git/<slug>"``, no credential in the URL); a
+    client outside the chat sandbox clones with the URL from
+    ``data_app_git_credential``. Then copy the baked scaffold from
     ``/work/scaffolds/nodejs-dashboard/``, push to ``main``, then
     ``data_app_create_draft`` and ``data_app_deploy(draft_slug, mode="dev")``
     — every dev deploy needs a draft, the very first included
@@ -1212,8 +1215,9 @@ def data_app_create_draft(slug: str, branch: str = "init") -> dict:
         branch: Iteration branch name (default ``"init"``).
 
     Returns ``{"id", "slug", "branch", "git_clone_url"}`` — the draft's slug and
-    a git push credential embedded in the clone URL. Mirrors
-    ``POST /api/data-apps/{slug}/drafts`` and ``agnes app draft create``.
+    a git push credential embedded in the clone URL. In a chat sandbox ignore
+    that URL and use the relay (``$AGNES_SERVER_BASE/data-apps.git/<slug>``).
+    Mirrors ``POST /api/data-apps/{slug}/drafts`` and ``agnes app draft create``.
     """
     try:
         return api_post_json(f"/api/data-apps/{slug}/drafts", {"branch": branch})
@@ -1246,7 +1250,12 @@ def data_app_delete_draft(slug: str, draft_slug: str) -> dict:
 
 @tool(read_only=False)
 def data_app_git_credential(slug: str) -> dict:
-    """Mint a fresh git push credential for a data app — app owner or Admin only.
+    """Mint a git push credential URL for a data app — for a client outside the chat sandbox only; app owner or Admin.
+
+    In a chat sandbox never call this: the URL carries a 24h push token that
+    would land in the conversation, and the sandbox cannot reach its host.
+    Clone and push through the relay instead
+    (``git clone "$AGNES_SERVER_BASE/data-apps.git/<slug>"``, no credential).
 
     Args:
         slug: The app's slug (a prod app; drafts push through the same

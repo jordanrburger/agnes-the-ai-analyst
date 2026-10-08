@@ -2610,7 +2610,13 @@ def register_foundation_tools(
         from app.chat import runner as chat_runner
 
         params: dict[str, Any] = {"limit": max(1, min(200, int(limit)))}
-        for name, value in (("agent", agent), ("status", status), ("since", since), ("until", until), ("cursor", cursor)):
+        for name, value in (
+            ("agent", agent),
+            ("status", status),
+            ("since", since),
+            ("until", until),
+            ("cursor", cursor),
+        ):
             if value.strip():
                 params[name] = value.strip()
         status_code, data = await _wallet_call("GET", "/api/v1/wallet/my/purchases", params=params)
@@ -7491,8 +7497,11 @@ def register_foundation_tools(
         agent that started there got `404 data_app_not_found` and had no way
         forward — REST and the CLI both had a create, this surface did not.
 
-        The app is created empty. Seed it before deploying: clone the repo with
-        `data_app_git_credential`, copy the baked scaffold from
+        The app is created empty. Seed it before deploying: in a chat sandbox
+        clone the repo through the relay (`git clone
+        "$AGNES_SERVER_BASE/data-apps.git/<slug>"`, no credential in the URL); a
+        client outside the chat sandbox clones with the URL from
+        `data_app_git_credential`. Then copy the baked scaffold from
         `/work/scaffolds/nodejs-dashboard/`, push to `main`, then
         `data_app_create_draft` and `data_app_deploy(draft_slug, mode="dev")`
         — every dev deploy needs a draft, the very first included
@@ -7534,7 +7543,9 @@ def register_foundation_tools(
             branch: Iteration branch name (default ``"init"``).
 
         Returns ``{"id", "slug", "branch", "git_clone_url"}`` — the draft's
-        slug and a git push credential embedded in the clone URL. Mirrors
+        slug and a git push credential embedded in the clone URL. In a chat
+        sandbox ignore that URL and use the relay
+        (`$AGNES_SERVER_BASE/data-apps.git/<slug>`). Mirrors
         ``POST /api/data-apps/{slug}/drafts`` and ``agnes app draft create``.
         """
         async with httpx.AsyncClient() as c:
@@ -7576,7 +7587,12 @@ def register_foundation_tools(
 
     @tool(read_only=False)
     async def data_app_git_credential(slug: str) -> dict:
-        """Mint a fresh git push credential for a data app — app owner or Admin only.
+        """Mint a git push credential URL for a data app — for a client outside the chat sandbox only; app owner or Admin.
+
+        In a chat sandbox never call this: the URL carries a 24h push token that
+        would land in the conversation, and the sandbox cannot reach its host.
+        Clone and push through the relay instead
+        (`git clone "$AGNES_SERVER_BASE/data-apps.git/<slug>"`, no credential).
 
         Args:
             slug: The app's slug (a prod app; drafts push through the same

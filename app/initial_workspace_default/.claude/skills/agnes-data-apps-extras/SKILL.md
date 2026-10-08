@@ -96,8 +96,9 @@ not wait for "real" code before the first deploy; a cold first deploy racing
 Every app-code change happens on the draft's pinned branch — **never** push
 to `main`. `main` only gains code at promote time (see
 `references/promote-flow.md`). If you need to resume work on an existing
-draft, mint a fresh credential with `data_app_git_credential(slug)` rather
-than reusing a stale one.
+draft, re-point the clone's remote at the relay (section 0b) rather than
+minting a credential: the relay port changes on every runner start, and a
+credential URL would put a push token into the conversation.
 
 ## 3. Preview cadence
 
