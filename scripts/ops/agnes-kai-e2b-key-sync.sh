@@ -17,6 +17,8 @@ COMPOSE_FILE="${COMPOSE_FILE:-$(env_get COMPOSE_FILE)}"
 KAI_SANDBOX_BACKEND="${KAI_SANDBOX_BACKEND:-$(env_get KAI_SANDBOX_BACKEND)}"
 export COMPOSE_FILE
 dc() { docker compose "$@"; }
+PENDING_TMP=""
+trap '[ -z "$PENDING_TMP" ] || rm -f "$PENDING_TMP"' EXIT
 
 read_key() {
     local out rc=0
@@ -33,7 +35,7 @@ read_key() {
 write_block() {
     local tmp
     tmp=$(mktemp "$KAI_ENV_FILE.XXXXXX")
-    trap 'rm -f "${tmp:-}"; trap - RETURN' RETURN
+    PENDING_TMP="$tmp"
     chmod 600 "$tmp"
     if [ -f "$KAI_ENV_FILE" ]; then
         awk -v b="$BEGIN_MARK" -v e="$END_MARK" '$0==b{s=1;next} $0==e{s=0;next} !s' "$KAI_ENV_FILE" > "$tmp"
@@ -48,6 +50,7 @@ write_block() {
         printf '%s\n' "$END_MARK"
     } >> "$tmp"
     mv "$tmp" "$KAI_ENV_FILE"
+    PENDING_TMP=""
 }
 
 build_template() {

@@ -159,3 +159,11 @@ def test_boot_malformed_key_writes_default_block(host):
     assert "SANDBOX_BACKEND_DEFAULT=keboola\n# END agnes-vault-e2b-key\n" in text
     assert "FOO=" not in text
     assert "E2B_API_KEY" not in text
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file modes")
+def test_failed_write_leaves_no_temp_file(host):
+    host.env_file.chmod(0)
+    r = host("boot")
+    assert r.returncode != 0
+    assert [p.name for p in host.env_file.parent.iterdir() if p.name.startswith(".env.")] == []
