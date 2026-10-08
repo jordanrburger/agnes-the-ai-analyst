@@ -1074,6 +1074,23 @@ describe('Inbox row actions', () => {
       )
     })
 
+    it('drops the Updates count as soon as the row hides, and restores it on Undo', async () => {
+      const appToast = vi.fn()
+      vi.stubGlobal('appToast', appToast)
+      mount([], [[item('m1', 'First'), item('m2', 'Second')]], {
+        at: `${PAGE}?tab=updates`,
+        updatesUnread: 2,
+      })
+      await screen.findByText('First')
+      await waitFor(() => expect(tab(/Updates/).textContent).toContain('2'))
+      await userEvent.keyboard('{ArrowDown}')
+      await userEvent.keyboard('{Delete}')
+      expect(screen.queryByText('First')).not.toBeInTheDocument()
+      await waitFor(() => expect(tab(/Updates/).textContent).toContain('1'))
+      act(() => appToast.mock.calls[0]![0].action.onClick())
+      await waitFor(() => expect(tab(/Updates/).textContent).toContain('2'))
+    })
+
     it('brings the row back and never calls the API when Undo is used', async () => {
       const appToast = vi.fn()
       vi.stubGlobal('appToast', appToast)

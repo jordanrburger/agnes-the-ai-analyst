@@ -687,7 +687,10 @@ export function InboxPage({
     />
   )
 
-  const updatesUnread = counts.data?.updates_unread ?? 0
+  const hiddenUnread = updateRows.filter(
+    (item) => hidden.has(item.id) && !item.read_at && !item.resolved_at,
+  ).length
+  const updatesUnread = Math.max(0, (counts.data?.updates_unread ?? 0) - hiddenUnread)
   const needsYouCount = counts.data?.needs_you ?? 0
   const list = (
     <div data-pane="list" style={narrow ? LIST_ALONE_STYLE : LIST_STYLE}>
