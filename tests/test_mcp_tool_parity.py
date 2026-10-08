@@ -1,7 +1,7 @@
 """Both MCP transports must expose the same foundation tools.
 
 Root cause of the drift this guards against: mcp_streamable.py hand-duplicated
-a handful of the foundation tools defined in mcp_http.py, so a remote OAuth
+6 of the 24 foundation tools defined in mcp_http.py, so a remote OAuth
 connector (streamable transport) silently lost knowledge_search,
 collections_*, skills, chat_skills, stack_*, store_*, and admin tools. Both
 transports now register from the shared `app.api.mcp.foundation_tools` module.
