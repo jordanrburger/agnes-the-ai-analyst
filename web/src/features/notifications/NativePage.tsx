@@ -5,7 +5,7 @@ import {
   RouterProvider,
   useRouter,
 } from '@tanstack/react-router'
-import { useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError } from '../../api/errors'
 
 import { PaneSkeleton } from './skeletons'
@@ -27,6 +27,51 @@ function Unavailable({ report }: { report: (unavailable: boolean) => void }) {
       {UNAVAILABLE_TEXT}
     </p>
   )
+}
+
+type Access = 'pending' | 'ok' | 'denied'
+
+const OPENABLE = new Set<string>()
+
+function blocksAccess(response: Response): boolean {
+  if (response.status === 401 || response.status === 403 || response.status === 404) return true
+  if (!response.redirected) return false
+  try {
+    return new URL(response.url, window.location.origin).pathname.startsWith('/login')
+  } catch {
+    return false
+  }
+}
+
+function usePreflight(href: string): Access {
+  const [result, setResult] = useState<{ href: string; access: Access } | null>(null)
+  useEffect(() => {
+    if (OPENABLE.has(href)) return
+    const controller = new AbortController()
+    fetch(href, {
+      headers: { Accept: 'text/html' },
+      credentials: 'same-origin',
+      signal: controller.signal,
+    })
+      .then((response) => {
+        if (blocksAccess(response)) {
+          setResult({ href, access: 'denied' })
+          return
+        }
+        OPENABLE.add(href)
+        setResult({ href, access: 'ok' })
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setResult({ href, access: 'ok' })
+      })
+    return () => controller.abort()
+  }, [href])
+  if (OPENABLE.has(href)) return 'ok'
+  return result?.href === href ? result.access : 'pending'
+}
+
+export function resetNativePreflight() {
+  OPENABLE.clear()
 }
 
 export interface NativePageProps {
@@ -82,8 +127,9 @@ export function NativePage({
   useEffect(() => {
     unavailableRef.current = onUnavailable
   })
+  const report = useCallback((unavailable: boolean) => unavailableRef.current?.(unavailable), [])
+  const access = usePreflight(href)
   const pane = useMemo(() => {
-    const report = (unavailable: boolean) => unavailableRef.current?.(unavailable)
     return createRouter({
       routeTree: main.routeTree,
       context: main.options.context,
@@ -91,12 +137,11 @@ export function NativePage({
       defaultPendingComponent: PaneSkeleton,
       defaultPendingMs: 0,
       defaultPendingMinMs: 150,
-      defaultNotFoundComponent: () => <Unavailable report={report} />,
       defaultErrorComponent: ({ error }) =>
         isUnavailable(error) ? <Unavailable report={report} /> : <ErrorComponent error={error} />,
       history: createMemoryHistory({ initialEntries: [href] }),
     })
-  }, [main, href])
+  }, [main, href, report])
   useEffect(() => {
     const start = pane.history.location.pathname
     return pane.history.subscribe(({ location }) => {
@@ -105,5 +150,7 @@ export function NativePage({
       else onLeave(next)
     })
   }, [pane, onLocation, onLeave])
+  if (access === 'pending') return <PaneSkeleton />
+  if (access === 'denied') return <Unavailable report={report} />
   return <RouterProvider key={href} router={pane} />
 }
