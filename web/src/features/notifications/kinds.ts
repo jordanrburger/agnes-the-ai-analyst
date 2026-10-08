@@ -1,70 +1,47 @@
-import {
-  AtSign,
-  Bell,
-  BookOpen,
-  Bot,
-  Bug,
-  Clock,
-  Eye,
-  KeyRound,
-  LayoutList,
-  LifeBuoy,
-  Lightbulb,
-  Package,
-  Share2,
-  ShieldAlert,
-  Wallet,
-} from '@keboola/design/icons'
-import type { ComponentType } from 'react'
+import type { KindGlyphName } from '../../patterns/KindGlyph'
 
-export type KindTone = 'danger' | 'plugin' | 'warn' | 'memory' | 'agent' | 'info' | 'neutral'
+export type KindTone = 'library' | 'plugin' | 'memory' | 'agent' | 'neutral'
+export type InboxGlyph = KindGlyphName | 'wallet'
 
 export interface KindStyle {
   label: string
-  Icon: ComponentType<{
-    className?: string
-    size?: number
-    strokeWidth?: number
-    'aria-hidden'?: boolean
-  }>
+  glyph: InboxGlyph
   tone: KindTone
 }
 
 export const TONES: Record<KindTone, { background: string; color: string }> = {
-  danger: { background: 'var(--ds-accent-danger-bg)', color: 'var(--ds-accent-danger-ink)' },
-  plugin: { background: 'var(--ds-resource-plugin-soft)', color: 'var(--ds-resource-plugin-ink)' },
-  warn: { background: 'var(--ds-accent-warn-bg)', color: 'var(--ds-accent-warn-ink)' },
-  memory: { background: 'var(--ds-resource-memory-soft)', color: 'var(--ds-resource-memory-ink)' },
-  agent: { background: 'var(--ds-resource-agent-soft)', color: 'var(--ds-resource-agent-ink)' },
-  info: { background: 'var(--ds-accent-info-bg)', color: 'var(--ds-accent-info-ink)' },
+  library: { background: 'var(--ds-kind-library-soft)', color: 'var(--ds-kind-library)' },
+  plugin: { background: 'var(--ds-kind-plugin-soft)', color: 'var(--ds-kind-plugin)' },
+  memory: { background: 'var(--ds-kind-memory-soft)', color: 'var(--ds-kind-memory)' },
+  agent: { background: 'var(--ds-kind-agent-soft)', color: 'var(--ds-kind-agent)' },
   neutral: { background: 'var(--ds-surface-sunken)', color: 'var(--ds-text-secondary)' },
 }
 
 const KINDS: Record<string, KindStyle> = {
-  admin_queue: { label: 'Admin queue', Icon: LayoutList, tone: 'neutral' },
-  artifact_access_request: { label: 'Access request', Icon: KeyRound, tone: 'info' },
-  artifact_access_request_declined: { label: 'Access request', Icon: KeyRound, tone: 'info' },
-  agent_schedule_attention: { label: 'Scheduled agent', Icon: Bot, tone: 'agent' },
-  artifact_expiry: { label: 'Expiry', Icon: Clock, tone: 'warn' },
-  artifact_code_review: { label: 'Live data review', Icon: ShieldAlert, tone: 'warn' },
-  artifact_mention: { label: 'Mention', Icon: AtSign, tone: 'info' },
-  artifact_share: { label: 'Shared with you', Icon: Share2, tone: 'info' },
-  artifact_watch: { label: 'Watch', Icon: Eye, tone: 'neutral' },
-  store_verification: { label: 'Store', Icon: Package, tone: 'plugin' },
-  store_submission: { label: 'Store', Icon: Package, tone: 'plugin' },
-  corporate_memory_pending: { label: 'Corporate Memory', Icon: BookOpen, tone: 'memory' },
-  issue_support_reply: { label: 'Support reply', Icon: LifeBuoy, tone: 'neutral' },
-  agent_share_decision: { label: 'Agent sharing', Icon: Share2, tone: 'agent' },
-  agent_share_changed: { label: 'Agent sharing', Icon: Share2, tone: 'agent' },
+  admin_queue: { label: 'Admin queue', glyph: 'fallback', tone: 'neutral' },
+  artifact_access_request: { label: 'Access request', glyph: 'doc', tone: 'library' },
+  artifact_access_request_declined: { label: 'Access request', glyph: 'doc', tone: 'library' },
+  agent_schedule_attention: { label: 'Scheduled agent', glyph: 'agent', tone: 'agent' },
+  artifact_expiry: { label: 'Expiry', glyph: 'doc', tone: 'library' },
+  artifact_code_review: { label: 'Live data review', glyph: 'doc', tone: 'library' },
+  artifact_mention: { label: 'Mention', glyph: 'doc', tone: 'library' },
+  artifact_share: { label: 'Shared with you', glyph: 'doc', tone: 'library' },
+  artifact_watch: { label: 'Watch', glyph: 'doc', tone: 'library' },
+  store_verification: { label: 'Store', glyph: 'plugins', tone: 'plugin' },
+  store_submission: { label: 'Store', glyph: 'plugins', tone: 'plugin' },
+  corporate_memory_pending: { label: 'Corporate Memory', glyph: 'memory', tone: 'memory' },
+  issue_support_reply: { label: 'Support reply', glyph: 'flag', tone: 'neutral' },
+  agent_share_decision: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
+  agent_share_changed: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
 }
 
 const ADMIN_QUEUES: Record<string, KindStyle> = {
-  store_submissions: { label: 'Store submission', Icon: Package, tone: 'plugin' },
-  store_verification: { label: 'Verification request', Icon: Package, tone: 'plugin' },
-  agent_share_requests: { label: 'Agent share', Icon: Share2, tone: 'agent' },
-  memory_items: { label: 'Corporate Memory', Icon: BookOpen, tone: 'memory' },
-  studio_suggestions: { label: 'Studio suggestion', Icon: Lightbulb, tone: 'warn' },
-  issue_reports: { label: 'Issue report', Icon: Bug, tone: 'danger' },
+  store_submissions: { label: 'Store submission', glyph: 'plugins', tone: 'plugin' },
+  store_verification: { label: 'Verification request', glyph: 'plugins', tone: 'plugin' },
+  agent_share_requests: { label: 'Agent share', glyph: 'agent', tone: 'agent' },
+  memory_items: { label: 'Corporate Memory', glyph: 'memory', tone: 'memory' },
+  studio_suggestions: { label: 'Studio suggestion', glyph: 'bulb', tone: 'neutral' },
+  issue_reports: { label: 'Issue report', glyph: 'flag', tone: 'neutral' },
 }
 
 export const QUEUE_GROUP_LABELS: Record<string, string> = {
@@ -131,8 +108,8 @@ export function backlogQueue(item: {
   return hit ? hit[1] : null
 }
 
-const WALLET: KindStyle = { label: 'Agent Wallet', Icon: Wallet, tone: 'neutral' }
-const FALLBACK: KindStyle = { label: 'Notification', Icon: Bell, tone: 'neutral' }
+const WALLET: KindStyle = { label: 'Agent Wallet', glyph: 'wallet', tone: 'neutral' }
+const FALLBACK: KindStyle = { label: 'Notification', glyph: 'fallback', tone: 'neutral' }
 const WALLET_PREFIXES = ['access.', 'purchase.', 'wallet.', 'allowance.', 'merchant.']
 
 export function kindStyle(kind: string, targetType?: string | null): KindStyle {
