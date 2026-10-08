@@ -1,5 +1,5 @@
 ### Added
-- The Kai agent engine's E2B API key can be stored in the secrets vault: admins set, check and clear it through `/api/admin/kai/e2b-key` (the value is never returned or audited), and `python -m scripts.kai_e2b_key get|set` reads and writes it inside the container.
+- The Kai agent engine's E2B API key can be stored in the secrets vault: admins set, check and clear it through `/api/admin/kai/e2b-key` (the value is never returned or audited), and `python -m scripts.kai_e2b_key get|set` reads and writes it inside the container (`domain` prints the configured E2B domain).
 
 ### Changed
 
@@ -8,6 +8,9 @@
   operator applies it with `agnes-kai-e2b-key-sync.sh apply`, which restarts only the Kai engine.
   An existing instance must have its key entered in Server config before its next boot on this
   module, otherwise the engine starts with a placeholder key and its E2B sandbox turns fail.
+  The same panel has an **E2B domain** field (`PUT /api/admin/kai/e2b-domain`, stored in the
+  instance config overlay as `kai.e2b_domain`); the sync helper writes it as `E2B_DOMAIN` next to
+  the key, where it wins over the deployment's `kai_agent_env`. Empty keeps the deployment's value.
 
 ### Removed
 

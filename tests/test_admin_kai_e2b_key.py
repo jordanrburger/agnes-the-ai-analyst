@@ -21,6 +21,18 @@ def _stable_vault_key(monkeypatch):
     _reset_ephemeral_key_for_tests()
 
 
+@pytest.fixture
+def overlay_dir(seeded_app, tmp_path, monkeypatch):
+    from app.instance_config import reset_cache
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("STATE_DIR", raising=False)
+    (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+    reset_cache()
+    yield tmp_path / "state"
+    reset_cache()
+
+
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
@@ -35,7 +47,7 @@ def test_every_verb_requires_admin(seeded_app, method):
 def test_absent_by_default(seeded_app):
     r = seeded_app["client"].get(PATH, headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
-    assert r.json() == {"has_value": False}
+    assert r.json() == {"has_value": False, "domain": ""}
 
 
 def test_set_is_never_returned(seeded_app):
@@ -45,7 +57,7 @@ def test_set_is_never_returned(seeded_app):
     assert r.status_code == 204
     assert VALUE not in r.text
     r = client.get(PATH, headers=admin)
-    assert r.json() == {"has_value": True}
+    assert r.json()["has_value"] is True
     assert "abc123" not in r.text
     assert kai_e2b_key.read() == VALUE
 
@@ -62,7 +74,7 @@ def test_a_malformed_value_is_refused_and_stores_nothing(seeded_app, value):
     r = client.put(PATH, headers=admin, json={"value": value})
     assert r.status_code == 422, r.text
     assert "FOO" not in r.text
-    assert client.get(PATH, headers=admin).json() == {"has_value": False}
+    assert client.get(PATH, headers=admin).json()["has_value"] is False
 
 
 def test_without_a_vault_key_the_write_is_refused(seeded_app, monkeypatch):
@@ -85,7 +97,7 @@ def test_delete_clears(seeded_app):
     client = seeded_app["client"]
     client.put(PATH, headers=admin, json={"value": VALUE})
     assert client.delete(PATH, headers=admin).status_code == 204
-    assert client.get(PATH, headers=admin).json() == {"has_value": False}
+    assert client.get(PATH, headers=admin).json()["has_value"] is False
 
 
 @pytest.mark.parametrize(
@@ -126,3 +138,55 @@ def test_cli_get_fails_on_a_row_that_no_longer_decrypts(seeded_app, monkeypatch,
     capsys.readouterr()
     assert cli.main(["get"]) == 1
     assert capsys.readouterr().out == ""
+
+
+DOMAIN_PATH = "/api/admin/kai/e2b-domain"
+
+
+def test_domain_write_requires_admin(seeded_app, overlay_dir):
+    r = seeded_app["client"].put(
+        DOMAIN_PATH, headers=_auth(seeded_app["analyst_token"]), json={"domain": "e2b-juliett.dev"}
+    )
+    assert r.status_code == 403
+
+
+def test_domain_round_trip_and_clear(seeded_app, overlay_dir):
+    admin = _auth(seeded_app["admin_token"])
+    client = seeded_app["client"]
+    assert client.get(PATH, headers=admin).json()["domain"] == ""
+    assert client.put(DOMAIN_PATH, headers=admin, json={"domain": " E2B-Juliett.dev "}).status_code == 204
+    assert client.get(PATH, headers=admin).json() == {"has_value": False, "domain": "e2b-juliett.dev"}
+    assert "e2b_domain: e2b-juliett.dev" in (overlay_dir / "instance.yaml").read_text()
+    assert client.put(DOMAIN_PATH, headers=admin, json={"domain": ""}).status_code == 204
+    assert client.get(PATH, headers=admin).json()["domain"] == ""
+
+
+@pytest.mark.parametrize("value", ["e2b.dev\nFOO=1", "a=b", "http://e2b.dev", "-bad.dev"])
+def test_a_malformed_domain_is_refused_and_changes_nothing(seeded_app, overlay_dir, value):
+    admin = _auth(seeded_app["admin_token"])
+    client = seeded_app["client"]
+    client.put(DOMAIN_PATH, headers=admin, json={"domain": "e2b-juliett.dev"})
+    r = client.put(DOMAIN_PATH, headers=admin, json={"domain": value})
+    assert r.status_code == 422, r.text
+    assert isinstance(r.json()["detail"], str)
+    assert client.get(PATH, headers=admin).json()["domain"] == "e2b-juliett.dev"
+
+
+def test_domain_write_is_audited_as_an_instance_config_update(seeded_app, overlay_dir):
+    from src.repositories import audit_repo
+
+    seeded_app["client"].put(DOMAIN_PATH, headers=_auth(seeded_app["admin_token"]), json={"domain": "e2b.dev"})
+    rows, _ = audit_repo().query(action="instance_config.update", limit=20)
+    assert rows
+    assert "kai.e2b_domain" in str(rows[0])
+
+
+def test_cli_domain(seeded_app, overlay_dir, capsys):
+    capsys.readouterr()
+    assert cli.main(["domain"]) == 3
+    assert capsys.readouterr().out == ""
+
+    seeded_app["client"].put(DOMAIN_PATH, headers=_auth(seeded_app["admin_token"]), json={"domain": "e2b-juliett.dev"})
+    capsys.readouterr()
+    assert cli.main(["domain"]) == 0
+    assert capsys.readouterr().out == "e2b-juliett.dev"

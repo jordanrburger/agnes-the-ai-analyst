@@ -10,6 +10,10 @@ SEED = "HOST_MODULE=jwt\nSANDBOX_BACKEND_DEFAULT=keboola\n"
 FAKE_DOCKER = """#!/bin/bash
 echo "$*" >> "$FAKE_CALLS"
 case "$*" in
+  *"exec -T app python -m scripts.kai_e2b_key domain"*)
+    printf '%s' "$FAKE_DOMAIN"
+    exit "${FAKE_DOMAIN_RC:-3}"
+    ;;
   *"exec -T app python -m scripts.kai_e2b_key get"*)
     echo "kai_e2b_key: fake cli diagnostics" >&2
     printf '%s' "$FAKE_KEY"
@@ -178,3 +182,51 @@ def test_failed_write_leaves_no_temp_file(host):
     r = host("boot")
     assert r.returncode != 0
     assert [p.name for p in host.env_file.parent.iterdir() if p.name.startswith(".env.")] == []
+
+
+def test_apply_with_key_and_domain_writes_both_lines(host):
+    r = host("apply", FAKE_DOMAIN="e2b-juliett.dev", FAKE_DOMAIN_RC="0")
+    assert r.returncode == 0
+    assert host.env_file.read_text().endswith(
+        "# BEGIN agnes-vault-e2b-key\nE2B_API_KEY=e2b_abc\nE2B_DOMAIN=e2b-juliett.dev\n# END agnes-vault-e2b-key\n"
+    )
+
+
+def test_apply_without_key_keeps_the_domain(host):
+    r = host("apply", key="", get_rc=3, FAKE_DOMAIN="e2b-juliett.dev", FAKE_DOMAIN_RC="0")
+    assert r.returncode == 0
+    assert host.env_file.read_text().endswith(
+        "# BEGIN agnes-vault-e2b-key\nE2B_API_KEY=not-configured\nE2B_DOMAIN=e2b-juliett.dev\n# END agnes-vault-e2b-key\n"
+    )
+
+
+def test_apply_domain_read_error_changes_nothing(host):
+    before = host.env_file.read_bytes()
+    r = host("apply", FAKE_DOMAIN_RC="1")
+    assert r.returncode == 1
+    assert host.env_file.read_bytes() == before
+    assert _mutating(host.calls()) == []
+
+
+def test_apply_malformed_domain_is_rejected(host):
+    before = host.env_file.read_bytes()
+    r = host("apply", FAKE_DOMAIN="e2b.dev\nFOO=1", FAKE_DOMAIN_RC="0")
+    assert r.returncode == 1
+    assert host.env_file.read_bytes() == before
+    assert "FOO=" not in host.env_file.read_text()
+    assert _mutating(host.calls()) == []
+
+
+def test_boot_domain_read_error_writes_block_without_domain(host):
+    r = host("boot", FAKE_DOMAIN="e2b-juliett.dev", FAKE_DOMAIN_RC="1")
+    assert r.returncode == 0
+    text = host.env_file.read_text()
+    assert "E2B_API_KEY=e2b_abc" in text
+    assert "E2B_DOMAIN" not in text
+    assert _mutating(host.calls()) == []
+
+
+def test_no_domain_writes_no_domain_line(host):
+    r = host("apply")
+    assert r.returncode == 0
+    assert "E2B_DOMAIN" not in host.env_file.read_text()

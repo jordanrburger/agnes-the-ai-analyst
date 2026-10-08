@@ -173,6 +173,7 @@ class TestKaiE2bKeySmoke:
         "GET /api/admin/kai/e2b-key",
         "PUT /api/admin/kai/e2b-key",
         "DELETE /api/admin/kai/e2b-key",
+        "PUT /api/admin/kai/e2b-domain",
     }
     _PATH = "/api/admin/kai/e2b-key"
 
@@ -185,15 +186,31 @@ class TestKaiE2bKeySmoke:
         _reset_ephemeral_key_for_tests()
         try:
             c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
-            assert c.get(self._PATH, headers=h).json() == {"has_value": False}
+            assert c.get(self._PATH, headers=h).json()["has_value"] is False
             assert c.put(self._PATH, json={"value": "e2b_smoketok1"}, headers=h).status_code == 204
             r = c.get(self._PATH, headers=h)
-            assert r.status_code == 200 and r.json() == {"has_value": True}
+            assert r.status_code == 200 and r.json()["has_value"] is True
             assert "smoketok1" not in r.text
             assert c.delete(self._PATH, headers=h).status_code == 204
-            assert c.get(self._PATH, headers=h).json() == {"has_value": False}
+            assert c.get(self._PATH, headers=h).json()["has_value"] is False
         finally:
             _reset_ephemeral_key_for_tests()
+
+    def test_domain_round_trip(self, seeded_app_both, tmp_path, monkeypatch):
+        from app.instance_config import reset_cache
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.delenv("STATE_DIR", raising=False)
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        reset_cache()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            assert c.put("/api/admin/kai/e2b-domain", json={"domain": "e2b-juliett.dev"}, headers=h).status_code == 204
+            assert c.get(self._PATH, headers=h).json()["domain"] == "e2b-juliett.dev"
+            assert c.put("/api/admin/kai/e2b-domain", json={"domain": ""}, headers=h).status_code == 204
+            assert c.get(self._PATH, headers=h).json()["domain"] == ""
+        finally:
+            reset_cache()
 
 
 class TestOtlpHeadersSmoke:

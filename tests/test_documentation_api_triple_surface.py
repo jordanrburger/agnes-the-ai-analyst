@@ -1954,6 +1954,12 @@ _EXEMPT: dict[str, str] = {
         "CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning writes' one "
         "(same reasoning as `/api/admin/observability/otlp-headers`)"
     ),
+    "/api/admin/kai/e2b-domain": (
+        "the Kai agent engine's E2B domain (`kai.e2b_domain` overlay leaf) set/clear — "
+        "a host-helper setting edited beside the E2B key in the same panel, "
+        "deliberately never MCP-exposed. PUT is the 'admin credential-provisioning "
+        "writes' exemption in CONTRIBUTING.md (same reasoning as `/api/admin/kai/e2b-key`)"
+    ),
     "/api/admin/observability/otlp-test": (
         "one synthetic span sent to the configured OTLP trace collector now "
         "(TEAG-176) — CLI-reachable via `agnes admin telemetry otlp-test`, "

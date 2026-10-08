@@ -18997,6 +18997,19 @@
         "title": "DryRunResponse",
         "type": "object"
       },
+      "E2bDomainBody": {
+        "properties": {
+          "domain": {
+            "title": "Domain",
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain"
+        ],
+        "title": "E2bDomainBody",
+        "type": "object"
+      },
       "E2bKeyBody": {
         "properties": {
           "value": {
@@ -19012,13 +19025,18 @@
       },
       "E2bKeyStatus": {
         "properties": {
+          "domain": {
+            "title": "Domain",
+            "type": "string"
+          },
           "has_value": {
             "title": "Has Value",
             "type": "boolean"
           }
         },
         "required": [
-          "has_value"
+          "has_value",
+          "domain"
         ],
         "title": "E2bKeyStatus",
         "type": "object"
@@ -48362,7 +48380,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.4.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -58861,6 +58879,64 @@
         "summary": "Set Jira Secret",
         "tags": [
           "admin-jira-secrets"
+        ]
+      }
+    },
+    "/api/admin/kai/e2b-domain": {
+      "put": {
+        "operationId": "set_e2b_domain_api_admin_kai_e2b_domain_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/E2bDomainBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set E2B Domain",
+        "tags": [
+          "admin-kai"
         ]
       }
     },

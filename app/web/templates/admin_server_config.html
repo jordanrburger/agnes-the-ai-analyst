@@ -488,10 +488,26 @@
         <label for="kai-e2b-key">E2B API key</label>
         <input type="password" id="kai-e2b-key" autocomplete="off" placeholder="e2b_…">
       </div>
+      <div id="kai-e2b-domain-status" class="cfg-loading">Loading…</div>
+      <div class="iw-form-field">
+        <label for="kai-e2b-domain">E2B domain</label>
+        <input type="text" id="kai-e2b-domain" autocomplete="off" spellcheck="false" placeholder="e2b.dev" list="kai-e2b-domain-options">
+        <datalist id="kai-e2b-domain-options">
+          <option value="e2b.dev"></option>
+          <option value="e2b-juliett.dev"></option>
+        </datalist>
+        <div class="section-help">
+          The key must belong to a team on this domain (EU teams:
+          <code>e2b-juliett.dev</code>); a mismatch answers 401 on the first
+          sandbox turn. Leave empty for the default. It takes effect after
+          <code>agnes-kai-e2b-key-sync.sh apply</code> or the next boot.
+        </div>
+      </div>
     </div>
     <div class="section-actions">
       <button type="button" class="btn btn-secondary" id="kai-e2b-save-btn">Save key</button>
       <button type="button" class="btn btn-secondary" id="kai-e2b-clear-btn">Clear key</button>
+      <button type="button" class="btn btn-secondary" id="kai-e2b-domain-save-btn">Save domain</button>
     </div>
   </section>
 
@@ -3950,9 +3966,11 @@ document.getElementById("otlp-test-btn").addEventListener("click", (e) => otlpTe
 otlpStatusLoad();
 
 const KAI_E2B_API = "/api/admin/kai/e2b-key";
+const KAI_E2B_DOMAIN_API = "/api/admin/kai/e2b-domain";
 
 async function kaiE2bStatusLoad() {
   const el = document.getElementById("kai-e2b-status");
+  const domainEl = document.getElementById("kai-e2b-domain-status");
   if (!el) return;
   try {
     const r = await fetch(KAI_E2B_API, { credentials: "include" });
@@ -3962,9 +3980,19 @@ async function kaiE2bStatusLoad() {
     el.innerHTML = s.has_value
       ? '<span style="color: var(--ds-accent-success-ink);">✓ Set</span>'
       : '<span style="color: var(--ds-accent-danger-ink);">Not set — new chats cannot start an E2B sandbox</span>';
+    if (domainEl) {
+      domainEl.className = "";
+      domainEl.textContent = "Domain: " + (s.domain ? s.domain : "default (e2b.dev)");
+    }
+    const inp = document.getElementById("kai-e2b-domain");
+    if (inp) inp.value = s.domain || "";
   } catch (e) {
     el.className = "";
     el.innerHTML = '<span style="color: var(--ds-accent-danger-ink);">Failed to load E2B key status: ' + escHtml(e.message) + "</span>";
+    if (domainEl) {
+      domainEl.className = "";
+      domainEl.textContent = "";
+    }
   }
 }
 
@@ -4029,8 +4057,39 @@ async function kaiE2bClear(btn) {
   }
 }
 
+async function kaiE2bDomainSave(btn) {
+  const inp = document.getElementById("kai-e2b-domain");
+  const domain = inp ? inp.value.trim() : "";
+  btn.disabled = true;
+  try {
+    const r = await fetch(KAI_E2B_DOMAIN_API, {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ domain }),
+    });
+    if (r.status === 422) {
+      const body = await r.json().catch(() => ({}));
+      showBanner(typeof body.detail === "string" ? body.detail : "That is not a valid E2B domain.", "error");
+      return;
+    }
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    showBanner(
+      (domain ? "E2B domain saved." : "E2B domain cleared.") +
+        " It takes effect after the operator runs agnes-kai-e2b-key-sync.sh apply on the server, or at the next boot.",
+      "success",
+    );
+  } catch (e) {
+    showBanner("Failed to save the E2B domain: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    kaiE2bStatusLoad();
+  }
+}
+
 document.getElementById("kai-e2b-save-btn").addEventListener("click", (e) => kaiE2bSave(e.currentTarget));
 document.getElementById("kai-e2b-clear-btn").addEventListener("click", (e) => kaiE2bClear(e.currentTarget));
+document.getElementById("kai-e2b-domain-save-btn").addEventListener("click", (e) => kaiE2bDomainSave(e.currentTarget));
 
 // ════════════════════════════════════════════════════════════════════════
 // External SSO sign-in — runtime DB config (design 2026-08-28). Status +

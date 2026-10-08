@@ -1056,6 +1056,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/observability/otlp-test": "observability.otlp_test",
     "PUT /api/admin/kai/e2b-key": "kai.e2b_key.set",
     "DELETE /api/admin/kai/e2b-key": "kai.e2b_key.clear",
+    "PUT /api/admin/kai/e2b-domain": "instance_config.update",
 }
 
 

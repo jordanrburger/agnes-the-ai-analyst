@@ -263,7 +263,9 @@ When the Cloud chat provider is `kai-agent` and its engine secret is set,
 there to store it in the secrets vault; it is never shown again. The key takes
 effect after the operator runs `agnes-kai-e2b-key-sync.sh apply` on the server
 or at the next server boot. The apply restarts only the Kai engine and
-interrupts any turns running at that moment.
+interrupts any turns running at that moment. The **E2B domain** field in the
+same panel sets the E2B domain the key's team lives on (leave it empty for the
+default `e2b.dev`; EU teams use `e2b-juliett.dev`) and takes effect the same way.
 
 To send the instance's traces (model calls, agent turns) to your own
 OpenTelemetry collector, enter its address under **Trace export (OTLP)**

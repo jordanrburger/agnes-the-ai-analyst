@@ -7,6 +7,7 @@ AGNES_DIR="${AGNES_DIR:-/opt/agnes}"
 KAI_ENV_FILE="${KAI_ENV_FILE:-$AGNES_DIR/kai-agent/.env}"
 BEGIN_MARK="# BEGIN agnes-vault-e2b-key"
 END_MARK="# END agnes-vault-e2b-key"
+DOMAIN_SHAPE='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
 
 say() { echo "agnes-kai-e2b-key-sync: $*" >&2; }
 env_get() { grep -m1 -E "^$1=" "$AGNES_DIR/.env" 2>/dev/null | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//" || true; }
@@ -31,6 +32,18 @@ read_key() {
     KEY="$out"
 }
 
+read_domain() {
+    local out rc=0
+    out=$(dc "$@" exec -T app python -m scripts.kai_e2b_key domain) || rc=$?
+    if [ "$rc" -eq 3 ]; then DOMAIN=""; return 0; fi
+    if [ "$rc" -ne 0 ]; then return 1; fi
+    if [ "${#out}" -gt 253 ] || ! [[ "$out" =~ $DOMAIN_SHAPE ]]; then
+        say "the instance config holds a malformed E2B domain; ignoring it"
+        return 1
+    fi
+    DOMAIN="$out"
+}
+
 write_block() {
     local tmp
     tmp=$(mktemp "$KAI_ENV_FILE.XXXXXX")
@@ -46,6 +59,9 @@ write_block() {
         else
             printf 'E2B_API_KEY=not-configured\n'
         fi
+        if [ -n "$DOMAIN" ]; then
+            printf 'E2B_DOMAIN=%s\n' "$DOMAIN"
+        fi
         printf '%s\n' "$END_MARK"
     } >> "$tmp"
     mv "$tmp" "$KAI_ENV_FILE"
@@ -60,17 +76,26 @@ build_template() {
 }
 
 KEY=""
+DOMAIN=""
 case "$MODE" in
     boot)
         if ! read_key "$@"; then
             KEY=""
             say "WARN: could not read the E2B key from the vault; the engine starts without E2B"
         fi
+        if ! read_domain "$@"; then
+            DOMAIN=""
+            say "WARN: could not read the E2B domain; the engine starts with the deployment's E2B domain"
+        fi
         write_block
         ;;
     apply)
         if ! read_key "$@"; then
             say "could not read the E2B key from the vault; nothing changed"
+            exit 1
+        fi
+        if ! read_domain "$@"; then
+            say "could not read the E2B domain; nothing changed"
             exit 1
         fi
         write_block

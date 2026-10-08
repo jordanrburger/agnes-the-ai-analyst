@@ -3836,6 +3836,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/kai/e2b-domain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set E2B Domain */
+        put: operations["set_e2b_domain_api_admin_kai_e2b_domain_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/kai/e2b-key": {
         parameters: {
             query?: never;
@@ -34457,6 +34474,11 @@ export interface components {
             /** Would Publish */
             would_publish: boolean;
         };
+        /** E2bDomainBody */
+        E2bDomainBody: {
+            /** Domain */
+            domain: string;
+        };
         /** E2bKeyBody */
         E2bKeyBody: {
             /** Value */
@@ -34464,6 +34486,8 @@ export interface components {
         };
         /** E2bKeyStatus */
         E2bKeyStatus: {
+            /** Domain */
+            domain: string;
             /** Has Value */
             has_value: boolean;
         };
@@ -51772,6 +51796,53 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_e2b_domain_api_admin_kai_e2b_domain_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["E2bDomainBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             204: {

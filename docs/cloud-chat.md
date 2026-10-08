@@ -1400,6 +1400,13 @@ entering or changing the key, the operator applies it with
 VM): it rebuilds the template when the backend is `e2b` and recreates only the
 engine container. The recreate interrupts the turns in flight: Docker stops the
 engine after 10 s, so a long turn ends without the engine's restart notice.
+The same panel holds the **E2B domain** (`kai.e2b_domain` in the writable
+instance config overlay, not the vault): the boot and `apply` write it as
+`E2B_DOMAIN` into the same managed block, which the boot appends after the
+deployment's `kai_agent_env`, so it wins over an `E2B_DOMAIN` set there. Empty
+leaves the deployment's value in place (or E2B's default `e2b.dev`). The key
+must belong to a team on that domain (EU teams use `e2b-juliett.dev`);
+otherwise the first sandbox turn answers 401.
 Change the key outside working hours. A key from a different E2B team cannot
 reach the sandboxes created under the old one, so chats whose sandbox lives in
 the old team lose it. Without a key, the boot writes the placeholder

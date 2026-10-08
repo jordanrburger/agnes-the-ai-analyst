@@ -38,10 +38,25 @@ def _set() -> int:
     return 0
 
 
+def _domain() -> int:
+    try:
+        value = kai_e2b_key.validate_domain(kai_e2b_key.read_domain())
+    except kai_e2b_key.InvalidE2bDomain:
+        print("kai_e2b_key: the configured E2B domain is malformed", file=sys.stderr)
+        return 1
+    except Exception:
+        print("kai_e2b_key: could not read the instance config", file=sys.stderr)
+        return 1
+    if not value:
+        return 3
+    sys.stdout.write(value)
+    return 0
+
+
 def main(argv: list[str]) -> int:
-    commands = {"get": _get, "set": _set}
+    commands = {"get": _get, "set": _set, "domain": _domain}
     if len(argv) != 1 or argv[0] not in commands:
-        print("usage: python -m scripts.kai_e2b_key get|set", file=sys.stderr)
+        print("usage: python -m scripts.kai_e2b_key get|set|domain", file=sys.stderr)
         return 64
     return commands[argv[0]]()
 
