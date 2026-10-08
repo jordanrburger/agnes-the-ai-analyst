@@ -18211,24 +18211,6 @@
         "title": "DelegateRequest",
         "type": "object"
       },
-      "Deleted": {
-        "properties": {
-          "deleted": {
-            "title": "Deleted",
-            "type": "boolean"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "deleted"
-        ],
-        "title": "Deleted",
-        "type": "object"
-      },
       "DeletedCount": {
         "properties": {
           "deleted": {
@@ -104794,14 +104776,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Deleted"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {

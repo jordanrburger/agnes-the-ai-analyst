@@ -372,8 +372,9 @@ def test_an_update_or_handled_item_can_be_deleted_but_work_waiting_on_you_cannot
     refused = c.delete(f"{_BASE}/{request}", headers=h)
     assert refused.status_code == 409
     assert "still needs you" in refused.json()["detail"]
-    assert c.delete(f"{_BASE}/{mention}", headers=h).json() == {"id": mention, "deleted": True}
-    assert c.delete(f"{_BASE}/{decided}", headers=h).status_code == 200
+    deleted = c.delete(f"{_BASE}/{mention}", headers=h)
+    assert deleted.status_code == 204 and deleted.content == b""
+    assert c.delete(f"{_BASE}/{decided}", headers=h).status_code == 204
     assert c.delete(f"{_BASE}/{mention}", headers=h).status_code == 404
     assert [i["id"] for i in c.get(_BASE, headers=h).json()["items"]] == [request]
 
