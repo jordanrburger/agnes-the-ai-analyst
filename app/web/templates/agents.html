@@ -270,6 +270,35 @@
   .aa-kv--block { flex-direction: column; gap: 4px; }
   .aa-pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--ds-font-mono); font-size: 12px; color: var(--ds-text-primary); max-height: 220px; overflow: auto; }
   .aa-offscreen { position: fixed; left: -9999px; top: 0; }
+  /* Shared agents: warning chip on a card, and the read-only About page. */
+  .ag-card-warnrow { display: flex; flex-wrap: wrap; gap: 6px; position: relative; z-index: 1; pointer-events: none; }
+  .ag-warn-chip { display: inline-block; max-width: 100%; padding: 0 8px; border-radius: var(--ds-radius-pill); background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); border: 1px solid var(--ds-accent-warn-line); font-size: 11.5px; font-weight: 600; line-height: 18px; }
+  .ag-abt { max-width: 760px; margin: 0 auto; padding: 4px 28px 48px; display: flex; flex-direction: column; gap: 16px; }
+  body.ag-building .ag-abt { padding-top: 18px; }
+  .ag-abt-via { margin: 0; font-size: 14px; color: var(--ds-text-primary); }
+  .ag-abt-who { margin: -10px 0 0; }
+  .ag-abt-muted { color: var(--ds-text-muted); font-size: 13px; }
+  .ag-abt-p { margin: 0 0 6px; font-size: 14px; color: var(--ds-text-secondary); line-height: 1.5; overflow-wrap: anywhere; }
+  p.ag-abt-muted { margin: 0; }
+  .ag-abt-sec { border-top: 1px solid var(--ds-border); padding-top: 14px; }
+  .ag-abt-h { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
+  .ag-abt-reach { display: flex; flex-direction: column; gap: 10px; }
+  .ag-abt-reach-row { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; font-size: 13.5px; color: var(--ds-text-primary); }
+  .ag-abt-reach-k { font-weight: 600; color: var(--ds-text-secondary); }
+  .ag-abt-reach-v { overflow-wrap: anywhere; line-height: 1.5; }
+  .ag-abt-callout { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); border: 1px solid var(--ds-accent-warn-line); border-radius: 10px; padding: 10px 14px; font-size: 13.5px; line-height: 1.45; }
+  .ag-abt-callout-t { font-weight: 600; }
+  .ag-abt-callout-b { margin-top: 2px; }
+  ul.ag-abt-callout-b { margin: 6px 0 0; padding-left: 18px; }
+  .ag-abt-details { border-top: 1px solid var(--ds-border); padding-top: 14px; }
+  .ag-abt-details summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
+  .ag-abt-instr { margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: 13px; line-height: 1.55; color: var(--ds-text-secondary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: 10px; padding: 12px 14px; }
+  .ag-abt-pv { height: 520px; max-height: 70vh; border: 1px solid var(--ds-border); border-radius: 14px; overflow: hidden; background: var(--ds-surface); }
+  @media (max-width: 600px) {
+    .ag-abt { padding: 12px 16px 40px; }
+    .ag-abt-reach-row { grid-template-columns: 1fr; gap: 2px; }
+    body.ag-building .ag-build-head { padding: 12px 16px; }
+  }
 </style>
 {% endblock %}
 
@@ -334,7 +363,9 @@
 {% if wallet_spending is defined and wallet_spending %}<script type="application/json" id="ag-wallet-data">{{ wallet_spending | tojson }}</script>{% endif %}
 <script type="application/json" id="ag-limits-data">{{ (daily_spend_limit if daily_spend_limit is defined else none) | tojson }}</script>
 
-<script type="application/json" id="ag-viewer">{{ {'is_admin': (true if (session and session.user and session.user.is_admin) else false)} | tojson }}</script>
+{# `chat_enabled` / `can_chat` drive the recipient side: a shared agent's Chat
+   and Preview are only offered when this person can actually talk to it. #}
+<script type="application/json" id="ag-viewer">{{ {'is_admin': (true if (session and session.user and session.user.is_admin) else false), 'chat_enabled': (true if chat_enabled else false), 'can_chat': (true if can_chat_here else false)} | tojson }}</script>
 
 <div id="ag-list-view"></div>
 <div id="ag-builder-view" hidden></div>
@@ -397,7 +428,12 @@
   var pluginsErr = false;
   var connSources = null;
   var connErr = false;
-  var IS_ADMIN = !!(JSON.parse(document.getElementById('ag-viewer').textContent || '{}').is_admin);
+  var VIEWER = JSON.parse(document.getElementById('ag-viewer').textContent || '{}');
+  var IS_ADMIN = !!VIEWER.is_admin;
+  /* Web chat on this instance / granted to one of this person's groups. Absent
+     keys read as "can chat" so a stale template never hides the action. */
+  var CHAT_ENABLED = VIEWER.chat_enabled !== false;
+  var CAN_CHAT = VIEWER.can_chat !== false;
   var query = { knowledge: '', capabilities: '' };  // picker search text
   var picker = null;            // null | 'knowledge' | 'capabilities' — open picker modal
 
@@ -797,6 +833,51 @@
       (ownerName ? 'Owned by ' + esc(ownerName) : 'Shared with you') + '</span>';
   }
 
+  /* ── Recipient side ──
+     A row the caller does not own (`mine === false`) reached them through a
+     group grant. These helpers read only `card.ownership` (owner_name,
+     owner_active, via_groups, via_everyone) and degrade when a field is
+     absent: no via_* at all simply means no "via" part. */
+  function isRecipient(a) { return !!a && a.mine === false; }
+  function ownerLabel(a) {
+    var o = cardOf(a).ownership || {};
+    if (!o.owner_name) return '';
+    return o.owner_name + (o.owner_active === false ? ' (deactivated)' : '');
+  }
+  function ownerFirstName(a) {
+    var n = ((cardOf(a).ownership || {}).owner_name || '').trim();
+    return n ? n.split(/\s+/)[0] : 'the owner';
+  }
+  /* "Sales Ops" · "Sales Ops and Finance" · "Sales Ops +2". Null when the
+     caller has it through no named group. */
+  function viaGroupsText(a) {
+    var names = (((cardOf(a).ownership || {}).via_groups) || []).map(function (g) { return g && g.name; }).filter(Boolean);
+    if (!names.length) return null;
+    if (names.length === 1) return names[0];
+    if (names.length === 2) return names[0] + ' and ' + names[1];
+    return names[0] + ' +' + (names.length - 1);
+  }
+  function viaEveryone(a) { return !!(cardOf(a).ownership || {}).via_everyone; }
+  /* The card's "via …" clause. A named group wins over Everyone. */
+  function viaCardText(a) {
+    var g = viaGroupsText(a);
+    if (g) return 'via ' + g;
+    return viaEveryone(a) ? 'shared with everyone' : '';
+  }
+  function sharedMetaHtml(a) {
+    var owner = ownerLabel(a);
+    var via = viaCardText(a);
+    var items = [];
+    if (owner) items.push('<span class="ag-card-metaitem" title="Shared with you — only the owner can change it">' + esc(owner) + '</span>');
+    if (via) items.push('<span class="ag-card-metaitem">' + esc(via) + '</span>');
+    if (!items.length) items.push('<span class="ag-card-metaitem">Shared with you</span>');
+    return items.join('<span class="ag-card-metadot" aria-hidden="true">·</span>');
+  }
+  /* Can the caller start a chat with this agent from here? Chat has to be on
+     for the instance and granted to one of their groups, and there has to be
+     an address to chat with. */
+  function canChatWith(a) { return !!(a && a.slug && CHAT_ENABLED && CAN_CHAT); }
+
   function sharingSummary(a) {
     var sh = cardOf(a).sharing;
     if (!sh) return null;
@@ -895,6 +976,7 @@
   function metaLineHtml(a) {
     var card = cardOf(a);
     var items = [];
+    if (isRecipient(a)) return '<div class="ag-card-meta">' + sharedMetaHtml(a) + '</div>';
     if (card.ownership.kind === 'shared') items.push(ownedByHtml(a));
     if (card.ownership.kind === 'default') {
       items.push('<span class="ag-card-metaitem" title="Every chat is attributed to this agent">Default agent</span>');
@@ -943,8 +1025,13 @@
        is for, and an owner who wanted to change a prompt had to find the small
        footer button. Chatting keeps a footer action on every card, so nothing
        became unreachable — /chat's own agent picker is the other route to it. */
-    var ready = agents.filter(function (a) { return cardOf(a).status === 'ready'; });
-    var drafts = agents.filter(function (a) { return cardOf(a).status !== 'ready'; });
+    /* Agents a colleague built and shared in (`mine === false`) get their own
+       band — ready AND draft — and never land in the caller's own Ready or
+       Drafts: those are the caller's work, and these are not theirs to finish. */
+    var own = agents.filter(function (a) { return !isRecipient(a); });
+    var sharedIn = agents.filter(isRecipient);
+    var ready = own.filter(function (a) { return cardOf(a).status === 'ready'; });
+    var drafts = own.filter(function (a) { return cardOf(a).status !== 'ready'; });
 
     /* "New agent" is the FIRST CARD, not a button above the grid. Making a new
        agent is the same kind of act as opening an existing one — you land in the
@@ -956,7 +1043,15 @@
        Ready unconditionally would lose it on an instance whose every agent is
        still a draft. */
     var readyHtml = group('Ready', 'Click one to open its builder — Chat starts a conversation.', ready, newCard());
-    listView.innerHTML = readyHtml +
+    var sharedHtml = group('Shared with you',
+      'Built by colleagues. You can chat with them and see how they are set up; only the owner can change them.', sharedIn);
+    /* The caller owns nothing: the New agent card still has to be somewhere,
+       so it gets a band of its own after Shared with you. */
+    var soloNew = !readyHtml && !drafts.length
+      ? '<section class="ag-group"><div class="ag-group-h"><h2>Your agents</h2><p>Agents you build show up here.</p></div>' +
+        '<div class="ag-grid">' + newCard() + '</div></section>'
+      : '';
+    listView.innerHTML = readyHtml + sharedHtml + soloNew +
       // Names BOTH actions, as the Ready band's line does. A band that
       // explains only the card click, beside a band that explains its
       // footer action too, reads as though the draft card's second
@@ -1035,13 +1130,18 @@
        action rather than a dead one. The arrow is a separate, presentational
        span so the label stays the one word the vocabulary catalog knows. */
     var alt = '';
-    if (a.status === 'draft') {
+    if (isRecipient(a)) {
+      // Not theirs to edit: the one action is Chat, and only when they can chat.
+      if (canChatWith(a)) alt = '<a class="ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat<span class="ag-chat-arrow" aria-hidden="true">→</span></a>';
+    } else if (a.status === 'draft') {
       alt = a.mine === false ? ''
         : '<button type="button" class="ag-chat" data-ag-open="' + esc(a.id) + '">Edit<span class="ag-chat-arrow" aria-hidden="true">→</span></button>';
     } else if (a.slug) {
       alt = '<a class="ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat<span class="ag-chat-arrow" aria-hidden="true">→</span></a>';
     }
-    var facts = agentCounts(a);
+    // A shared card carries no footprint counts: they describe the owner's
+    // configuration, which a recipient cannot act on.
+    var facts = isRecipient(a) ? '' : agentCounts(a);
     var name = agentName(a);
     // A draft is unfinished, and the card says so as a whole: a sunken surface
     // under the pill, so the difference reads from across the room and not
@@ -1060,11 +1160,13 @@
       '</div>' +
       '<div class="ag-card-role">' + (esc(cardOf(a).role) || '<span style="color:var(--ds-text-muted)">No role yet — open to configure.</span>') + '</div>' +
       attentionLineHtml(a) +
+      (isRecipient(a) && cardOf(a).status !== 'ready'
+        ? '<div class="ag-card-warnrow"><span class="ag-status ag-status--draft">Draft · may still change</span></div>' : '') +
       withheldCardLine(a) +
-      '<div class="ag-card-foot">' +
+      ((facts || alt) ? '<div class="ag-card-foot">' +
         '<span class="ag-card-count">' + facts + '</span>' +
         '<span class="ag-card-acts">' + alt + '</span>' +
-      '</div>' +
+      '</div>' : '') +
     '</div>';
   }
 
@@ -1089,6 +1191,10 @@
     // and an agent shared with you have no menu rather than a menu of nothing
     // — the meta line under the name already says why.
     var card = cardOf(a);
+    if (isRecipient(a)) {
+      // No row menu: nothing in it is theirs to do. (A draft's chip rides its own row.)
+      return '';
+    }
     // Read off `cardOf(a).ownership.kind` — the server's own precedence — never
     // re-derived from `a.mine`/`a.is_default`, which can disagree with it for
     // a shared row. The seeded default ('default') refuses deletion with 400;
@@ -1269,6 +1375,20 @@
     if (currentId !== id) resetBuilderPanes();
     currentId = id;
     if (!(opts && opts.fromHistory)) pushBuilderUrl(id);
+    /* An agent someone else built opens as a read-only About page. It never
+       reaches the builder below: no form, no builder conversation (so no
+       `restoreConversation` and no agent-builder session request), no
+       schedules/autonomy loads — all of those are owner-only routes. */
+    var opened = agents.filter(function (x) { return x.id === id; })[0];
+    if (isRecipient(opened)) {
+      isNewAgent = false;
+      AgentAutonomy.close();
+      AgentSpending.close();
+      loadReach(opened);
+      renderBuilder();
+      window.scrollTo(0, 0);
+      return;
+    }
     isNewAgent = !!(opts && opts.isNew);
     // `opts.tab` opens straight on a pane — the draft card's Preview action,
     // which would otherwise land on Create and leave the reader to find the
@@ -1551,9 +1671,9 @@
   function withheldCardLine(a) {
     var n = (a.tools_unavailable || []).length;
     if (!n) return '';
-    return '<div class="ag-card-role ag-row-desc--warn">' +
-      (n === 1 ? '1 tool of this agent is not available to you' : n + ' tools of this agent are not available to you') +
-      '</div>';
+    return '<div class="ag-card-warnrow"><span class="ag-warn-chip">' +
+      (n === 1 ? '1 tool isn\'t available to you' : n + ' tools aren\'t available to you') +
+      '</span></div>';
   }
 
   function unknownRow(id, attr) {
@@ -2751,6 +2871,8 @@
   var preview = BuilderPreview({
     label: 'agents',
     resolveLabel: 'Saving configuration…',
+    // A recipient previews someone else's saved agent: no "your work is saved" copy.
+    readOnly: function () { var a = current(); return isRecipient(a); },
     /* Nothing picks a preview session up again, so a reload or a navigation
        archives it like Restart does. Not the builder conversation below: its
        session is re-adopted when this agent is reopened. */
@@ -3185,7 +3307,7 @@
   function resetBuilderPanes() {
     conv = []; convBusy = false; convErr = null; convDraft = ''; convFile = null; fileEpoch++;
     turnFile = null; turnOrigin = null; convOffer = null; convUndo = null; convTurnNote = null;
-    builderTab = 'create'; touched = {}; pendingSection = null;
+    builderTab = 'create'; touched = {}; pendingSection = null; aboutPreview = false;
     builderEngine.reset();
     be = builderEngine.state;
     preview.restart();
@@ -3499,12 +3621,206 @@
     if (a && host) { host.innerHTML = headActionsHtml(a); wireBuilderMenu(); }
   }
 
+  /* ── About page (agents someone else built) ──
+     Read-only, in the caller's terms: who built it, why they have it, what it
+     answers with. Nothing here writes — every mutating route behind the
+     builder is owner-scoped. Preview is the one interactive part, and it runs
+     the saved configuration (`resolveSlug` above takes the non-owner path). */
+  var aboutPreview = false;
+  var aboutReach = { id: null, state: 'idle', data: null };
+  var AREA_ORDER = ['data', 'skills', 'connections', 'memory'];
+  var AREA_LABEL = { data: 'Data', skills: 'Skills', connections: 'Connections', memory: 'Memory' };
+
+  function possessive(name) { return name + '’s'; }
+
+  function loadReach(a) {
+    var id = a.id;
+    aboutReach = { id: id, state: 'loading', data: null };
+    fetch('/api/v1/agents/' + encodeURIComponent(id) + '/reach', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (d) {
+        if (aboutReach.id !== id) return;
+        aboutReach = { id: id, state: 'ok', data: (d && !d.areas && d.data) ? d.data : d };
+        refreshReach();
+      })
+      .catch(function (err) {
+        if (aboutReach.id !== id) return;
+        console.error('agents: reach load failed', err);
+        aboutReach = { id: id, state: 'error', data: null };
+        refreshReach();
+      });
+  }
+  // In place: a re-render of the whole page would drop a Preview in progress.
+  function refreshReach() {
+    var host = document.getElementById('ag-abt-reach');
+    var a = current();
+    if (host && a) host.innerHTML = reachInnerHtml(a);
+  }
+
+  function reachAreaHtml(area, first) {
+    var items = (area.items || []).map(function (i) { return i && i.name; }).filter(Boolean);
+    var hidden = '';
+    if (area.hidden_label) hidden = String(area.hidden_label);
+    else if (area.hidden_count) hidden = area.hidden_count + (area.hidden_count === 1 ? ' item' : ' items') + ' you can’t see';
+    if (!area.open_ended && !items.length && !hidden) return '';
+    var body = '';
+    if (area.open_ended) {
+      body += '<div><strong>Everything ' + esc(first) + ' can reach</strong></div>';
+      if (items.length) body += '<div class="ag-abt-muted">Includes ' + items.map(esc).join(' · ') + '</div>';
+      if (hidden) body += '<div class="ag-abt-muted">' + esc(hidden) + '</div>';
+    } else {
+      body += '<div>' + items.map(esc).join(' · ') +
+        (hidden ? (items.length ? ' · ' : '') + '<span class="ag-abt-muted">' + esc(hidden) + '</span>' : '') + '</div>';
+    }
+    return '<div class="ag-abt-reach-row"><div class="ag-abt-reach-k">' + esc(AREA_LABEL[area.area] || area.area) + '</div>' +
+      '<div class="ag-abt-reach-v">' + body + '</div></div>';
+  }
+
+  function reachInnerHtml(a) {
+    var first = ownerFirstName(a);
+    var head = '<h3 class="ag-abt-h">It answers with ' + esc(possessive(first)) + ' access, limited to</h3>';
+    var st = aboutReach.id === a.id ? aboutReach.state : 'idle';
+    if (st === 'error') {
+      return '<section class="ag-abt-sec">' + head +
+        '<p class="ag-abt-muted" data-ag-abt-reach-error>Couldn’t load what this agent can reach. Reload to try again.</p></section>';
+    }
+    if (st !== 'ok') {
+      return '<section class="ag-abt-sec">' + head +
+        '<p class="ag-abt-muted" data-ag-abt-reach-loading>Loading…</p></section>';
+    }
+    var d = aboutReach.data || {};
+    var areas = (d.areas || []).slice().sort(function (x, y) { return AREA_ORDER.indexOf(x.area) - AREA_ORDER.indexOf(y.area); });
+    var rows = areas.map(function (ar) { return reachAreaHtml(ar, first); }).join('');
+    var out = '<section class="ag-abt-sec">' + head +
+      (rows ? '<div class="ag-abt-reach">' + rows + '</div>' : '<p class="ag-abt-muted">Nothing is attached to this agent yet.</p>') +
+      '</section>';
+    (d.acts_as_owner || []).forEach(function (c) {
+      var nm = (c && c.name) || 'A connection';
+      out += aboutCallout(esc(nm) + ' acts as ' + esc(first),
+        'Anything you change in ' + esc(nm) + ' through this agent is changed under ' + esc(possessive(first)) + ' account.', 'acts-as');
+    });
+    return out;
+  }
+
+  function aboutCallout(title, body, kind) {
+    return '<div class="ag-abt-callout" role="note" data-ag-abt-callout="' + kind + '">' +
+      '<div class="ag-abt-callout-t">' + title + '</div>' +
+      (body ? '<div class="ag-abt-callout-b">' + body + '</div>' : '') + '</div>';
+  }
+
+  /* One state callout at a time, in priority order. Chat/Preview are disabled
+     only by the last two; the buttons also carry the reason as a title. */
+  function aboutStateCallout(a) {
+    var first = ownerFirstName(a);
+    var o = cardOf(a).ownership || {};
+    if (o.owner_active === false) {
+      return aboutCallout(esc(possessive(first)) + ' account is deactivated, so this agent may stop answering.',
+        'Ask an admin who should look after it now.', 'deactivated');
+    }
+    if (cardOf(a).status !== 'ready') {
+      return aboutCallout(esc(first) + ' is still working on this agent. It may change or stop working.', '', 'draft');
+    }
+    if (!CHAT_ENABLED) {
+      return aboutCallout('Web chat is off on this instance, so nobody can talk to agents here yet.', 'An admin can turn it on.', 'chat-off');
+    }
+    if (!CAN_CHAT) {
+      return aboutCallout('None of your groups has web chat yet, so you can’t talk to this agent.',
+        'Ask an admin to add one of your groups.', 'no-chat');
+    }
+    return '';
+  }
+
+  function aboutToolsHtml(a) {
+    var list = a.tools_unavailable || [];
+    if (!list.length) return '';
+    var n = list.length;
+    var rows = list.map(function (t) {
+      return '<li>' + esc(t.source_name || 'A connection') + ' · ' + (t.name ? '<code>' + esc(t.name) + '</code>' : 'a tool') +
+        ': ' + esc(t.detail || t.reason || 'not available') + '</li>';
+    }).join('');
+    return '<div class="ag-abt-callout" role="note" data-ag-abt-callout="tools">' +
+      '<div class="ag-abt-callout-t">' + (n === 1 ? '1 tool isn’t available to you' : n + ' tools aren’t available to you') + '</div>' +
+      '<ul class="ag-abt-callout-b ag-abt-tools">' + rows + '</ul></div>';
+  }
+
+  function aboutActionsHtml(a) {
+    var blocked = !CHAT_ENABLED ? 'Web chat is off on this instance.' : (!CAN_CHAT ? 'None of your groups has web chat yet.' : '');
+    var chatOk = canChatWith(a);
+    return statusPill(a) +
+      '<button type="button" class="cc-btn" data-ag-abt-preview aria-pressed="' + aboutPreview + '"' +
+        (blocked ? ' disabled title="' + esc(blocked) + '"' : '') + '>' + (aboutPreview ? 'Hide preview' : 'Preview') + '</button>' +
+      (chatOk
+        ? '<a class="cc-btn cc-btn--primary" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat →</a>'
+        : '<button type="button" class="cc-btn cc-btn--primary" disabled' + (blocked ? ' title="' + esc(blocked) + '"' : '') + '>Chat →</button>');
+  }
+
+  function aboutPreviewHtml(a) {
+    builderTab = 'preview';
+    var parts = paneParts(a);
+    mounted = parts.mount;
+    // The tab strip stays in the DOM (hidden): renderConvPane keys off it.
+    return '<div class="ag-pane ag-abt-pv"><div class="ag-tabs" hidden></div>' + parts.above + parts.composer + '</div>';
+  }
+
+  function aboutViaLineHtml(a) {
+    var ol = ownerLabel(a) || 'a colleague';
+    var g = viaGroupsText(a);
+    if (g) return 'Shared with you by <b>' + esc(ol) + '</b> · via <b>' + esc(g) + '</b>';
+    if (viaEveryone(a)) return 'Shared with everyone by <b>' + esc(ol) + '</b>';
+    return 'Shared with you by <b>' + esc(ol) + '</b>';
+  }
+
+  function renderAbout(a) {
+    var first = ownerFirstName(a);
+    var role = (cardOf(a).role || a.role || '').trim();
+    var greeting = (a.greeting || '').trim();
+    var instr = (a.instructions || '').trim();
+    builderView.innerHTML =
+      BuilderShell.head({
+        backLabel: 'All agents',
+        title: a.name || 'Untitled',
+        titleId: 'ag-build-title',
+        actionsId: 'ag-build-actions',
+        actions: aboutActionsHtml(a),
+      }) +
+      '<div class="ag-abt">' +
+        '<p class="ag-abt-via">' + aboutViaLineHtml(a) + '</p>' +
+        '<p class="ag-abt-muted ag-abt-who">Only ' + esc(first) + ' can change it. Changes ' + esc(first) + ' makes reach you right away.</p>' +
+        aboutStateCallout(a) +
+        (aboutPreview ? aboutPreviewHtml(a) : '') +
+        '<section class="ag-abt-sec"><h3 class="ag-abt-h">What it does</h3>' +
+          '<p class="ag-abt-p">' + (role ? esc(role) : '<span class="ag-abt-muted">No description yet.</span>') + '</p>' +
+          (greeting ? '<p class="ag-abt-muted">Opens with: ' + esc(greeting) + '</p>' : '') +
+        '</section>' +
+        '<div id="ag-abt-reach">' + reachInnerHtml(a) + '</div>' +
+        aboutToolsHtml(a) +
+        '<details class="ag-abt-details"><summary>How it’s instructed</summary>' +
+          (instr ? '<pre class="ag-abt-instr">' + esc(instr) + '</pre>' : '<p class="ag-abt-muted">No instructions written yet.</p>') +
+        '</details>' +
+      '</div>';
+    if (aboutPreview) scrollConvToEnd();
+  }
+
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-ag-abt-preview]');
+    if (!b || b.disabled) return;
+    var a = current();
+    if (!isRecipient(a)) return;
+    aboutPreview = !aboutPreview;
+    renderAbout(a);
+    if (aboutPreview) {
+      var box = builderView.querySelector('[data-ag-comp="preview"]');
+      if (box && !box.disabled) box.focus();
+    }
+  });
+
   function renderBuilder() {
     var a = current();
     if (!a) { renderList(); return; }
     setPageHead(false);
     listView.hidden = true;
     builderView.hidden = false;
+    if (isRecipient(a)) { renderAbout(a); return; }
     /* A full rebuild replaces the panel node, so the reader's place in the
        configuration column is restored around it — otherwise picking a tone
        two thirds of the way down throws you back to the top. */
