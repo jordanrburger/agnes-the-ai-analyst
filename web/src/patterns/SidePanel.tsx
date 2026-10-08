@@ -1,4 +1,5 @@
-import { Sheet } from '@keboola/design'
+import { Button, Sheet } from '@keboola/design'
+import { X } from '@keboola/design/icons'
 import { useRef, type ReactNode } from 'react'
 
 export interface SidePanelProps {
@@ -8,6 +9,9 @@ export interface SidePanelProps {
   subtitle?: ReactNode
   children: ReactNode
   footer?: ReactNode
+  /** A mark that leads the title and subtitle (a kind tile, an avatar). Gives the header its
+      own bottom hairline; without it the stock sheet header is used. */
+  lead?: ReactNode
   size?: 'default' | 'wide'
 }
 
@@ -27,6 +31,7 @@ export function SidePanel({
   subtitle,
   children,
   footer,
+  lead,
   size = 'default',
 }: SidePanelProps) {
   const openerRef = useRef<HTMLElement | null>(null)
@@ -48,7 +53,23 @@ export function SidePanel({
           openerRef.current?.focus()
         }}
       >
-        <Sheet.Header title={title} description={subtitle} />
+        {lead ? (
+          <div className="side-panel__lead">
+            {lead}
+            <div className="side-panel__lead-text">
+              <Sheet.Title className="side-panel__lead-title">{title}</Sheet.Title>
+              {subtitle && <div className="side-panel__lead-sub">{subtitle}</div>}
+            </div>
+            <Sheet.Close asChild>
+              <Button variant="invisible" size="icon-sm">
+                <X />
+                <span className="tw:sr-only">Close</span>
+              </Button>
+            </Sheet.Close>
+          </div>
+        ) : (
+          <Sheet.Header title={title} description={subtitle} />
+        )}
         <Sheet.Body>{children}</Sheet.Body>
         {footer && <Sheet.Footer>{footer}</Sheet.Footer>}
       </Sheet.Content>

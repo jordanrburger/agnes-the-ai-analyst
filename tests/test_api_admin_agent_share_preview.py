@@ -103,6 +103,43 @@ def test_attached_items_are_typed_and_described(world):
     assert {"new_for_group", "can_change_data"} <= set(body["flags"])
 
 
+def _connection_item(world):
+    return next(i for i in _get(world, world["sales"]).json()["items"] if i["type"] == "connection")
+
+
+def test_connection_carries_its_catalog_logo(world):
+    # An instance-local URL is not in the catalog: no slug, so the SPA falls back to a monogram.
+    conn = _connection_item(world)
+    assert conn["catalog_slug"] is None
+    assert conn["has_icon"] is False
+    # Registered at a catalog endpoint with a shipped logo.
+    mcp_sources_repo().upsert(
+        id=world["source_id"], name="Slack", transport="http", url="https://mcp.slack.com/mcp/",
+        auth_method="bearer", scope="per_user",
+    )
+    conn = _connection_item(world)
+    assert conn["catalog_slug"] == "slack"
+    assert conn["has_icon"] is True
+    # Non-connection rows never carry one.
+    pkg = next(i for i in _get(world, world["sales"]).json()["items"] if i["type"] == "data_package")
+    assert pkg["catalog_slug"] is None
+    assert pkg["has_icon"] is False
+
+
+def test_connection_in_the_catalog_without_a_logo_says_so(world, monkeypatch):
+    from src import mcp_catalog
+
+    entry = {**mcp_catalog.load_catalog()[0], "slug": "no-such-logo-xyz", "endpoint": "https://logo-less.example.com/mcp"}
+    monkeypatch.setattr(mcp_catalog, "load_catalog", lambda: [entry])
+    mcp_sources_repo().upsert(
+        id=world["source_id"], name="Tracker", transport="http", url="https://logo-less.example.com/mcp",
+        auth_method="bearer", scope="per_user",
+    )
+    conn = _connection_item(world)
+    assert conn["catalog_slug"] == "no-such-logo-xyz"
+    assert conn["has_icon"] is False
+
+
 def test_group_has_reflects_an_existing_grant(world):
     resource_grants_repo().create(world["sales"], "data_package", world["pkg"], assigned_by="dana")
     body = _get(world, world["sales"]).json()

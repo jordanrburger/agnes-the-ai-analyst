@@ -242,7 +242,7 @@ describe('Agents → Requests tab', () => {
       },
       '/admin/agents/requests#request-r2',
     )
-    expect(await screen.findByText('Let everyone use “Pipeline notes”?')).toBeInTheDocument()
+    expect(await screen.findByText('Let everyone use Pipeline notes?')).toBeInTheDocument()
   })
 
   it('approves a named group from the review and tells the admin', async () => {
@@ -261,7 +261,7 @@ describe('Agents → Requests tab', () => {
     })
     const [, , finance] = (await waitingRows()) as HTMLElement[]
     await userEvent.click(within(finance!).getByText('12 people'))
-    await userEvent.click(await screen.findByRole('button', { name: 'Approve for Finance' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Approve…' }))
     const confirm = await screen.findByRole('dialog', { name: 'Approve for Finance?' })
     await userEvent.click(within(confirm).getByRole('button', { name: 'Approve' }))
     expect(

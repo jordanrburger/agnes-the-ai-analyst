@@ -38521,6 +38521,17 @@
             ],
             "title": "Can Change Data"
           },
+          "catalog_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Slug"
+          },
           "detail": {
             "anyOf": [
               {
@@ -38542,6 +38553,11 @@
               }
             ],
             "title": "Group Has"
+          },
+          "has_icon": {
+            "default": false,
+            "title": "Has Icon",
+            "type": "boolean"
           },
           "href": {
             "anyOf": [

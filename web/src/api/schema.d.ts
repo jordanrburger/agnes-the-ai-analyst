@@ -41615,10 +41615,17 @@ export interface components {
             area: "data" | "skills" | "connections" | "memory";
             /** Can Change Data */
             can_change_data?: boolean | null;
+            /** Catalog Slug */
+            catalog_slug?: string | null;
             /** Detail */
             detail?: string | null;
             /** Group Has */
             group_has?: boolean | null;
+            /**
+             * Has Icon
+             * @default false
+             */
+            has_icon: boolean;
             /** Href */
             href?: string | null;
             /** Id */

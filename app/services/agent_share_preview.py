@@ -25,11 +25,17 @@ feeds ``None`` (or the area in ``unresolved_areas``) and never fails the call.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from src import mcp_catalog
+
 logger = logging.getLogger(__name__)
+
+#: Where the MCP catalog's logos ship (same directory the admin catalog reads).
+_CATALOG_ICON_DIR = Path(__file__).resolve().parents[1] / "web" / "static" / "icons" / "mcp"
 
 #: Rows listed per area when it opens up to everything the owner can reach.
 EVERYTHING_CAP = 50
@@ -108,6 +114,11 @@ class SharePreviewItem(BaseModel):
     #: a tool grant and visibility of the source)? ``None`` when it cannot be
     #: checked, or when the request is for Everyone.
     group_has: bool | None = None
+    #: Connections only: the MCP catalog entry the source's URL matches, so the
+    #: SPA can show its logo. ``None`` for a source that is not in the catalog.
+    catalog_slug: str | None = None
+    #: Whether a logo file ships for ``catalog_slug``.
+    has_icon: bool = False
 
 
 class SharePreview(BaseModel):
@@ -445,7 +456,10 @@ def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, i
         name, detail, href = _describe(item_type, item_id, lk)
         acts: bool | None = None
         change: bool | None = None
+        catalog_slug: str | None = None
         if item_type == "connection":
+            match = mcp_catalog.match_catalog_entry((lk.sources.get(item_id) or {}).get("url"))
+            catalog_slug = match["slug"] if match else None
             count = len(tools_by_source.get(item_id, []))
             acts = _acts_as_owner(item_id)
             parts = [_plural(count, "tool", "tools") if count else "No tools you can use through it"]
@@ -466,16 +480,16 @@ def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, i
                 "acts_as_owner": acts,
                 "can_change_data": change,
                 "group_has": _group_has(item_type, item_id),
+                "catalog_slug": catalog_slug,
+                "has_icon": bool(catalog_slug) and (_CATALOG_ICON_DIR / f"{catalog_slug}.svg").is_file(),
             }
         )
 
     other_access: list[str] = []
     if authority is not None:
+        # Not listed: the agent's own usage records (internal tables, row-filtered
+        # to the agent). Every agent has them, so they never change a decision.
         other_access = [label for rt, label in _OTHER_ACCESS_LABELS.items() if authority.get(rt)]
-        from app.auth.session_principal import AgentPrincipal
-
-        if getattr(AgentPrincipal, "internal_tables_reachable", False):
-            other_access.append("its own usage records")
 
     state = _owner_state(owner, owner_read_ok)
     flags: list[str] = []

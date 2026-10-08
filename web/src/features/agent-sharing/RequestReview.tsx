@@ -1,21 +1,45 @@
-import { Badge, Button, ButtonInline } from '@keboola/design'
+import { Avatar, Button, Collapsible, StatusDot, Tooltip, TooltipProvider } from '@keboola/design'
+import {
+  ArrowUpRight,
+  ChevronRight,
+  CirclePlus,
+  Globe,
+  History as HistoryIcon,
+  KeyRound,
+  Maximize2,
+  PenLine,
+  TriangleAlert,
+  UserRound,
+} from '@keboola/design/icons'
 import type { UseQueryResult } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
-import { FactList, Note, SidePanel, StateView } from '../../patterns'
-import { History, Section, ShareLine, reachSummary } from '../admin-agents/AgentPanel'
+import { useId, type ReactNode } from 'react'
+import { KindTile, Note, SidePanel, StateView, type KindTileProps } from '../../patterns'
+import { McpIcon } from '../mcp-sources/McpIcon'
+import { History, ShareLine, reachSummary } from '../admin-agents/AgentPanel'
 import { firstName, ownerLabel, type PendingActions } from '../admin-agents/PendingBlock'
 import type { AgentShareHistory, SharePreview, SharePreviewItem } from '../admin-agents/types'
 import { formatDay } from '../admin-agents/format'
 import { STALE_CLASS } from './RequestList'
 import {
+  AREA_LABEL,
+  agoText,
+  areaBlocks,
+  attentionRows,
+  metaParts,
+  newMeter,
+  possessive,
+  type AttentionIcon,
+  type AttentionRow,
+} from './reviewModel'
+import {
   ageText,
+  askedByOwner,
   askerName,
   audienceName,
   isStale,
   ownerIsGone,
   peopleCount,
   peopleIn,
-  requestChips,
   waitingMs,
   type ShareRequest,
 } from './requests'
@@ -35,119 +59,195 @@ export interface RequestReviewProps {
   dialogs: ReactNode
 }
 
-type Area = SharePreview['everything_areas'][number]
-const AREAS: readonly Area[] = ['data', 'skills', 'connections', 'memory']
+type ItemKind = KindTileProps['kind']
 
-const TYPE_LABEL: Record<SharePreviewItem['type'], string> = {
-  data_package: 'Data package',
-  collection: 'Collection',
-  table: 'Table',
-  memory_domain: 'Memory',
-  skill: 'Skill',
-  connection: 'Connection',
+/** The kind mark behind each item type; connections carry their own logo instead. */
+const KIND_FOR_TYPE: Record<Exclude<SharePreviewItem['type'], 'connection'>, ItemKind> = {
+  data_package: 'data',
+  table: 'data',
+  collection: 'library',
+  memory_domain: 'memory',
+  skill: 'skill',
+}
+
+/** Kinds for the “also uses its owner’s access to” chips, where one fits. */
+const KIND_FOR_ACCESS: Record<string, ItemKind> = {
+  'other agents': 'agent',
+  'store items': 'skill',
 }
 
 const OWNER_STATE_LABEL: Record<string, string> = {
-  active: 'active',
-  deactivated: 'deactivated',
-  missing: 'account removed',
-  system: 'system account',
+  active: 'Active',
+  deactivated: 'Deactivated',
+  missing: 'Account removed',
+  system: 'System account',
 }
 
-interface Chip {
-  label: string
-  color: 'red' | 'amber-inverse' | 'gray-inverse' | 'blue-inverse'
+const ATTENTION_ICON: Record<AttentionIcon, ReactNode> = {
+  key: <KeyRound aria-hidden />,
+  plus: <CirclePlus aria-hidden />,
+  globe: <Globe aria-hidden />,
+  grow: <Maximize2 aria-hidden />,
+  pencil: <PenLine aria-hidden />,
+  person: <UserRound aria-hidden />,
+  draft: <TriangleAlert aria-hidden />,
 }
 
-/** The things to weigh before deciding, as chips. From the preview once it is
-    there; until then (or if it fails) from what the inventory already knows. */
-function flagChips(item: ShareRequest, preview: SharePreview | undefined): Chip[] {
-  const owner = firstName(item.row.owner_name)
-  const target = audienceName(item.request)
-  if (!preview) {
-    const chips = requestChips(item.row, item.request)
-    return [
-      ...chips.risk.map((label) => ({ label, color: 'red' as const })),
-      ...chips.caution.map((label) => ({ label, color: 'amber-inverse' as const })),
-    ]
-  }
-  const labels: Record<string, Chip> = {
-    everyone: { label: 'Everyone', color: 'red' },
-    all_data: { label: `All of ${owner}’s data`, color: 'red' },
-    all_connections: { label: `All of ${owner}’s connections`, color: 'red' },
-    acts_as_owner: { label: `Acts as ${owner}`, color: 'red' },
-    can_change_data: { label: 'Can change data', color: 'red' },
-    draft: { label: 'Draft', color: 'amber-inverse' },
-    owner_deactivated: { label: 'Owner deactivated', color: 'red' },
-    new_for_group: { label: `New for ${target}`, color: 'blue-inverse' },
-  }
-  return preview.flags.flatMap((flag) => labels[flag] ?? [])
-}
-
-function FlagStrip({ chips }: { chips: Chip[] }) {
-  if (chips.length === 0) return null
+/** The things to weigh before deciding: a fact and what it means, one per row. */
+function Attention({ rows }: { rows: AttentionRow[] }) {
+  if (rows.length === 0) return null
   return (
-    <div className="tw:flex tw:flex-wrap tw:gap-1" data-testid="review-flags">
-      {chips.map((c) => (
-        <Badge key={c.label} variant="pill" color={c.color}>
-          {c.label}
-        </Badge>
+    <ul className="rv-attn" data-testid="review-flags">
+      {rows.map((row) => (
+        <li key={row.id} className="rv-attn__row" data-tone={row.tone}>
+          {ATTENTION_ICON[row.icon]}
+          <div>
+            <div>{row.title}</div>
+            {row.detail && <div className="rv-attn__detail">{row.detail}</div>}
+          </div>
+        </li>
       ))}
-    </div>
+    </ul>
   )
 }
 
-function ItemRow({
+function Mark({ item }: { item: SharePreviewItem }) {
+  if (item.type === 'connection')
+    return (
+      <McpIcon
+        slug={item.catalog_slug}
+        name={item.name}
+        size={32}
+        hasIcon={item.has_icon ?? false}
+      />
+    )
+  return <KindTile kind={KIND_FOR_TYPE[item.type]} size={32} />
+}
+
+/** “New” / “Has it” for the requested group; nothing when the group says nothing. */
+function statusFor(
+  item: SharePreviewItem,
+  everyone: boolean,
+): { label: string; fresh: boolean } | null {
+  if (item.group_has === false) return { label: 'New', fresh: true }
+  if (item.group_has === true) return { label: 'Has it', fresh: false }
+  // Memory grants are not listed per group, so this is an honest “unknown”.
+  if (item.type === 'memory_domain' && !everyone) return { label: 'Can’t tell', fresh: false }
+  return null
+}
+
+function Status({ id, status }: { id: string; status: { label: string; fresh: boolean } }) {
+  return (
+    <span id={id} className="rv-status" data-fresh={status.fresh ? '' : undefined}>
+      <StatusDot status={status.fresh ? 'info' : 'neutral'} />
+      {status.label}
+    </span>
+  )
+}
+
+function ManifestRow({
   item,
-  target,
   owner,
+  everyone,
 }: {
   item: SharePreviewItem
-  target: string
   owner: string
+  everyone: boolean
 }) {
-  const pills: Chip[] = []
-  if (item.group_has === true)
-    pills.push({
-      label: `${target} ${item.type === 'connection' ? 'can already use' : 'already has'} this`,
-      color: 'gray-inverse',
-    })
-  if (item.group_has === false) pills.push({ label: `New for ${target}`, color: 'blue-inverse' })
-  if (item.acts_as_owner) pills.push({ label: `Acts as ${owner}`, color: 'red' })
-  if (item.can_change_data) pills.push({ label: 'Can change data', color: 'red' })
-  return (
-    <li className="tw:flex tw:items-start tw:justify-between tw:gap-3" data-testid="share-item">
-      <div className="tw:flex tw:min-w-0 tw:flex-col">
-        <small className="tw:uppercase tw:tracking-wide tw:text-muted-foreground">
-          {TYPE_LABEL[item.type]}
-        </small>
-        {item.href ? (
-          <a className="tw:font-medium" href={item.href}>
-            {item.name}
-          </a>
-        ) : (
-          <span className="tw:font-medium">{item.name}</span>
-        )}
-        {item.detail && <small className="tw:text-muted-foreground">{item.detail}</small>}
-      </div>
-      {pills.length > 0 && (
-        <div className="tw:flex tw:shrink-0 tw:flex-wrap tw:justify-end tw:gap-1">
-          {pills.map((p) => (
-            <Badge key={p.label} variant="pill" color={p.color}>
-              {p.label}
-            </Badge>
-          ))}
+  const id = useId()
+  const meta = metaParts(item)
+  const tags: ReactNode[] = []
+  if (item.acts_as_owner)
+    tags.push(
+      <span key="acts" className="rv-tag">
+        <KeyRound aria-hidden />
+        As {owner}
+      </span>,
+    )
+  if (item.can_change_data)
+    tags.push(
+      <span key="change" className="rv-tag">
+        <PenLine aria-hidden />
+        Changes data
+      </span>,
+    )
+  const status = statusFor(item, everyone)
+  const link = !!item.href
+  const body = (
+    <>
+      <Mark item={item} />
+      <div style={{ minWidth: 0 }}>
+        <div id={`${id}-n`} className="rv-it__name">
+          <span>{item.name}</span>
+          {link && <ArrowUpRight className="rv-it__go" aria-hidden />}
         </div>
+        {(meta.lead || meta.names.length > 0) && (
+          <div id={`${id}-m`} className="rv-it__meta">
+            {meta.lead}
+            {meta.names.length > 0 && ' · '}
+            {meta.names.map((n, i) => (
+              <span key={n}>
+                {i > 0 && ', '}
+                <code>{n}</code>
+              </span>
+            ))}
+            {meta.tail && ` ${meta.tail}`}
+          </div>
+        )}
+      </div>
+      {(tags.length > 0 || status) && (
+        <div className="rv-it__aside">
+          {tags}
+          {status && <Status id={`${id}-s`} status={status} />}
+        </div>
+      )}
+    </>
+  )
+  return (
+    <li data-testid="share-item">
+      {link ? (
+        <a
+          className="rv-it"
+          href={item.href ?? undefined}
+          aria-labelledby={`${id}-n`}
+          aria-describedby={`${id}-m${status ? ` ${id}-s` : ''}`}
+        >
+          {body}
+        </a>
+      ) : (
+        <div className="rv-it">{body}</div>
       )}
     </li>
   )
 }
 
+function NewMeter({ items }: { items: readonly SharePreviewItem[] }) {
+  const meter = newMeter(items)
+  if (!meter) return null
+  const pct = meter.total > 0 ? (meter.fresh / meter.total) * 100 : 0
+  return (
+    <Tooltip
+      tooltip="How many of the things listed below the group doesn’t have yet."
+      triggerAsChild
+    >
+      <span className="rv-meter">
+        <span aria-hidden className="rv-meter__bar">
+          <i className="rv-meter__new" style={{ width: `${pct}%` }} />
+          <i className="rv-meter__rest" style={{ width: `${100 - pct}%` }} />
+        </span>
+        <span>
+          {meter.fresh} new of {meter.total}
+        </span>
+      </span>
+    </Tooltip>
+  )
+}
+
 function Preview({ item, query }: { item: ShareRequest; query: UseQueryResult<SharePreview> }) {
-  const target = audienceName(item.request)
   const owner = item.row.owner_name ? firstName(item.row.owner_name) : 'the owner'
-  const title = `What ${item.request.is_everyone ? 'everyone' : target} would get`
+  const everyone = item.request.is_everyone
   let body: ReactNode
+  let meter: ReactNode = null
   if (query.isPending) {
     body = <StateView state="loading" message="Loading what it can use…" />
   } else if (query.isError) {
@@ -155,84 +255,95 @@ function Preview({ item, query }: { item: ShareRequest; query: UseQueryResult<Sh
     body = (
       <>
         <div>{reachSummary(item.row)}</div>
-        <small className="tw:text-muted-foreground">
+        <small className="rv-muted">
           The details couldn’t be loaded, so this is the short version.
         </small>
       </>
     )
   } else {
     const preview = query.data
-    const open = new Set<string>(preview.everything_areas)
-    const unresolved = new Set<string>(preview.unresolved_areas)
-    const blocks = AREAS.map((area) => ({
-      area,
-      rows: preview.items.filter((i) => i.area === area),
-    })).filter(({ area, rows }) => rows.length > 0 || open.has(area) || unresolved.has(area))
-    const extras = (
+    const blocks = areaBlocks(preview)
+    meter = <NewMeter items={preview.items} />
+    const notes = (
       <>
         {preview.owner_only_connections.length > 0 && (
-          <small className="tw:text-muted-foreground">
+          <small className="rv-muted">
             {preview.owner_only_connections.join(', ')} can only be used by {owner}, so{' '}
             {preview.owner_only_connections.length === 1 ? 'it isn’t' : 'they aren’t'} included.
           </small>
         )}
         {preview.other_access.length > 0 && (
-          <small className="tw:text-muted-foreground">
-            It can also use {owner === 'the owner' ? 'the owner’s' : `${owner}’s`} access to{' '}
-            {preview.other_access.join(', ')}.
-          </small>
+          <div className="rv-also">
+            Also uses {possessive(owner)} access to
+            {preview.other_access.map((label) => {
+              const kind = KIND_FOR_ACCESS[label]
+              return (
+                <span key={label} className="rv-chip" data-kind={kind}>
+                  {kind && <KindTile kind={kind} size={20} />}
+                  {label}
+                </span>
+              )
+            })}
+          </div>
         )}
       </>
     )
     body =
       blocks.length === 0 ? (
-        <div className="tw:flex tw:flex-col tw:gap-2">
+        <div className="rv-body">
           <div>Nothing attached, so it reaches nothing.</div>
-          {extras}
+          {notes}
         </div>
       ) : (
-        <div className="tw:flex tw:flex-col tw:gap-4">
-          {blocks.map(({ area, rows }) => (
-            <div key={area} className="tw:flex tw:flex-col tw:gap-2" data-testid={`area-${area}`}>
-              {open.has(area) && (
-                <small className="tw:text-muted-foreground">
-                  All of {owner}’s {area}, as of today. This grows whenever {owner} gets more
-                  access.
-                </small>
-              )}
-              {unresolved.has(area) && (
-                <small className="tw:text-muted-foreground">The {area} couldn’t be listed.</small>
-              )}
-              {rows.length > 0 && (
-                <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-3 tw:p-0">
-                  {rows.map((row) => (
-                    <ItemRow
-                      key={`${row.type}:${row.id}`}
-                      item={row}
-                      target={target}
-                      owner={owner}
-                    />
-                  ))}
-                </ul>
-              )}
-              {(preview.truncated[area] ?? 0) > 0 && (
-                <small className="tw:text-muted-foreground">
-                  and {preview.truncated[area]} more
-                </small>
-              )}
-            </div>
-          ))}
-          {extras}
+        <div className="rv-body">
+          <div className="rv-man">
+            {blocks.map(({ area, rows, open, unresolved, more }) => (
+              <div key={area} className="rv-area" data-testid={`area-${area}`}>
+                <div className="rv-grp">
+                  <h4>
+                    {rows.length > 0 ? `${AREA_LABEL[area]} · ${rows.length}` : AREA_LABEL[area]}
+                  </h4>
+                  {open && (
+                    <Tooltip
+                      tooltip={`Today’s list. It grows whenever ${owner} gets more access.`}
+                      triggerAsChild
+                    >
+                      <span className="rv-grp__open">
+                        <Maximize2 aria-hidden />
+                        All of {possessive(owner)} {area}
+                      </span>
+                    </Tooltip>
+                  )}
+                </div>
+                {unresolved && <div className="rv-area__note">The {area} couldn’t be listed.</div>}
+                {rows.length > 0 && (
+                  <ul className="rv-items">
+                    {rows.map((row) => (
+                      <ManifestRow
+                        key={`${row.type}:${row.id}`}
+                        item={row}
+                        owner={owner}
+                        everyone={everyone}
+                      />
+                    ))}
+                  </ul>
+                )}
+                {more > 0 && <div className="rv-area__note">and {more} more</div>}
+              </div>
+            ))}
+          </div>
+          {notes}
         </div>
       )
   }
   return (
-    <section className="tw:flex tw:flex-col tw:gap-2">
-      <div className="tw:flex tw:flex-wrap tw:items-baseline tw:gap-x-2">
-        <h3 className="tw:m-0 tw:text-sm tw:font-semibold">{title}</h3>
-        <small className="tw:text-muted-foreground">
-          through {item.row.owner_name ? `${owner}’s` : 'the owner’s'} access
-        </small>
+    <section className="rv-section">
+      <div className="rv-sh">
+        <h3 className="rv-heading">
+          What they’d get{' '}
+          <span>through {item.row.owner_name ? `${owner}’s` : 'the owner’s'} access</span>
+        </h3>
+        {meter}
       </div>
       {body}
     </section>
@@ -249,22 +360,67 @@ function PastDeclines({ history }: { history: UseQueryResult<AgentShareHistory> 
   if (!latest) return null
   const day = formatDay(latest.at)
   return (
-    <Note tone="neutral">
-      <span className="tw:text-muted-foreground">
+    <div className="rv-prior">
+      <HistoryIcon aria-hidden />
+      <span>
         Declined for {latest.is_everyone ? 'everyone' : latest.group}
         {day ? ` on ${day}` : ''}: “{latest.note}”
         {rest.length > 0 ? ` and ${rest.length} more` : ''}
       </span>
-    </Note>
+    </div>
   )
 }
 
-function Disclosure({ title, children }: { title: string; children: ReactNode }) {
+/** A full-width folded row: the title, a hint at the answer, a chevron. */
+function Fold({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
-    <details className="tw:flex tw:flex-col tw:gap-2">
-      <summary className="tw:cursor-pointer tw:text-sm tw:font-semibold">{title}</summary>
-      <div className="tw:mt-2">{children}</div>
-    </details>
+    <Collapsible className="rv-fold">
+      <Collapsible.Trigger className="rv-fold__trigger">
+        {title}
+        <span className="rv-fold__hint">
+          {hint}
+          <ChevronRight className="rv-fold__chev" aria-hidden />
+        </span>
+      </Collapsible.Trigger>
+      <Collapsible.Content className="rv-fold__content">{children}</Collapsible.Content>
+    </Collapsible>
+  )
+}
+
+function OwnerLine({ row }: { row: ShareRequest['row'] }) {
+  const gone = ownerIsGone(row)
+  return (
+    <>
+      <Avatar
+        user={{ name: row.owner_name ?? undefined, email: row.owner_email ?? undefined }}
+        size={20}
+      />
+      <span>{ownerLabel(row)}</span>
+      <span className="rv-owner-state" data-gone={gone ? '' : undefined}>
+        <StatusDot
+          status={gone ? 'destructive' : row.owner_state === 'active' ? 'success' : 'neutral'}
+        />
+        {OWNER_STATE_LABEL[row.owner_state] ?? row.owner_state}
+      </span>
+    </>
+  )
+}
+
+/** The audience strip: who would get it. */
+function Audience({ item }: { item: ShareRequest }) {
+  const { request } = item
+  return (
+    <div className="rv-aud">
+      <div className="rv-aud__who">
+        <KindTile kind="group">
+          {request.is_everyone ? <Globe className="rv-aud__globe" aria-hidden /> : undefined}
+        </KindTile>
+        {audienceName(request)}
+      </div>
+      <small className="rv-muted rv-small">
+        {request.is_everyone ? peopleIn(request) : peopleCount(request)}
+      </small>
+    </div>
   )
 }
 
@@ -285,31 +441,46 @@ export function RequestReview({
   const owner = item ? firstName(item.row.owner_name) : ''
   const who = item?.row.owner_name ? owner : 'The owner'
   const gone = item ? ownerIsGone(item.row) : false
+  const askedMs = item ? waitingMs(item.request, now) : 0
+  const sharedWith = item?.row.shares ?? []
+  const events = history.data?.events.length
   return (
     <SidePanel
       open={item !== null}
       onOpenChange={(open) => !open && onClose()}
+      lead={<KindTile kind="agent" size={44} />}
       title={
-        item ? `Let ${item.request.is_everyone ? 'everyone' : target} use “${item.row.name}”?` : ''
+        item ? `Let ${item.request.is_everyone ? 'everyone' : target} use ${item.row.name}?` : ''
       }
       subtitle={
-        item
-          ? [
-              `Asked by ${askerName(item.row, item.request)}`,
-              `waiting ${ageText(waitingMs(item.request, now))}`,
-              peopleIn(item.request),
-            ].join(' · ')
-          : undefined
+        item && (
+          <span className="rv-asked">
+            <Avatar
+              user={
+                askedByOwner(item.row, item.request)
+                  ? {
+                      name: item.row.owner_name ?? undefined,
+                      email: item.row.owner_email ?? undefined,
+                    }
+                  : { name: undefined, email: item.request.requested_by_email ?? undefined }
+              }
+              size={20}
+            />
+            <span>
+              {askerName(item.row, item.request)} asked · {agoText(askedMs, ageText(askedMs))}
+            </span>
+          </span>
+        )
       }
       footer={
         item && (
-          <div className="tw:flex tw:w-full tw:flex-wrap tw:items-center tw:justify-between tw:gap-3">
-            <small className="tw:text-muted-foreground">
+          <div className="rv-footer">
+            <small className="rv-muted">
               {gone
                 ? 'Decline it, or leave it waiting until someone takes over the agent.'
                 : `${who} gets a notification either way.`}
             </small>
-            <div className="tw:flex tw:flex-wrap tw:gap-2">
+            <div className="rv-footer__buttons">
               <Button
                 type="button"
                 variant="outline"
@@ -324,7 +495,7 @@ export function RequestReview({
                 disabled={actions.busy || gone}
                 onClick={() => actions.onApprove(item.row, item.request, preview.data)}
               >
-                {item.request.is_everyone ? 'Approve for everyone' : `Approve for ${target}`}
+                Approve…
               </Button>
             </div>
           </div>
@@ -332,71 +503,96 @@ export function RequestReview({
       }
     >
       {item && (
-        <div className="tw:flex tw:flex-col tw:gap-6 tw:py-4">
-          <FlagStrip chips={flagChips(item, preview.data)} />
-          <PastDeclines history={history} />
-          {gone && (
-            <Note tone="warn">
-              {item.row.owner_state === 'missing'
-                ? 'The owner’s account no longer exists.'
-                : `${ownerLabel(item.row)}’s account is deactivated.`}{' '}
-              The agent can’t answer anyone until it has a new owner.
-            </Note>
-          )}
-          <Preview item={item} query={preview} />
-          <Section title="About the agent">
-            <FactList
-              facts={[
-                { label: 'Role', value: item.row.role || 'No role yet' },
-                { label: 'Status', value: item.row.status === 'ready' ? 'Ready' : 'Draft' },
-                {
-                  label: 'Owner',
-                  value: [ownerLabel(item.row), OWNER_STATE_LABEL[item.row.owner_state]]
-                    .filter(Boolean)
-                    .join(' · '),
-                  tone: gone ? 'warn' : undefined,
-                },
-              ]}
-            />
-          </Section>
-          {others.length > 0 && (
-            <Section title="Also waiting for this agent">
-              <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
-                {others.map((o) => {
-                  const ms = waitingMs(o.request, now)
-                  return (
-                    <li key={o.request.request_id}>
-                      <ButtonInline type="button" onClick={() => onSwitch(o)}>
-                        {[audienceName(o.request), peopleCount(o.request)]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </ButtonInline>{' '}
-                      <small className={isStale(ms) ? STALE_CLASS : 'tw:text-muted-foreground'}>
-                        waiting {ageText(ms)}
-                      </small>
-                    </li>
-                  )
-                })}
-              </ul>
-            </Section>
-          )}
-          <Disclosure title="Who can use it now">
-            {!item.row.shares_known ? (
-              <small>Could not be read.</small>
-            ) : item.row.shares.length === 0 ? (
-              <small>Only {owner} for now.</small>
-            ) : (
-              <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
-                {item.row.shares.map((s) => (
-                  <ShareLine key={`${s.group_id ?? s.group}`} share={s} />
-                ))}
-              </ul>
+        <TooltipProvider>
+          <div className="rv">
+            <Audience item={item} />
+            <div className="rv-section">
+              <Attention rows={attentionRows(item, preview.data)} />
+              <PastDeclines history={history} />
+              {gone && (
+                <Note tone="warn">
+                  {item.row.owner_state === 'missing'
+                    ? 'The owner’s account no longer exists.'
+                    : `${ownerLabel(item.row)}’s account is deactivated.`}{' '}
+                  The agent can’t answer anyone until it has a new owner.
+                </Note>
+              )}
+            </div>
+            <Preview item={item} query={preview} />
+            <section className="rv-section">
+              <h3 className="rv-heading">About the agent</h3>
+              <dl className="rv-dl">
+                <dt>Role</dt>
+                <dd>{item.row.role || 'No role yet'}</dd>
+                <dt>Owner</dt>
+                <dd>
+                  <OwnerLine row={item.row} />
+                </dd>
+                <dt>Status</dt>
+                <dd>{item.row.status === 'ready' ? 'Ready' : 'Draft'}</dd>
+              </dl>
+            </section>
+            {others.length > 0 && (
+              <section className="rv-section">
+                <h3 className="rv-heading">Also waiting for this agent</h3>
+                <ul className="rv-waiting">
+                  {others.map((o) => {
+                    const ms = waitingMs(o.request, now)
+                    return (
+                      <li key={o.request.request_id}>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          className="rv-wait"
+                          onClick={() => onSwitch(o)}
+                        >
+                          <span className="rv-wait__who">
+                            {[audienceName(o.request), peopleCount(o.request)]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </span>
+                          <small className={isStale(ms) ? STALE_CLASS : 'rv-muted'}>
+                            waiting {ageText(ms)}
+                          </small>
+                        </Button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
             )}
-          </Disclosure>
-          <Disclosure title="History">
-            <History query={history} ownerName={owner} />
-          </Disclosure>
-        </div>
+            <Fold
+              title="Who can use it now"
+              hint={
+                !item.row.shares_known
+                  ? 'Unknown'
+                  : sharedWith.length === 0
+                    ? `Only ${owner}`
+                    : `${sharedWith.length} ${sharedWith.length === 1 ? 'group' : 'groups'}`
+              }
+            >
+              {!item.row.shares_known ? (
+                <small>Could not be read.</small>
+              ) : sharedWith.length === 0 ? (
+                <small>Only {owner} for now.</small>
+              ) : (
+                <ul className="rv-waiting">
+                  {sharedWith.map((s) => (
+                    <ShareLine key={`${s.group_id ?? s.group}`} share={s} />
+                  ))}
+                </ul>
+              )}
+            </Fold>
+            <Fold
+              title="History"
+              hint={
+                events === undefined ? undefined : `${events} ${events === 1 ? 'event' : 'events'}`
+              }
+            >
+              <History query={history} ownerName={owner} />
+            </Fold>
+          </div>
+        </TooltipProvider>
       )}
       {dialogs}
     </SidePanel>
