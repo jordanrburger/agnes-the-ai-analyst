@@ -296,6 +296,19 @@ class JobsRepository:
         rows = self.conn.execute(sql, params).fetchall()
         return self._rows_to_dicts(rows)
 
+    def latest_clean_folder_job_start(self, kind: str, collection_id: str, folder: str) -> Optional[datetime]:
+        row = self.conn.execute(
+            "SELECT started_at FROM jobs "
+            "WHERE kind = ? AND status = 'done' "
+            "AND json_extract_string(payload_json, '$.collection_id') = ? "
+            "AND (LOWER(?) = LOWER(json_extract_string(payload_json, '$.rel_path')) "
+            "  OR starts_with(LOWER(?), LOWER(json_extract_string(payload_json, '$.rel_path')) || '/')) "
+            "AND COALESCE(TRY_CAST(json_extract_string(payload_json, '$.result.files_failed') AS INTEGER), 0) = 0 "
+            "ORDER BY started_at DESC LIMIT 1",
+            [kind, collection_id, folder, folder],
+        ).fetchone()
+        return row[0] if row else None
+
     @staticmethod
     def _escape_like(value: str) -> str:
         return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

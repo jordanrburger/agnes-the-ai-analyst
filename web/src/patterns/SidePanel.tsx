@@ -11,7 +11,10 @@ export interface SidePanelProps {
   size?: 'default' | 'wide'
 }
 
-const WIDE_STYLE = { width: 'min(46rem, 100vw)' } as const
+const PANEL_STYLE = {
+  default: { width: 'min(37.5rem, 100vw)' },
+  wide: { width: 'min(46rem, 100vw)' },
+} as const
 
 function spaPortalContainer(): HTMLElement | undefined {
   if (typeof document === 'undefined') return undefined
@@ -39,7 +42,7 @@ export function SidePanel({
       <Sheet.Content
         side="right"
         container={spaPortalContainer()}
-        style={size === 'wide' ? WIDE_STYLE : undefined}
+        style={PANEL_STYLE[size]}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           openerRef.current?.focus()

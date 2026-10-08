@@ -155,32 +155,16 @@ class TestListBundledSkills:
 # ---------------------------------------------------------------------------
 
 
-def test_extras_skill_bundled(monkeypatch):
-    """With the feature ON, the bundled data-apps skill is listed."""
+def test_data_app_skills_ship_in_the_builtin_plugin_not_the_template(monkeypatch):
     monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
     from app.chat.skills_catalog import BUNDLED_TEMPLATE_DIR, list_bundled_skills
+    from src.marketplace import _BUILTIN_CONTENT_DIR
+    from src.plugin_components import plugin_skill_entries
 
-    entries = list_bundled_skills(BUNDLED_TEMPLATE_DIR)
-    names = {s["name"] for s in entries}
-    assert "agnes-data-apps-extras" in names
-    entry = next(s for s in entries if s["name"] == "agnes-data-apps-extras")
-    assert entry["source"] == "bundled"
-    assert entry["description"]
-
-
-def test_a_feature_gated_skill_is_not_offered_when_its_feature_is_off(monkeypatch):
-    """Devin Review on #1239: the slash menu advertised a pruned skill.
-
-    This catalog reads the SHIPPED template, not the user's converged
-    workspace, so `_prune_disabled_feature_skills` deleting the skill from the
-    sandbox changed nothing here — the composer kept offering it, and invoking
-    it did nothing because the files were gone. Both now consult one gate.
-    """
-    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "0")
-    from app.chat.skills_catalog import BUNDLED_TEMPLATE_DIR, list_bundled_skills
-
-    names = {s["name"] for s in list_bundled_skills(BUNDLED_TEMPLATE_DIR)}
-    assert "agnes-data-apps-extras" not in names, "the menu offers a skill this instance does not have"
+    bundled = {s["name"] for s in list_bundled_skills(BUNDLED_TEMPLATE_DIR)}
+    assert "agnes-data-apps-extras" not in bundled
+    plugin = {n for n, _d, _p in plugin_skill_entries(_BUILTIN_CONTENT_DIR / "plugins" / "data-app-builder")}
+    assert {"agnes-data-apps-extras", "dataapp-development"} <= plugin
 
 
 def test_an_ungated_bundled_skill_is_unaffected(monkeypatch):

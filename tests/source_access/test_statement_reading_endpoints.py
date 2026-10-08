@@ -3,6 +3,7 @@ from __future__ import annotations
 import duckdb
 import pytest
 
+from src.db import snapshot_local_views
 from tests.source_access.passthrough_fixture import _auth, passthrough  # noqa: F401
 from tests.source_access.test_hybrid_main_sql_guard import _bigquery_file, _hybrid, mixed_hybrid  # noqa: F401
 from tests.source_access.test_read_guard import MASKER_DESYNC_STATEMENTS
@@ -19,6 +20,7 @@ def guarded_query_reader(mixed, monkeypatch, tmp_path):  # noqa: F811
 
     def _reader():
         conn = duckdb.connect(":memory:")
+        snapshot_local_views(conn)
         conn.execute(f"ATTACH '{path}' AS bq (READ_ONLY)")
         opened.append(conn)
         return guard_reader(conn, modes.bigquery_read_posture().protection)
@@ -70,6 +72,7 @@ def test_query_never_serves_an_ungranted_bigquery_table_through_a_dollar_after_a
 
     def _reader():
         reader = duckdb.connect(":memory:")
+        snapshot_local_views(reader)
         reader.execute(f"ATTACH '{path}' AS bq (READ_ONLY)")
         return reader
 

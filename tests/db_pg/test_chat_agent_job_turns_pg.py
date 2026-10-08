@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -92,7 +93,14 @@ def env(pg_engine, monkeypatch, tmp_path):
 
 
 def _dispatch(env, chat_id: str, turn_id: str, owner: str | None = None) -> tuple[str, str, int]:
-    created = env.protocol.create("agent_run", {"agent_id": "ag_1"})
+    run = {
+        "id": f"run_{uuid.uuid4().hex[:12]}",
+        "agent_id": "ag_1",
+        "owner_user_id": "u",
+        "trigger_kind": "api",
+        "prompt": "p",
+    }
+    created = env.protocol.create("agent_run", {"agent_id": "ag_1"}, run=run)
     claimed = env.jobs.claim_next(kinds=["agent_run"], worker_id="w1")
     assert claimed["id"] == created["id"]
     generation = env.protocol.begin_dispatch(
@@ -705,3 +713,54 @@ def test_the_inbound_consumer_delivers_when_the_binding_lookup_fails(env, monkey
 
     monkeypatch.setattr(agent_job_turns, "open_binding_for_chat", broken)
     assert asyncio.run(env.mgr._forwarded_turn_refused("chat-unbound", "turn-1")) is False
+
+
+def test_a_message_that_passed_the_guard_before_dispatch_is_refused_at_delivery(env, monkeypatch):
+    from app.chat.manager import UserMessagePersistedButUndelivered
+
+    guard = env.mgr._refuse_if_job_session_busy
+    dispatched: list[tuple[str, str, int]] = []
+
+    async def guard_then_dispatch(chat_id, turn_id):
+        await guard(chat_id, turn_id)
+        if not dispatched:
+            dispatched.append(_dispatch(env, chat_id, "turn-1"))
+
+    async def run():
+        chat_id, task = await _live_session(env)
+        monkeypatch.setattr(env.mgr, "_refuse_if_job_session_busy", guard_then_dispatch)
+        with pytest.raises(UserMessagePersistedButUndelivered) as refused:
+            await env.mgr.send_user_message(chat_id, "steer it", turn_id="turn-foreign")
+        job_id, token, generation = dispatched[0]
+        await env.mgr.send_user_message(chat_id, "do the job", turn_id="turn-1")
+        _hand_off(env, job_id, token, generation)
+        handle = _handle(env, chat_id)
+        handle.emit({"type": "assistant_message", "content": "the answer"})
+        handle.emit({"type": "done"})
+        await _wait_until(lambda: len(env.processed) == 1)
+        sent = [(m["text"], m["turn_id"]) for m in _user_msgs(handle)]
+        outcome = _outcome(env, chat_id, "turn-1")
+        rows = _user_rows(env, chat_id)
+        await _close(env, chat_id, task)
+        return job_id, refused.value.__cause__, sent, outcome, rows
+
+    job_id, cause, sent, outcome, rows = asyncio.run(run())
+    assert isinstance(cause, JobSessionBusy)
+    assert cause.job_id == job_id
+    assert sent == [("do the job", "turn-1")]
+    assert (outcome["kind"], outcome["answer"]) == ("final", "the answer")
+    assert sorted(rows) == ["do the job", "steer it"]
+
+
+def test_an_unbound_session_delivers_every_message(env):
+    async def run():
+        chat_id, task = await _live_session(env)
+        await env.mgr.send_user_message(chat_id, "first")
+        handle = _handle(env, chat_id)
+        handle.emit({"type": "done"})
+        await env.mgr.send_user_message(chat_id, "second", turn_id="turn-own")
+        sent = [m["text"] for m in _user_msgs(handle)]
+        await _close(env, chat_id, task)
+        return sent
+
+    assert asyncio.run(run()) == ["first", "second"]

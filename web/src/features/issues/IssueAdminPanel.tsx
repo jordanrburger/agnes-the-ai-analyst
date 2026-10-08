@@ -29,7 +29,8 @@ function ExternalTracker({
   const [reason, setReason] = useState('')
   const parked = Boolean(detail.external_error)
   const linked = Boolean(detail.external_key)
-  if (!parked && !linked) return null
+  const closed = Boolean(detail.external_replies_closed)
+  if (!parked && !linked && !closed) return null
   const armed = reason.trim() !== '' && !unlinking
 
   return (
@@ -38,7 +39,9 @@ function ExternalTracker({
       <p>
         {linked
           ? 'Tracked as ' + detail.external_key + ". That tracker owns this report's status."
-          : 'Never filed. The sender stopped retrying this report, so it is out of the outbound queue and nothing will put it back on its own.'}
+          : parked
+            ? 'Never filed. The sender stopped retrying this report, so it is out of the outbound queue and nothing will put it back on its own.'
+            : 'The support tracker closed replies on this report without naming a ticket. Clearing the link turns replies back on.'}
       </p>
       {parked && (
         <p className="tw:font-mono tw:text-xs" style={EXTERNAL_ERROR}>

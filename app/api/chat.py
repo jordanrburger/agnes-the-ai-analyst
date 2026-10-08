@@ -38,6 +38,7 @@ from app.chat.artifact_sources import (
     derivation_guard,
 )
 from app.chat.audit import write_audit
+from app.chat.conversation_link import conversation_url
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
 from app.chat.manager import (
@@ -762,6 +763,7 @@ def _session_row(
         # show the same "Discussing" line it opened with. None otherwise.
         "subject": subject_of(s) if subject_of is not None else None,
         "memory_off": bool(getattr(s, "memory_off", False) or False),
+        "url": conversation_url(s.id),
     }
     bound = _companion_bound_version(s)
     if bound is not None:
@@ -2139,6 +2141,25 @@ async def set_session_archived(
     return {"id": chat_id, "archived": body.archived}
 
 
+def fence_runs_before_teardown(session_ids: list[str], *, user_id: str | None = None) -> None:
+    from src.repositories import agent_runs_repo
+
+    try:
+        agent_runs_repo().fence_sessions(session_ids, user_id=user_id)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("purge: could not stop the runs of %s / user %s before teardown", session_ids, user_id)
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "run_fence_unavailable", "message": "the running agents could not be stopped; retry"},
+        ) from None
+
+
+async def tear_down_for_purge(request: Request, chat_id: str) -> tuple[bool, str]:
+    return await _kill_quietly(request, chat_id, reason=PERMANENT_DELETE_KILL_REASON, confirm=True)
+
+
 @router.delete("/sessions/{chat_id}/permanent", status_code=204)
 async def delete_session_permanently(
     chat_id: str,
@@ -2179,6 +2200,7 @@ async def delete_session_permanently(
         # `require_archived=` on the delete below, which decides the
         # condition inside the statement.
         raise HTTPException(409, detail=dict(_NOT_ARCHIVED_DETAIL))
+    await asyncio.to_thread(fence_runs_before_teardown, [chat_id])
     # A teardown that FAILED must not be followed by deleting the row
     # (Devin Review on #2529, round 10): the session row is the only handle
     # an operator has on a sandbox that is still running, so deleting it

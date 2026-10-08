@@ -74,6 +74,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/wallet/status": ("wallet status", "wallet_status"),
     "/api/v1/wallet/my/purchases": ("wallet purchases", "wallet_my_purchases"),
     "/api/v1/wallet/services": ("wallet discover", "wallet_discover"),
+    "/api/admin/wallet/catalog": ("admin wallet catalog status", "wallet_catalog_status"),
     "/api/v1/wallet/access": ("wallet access list", "wallet_access_list"),
     "/api/v1/wallet/access/{access_id}/sharing": ("wallet access share", "wallet_access_share"),
     "/api/v1/wallet/access/{access_id}/usage": ("wallet access usage", "wallet_access_usage"),
@@ -138,6 +139,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/collections/search": ("collections search", "collections_search"),
     # Collections re-ingest (status-honesty, spec 2026-07-08).
     "/api/collections/{collection_id}/files/{file_id}/reingest": ("collections reingest", "collections_reingest"),
+    "/api/collections/{collection_id}/folder-reindex": ("collections reindex-folder", "collection_folder_reindex"),
     # Config-surface introspection (built-in marketplace spec Phase 1).
     "/api/admin/config-surface": ("admin config-surface", "admin_config_surface"),
     # Multi-project Keboola: named source-connections (#731).
@@ -1189,6 +1191,10 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/collections/{collection_id}/folder-reindex/{job_id}": (
+        "progress of a folder reindex for the Library page and `agnes collections reindex-folder --job`; "
+        "an agent starts the reindex and hands the person back to the Library instead of polling it"
+    ),
     "/api/otlp/v1/{signal}": "machine ingest endpoint for OpenTelemetry exporters; no CLI or MCP surface",
     "/api/ui-previews/{key}": "person-only UI experiment feedback",
     "/api/ui-previews/{key}/feedback": "person-only UI experiment feedback",
@@ -1356,6 +1362,27 @@ _EXEMPT: dict[str, str] = {
         "real runner -- this is the impatience button beside the toggle, not "
         "a scriptable task; and it SPENDS MONEY per conversation, so an agent "
         "must not hold that lever"
+    ),
+    "/api/admin/session-analysis/prompt-disclosure": (
+        "admin-console read behind /admin/session-analysis (TEAG-37): the "
+        "current extraction system prompt and the four closed vocabularies, "
+        "read straight from in-process constants. Same reasoning as /status "
+        "above -- it reports what the page is about to run, not a scriptable "
+        "task, and holds no conversation content"
+    ),
+    "/api/admin/session-analysis/facets/{source}/{thread_id}/extraction": (
+        "admin-console read behind /admin/session-analysis (TEAG-37): "
+        "reconstructs one conversation's clipped transcript for the audit "
+        "detail panel. Same reasoning as /facets above -- not a scriptable "
+        "analyst task, and an agent must not hold a lever that reads other "
+        "users' conversation transcripts one thread at a time"
+    ),
+    "/api/admin/session-analysis/facets/{source}/{thread_id}/reextract": (
+        "admin-console operator action behind /admin/session-analysis "
+        "(TEAG-37): re-runs extraction for ONE row whose prompt version has "
+        "gone stale. Same reasoning as /run above -- the impatience button "
+        "for a single row, not a scriptable task; and it SPENDS MONEY per "
+        "call, so an agent must not hold that lever"
     ),
     "/api/admin/session-analysis/topics": (
         "admin-console read behind /admin/session-analysis: the topic mix for "
@@ -1649,6 +1676,12 @@ _EXEMPT: dict[str, str] = {
         "credit under the finance person's own human credential; agents call "
         "the same executor through the `apify_*` tools"
     ),
+    "/api/admin/wallet/catalog/refreshes": (
+        "x402 discovery catalog refresh — CLI-reachable via `agnes admin "
+        "wallet catalog refresh`, never MCP-exposed: an Agent Wallet admin "
+        "write, and the wallet's MCP inventory holds no control tool "
+        "(tests/test_mcp_wallet_finance_tools.py::test_no_finance_control_tool_exists)"
+    ),
     "/api/admin/wallet/secrets": (
         "presence-only status of the Agent Wallet key and RPC URL — "
         "CLI-reachable via `agnes admin wallet secrets`, never MCP-exposed "
@@ -1794,6 +1827,24 @@ _EXEMPT: dict[str, str] = {
         "admin sso unlink`, deliberately never MCP-exposed: unlinking "
         "re-opens first-login email attach for that user (an auth-trust "
         "mutation), and is admin recovery tooling, not analyst tooling"
+    ),
+    "/api/setup-advanced": (
+        "web-page-only read backing the /setup-advanced SPA migration (#3132) — "
+        "shipped reference text with the instance brand and workspace folder "
+        "name filled in; the guide is for people reading a page, so it has no "
+        "CLI or MCP surface"
+    ),
+    "/api/store/guardrails": (
+        "web-page-only read backing the /store/examples SPA migration — the "
+        "content guardrail's thresholds only explain a rejected submission, "
+        "and the upload paths that enforce them already report each floor in "
+        "their error detail to the CLI and MCP callers"
+    ),
+    "/api/marketplace/format-guide": (
+        "web-page-only read backing the /marketplace/format-guide SPA "
+        "migration (issue #3132) — it serves docs/curated-marketplace-format.md, "
+        "a marketplace author's reference that ships in the repository and "
+        "the image; no analyst workflow reads it from the CLI or an agent"
     ),
     "/api/me/connections": (
         "web-page-only read backing the /me/connections SPA migration — the "
@@ -2428,6 +2479,7 @@ _EXEMPT: dict[str, str] = {
         "page render. A CLI/MCP surface would expose nothing `agnes admin` "
         "cannot already reach per-queue."
     ),
+    "/api/mcp-connect": _MCP_CONNECT_REASON,
     "/api/mcp-connect/token": _MCP_CONNECT_REASON,
     "/api/admin/source-connections/{connection_id}": _SOURCE_CONNECTIONS_CRUD_REASON,
     "/api/admin/source-connections/{connection_id}/secret": _SOURCE_CONNECTIONS_CRUD_REASON,
@@ -2664,6 +2716,13 @@ _EXEMPT: dict[str, str] = {
         "scheduler-driven sweep renewing Graph drive subscriptions before they expire — "
         "admin/scheduler maintenance op, mirrors the extraction/run-due exemption above; "
         "no analyst CLI/MCP analogue"
+    ),
+    "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}": (
+        "signed, login-free download of a reporter's file, followed from the support "
+        "tracker by someone with no account here. The URL is minted only by the "
+        "outbound comment sender; no analyst CLI/MCP analogue, since a signed-in "
+        "reporter already reads the same file through GET "
+        "/api/issues/{issue_id}/uploads/{upload_id}"
     ),
     "/api/support/changes": (
         "inbound receiver for the configured external support tracker — the tracker "
@@ -3337,6 +3396,14 @@ _EXEMPT: dict[str, str] = {
     # Artifacts: every web-UI action is on CLI and MCP too (wave 3, item 3)
     # and sits in _COHORT above. What stays here is not an action a user
     # takes: the compare modal's frame credential and link resolution.
+    "/api/users/summary": (
+        "browser-only admin UI support for the /admin/users page's headline strip "
+        "(total accounts, allowed sign-in domains, Google-synced group count): the "
+        "same three numbers the page used to render server-side. Each is already "
+        "reachable on the other surfaces through `agnes admin list-users`, the "
+        "instance config and the group listing, so a CLI or MCP wrapper would only "
+        "restate them"
+    ),
     "/api/chat/sessions/{chat_id}/open-in-full-chat": (
         "legacy-only UI helper: copies an `artifact-companion` conversation (the retired "
         "Ask Agnes page's chat; no new one is created) into a new full-policy chat "

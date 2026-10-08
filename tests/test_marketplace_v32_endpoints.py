@@ -14,7 +14,6 @@ from urllib.parse import quote
 
 import pytest
 
-
 # --- /marketplace/format-guide -------------------------------------------
 
 
@@ -78,6 +77,30 @@ def test_format_guide_renders_for_logged_in_user(seeded_app):
     assert "Curated Marketplace channel only" in body
     # JSON examples render as code blocks.
     assert "<pre>" in body or "<code" in body
+
+
+def test_format_guide_api_returns_title_and_markdown(seeded_app):
+    client = seeded_app["client"]
+    headers = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
+    r = client.get("/api/marketplace/format-guide", headers=headers)
+    assert r.status_code == 200
+    payload = r.json()
+    assert payload["title"] == "How to add Agnes-side info to your Curated Marketplace"
+    assert not payload["markdown"].lstrip().startswith("# ")
+    assert "Curated Marketplace channel only" in payload["markdown"]
+    assert "```json" in payload["markdown"]
+
+
+def test_format_guide_api_requires_auth(seeded_app):
+    r = seeded_app["client"].get("/api/marketplace/format-guide")
+    assert r.status_code == 401
+
+
+def test_format_guide_title_split_falls_back_without_heading():
+    from app.api.marketplace import _split_title
+
+    assert _split_title("\n# Heading\n\nbody\n") == ("Heading", "body")
+    assert _split_title("intro\n# Later") == ("Curated Marketplace format guide", "intro\n# Later")
 
 
 # --- /api/store/entities — Flea allowlist enforcement --------------------

@@ -148,7 +148,7 @@ def _resolve_store_verification() -> Optional[Signal]:
     return Signal(
         count=total,
         href="/admin/store",
-        blurb=f"{_plural(total, 'author has', 'authors have')} requested verification.",
+        blurb=f"{_plural(total, 'author has', 'authors have')} requested store verification.",
     )
 
 
@@ -206,7 +206,7 @@ def _resolve_memory_items() -> Optional[Signal]:
     return Signal(
         count=total,
         href="/admin/corporate-memory",
-        blurb=f"corporate-memory {_plural(total, 'item is', 'items are')} awaiting review.",
+        blurb=f"Corporate Memory {_plural(total, 'item is', 'items are')} awaiting review.",
     )
 
 
@@ -227,7 +227,24 @@ def _resolve_studio_suggestions() -> Optional[Signal]:
     return Signal(
         count=total,
         href="/admin/studio/suggestions",
-        blurb=f"authoring {_plural(total, 'suggestion is', 'suggestions are')} waiting to be replayed.",
+        blurb=f"Studio {_plural(total, 'suggestion needs', 'suggestions need')} approval.",
+    )
+
+
+def _resolve_issue_reports() -> Optional[Signal]:
+    from app.switches import switch_value
+    from src.models.issue_reports import ISSUE_STATUS_ACTIVE
+    from src.repositories import issue_reports_repo, use_pg
+
+    if not use_pg() or not switch_value("issue_reports"):
+        return None
+    total = issue_reports_repo().count_all(status=ISSUE_STATUS_ACTIVE)
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/issues",
+        blurb=f"issue {_plural(total, 'report is', 'reports are')} open.",
     )
 
 
@@ -523,6 +540,13 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         zone=ZONE_NEEDS_YOU,
         severity="action",
         resolve=_resolve_studio_suggestions,
+    ),
+    SignalSpec(
+        key="issue_reports",
+        title="Issue reports",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_issue_reports,
     ),
     SignalSpec(
         key="ungranted_plugins",

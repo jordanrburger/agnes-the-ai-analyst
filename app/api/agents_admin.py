@@ -2,10 +2,7 @@
 
 Owner-scoped CRUD over agent profiles (v96, `docs/superpowers/specs/
 2026-07-21-agent-profiles-and-agent-api-design.md` §2), per-agent scope
-grants, and agent PAT issuance. Every route requires an interactive session —
-`require_session_token` already rejects every PAT flavor (plain PAT and
-agent PAT alike), matching the spec's "Management endpoints require
-interactive owner auth" rule.
+grants, and agent PAT issuance.
 
 Ownership (normative, per the spec's auth matrix):
   - non-owner, non-admin -> 404 on every `{id}` route (existence is not
@@ -40,7 +37,9 @@ from app.auth.jwt import create_access_token
 from app.auth_context import AuthContext, build_auth_context
 from app.chat.agent_display import initials as agent_initials
 from app.resource_types import ResourceType
+from app.services.agent_attention_notify import resolve_schedule_attention
 from app.services.journey import mark_journey
+from src.agent_tool_preflight import tools_unavailable_to_caller
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
 from src.repositories import (
@@ -440,6 +439,7 @@ def _serialize(
     if uid is not None:
         mine = row.get("owner_user_id") == uid
         out["mine"] = mine
+        out["tools_unavailable"] = [] if mine else tools_unavailable_to_caller(row, uid)
         # A row the caller does NOT own says whose it is, so the /agents page
         # can label a shared card ("Owned by …") instead of rendering it
         # indistinguishable from the caller's own — with a Delete button that
@@ -1184,6 +1184,8 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     # Schedules die with the agent (agent-schedules design, v119) — without
     # this the rows sit orphaned forever, invisibly: the run-due sweep skips
     # soft-deleted agents, so nothing ever surfaces the leak.
+    for schedule in agent_schedules_repo().list_for_agent(agent_id):
+        resolve_schedule_attention(schedule.get("id"), "Agent deleted")
     agent_schedules_repo().delete_for_agent(agent_id)
 
     # Runs die with the agent too (agent-operations-surface wave 1). Wrapped

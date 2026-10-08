@@ -1648,6 +1648,7 @@ def test_active_count_for_user_matches_private(monkeypatch):
     from app.chat.types import SessionState
 
     mgr = ChatManager.__new__(ChatManager)  # bypass __init__; we set only _live
+    mgr._resuming_chat_ids = set()
     # turn_id=None on each: none of these has ever had a turn, so
     # session_counts_toward_cap short-circuits to True regardless of state —
     # this test is about the ACTIVE/IDLE/DEAD split, not the cap's newer

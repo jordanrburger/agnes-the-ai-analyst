@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 
 class TestMcpConnectToken:
     """POST /api/mcp-connect/token — happy-path + revoke-and-recreate."""
@@ -50,6 +52,87 @@ class TestMcpConnectToken:
         assert router is not None
 
 
+class TestMcpConnectConfig:
+    def _get(self, seeded_app):
+        token = seeded_app["analyst_token"]
+        return seeded_app["client"].get("/api/mcp-connect", headers={"Authorization": f"Bearer {token}"})
+
+    def test_requires_auth(self, seeded_app):
+        assert seeded_app["client"].get("/api/mcp-connect").status_code == 401
+
+    def test_lists_every_snippet_editor_in_registry_order(self, seeded_app):
+        from app.web.agent_registry import token_snippet_agents
+
+        r = self._get(seeded_app)
+        assert r.status_code == 200
+        body = r.json()
+        assert [e["id"] for e in body["editors"]] == [a.id for a in token_snippet_agents()]
+        assert [e["label"] for e in body["editors"]] == [a.label for a in token_snippet_agents()]
+
+    def test_icon_url_points_at_the_bundled_tool_icon(self, seeded_app):
+        from app.web.agent_registry import token_snippet_agents
+
+        editors = {e["id"]: e for e in self._get(seeded_app).json()["editors"]}
+        for agent in token_snippet_agents():
+            icon_url = editors[agent.id]["icon_url"]
+            if agent.icon is None:
+                assert icon_url is None
+            else:
+                assert icon_url.startswith(f"/static/{agent.icon}?v=")
+                assert seeded_app["client"].get(icon_url).status_code == 200
+
+    def test_every_snippet_editor_has_a_template(self):
+        from app.api.mcp_connect import EDITOR_SNIPPETS
+        from app.web.agent_registry import token_snippet_agents
+
+        assert {a.id for a in token_snippet_agents()} == set(EDITOR_SNIPPETS)
+
+    def test_snippets_carry_the_endpoint_and_placeholder_never_a_token(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com/")
+        body = self._get(seeded_app).json()
+        assert body["endpoint_url"] == "https://agnes.example.com/api/mcp/sse"
+        placeholder = body["token_placeholder"]
+        for editor in body["editors"]:
+            assert body["endpoint_url"] in editor["snippet"], editor["id"]
+            assert f"Bearer {placeholder}" in editor["snippet"], editor["id"]
+            assert "?token=" not in editor["snippet"], editor["id"]
+            assert seeded_app["analyst_token"] not in editor["snippet"], editor["id"]
+
+    def test_editor_specific_config(self, seeded_app):
+        editors = {e["id"]: e for e in self._get(seeded_app).json()["editors"]}
+        claude = editors["claude-code"]
+        assert claude["language"] == "bash"
+        assert claude["snippet"].startswith("claude mcp add --transport sse agnes ")
+        assert "restart Claude Code" in claude["hint"]
+        cursor = json.loads(editors["cursor"]["snippet"].replace("<your-token>", "T"))
+        assert cursor["mcpServers"]["agnes"]["headers"] == {"Authorization": "Bearer T"}
+        assert "~/.cursor/mcp.json" in editors["cursor"]["hint"]
+        vscode = json.loads(editors["vscode-copilot"]["snippet"])
+        assert vscode["servers"]["agnes"]["type"] == "sse"
+        assert ".vscode/mcp.json" in editors["vscode-copilot"]["hint"]
+
+    def test_falls_back_to_request_origin_without_public_url(self, seeded_app, monkeypatch):
+        monkeypatch.setattr("app.api.mcp_connect.get_public_url", lambda: "")
+        body = self._get(seeded_app).json()
+        assert body["endpoint_url"].endswith("/api/mcp/sse")
+        assert body["endpoint_url"].startswith("http")
+
+    def test_bare_server_url_never_becomes_the_endpoint_origin(self, seeded_app, monkeypatch):
+        monkeypatch.delenv("PUBLIC_URL", raising=False)
+        monkeypatch.delenv("AGNES_BASE_URL", raising=False)
+        monkeypatch.setenv("SERVER_URL", "agnes-host:8000")
+        monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: default)
+        body = self._get(seeded_app).json()
+        assert body["endpoint_url"] == "http://testserver/api/mcp/sse"
+        assert all("agnes-host:8000" not in e["snippet"] for e in body["editors"])
+
+    def test_404_when_connector_ui_is_off(self, seeded_app, monkeypatch):
+        monkeypatch.setattr("app.api.mcp_connect.get_mcp_connector_ui_enabled", lambda: False)
+        r = self._get(seeded_app)
+        assert r.status_code == 404
+        assert r.json()["detail"] == "mcp_connector_ui_disabled"
+
+
 class TestMcpConnectPage:
     """GET /mcp-connect — page renders for authenticated users."""
 
@@ -59,35 +142,23 @@ class TestMcpConnectPage:
         assert r.status_code == 302
         assert "/login" in r.headers.get("location", "")
 
-    def test_renders_for_authed_user(self, seeded_app):
+    def _get(self, seeded_app, path="/mcp-connect"):
         token = seeded_app["analyst_token"]
-        r = seeded_app["client"].get(
-            "/mcp-connect",
-            headers={"Authorization": f"Bearer {token}"},
-            cookies={"access_token": token},
-        )
-        assert r.status_code == 200
-        body = r.text
-        # Must not extend base.html (design-system contract)
-        assert "base_page.html" not in body or "base.html" not in body
-        # Page should have the relevant content
-        assert "mcp" in body.lower() or "connect" in body.lower() or "token" in body.lower()
+        return seeded_app["client"].get(path, cookies={"access_token": token}, follow_redirects=False)
 
-    def test_has_claude_code_tab(self, seeded_app):
-        """The editor-config tabs include Claude Code: a `claude mcp add`
-        one-liner carrying the PAT as an Authorization header, plus the
-        restart-before-it-appears note."""
-        token = seeded_app["analyst_token"]
-        r = seeded_app["client"].get(
-            "/mcp-connect",
-            headers={"Authorization": f"Bearer {token}"},
-            cookies={"access_token": token},
-        )
+    def test_serves_the_spa_shell(self, seeded_app):
+        r = self._get(seeded_app)
         assert r.status_code == 200
-        body = r.text
-        assert 'id="snippet-claude-code"' in body
-        assert "claude mcp add --transport sse agnes" in body
-        assert "restart Claude Code" in body
+        assert 'id="agnes-spa"' in r.text
+        assert 'id="agnes-bootstrap"' in r.text
+
+    def test_renders_no_token(self, seeded_app):
+        r = self._get(seeded_app)
+        assert seeded_app["analyst_token"] not in r.text
+        assert "Bearer ey" not in r.text
+
+    def test_has_no_legacy_twin(self, seeded_app):
+        assert self._get(seeded_app, "/_legacy/mcp-connect").status_code == 404
 
 
 class TestWwwAuthenticate:
@@ -95,6 +166,7 @@ class TestWwwAuthenticate:
 
     def test_401_includes_www_authenticate_header(self, seeded_app):
         import asyncio
+
         from app.api.mcp_http import _send_401
 
         received_headers = {}

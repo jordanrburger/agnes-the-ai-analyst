@@ -50,7 +50,7 @@ import logging
 import os
 import re
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -77,8 +77,11 @@ from app.auth.access import (
 from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.chat import agent_jobs, agent_outcome
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
+from app.chat.agent_start_deadline import START_DEADLINE_ERROR_PREFIX
 from app.chat.agent_usage import agent_config_hash, usage_for_session
+from app.chat.conversation_link import ConversationLinks, viewer_email
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
@@ -86,6 +89,7 @@ from app.file_response import DisconnectAwareFileResponse
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
+from app.services.agent_attention_notify import resolve_if_settled, resolve_schedule_attention
 from app.worker.registry import job_max_attempts
 from src.agent_runs import (
     RUN_STATUSES,
@@ -100,7 +104,9 @@ from src.agent_runs import (
     unattended_denied_tool,
 )
 from src.audit_helpers import log_safe
+from src.agent_tool_preflight import tools_unavailable_to_caller
 from src.repositories import (
+    RequiresPostgresBackend,
     agent_runs_repo,
     agents_repo,
     chat_message_feedback_repo,
@@ -108,8 +114,11 @@ from src.repositories import (
     idempotency_repo,
     jobs_repo,
     llm_usage_repo,
+    use_pg,
 )
+from src.repositories.agent_job_protocol_pg import UNKNOWN_OUTCOME_ERROR
 from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
+from src.repositories.agent_runs_pg import RunDispatchRefused
 from src.source_access import session_audience
 from src.source_access.session_origin import origin_for_request
 from src.wallet.mandates import MandateRefused, MandateSpec, check_mandate_request
@@ -134,6 +143,17 @@ JOB_KIND = "agent_response"
 #: prefix back off to surface a structured `{"code": "concurrency_cap", ...}`
 #: instead of a raw string for `GET /api/v1/jobs/{id}`.
 _CONCURRENCY_CAP_ERROR_PREFIX = "concurrency_cap: "
+
+
+def concurrency_cap_detail(exc: ConcurrencyCapHit) -> dict[str, Any]:
+    return {
+        "code": "concurrency_cap",
+        "hint": str(exc),
+        "open": exc.active,
+        "cap": exc.cap,
+        "sessions": list(exc.session_ids),
+    }
+
 
 #: Duplicated (not imported) from
 #: `app/worker/kinds.py::SCHEMA_VALIDATION_ERROR_PREFIX` — same rationale as
@@ -260,6 +280,29 @@ def require_agent_runtime_principal(
         raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
 
     return AgentRuntimePrincipal(user=user, agent=agent)
+
+
+def _is_agent_not_found(exc: HTTPException) -> bool:
+    return exc.status_code == 404 and isinstance(exc.detail, dict) and exc.detail.get("code") == "agent_not_found"
+
+
+def require_agent_creation_principal(
+    slug: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> AgentRuntimePrincipal:
+    try:
+        return require_agent_runtime_principal(slug, request, user, conn)
+    except HTTPException as exc:
+        if (
+            _is_agent_not_found(exc)
+            and not isinstance(user, PRINCIPAL_TYPES)
+            and agent_id_from_request(request) is None
+            and not can_access(user["id"], ResourceType.CHAT.value, "chat", conn)
+        ):
+            raise HTTPException(status_code=403, detail={"code": "chat_access_denied"}) from None
+        raise
 
 
 def require_agent_usage_principal(
@@ -410,6 +453,7 @@ def _serialize_error(raw_error: str | None) -> Any:
         _TURN_FAILED_ERROR_PREFIX,
         _EVALUATOR_UNAVAILABLE_ERROR_PREFIX,
         _MANDATE_REFUSED_ERROR_PREFIX,
+        START_DEADLINE_ERROR_PREFIX,
     ):
         if raw_error is not None and raw_error.startswith(prefix):
             try:
@@ -442,7 +486,7 @@ async def create_agent_response(
     body: AgentResponseRequest,
     request: Request,
     response: Response,
-    principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+    principal: AgentRuntimePrincipal = Depends(require_agent_creation_principal),
 ) -> dict:
     """Audit wrapper around `_create_agent_response_impl` (F2b — audit-
     full-coverage plan, Task 4): writes one `agent.invoke` row right after
@@ -557,15 +601,6 @@ def _open_response_run(
     prompt: str,
     trigger_kind: str,
 ) -> str | None:
-    """Open an ``agent_runs`` row for a ``POST /responses`` call; return its id.
-
-    ``None`` on any failure, and the caller treats that as "no run to
-    record" rather than an error: ``agent_runs`` is Postgres-only (A3
-    ratchet), so on a DuckDB-backed instance the factory raises
-    ``RequiresPostgresBackend``. A caller paying for a real agent turn must
-    not get a 500 because the bookkeeping table is absent — the answer is
-    the product, the run row is only the record of it.
-    """
     run_id = f"run_{uuid.uuid4().hex[:16]}"
     try:
         agent_runs_repo().open_run(
@@ -577,10 +612,26 @@ def _open_response_run(
             triggered_by_user_id=user.get("id"),
             started_at=datetime.now(UTC),
         )
-        return run_id
-    except Exception:
-        logger.warning("agent %s: could not open an agent_runs row (non-fatal)", agent.get("id"), exc_info=True)
+    except RequiresPostgresBackend:
         return None
+    except Exception:
+        logger.warning("agent %s: could not open an agent_runs row", agent.get("id"), exc_info=True)
+        raise _run_record_unavailable() from None
+    return run_id
+
+
+def _run_record_unavailable(code: str = "run_record_unavailable") -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail={"code": code, "message": "the run could not be recorded, so it was not started; retry"},
+    )
+
+
+def _bind_sync_run(run_id: str) -> Callable[[str, str], str]:
+    def bind(chat_id: str, turn_id: str) -> str:
+        return agent_runs_repo().bind_dispatch(run_id, chat_id, turn_id)
+
+    return bind
 
 
 @contextlib.contextmanager
@@ -776,7 +827,8 @@ async def _create_agent_response_impl(
     # make the record stop matching the request that produced it. Nothing is
     # lost: the directive is derived from `response_format`.
     run_id = _open_response_run(agent, user, body.input, trigger_kind)
-    origin = await asyncio.to_thread(origin_for_request, request, user)
+    with _abandon_run_on_dispatch_failure(run_id):
+        origin = await asyncio.to_thread(origin_for_request, request, user)
 
     # Every exit from the dispatch below must leave the run row in a
     # state something can still act on. The explicit `_abandon_run`
@@ -786,8 +838,22 @@ async def _create_agent_response_impl(
     # would otherwise strand a `queued` run with no job id and no worker
     # able to ever close it. Re-abandoning an already-closed run is a
     # no-op: `close_run` is guarded on the row being non-terminal.
-    with _abandon_run_on_dispatch_failure(run_id):
-        if body.background:
+    durable = agent_jobs.durable_runs_enabled()
+    with _abandon_run_on_dispatch_failure(None if durable else run_id):
+        if durable:
+            status_code, result_body = await _durable_agent_response(
+                body,
+                user,
+                agent,
+                run_id,
+                effective_input,
+                origin,
+                timeout_s,
+                request_id,
+                response,
+                lambda accepted: _fulfil_idempotency(idem_key, user, agent, request_hash, accepted, 202),
+            )
+        elif body.background:
             fresh_payload = {
                 "mode": "fresh",
                 "owner_user_id": user["id"],
@@ -801,7 +867,12 @@ async def _create_agent_response_impl(
             if body.mandate is not None:
                 fresh_payload["mandate"] = body.mandate.model_dump()
                 fresh_payload["mandate_id"] = uuid.uuid4().hex
-            job = jobs_repo().enqueue(JOB_KIND, fresh_payload, max_attempts=job_max_attempts(JOB_KIND, fresh_payload))
+            if run_id and use_pg():
+                job = agent_jobs.create_legacy_job(fresh_payload, run_id=run_id)
+            else:
+                job = jobs_repo().enqueue(
+                    JOB_KIND, fresh_payload, max_attempts=job_max_attempts(JOB_KIND, fresh_payload)
+                )
             status_code = 202
             result_body: dict = {"job_id": job["id"]}
             # `run_id` rides along whenever the row could be opened (Postgres
@@ -819,14 +890,17 @@ async def _create_agent_response_impl(
             # further.
             if run_id:
                 result_body["run_id"] = run_id
-                _bind_run_to_job(run_id, job["id"])
+                if not job.get("run_id"):
+                    _bind_run_to_job(run_id, job["id"])
         else:
             manager = get_current_chat_manager()
             if manager is None:
                 _abandon_run(run_id, "chat_disabled", "chat is not enabled on this process")
                 raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
 
-            mandate_kwargs = {"mandate": body.mandate} if body.mandate is not None else {}
+            mandate_kwargs: dict[str, Any] = {"mandate": body.mandate} if body.mandate is not None else {}
+            if run_id:
+                mandate_kwargs["bind_run"] = _bind_sync_run(run_id)
             try:
                 run_result = await run_one_shot(
                     manager,
@@ -841,15 +915,18 @@ async def _create_agent_response_impl(
             except MandateRefused as exc:
                 _abandon_run(run_id, "mandate_refused", str(exc))
                 raise _mandate_refusal(exc) from None
+            except RunDispatchRefused as exc:
+                _abandon_run(run_id, exc.code, str(exc))
+                raise _run_record_unavailable(exc.code) from None
             except ConcurrencyCapHit as exc:
                 _abandon_run(run_id, "concurrency_cap", str(exc))
                 # Mirrors `app/api/chat.py::create_session`'s 429 for the same
                 # underlying condition — this router's own `detail.code`
                 # envelope shape (every other error here uses `code`, not
                 # `chat.py`'s `kind`).
-                raise HTTPException(status_code=429, detail={"code": "concurrency_cap", "hint": str(exc)}) from exc
+                raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
 
-            if run_result["timed_out"] and not run_result["answer"]:
+            if run_result["timed_out"] and not (run_result["answer"] and run_result.get("turn_ended")):
                 # Genuine timeout with nothing usable collected yet. The turn
                 # keeps running server-side — this only bounds the WAIT.
                 # Degrade to a background job that resumes waiting on the SAME
@@ -924,42 +1001,17 @@ async def _create_agent_response_impl(
                             terminal_status="cancelled",
                         )
                     raise
-                turn_error = run_result.get("error")
-                if isinstance(turn_error, dict) and not run_result["answer"]:
-                    # The turn ended on an `error` frame with nothing answered
-                    # (the engine refused it, the runner crashed, a budget cap):
-                    # a failure, exactly as the background path records it
-                    # (app/chat/agent_run_close.py) — never a 200 with an
-                    # empty answer. 502: the upstream turn failed, not the call.
-                    status_code = 502
-                    result_body = {
-                        "code": str(turn_error.get("kind") or "turn_failed"),
-                        "message": str(turn_error.get("message") or turn_error.get("kind") or "turn_failed"),
-                        "session_id": run_result["chat_id"],
-                        "usage": usage,
-                    }
-                elif evaluator_fault is not None:
-                    # 503: the service could not check the answer just now, so nothing is wrong
-                    # with the request. The paid answer comes back with the failure, as it does
-                    # with a 422, and the caller may retry.
-                    status_code = 503
-                    result_body = {
-                        "code": "evaluator_unavailable",
-                        "message": f"the answer could not be checked against the schema: {evaluator_fault}",
-                        "session_id": run_result["chat_id"],
-                        "usage": usage,
-                        "raw_answer": run_result["answer"],
-                    }
-                    response.headers["Retry-After"] = str(_EVALUATOR_RETRY_AFTER_S)
-                elif response_format is not None and not ok:
-                    status_code = 422
-                    result_body = {
-                        "code": "schema_validation_failed",
-                        "message": validation_error,
-                        "session_id": run_result["chat_id"],
-                        "usage": usage,
-                        "raw_answer": run_result["answer"],
-                    }
+                outcome = agent_outcome.classify(
+                    run_result,
+                    usage,
+                    response_format,
+                    agent_outcome.AnswerCheck(ok, parsed, validation_error, evaluator_fault),
+                )
+                status_code = agent_outcome.http_status(outcome)
+                if outcome.failure is not None:
+                    result_body = agent_outcome.failure_body(outcome)
+                    if status_code == 503:
+                        response.headers["Retry-After"] = str(_EVALUATOR_RETRY_AFTER_S)
                 else:
                     result_body = {
                         "answer": run_result["answer"],
@@ -971,7 +1023,9 @@ async def _create_agent_response_impl(
                     }
                     if response_format is not None:
                         result_body["parsed"] = parsed
-                    status_code = 200
+                    unavailable = tools_unavailable_to_caller(agent, user["id"])
+                    if unavailable:
+                        result_body["tools_unavailable"] = unavailable
 
                 # A SYNC turn that finished here is never seen by the worker, so
                 # this is the only place its run can be closed. A 422 closes the
@@ -1006,19 +1060,138 @@ async def _create_agent_response_impl(
 
     response.status_code = status_code
 
-    if idem_key:
-        idempotency_repo().fulfill(
-            idem_key,
-            user["id"],
-            agent["id"],
-            request_hash,
-            json.dumps(result_body),
-            status_code,
-            # A 503 is a service fault, not the request's answer: replayed briefly, not for the day.
-            ttl_s=_SERVICE_FAULT_REPLAY_TTL_S if status_code == 503 else _idempotency_ttl_s(),
-        )
+    _fulfil_idempotency(idem_key, user, agent, request_hash, result_body, status_code)
 
     return result_body
+
+
+def _fulfil_idempotency(
+    idem_key: str | None, user: dict, agent: dict, request_hash: str, result_body: dict, status_code: int
+) -> None:
+    if not idem_key:
+        return
+    idempotency_repo().fulfill(
+        idem_key,
+        user["id"],
+        agent["id"],
+        request_hash,
+        json.dumps(result_body),
+        status_code,
+        ttl_s=_SERVICE_FAULT_REPLAY_TTL_S if status_code == 503 else _idempotency_ttl_s(),
+    )
+
+
+async def _outlast_cancellation(future: asyncio.Future) -> Any:
+    while not future.done():
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait({future})
+    if future.cancelled() or future.exception() is not None:
+        return None
+    return future.result()
+
+
+def _accept_despite_cancellation(fulfil_accepted: Callable[[dict], None], accepted: dict) -> None:
+    try:
+        fulfil_accepted(accepted)
+    except Exception:
+        logger.warning(
+            "agent job %s: could not record the accepted response of a cancelled request", accepted, exc_info=True
+        )
+
+
+async def _durable_agent_response(
+    body: AgentResponseRequest,
+    user: dict,
+    agent: dict,
+    run_id: str | None,
+    effective_input: str,
+    origin: str | None,
+    timeout_s: int,
+    request_id: str,
+    response: Response,
+    fulfil_accepted: Callable[[dict], None],
+) -> tuple[int, dict]:
+    payload: dict[str, Any] = {
+        "mode": "fresh",
+        "owner_user_id": user["id"],
+        "owner_email": user["email"],
+        "agent_id": agent["id"],
+        "prompt": effective_input,
+        "metadata": body.metadata or {},
+        "response_format": body.response_format,
+        "origin": origin,
+    }
+    if body.mandate is not None:
+        payload["mandate"] = body.mandate.model_dump()
+        payload["mandate_id"] = uuid.uuid4().hex
+    create = asyncio.ensure_future(asyncio.to_thread(agent_jobs.create_job, payload, run_id=run_id))
+    cancelled: asyncio.CancelledError | None = None
+    with _abandon_run_on_dispatch_failure(run_id):
+        try:
+            job = await asyncio.shield(create)
+        except asyncio.CancelledError as exc:
+            job = await _outlast_cancellation(create)
+            if job is None:
+                raise
+            cancelled = exc
+    accepted: dict = {"job_id": job["id"]}
+    if run_id:
+        accepted["run_id"] = job.get("run_id") or run_id
+    if cancelled is not None:
+        _accept_despite_cancellation(fulfil_accepted, accepted)
+        raise cancelled
+    if body.background:
+        return 202, accepted
+    loop = asyncio.get_running_loop()
+    try:
+        finished = await agent_jobs.wait_for_terminal(job["id"], loop.time() + timeout_s)
+    except asyncio.CancelledError:
+        _accept_despite_cancellation(fulfil_accepted, accepted)
+        raise
+    if finished is None:
+        return 202, accepted
+    return _durable_sync_response(finished, agent, request_id, body.response_format, response)
+
+
+def _durable_sync_response(
+    job: dict, agent: dict, request_id: str, response_format: Any, response: Response
+) -> tuple[int, dict]:
+    if job["status"] == "done":
+        result = (job.get("payload_json") or {}).get("result") or {}
+        body = {
+            "answer": result.get("answer"),
+            "session_id": result.get("session_id"),
+            "response_id": uuid.uuid4().hex,
+            "usage": result.get("usage") or {},
+            "agent_config_hash": agent_config_hash(agent),
+            "request_id": request_id,
+        }
+        if response_format is not None:
+            body["parsed"] = result.get("parsed")
+        if result.get("tools_unavailable"):
+            body["tools_unavailable"] = result["tools_unavailable"]
+        return 200, body
+    error = str(job.get("error") or "")
+    if error.startswith(_CONCURRENCY_CAP_ERROR_PREFIX):
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "concurrency_cap", "hint": error[len(_CONCURRENCY_CAP_ERROR_PREFIX) :]},
+        )
+    serialized = _serialize_error(error)
+    if isinstance(serialized, dict) and error.startswith(_MANDATE_REFUSED_ERROR_PREFIX):
+        raise HTTPException(
+            status_code=int(serialized.get("status") or 422),
+            detail={"code": serialized.get("code"), "message": serialized.get("message")},
+        )
+    if isinstance(serialized, dict):
+        if error.startswith(_SCHEMA_VALIDATION_ERROR_PREFIX):
+            return 422, serialized
+        if error.startswith(_EVALUATOR_UNAVAILABLE_ERROR_PREFIX):
+            response.headers["Retry-After"] = str(_EVALUATOR_RETRY_AFTER_S)
+            return 503, serialized
+        return 502, serialized
+    code = "outcome_unknown" if error == UNKNOWN_OUTCOME_ERROR else "job_failed"
+    return 502, {"code": code, "message": error}
 
 
 def _raise_for_existing_idempotency_row(row: dict, request_hash: str) -> None:
@@ -1154,7 +1327,13 @@ async def get_agent_usage(
 # needs me" spans an owner's agents rather than belonging to any one of them.
 
 
-def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
+async def _conversation_links(user: Any, rows: list[dict[str, Any]]) -> ConversationLinks:
+    return await asyncio.to_thread(
+        ConversationLinks.resolve, viewer_email(user), [row.get("session_id") for row in rows]
+    )
+
+
+def _serialize_run(row: dict[str, Any], links: ConversationLinks | None = None) -> dict[str, Any]:
     """Public shape of one run.
 
     `needs_attention` is computed here rather than stored — see
@@ -1175,6 +1354,7 @@ def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
         "attention_reason": row.get("attention_reason"),
         "summary": row.get("summary"),
         "session_id": row.get("session_id"),
+        "url": links.url_for(row.get("session_id")) if links is not None else None,
         "job_id": row.get("job_id"),
         "error_code": row.get("error_code"),
         "error_message": row.get("error_message"),
@@ -1257,6 +1437,7 @@ class AgentRunOut(BaseModel):
     attention_reason: str | None = None
     summary: str | None = None
     session_id: str | None = None
+    url: str | None = None
     job_id: str | None = None
     error_code: str | None = None
     error_message: str | None = None
@@ -1338,8 +1519,9 @@ async def list_agent_runs(
     )
     has_more = len(rows) > page_size
     rows = rows[:page_size]
+    links = await _conversation_links(principal.user, rows)
     return {
-        "data": [_serialize_run(r) for r in rows],
+        "data": [_serialize_run(r, links) for r in rows],
         "has_more": has_more,
         # Only meaningful when `has_more`; None once the list is exhausted so
         # a caller paging on a non-null cursor terminates.
@@ -1360,7 +1542,8 @@ async def get_agent_run(
     list both wide and expensive.
     """
     row = _load_own_run(principal.agent, run_id)
-    return {**_serialize_run(row), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
+    links = await _conversation_links(principal.user, [row])
+    return {**_serialize_run(row, links), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
 
 
 @router.post("/agents/{slug}/runs/{run_id}/acknowledge", response_model=AgentRunOut)
@@ -1376,8 +1559,12 @@ async def acknowledge_agent_run(
     stops asking. Idempotent — a second call is not a second event.
     """
     row = _load_own_run(principal.agent, run_id)
-    agent_runs_repo().acknowledge(row["id"], principal.user["id"])
-    return _serialize_run(_load_own_run(principal.agent, run_id))
+    repo = agent_runs_repo()
+    repo.acknowledge(row["id"], principal.user["id"])
+    if row.get("trigger_kind") == "schedule":
+        resolve_if_settled(row.get("trigger_ref"), principal.user["id"], "Dismissed")
+    acknowledged = _load_own_run(principal.agent, run_id)
+    return _serialize_run(acknowledged, await _conversation_links(principal.user, [acknowledged]))
 
 
 class ScheduleRunOut(BaseModel):
@@ -1675,7 +1862,7 @@ async def record_agent_run_outcome(
 
     updated = _load_own_run(agent, run_id)
     return {
-        **_serialize_run(updated),
+        **_serialize_run(updated, await _conversation_links(principal.user, [updated])),
         "outcome": updated.get("outcome_json"),
         "feedback_id": feedback["id"],
         "turn_id": turn_id,
@@ -1697,7 +1884,8 @@ async def list_agent_run_attention(
         raise HTTPException(status_code=403, detail={"code": "session_required"})
     repo = agent_runs_repo()
     rows = repo.list_attention_for_owner(user["id"], limit=limit)
-    return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r) for r in rows]}
+    links = await _conversation_links(user, rows)
+    return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r, links) for r in rows]}
 
 
 class AttentionAcknowledgeRequest(BaseModel):
@@ -1738,6 +1926,7 @@ async def acknowledge_agent_run_attention(
     repo = agent_runs_repo()
     schedule_id = body.schedule_id if body else None
     acknowledged = repo.acknowledge_attention_for_owner(user["id"], user["id"], trigger_ref=schedule_id)
+    resolve_schedule_attention(schedule_id, "Dismissed", owner_id=user["id"])
     return {"acknowledged": acknowledged, "count": repo.count_attention_for_owner(user["id"])}
 
 

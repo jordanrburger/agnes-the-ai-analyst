@@ -1495,6 +1495,39 @@ class TestWalletNetworkSetting:
         assert _validate_wallet_section(sections) is None
 
 
+class TestWalletAuthorizationCeilingSetting:
+    def _save(self, seeded_app, value):
+        return seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"wallet": {"authorization_validity_seconds": value}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+
+    def test_ceiling_is_declared_with_the_900_second_default(self):
+        from app.api.admin import _KNOWN_FIELDS
+
+        spec = _KNOWN_FIELDS["wallet"]["authorization_validity_seconds"]
+        assert spec["kind"] == "int"
+        assert spec["default"] == 900
+        assert "maxTimeoutSeconds" in spec["hint"]
+
+    @pytest.mark.parametrize("value", [1, 120, 900, 5000])
+    def test_positive_ceiling_is_saved(self, seeded_app, value):
+        resp = self._save(seeded_app, value)
+        assert resp.status_code == 200, resp.text
+
+    @pytest.mark.parametrize("value", [0, -1, "abc", "900", True, 9.5])
+    def test_invalid_ceiling_is_refused_with_a_field_error(self, seeded_app, value):
+        resp = self._save(seeded_app, value)
+        assert resp.status_code == 422, resp.text
+        assert "wallet.authorization_validity_seconds" in resp.json()["detail"]
+
+    @pytest.mark.parametrize("value", [None, ""])
+    def test_blank_ceiling_falls_back_to_the_default(self, seeded_app, value):
+        resp = self._save(seeded_app, value)
+        assert resp.status_code == 200, resp.text
+
+
 class TestDataAppsSection:
     def test_deploy_wait_is_editable_and_the_rest_is_refused(self):
         from fastapi import HTTPException

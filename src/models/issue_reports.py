@@ -114,6 +114,8 @@ ATTACHMENT_ID_RE = re.compile(r"\A[A-Za-z0-9_-]{1,128}\Z")
 #: Arabic-Indic digits would pass here and be refused there.
 TRACKER_ATTACHMENT_ID_RE = re.compile(r"\A[0-9]{1,128}\Z")
 
+WIRE_UPLOAD_MAX_BYTES = 3_500_000
+
 ISSUE_NUMBER_SEQ = Sequence("issue_reports_number_seq")
 
 
@@ -181,6 +183,7 @@ class IssueReport(Base):
     #: make the first local comment newer than every later snapshot and
     #: every inbound change would be ignored from then on.
     external_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    external_replies_closed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
     # -- outbound send scheduling (migration 0126) ---------------------
     #
@@ -503,6 +506,7 @@ class IssueCommentUpload(Base):
     #: the durable record that the file may be on the tracker, which the
     #: uploader's delete refuses on. Migration ``0142``.
     send_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    link_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         # The send queue (migration 0139, beside its reader
@@ -513,7 +517,9 @@ class IssueCommentUpload(Base):
             "idx_issue_comment_uploads_pending",
             "next_attempt_at",
             "created_at",
-            postgresql_where=text("external_attachment_id IS NULL AND external_error IS NULL"),
+            postgresql_where=text(
+                f"external_attachment_id IS NULL AND external_error IS NULL AND size_bytes <= {WIRE_UPLOAD_MAX_BYTES}"
+            ),
         ),
         Index("idx_issue_comment_uploads_lookup", "issue_id", "id"),
         Index("idx_issue_comment_uploads_comment", "comment_id"),

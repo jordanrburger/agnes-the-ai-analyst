@@ -260,7 +260,7 @@ def test_a_passage_comment_accepts_text_a_script_renders(svc):
     assert exc.value.code == "anchor_not_found"
 
 
-def test_final_freezes_versions_and_comments(svc):
+def test_final_freezes_versions(svc):
     pub = _create(svc)
     svc.update_settings(actor=U1, artifact_id=pub["id"], status="final")
     with pytest.raises(ArtifactError) as exc:
@@ -274,10 +274,27 @@ def test_final_freezes_versions_and_comments(svc):
             design_system_ref=None,
         )
     assert exc.value.code == "finalized"
-    for extra in ({"selector": {"exact": "a"}, "version_number": 1}, {}):
-        with pytest.raises(ArtifactError) as exc:
-            svc.create_comment(actor={"user_id": "u1"}, artifact_id=pub["id"], body="hm", **extra)
-        assert exc.value.code == "finalized"
+
+
+def test_a_final_artifact_still_takes_comments_and_replies(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final")
+    passage = svc.create_comment(
+        actor=COMMENTER, artifact_id=pub["id"], version_number=1, selector={"exact": "a"}, body="passage"
+    )
+    assert passage["kind"] == "passage"
+    assert _doc(svc, pub, actor=COMMENTER)["kind"] == "document"
+    reply = svc.reply(actor=COMMENTER, artifact_id=pub["id"], thread_id=passage["id"], body="more")
+    assert reply is not None
+    listed = svc.list_comments(actor=COMMENTER, artifact_id=pub["id"])
+    assert listed["may_comment"] is True
+
+
+def test_a_trashed_artifact_takes_no_comments(svc):
+    pub = _create(svc)
+    svc.trash(actor=U1, artifact_id=pub["id"])
+    with pytest.raises(ArtifactError):
+        _doc(svc, pub, actor=COMMENTER)
 
 
 # -- versions: only an Editor publishes -----------------------------------
@@ -1255,9 +1272,7 @@ def test_deciding_stays_open_on_a_final_artifact(svc):
     pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
     thread = _thread(svc, pub)
     svc.update_settings(actor=U1, artifact_id=pub["id"], status="final")
-    with pytest.raises(ArtifactError) as exc:
-        svc.reply(actor=U1, artifact_id=pub["id"], thread_id=thread["id"], body="more")
-    assert exc.value.code == "finalized"
+    svc.reply(actor=U1, artifact_id=pub["id"], thread_id=thread["id"], body="more")
     assert (
         svc.set_comment_status(actor=U1, artifact_id=pub["id"], thread_id=thread["id"], status="dismissed")["status"]
         == "dismissed"

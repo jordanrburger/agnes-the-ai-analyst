@@ -201,6 +201,13 @@ CATALOG: dict[str, AuditEvent] = {
     "reports.marketplace_digest": AuditEvent(
         "reports.marketplace_digest", "system", "The scheduled marketplace digest report ran."
     ),
+    "session_analysis.reextract": AuditEvent(
+        "session_analysis.reextract",
+        "system",
+        "An admin re-ran conversation-facet extraction for one conversation from the "
+        "session-analysis Audit view (TEAG-37). Cataloged like session_analysis.run: it "
+        "spends money (one LLM call) and overwrites the conversation's stored verdict.",
+    ),
     "session_analysis.run": AuditEvent(
         "session_analysis.run",
         "system",
@@ -489,6 +496,12 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.rpc.set": AuditEvent("wallet.rpc.set", "mutation", "The Agent Wallet chain RPC URL was set."),
     "wallet.secrets.read": AuditEvent(
         "wallet.secrets.read", "read", "The Agent Wallet key and RPC URL presence status was read."
+    ),
+    "wallet.catalog.read": AuditEvent(
+        "wallet.catalog.read", "read", "The freshness of the x402 discovery catalog copy was read."
+    ),
+    "wallet.catalog.refresh": AuditEvent(
+        "wallet.catalog.refresh", "mutation", "A refresh of the x402 discovery catalog copy was queued."
     ),
     "wallet.allowance.set": AuditEvent(
         "wallet.allowance.set", "mutation", "A user's Agent Wallet Spending Allowance was set or changed."
@@ -1300,6 +1313,11 @@ CATALOG: dict[str, AuditEvent] = {
     "collection.file_move": AuditEvent(
         "collection.file_move", "mutation", "A file was moved between knowledge collections."
     ),
+    "collection.folder_reindex_requested": AuditEvent(
+        "collection.folder_reindex_requested",
+        "mutation",
+        "A folder of a SharePoint-fed knowledge collection was queued for reindexing.",
+    ),
     "collection.file_reingest": AuditEvent(
         "collection.file_reingest", "mutation", "A knowledge collection file was queued for re-ingestion."
     ),
@@ -1529,6 +1547,13 @@ CATALOG: dict[str, AuditEvent] = {
         "adoption.kpis", "read", "An admin viewed the adoption dashboard's global KPI summary."
     ),
     "adoption.user_kpis": AuditEvent("adoption.user_kpis", "read", "An admin viewed one user's adoption KPI summary."),
+    "session_analysis.extraction_view": AuditEvent(
+        "session_analysis.extraction_view",
+        "read",
+        "An admin opened the extraction-disclosure panel for one conversation "
+        "(TEAG-37) — a reconstructed, clipped transcript of another user's "
+        "conversation, alongside its stored facets.",
+    ),
     "session_analysis.facets_browse": AuditEvent(
         "session_analysis.facets_browse",
         "read",
@@ -2150,6 +2175,11 @@ CATALOG: dict[str, AuditEvent] = {
         "issue.queue_read", "read", "An admin read the issue-report queue across every reporter"
     ),
     "issue.read": AuditEvent("issue.read", "read", "An issue report and its comments were read"),
+    "issue.file_link_download": AuditEvent(
+        "issue.file_link_download",
+        "read",
+        "A reporter's file was downloaded through the signed link its comment carried to support",
+    ),
     # -- 2026-09-08 LLM observability design §3.6 — the effective content-export
     # policy is written once at startup so the decision is in the trail.
     # Written by src/observability/content_policy.py with no actor: nobody

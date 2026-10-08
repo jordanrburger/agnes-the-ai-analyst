@@ -1560,8 +1560,16 @@ class KaiEngineHandle:
             message = resp.text
         return f"engine refused the turn ({resp.status_code}): {str(message)[:500]}"
 
-    def _emit_turn_failure(self, state: _TurnState, message: str, *, kind: str = "engine_error", **extra: Any) -> None:
-        self.stdout.feed_frame({"type": "error", "kind": kind, "message": message, **extra})
+    def _emit_turn_failure(
+        self,
+        state: _TurnState,
+        message: str,
+        *,
+        kind: str = "engine_error",
+        retry_after_seconds: int | None = None,
+    ) -> None:
+        frame = {"type": "error", "kind": kind, "message": message, "retry_after_seconds": retry_after_seconds}
+        self.stdout.feed_frame({key: value for key, value in frame.items() if value is not None})
         self._finish_turn(state)
 
     async def _emit_engine_refusal(self, state: _TurnState, resp: httpx.Response) -> None:
@@ -1577,8 +1585,9 @@ class KaiEngineHandle:
             self._emit_turn_failure(state, _RUN_BUDGET_MESSAGE, kind=_RUN_BUDGET_REFUSAL)
         elif _RATE_LIMIT_REFUSAL in names:
             retry_after = _retry_after_seconds(resp, body)
-            extra = {} if retry_after is None else {"retry_after_seconds": retry_after}
-            self._emit_turn_failure(state, _rate_limited_message(retry_after), kind="rate_limited", **extra)
+            self._emit_turn_failure(
+                state, _rate_limited_message(retry_after), kind="rate_limited", retry_after_seconds=retry_after
+            )
         else:
             self._emit_turn_failure(state, self._engine_error_message(resp))
 

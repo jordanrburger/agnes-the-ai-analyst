@@ -234,11 +234,12 @@ class TestSharedAgentRuntimeSessionCreation:
     def test_a_stranger_outside_the_shared_group_still_gets_404(self, shared_agent_env):
         """Control: sharing to ONE group must not open the agent to every
         authenticated user."""
-        from src.repositories.users import UserRepository
+        from src.db import SYSTEM_EVERYONE_GROUP
+        from src.repositories import user_group_members_repo, user_groups_repo, users_repo
 
-        conn = get_system_db()
-        UserRepository(conn).create(id="stranger1", email="stranger@test.com", name="Stranger")
-        conn.close()
+        users_repo().create(id="stranger1", email="stranger@test.com", name="Stranger")
+        everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+        user_group_members_repo().add_member("stranger1", everyone["id"], source="system_seed")
         stranger_token = create_access_token("stranger1", "stranger@test.com")
 
         env = shared_agent_env

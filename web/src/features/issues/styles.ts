@@ -88,3 +88,32 @@ export const FILE_REMOVED: CSSProperties = {
 }
 
 export const FILE_REMOVED_NOTE: CSSProperties = { fontStyle: 'italic' }
+
+export const COMMENT: CSSProperties = {
+  maxWidth: '85%',
+  padding: 'var(--space-3)',
+  borderRadius: 'var(--radius-lg)',
+  background: 'var(--ds-surface-sunken)',
+  overflowWrap: 'anywhere',
+}
+
+export const COMMENT_SUPPORT: CSSProperties = {
+  ...COMMENT,
+  background: 'var(--ds-support-soft)',
+  boxShadow: 'inset 0 0 0 1px var(--ds-support-line)',
+}
+
+export const COMMENT_META: CSSProperties = {
+  fontSize: 'var(--text-xs)',
+  color: 'var(--ds-text-muted)',
+}
+
+export const COMMENT_AUTHOR: CSSProperties = {
+  fontWeight: 'var(--font-semibold)',
+  color: 'var(--ds-text-primary)',
+}
+
+export const COMMENT_BODY: CSSProperties = {
+  fontSize: 'var(--text-sm)',
+  color: 'var(--ds-text-primary)',
+}

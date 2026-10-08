@@ -20,7 +20,9 @@ admin_wallet_app = typer.Typer(
 admin_wallet_key_app = typer.Typer(help="The wallet's operating private key", no_args_is_help=True)
 admin_wallet_rpc_app = typer.Typer(help="The chain RPC URL", no_args_is_help=True)
 admin_wallet_app.add_typer(admin_wallet_key_app, name="key")
-admin_wallet_allowance_app = typer.Typer(help="Per-user Spending Allowances", no_args_is_help=True)
+admin_wallet_allowance_app = typer.Typer(
+    help="Per-user Spending Allowances. On the web: /wallet/allowances", no_args_is_help=True
+)
 admin_wallet_app.add_typer(admin_wallet_rpc_app, name="rpc")
 admin_wallet_app.add_typer(admin_wallet_allowance_app, name="allowance")
 admin_wallet_merchant_app = typer.Typer(help="Block, promote or reset a Merchant", no_args_is_help=True)
@@ -33,6 +35,10 @@ admin_wallet_access_app = typer.Typer(
     help="Purchased Access: review, revoke, narrow, unlock, reprovision, test", no_args_is_help=True
 )
 admin_wallet_app.add_typer(admin_wallet_access_app, name="access")
+admin_wallet_catalog_app = typer.Typer(
+    help="The x402 discovery catalog copy that `agnes wallet discover` searches", no_args_is_help=True
+)
+admin_wallet_app.add_typer(admin_wallet_catalog_app, name="catalog")
 
 _API = "/api/admin/wallet"
 _SECP256K1_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
@@ -1440,3 +1446,57 @@ def access_test(
     truncated = "  (truncated)" if body["truncated"] else ""
     typer.echo(f"ok  access={body['access_id']}  usage={body['usage_id']}{truncated}")
     typer.echo(body["result"]["text"])
+
+
+def _interval_text(seconds: object) -> str:
+    if not isinstance(seconds, int) or seconds <= 0:
+        return "unknown"
+    if seconds % 3600 == 0:
+        return f"{seconds // 3600}h"
+    if seconds % 60 == 0:
+        return f"{seconds // 60}m"
+    return f"{seconds}s"
+
+
+@admin_wallet_catalog_app.command("status")
+def catalog_status(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+    """How fresh the server's copy of the x402 discovery catalog is.
+
+    Server-only: the catalog copy is server app-state, refreshed on a schedule and never pulled locally."""
+    resp = api_get(f"{_API}/catalog")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"wallet switch:  {'on' if body.get('wallet_enabled') else 'off'}")
+    typer.echo(f"last success:   {body.get('last_success_at') or 'never'}")
+    typer.echo(f"last failure:   {body.get('last_failure_at') or 'never'}")
+    if body.get("last_error"):
+        typer.echo(f"last error:     {body['last_error']}")
+    typer.echo(f"items:          {body.get('item_count', 0)}")
+    typer.echo(f"refreshes:      every {_interval_text(body.get('refresh_interval_seconds'))}")
+    typer.echo(f"freshness:      {'STALE' if body.get('stale') else 'fresh'}")
+    if body.get("stale"):
+        typer.echo("Queue a refresh with `agnes admin wallet catalog refresh`.")
+    typer.echo("source: server")
+
+
+@admin_wallet_catalog_app.command("refresh")
+def catalog_refresh(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+    """Queue a refresh of the server's x402 discovery catalog copy now.
+
+    Server-only: the refresh runs as a server job; nothing is pulled locally."""
+    resp = api_post(f"{_API}/catalog/refreshes")
+    if resp.status_code != 202:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    if body.get("deduped"):
+        typer.echo(f"A catalog refresh is already queued (job {body.get('job_id')}).")
+    else:
+        typer.echo(f"Catalog refresh queued (job {body.get('job_id')}).")
+    typer.echo("Check it with `agnes admin wallet catalog status`.")

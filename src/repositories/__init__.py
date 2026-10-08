@@ -110,6 +110,7 @@ __all__ = [
     "notifications_pending_code_repo",
     "notifications_script_repo",
     "notifications_inbox_repo",
+    "admin_queue_notification_state_repo",
     # Telemetry
     "session_processor_state_repo",
     "observability_views_repo",
@@ -272,6 +273,7 @@ __all__ = [
     # Unattended tool approvals per agent (0149_agent_tool_approvals) — Postgres-only
     "agent_tool_approvals_repo",
     "mcp_source_member_access_repo",
+    "mcp_source_status_repo",
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
@@ -957,6 +959,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "notifications_inbox": {
         PG: ("src.repositories.notifications_inbox_pg", "NotificationsInboxPgRepository"),
     },
+    "admin_queue_notification_state": {
+        PG: ("src.repositories.admin_queue_notification_state_pg", "AdminQueueNotificationStatePgRepository"),
+    },
     "design_systems": {
         PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
     },
@@ -1017,6 +1022,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "mcp_source_member_access": {
         PG: ("src.repositories.mcp_source_member_access_pg", "MCPSourceMemberAccessPgRepository"),
+    },
+    "mcp_source_status": {
+        PG: ("src.repositories.mcp_source_status_pg", "MCPSourceStatusPgRepository"),
     },
     # Per-agent execution profiles (0151_agent_execution_profiles) —
     # POSTGRES-ONLY under the A3 ratchet.
@@ -1710,6 +1718,11 @@ def notifications_inbox_repo() -> Any:
     return _build("notifications_inbox")
 
 
+def admin_queue_notification_state_repo() -> Any:
+    """Last announced count per admin queue (PG-only)."""
+    return _build("admin_queue_notification_state")
+
+
 def artifact_comments_repo() -> Any:
     """Artifact comment threads + replies (PG-only)."""
     return _build("artifact_comments")
@@ -1789,6 +1802,10 @@ def agent_tool_approvals_repo() -> Any:
 
 def mcp_source_member_access_repo() -> Any:
     return _build("mcp_source_member_access")
+
+
+def mcp_source_status_repo() -> Any:
+    return _build("mcp_source_status")
 
 
 # Per-agent execution profiles (0151_agent_execution_profiles) — POSTGRES-ONLY.

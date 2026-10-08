@@ -606,8 +606,8 @@ auth:
 #                                    # (/admin/contribute-skill), the landing target
 #                                    # for an external "Load skill to Agnes" button.
 #                                    # The Library's skill builder is the supported
-#                                    # path; both POST handlers are gated with the
-#                                    # page, so a stale button cannot publish past it.
+#                                    # path; while off, the page redirects home, so
+#                                    # a stale button cannot publish past it.
 #   store_moderation_enabled: true   # The Moderation & Trust hub (/admin/store) and
 #                                    # its nav + palette entries. Its zones each have
 #                                    # a better door already: Submissions is its own
@@ -1130,8 +1130,8 @@ ai:
 #   # out of scope for #1971's detection-observability/routing work.
 #   review_period_months: 6
 #
-#   # Notify every Admin-group member's desktop when a collection run
-#   # leaves new items pending review
+#   # Keep one Notifications item for every admin while Corporate Memory
+#   # items wait for review
 #   notify_on_new_items: true
 #
 #   # --- V1 Context Engineering ---
@@ -2764,7 +2764,7 @@ studio:
 #   enabled: false
 #   network: base-sepolia
 #   intent_check_enabled: true
-#   authorization_validity_seconds: 120
+#   authorization_validity_seconds: 900  # ceiling on the merchant's maxTimeoutSeconds, a whole number above 0
 #   reserved_lease_seconds: 60
 #   duplicate_window_seconds: 600
 #   max_purchase_usd: "5"

@@ -15,11 +15,6 @@ boot loop (tracked in #221). The other half of this TODO — wiring into
 services/scheduler/__main__.py's JOBS list and exposing an admin endpoint —
 has landed: see the "corporate-memory" job kind in the scheduler and
 POST /api/admin/run-corporate-memory in app/api/admin.py.
-
-Notifications (#1573): when a collection run leaves new items pending
-review, ``_notify_admins_of_pending_items`` below pings every Admin-group
-member's desktop notification channel, gated on
-``corporate_memory.notify_on_new_items`` (default on).
 """
 
 import hashlib
@@ -31,10 +26,10 @@ import string
 import sys
 import tempfile
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from app.logging_config import setup_logging
 from app.utils import local_md_filename, uploaded_local_md_dir
@@ -68,7 +63,7 @@ DEDUP_NEAR_DUPLICATE_THRESHOLD = 0.9
 _DEDUP_MIN_TEXT_LENGTH = 20
 
 
-def _normalize_dedup_text(text: Optional[str]) -> str:
+def _normalize_dedup_text(text: str | None) -> str:
     """Casefold, collapse internal whitespace, strip edge punctuation.
 
     Deliberately loose — no stemming, no stopword removal — so it stays
@@ -109,9 +104,9 @@ def _is_duplicate_content(candidate: str, existing: str) -> bool:
 
 def _find_duplicate_in_category(
     content: str,
-    category: Optional[str],
+    category: str | None,
     catalog_items: dict[str, dict],
-) -> Optional[str]:
+) -> str | None:
     """Return the id of a same-category catalog item that ``content``
     duplicates, or ``None``.
 
@@ -640,7 +635,7 @@ def _process_catalog_response(
     """
     existing_items = existing.get("items", {})
     existing_ids = set(existing_items.keys())
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
 
     result: dict[str, dict] = {}
 
@@ -730,79 +725,6 @@ def check_sensitivity(extractor, item: dict) -> bool:
         return False
 
 
-def _notify_admins_of_pending_items(new_pending_count: int) -> None:
-    """Best-effort desktop notification to every Admin-group member when a
-    collection run leaves new items awaiting review (#1573 finding 2).
-
-    ``new_pending_count`` is the number of ``pending`` rows *this run*
-    inserted into ``knowledge_items`` — never the size of the whole queue,
-    and never a count taken off the catalog file. Two reasons, in that
-    order:
-
-    * The catalog is rebuilt by full refresh on every run, so items an
-      earlier run queued are carried over into ``final_items`` still marked
-      ``pending``; counting those too would re-notify every admin about the
-      entire backlog whenever any watched file changed, and call all of it
-      "new" (which is exactly what the message below says).
-    * The queue admins actually open is ``repo.list_items(statuses=
-      ["pending"])`` on ``/admin/corporate-memory``, i.e. the DB. A count
-      taken off ``final_items`` announces items whose insert failed —
-      sending admins to a queue that does not contain them — and then goes
-      silent on the retry run that finally lands the row, because by then
-      the item is a *preserved* catalog entry rather than a new one.
-
-    The backlog gauge lives in ``stats["items_pending"]`` and the catalog's
-    own new-item count in ``stats["items_pending_new"]``; neither is what
-    gets published here.
-
-    Mirrors ``app.services.sync_notifier.notify_sync_completed``'s fan-out
-    pattern: ``publish_notification`` only reaches a member with a live
-    desktop WebSocket (``app/api/notifications_ws.py``), keyed on
-    ``users.id`` — the same best-aligned-but-unverified channel key
-    documented there. A dropped notification (no live socket, coordination
-    backend down, no Admin group) is an acceptable degradation — the review
-    queue is still there next time an admin opens
-    ``/admin/corporate-memory`` — so this never raises into the caller.
-    """
-    if new_pending_count <= 0:
-        return
-    try:
-        from app.notifications import publish_notification
-        from src.db import SYSTEM_ADMIN_GROUP
-        from src.repositories import user_group_members_repo, user_groups_repo
-
-        admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
-        if not admin_group:
-            return
-        members = user_group_members_repo().list_members_for_group(admin_group["id"])
-        event_key = f"corporate_memory_pending:{datetime.now(timezone.utc).isoformat()}"
-        message = (
-            "1 new knowledge item awaiting review"
-            if new_pending_count == 1
-            else f"{new_pending_count} new knowledge items awaiting review"
-        )
-        for member in members:
-            if not member.get("active", True):
-                continue
-            try:
-                publish_notification(
-                    member["id"],
-                    {
-                        "kind": "corporate_memory_pending",
-                        "title": "Corporate Memory review queue",
-                        "message": message,
-                        "new_pending_count": new_pending_count,
-                        "url": "/admin/corporate-memory",
-                        "body": message,
-                        "event_key": event_key,
-                    },
-                )
-            except Exception:
-                logger.warning("pending-items notification dropped for admin %s", member.get("id"))
-    except Exception:
-        logger.exception("pending-items notifier failed")
-
-
 def collect_all(dry_run: bool = False) -> dict:
     """Main collection routine using full-refresh approach.
 
@@ -836,6 +758,13 @@ def collect_all(dry_run: bool = False) -> dict:
         "items_db_updated": 0,
         "items_db_errors": 0,
     }
+
+    from app.instance_config import legacy_corporate_memory_enabled
+
+    if not legacy_corporate_memory_enabled():
+        logger.info("corporate_memory_v2 is on; the legacy CLAUDE.local.md collector does not run")
+        stats["skipped"] = True
+        return stats
 
     # Step 1: Check for changes
     has_changes, user_files = _check_for_changes()
@@ -1040,7 +969,7 @@ def collect_all(dry_run: bool = False) -> dict:
     updated = {
         "items": final_items,
         "metadata": {
-            "last_collection": datetime.now(timezone.utc).isoformat(),
+            "last_collection": datetime.now(UTC).isoformat(),
             "total_users": stats["users_scanned"],
         },
     }
@@ -1114,17 +1043,6 @@ def collect_all(dry_run: bool = False) -> dict:
         stats["items_db_errors"] = errors
         stats["items_pending_queued"] = pending_queued
 
-        # #1573: notify admins that this run queued something new to triage,
-        # unless the instance opted out. Defaults on to match the schema
-        # default. Deliberately items_pending_queued, not items_pending — the
-        # knob is named notify_on_new_items, and re-announcing the standing
-        # backlog on every run is how a notification channel gets muted. An
-        # item is announced exactly once, on the run that inserts its row:
-        # every later run takes the ``update()`` branch and cannot re-count
-        # it, so the muting loop cannot come back through this path either.
-        if governance_config.get("notify_on_new_items", True):
-            _notify_admins_of_pending_items(pending_queued)
-
         # Save user hashes only after DB sync — if every item failed to sync,
         # skip the hash write so the next scheduled run retries rather than
         # treating this run as up-to-date and skipping entirely.
@@ -1141,7 +1059,7 @@ def collect_all(dry_run: bool = False) -> dict:
                 USER_HASHES_FILE,
                 {
                     "hashes": current_hashes,
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                    "updated_at": datetime.now(UTC).isoformat(),
                 },
             )
             logger.info("User hashes updated")

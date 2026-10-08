@@ -1301,3 +1301,41 @@ def test_raw_cancel_still_terminates_a_handed_off_job(repo):
     _hand_off(repo, job["id"])
     assert repo.cancel(job["id"]) is True
     assert repo.get(job["id"])["status"] == "failed"
+
+
+def test_failed_job_does_not_block_the_next_enqueue_with_the_same_key(repo):
+    first = repo.enqueue("wallet-catalog-sync", {}, idempotency_key="wallet-catalog-sync", max_attempts=1)
+    claimed = repo.claim_next(kinds=["wallet-catalog-sync"], worker_id="w1")
+    assert repo.fail(claimed["id"], "w1", claimed["lease_token"], "boom") is True
+
+    second = repo.enqueue("wallet-catalog-sync", {}, idempotency_key="wallet-catalog-sync", max_attempts=1)
+
+    assert second["deduped"] is False
+    assert second["id"] != first["id"]
+    assert second["status"] == "queued"
+
+
+def _done_folder_job(repo, kind, payload, result):
+    repo.enqueue(kind, payload)
+    claimed = repo.claim_next(kinds=[kind], worker_id="w1")
+    repo.complete(claimed["id"], "w1", claimed["lease_token"], result)
+    return repo.get(claimed["id"])
+
+
+def test_latest_clean_folder_job_start_covers_the_folder_and_its_subfolders(repo):
+    kind = "folder_job"
+    assert repo.latest_clean_folder_job_start(kind, "col1", "Projects/Aurora") is None
+    done = _done_folder_job(repo, kind, {"collection_id": "col1", "rel_path": "Projects"}, {"files_failed": 0})
+
+    assert _naive(repo.latest_clean_folder_job_start(kind, "col1", "projects/Aurora")) == _naive(done["started_at"])
+    assert _naive(repo.latest_clean_folder_job_start(kind, "col1", "Projects")) == _naive(done["started_at"])
+    assert repo.latest_clean_folder_job_start(kind, "col1", "Projects2") is None
+    assert repo.latest_clean_folder_job_start(kind, "col2", "Projects/Aurora") is None
+    assert repo.latest_clean_folder_job_start("other_kind", "col1", "Projects/Aurora") is None
+
+
+def test_latest_clean_folder_job_start_skips_a_job_with_failed_files(repo):
+    kind = "folder_job_failed"
+    _done_folder_job(repo, kind, {"collection_id": "col1", "rel_path": "Projects"}, {"files_failed": 2})
+
+    assert repo.latest_clean_folder_job_start(kind, "col1", "Projects") is None

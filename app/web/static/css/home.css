@@ -1752,12 +1752,6 @@
     vertical-align: middle;
 }
 
-/* Surfaces wrapper is now bare (no white card). Padding lives on the
-   inner header + grid, not on .home-usage itself. The global
-   `header { display: flex; justify-content: space-between; ... }`
-   rule absorbed from style.css makes our section header lay out
-   the eyebrow/h2/lede side-by-side; force block + no padding/border
-   so the title sits on the LEFT under the eyebrow as the design has. */
 .home-mock .home-usage { padding: 0; text-align: left; }
 .home-mock .home-usage > header,
 .home-mock .first-session > header,

@@ -1370,6 +1370,7 @@ class ChatManager:
         self._prewarm_started_at: dict[str, float] = {}
         self._prewarm_inflight: set[str] = set()
         self._prewarm_tasks: set[asyncio.Task] = set()
+        self._audit_writes: set[asyncio.Task] = set()
         # Chat sandbox secret broker: chat_ids this process has itself pushed
         # a current-protocol ticket to (see RELAY_PROTOCOL_VERSION /
         # _push_ticket_frame). Tier 1 (restart-invariant reuse): the
@@ -2166,6 +2167,24 @@ class ChatManager:
         if row is not None and row["state"] in agent_job_turns.LIVE_BINDING_STATES:
             self._agent_job_turns.remember(agent_job_turns.bound_turn_from_row(row))
 
+    async def _refuse_foreign_turn_at_delivery(self, chat_id: str, turn_id: str | None) -> None:
+        if self._agent_job_turns.get(chat_id, turn_id) is not None:
+            return
+        try:
+            row = await agent_job_turns.open_binding_for_chat(chat_id)
+        except Exception:
+            logger.warning("agent job binding lookup for %s failed at delivery; delivering", chat_id, exc_info=True)
+            return
+        if row is None or row["state"] not in agent_job_turns.LIVE_BINDING_STATES:
+            return
+        if row["turn_id"] != turn_id:
+            raise agent_job_turns.JobSessionBusy(chat_id, row["job_id"])
+        self._agent_job_turns.remember(agent_job_turns.bound_turn_from_row(row))
+
+    async def holds_user_message(self, chat_id: str) -> bool:
+        messages = await asyncio.to_thread(self._repo.list_messages, chat_id)
+        return any(message.role == "user" for message in messages)
+
     async def _forwarded_turn_refused(self, chat_id: str, turn_id: str | None) -> bool:
         try:
             await self._refuse_if_job_session_busy(chat_id, turn_id)
@@ -2227,6 +2246,7 @@ class ChatManager:
                 continue
             if not renewed:
                 self._agent_job_turns.forget(bound.chat_id, bound.turn_id)
+                agent_job_turns.admission.release(bound.job_id)
 
     async def _settle_bound_outcomes(self, remaining: float | None) -> None:
         tasks = [t for t in self._agent_job_turns.tasks.values() if not t.done()]
@@ -2387,10 +2407,7 @@ class ChatManager:
         # under, or the two could still race each other the same way two
         # concurrent resumes used to (see _enforce_concurrency_cap_on_resume).
         async with self._get_cap_lock(user_email):
-            active_ids = {
-                chat_id for chat_id in open_ids if session_counts_toward_cap(chat_id, self._live.get(chat_id))
-            }
-            active_ids |= self._resuming_chat_ids & open_ids
+            active_ids = self._cap_counted_ids(open_ids)
             active = len(active_ids)
             # Resolved per create, not read off the boot config — an admin who
             # raises the cap in /admin/server-config must not have to restart the
@@ -2592,12 +2609,20 @@ class ChatManager:
         here, since refusing a conversation over a coordination outage is the
         worse error."""
         open_ids, _ = self._open_session_ids(user_email)
-        return sum(1 for chat_id in open_ids if session_counts_toward_cap(chat_id, self._live.get(chat_id)))
+        return len(self._cap_counted_ids(open_ids))
+
+    def _cap_counted_ids(self, open_ids: set[str]) -> set[str]:
+        active_ids = {chat_id for chat_id in open_ids if session_counts_toward_cap(chat_id, self._live.get(chat_id))}
+        return active_ids | (self._resuming_chat_ids & open_ids)
 
     def active_count_for_user(self, user_email: str) -> int:
         """Public wrapper over the private cap predicate so callers
         (e.g. /agnes-status) report exactly what create_session enforces."""
         return self._active_count_for_user(user_email)
+
+    @property
+    def config(self) -> ChatConfig:
+        return self._config
 
     def list_live(self) -> list[LiveSession]:
         return list(self._live.values())
@@ -2748,6 +2773,17 @@ class ChatManager:
             await self._drain_live_sessions(deadline, _remaining)
         finally:
             await self._settle_bound_outcomes(_remaining())
+            await self._settle_audit_writes(_remaining())
+
+    async def _settle_audit_writes(self, remaining: float | None) -> None:
+        writes = list(self._audit_writes)
+        if not writes:
+            return
+        _done, pending = await asyncio.wait(writes, timeout=None if remaining is None else max(remaining, 0.0))
+        if pending:
+            logger.warning(
+                "chat shutdown: %d tool-call audit write(s) not finished within the drain budget", len(pending)
+            )
 
     async def _drain_live_sessions(self, deadline: float | None, _remaining: Callable[[], float | None]) -> None:
         handled: set[str] = set()
@@ -3939,10 +3975,30 @@ class ChatManager:
 
     def _on_all_sinks_gone(self, live: LiveSession) -> None:
         if self._config.on_detach == "kill":
-            asyncio.create_task(self.kill(live.chat_id, reason="ws_disconnect"))
+            if not self._agent_job_turns.holds_chat(live.chat_id):
+                asyncio.create_task(self.kill(live.chat_id, reason="ws_disconnect"))
+                return
+            self._cancel_linger(live)
+            live.linger_task = asyncio.create_task(self._kill_after_bound_turns(live))
             return
         self._cancel_linger(live)
         live.linger_task = asyncio.create_task(self._linger_then_pause(live))
+
+    async def _wait_for_bound_turns(self, live: LiveSession) -> bool:
+        delay = 0.05
+        while live.turn_in_flight or self._agent_job_turns.holds_chat(live.chat_id):
+            if live.state != SessionState.ACTIVE:
+                return False
+            await asyncio.sleep(delay)
+            delay = min(delay * 1.5, 1.0)
+        return True
+
+    async def _kill_after_bound_turns(self, live: LiveSession) -> None:
+        if not await self._wait_for_bound_turns(live):
+            return
+        if live.sinks or live.state != SessionState.ACTIVE:
+            return
+        await self.kill(live.chat_id, reason="ws_disconnect")
 
     async def _linger_then_pause(self, live: LiveSession) -> None:
         # Wait for any in-flight turn to complete first. The spin must
@@ -3957,12 +4013,8 @@ class ChatManager:
         # for a session nobody is watching (review finding on #1145). Whether
         # such a turn should keep the sandbox warm at all is the separate
         # question of making approvals follow the attached client.
-        delay = 0.05
-        while live.turn_in_flight:
-            if live.state != SessionState.ACTIVE:
-                return
-            await asyncio.sleep(delay)
-            delay = min(delay * 1.5, 1.0)
+        if not await self._wait_for_bound_turns(live):
+            return
         # Tier 1 grace window (docs/brainstorms/2026-07-23-chat-e2b-architecture-
         # comparison.md §5): keeps the sandbox warm for idle_grace_seconds after
         # the last sink detaches so a within-window follow-up (a new attach()
@@ -5732,7 +5784,9 @@ class ChatManager:
         if not tool_use_id:
             # Explicit None: nothing was measured, and the repository must
             # not autofill a request age this pump task may have inherited.
-            write_audit(user_email=live.user_email, action="chat.tool_call", details=details, duration_ms=None)
+            self._write_audit_off_loop(
+                user_email=live.user_email, action="chat.tool_call", details=details, duration_ms=None
+            )
             return
         live.pending_tool_audits[tool_use_id] = (arrived, _producer_stamp(frame), details)
 
@@ -5759,13 +5813,23 @@ class ChatManager:
             duration_ms = int((result_stamp - call_stamp) * 1000)
         else:
             duration_ms = int((arrived - call_arrived) * 1000)
-        write_audit(
+        self._write_audit_off_loop(
             user_email=live.user_email,
             action="chat.tool_call",
             details=details,
             duration_ms=duration_ms,
             result="error" if frame.get("is_error") else "success",
         )
+
+    def _write_audit_off_loop(self, **kwargs: Any) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            write_audit(**kwargs)
+            return
+        task = loop.create_task(asyncio.to_thread(write_audit, **kwargs))
+        self._audit_writes.add(task)
+        task.add_done_callback(self._audit_writes.discard)
 
     def _flush_pending_tool_audits(self, live: LiveSession) -> None:
         """Record every call still awaiting a result — without a duration.
@@ -6572,8 +6636,7 @@ class ChatManager:
             return False
         async with self._get_cap_lock(sender):
             open_ids, _ = self._open_session_ids(sender)
-            active_ids = {cid for cid in open_ids if session_counts_toward_cap(cid, self._live.get(cid))}
-            active_ids |= self._resuming_chat_ids & open_ids
+            active_ids = self._cap_counted_ids(open_ids)
             active = len(active_ids)
             cap = concurrency_cap(self._config)
             if active >= cap:
@@ -6652,6 +6715,7 @@ class ChatManager:
         queued_turn_id: str | None = None
         try:
             async with live._stdin_lock:
+                await self._refuse_foreign_turn_at_delivery(live.chat_id, turn_id)
                 # Turn bookkeeping runs INSIDE the lock, immediately before
                 # the write it describes. `LiveSession` holds exactly one
                 # turn — one id, one span, one `agent_runs` row — so
@@ -6732,6 +6796,8 @@ class ChatManager:
                 # actually landing. Accepted: worst case is one redundant
                 # "continue" reminder, never a missed one.
                 live.pending_confirmation = None
+        except agent_job_turns.JobSessionBusy:
+            raise
         except Exception:
             # The message never reached the runner. `turn_in_flight` and
             # `turn_buffer` were never touched (they are only set below,
