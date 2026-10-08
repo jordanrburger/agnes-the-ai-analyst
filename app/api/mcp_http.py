@@ -331,37 +331,21 @@ async def _send_401(scope: Scope, send: Send, reason: str = "invalid_token") -> 
 
 
 def _register_dynamic_tools() -> None:
-    """Add passthrough tools from ``tool_registry`` to the module-level ``mcp``.
+    """Install registry-backed passthrough tool serving on the module-level ``mcp``.
 
-    Called once from ``make_sse_app`` at app startup. Best-effort — if the
-    DB is unreachable or the v61 tables are missing, log and skip so the
+    Called from ``make_sse_app``. Best-effort — if the DB is unreachable the
     cowork MCP server still comes up with the static tools.
     """
     try:
-        from app.api.mcp.tools_generator import (
-            install_grant_filtered_list_tools,
-            install_tool_call_audit,
-            register_passthrough_tools,
-        )
+        from app.api.mcp.tools_generator import install_passthrough, install_tool_call_audit
     except Exception:  # pragma: no cover - import-time defensive
-        logger.exception("Universal MCP imports unavailable; skipping dynamic tool registration")
+        logger.exception("Universal MCP imports unavailable; skipping dynamic tool serving")
         return
     _caller_id = lambda: _current_user_id.get() or None
-    names: list[str] = []
     try:
-        names = register_passthrough_tools(mcp, caller_id_fn=_caller_id)
-        if names:
-            logger.info("MCP HTTP: registered %d passthrough tools", len(names))
+        install_passthrough(mcp, caller_id_fn=_caller_id)
     except Exception:
-        logger.exception("Universal MCP passthrough registration failed")
-    # Hide passthrough tools the caller isn't granted from tools/list (their
-    # invocation is already gated; this matches the REST listing's visibility).
-    # Pass the registered names so the filter's hide-set is fixed at install
-    # time and a runtime grant-resolution error fails closed (see the helper).
-    try:
-        install_grant_filtered_list_tools(mcp, caller_id_fn=_caller_id, passthrough_names=names)
-    except Exception:
-        logger.exception("MCP HTTP: grant-filtered tools/list install failed")
+        logger.exception("MCP HTTP: passthrough tool serving install failed")
     # F2c (audit-full-coverage plan, Task 5): one audit row per tool/call,
     # foundation or passthrough alike — see the wrapper's own docstring.
     try:
