@@ -56,3 +56,12 @@ def test_auto_upgrade_creates_parent_dir_before_extract():
     assert loop_body.index("mkdir -p") < loop_body.index("extract_host_artifact"), (
         "mkdir -p must run BEFORE the extraction call in the loop"
     )
+
+
+def test_tick_extracts_the_kai_e2b_key_sync_helper_outside_config_files():
+    body = AUTO_UPGRADE.read_text()
+    helper = "scripts/ops/agnes-kai-e2b-key-sync.sh"
+    m = re.search(r"CONFIG_FILES=\((.*?)\)", body, re.DOTALL)
+    assert m and helper not in m.group(1)
+    assert f"extract_host_artifact {helper} " in body
+    assert 'chmod 0755 "$KAI_E2B_KEY_SYNC"' in body
