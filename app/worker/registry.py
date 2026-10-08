@@ -34,6 +34,8 @@ EXTRACTION_LANE = "extraction"
 AGENT_LANE = "agent"
 
 _VALID_LANES = (HEAVY_LANE, LIGHT_LANE, EXTRACTION_LANE, AGENT_LANE)
+INTERACTIVE_LANE = "interactive"
+INTERACTIVE_KINDS = frozenset({"sharepoint-folder-reindex"})
 
 AGENT_RUN_ACTIVE_TURNS = 8
 
@@ -159,6 +161,9 @@ def register_kind(kind: JobKind) -> None:
     fails loudly at registration time rather than silently never being
     polled by either lane runner.
     """
-    if kind.lane not in _VALID_LANES:
+    if kind.lane == INTERACTIVE_LANE:
+        if kind.name not in INTERACTIVE_KINDS:
+            raise ValueError(f"JobKind {kind.name!r}: only {sorted(INTERACTIVE_KINDS)} may run on the interactive lane")
+    elif kind.lane not in _VALID_LANES:
         raise ValueError(f"JobKind {kind.name!r}: unknown lane {kind.lane!r} (expected one of {_VALID_LANES})")
     JOB_KINDS[kind.name] = kind

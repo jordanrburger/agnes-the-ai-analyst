@@ -435,7 +435,8 @@ SPA_TOKEN_SELECTOR: Final = (
     "[data-agnes-spa-portal][data-agnes-spa-portal], "
     "[data-agnes-spa-portal][data-agnes-spa-portal] .tailwindcss-preflight, "
     "body > [role=toolbar][role=toolbar], "
-    "body > [role=toolbar][role=toolbar] .tailwindcss-preflight"
+    "body > [role=toolbar][role=toolbar] .tailwindcss-preflight, "
+    ".tailwindcss-preflight.tailwindcss-preflight"
 )
 
 

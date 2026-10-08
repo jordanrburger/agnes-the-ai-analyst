@@ -80,6 +80,7 @@ REFERENCES = re.compile(r"\b(?:window\.)?(Agnes\w+)\b")
 LINE_COMMENT = re.compile(r"//[^\n]*")
 BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 HEAD_SPAN = re.compile(r"<head\b[^>]*>.*?</head>", re.IGNORECASE | re.DOTALL)
+HEAD_EXTRA_BLOCK = re.compile(r"\{%-?\s*block\s+head_extra\s*-?%\}(.*?)\{%-?\s*endblock", re.DOTALL)
 INCLUDE = re.compile(r"""\{%-?\s*include\s+["']([^"']+)["']""")
 EXTENDS = re.compile(r"""\{%-?\s*extends\s+["']([^"']+)["']""")
 
@@ -91,6 +92,26 @@ def _templates() -> dict[str, str]:
     }
 
 
+def _head_extra_is_head(sources: dict[str, str]) -> bool:
+    slots = [
+        (name, m.start())
+        for name, src in sources.items()
+        if HEAD_SPAN.search(src)
+        for m in HEAD_EXTRA_BLOCK.finditer(src)
+    ]
+    head_spans = {name: [m.span() for m in HEAD_SPAN.finditer(src)] for name, src in sources.items()}
+    return bool(slots) and all(_in_head(name, off, head_spans, set()) for name, off in slots)
+
+
+def _head_spans(sources: dict[str, str]) -> dict[str, list[tuple[int, int]]]:
+    spans = {name: [m.span() for m in HEAD_SPAN.finditer(src)] for name, src in sources.items()}
+    if _head_extra_is_head(sources):
+        for name, src in sources.items():
+            if not HEAD_SPAN.search(src):
+                spans[name].extend(m.span(1) for m in HEAD_EXTRA_BLOCK.finditer(src))
+    return spans
+
+
 def _head_scope(sources: dict[str, str]) -> set[str]:
     """Templates whose WHOLE body is parsed inside <head>.
 
@@ -99,7 +120,7 @@ def _head_scope(sources: dict[str, str]) -> set[str]:
     span or another template already known to be head-scoped. Iterated to a
     fixpoint so a partial included only from another head-only partial counts.
     """
-    spans = {name: [m.span() for m in HEAD_SPAN.finditer(src)] for name, src in sources.items()}
+    spans = _head_spans(sources)
     sites: dict[str, list[tuple[str, int]]] = {}
     for name, src in sources.items():
         for m in INCLUDE.finditer(src):
@@ -133,7 +154,7 @@ class Tag:
 
 def _script_tags(sources: dict[str, str]) -> list[Tag]:
     scope = _head_scope(sources)
-    spans = {name: [m.span() for m in HEAD_SPAN.finditer(src)] for name, src in sources.items()}
+    spans = _head_spans(sources)
     tags: list[Tag] = []
     for name, src in sources.items():
         for m in SCRIPT_TAG.finditer(src):
@@ -305,3 +326,23 @@ def test_the_definitions_and_the_tags_are_actually_being_found():
         "AgnesIdentity",
         "AgnesTime",
     }
+
+
+def test_a_page_head_extra_block_counts_as_head_only_while_the_layouts_render_it_there():
+    layout = (
+        "<html><head>{% block head_extra %}{% endblock %}</head><body>{% block content %}{% endblock %}</body></html>"
+    )
+    page = (
+        '{% extends "layout.html" %}{% block head_extra %}<script src="early.js"></script>{% endblock %}'
+        '{% block content %}<script src="late.js"></script>{% endblock %}'
+    )
+    tags = {tag.js: tag.in_head for tag in _script_tags({"layout.html": layout, "page.html": page})}
+    assert tags == {"early.js": True, "late.js": False}
+
+    body_slot = layout.replace(
+        "<head>{% block head_extra %}{% endblock %}</head><body>",
+        "<head></head><body>{% block head_extra %}{% endblock %}",
+    )
+    tags = {tag.js: tag.in_head for tag in _script_tags({"layout.html": body_slot, "page.html": page})}
+    assert tags == {"early.js": False, "late.js": False}
+    assert _head_extra_is_head(_templates())

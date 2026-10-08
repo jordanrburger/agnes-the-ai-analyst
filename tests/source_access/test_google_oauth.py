@@ -166,14 +166,18 @@ def test_id_token_claims_unverified_email_is_reported_false(google_env, jwks_sou
         {"aud": "someone-else.apps.example.com"},
         {"iss": "https://evil.example.com"},
         {"iss": None},
-        {"exp": int(time.time()) - 10, "iat": int(time.time()) - 3700},
+        {"exp": -10, "iat": -3700},
         {"exp": None},
-        {"iat": int(time.time()) + 600},
+        {"iat": 600},
     ],
     ids=["wrong-audience", "wrong-issuer", "no-issuer", "expired", "no-expiry", "issued-in-future"],
 )
 def test_id_token_claims_refuses_invalid_claims(google_env, jwks_source, signing_keys, overrides):
-    refusal = _refusal(_id_token(signing_keys["k1"], **overrides))
+    now = int(time.time())
+    claims = {
+        key: now + value if key in ("exp", "iat") and value is not None else value for key, value in overrides.items()
+    }
+    refusal = _refusal(_id_token(signing_keys["k1"], **claims))
     assert refusal.hint == "Google's identity token could not be verified. Retry connecting."
 
 

@@ -9,6 +9,7 @@ Three-tier testing approach:
 import json
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -1649,182 +1650,142 @@ class TestTheSessionScanLabelsItsLlmCalls:
 
 
 class TestVerificationProcessorTimeBudget:
-    """Prod incident 2026-07-15: a single process_session() call looped over
-    dozens of verification items, each doing an inline LLM contradiction
-    check, for over an hour — starving the FastAPI threadpool and causing
-    app-wide 503s. process_session() must bound its own wall-clock time and
-    hand remaining items back to the next scheduler tick rather than run
-    unbounded."""
+    @staticmethod
+    def _clock(monkeypatch, verification_module, readings):
+        values = iter(readings)
+        last = [0.0]
 
-    def test_stops_early_and_leaves_session_unprocessed(self, tmp_path, monkeypatch):
-        conn = _fresh_db(tmp_path, monkeypatch)
-        from src.repositories.knowledge import KnowledgeRepository
-        from services.session_pipeline.lib import compute_file_hash
-        from src.repositories.session_processor_state import SessionProcessorStateRepository
-        import services.session_processors.verification as verification_module
+        def monotonic():
+            last[0] = next(values, last[0])
+            return last[0]
 
-        repo = KnowledgeRepository(conn)
+        monkeypatch.setattr(verification_module, "time", SimpleNamespace(monotonic=monotonic))
 
-        # Three verifications in one session. Each creates a distinct item and
-        # (since no pre-existing same-domain items exist) skips the
-        # contradiction LLM call — find_and_judge() short-circuits on an
-        # empty candidate list, so extract_verifications is the only LLM call
-        # we need to stub.
-        verification_response = {
+    @staticmethod
+    def _response(n, *, call=0):
+        return {
             "verifications": [
                 {
                     "detection_type": "correction",
-                    "title": f"Node {i}",
-                    "content": f"Content {i}",
+                    "title": f"Node {i} reworded {call}",
+                    "content": f"Content {i} reworded {call}",
                     "user_quote": f"quote {i}",
                     "domain": "finance",
                     "entities": [f"entity{i}"],
                 }
-                for i in range(3)
+                for i in range(n)
             ]
         }
-        extractor = MagicMock()
-        extractor.extract_json.return_value = verification_response
 
+    def test_past_budget_stores_remaining_items_without_checks(self, tmp_path, monkeypatch):
+        conn = _fresh_db(tmp_path, monkeypatch)
+        import services.session_processors.verification as verification_module
+        from src.repositories.knowledge import KnowledgeRepository
+
+        checked, runs = [], []
+        monkeypatch.setattr(
+            verification_module.contradiction_module,
+            "detect_and_record",
+            lambda extractor, item, repo: checked.append(item["title"]) or [],
+        )
+        monkeypatch.setattr(verification_module, "record_detection_run", lambda **kw: runs.append(kw))
+        self._clock(monkeypatch, verification_module, [0.0, 0.0, verification_module._TIME_BUDGET_SECONDS + 1])
+
+        extractor = MagicMock()
+        extractor.extract_json.return_value = self._response(3)
         session_dir = tmp_path / "user_sessions" / "alice"
         session_dir.mkdir(parents=True)
         session_path = session_dir / "s.jsonl"
         session_path.write_text(json.dumps({"role": "user", "content": "quote 0"}) + "\n")
 
-        # monotonic() sequence: [start, check-item0 (still under budget),
-        # check-item1 (budget blown)] — item0 gets fully processed, item1/2
-        # never start.
-        monkeypatch.setattr(
-            verification_module.time,
-            "monotonic",
-            MagicMock(side_effect=[0.0, 0.0, verification_module._TIME_BUDGET_SECONDS + 1]),
+        result = verification_module.VerificationProcessor(extractor).process_session(
+            session_path, "alice", "alice/s.jsonl", conn
         )
 
-        processor = verification_module.VerificationProcessor(extractor)
-        with pytest.raises(verification_module.TimeBudgetExceeded):
-            processor.process_session(session_path, "alice", "alice/s.jsonl", conn)
-
-        # Only the first item was persisted — proof the loop actually stopped
-        # rather than raising before doing any work.
-        items = repo.list_items(source_type="user_verification")
-        assert len(items) == 1
-        assert items[0]["title"] == "Node 0"
-
-        # The runner must see this as "not processed" so the session stays
-        # eligible for pickup on the next scheduler tick — no state row.
-        state_repo = SessionProcessorStateRepository(conn)
-        h = compute_file_hash(session_path)
-        assert state_repo.is_processed("verification", "alice/s.jsonl", h) is False
+        assert result.items_count == 3
+        assert len(KnowledgeRepository(conn).list_items(source_type="user_verification")) == 3
+        assert checked == ["Node 0 reworded 0"]
+        assert runs[-1]["error"] == (
+            "time budget exceeded on alice/s.jsonl: 2/3 verifications handled after the deadline, "
+            "2 stored without duplicate or contradiction checks"
+        )
         conn.close()
 
-    def test_runner_retries_session_after_budget_exceeded(self, tmp_path, monkeypatch):
-        """End-to-end through run_processor(): a budget-exceeded session is
-        counted as an error this tick (not silently dropped) and remains a
-        scan candidate on the next tick."""
+    def test_budget_overrun_does_not_re_extract_the_session(self, tmp_path, monkeypatch):
         conn = _fresh_db(tmp_path, monkeypatch)
         import services.session_processors.verification as verification_module
         from services.session_pipeline.runner import run_processor
+        from src.repositories.knowledge import KnowledgeRepository
 
-        verification_response = {
-            "verifications": [
-                {
-                    "detection_type": "correction",
-                    "title": f"Node {i}",
-                    "content": f"Content {i}",
-                    "user_quote": f"quote {i}",
-                    "domain": "finance",
-                    "entities": [f"entity{i}"],
-                }
-                for i in range(2)
-            ]
-        }
+        monkeypatch.setattr(verification_module.contradiction_module, "detect_and_record", lambda *a, **k: [])
+        self._clock(monkeypatch, verification_module, [0.0, 0.0, verification_module._TIME_BUDGET_SECONDS + 1])
+
+        calls = []
+
+        def reworded_every_call(*args, **kwargs):
+            calls.append(1)
+            return self._response(4, call=len(calls))
+
         extractor = MagicMock()
-        extractor.extract_json.return_value = verification_response
-
+        extractor.extract_json.side_effect = reworded_every_call
         session_dir = tmp_path / "user_sessions" / "alice"
         session_dir.mkdir(parents=True)
         (session_dir / "s.jsonl").write_text(json.dumps({"role": "user", "content": "quote 0"}) + "\n")
 
-        monkeypatch.setattr(
-            verification_module.time,
-            "monotonic",
-            MagicMock(side_effect=[0.0, 0.0, verification_module._TIME_BUDGET_SECONDS + 1]),
-        )
-
         processor = verification_module.VerificationProcessor(extractor)
-        stats = run_processor(conn, processor, session_data_dir=tmp_path / "user_sessions")
+        first = run_processor(conn, processor, session_data_dir=tmp_path / "user_sessions")
+        second = run_processor(conn, processor, session_data_dir=tmp_path / "user_sessions")
 
-        assert stats["scanned"] == 1
-        assert stats["processed"] == 0
-        assert stats["errors"] == 1
+        assert (first["processed"], first["errors"]) == (1, 0)
+        assert second["processed"] == 0
+        assert len(calls) == 1
+        assert len(KnowledgeRepository(conn).list_items(source_type="user_verification")) == 4
         conn.close()
 
-    def test_retry_does_not_duplicate_evidence_for_already_processed_items(self, tmp_path, monkeypatch):
-        """A session retried after TimeBudgetExceeded re-extracts the same
-        verifications on the next tick. Items already created on the first
-        tick must not get a second evidence row appended for the same
-        (source_user, source_ref) — that would silently inflate the
-        confirmation signal every retry."""
+    def test_overrun_is_reported_when_every_late_fact_already_exists(self, tmp_path, monkeypatch):
+        conn = _fresh_db(tmp_path, monkeypatch)
+        import services.session_processors.verification as verification_module
+
+        runs = []
+        monkeypatch.setattr(verification_module.contradiction_module, "detect_and_record", lambda *a, **k: [])
+        monkeypatch.setattr(verification_module, "record_detection_run", lambda **kw: runs.append(kw))
+        extractor = MagicMock()
+        extractor.extract_json.return_value = self._response(2)
+        session_dir = tmp_path / "user_sessions" / "alice"
+        session_dir.mkdir(parents=True)
+        session_path = session_dir / "s.jsonl"
+        session_path.write_text(json.dumps({"role": "user", "content": "quote 0"}) + "\n")
+        processor = verification_module.VerificationProcessor(extractor)
+        processor.process_session(session_path, "alice", "alice/s.jsonl", conn)
+
+        self._clock(monkeypatch, verification_module, [0.0, verification_module._TIME_BUDGET_SECONDS + 1])
+        assert processor.process_session(session_path, "bob", "bob/s.jsonl", conn).items_count == 0
+        assert runs[-1]["error"] == (
+            "time budget exceeded on bob/s.jsonl: 2/2 verifications handled after the deadline, "
+            "0 stored without duplicate or contradiction checks"
+        )
+        conn.close()
+
+    def test_reprocessing_a_session_does_not_duplicate_evidence(self, tmp_path, monkeypatch):
         conn = _fresh_db(tmp_path, monkeypatch)
         from src.repositories.knowledge import KnowledgeRepository
         import services.session_processors.verification as verification_module
         from services.verification_detector.detector import _generate_id
 
         repo = KnowledgeRepository(conn)
-
-        verification_response = {
-            "verifications": [
-                {
-                    "detection_type": "correction",
-                    "title": "Node 0",
-                    "content": "Content 0",
-                    "user_quote": "quote 0",
-                    "domain": "finance",
-                    "entities": ["entity0"],
-                },
-                {
-                    "detection_type": "correction",
-                    "title": "Node 1",
-                    "content": "Content 1",
-                    "user_quote": "quote 1",
-                    "domain": "finance",
-                    "entities": ["entity1"],
-                },
-            ]
-        }
         extractor = MagicMock()
-        extractor.extract_json.return_value = verification_response
-
+        extractor.extract_json.return_value = self._response(2)
         session_dir = tmp_path / "user_sessions" / "alice"
         session_dir.mkdir(parents=True)
         session_path = session_dir / "s.jsonl"
         session_path.write_text(json.dumps({"role": "user", "content": "quote 0"}) + "\n")
 
         processor = verification_module.VerificationProcessor(extractor)
+        assert processor.process_session(session_path, "alice", "alice/s.jsonl", conn).items_count == 2
+        assert processor.process_session(session_path, "alice", "alice/s.jsonl", conn).items_count == 0
 
-        # First tick: budget blows after item 0 is fully created — item 1
-        # never starts.
-        monkeypatch.setattr(
-            verification_module.time,
-            "monotonic",
-            MagicMock(side_effect=[0.0, 0.0, verification_module._TIME_BUDGET_SECONDS + 1]),
-        )
-        with pytest.raises(verification_module.TimeBudgetExceeded):
-            processor.process_session(session_path, "alice", "alice/s.jsonl", conn)
-
-        item0_id = _generate_id("Node 0", "Content 0")
-        assert len(repo.list_evidence(item0_id)) == 1
-
-        # Second tick (retry): budget doesn't blow this time, both items are
-        # re-extracted. Item 0 hash-collides (already exists) — it must not
-        # get a second evidence row. Item 1 is genuinely new.
-        monkeypatch.setattr(verification_module.time, "monotonic", MagicMock(return_value=0.0))
-        result = processor.process_session(session_path, "alice", "alice/s.jsonl", conn)
-
-        assert len(repo.list_evidence(item0_id)) == 1
-        item1_id = _generate_id("Node 1", "Content 1")
-        assert len(repo.list_evidence(item1_id)) == 1
-        assert result.items_count == 1
+        for i in range(2):
+            assert len(repo.list_evidence(_generate_id(f"Node {i} reworded 0", f"Content {i} reworded 0"))) == 1
         conn.close()
 
 

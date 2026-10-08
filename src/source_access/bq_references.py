@@ -34,6 +34,33 @@ DRY_RUN_FAILED_HINT = (
     "BigQuery tables read as each person. Fix the statement and retry."
 )
 
+SERVICE_ACCOUNT_FORBIDDEN_HINT = (
+    "Agnes's service account is not allowed to read a table this statement references in BigQuery. An admin has to "
+    "grant the service account read access to that table, or switch the table to read as each person (passthrough)."
+)
+
+SERVICE_ACCOUNT_JOB_FORBIDDEN_HINT = (
+    "Agnes's service account is not allowed to run the BigQuery check for this statement in its billing project. An "
+    "admin has to grant the service account permission to run jobs there (bigquery.jobs.create)."
+)
+
+SERVICE_ACCOUNT_REFUSED_HINT = (
+    "BigQuery refused Agnes's service account for this statement. An admin can find BigQuery's reason in the "
+    "Agnes server log."
+)
+
+_JOB_CREATE_DENIED = re.compile(
+    r"bigquery\.jobs\.create\b|\bcreat\w*\s+(a\s+)?(query\s+)?jobs?\b",
+    re.IGNORECASE,
+)
+
+_TABLE_READ_DENIED = re.compile(
+    r"access denied:\s*(table|dataset|view)\b"
+    r"|permission to query table"
+    r"|bigquery\.(tables\.getdata|tables\.get|datasets\.get)\b",
+    re.IGNORECASE,
+)
+
 INFORMATION_SCHEMA_HINT = (
     "BigQuery's INFORMATION_SCHEMA views and dataset metadata tables (__TABLES__, __TABLES_SUMMARY__) show other "
     "people's statements and metadata, so Agnes does not read them under the service identity while some BigQuery "
@@ -647,6 +674,14 @@ def classify_statement(
     return verdict
 
 
+def _forbidden_hint(message: str) -> str:
+    if _TABLE_READ_DENIED.search(message):
+        return SERVICE_ACCOUNT_FORBIDDEN_HINT
+    if _JOB_CREATE_DENIED.search(message):
+        return SERVICE_ACCOUNT_JOB_FORBIDDEN_HINT
+    return SERVICE_ACCOUNT_REFUSED_HINT
+
+
 def _dry_run_refusal(user: Any, exc: Exception) -> SourceAccessRefusal:
     from app.auth.session_binding import acting_user_id
     from connectors.bigquery.access import BqAccessError
@@ -659,6 +694,11 @@ def _dry_run_refusal(user: Any, exc: Exception) -> SourceAccessRefusal:
             status_code=400,
             user_id=acting_user_id(user),
             bigquery_error=str(exc.message)[:1000],
+        )
+    if isinstance(exc, BqAccessError) and exc.kind == "bq_forbidden":
+        logger.warning("service BigQuery dry run forbidden: %s", str(exc.message)[:1000])
+        return SourceAccessRefusal(
+            "passthrough_path_unsupported", hint=_forbidden_hint(str(exc.message)), user_id=acting_user_id(user)
         )
     return SourceAccessRefusal("passthrough_path_unsupported", hint=DRY_RUN_FAILED_HINT, user_id=acting_user_id(user))
 

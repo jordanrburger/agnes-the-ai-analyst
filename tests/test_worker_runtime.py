@@ -170,6 +170,26 @@ def test_lane_slot_counts():
     assert _LANE_CONCURRENCY == {HEAVY_LANE: 1, LIGHT_LANE: 2, EXTRACTION_LANE: 1, AGENT_LANE: 4}
 
 
+def test_register_kind_accepts_only_allow_listed_kinds_on_the_interactive_lane():
+    from app.worker.registry import INTERACTIVE_LANE, JOB_KINDS, JobKind, register_kind
+
+    with pytest.raises(ValueError, match="interactive lane"):
+        register_kind(JobKind(name="interactive_sanity", handler=lambda payload: None, lane=INTERACTIVE_LANE))
+    register_kind(JobKind(name="sharepoint-folder-reindex", handler=lambda payload: None, lane=INTERACTIVE_LANE))
+    assert JOB_KINDS["sharepoint-folder-reindex"].lane == INTERACTIVE_LANE
+
+
+def test_the_interactive_lane_is_spawned_only_next_to_extraction_and_is_no_lane_token(monkeypatch):
+    from app.worker.registry import EXTRACTION_LANE, HEAVY_LANE, INTERACTIVE_LANE
+    from app.worker.runtime import selected_lanes, spawned_lanes
+
+    assert spawned_lanes((HEAVY_LANE,)) == (HEAVY_LANE,)
+    assert spawned_lanes((HEAVY_LANE, EXTRACTION_LANE)) == (HEAVY_LANE, EXTRACTION_LANE, INTERACTIVE_LANE)
+    monkeypatch.setenv("AGNES_WORKER_LANES", INTERACTIVE_LANE)
+    with pytest.raises(ValueError):
+        selected_lanes()
+
+
 def test_kinds_for_lane_returns_extraction_kinds():
     from app.worker.registry import EXTRACTION_LANE, HEAVY_LANE, JobKind, register_kind
     from app.worker.runtime import _kinds_for_lane
@@ -362,6 +382,7 @@ def test_worker_loop_default_spawns_heavy_light_and_agent_but_not_extraction(wor
     assert sum(n.startswith("worker-light-") for n in names) == 2
     assert sum(n.startswith("worker-agent-") for n in names) == 4
     assert sum(n.startswith("worker-extraction-") for n in names) == 0
+    assert sum(n.startswith("worker-interactive-") for n in names) == 0
 
 
 def test_worker_handlers_run_on_the_worker_executor_with_the_callers_context(worker_db, monkeypatch):
@@ -436,6 +457,7 @@ def test_worker_loop_spawns_extraction_only_lane_selected(worker_db, monkeypatch
     assert sum(n.startswith("worker-extraction-") for n in names) == 1
     assert sum(n.startswith("worker-heavy-") for n in names) == 0
     assert sum(n.startswith("worker-light-") for n in names) == 0
+    assert sum(n.startswith("worker-interactive-") for n in names) == 2
 
 
 def test_worker_loop_spawns_all_three_lanes_when_selected(worker_db, monkeypatch):

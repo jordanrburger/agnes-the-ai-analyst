@@ -126,6 +126,16 @@ conversation as it was; the message you sent was not lost, send it again after
 the wait. A script reading the conversation through the API gets the same
 wait as `retry_after_seconds` on the `RUN_ERROR` event (code `rate_limited`).
 
+### If an answer is paused to prevent runaway spend
+
+An answer that uses an unusually large amount of AI in one go — many tool
+calls, several background tasks running at once — is paused partway through
+as a safety measure. It is not a limit anyone set and has nothing to do with
+your budget. {{ brand }} says the answer was paused, and anything it had
+started in the background is stopped too. Press **Continue**, or send
+"continue" from Slack, to pick up where it left off; the background tasks do
+not restart on their own, so ask again for any you still need.
+
 ### If you hit your conversation limit
 
 Each instance limits how many conversations you can have running at the same
@@ -354,9 +364,12 @@ you found:
   steps {{ brand }} took — as text you can paste into an email, a document
   or a ticket. This is also the most useful thing to send someone who is
   helping you with a wrong or confusing answer. On a phone it's in the
-  conversation's ⋮ menu. Token, cookie and API-key values in the request
-  and response headers of a step are masked in the copied text, as they are
-  on screen; what is stored for the conversation is unchanged.
+  conversation's ⋮ menu. Each step appears where it happened in the answer,
+  with what it was given and what came back (or the error it hit); a very
+  long result is shortened and says how long it was. `agnes chat transcript
+  <id>` prints the same. Token, cookie, API-key and payment values in the
+  request and response headers of a step are masked in the copied text, as
+  they are on screen; what is stored for the conversation is unchanged.
 - **Share the result, not the chat.** Save a file to your
   [Library](/library) and share it from there (see
   [Finding and adding data](/documentation/finding-data)), or publish it as

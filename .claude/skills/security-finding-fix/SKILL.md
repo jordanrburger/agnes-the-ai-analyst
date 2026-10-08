@@ -168,7 +168,7 @@ bullet starting with the ID: `- SR-H1: ...`.
 
 1. Run the `verify-agnes-change` deterministic gates. A diff that is
    documentation-only by `CLAUDE.md`'s rule runs only the cheap doc guards; any
-   other diff runs `--lane impacted`, then `--lane fast` before the push.
+   other diff runs `--lane impacted` before the push.
 2. Commit locally and record the SHA. Nothing uncommitted may remain: the
    reviews below read `origin/main...HEAD`.
 3. GPT Astra review of that commit, from the worktree root:

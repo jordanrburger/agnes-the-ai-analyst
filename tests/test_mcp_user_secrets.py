@@ -597,3 +597,83 @@ def test_the_disabled_refusal_reads_as_a_sentence_not_a_slug(seeded_app):
     assert isinstance(detail, str), "a dict detail would render as [object Object]"
     assert "mcp_source_disabled" not in detail, f"machine slug shown to the analyst: {detail!r}"
     assert "turned off" in detail
+
+
+def _per_user_repo_that_fails(monkeypatch):
+    import src.repositories as repositories
+
+    class _Unreachable:
+        def get(self, *_args, **_kwargs):
+            raise ConnectionError("state database unreachable")
+
+    monkeypatch.setattr(repositories, "per_user_secrets_repo", lambda: _Unreachable())
+    monkeypatch.setattr(repositories, "shared_secrets_repo", lambda: _Unreachable())
+    monkeypatch.setenv("SR_M05_SERVICE_TOKEN", "service-account-token")
+
+
+def test_per_user_read_error_refuses_instead_of_borrowing_the_env_credential(monkeypatch):
+    from connectors.mcp.client import PerUserCredentialUnavailable, resolve_source_credential
+
+    _per_user_repo_that_fails(monkeypatch)
+    src = {"id": "src_pu", "scope": "per_user", "auth_secret_env": "SR_M05_SERVICE_TOKEN"}
+    with pytest.raises(PerUserCredentialUnavailable):
+        resolve_source_credential(src, caller_user_id="analyst1")
+
+
+def test_per_user_read_error_is_audited_as_the_users_credential(monkeypatch):
+    from connectors.mcp.client import credential_origin
+
+    _per_user_repo_that_fails(monkeypatch)
+    src = {
+        "id": "src_pu",
+        "scope": "per_user",
+        "auth_method": "bearer",
+        "auth_secret_env": "SR_M05_SERVICE_TOKEN",
+    }
+    assert credential_origin(src, caller_user_id="analyst1") == "user"
+
+
+def test_read_error_without_an_identified_caller_still_uses_the_env_credential(monkeypatch):
+    from connectors.mcp.client import resolve_source_credential
+
+    _per_user_repo_that_fails(monkeypatch)
+    for src in (
+        {"id": "src_pu", "scope": "per_user", "auth_secret_env": "SR_M05_SERVICE_TOKEN"},
+        {"id": "src_sh", "scope": "shared", "auth_secret_env": "SR_M05_SERVICE_TOKEN"},
+    ):
+        assert resolve_source_credential(src, caller_user_id=None) == ("service-account-token", "env")
+    shared = {"id": "src_sh", "scope": "shared", "auth_secret_env": "SR_M05_SERVICE_TOKEN"}
+    assert resolve_source_credential(shared, caller_user_id="analyst1") == ("service-account-token", "env")
+
+
+def test_per_user_read_error_sends_no_authorization_header(monkeypatch):
+    from connectors.mcp.client import PerUserCredentialUnavailable, _build_http_headers
+
+    _per_user_repo_that_fails(monkeypatch)
+    src = {
+        "id": "src_pu",
+        "scope": "per_user",
+        "auth_method": "bearer",
+        "auth_secret_env": "SR_M05_SERVICE_TOKEN",
+    }
+    with pytest.raises(PerUserCredentialUnavailable):
+        _build_http_headers(src, caller_user_id="analyst1")
+
+
+def test_identified_per_user_caller_never_reaches_the_env_credential(monkeypatch):
+    import builtins
+
+    from connectors.mcp.client import PerUserCredentialUnavailable, resolve_source_credential
+
+    monkeypatch.setenv("SR_M05_SERVICE_TOKEN", "service-account-token")
+    real_import = builtins.__import__
+
+    def _no_repositories(name, *args, **kwargs):
+        if name == "src.repositories":
+            raise ImportError("repositories unavailable")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _no_repositories)
+    src = {"id": "src_pu", "scope": "per_user", "auth_secret_env": "SR_M05_SERVICE_TOKEN"}
+    with pytest.raises(PerUserCredentialUnavailable):
+        resolve_source_credential(src, caller_user_id="analyst1")

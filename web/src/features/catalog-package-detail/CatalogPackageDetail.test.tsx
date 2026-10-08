@@ -351,6 +351,23 @@ describe('CatalogPackageDetail — Tables in this package', () => {
     mount(PATH, ok(pkg({ tables: [] })))
     expect(await screen.findByText('No tables in this package yet.')).toBeInTheDocument()
   })
+
+  it('stacks each table as a card on a phone, with nothing hidden past the edge', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 767px)',
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    const { container } = mount(PATH, ok(pkg()))
+    const link = await screen.findByRole('link', { name: 'orders' })
+    expect(container.querySelector('table')).toBeNull()
+    const card = link.closest('.index-card') as HTMLElement
+    expect(within(card).getByText('local')).toBeInTheDocument()
+    expect(within(card).getByText('One row per order.')).toBeInTheDocument()
+    expect(within(card).getByText(/^Last sync 2026-09-20 · /)).toBeInTheDocument()
+    expect(within(card).getByText('Key gotcha')).toBeInTheDocument()
+  })
 })
 
 describe('CatalogPackageDetail — Example questions', () => {

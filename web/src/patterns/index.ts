@@ -2,9 +2,22 @@ import './patterns.css'
 
 export const ARCHETYPES = ['IndexPage', 'DetailPage', 'FormPage', 'ProseView'] as const
 
+export {
+  CollapsibleList,
+  type CollapsibleListItem,
+  type CollapsibleListProps,
+} from './CollapsibleList'
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
 export { CopyValue, type CopyValueProps } from './CopyValue'
 export { DetailPage, type DetailPageProps, type DetailSection } from './DetailPage'
+export {
+  EditableRows,
+  type EditableChoice,
+  type EditableColumn,
+  type EditableRowEntry,
+  type EditableRowsProps,
+  type RowValues,
+} from './EditableRows'
 export {
   ExclusiveFacetFilter,
   FacetChips,
@@ -53,10 +66,11 @@ export { KindGlyph, type KindGlyphProps } from './KindGlyph'
 export { KindTile, type KindTileProps } from './KindTile'
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
 export { Note, type NoteProps } from './Note'
-export { PageHeader, type PageHeaderProps } from './PageHeader'
+export { PageHeader, type PageHeaderMedia, type PageHeaderProps } from './PageHeader'
 export { PanelSteps, type PanelStepsProps } from './PanelSteps'
 export { ResultDialog, type ResultDialogProps } from './ResultDialog'
 export { RowActions, type RowAction, type RowActionsProps } from './RowActions'
 export { SectionTabs, type SectionTab } from './SectionTabs'
 export { SidePanel, type SidePanelProps } from './SidePanel'
 export { StateView, type StateViewProps, type ViewState } from './StateView'
+export { useNarrow } from './useNarrow'
