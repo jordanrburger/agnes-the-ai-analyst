@@ -71,16 +71,17 @@ from app.artifacts.headers import (
 )
 from app.artifacts.host_middleware import INTERNAL_PREFIX
 from app.artifacts.reader_auth import (
-    AccessRequestable,
     HANDOFF_NONCE_COOKIE,
     HANDOFF_NONCE_TTL_SECONDS,
     HANDOFF_RETURN_COOKIE,
     VIEWER_COOKIE,
+    AccessRequestable,
     DataContext,
     HandoffRequired,
     HandoffUnavailable,
     OriginRefused,
     PasswordChallenge,
+    ReaderChallenge,
     ReaderContext,
     cookie_name,
     csrf_ok,
@@ -99,9 +100,8 @@ from app.artifacts.reader_auth import (
     view_as_read_only_error,
     view_as_refresh_refused,
 )
-from src.artifacts import usage_telemetry
+from src.artifacts import covers, usage_telemetry
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
-from src.artifacts.store_probe import classify_error, is_store_failure
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
     handoff_key,
@@ -111,6 +111,7 @@ from src.artifacts.secrets import (
     password_active,
     verify_secret,
 )
+from src.artifacts.store_probe import classify_error, is_store_failure
 from src.audit_helpers import log_safe
 
 log = logging.getLogger(__name__)
@@ -777,6 +778,51 @@ def _ai_snippet(ctx: ReaderContext, number: int | None) -> bytes:
     an assistant handed the link has no other way to learn what it holds.
     """
     return (pages.ai_head_snippet(str(ctx.artifact["share_id"]), number) + pages.favicon_link()).encode("utf-8")
+
+
+def _anonymous_may_read(artifact: dict) -> bool:
+    from app.instance_config import artifacts_config
+
+    return (
+        artifact.get("visibility") == "public"
+        and artifacts_config().get("external_access") != "deny"
+        and not password_active(artifact)
+        and artifact.get("status") != "trashed"
+        and artifact.get("head_version") is not None
+    )
+
+
+def _preview_snippet(ctx: ReaderContext) -> bytes:
+    """Open Graph and Twitter tags for the head document, only when a caller
+    with no identity could read it: a protected link gets no preview."""
+    from app.instance_config import get_instance_name
+
+    artifact = ctx.artifact
+    origin = _host_origin()
+    if not origin or not _anonymous_may_read(artifact):
+        return b""
+    row = _service().cover_row(artifact)
+    ext = covers.cover_extension(row)
+    base = f"{origin}/p/{artifact['share_id']}"
+    image = f"{base}/cover.{ext}?h={covers.cover_hash(row)}"
+    summary = " ".join(str(row.get("head_summary") or "").split())[: covers.CARD_SUMMARY_CHARS]
+    tags = [
+        ("og:title", str(artifact.get("title") or "")),
+        ("og:description", summary),
+        ("og:url", base),
+        ("og:image", image),
+        ("og:image:width", str(covers.COVER_WIDTH)),
+        ("og:image:height", str(covers.COVER_HEIGHT)),
+        ("og:image:type", covers.content_type_for_key(f"x.{ext}")),
+        ("og:type", "article"),
+        ("og:site_name", get_instance_name()),
+        ("twitter:card", "summary_large_image"),
+        ("twitter:image", image),
+    ]
+    lines = [
+        f'<meta property="{name}" content="{html_mod.escape(value, quote=True)}">\n' for name, value in tags if value
+    ]
+    return "".join(lines).encode("utf-8")
 
 
 def _document_response(
@@ -2091,8 +2137,25 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
         stream,
         request=request,
         tail=_tail(ctx, request, pub["head_version"], head=True),
-        head=_ai_snippet(ctx, pub["head_version"]),
+        head=_preview_snippet(ctx) + _ai_snippet(ctx, pub["head_version"]),
     )
+
+
+@router.get("/p/{share_id}/cover.{ext}", dependencies=[Depends(_require_host_scope)])
+def cover(request: Request, share_id: str, ext: str) -> Response:
+    """The cover image of a readable artifact, with its real content type.
+    Whoever may not read the document gets a plain 404, never a challenge."""
+    if ext not in ("jpg", "png"):
+        raise NotFound("no such cover")
+    try:
+        ctx = resolve_reader_context(request, share_id, need="read")
+    except ReaderChallenge as denied:
+        raise NotFound("no such cover") from denied
+    data, content_type = _service().cover_bytes(ctx.artifact)
+    response = Response(content=data, media_type=content_type)
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = "no-store"
+    return response
 
 
 @router.get("/p/{share_id}/raw", dependencies=[Depends(_require_host_scope)])

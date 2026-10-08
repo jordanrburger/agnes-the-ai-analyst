@@ -56,8 +56,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
+from uuid import uuid4
 
-from src.artifacts import usage_telemetry
+from src.artifacts import covers, usage_telemetry
 from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, build_from_markdown
 from src.artifacts.diff import FORMATS as DIFF_FORMATS
 from src.artifacts.diff import DiffError, VersionText, compute_diff
@@ -103,6 +104,7 @@ from src.artifacts.selectors import (
 )
 from src.artifacts.slides import author_slide_count
 from src.artifacts.summaries import normalize_keywords, normalize_summary
+from src.audit_helpers import log_safe
 from src.models.artifacts import (
     ARTIFACT_AUDIENCES,
     ARTIFACT_VISIBILITIES,
@@ -806,6 +808,8 @@ class ArtifactsService:
                 hint="the object store rejected the upload — retry, and check artifacts.object_store",
             ) from exc
 
+        cover_key, cover_sha256 = self._store_extracted_cover(artifact_id, number, document.html)
+
         with (
             self._aborting_on_unavailable_design_system(artifact_id, number, html_key, source_key, queries_key),
             self.repo.engine.begin() as conn,
@@ -826,6 +830,7 @@ class ArtifactsService:
                     html_bytes=len(html_bytes),
                     source_bytes=len(source_bytes or b""),
                     html_sha256=hashlib.sha256(html_bytes).hexdigest(),
+                    **({"cover_key": cover_key, "cover_sha256": cover_sha256} if cover_key else {}),
                 )
             except ReservationLost as exc:
                 # The upload outlived the grace window and the expiry job
@@ -856,6 +861,18 @@ class ArtifactsService:
             enqueue_index(artifact_id)
             self._request_code_review(artifact_id)
         return self.repo.get_version(artifact_id, number)  # type: ignore[return-value]
+
+    def _store_extracted_cover(self, artifact_id: str, number: int, html: str) -> tuple[str | None, str | None]:
+        try:
+            cover = covers.extract_cover(html)
+            if cover is None:
+                return None, None
+            key = f"artifacts/{artifact_id}/v{number}/cover.{cover.ext}"
+            self.store.put_bytes(key, cover.data, _md5(cover.data))
+            return key, cover.sha256
+        except Exception:
+            log.exception("artifacts: cover extraction failed for %s/v%s; publishing without one", artifact_id, number)
+            return None, None
 
     @contextmanager
     def _aborting_on_unavailable_design_system(
@@ -971,9 +988,11 @@ class ArtifactsService:
         comments_open: bool = True,
         comments_visible: bool = True,
         reader_menu_hidden: list[str] | str | None = None,
+        cover: Any = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         self._check_visibility(visibility)
+        normalized_cover = covers.normalize_image(cover) if cover else None
         _one_of("instance_audience", instance_audience, ARTIFACT_AUDIENCES)
         design_system_ref, design_system_state = self.resolve_design_system_ref(
             RefChange.of(design_system_ref), None, self._design_systems_for(RefChange.of(design_system_ref))
@@ -1035,6 +1054,8 @@ class ArtifactsService:
             summary=summary,
             keywords=keywords,
         )
+        if normalized_cover is not None:
+            self._attach_cover(artifact["id"], normalized_cover, actor)
         created = self._require(artifact["id"])
         usage_telemetry.emit(
             usage_telemetry.EVENT_VERSION,
@@ -1939,11 +1960,136 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         if artifact["status"] != "trashed":
             raise InvalidState("only a trashed artifact can be purged", hint="trash it first, then purge")
+        derived = self._derived_cover_keys(artifact_id)
         with self.repo.engine.begin() as conn:
             keys = self.repo.delete_in(conn, artifact_id)
-            self.repo.enqueue_blob_deletions(conn, artifact_id, keys)
+            self.repo.enqueue_blob_deletions(conn, artifact_id, list(dict.fromkeys([*keys, *derived])))
         _resolve_expiry_notices(artifact_id, "Deleted")
         _resolve_code_review_notices(artifact_id, "Deleted")
+
+    def _derived_cover_keys(self, artifact_id: str) -> list[str]:
+        try:
+            return [
+                *self.store.list_keys(covers.cover_prefix(artifact_id)),
+                *self.store.list_keys(covers.card_prefix(artifact_id)),
+            ]
+        except Exception:
+            log.exception("artifacts: could not list cover blobs of %s; reconcile will collect them", artifact_id)
+            return []
+
+    def cover_row(self, artifact: dict) -> dict:
+        row = dict(artifact)
+        if "head_cover_key" not in row or "head_summary" not in row:
+            head = row.get("head_version")
+            version = self.repo.get_version(row["id"], int(head)) if head else None
+            version = version or {}
+            row.setdefault("head_cover_key", version.get("cover_key"))
+            row.setdefault("head_cover_sha256", version.get("cover_sha256"))
+            row.setdefault("head_summary", version.get("summary"))
+        if "owner_name" not in row:
+            row["owner_name"] = self._owner_name(row.get("owner_user_id"))
+        return row
+
+    @staticmethod
+    def _owner_name(user_id: str | None) -> str | None:
+        if not user_id:
+            return None
+        from src.repositories import users_repo
+
+        user = users_repo().get_by_id(str(user_id)) or {}
+        return user.get("name") or user.get("email")
+
+    def cover_view(self, artifact: dict) -> dict:
+        """``cover_source`` and ``cover_url`` for an artifact row, loading the
+        head version and owner name when the row does not carry them."""
+        return covers.cover_fields(self.cover_row(artifact))
+
+    def set_cover(self, *, artifact_id: str, actor: Any, image_data_url: Any) -> dict:
+        """Replace the author cover. Editor level; publishes no version."""
+        artifact = self._require(artifact_id)
+        self._refuse_if_trashed(artifact)
+        self._reauthorize(actor, artifact, "manage")
+        return self._attach_cover(artifact_id, covers.normalize_image(image_data_url), actor)
+
+    def _attach_cover(self, artifact_id: str, normalized: covers.NormalizedCover, actor: Any) -> dict:
+        key = f"artifacts/{artifact_id}/cover/{uuid4().hex}.{normalized.ext}"
+        try:
+            self.store.put_bytes(key, normalized.data, _md5(normalized.data))
+        except Exception as exc:
+            raise StorageFailed(
+                "could not store the cover image",
+                hint="the object store rejected the upload — retry, and check artifacts.object_store",
+            ) from exc
+        try:
+            updated, _previous = self.repo.replace_cover(artifact_id, cover_key=key, cover_sha256=normalized.sha256)
+        except Exception:
+            self._discard_blob(key)
+            raise
+        log_safe(
+            user_id=self._user_id(actor, required=False),
+            action="artifact.cover.set",
+            resource=artifact_id,
+            params={"bytes": len(normalized.data), "sha256": normalized.sha256},
+        )
+        return self.cover_view(updated)
+
+    def clear_cover(self, *, artifact_id: str, actor: Any) -> dict:
+        """Remove the author cover; the artifact falls back to its extracted
+        or generated cover."""
+        artifact = self._require(artifact_id)
+        self._refuse_if_trashed(artifact)
+        self._reauthorize(actor, artifact, "manage")
+        updated, previous = self.repo.replace_cover(artifact_id, cover_key=None, cover_sha256=None)
+        if previous:
+            log_safe(
+                user_id=self._user_id(actor, required=False),
+                action="artifact.cover.clear",
+                resource=artifact_id,
+                params={},
+            )
+        return self.cover_view(updated)
+
+    def _discard_blob(self, key: str) -> None:
+        try:
+            self.store.delete_object(key)
+        except Exception:
+            log.exception("artifacts: cleanup of %s failed; reconcile will collect it", key)
+
+    def cover_bytes(self, artifact: dict) -> tuple[bytes, str]:
+        """``(bytes, content_type)`` of the cover readers are served: the
+        author cover, else the head version's extracted one, else the
+        generated card (rendered once and cached in the object store)."""
+        row = self.cover_row(artifact)
+        for key in (row.get("cover_key"), row.get("head_cover_key")):
+            if not key:
+                continue
+            data = self.store.get_bytes(key)
+            if data is not None:
+                return data, covers.content_type_for_key(key)
+        return self._card_bytes(row), "image/png"
+
+    def _card_bytes(self, row: dict) -> bytes:
+        digest = covers.card_hash_for_row(row)
+        key = covers.card_key(str(row["id"]), digest)
+        cached = self.store.get_bytes(key)
+        if cached is not None:
+            return cached
+        from app.instance_config import get_instance_name
+
+        data = covers.render_card(row.get("title"), row.get("head_summary"), row.get("owner_name"), get_instance_name())
+        try:
+            self.store.put_bytes(key, data, _md5(data))
+            self._retire_stale_cards(str(row["id"]), key)
+        except Exception:
+            log.exception("artifacts: could not cache the cover card %s", key)
+        return data
+
+    def _retire_stale_cards(self, artifact_id: str, current_key: str) -> None:
+        stale = [k for k in self.store.list_keys(covers.card_prefix(artifact_id)) if k != current_key]
+        if not stale:
+            return
+        with self.repo.engine.begin() as conn:
+            self.repo.enqueue_blob_deletions(conn, artifact_id, stale)
 
     # ------------------------------------------------------------------
     # comments — the one way someone else contributes
@@ -2858,7 +3004,11 @@ class ArtifactsService:
         """Delete one version and queue its blobs, in one transaction."""
         with self.repo.engine.begin() as conn:
             row = self.repo.delete_version(conn, artifact_id, number)
-            keys = [k for k in (row.get("html_key"), row.get("source_key"), row.get("queries_key")) if k]
+            keys = [
+                k
+                for k in (row.get("html_key"), row.get("source_key"), row.get("queries_key"), row.get("cover_key"))
+                if k
+            ]
             self.repo.enqueue_blob_deletions(conn, artifact_id, keys)
             if recompute_head:
                 self.repo.recompute_head(conn, artifact_id)

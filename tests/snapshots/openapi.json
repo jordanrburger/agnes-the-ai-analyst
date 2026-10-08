@@ -3899,6 +3899,31 @@
         "title": "ArtifactContextResponse",
         "type": "object"
       },
+      "ArtifactCover": {
+        "properties": {
+          "cover_source": {
+            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+            "enum": [
+              "author",
+              "extracted",
+              "generated"
+            ],
+            "title": "Cover Source",
+            "type": "string"
+          },
+          "cover_url": {
+            "description": "Main-host path of the cover image; the h query parameter changes whenever the image does.",
+            "title": "Cover Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cover_source",
+          "cover_url"
+        ],
+        "title": "ArtifactCover",
+        "type": "object"
+      },
       "ArtifactCreate": {
         "properties": {
           "comments_open": {
@@ -3934,6 +3959,18 @@
             ],
             "description": "The content system this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. Must be a document type; a writing style goes in writing_style.",
             "title": "Content System"
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional cover image as a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB). Omitted, the cover is extracted from the document or generated.",
+            "title": "Cover"
           },
           "design_system": {
             "anyOf": [
@@ -4431,7 +4468,7 @@
         "type": "object"
       },
       "ArtifactDetail": {
-        "description": "``GET /api/artifacts/{id}`` \u2014 the artifact plus its head version's summary.",
+        "description": "``GET /api/artifacts/{id}`` \u2014 the artifact plus its head version's summary and cover.",
         "properties": {
           "chat_agent_id": {
             "anyOf": [
@@ -4523,6 +4560,35 @@
               }
             ],
             "title": "Content System Ref"
+          },
+          "cover_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "author",
+                  "extracted",
+                  "generated"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+            "title": "Cover Source"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Main-host path of the cover image (GET, read access); the h query parameter busts caches.",
+            "title": "Cover Url"
           },
           "created_at": {
             "anyOf": [
@@ -5556,6 +5622,35 @@
               }
             ],
             "title": "Content System Ref"
+          },
+          "cover_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "author",
+                  "extracted",
+                  "generated"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+            "title": "Cover Source"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Main-host path of the cover image (GET, read access); the h query parameter busts caches.",
+            "title": "Cover Url"
           },
           "created_at": {
             "anyOf": [
@@ -13152,6 +13247,20 @@
           "plugin_count"
         ],
         "title": "ContributedSkillResponse",
+        "type": "object"
+      },
+      "CoverUpdate": {
+        "properties": {
+          "image": {
+            "description": "The cover image as a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB).",
+            "title": "Image",
+            "type": "string"
+          }
+        },
+        "required": [
+          "image"
+        ],
+        "title": "CoverUpdate",
         "type": "object"
       },
       "CoverageTagCreate": {
@@ -83864,6 +83973,176 @@
           }
         },
         "summary": "Get Context",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/cover": {
+      "delete": {
+        "description": "Remove the uploaded cover (Editor); the artifact falls back to its extracted or generated cover.",
+        "operationId": "clear_cover_api_artifacts__artifact_id__cover_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactCover"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Cover",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "description": "The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.\n\nAlways 1200x630. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.",
+        "operationId": "get_cover_api_artifacts__artifact_id__cover_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {}
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Cover",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "description": "Set the cover image (Editor). Publishes no version; the previous uploaded cover is deleted.",
+        "operationId": "set_cover_api_artifacts__artifact_id__cover_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoverUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactCover"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Cover",
         "tags": [
           "artifacts"
         ]

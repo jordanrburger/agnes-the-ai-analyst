@@ -95,6 +95,14 @@ def data_key_sweepable(
     return current - int(start, 16) >= grace_seconds
 
 
+_CARD_KEY = re.compile(r"^artifacts/([^/]+)/card/[0-9a-f]{64}\.png$")
+
+
+def card_key_retained(key: str, generations: dict[str, int]) -> bool:
+    match = _CARD_KEY.match(key)
+    return match is not None and match.group(1) in generations
+
+
 #: Single global lease name — reconcile is an instance-wide sweep, not
 #: per-artifact, so there is exactly one lease to hold regardless of how
 #: many artifacts/design systems exist.
@@ -337,6 +345,8 @@ def _reconcile_locked(
             if key in referenced or key in pending:
                 continue
             if prefix == "artifacts/" and not data_key_sweepable(key, generations, grace_seconds=data_grace_seconds):
+                continue
+            if prefix == "artifacts/" and card_key_retained(key, generations):
                 continue
             age = _object_age_seconds(store, key)
             # An age that cannot be read (a transient HEAD failure, a store
