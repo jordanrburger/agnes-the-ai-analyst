@@ -31,11 +31,14 @@ The number stays current while the page is open. On a phone or tablet, a dot on 
 
 ## What each row tells you
 
-- **What happened**, for example "Jana requests access to “Q3 plan”". A dot before the icon means it is new since you looked. In Needs you the text stays bold while the work is waiting. In Updates, new items are bold and ones you have read turn grey.
-- **A coloured icon** for the kind of thing it is, for example a bug for an issue report, a package for the store, a clock for an expiry or an at sign for a mention.
-- **A detail line** with what the notification says, for example "requested · Q3 plan", or why you got it when it says nothing more. A handled item shows how it ended instead.
+Each row has two lines, a coloured icon for the kind of thing it is, and the time:
+
+- **The name of the thing**, such as the artifact, schedule, agent, store entry or issue, for example "Q3 plan". It is never a sentence. A dot before the icon means the row is new since you looked. In Needs you the name stays bold while the work is waiting. In Updates, new items are bold and ones you have read turn grey.
+- **What happened**, in a few words, followed by the person involved by name where there is one, for example "Wants access · Jana Nováková", "Expires in 3 days · Oct 14", "Mentioned you · Marek Svoboda" or "Shared with you · Jana Nováková · Editor". Other examples are "Run failed", "Live data on hold · security check", "Blocked by AI review", "Support replied · #42" and, for the Agent Wallet, "Agent Wallet" with "Topped up · 5 USD". When there is nothing more to say, this line says why you got the notification, for example "You own this artifact". A handled item shows how it ended instead.
 - **When** it happened, in short form: "5m", "3h", "2d", then the date. Hover it for the exact time.
-- **A status mark** after the title only when it matters: a green check mark means the work is handled, a red mark means something is blocked or failed (a store submission waiting for you, a scheduled agent that needs attention, a store submission of yours that was blocked), and an amber mark means something is about to expire.
+- **A status mark** after the name only when it matters: a green check mark means the work is handled, a red mark means something is blocked or failed (a store submission waiting for you, a scheduled agent that needs attention, a store submission of yours that was blocked), and an amber mark means something is about to expire.
+
+A person is always shown by name, never by email address.
 
 A notification describes the event only. It never repeats the text of a comment, a request message or an agent's answer, so open the item to read those.
 

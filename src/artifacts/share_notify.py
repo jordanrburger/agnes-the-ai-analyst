@@ -21,6 +21,7 @@ import html
 import logging
 
 from src.artifacts.grants import GrantDiff
+from src.notification_wording import person_name, row_body, thing_name
 
 logger = logging.getLogger(__name__)
 
@@ -161,7 +162,8 @@ def _notify_one(user_id: str, level: str, *, artifact: dict, sharer: dict, url: 
         user_id,
         artifact,
         stamp=_grant_stamp(artifact["id"], user_id, level),
-        line=f"{sharer_name} shared “{title}” with you as {role}",
+        title=thing_name(title, "Untitled"),
+        body=row_body("Shared with you", person_name(sharer), role[:1].upper() + role[1:]),
         url=url,
     )
     _send_email(user, sharer_name=sharer_name, title=title, role=role, url=url)
@@ -178,7 +180,7 @@ def _grant_stamp(artifact_id: str, user_id: str, level: str) -> str:
     return level
 
 
-def _publish(user_id: str, artifact: dict, *, stamp: str, line: str, url: str | None) -> None:
+def _publish(user_id: str, artifact: dict, *, stamp: str, title: str, body: str, url: str | None) -> None:
     from app.notifications import publish_notification
 
     try:
@@ -186,7 +188,8 @@ def _publish(user_id: str, artifact: dict, *, stamp: str, line: str, url: str | 
             user_id,
             {
                 "kind": "artifact_share",
-                "title": line,
+                "title": title,
+                "body": body,
                 "url": url or f"/artifacts/{artifact['id']}",
                 "event_key": f"artifact_share:{artifact['id']}:{stamp}",
                 "target_type": "artifact",
