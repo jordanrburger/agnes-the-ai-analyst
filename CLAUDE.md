@@ -145,85 +145,11 @@ default off) gives DuckDB a local view.
 
 ### Remote table support (`_remote_attach`)
 
-Extractors with `query_mode='remote'` tables include a `_remote_attach` table in `extract.duckdb` (`alias`, `extension`, `url`, `token_env`) so the orchestrator can re-ATTACH the external DuckDB extension at query time — installing/loading the extension, fetching the token (via `token_env` lookup, or an extension-specific auth path when `token_env=''`, e.g. BigQuery's GCE metadata server), creating a session-scoped SECRET when required, and ATTACHing the source so views like `kbc."bucket"."table"` resolve. The mechanism is generic — any connector can plug in.
-
-**`table_registry` decides which source may replay it, not the file**
-(`src/remote_attach_gate.py`). The extract directory is derived state and
-outlives its registrations: unregistering every table of a source left the
-`_remote_attach` behind, and rebuild, the legacy read path and the startup
-prewarm all kept authenticating to the customer's warehouse from it — for
-weeks after the UI said "disconnected" (#2587). A row whose `source_type` has
-no registered `query_mode='remote'` table is now skipped with one warning
-naming the orphan. The ATTACH decision is per-**source** (`allows`), because an
-ATTACH is; the master view, `sync_state` row and `view_ownership` claim of each
-`_meta` row are per-**table** (`allows_table`), so a source that loses only ONE
-of its remote tables stops republishing that one — which matters because
-nothing rebuilds a Snowflake/Databricks extract on unregistration the way
-`unregister_table` does a BigQuery one. Both analytics backends apply it. The
-gate fails **closed** on an unreadable registry everywhere except the prewarm
-(which only `INSTALL`s, so it sends nothing) and the ownership reconcile (where
-"unknown" must not release a claim). A refused alias that is ALREADY attached
-is `DETACH`ed — the DuckLake reader holds its attaches for the process's life,
-so declining to re-attach would leave a disconnected source queryable until a
-restart. The per-request cost is paid by caching the registry view for
-`AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS` (default 30), not by skipping the
-check; rebuild/prewarm always read fresh.
-What stops the orphan existing is the connector side: every
-`rebuild_from_registry` disarms the row (`src/remote_attach_cleanup.py`) on its
-nothing-to-build branches rather than returning `skipped` with the file
-untouched. Nothing deletes the extract directory or an existing `sync_state`
-row — this change withholds rather than deletes.
-
-A `sync_state` row an earlier rebuild already wrote is therefore still on
-disk, and telling it apart from a live table's used to be impossible:
-`sync_state.table_id` holds a `table_registry.id` OR a bare table name, with
-nothing recording which, so an orphan keyed by a name that equals a live
-table's id resolved onto that table on every reader. `sync_state.key_kind`
-(#2606) is that provenance — `'id'` / `'name'` / `'unknown'`, written by the
-one resolver that decides the key (`src/sync_state_key.py`) and honoured by
-the one helper every reader resolves through. Postgres-only under the A3
-ratchet; an `'unknown'` row, which is every row on the DuckDB app-state
-backend, keeps the legacy id-first/name-second resolution until its next sync
-stamps it. A name-keyed row no registry row backs is an orphan, and an orphan
-is not manifested and not mirrored.
-
-Deeper architecture notes: [`docs/architecture.md`](docs/architecture.md).
+Moved to [`.claude/rules/remote-table-support.md`](.claude/rules/remote-table-support.md); Claude Code loads it when you touch `src/remote_attach*.py`, `src/sync_state_key.py`, `src/remote_engines.py`, `src/orchestrator.py`.
 
 ### Semantic layer (Apache Ossie documents)
 
-A semantic model — datasets, per-column fields, relationships, metrics and
-`ai_context` — is stored whole as an [Apache Ossie](https://ossie.apache.org/)
-document in `semantic_models`, validated against a vendored, pinned JSON
-Schema. `metric_definitions`, `glossary_terms` and `column_metadata` are
-**projections** of that document and regenerable from it; the document is the
-owner. Sources (`semantic_sources`) feed it over three transports — git clone,
-upload, or an existing connection — each through an adapter whose entire
-contract is `extract(config) -> list[str]` returning documents as text. Adapters
-never write to the database, which is what makes a new source format additive.
-Provenance is `(source, source_ref)` and a sync prunes only within its own; a
-model owned by a source is read-only through the API (`409 source_owned`) so a
-scheduled sync cannot silently revert a downstream edit. Reference:
-[`docs/semantic-layer.md`](docs/semantic-layer.md). Design:
-[`docs/superpowers/specs/2026-08-13-open-semantic-layer-contract-design.md`](docs/superpowers/specs/2026-08-13-open-semantic-layer-contract-design.md).
-
-Note the neighbour: `src/semantic_validation.py` is a **query** validator (does
-a SQL statement obey a document's constraints and dialects);
-`src/semantic/document_validation.py` is a **document** validator (does a
-document conform to the schema). Different concerns, adjacent names.
-
-Completeness and trust are a separate, cross-source concern layered on top:
-`src/semantic/coverage.py` scores every connected data source across six
-domains (semantic model, metrics, glossary, skill, agent, knowledge base —
-`compute_cross_domain_coverage`) and rolls up sync failures, disconnected
-models, invalid documents, and static document-quality checks into one health
-report (`compute_semantic_layer_health`), both served at `/admin/
-semantic-layer`. Keboola's own binding-coverage engine
-(`connectors/keboola/semantic_layer.py::compute_semantic_coverage`) is one
-provider *inside* the cross-domain report, not a competitor. An admin can mute
-a known finding (`semantic_health_mutes` — always with who/when/why, never
-silently) and anyone can flag a wrong answer (`semantic_feedback`,
-MCP `flag_semantic_issue`). All three new tables are Postgres-only (see
-"Dual-backend discipline" below).
+Moved to [`.claude/rules/semantic-layer.md`](.claude/rules/semantic-layer.md); Claude Code loads it when you touch `src/semantic/**`, `src/semantic_validation.py`.
 
 ### Agent profiles & agent-as-API
 
@@ -263,45 +189,11 @@ PG-only. See [`docs/artifacts.md`](docs/artifacts.md) and
 
 ### User documentation (`app/user_docs/`)
 
-The end-user guide ships inside the image and is served by every instance at
-`/documentation`, `GET /api/documentation[/{slug}]`, `agnes docs list|show`
-and the MCP tools `documentation_search`/`documentation_get` — the last is
-how the chat agent answers "how do I…?". Pages are Markdown with front
-matter; a page behind a switch declares `requires:` and disappears with its
-feature, `{{ brand }}` follows the instance's branding, and no page gives
-directions by screen position (navigation differs per instance) — it names
-the page and links its path. **A user-visible change updates its page in the
-same PR** (CONTRIBUTING.md sync-map). The pages live under `app/`, not
-`docs/`, because `.dockerignore` drops `docs/` from the image. Rules:
-[`docs/user-documentation.md`](docs/user-documentation.md).
+Moved to [`.claude/rules/user-documentation.md`](.claude/rules/user-documentation.md); Claude Code loads it when you touch `app/user_docs/**`.
 
 ### Session analysis (conversation facet extraction)
 
-`src/session_analysis/` is a pure core (no DB/HTTP/LLM client) that turns one
-conversation — from either corpus, chat (web/Slack/Telegram/agent API) or
-uploaded analyst JSONL — into a fixed set of PII-free facets: task category,
-outcome, and a success verdict. Two thin drivers
-(`services/session_processors/facets.py`,
-`app/worker/kinds_session_facets.py`) map their corpus onto the shared
-`ConversationRecord` input and call one shared `extract_facets`, which is
-what keeps the two corpora from drifting apart on what a facet means. The
-success verdict is never just the model's own opinion: `reconcile.py` runs
-six ordered rules — explicit user feedback outranks an agent run's reported
-external outcome (its PR merged/closed/reverted), which outranks a recorded
-error, which outranks everything inferred from the transcript — and stores which rule won
-on every row, so a surprising verdict is always traceable. Storage
-(`session_facets`, Postgres-only under the A3 ratchet) is cached on
-`(source, thread_id, conversation_end, prompt_version)` so a conversation is billed one LLM
-call only when it actually changes; off by default via
-`session_analysis.enabled`. A second increment layers leaf-topic clustering
-on top, in four more Postgres-only tables (migration `0146`): an hourly
-`session-topics-assign` LIGHT-lane job embeds distilled facet text (never raw
-transcripts) and assigns it to the active KMeans run. It job-chains a
-`session-topics-fit` refit under a fixed idempotency key, rather than cron,
-when the run goes stale or drifts, and both are gated separately
-(`session_analysis.clustering.enabled`) behind the `agnes[embeddings]` extra
-(the `-rich` image) for the embedding model and scikit-learn. Full reference:
-[`docs/session-analysis.md`](docs/session-analysis.md).
+Moved to [`.claude/rules/session-facet-analysis.md`](.claude/rules/session-facet-analysis.md); Claude Code loads it when you touch `src/session_analysis/**`, `services/session_processors/**`.
 
 ## Configuration
 
@@ -662,9 +554,8 @@ HTML dashboard pages use the design-system **page shell** (#367/#482): `{% exten
 **Visual standard (binding for ALL UI work):** `.claude/skills/agnes-conventions/references/design-system.md` — `--ds-*` tokens only, theme switch via `data-theme` (`paper` default since Wave 0, 2026-08 — the issue-#896 prototype look; `blue`/`navy`/`dark`/`auto` remain fully supported and an explicit theme choice always wins), chrome via `data-ui-layout` (hard-wired to `"rail"` — the topnav chrome was retired in the same wave; a configured `instance.ui_layout`/`AGNES_UI_LAYOUT` is tolerated but inert, ignored with a one-time startup warning). A NEW theme value still ships as its own opt-in scoped block, never by mutating an existing theme's block (guarded by `tests/test_ui_layout_theme.py`).
 
 ### Hosted Data Apps
-`src/data_apps/` (registry + spec builders) + `services/apps_runner/` (the sidecar that alone holds the Docker socket) host user web apps next to the data — off by default (`data_apps.enabled`), compose profile `apps`. See [`docs/architecture.md`](docs/architecture.md#hosted-data-apps) and [`docs/superpowers/specs/2026-07-21-data-apps-design.md`](docs/superpowers/specs/2026-07-21-data-apps-design.md).
 
-A hosted app can also declare **app-owned tables** and append rows to them (`agnes app tables …`, REST `/api/data-apps/{slug}/tables*`, MCP `data_app_table*`) — the only sanctioned write-back path: rows land as parquet under the same `extract.duckdb` contract as a normal `server_only` catalog table (`app_<slug>_<table>`), readable by the app owner and Admins, Postgres-only (A3), with `agnes-config/tables.json` applied additively at deploy and a daily compaction job. See [`docs/architecture.md`](docs/architecture.md#hosted-data-apps) → *App-owned tables*.
+Moved to [`.claude/rules/hosted-data-apps.md`](.claude/rules/hosted-data-apps.md); Claude Code loads it when you touch `services/apps_runner/**`, `src/data_apps/**`.
 
 ### Artifacts
 
@@ -698,31 +589,8 @@ fails a repository call that bypasses the service.
 - **Databricks**: `connectors/databricks/extractor.py` materializes registered SQL on a SQL warehouse (Statement Execution API → Arrow → parquet, no SDK); `remote.py` ships an analyst's statement to the warehouse per query for `query_mode='remote'` rows; `attach.py` + `extract_init.py` optionally ATTACH Unity Catalog into DuckDB (`uc_catalog`/`delta`, opt-in, experimental) so remote rows can be JOINed locally; `semantic_layer.py` mirrors Unity Catalog metric views into `metric_definitions` (`source='databricks_semantic_layer'`, scoped prune per workspace).
 
 ### LLM cost accounting (`src/llm_pricing.py`)
-One model-aware, cache-aware price table is the only place token counts
-become USD — input, output, cache read (0.1x input) and cache write (1.25x
-input), resolved by exact id then longest known prefix, with an unknown
-model priced at the most expensive general-purpose tier (a guardrail that
-must guess should guess in the direction that stops sooner). Two budget
-surfaces share ONE definition of a chargeable token via `budget_tokens()`:
-`input + output + cache_creation`, cache reads excluded. The chat path
-records all four kinds per message (`chat_messages.cache_read_tokens` /
-`cache_creation_tokens`, PG-only, migration `0092`), which is what makes
-`GET /api/admin/telemetry/chat-cost` (`agnes admin telemetry chat-cost`) a
-measurement rather than a model — see
-[`docs/observability.md`](docs/observability.md) → *Chat cost*. The same
-message row carries the turn's LLM latency as the secret broker measured
-it per completion (`llm_calls` / `llm_duration_ms` / `llm_ttfb_ms`, PG-only,
-migration `0115`), summed per turn through `app/chat/turn_usage.py`. The daily
-spend cap remains deliberately coarser (a two-bucket counter with no model
-attached) and says so. Since the 2026-09-08 LLM observability design every
-call — brokered or server-side — also lands as one priced row in the
-Postgres-only `llm_calls` ledger (`src/observability/llm_record.py` prices
-it with the same table at write time; `GET /api/admin/telemetry/llm-cost`
-groups it by workload/agent/user/model/purpose), carrying the `turn_id`
-that `chat_messages`, `usage_turns` and the exported spans share. Content
-export (spans and the engine's relay) is governed by
-`observability.content_export` in `instance.yaml`, never by an environment
-variable — see `docs/observability.md` → *Content policy*.
+
+Moved to [`.claude/rules/llm-cost-accounting.md`](.claude/rules/llm-cost-accounting.md); Claude Code loads it when you touch `src/llm_pricing.py`, `src/observability/**`, `app/chat/**`.
 
 ### Config Loading
 1. `config/loader.py` loads `instance.yaml`.
