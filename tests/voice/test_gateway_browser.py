@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import struct
+import threading
 import time
 
 import pytest
@@ -210,8 +211,10 @@ def test_hangup_during_barge_in_write_keeps_the_interrupted_turn(env, fake_provi
     from src.voice import session as session_module
 
     real_append = session_module.append_transcript
+    write_started = threading.Event()
 
     def slow_append(*args, **kwargs):
+        write_started.set()
         time.sleep(0.5)
         return real_append(*args, **kwargs)
 
@@ -225,6 +228,7 @@ def test_hangup_during_barge_in_write_keeps_the_interrupted_turn(env, fake_provi
     t = _ticket(env)
     with _socket(env, t) as ws:
         _until(ws, lambda message: (_json(message) or {}).get("type") == "flush")
+        assert write_started.wait(5)
         ws.send_json({"type": "hangup"})
         _until_closed(ws)
         chunks = _chunks(t["call_id"])
