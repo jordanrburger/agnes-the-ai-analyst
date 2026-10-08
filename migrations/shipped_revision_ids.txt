@@ -292,4 +292,5 @@
 0224_agent_voice_calls
 0225_purchases_session_turn
 0226_run_completion_verified
-0227_ingest_runs_corpus_gin
+0227_artifact_covers
+0228_ingest_runs_corpus_gin

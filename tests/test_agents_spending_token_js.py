@@ -276,3 +276,35 @@ def test_spending_script_stays_at_the_syntax_level_of_older_browsers(pattern):
 
     source = JS.read_text()
     assert re.search(pattern, source, re.MULTILINE) is None
+
+
+def test_shared_agent_teammate_sees_own_budget_form_without_token_or_pat_promise():
+    out = _run(
+        "const a = agent({ mine: false }); await window.AgentSpending.open(a); await tick();"
+        "out.html = window.AgentSpending.sectionHtml(a, 6, false);"
+    )
+    html = out["html"]
+    assert "data-sp-save" in html
+    assert "your own budget for your runs of this agent" in html
+    assert "agent tokens (PATs) can spend this budget" not in html
+    assert "Create agent token" not in html
+
+
+def test_shared_agent_teammate_can_create_their_own_mandate():
+    out = _run(
+        "const a = agent({ mine: false }); await window.AgentSpending.open(a); await tick();"
+        "window.AgentSpending.sectionHtml(a, 6, false);"
+        "fire('input', { 'data-sp-field': 'amount' }, '5.00');"
+        "fire('input', { 'data-sp-field': 'task' }, 'buy the weekly report');"
+        "fire('input', { 'data-sp-field': 'expires' }, '2030-01-01');"
+        "reply = (url, init) => init.method === 'POST'"
+        "  ? { ok: true, status: 200, body: { id: 'm1', agent_id: 'ag1', amount_usd: '5.00', period: 'none', task: 'buy the weekly report', expires_at: '2030-01-01T23:59:59Z', revision: 1 } }"
+        "  : { ok: true, status: 200, body: [] };"
+        "fire('click', { 'data-sp-save': '' });"
+        "await tick(); await tick();"
+        "out.calls = calls; out.html = body.innerHTML;"
+    )
+    post = [c for c in out["calls"] if c["method"] == "POST"]
+    assert len(post) == 1 and post[0]["url"] == "/api/v1/wallet/mandates"
+    assert post[0]["body"]["agent_id"] == "ag1"
+    assert "data-sp-revoke" in out["html"]

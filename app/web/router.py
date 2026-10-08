@@ -13852,7 +13852,10 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         offset=offset,
         owner=owner,
     )
+    from src.artifacts.covers import cover_fields
+
     for row in rows:
+        row.update(cover_fields(row))
         escaped = snippet_html(row.get("search_snippet"))
         row["search_snippet"] = Markup(escaped) if escaped else None
         if q and q.strip():

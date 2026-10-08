@@ -95,6 +95,14 @@ def data_key_sweepable(
     return current - int(start, 16) >= grace_seconds
 
 
+def current_card_keys(repo: Any) -> set[str]:
+    if not hasattr(repo, "card_inputs"):
+        return set()
+    from src.artifacts import covers
+
+    return {covers.card_key(str(row["id"]), covers.card_hash_for_row(row)) for row in repo.card_inputs()}
+
+
 #: Single global lease name — reconcile is an instance-wide sweep, not
 #: per-artifact, so there is exactly one lease to hold regardless of how
 #: many artifacts/design systems exist.
@@ -325,6 +333,7 @@ def _reconcile_locked(
     # objects as "a run still in flight".
     if hasattr(repo, "prune_stale_snapshots"):
         repo.prune_stale_snapshots()
+    retained_cards = current_card_keys(repo)
     referenced = repo.all_referenced_keys() | _design_system_referenced_keys(design_systems_repo)
     pending = {row["object_key"] for row in repo.pending_blob_deletions(limit=_RECONCILE_OUTBOX_PAGE)}
 
@@ -334,7 +343,7 @@ def _reconcile_locked(
     for prefix in _SWEPT_PREFIXES:
         for key in store.list_keys(prefix):
             seen.add(key)
-            if key in referenced or key in pending:
+            if key in referenced or key in retained_cards or key in pending:
                 continue
             if prefix == "artifacts/" and not data_key_sweepable(key, generations, grace_seconds=data_grace_seconds):
                 continue

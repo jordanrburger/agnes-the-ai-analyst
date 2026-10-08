@@ -2325,6 +2325,12 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.link.rotate": AuditEvent(
         "artifact.link.rotate", "mutation", "An artifact's share_id was rotated, invalidating the old link."
     ),
+    "artifact.cover.set": AuditEvent(
+        "artifact.cover.set", "mutation", "An artifact's author cover image was set or replaced."
+    ),
+    "artifact.cover.clear": AuditEvent(
+        "artifact.cover.clear", "mutation", "An artifact's author cover image was removed."
+    ),
     "artifact.trash": AuditEvent("artifact.trash", "mutation", "An artifact was moved to trash."),
     "artifact.restore": AuditEvent("artifact.restore", "mutation", "A trashed artifact was restored."),
     "artifact.purge": AuditEvent(

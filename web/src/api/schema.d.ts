@@ -12755,6 +12755,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Cover
+         * @description The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.
+         *
+         *     1200x630, or 480 wide with ``w=480``. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.
+         */
+        get: operations["get_cover_api_artifacts__artifact_id__cover_get"];
+        /**
+         * Set Cover
+         * @description Set the cover image (Editor). Publishes no version; the previous uploaded cover is deleted.
+         */
+        put: operations["set_cover_api_artifacts__artifact_id__cover_put"];
+        post?: never;
+        /**
+         * Clear Cover
+         * @description Remove the uploaded cover (Editor); the artifact falls back to its extracted or generated cover.
+         */
+        delete: operations["clear_cover_api_artifacts__artifact_id__cover_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/data": {
         parameters: {
             query?: never;
@@ -30121,6 +30151,20 @@ export interface components {
             /** Nodes */
             nodes: components["schemas"]["ArtifactContextNode"][];
         };
+        /** ArtifactCover */
+        ArtifactCover: {
+            /**
+             * Cover Source
+             * @description Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.
+             * @enum {string}
+             */
+            cover_source: "author" | "extracted" | "generated";
+            /**
+             * Cover Url
+             * @description Main-host path of the cover image; the h query parameter changes whenever the image does.
+             */
+            cover_url: string;
+        };
         /** ArtifactCreate */
         ArtifactCreate: {
             /** Comments Open */
@@ -30132,6 +30176,11 @@ export interface components {
              * @description The content system this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. Must be a document type; a writing style goes in writing_style.
              */
             content_system?: string | null;
+            /**
+             * Cover
+             * @description Optional cover image as a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB). Omitted, the cover is extracted from the document or generated.
+             */
+            cover?: string | null;
             /** Design System */
             design_system?: string | null;
             /** Html */
@@ -30247,7 +30296,7 @@ export interface components {
         };
         /**
          * ArtifactDetail
-         * @description ``GET /api/artifacts/{id}`` — the artifact plus its head version's summary.
+         * @description ``GET /api/artifacts/{id}`` — the artifact plus its head version's summary and cover.
          */
         ArtifactDetail: {
             /** Chat Agent Id */
@@ -30266,6 +30315,16 @@ export interface components {
             comments_visible?: boolean | null;
             /** Content System Ref */
             content_system_ref?: string | null;
+            /**
+             * Cover Source
+             * @description Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.
+             */
+            cover_source?: ("author" | "extracted" | "generated") | null;
+            /**
+             * Cover Url
+             * @description Main-host path of the cover image (GET, read access); the h query parameter busts caches.
+             */
+            cover_url?: string | null;
             /** Created At */
             created_at?: string | null;
             /** Created By Agent Id */
@@ -30527,6 +30586,16 @@ export interface components {
             comments_visible?: boolean | null;
             /** Content System Ref */
             content_system_ref?: string | null;
+            /**
+             * Cover Source
+             * @description Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.
+             */
+            cover_source?: ("author" | "extracted" | "generated") | null;
+            /**
+             * Cover Url
+             * @description Main-host path of the cover image (GET, read access); the h query parameter busts caches.
+             */
+            cover_url?: string | null;
             /** Created At */
             created_at?: string | null;
             /** Created By Agent Id */
@@ -32906,6 +32975,14 @@ export interface components {
             skill_name: string;
             /** Skill Url */
             skill_url: string;
+        };
+        /** CoverUpdate */
+        CoverUpdate: {
+            /**
+             * Image
+             * @description The cover image as a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB).
+             */
+            image: string;
         };
         /** CoverageTagCreate */
         CoverageTagCreate: {
@@ -69303,6 +69380,146 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ArtifactContextResponse"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_cover_api_artifacts__artifact_id__cover_get: {
+        parameters: {
+            query?: {
+                /** @description 480 serves a 480-wide rendition; any other value serves the 1200 one. */
+                w?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_cover_api_artifacts__artifact_id__cover_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CoverUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCover"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_cover_api_artifacts__artifact_id__cover_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
