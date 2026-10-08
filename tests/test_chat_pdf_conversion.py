@@ -670,6 +670,21 @@ class TestJobHandler:
         assert job.repos.conversions.rows[UPLOAD_ID]["status"] == "failed"
         assert (job.objects_dir / "report.docx.pdf").exists()
 
+    def test_a_rejected_completion_leaves_the_winning_workers_pdf_untouched(self, job, monkeypatch):
+        real_install = job.module._install_derived
+
+        def _install_then_lose_to_a_winner(converted, parent, name, root):
+            real_install(converted, parent, name, root)
+            (parent / name).write_bytes(b"%PDF-winner")
+            job.repos.conversions.fail_if_pending(UPLOAD_ID, "job_lost")
+
+        monkeypatch.setattr(job.module, "_install_derived", _install_then_lose_to_a_winner)
+
+        result = job.module.run_chat_upload_pdf_convert(self._payload())
+
+        assert result["status"] == "superseded"
+        assert (job.objects_dir / "report.docx.pdf").read_bytes() == b"%PDF-winner"
+
     def test_a_missing_soffice_is_unavailable(self, job, monkeypatch):
         monkeypatch.setattr(pdf_conversion, "soffice_available", lambda: False)
 
