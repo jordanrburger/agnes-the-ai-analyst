@@ -98,7 +98,7 @@ const COMPONENTS: MarkdownComponents = {
 
 function Section({ children }: { children?: ReactNode }) {
   return (
-    <Card bordered padding="none" className="prose-view__section">
+    <Card padding="none" className="prose-view__section">
       <Card.Content padded>{children}</Card.Content>
     </Card>
   )
