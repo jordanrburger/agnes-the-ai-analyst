@@ -24,3 +24,21 @@
   and filter stay in the address. On a phone the list fills the screen and an
   item opens full screen with Back.
 - The filter pattern gains an icon-only trigger for compact toolbars.
+- **Inbox row actions, per-tab grouping and a clearer backlog.** A **···**
+  button (or right-click) on a row opens a menu: Mark as read or unread (U),
+  Open full page (O), Copy link, and on Updates Delete. Delete hides the row at
+  once with an Undo toast and removes it after about five seconds; work that
+  still needs you cannot be deleted. Updates gets a **Delete all read** button
+  that confirms with the count. On a phone, a long press opens the same actions
+  in a bottom sheet and one swipe to the left does the tab's main action (Delete
+  in Updates, read or unread in Needs you), each with Undo. Needs you and
+  Updates now keep their own Display settings: Sections for Needs you, by day
+  for Updates; an earlier single setting moves to Needs you. A queue's group
+  header shows its true total, and its summary of items from before the Inbox is
+  a quiet row at the end of the group instead of a link in the header. Status
+  marks have tooltips ("Blocked", "Run failed", "Expires soon", "Handled"), and
+  a filter with a single category opens its options directly.
+- New `POST /api/notifications/{id}/unread`, `DELETE /api/notifications/{id}`
+  and `DELETE /api/notifications?section=updates&read=true`, with
+  `agnes notifications unread` and `agnes notifications delete`, and the MCP
+  tool `notification_mark_unread`. Toasts can carry an action button.

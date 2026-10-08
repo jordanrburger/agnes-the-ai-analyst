@@ -5,7 +5,7 @@ import json as json_lib
 import typer
 
 from cli.api_paths import encode_segment
-from cli.client import api_get, api_post, error_detail
+from cli.client import api_delete, api_get, api_post, error_detail
 
 notifications_app = typer.Typer(help="Your notification inbox: what happened, why you got it, where to act.")
 
@@ -104,3 +104,56 @@ def notifications_read(
         typer.echo(f"Marked {data.get('marked', 0)} notification(s) as read.")
     else:
         typer.echo("Marked as read.")
+
+
+@notifications_app.command("unread")
+def notifications_unread(
+    notification_id: str = typer.Argument(..., help="The notification's id, as `agnes notifications list` prints it"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+) -> None:
+    """Mark one notification as unread again."""
+    resp = api_post(f"/api/notifications/{encode_segment(notification_id)}/unread")
+    if resp.status_code == 404:
+        typer.echo(f"No notification '{notification_id}' in your inbox. See `agnes notifications list`.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    if json:
+        typer.echo(json_lib.dumps(resp.json(), indent=2))
+    else:
+        typer.echo("Marked as unread.")
+
+
+@notifications_app.command("delete")
+def notifications_delete(
+    notification_id: str = typer.Argument(None, help="The notification's id, as `agnes notifications list` prints it"),
+    read: bool = typer.Option(False, "--read", help="Delete every update you have already read"),
+    updates: bool = typer.Option(False, "--updates", help="With --read: the updates section"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+) -> None:
+    """Delete one notification, or every update you have already read.
+
+    Work that still waits on you cannot be deleted until it is handled.
+    """
+    if read == bool(notification_id):
+        typer.echo("Give either a notification id or --read --updates.", err=True)
+        raise typer.Exit(2)
+    if read and not updates:
+        typer.echo("--read goes with --updates.", err=True)
+        raise typer.Exit(2)
+    if read:
+        resp = api_delete("/api/notifications", params={"section": "updates", "read": "true"})
+    else:
+        resp = api_delete(f"/api/notifications/{encode_segment(notification_id)}")
+    if resp.status_code == 404:
+        typer.echo(f"No notification '{notification_id}' in your inbox. See `agnes notifications list`.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(data, indent=2))
+    elif read:
+        typer.echo(f"Deleted {data.get('deleted', 0)} read update(s).")
+    else:
+        typer.echo("Deleted.")

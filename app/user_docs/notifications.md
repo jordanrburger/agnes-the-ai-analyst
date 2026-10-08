@@ -13,11 +13,12 @@ Your [Inbox](/inbox) holds your notifications in two tabs:
 
 Each tab shows its count: how many things need you, and how many updates you have not read. Both tabs are one list, newest first.
 
-The Inbox fills the page and never scrolls as a whole: the list and the open item scroll on their own. One header row carries the title, the two tabs and three icon buttons. A small dot beside **Updates** means there are unread updates.
+The Inbox fills the page and never scrolls as a whole: the list and the open item scroll on their own. One header row carries the title, the two tabs and the icon buttons. A small dot beside **Updates** means there are unread updates.
 
 - **Mark all as read** (the double check mark) appears only on Updates, and only while something there is unread. It marks every update you have so far as read and never touches Needs you.
+- **Delete all read** (the bin icon) appears only on Updates, and only while some update has been read. It asks you to confirm, naming how many updates it will delete, and keeps unread updates and work that needs you.
 - **Filter** (the funnel icon) narrows a tab to one kind of notification, such as access requests, mentions or store submissions. The filter stays in the page address, so a reload or a shared link keeps it.
-- **Display** (the sliders icon) changes the order (newest or oldest first), groups the list as **Sections** (the default), by day or by type, or not at all, and can show unread items first. Your choice is remembered in this browser, and a dot on the icon reminds you it differs from the default.
+- **Display** (the sliders icon) changes the order (newest or oldest first), groups the list, and can show unread items first. Needs you and Updates each remember their own choice in this browser, and a dot on the icon reminds you that the current tab differs from its default. Needs you is grouped as **Sections** by default, and Updates by day (Today, Yesterday, This week, Last week, Earlier). Both can also be grouped by type or not at all.
 
 ## What the Inbox entry tells you
 
@@ -53,12 +54,26 @@ The Inbox always shows the list beside the selected item. Select a row and it op
 - On a phone or a narrow window the list fills the screen. Opening an item shows it full screen, and **Back** returns to the list.
 - **Load more** shows older items.
 
+### Row actions
+
+Point at a row and a **···** button appears in place of its status mark, or right-click the row, to get a menu:
+
+- **Mark as unread** or **Mark as read** (U) flips the read state. Opening an item marks it read again unless you marked it unread while it was open.
+- **Open full page** (O) goes to the page where you act.
+- **Copy link** (⌘C, or Ctrl+C elsewhere) copies the full address of the item's page, or of the item in the Inbox when it has no page of its own.
+- **Delete** (Delete or Backspace) appears only on Updates. Work that still needs you cannot be deleted, and the {{ brand }} says so if you try; once it is handled it is an update like any other.
+
+Deleting hides the row at once and shows a toast with **Undo**. The item is removed for good only when the toast goes away, about five seconds later, so leaving the page does not lose the deletion but Undo does cancel it.
+
+On a phone, press and hold a row for about half a second to open the same actions from the bottom of the screen. Moving your finger cancels it. Swipe a row to the left, starting away from the screen edge, to do the tab's main action: delete in Updates, mark read or unread in Needs you. The row slides to show the action, and a toast with **Undo** follows. Scrolling the list works as usual.
+
 ### Keyboard
 
 - **↓** and **↑** move through the list. While an item is open, the panel follows.
 - **Enter** opens the highlighted item.
 - **→** moves into the open item, so you can work in it with the keyboard.
 - **Esc** closes the panel.
+- **U**, **O**, **Delete** and **⌘C** (or **Ctrl+C**) do the row actions above on the highlighted item.
 
 These keys do nothing while you are typing in a field or have a dialog open.
 
@@ -85,7 +100,7 @@ When any admin handles an item, it is marked **Handled** for every admin and sto
 
 Items that were already waiting when a queue switched to this behaviour do not get a notification each. They are summarised in one notification per queue, such as "120 Corporate Memory items from before the Inbox", which opens the queue, gets smaller as the backlog is worked through and is marked **Handled** ("Queue cleared") when none are left. An old item that comes back later, such as a rejected Corporate Memory item or a reopened issue, gets its own notification. A queue is marked **Handled** when its feature is turned off ("Turned off"), and when it is turned on again whatever is waiting then is summarised in one notification rather than announced item by item.
 
-In Needs you, the default **Sections** grouping starts with **For you**, your own work, and then shows one group per admin queue, such as Store submissions or Issue reports, the queue with the most recent item first. Each header shows how many items it holds. When a queue also has the summary notification described above, its header ends with "+120 from before the Inbox", which opens that summary. Updates is a flat list, and people who are not admins see no group headers.
+In Needs you, the default **Sections** grouping starts with **For you**, your own work, and then shows one group per admin queue, such as Store submissions or Issue reports, the queue with the most recent item first. Each header shows how many items it holds. The header shows the true total for the queue, the items listed plus the ones summarised from before the Inbox. When a queue also has the summary notification described above, a quiet row at the end of its group, such as "120 more in Corporate Memory", opens that summary; a queue with only a summary shows just that row, such as "2 in Issue reports". Updates is grouped by day, and people who are not admins see no group headers in Needs you.
 
 The bell and the Needs you tab show "99+" when more than 99 things need you. To see the admin work in another shape, group the list by day or by type under **Display**, or filter by one queue's type. In those groupings the summary notification is an ordinary row.
 
@@ -100,9 +115,10 @@ You still get the same messages by email, Telegram or Slack where your instance 
 ## From the command line or your agent
 
 - `agnes notifications list` lists your notifications, most recent first. Items that still need you are marked `!`. Add `--needs-you` for only those, `--updates` for the rest, `--unread` for the unread ones, `--limit N` to show more, `--json` for the raw data. When there are older ones it prints the `--before` value that lists the next page.
-- `agnes notifications read <id>` marks one as read; `agnes notifications read --all` marks all of them, or add `--needs-you` or `--updates` to mark only that part.
+- `agnes notifications read <id>` marks one as read; `agnes notifications read --all` marks all of them, or add `--needs-you` or `--updates` to mark only that part. `agnes notifications unread <id>` marks one as unread again.
+- `agnes notifications delete <id>` deletes one update, and `agnes notifications delete --read --updates` deletes every read update. Work that still needs you is refused until it is handled.
 
-Your own assistant can read the same list through the MCP tools `notifications_list` (with `section="needs_you"` for work waiting on you) and `notification_mark_read`. An agent profile's own token cannot read your notifications.
+Your own assistant can read the same list through the MCP tools `notifications_list` (with `section="needs_you"` for work waiting on you) `notification_mark_read` and `notification_mark_unread`. There is no tool to delete. An agent profile's own token cannot read your notifications.
 
 ## Tips
 

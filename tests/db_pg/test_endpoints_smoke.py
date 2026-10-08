@@ -4689,6 +4689,7 @@ KNOWN_UNTESTED = {
     "GET /me/ai-connector",
     "GET /me/cowork",
     "GET /me/issues",  # reporter page shell; rendering + PG gate in tests/test_issue_pages.py
+    "GET /notifications",
     "GET /me/artifact-watches",  # static page shell; rendering in tests/test_artifacts_web.py
     "GET /me/mcp",
     "GET /me/profile",
@@ -7080,6 +7081,9 @@ class TestNotificationInboxSmoke:
         "GET /api/notifications/unread-count",
         "POST /api/notifications/read-all",
         "POST /api/notifications/{notification_id}/read",
+        "POST /api/notifications/{notification_id}/unread",
+        "DELETE /api/notifications/{notification_id}",
+        "DELETE /api/notifications",
     }
 
     def test_routes_answer_per_backend(self, seeded_app_both):
@@ -7090,11 +7094,16 @@ class TestNotificationInboxSmoke:
         count = c.get("/api/notifications/unread-count", headers=h)
         read_all = c.post("/api/notifications/read-all", headers=h)
         read_one = c.post("/api/notifications/nope/read", headers=h)
+        unread_one = c.post("/api/notifications/nope/unread", headers=h)
+        delete_one = c.delete("/api/notifications/nope", headers=h)
+        delete_read = c.delete("/api/notifications", params={"section": "updates", "read": "true"}, headers=h)
         if s["backend"] != "pg":
-            for r in (listing, count, read_all, read_one):
+            for r in (listing, count, read_all, read_one, unread_one, delete_one, delete_read):
                 _assert_issue_501(r)
             return
         assert listing.status_code == 200 and listing.json() == {"items": [], "next_cursor": None}
         assert count.json() == {"count": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
         assert read_all.json() == {"marked": 0}
         assert read_one.status_code == 404
+        assert unread_one.status_code == 404 and delete_one.status_code == 404
+        assert delete_read.json() == {"deleted": 0}

@@ -27,6 +27,22 @@ export function notificationsApi(api: ApiClient) {
           params: { path: { notification_id: id } },
         }),
       ),
+    markUnread: (id: string) =>
+      unwrap(
+        api.POST('/api/notifications/{notification_id}/unread', {
+          params: { path: { notification_id: id } },
+        }),
+      ),
+    remove: (id: string) =>
+      unwrap(
+        api.DELETE('/api/notifications/{notification_id}', {
+          params: { path: { notification_id: id } },
+        }),
+      ),
+    removeReadUpdates: () =>
+      unwrap(
+        api.DELETE('/api/notifications', { params: { query: { section: 'updates', read: true } } }),
+      ),
     markAllRead: (section: Section) =>
       unwrap(api.POST('/api/notifications/read-all', { params: { query: { section } } })),
   }

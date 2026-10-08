@@ -24,3 +24,12 @@ export function rowStatus(item: NotificationItem): RowStatus {
   if (item.kind === 'artifact_expiry') return 'expiring'
   return null
 }
+
+export function rowStatusLabel(item: NotificationItem): string | null {
+  const status = rowStatus(item)
+  if (status === 'handled') return 'Handled'
+  if (status === 'expiring') return 'Expires soon'
+  if (status === 'blocked')
+    return item.kind === 'agent_schedule_attention' ? 'Run failed' : 'Blocked'
+  return null
+}

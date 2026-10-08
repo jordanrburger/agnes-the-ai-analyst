@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../api/client'
@@ -141,7 +141,7 @@ const posts = () => calls.filter((c) => c.method === 'POST').map((c) => c.path +
 const row = (title: string) => screen.getByText(title).closest('a') as HTMLAnchorElement
 const tab = (name: RegExp) => screen.getByRole('tab', { name })
 const rowTitles = () =>
-  Array.from(document.querySelectorAll('[data-inbox-row]'), (row) =>
+  Array.from(document.querySelectorAll('[data-inbox-row]:not([data-backlog-row])'), (row) =>
     row.querySelector('[title]')?.getAttribute('title'),
   )
 
@@ -185,7 +185,7 @@ describe('Inbox', () => {
     expect(screen.queryByText('Jana mentioned you in “Q3 plan”')).not.toBeInTheDocument()
     await userEvent.click(tab(/Updates/))
     expect(await screen.findByText('Jana mentioned you in “Q3 plan”')).toBeInTheDocument()
-    expect(screen.queryByText('Today')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: /^Today/ })).toBeInTheDocument()
   })
 
   it('records that you looked at new work, but keeps it marked new during the visit', async () => {
@@ -228,7 +228,7 @@ describe('Inbox', () => {
 
   it('groups and orders the list from Display, and remembers it', async () => {
     window.localStorage.setItem(
-      'agnes.inbox.display',
+      'agnes.inbox.display.needs_you',
       JSON.stringify({ ordering: 'newest', grouping: 'none', unreadFirst: false }),
     )
     mount(
@@ -249,7 +249,9 @@ describe('Inbox', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Display/ }))
     await userEvent.click(screen.getByRole('switch', { name: 'Show unread first' }))
     await waitFor(() =>
-      expect(JSON.parse(window.localStorage.getItem('agnes.inbox.display') ?? '{}')).toEqual({
+      expect(
+        JSON.parse(window.localStorage.getItem('agnes.inbox.display.needs_you') ?? '{}'),
+      ).toEqual({
         ordering: 'newest',
         grouping: 'none',
         unreadFirst: true,
@@ -266,7 +268,7 @@ describe('Inbox', () => {
 
   it('shows the grouping saved in Display', async () => {
     window.localStorage.setItem(
-      'agnes.inbox.display',
+      'agnes.inbox.display.needs_you',
       JSON.stringify({ ordering: 'oldest', grouping: 'type', unreadFirst: false }),
     )
     mount(
@@ -557,21 +559,28 @@ describe('Inbox', () => {
       ])
     })
 
-    it('keeps the backlog reachable from its queue header instead of as a row', async () => {
+    it('puts the true total in the header and a quiet row at the end of the group', async () => {
       mount(adminQueues(), [[]], { admin: true })
       await screen.findByText('Lucie wants access')
+      const header = screen.getByRole('heading', { level: 2, name: /^Store submissions/ })
+      expect(header.textContent).toBe('Store submissions5')
       expect(screen.queryByText('3 store submissions were already waiting')).not.toBeInTheDocument()
-      await userEvent.click(screen.getByRole('button', { name: '+3 from before the Inbox' }))
+      expect(screen.queryByText(/from before the Inbox/)).not.toBeInTheDocument()
+      const more = screen.getByRole('link', { name: /3 more in Store submissions/ })
+      expect(more.closest('section')).toHaveAccessibleName('Store submissions')
+      await userEvent.click(more)
       expect(
         await screen.findByRole('region', { name: '3 store submissions were already waiting' }),
       ).toBeInTheDocument()
     })
 
-    it('shows a queue that has only a backlog with just that link', async () => {
-      mount([backlog('b1', '4 issue reports were already waiting', 'issue_reports')], [[]], {
+    it('shows a queue that has only a backlog with its total and that one row', async () => {
+      mount([backlog('b1', '2 issue reports were already waiting', 'issue_reports')], [[]], {
         admin: true,
       })
-      const link = await screen.findByRole('button', { name: '4 from before the Inbox' })
+      const header = await screen.findByRole('heading', { level: 2, name: /^Issue reports/ })
+      expect(header.textContent).toBe('Issue reports2')
+      const link = screen.getByRole('link', { name: /2 in Issue reports/ })
       expect(link.closest('section')).toHaveAccessibleName('Issue reports')
       expect(rowTitles()).toEqual([])
     })
@@ -582,15 +591,17 @@ describe('Inbox', () => {
       expect(screen.queryAllByRole('heading', { level: 2 })).toEqual([])
     })
 
-    it('keeps Updates flat for an admin', async () => {
+    it('groups Updates by day by default, for an admin too', async () => {
       mount([], [[item('m1', 'First')]], { admin: true, at: `${PAGE}?tab=updates` })
       await screen.findByText('First')
-      expect(screen.queryAllByRole('heading', { level: 2 })).toEqual([])
+      expect(
+        screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent),
+      ).toEqual(['Today1'])
     })
 
     it('shows the backlog as a normal row when grouping by day', async () => {
       window.localStorage.setItem(
-        'agnes.inbox.display',
+        'agnes.inbox.display.needs_you',
         JSON.stringify({ ordering: 'newest', grouping: 'day', unreadFirst: false }),
       )
       mount([backlog('b1', '3 store submissions were already waiting')], [[]], { admin: true })
@@ -800,6 +811,435 @@ describe('Inbox', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Back' }))
     await waitFor(() => expect(router.state.location.search).toEqual({}))
     expect(await screen.findByRole('heading', { level: 1, name: 'Inbox' })).toBeInTheDocument()
+  })
+})
+
+const wrap = (id: string) => document.querySelector<HTMLElement>(`[data-row-wrap="${id}"]`)!
+const read = '2026-10-07T08:00:00Z'
+
+function phoneMedia() {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: true,
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }))
+}
+
+const touch = (x: number, y: number) => ({ touches: [{ clientX: x, clientY: y }] })
+const touchEnd = (x: number, y: number) => ({ changedTouches: [{ clientX: x, clientY: y }] })
+
+describe('Inbox display per tab', () => {
+  it('groups Needs you into sections and Updates by day by default', async () => {
+    mount([request('r1', 'Lucie wants access', { read_at: read })], [[item('m1', 'First')]], {
+      admin: true,
+    })
+    await screen.findByText('Lucie wants access')
+    expect(screen.getByRole('heading', { level: 2, name: /^For you/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Display' })).toBeInTheDocument()
+    await userEvent.click(tab(/Updates/))
+    expect(await screen.findByRole('heading', { level: 2, name: /^Today/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Display' })).toBeInTheDocument()
+  })
+
+  it('stores each tab separately and compares with that tab’s own default', async () => {
+    mount([request('r1', 'Lucie wants access', { read_at: read })], [[item('m1', 'First')]])
+    await screen.findByText('Lucie wants access')
+    await userEvent.click(tab(/Updates/))
+    await screen.findByText('First')
+    await userEvent.click(screen.getByRole('button', { name: 'Display' }))
+    await userEvent.click(screen.getByRole('switch', { name: 'Show unread first' }))
+    await waitFor(() =>
+      expect(
+        JSON.parse(window.localStorage.getItem('agnes.inbox.display.updates') ?? '{}'),
+      ).toEqual({ ordering: 'newest', grouping: 'day', unreadFirst: true }),
+    )
+    expect(window.localStorage.getItem('agnes.inbox.display.needs_you')).toBeNull()
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(tab(/Needs you/))
+    expect(await screen.findByRole('button', { name: 'Display' })).toBeInTheDocument()
+  })
+
+  it('does not offer Sections on Updates', async () => {
+    mount([], [[item('m1', 'First')]], { at: `${PAGE}?tab=updates` })
+    await screen.findByText('First')
+    await userEvent.click(screen.getByRole('button', { name: /^Display/ }))
+    await userEvent.click(screen.getByRole('combobox', { name: 'Grouping' }))
+    expect(screen.queryByRole('option', { name: 'Sections' })).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Day' })).toBeInTheDocument()
+  })
+
+  it('moves the old single setting to Needs you', async () => {
+    window.localStorage.setItem(
+      'agnes.inbox.display',
+      JSON.stringify({ ordering: 'oldest', grouping: 'type', unreadFirst: false }),
+    )
+    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
+    expect(
+      await screen.findByRole('heading', { level: 2, name: /^Access request/ }),
+    ).toBeInTheDocument()
+    expect(window.localStorage.getItem('agnes.inbox.display')).toBeNull()
+    expect(
+      JSON.parse(window.localStorage.getItem('agnes.inbox.display.needs_you') ?? '{}'),
+    ).toEqual({
+      ordering: 'oldest',
+      grouping: 'type',
+      unreadFirst: false,
+    })
+  })
+})
+
+describe('Inbox status marks', () => {
+  it('names each mark in words', async () => {
+    mount(
+      [
+        queue('q1', 'Pack A was blocked', { read_at: null }),
+        item('s1', 'Nightly digest', {
+          kind: 'agent_schedule_attention',
+          needs_you: true,
+          read_at: read,
+        }),
+        item('e1', 'Q3 plan', { kind: 'artifact_expiry', needs_you: true, read_at: read }),
+      ],
+      [[item('h1', 'Petr wanted access', { read_at: read, resolved_at: '2026-10-06T00:00:00Z' })]],
+      { admin: true },
+    )
+    await screen.findByText('Q3 plan')
+    const label = (id: string) => wrap(id).querySelector('[data-status]')?.textContent
+    expect(label('q1')).toBe('Blocked')
+    expect(label('s1')).toBe('Run failed')
+    expect(label('e1')).toBe('Expires soon')
+    await userEvent.click(tab(/Updates/))
+    await screen.findByText('Petr wanted access')
+    expect(label('h1')).toBe('Handled')
+  })
+})
+
+describe('Inbox status tooltip', () => {
+  it('explains a mark in a tooltip on hover', async () => {
+    mount(
+      [
+        item('s1', 'Nightly digest', {
+          kind: 'agent_schedule_attention',
+          needs_you: true,
+          read_at: read,
+        }),
+      ],
+      [[]],
+    )
+    await screen.findByText('Nightly digest')
+    fireEvent.pointerMove(wrap('s1').querySelector('[data-status]')!, { pointerType: 'mouse' })
+    expect(await screen.findByRole('tooltip', {}, { timeout: 3000 })).toHaveTextContent(
+      'Run failed',
+    )
+  }, 15000)
+})
+
+describe('Inbox row actions', () => {
+  afterEach(() => vi.useRealTimers())
+
+  const menuNames = () => screen.getAllByRole('menuitem').map((entry) => entry.textContent)
+
+  it('opens a menu at the pointer on right-click, without Delete on Needs you', async () => {
+    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
+    await screen.findByText('Lucie wants access')
+    fireEvent.contextMenu(wrap('r1'), { clientX: 120, clientY: 90 })
+    await screen.findByRole('menu')
+    expect(menuNames()).toEqual([
+      expect.stringMatching(/^Mark as unread/),
+      expect.stringMatching(/^Open full page/),
+      expect.stringMatching(/^Copy link/),
+    ])
+  })
+
+  it('adds Delete to the menu on Updates and says Mark as read for an unread item', async () => {
+    mount([], [[item('m1', 'First')]], { at: `${PAGE}?tab=updates` })
+    await screen.findByText('First')
+    fireEvent.contextMenu(wrap('m1'), { clientX: 120, clientY: 90 })
+    await screen.findByRole('menu')
+    expect(menuNames()).toEqual([
+      expect.stringMatching(/^Mark as read/),
+      expect.stringMatching(/^Open full page/),
+      expect.stringMatching(/^Copy link/),
+      expect.stringMatching(/^Delete/),
+    ])
+  })
+
+  it('shows a ··· button on hover that opens the same menu', async () => {
+    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
+    await screen.findByText('Lucie wants access')
+    expect(screen.queryByRole('button', { name: 'More actions' })).not.toBeInTheDocument()
+    await userEvent.hover(wrap('r1'))
+    await userEvent.click(await screen.findByRole('button', { name: 'More actions' }))
+    expect(await screen.findByRole('menu')).toBeInTheDocument()
+  })
+
+  it('marks a read item unread, and an unread item read, through the menu', async () => {
+    handlers.set('POST /api/notifications/r1/unread', () => json({ id: 'r1', read: false }))
+    handlers.set('POST /api/notifications/m1/read', () => json({ id: 'm1', read: true }))
+    mount([request('r1', 'Lucie wants access', { read_at: read })], [[item('m1', 'First')]])
+    await screen.findByText('Lucie wants access')
+    fireEvent.contextMenu(wrap('r1'))
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Mark as unread/ }))
+    await waitFor(() => expect(posts()).toContain('/api/notifications/r1/unread'))
+    await userEvent.click(tab(/Updates/))
+    await screen.findByText('First')
+    fireEvent.contextMenu(wrap('m1'))
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Mark as read/ }))
+    await waitFor(() => expect(posts()).toContain('/api/notifications/m1/read'))
+  })
+
+  it('copies the absolute link of the item, or of the Inbox row when it has no page', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...window.navigator, clipboard: { writeText } })
+    const appToast = vi.fn()
+    vi.stubGlobal('appToast', appToast)
+    mount(
+      [request('r1', 'Lucie wants access', { read_at: read })],
+      [[item('m1', 'No page', { url: null, read_at: read })]],
+    )
+    await screen.findByText('Lucie wants access')
+    fireEvent.contextMenu(wrap('r1'))
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Copy link/ }))
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(
+        `${window.location.origin}/artifacts/a1#access-requests`,
+      ),
+    )
+    await waitFor(() =>
+      expect(appToast).toHaveBeenCalledWith({ msg: 'Link copied', kind: 'success' }),
+    )
+    await userEvent.click(tab(/Updates/))
+    await screen.findByText('No page')
+    fireEvent.contextMenu(wrap('m1'))
+    expect(screen.queryByRole('menuitem', { name: /Open full page/ })).not.toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Copy link/ }))
+    await waitFor(() =>
+      expect(writeText).toHaveBeenLastCalledWith(`${window.location.origin}/inbox?item=m1`),
+    )
+  })
+
+  it('toggles read with U, opens the page with O, and ignores Delete on Needs you', async () => {
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign, origin: 'http://localhost' })
+    handlers.set('POST /api/notifications/r1/unread', () => json({ id: 'r1', read: false }))
+    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
+    await screen.findByText('Lucie wants access')
+    await userEvent.keyboard('{ArrowDown}')
+    expect(row('Lucie wants access')).toHaveFocus()
+    await userEvent.keyboard('u')
+    await waitFor(() => expect(posts()).toContain('/api/notifications/r1/unread'))
+    await userEvent.keyboard('{Delete}')
+    expect(calls.filter((c) => c.method === 'DELETE')).toEqual([])
+    handlers.set('POST /api/notifications/r1/read', () => json({ id: 'r1', read: true }))
+    await userEvent.keyboard('o')
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/a1#access-requests'))
+  })
+
+  it('does not act on U, O or Delete while typing in a field', async () => {
+    mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
+    await screen.findByText('First')
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    input.focus()
+    await userEvent.keyboard('u{Delete}o')
+    expect(calls.filter((c) => c.method !== 'GET')).toEqual([])
+  })
+
+  describe('Delete', () => {
+    beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
+
+    it('hides the row at once, offers Undo, and calls the API only after the window', async () => {
+      const appToast = vi.fn()
+      vi.stubGlobal('appToast', appToast)
+      handlers.set('DELETE /api/notifications/m1', () => json({ id: 'm1', deleted: true }))
+      mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
+      await screen.findByText('First')
+      await userEvent.keyboard('{ArrowDown}')
+      await userEvent.keyboard('{Delete}')
+      expect(screen.queryByText('First')).not.toBeInTheDocument()
+      expect(appToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          msg: 'Deleted',
+          action: expect.objectContaining({ label: 'Undo' }),
+        }),
+      )
+      await act(async () => vi.advanceTimersByTime(4900))
+      expect(calls.filter((c) => c.method === 'DELETE')).toEqual([])
+      await act(async () => vi.advanceTimersByTime(200))
+      await waitFor(() =>
+        expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
+          '/api/notifications/m1',
+        ]),
+      )
+    })
+
+    it('brings the row back and never calls the API when Undo is used', async () => {
+      const appToast = vi.fn()
+      vi.stubGlobal('appToast', appToast)
+      mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
+      await screen.findByText('First')
+      await userEvent.keyboard('{ArrowDown}')
+      await userEvent.keyboard('{Delete}')
+      expect(screen.queryByText('First')).not.toBeInTheDocument()
+      act(() => appToast.mock.calls[0]![0].action.onClick())
+      expect(await screen.findByText('First')).toBeInTheDocument()
+      await act(async () => vi.advanceTimersByTime(6000))
+      expect(calls.filter((c) => c.method === 'DELETE')).toEqual([])
+    })
+
+    it('shows the server’s sentence in a toast when the delete is refused', async () => {
+      const appToast = vi.fn()
+      vi.stubGlobal('appToast', appToast)
+      handlers.set('DELETE /api/notifications/m1', () =>
+        json({ detail: 'This still needs you, so it cannot be deleted until it is handled.' }, 409),
+      )
+      mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
+      await screen.findByText('First')
+      await userEvent.keyboard('{ArrowDown}')
+      await userEvent.keyboard('{Delete}')
+      await act(async () => vi.advanceTimersByTime(5100))
+      await waitFor(() =>
+        expect(appToast).toHaveBeenCalledWith({
+          msg: 'This still needs you, so it cannot be deleted until it is handled.',
+          kind: 'error',
+        }),
+      )
+      expect(await screen.findByText('First')).toBeInTheDocument()
+    })
+  })
+
+  describe('Delete all read', () => {
+    it('is offered only when Updates has read items, and confirms with the count', async () => {
+      const appToast = vi.fn()
+      vi.stubGlobal('appToast', appToast)
+      handlers.set('DELETE /api/notifications', () => json({ deleted: 2 }))
+      mount(
+        [],
+        [
+          [
+            item('m1', 'One', { read_at: read }),
+            item('m2', 'Two', { read_at: read }),
+            item('m3', 'Three'),
+          ],
+        ],
+        { at: `${PAGE}?tab=updates` },
+      )
+      await screen.findByText('One')
+      await userEvent.click(screen.getByRole('button', { name: 'Delete all read' }))
+      const dialog = await screen.findByRole('dialog')
+      expect(dialog).toHaveTextContent('2 read updates')
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+      await waitFor(() =>
+        expect(calls.some((c) => c.method === 'DELETE' && c.search.includes('read=true'))).toBe(
+          true,
+        ),
+      )
+      const bulk = calls.find((c) => c.method === 'DELETE')!
+      expect(bulk.search).toContain('section=updates')
+      await waitFor(() =>
+        expect(appToast).toHaveBeenCalledWith({ msg: 'Deleted 2 read updates', kind: 'success' }),
+      )
+    })
+
+    it('is hidden when no update has been read', async () => {
+      mount([], [[item('m1', 'One')]], { at: `${PAGE}?tab=updates` })
+      await screen.findByText('One')
+      expect(screen.queryByRole('button', { name: 'Delete all read' })).not.toBeInTheDocument()
+    })
+  })
+})
+
+describe('Inbox on a phone', () => {
+  beforeEach(() => {
+    phoneMedia()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('opens a bottom sheet with the same actions after a long press', async () => {
+    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
+    await screen.findByText('Lucie wants access')
+    fireEvent.touchStart(wrap('r1'), touch(200, 100))
+    await act(async () => vi.advanceTimersByTime(460))
+    const sheet = await screen.findByRole('dialog')
+    expect(within(sheet).getByRole('button', { name: 'Mark as unread' })).toBeInTheDocument()
+    expect(within(sheet).getByRole('button', { name: 'Open full page' })).toBeInTheDocument()
+    expect(within(sheet).getByRole('button', { name: 'Copy link' })).toBeInTheDocument()
+    expect(within(sheet).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
+  })
+
+  it('does not open the sheet when the finger moves more than 10px or lifts early', async () => {
+    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
+    await screen.findByText('Lucie wants access')
+    fireEvent.touchStart(wrap('r1'), touch(200, 100))
+    fireEvent.touchMove(wrap('r1'), touch(200, 115))
+    await act(async () => vi.advanceTimersByTime(600))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    fireEvent.touchStart(wrap('r1'), touch(200, 100))
+    await act(async () => vi.advanceTimersByTime(200))
+    fireEvent.touchEnd(wrap('r1'), touchEnd(200, 100))
+    await act(async () => vi.advanceTimersByTime(600))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('swipes a Needs you row to toggle read, with an Undo toast', async () => {
+    const appToast = vi.fn()
+    vi.stubGlobal('appToast', appToast)
+    handlers.set('POST /api/notifications/r1/unread', () => json({ id: 'r1', read: false }))
+    handlers.set('POST /api/notifications/r1/read', () => json({ id: 'r1', read: true }))
+    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
+    await screen.findByText('Lucie wants access')
+    fireEvent.touchStart(wrap('r1'), touch(300, 100))
+    fireEvent.touchMove(wrap('r1'), touch(200, 105))
+    expect(wrap('r1').querySelector('[data-swipe-reveal]')).toHaveTextContent('Mark as unread')
+    fireEvent.touchEnd(wrap('r1'), touchEnd(200, 105))
+    await waitFor(() => expect(posts()).toContain('/api/notifications/r1/unread'))
+    expect(appToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        msg: 'Marked as unread',
+        action: expect.objectContaining({ label: 'Undo' }),
+      }),
+    )
+    act(() => appToast.mock.calls[0]![0].action.onClick())
+    await waitFor(() => expect(posts()).toContain('/api/notifications/r1/read'))
+  })
+
+  it('swipes an Updates row to delete it, with an Undo window', async () => {
+    const appToast = vi.fn()
+    vi.stubGlobal('appToast', appToast)
+    mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
+    await screen.findByText('First')
+    fireEvent.touchStart(wrap('m1'), touch(300, 100))
+    fireEvent.touchMove(wrap('m1'), touch(190, 100))
+    expect(wrap('m1').querySelector('[data-swipe-reveal]')).toHaveTextContent('Delete')
+    fireEvent.touchEnd(wrap('m1'), touchEnd(190, 100))
+    expect(screen.queryByText('First')).not.toBeInTheDocument()
+    expect(appToast).toHaveBeenCalledWith(expect.objectContaining({ msg: 'Deleted' }))
+    expect(calls.filter((c) => c.method === 'DELETE')).toEqual([])
+  })
+
+  it.each([
+    ['starts within 24px of the screen edge', 10, 100, -150, 0],
+    ['moves less than 40px', 300, 100, -30, 0],
+    ['is not mostly horizontal', 300, 100, -80, 50],
+    ['goes left to right', 300, 100, 120, 0],
+  ])('ignores a swipe that %s', async (_name, x, y, dx, dy) => {
+    const appToast = vi.fn()
+    vi.stubGlobal('appToast', appToast)
+    mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
+    await screen.findByText('First')
+    fireEvent.touchStart(wrap('m1'), touch(x, y))
+    fireEvent.touchMove(wrap('m1'), touch(x + dx, y + dy))
+    fireEvent.touchEnd(wrap('m1'), touchEnd(x + dx, y + dy))
+    expect(screen.getByText('First')).toBeInTheDocument()
+    expect(appToast).not.toHaveBeenCalled()
+  })
+
+  it('keeps vertical scrolling on the row', async () => {
+    mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
+    await screen.findByText('First')
+    expect(wrap('m1')).toHaveStyle({ touchAction: 'pan-y' })
   })
 })
 
