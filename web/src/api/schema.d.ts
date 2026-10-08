@@ -29071,6 +29071,8 @@ export interface components {
             trigger_ref?: string | null;
             /** Triggered By User Id */
             triggered_by_user_id?: string | null;
+            /** Url */
+            url?: string | null;
             usage: components["schemas"]["RunUsageOut"];
         };
         /**
@@ -29134,6 +29136,8 @@ export interface components {
             trigger_ref?: string | null;
             /** Triggered By User Id */
             triggered_by_user_id?: string | null;
+            /** Url */
+            url?: string | null;
             usage: components["schemas"]["RunUsageOut"];
         };
         /** AllowanceBody */
@@ -40350,6 +40354,8 @@ export interface components {
             triggered_by_user_id?: string | null;
             /** Turn Id */
             turn_id: string;
+            /** Url */
+            url?: string | null;
             usage: components["schemas"]["RunUsageOut"];
         };
         /** RunScriptRequest */
