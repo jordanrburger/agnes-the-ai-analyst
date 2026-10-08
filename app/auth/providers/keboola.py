@@ -135,7 +135,7 @@ async def keboola_callback(request: Request):
         await run_in_threadpool(_validate_url_not_private, kv.oauth_host(), "auth.keboola.oauth_host")
         try:
             token = await _oauth_client().authorize_access_token(request)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.error("Keboola OAuth token exchange failed: %s", type(exc).__name__)
             return RedirectResponse(url="/login?error=keboola_oauth_failed", status_code=302)
     except Exception:

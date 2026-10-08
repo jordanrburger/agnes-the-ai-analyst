@@ -58,10 +58,9 @@ def _patch_sso(monkeypatch, client):
 
 
 def _patch_keboola(monkeypatch, client):
-    import app.auth.providers.keboola_verify as kv
-
     import app.api.admin as admin_mod
     import app.auth.providers.keboola as mod
+    import app.auth.providers.keboola_verify as kv
 
     monkeypatch.setattr(mod, "is_available", lambda: True)
     monkeypatch.setattr(admin_mod, "_validate_url_not_private", lambda *a, **k: None)
