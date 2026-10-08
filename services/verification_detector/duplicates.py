@@ -99,8 +99,24 @@ ADVISORY_LEXICAL_FLOOR = 0.5
 MAX_ADVISORY_CANDIDATES_PER_ITEM = 3
 
 
+_DECISIVE_TOKEN_RE = re.compile(
+    r"\d[\w.:/,-]*"
+    r"|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day"
+    r"|\b(?:january|february|march|april|june|july|august|september|october|november|december)\b"
+    r"|\b(?:not|no|never|none|nobody|nothing|cannot)\b|n't\b"
+)
+
+
 def _lexical_ratio(a: str, b: str) -> float:
     return SequenceMatcher(None, a, b, autojunk=False).ratio()
+
+
+def _decisive_tokens(text: str) -> frozenset:
+    return frozenset(token.rstrip(".,") for token in _DECISIVE_TOKEN_RE.findall(text))
+
+
+def _same_decisive_tokens(a: str, b: str) -> bool:
+    return _decisive_tokens(a) == _decisive_tokens(b)
 
 
 def _normalize_text(title: Optional[str], content: Optional[str]) -> str:
@@ -186,6 +202,8 @@ def find_duplicate_target(
             ratio = _lexical_ratio(normalized_new, normalized_cand)
             if ratio < LEXICAL_MERGE_WITH_ENTITIES_THRESHOLD:
                 continue
+            if not _same_decisive_tokens(normalized_new, normalized_cand):
+                continue
             cand["lexical_ratio"] = ratio
             candidates[cand_id] = cand
 
@@ -203,7 +221,7 @@ def find_duplicate_target(
             if len(normalized_cand) < _MIN_TEXT_LENGTH_FOR_LEXICAL_MATCH:
                 continue
             ratio = _lexical_ratio(normalized_new, normalized_cand)
-            if ratio >= LEXICAL_SIMILARITY_THRESHOLD:
+            if ratio >= LEXICAL_SIMILARITY_THRESHOLD and _same_decisive_tokens(normalized_new, normalized_cand):
                 cand["lexical_ratio"] = ratio
                 candidates[cand_id] = cand
 

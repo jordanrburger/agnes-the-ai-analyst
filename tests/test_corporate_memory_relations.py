@@ -12,6 +12,7 @@ import pytest
 from src.repositories.knowledge import KnowledgeRepository
 from services.verification_detector.duplicates import (
     LEXICAL_MERGE_WITH_ENTITIES_THRESHOLD,
+    LEXICAL_SIMILARITY_THRESHOLD,
     MAX_ADVISORY_CANDIDATES_PER_ITEM,
     MIN_ENTITY_OVERLAP,
     RELATION_TYPE,
@@ -400,6 +401,32 @@ class TestLexicalRatio:
         )
         assert target is not None
         assert target["id"] == "kv_old"
+        conn.close()
+
+    @pytest.mark.parametrize("entities", [["Acme", "steerco"], None])
+    def test_long_fact_with_a_changed_value_is_not_merged(self, tmp_path, monkeypatch, entities):
+        conn = _fresh_db(tmp_path, monkeypatch)
+        repo = KnowledgeRepository(conn)
+        repo.create(
+            id="kv_old",
+            title="Steering committee cadence",
+            content=self.LONG_FACT,
+            category="x",
+            entities=["Acme", "steerco"],
+            domain="product",
+            status="approved",
+        )
+        conflicting = self.LONG_FACT.replace("friday at 9am", "monday at 10am")
+        assert _lexical_ratio(self.LONG_FACT, conflicting) >= LEXICAL_SIMILARITY_THRESHOLD
+        target = find_duplicate_target(
+            repo,
+            item_id="kv_new",
+            title="Steering committee cadence",
+            content=conflicting,
+            domain="product",
+            entities=entities,
+        )
+        assert target is None
         conn.close()
 
 

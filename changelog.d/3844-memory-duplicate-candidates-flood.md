@@ -6,15 +6,19 @@
   view; nothing is deleted.
 - **A new memory item is flagged as a likely duplicate only when its text
   resembles the other item's,** not merely because they share two entity
-  tags. Each new item is paired with at most its three closest matches.
+  tags. Each new item is paired with at most its three closest matches among
+  the 100 most recently updated items in its domain.
 - **Reworded copies of a fact already in memory are merged instead of stored
   again.** The paraphrase check now searches the domain the item is actually
   stored in (engagement facts land in the engagement domain, not the topic
   the model reported). It also scores texts of 200 or more characters
   correctly; before, difflib's automatic junk heuristic marked their common
-  characters as noise, so real paraphrases scored too low to match.
+  characters as noise, so real paraphrases scored too low to match. A
+  near-identical fact that changes a number, date, weekday, month or negation
+  is never merged; it is stored and reaches the contradiction check.
 - **A long conversation can no longer mint the same facts over and over.**
-  When the transcript detector runs out of its time budget, it now saves the
-  remaining items without their contradiction check and finishes the
-  session. Previously it gave up and retried every 15 minutes, re-extracting
-  the transcript each time, and the reworded copies landed as new items.
+  When the transcript detector runs out of its time budget, it keeps the
+  items it has saved, finishes the session and records how many extracted
+  facts it dropped. Previously it gave up and retried every 15 minutes,
+  re-extracting the transcript each time, and the reworded copies landed as
+  new items.

@@ -159,8 +159,11 @@ class VerificationProcessor:
         from src.db import ENGAGEMENT_SCOPED_DOMAIN_SLUG
 
         loop_start = time.monotonic()
-        contradiction_checks_skipped = 0
-        for v in verifications:
+        items_dropped = 0
+        for idx, v in enumerate(verifications):
+            if time.monotonic() - loop_start > _TIME_BUDGET_SECONDS:
+                items_dropped = len(verifications) - idx
+                break
             item_id = _generate_id(v["title"], v["content"])
             existing = repo.get_by_id(item_id)
             if existing:
@@ -313,10 +316,6 @@ class VerificationProcessor:
                     e,
                 )
 
-            if time.monotonic() - loop_start > _TIME_BUDGET_SECONDS:
-                contradiction_checks_skipped += 1
-                continue
-
             # Run contradiction detection inline. Failure of the LLM
             # judge must not abort session processing — log and move on.
             try:
@@ -339,10 +338,10 @@ class VerificationProcessor:
             items_created,
         )
         budget_note = None
-        if contradiction_checks_skipped:
+        if items_dropped:
             budget_note = (
-                f"time budget exceeded on {session_key}: contradiction check skipped "
-                f"for {contradiction_checks_skipped}/{items_created} created items"
+                f"time budget exceeded on {session_key}: {items_dropped}/{len(verifications)} "
+                "verifications dropped"
             )
             logger.warning(budget_note)
         record_detection_run(

@@ -1677,7 +1677,7 @@ class TestVerificationProcessorTimeBudget:
             ]
         }
 
-    def test_past_budget_finishes_the_session_without_contradiction_checks(self, tmp_path, monkeypatch):
+    def test_past_budget_stops_and_finishes_the_session(self, tmp_path, monkeypatch):
         conn = _fresh_db(tmp_path, monkeypatch)
         import services.session_processors.verification as verification_module
         from src.repositories.knowledge import KnowledgeRepository
@@ -1702,10 +1702,12 @@ class TestVerificationProcessorTimeBudget:
             session_path, "alice", "alice/s.jsonl", conn
         )
 
-        assert result.items_count == 3
-        assert len(KnowledgeRepository(conn).list_items(source_type="user_verification")) == 3
+        assert result.items_count == 1
+        assert [it["title"] for it in KnowledgeRepository(conn).list_items(source_type="user_verification")] == [
+            "Node 0 reworded 0"
+        ]
         assert checked == ["Node 0 reworded 0"]
-        assert runs[-1]["error"] == "time budget exceeded on alice/s.jsonl: contradiction check skipped for 2/3 created items"
+        assert runs[-1]["error"] == "time budget exceeded on alice/s.jsonl: 2/3 verifications dropped"
         conn.close()
 
     def test_budget_overrun_does_not_re_extract_the_session(self, tmp_path, monkeypatch):
@@ -1715,7 +1717,7 @@ class TestVerificationProcessorTimeBudget:
         from src.repositories.knowledge import KnowledgeRepository
 
         monkeypatch.setattr(verification_module.contradiction_module, "detect_and_record", lambda *a, **k: [])
-        self._clock(monkeypatch, verification_module, [0.0, verification_module._TIME_BUDGET_SECONDS + 1])
+        self._clock(monkeypatch, verification_module, [0.0, 0.0, verification_module._TIME_BUDGET_SECONDS + 1])
 
         calls = []
 
@@ -1736,7 +1738,7 @@ class TestVerificationProcessorTimeBudget:
         assert (first["processed"], first["errors"]) == (1, 0)
         assert second["processed"] == 0
         assert len(calls) == 1
-        assert len(KnowledgeRepository(conn).list_items(source_type="user_verification")) == 4
+        assert len(KnowledgeRepository(conn).list_items(source_type="user_verification")) == 1
         conn.close()
 
     def test_reprocessing_a_session_does_not_duplicate_evidence(self, tmp_path, monkeypatch):
