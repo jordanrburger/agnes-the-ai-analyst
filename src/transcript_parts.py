@@ -68,7 +68,7 @@ def synthesize_parts(*, content: str | None, parts: Any, tool_calls: Any) -> lis
     if isinstance(parts, list) and parts:
         stored = [p for p in parts if isinstance(p, dict)]
         reason = _interruption_reason(tool_calls)
-        notice = "" if reason is None else INTERRUPTION_NOTICES.get(reason) or interruption_notice(content, stored)
+        notice = "" if reason is None else interruption_notice(content, stored) or INTERRUPTION_NOTICES.get(reason, "")
         return [*stored, {"type": "text", "text": notice, "notice": True}] if notice else stored
     out: list[dict[str, Any]] = []
     if content:

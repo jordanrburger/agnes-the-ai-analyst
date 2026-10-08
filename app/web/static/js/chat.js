@@ -4266,8 +4266,7 @@ const _TRANSCRIPT_INTERRUPTION_NOTICES = {
 function _transcriptInterruptionNotice(m, parts) {
   const marker = (m.tool_calls || []).find((tc) => tc && tc.interrupted);
   if (!marker) return "";
-  const fixed = _TRANSCRIPT_INTERRUPTION_NOTICES[String(marker.reason || "")];
-  if (fixed) return fixed;
+  const fixed = _TRANSCRIPT_INTERRUPTION_NOTICES[String(marker.reason || "")] || "";
   const written = _transcriptCompact(parts.filter((p) => p.type === "text" && typeof p.text === "string").map((p) => p.text).join(""));
   let text = (m.content || "").trim();
   let compact = _transcriptCompact(text);
@@ -4275,7 +4274,7 @@ function _transcriptInterruptionNotice(m, parts) {
     text = _transcriptAfterCompactPrefix(text, written.length).trim();
     compact = _transcriptCompact(text);
   }
-  return !compact || written.includes(compact) ? "" : text;
+  return !compact || written.includes(compact) ? fixed : text;
 }
 
 function _transcriptPartsLines(m) {

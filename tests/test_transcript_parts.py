@@ -219,12 +219,16 @@ class TestIdempotentAndInterrupted:
         assert fitted["parts"][-1]["text"] == "Interrupted: timed out."
         assert fitted["parts_omitted"] == 11 - len(fitted["parts"])
 
-    def test_a_paused_turn_gets_its_own_wording(self):
+    def test_a_paused_turn_keeps_its_persisted_message(self):
         parts = [{"type": "text", "text": "Halfway."}]
         out = tp.synthesize_parts(
-            content="engine: turn paused (usage)",
+            content="Paused; background tasks were stopped.",
             parts=parts,
             tool_calls=[{"interrupted": True, "reason": "turn_paused"}],
         )
+        assert out[-1] == {"type": "text", "text": "Paused; background tasks were stopped.", "notice": True}
+
+    def test_a_paused_turn_without_a_message_gets_the_fixed_wording(self):
+        parts = [{"type": "text", "text": "Halfway."}]
+        out = tp.synthesize_parts(content="", parts=parts, tool_calls=[{"interrupted": True, "reason": "turn_paused"}])
         assert out[-1]["text"] == tp.INTERRUPTION_NOTICES["turn_paused"]
-        assert out[-1]["notice"] is True
