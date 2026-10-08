@@ -301,7 +301,11 @@ SHAREPOINT_HOST_SUFFIX = ".sharepoint.com"
 
 def sharepoint_link_host(link: str) -> str | None:
     parts = urlsplit(link.strip())
-    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or parts.port:
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or port:
         return None
     host = parts.hostname.lower()
     return host if host.endswith(SHAREPOINT_HOST_SUFFIX) else None
@@ -314,8 +318,12 @@ def share_token(link: str) -> str:
 async def _drive_host(transport: crawler.GraphTransport, drive_id: str) -> str | None:
     try:
         body = await transport.get_json(f"{crawler.GRAPH_BASE}/drives/{drive_id}?$select=webUrl")
-    except (graph_client.SharePointGraphError, crawler.GraphGone):
+    except crawler.GraphGone:
         return None
+    except graph_client.SharePointGraphError as exc:
+        if exc.status_code in (403, 404):
+            return None
+        raise
     return (urlsplit(str(body.get("webUrl") or "")).hostname or "").lower() or None
 
 
@@ -363,10 +371,16 @@ async def resolve_link(
         folder = drive_relative_path(item.get("parentReference") or {}, str(item.get("name") or ""))
         same_drive = [feed for feed in feeds if scope_drive_id(feed) == drive_id]
         if not folder or not same_drive:
-            return FolderRefusal(RefusalReason.NOT_FOUND)
+            continue
         owner = owning_scope(same_drive, folder)
         if owner is None:
             await _backfill_missing_rel_roots(same_drive)
+            owner = owning_scope(same_drive, folder)
+        if (
+            isinstance(owner, FeedingScope)
+            and scope_kind(owner.scope_id) == "folder"
+            and await _refresh_rel_root(owner, transport)
+        ):
             owner = owning_scope(same_drive, folder)
         if not isinstance(owner, FeedingScope):
             return owner or FolderRefusal(RefusalReason.AMBIGUOUS_SCOPE)

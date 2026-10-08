@@ -6,7 +6,7 @@ from typing import Any
 import httpx
 import pytest
 
-from connectors.sharepoint import crawler
+from connectors.sharepoint import crawler, graph_client
 from connectors.sharepoint import folder_reindex as fr
 from connectors.sharepoint.folder_reindex import FeedingScope, FolderRefusal, RefusalReason, ResolvedFolder
 from tests import test_sharepoint_crawler
@@ -370,6 +370,7 @@ class TestResolveLink:
             "http://agnes.sharepoint.com/:f:/s/team/x",
             "https://user:pw@agnes.sharepoint.com/:f:/s/team/x",
             "https://agnes.sharepoint.com:8443/x",
+            "https://agnes.sharepoint.com:bad/x",
             "https://intranet.example.com/sites/team/Shared Documents/Projects",
             "Projects/Aurora",
         ],
@@ -407,6 +408,43 @@ class TestResolveLink:
         assert asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True)) == FolderRefusal(
             RefusalReason.NOT_FOUND
         )
+
+    def test_a_link_into_a_later_connections_drive_resolves_through_that_connection(self, crawl_env, monkeypatch):
+        other_drive = "b!drive2"
+        first = _connection([_drive_scope()])
+        second = {**_connection([_drive_scope(source_scope_id=other_drive)]), "id": "conn2"}
+        shared = {
+            **_folder_body("01NEW", "Fresh", "/Projects"),
+            "parentReference": {"driveId": other_drive, "path": f"/drives/{other_drive}/root:/Projects"},
+        }
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path in (f"/v1.0/drives/{DRIVE}", f"/v1.0/drives/{other_drive}"):
+                return httpx.Response(200, json={"webUrl": f"https://{HOST}/sites/team/Shared Documents"})
+            if request.url.path.startswith("/v1.0/shares/"):
+                return httpx.Response(200, json=shared)
+            return httpx.Response(404, json={})
+
+        _wire(monkeypatch, [first, second], handler)
+
+        resolved = asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
+
+        assert isinstance(resolved, ResolvedFolder)
+        assert (resolved.connection_id, resolved.drive_id, resolved.rel_path) == (
+            "conn2",
+            other_drive,
+            "Projects/Fresh",
+        )
+
+    def test_sharepoint_failing_the_drive_lookup_is_an_outage_not_a_refusal(self, crawl_env, monkeypatch):
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == f"/v1.0/drives/{DRIVE}":
+                return httpx.Response(400, json={"error": {"code": "invalidRequest"}})
+            return httpx.Response(404, json={})
+
+        _wire(monkeypatch, [_connection([_drive_scope()])], handler)
+        with pytest.raises(graph_client.SharePointGraphError):
+            asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
 
     def test_a_reader_who_cannot_read_a_destination_is_refused(self, crawl_env, monkeypatch):
         _wire(monkeypatch, [_connection([_drive_scope()])], _link_handler(_folder_body("01NEW", "Fresh", "/Projects")))
