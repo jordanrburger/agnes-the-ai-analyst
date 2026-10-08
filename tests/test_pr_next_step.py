@@ -14,6 +14,7 @@ from scripts.dev.pr_next_step import (
     REQUIRED_CHECKS,
     Check,
     DevinStatus,
+    DevinVerdict,
     Removal,
     Signals,
     SignalsUnavailable,
@@ -21,6 +22,7 @@ from scripts.dev.pr_next_step import (
     Thread,
     Verdict,
     classify,
+    collect,
     parse_signals,
     pushed_at_of,
 )
@@ -39,7 +41,7 @@ def _at(minutes: float) -> datetime:
 
 
 def _green(minutes: float = 20) -> tuple[Check, ...]:
-    return tuple(Check(name, "SUCCESS", _at(minutes)) for name in REQUIRED_CHECKS)
+    return tuple(Check(name, "SUCCESS", _at(1), _at(minutes)) for name in REQUIRED_CHECKS)
 
 
 def _devin_thread(resolver: str | None = DEVIN_BOT, *, resolved: bool = True, last_by: str = DEVIN) -> Thread:
@@ -142,7 +144,7 @@ def test_a_devin_success_from_before_the_last_push_does_not_count():
     signals = _ready(devin_status=DevinStatus("SUCCESS", "Completed analysis in 2m", _at(-5)))
     decision = _decide(signals, minutes=4)
     assert (decision.state, decision.verdict) == (State.DEVIN_NOT_STARTED, Verdict.WAIT)
-    assert _decide(signals, minutes=11).verdict == Verdict.ESCALATE
+    assert _decide(signals, minutes=11).verdict == Verdict.ACT
 
 
 STATE_CASES = [
@@ -150,14 +152,14 @@ STATE_CASES = [
     ({"state": "CLOSED"}, 30, State.CLOSED, Verdict.DONE),
     ({"is_draft": True}, 30, State.DRAFT, Verdict.ACT),
     ({"mergeable": "CONFLICTING"}, 30, State.CONFLICTS, Verdict.ACT),
-    ({"checks": (*_green(), Check("lint", "CANCELLED", _at(5)))}, 30, State.CI_FAILED, Verdict.ACT),
+    ({"checks": (*_green(), Check("lint", "CANCELLED", _at(1), _at(5)))}, 30, State.CI_FAILED, Verdict.ACT),
     ({"last_removal": Removal("FAILED_CHECKS", _at(40))}, 45, State.QUEUE_EJECTED_CHECKS, Verdict.ACT),
     ({"last_removal": Removal("MERGE_CONFLICT", _at(40))}, 45, State.QUEUE_EJECTED_CONFLICT, Verdict.ACT),
     ({"last_removal": Removal("MANUAL", _at(40))}, 45, State.QUEUE_EJECTED_MANUAL, Verdict.ESCALATE),
     ({"last_removal": Removal("FAILED_CHECKS", _at(-1))}, 30, State.AUTO_MERGE_OFF, Verdict.ACT),
     ({"review_decision": "CHANGES_REQUESTED"}, 30, State.CHANGES_REQUESTED, Verdict.ACT),
     ({"devin_status": None}, 5, State.DEVIN_NOT_STARTED, Verdict.WAIT),
-    ({"devin_status": None}, 11, State.DEVIN_NOT_STARTED, Verdict.ESCALATE),
+    ({"devin_status": None}, 11, State.DEVIN_NOT_STARTED, Verdict.ACT),
     (
         {"devin_status": DevinStatus("PENDING", "Analyzing your changes", _at(0.5))},
         10,
@@ -173,8 +175,34 @@ STATE_CASES = [
     ({"devin_status": DevinStatus("ERROR", "Review failed", _at(1))}, 30, State.DEVIN_ERRORED, Verdict.ESCALATE),
     ({}, 4, State.DEVIN_SETTLING, Verdict.WAIT),
     ({"threads": (_devin_thread(resolved=False),)}, 30, State.DEVIN_FINDINGS_OPEN, Verdict.ACT),
-    ({"checks": (Check("docker-build", "SUCCESS", _at(3)),)}, 30, State.CI_PENDING, Verdict.WAIT),
-    ({"checks": (Check("test", "IN_PROGRESS", None),)}, 61, State.CI_PENDING, Verdict.ESCALATE),
+    ({"checks": (Check("docker-build", "SUCCESS", _at(1), _at(3)),)}, 30, State.CI_PENDING, Verdict.WAIT),
+    ({"checks": (Check("test", "IN_PROGRESS", _at(1), None),)}, 62, State.CI_PENDING, Verdict.ESCALATE),
+    (
+        {"checks": (Check("docker-build", "SUCCESS", _at(1), _at(3)), Check("test", "IN_PROGRESS", _at(65), None))},
+        70,
+        State.CI_PENDING,
+        Verdict.WAIT,
+    ),
+    ({"devin_status": None, "devin_retry_at": _at(11)}, 15, State.DEVIN_RETRIED, Verdict.WAIT),
+    ({"devin_status": None, "devin_retry_at": _at(11)}, 22, State.DEVIN_RETRIED, Verdict.ESCALATE),
+    ({"devin_verdict": DevinVerdict("security", "f" * 40, _at(2))}, 30, State.DEVIN_SECURITY_VERDICT, Verdict.ESCALATE),
+    ({"devin_verdict": DevinVerdict("issues", "f" * 40, _at(2))}, 30, State.DEVIN_VERDICT_UNTHREADED, Verdict.ESCALATE),
+    (
+        {"devin_verdict": DevinVerdict("issues", "f" * 40, _at(2)), "approved_at": _at(25)},
+        30,
+        State.AUTO_MERGE_OFF,
+        Verdict.ACT,
+    ),
+    (
+        {
+            "devin_verdict": DevinVerdict("issues", "f" * 40, _at(2)),
+            "threads": (dataclasses.replace(_devin_thread(), review_commit="f" * 40),),
+            "review_decision": "REVIEW_REQUIRED",
+        },
+        30,
+        State.AWAITING_APPROVAL,
+        Verdict.WAIT,
+    ),
     (
         {"review_decision": "REVIEW_REQUIRED", "bridge_last_run_at": _at(-40)},
         30,
@@ -260,3 +288,37 @@ def test_the_skill_documents_every_state():
     skill = (REPO_ROOT / ".claude/skills/pr-next-step/SKILL.md").read_text()
     missing = [state.value for state in State if f"`{state.value}`" not in skill]
     assert not missing
+
+
+def _fake_gh(monkeypatch, responses):
+    calls = []
+
+    def fake(*args):
+        calls.append(args)
+        return json.dumps(responses[args[1] if args[0] == "api" and args[1] == "graphql" else args[0]])
+
+    monkeypatch.setattr("scripts.dev.pr_next_step._gh", fake)
+    return calls
+
+
+def test_a_merged_pr_whose_branch_is_gone_is_done_without_reading_branch_activity(monkeypatch):
+    raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
+    raw.update(state="MERGED", closedAt="2026-10-08T12:00:00Z")
+    calls = _fake_gh(monkeypatch, {"graphql": {"data": {"repository": {"pullRequest": raw}}}})
+    decision = classify(collect("o/r", 3643), now=datetime(2026, 10, 8, 13, 0, tzinfo=UTC))
+    assert (decision.state, decision.verdict) == (State.MERGED, Verdict.DONE)
+    assert len(calls) == 1
+
+
+def test_an_unknown_pr_number_is_signals_unavailable(monkeypatch):
+    _fake_gh(monkeypatch, {"graphql": {"data": {"repository": {"pullRequest": None}}}})
+    with pytest.raises(SignalsUnavailable):
+        collect("o/r", 99999)
+
+
+def test_parse_reads_the_latest_devin_verdict_and_the_approval_after_it():
+    raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
+    signals = parse_signals(raw, pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC), bridge_last_run_at=None)
+    assert signals.devin_verdict is not None and signals.devin_verdict.kind == "issues"
+    assert signals.approved_at is not None and signals.approved_at > signals.devin_verdict.at
+    assert signals.unanswered_devin_verdict is None

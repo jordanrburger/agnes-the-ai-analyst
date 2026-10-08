@@ -2,6 +2,7 @@
  "number": 3643,
  "state": "OPEN",
  "isDraft": false,
+ "closedAt": null,
  "headRefName": "tomasfejfar-3622-slice1-folder-reindex",
  "headRefOid": "051ecf33ca2e6b059b07af2fb57546be2b09da92",
  "mergeable": "MERGEABLE",
@@ -28,6 +29,11 @@
       {
        "author": {
         "login": "devin-ai-integration"
+       },
+       "pullRequestReview": {
+        "commit": {
+         "oid": "a10db72a3b068b3d8d76220c81d97059b434d8fc"
+        }
        }
       }
      ]
@@ -52,6 +58,11 @@
       {
        "author": {
         "login": "devin-ai-integration"
+       },
+       "pullRequestReview": {
+        "commit": {
+         "oid": "a10db72a3b068b3d8d76220c81d97059b434d8fc"
+        }
        }
       }
      ]
@@ -76,6 +87,11 @@
       {
        "author": {
         "login": "devin-ai-integration"
+       },
+       "pullRequestReview": {
+        "commit": {
+         "oid": "a10db72a3b068b3d8d76220c81d97059b434d8fc"
+        }
        }
       }
      ]
@@ -100,6 +116,11 @@
       {
        "author": {
         "login": "devin-ai-integration"
+       },
+       "pullRequestReview": {
+        "commit": {
+         "oid": "a10db72a3b068b3d8d76220c81d97059b434d8fc"
+        }
        }
       }
      ]
@@ -124,6 +145,11 @@
       {
        "author": {
         "login": "devin-ai-integration"
+       },
+       "pullRequestReview": {
+        "commit": {
+         "oid": "a10db72a3b068b3d8d76220c81d97059b434d8fc"
+        }
        }
       }
      ]
@@ -148,6 +174,11 @@
       {
        "author": {
         "login": "devin-ai-integration"
+       },
+       "pullRequestReview": {
+        "commit": {
+         "oid": "a10db72a3b068b3d8d76220c81d97059b434d8fc"
+        }
        }
       }
      ]
@@ -172,6 +203,11 @@
       {
        "author": {
         "login": "devin-ai-integration"
+       },
+       "pullRequestReview": {
+        "commit": {
+         "oid": "a10db72a3b068b3d8d76220c81d97059b434d8fc"
+        }
        }
       }
      ]
@@ -196,6 +232,11 @@
       {
        "author": {
         "login": "devin-ai-integration"
+       },
+       "pullRequestReview": {
+        "commit": {
+         "oid": "a10db72a3b068b3d8d76220c81d97059b434d8fc"
+        }
        }
       }
      ]
@@ -220,6 +261,11 @@
       {
        "author": {
         "login": "devin-ai-integration"
+       },
+       "pullRequestReview": {
+        "commit": {
+         "oid": "a10db72a3b068b3d8d76220c81d97059b434d8fc"
+        }
        }
       }
      ]
@@ -244,6 +290,11 @@
       {
        "author": {
         "login": "devin-ai-integration"
+       },
+       "pullRequestReview": {
+        "commit": {
+         "oid": "a10db72a3b068b3d8d76220c81d97059b434d8fc"
+        }
        }
       }
      ]
@@ -268,6 +319,11 @@
       {
        "author": {
         "login": "devin-ai-integration"
+       },
+       "pullRequestReview": {
+        "commit": {
+         "oid": "a10db72a3b068b3d8d76220c81d97059b434d8fc"
+        }
        }
       }
      ]
@@ -292,6 +348,11 @@
       {
        "author": {
         "login": "devin-ai-integration"
+       },
+       "pullRequestReview": {
+        "commit": {
+         "oid": "a10db72a3b068b3d8d76220c81d97059b434d8fc"
+        }
        }
       }
      ]
@@ -316,6 +377,11 @@
       {
        "author": {
         "login": "devin-ai-integration"
+       },
+       "pullRequestReview": {
+        "commit": {
+         "oid": "a10db72a3b068b3d8d76220c81d97059b434d8fc"
+        }
        }
       }
      ]
@@ -340,6 +406,11 @@
       {
        "author": {
         "login": "devin-ai-integration"
+       },
+       "pullRequestReview": {
+        "commit": {
+         "oid": "a10db72a3b068b3d8d76220c81d97059b434d8fc"
+        }
        }
       }
      ]
@@ -364,6 +435,11 @@
       {
        "author": {
         "login": "devin-ai-integration"
+       },
+       "pullRequestReview": {
+        "commit": {
+         "oid": "a10db72a3b068b3d8d76220c81d97059b434d8fc"
+        }
        }
       }
      ]
@@ -388,6 +464,11 @@
       {
        "author": {
         "login": "devin-ai-integration"
+       },
+       "pullRequestReview": {
+        "commit": {
+         "oid": "a10db72a3b068b3d8d76220c81d97059b434d8fc"
+        }
        }
       }
      ]
@@ -401,6 +482,316 @@
       }
      ]
     }
+   }
+  ]
+ },
+ "reviews": {
+  "nodes": [
+   {
+    "author": {
+     "login": "devin-ai-integration"
+    },
+    "state": "COMMENTED",
+    "body": "**Devin Review** found 16 new potential issues.",
+    "submittedAt": "2026-10-08T07:08:35Z",
+    "commit": {
+     "oid": "a10db72a3b068b3d8d76220c81d97059b434d8fc"
+    }
+   },
+   {
+    "author": {
+     "login": "tomasfejfar"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:19:05Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "tomasfejfar"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:19:07Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "tomasfejfar"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:19:09Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "tomasfejfar"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:19:11Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "tomasfejfar"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:19:12Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "tomasfejfar"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:19:14Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "tomasfejfar"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:19:16Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "tomasfejfar"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:19:18Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "tomasfejfar"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:19:20Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "tomasfejfar"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:19:21Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "tomasfejfar"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:19:23Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "tomasfejfar"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:19:24Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "tomasfejfar"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:19:26Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "tomasfejfar"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:19:27Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "tomasfejfar"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:19:29Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "tomasfejfar"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:19:31Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "devin-ai-integration"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:20:40Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "devin-ai-integration"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:20:43Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "devin-ai-integration"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:20:46Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "devin-ai-integration"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:20:50Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "devin-ai-integration"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:20:54Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "devin-ai-integration"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:20:57Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "devin-ai-integration"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T07:21:01Z",
+    "commit": {
+     "oid": "a64d0cc45bdbf40822384645594ef050bb1866a9"
+    }
+   },
+   {
+    "author": {
+     "login": "devin-ai-integration"
+    },
+    "state": "COMMENTED",
+    "body": "",
+    "submittedAt": "2026-10-08T09:13:31Z",
+    "commit": {
+     "oid": "875a66d4ec1da8f911fdc598222032c4f9b70655"
+    }
+   },
+   {
+    "author": {
+     "login": "github-actions"
+    },
+    "state": "APPROVED",
+    "body": "Approved for an organization member's pull request on Devin's verdict \"found 16 new potential issues \u2014 all threads resolved, head re-analysed clean\" (PR head 875a66d4e; see .github/workflows/devin-cle",
+    "submittedAt": "2026-10-08T10:23:44Z",
+    "commit": {
+     "oid": "875a66d4ec1da8f911fdc598222032c4f9b70655"
+    }
+   }
+  ]
+ },
+ "comments": {
+  "nodes": [
+   {
+    "body": "/devin review",
+    "createdAt": "2026-10-07T15:47:26Z"
+   },
+   {
+    "body": "Starting Devin Review.\n\n<!-- devin-revie",
+    "createdAt": "2026-10-07T15:47:32Z"
+   },
+   {
+    "body": "/devin review",
+    "createdAt": "2026-10-08T08:18:59Z"
+   },
+   {
+    "body": "Starting Devin Review.\n\n<!-- devin-revie",
+    "createdAt": "2026-10-08T08:19:03Z"
    }
   ]
  },
