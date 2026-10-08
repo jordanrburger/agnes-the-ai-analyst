@@ -510,6 +510,10 @@ def approve_pending_for_grant(
     from app.services.agent_share_notify import notify_decision
 
     notify_decision(decided)
+    if resource_type == "agent":
+        from app.services.agent_share_notify import notify_agent_shared_with_you
+
+        notify_agent_shared_with_you(resource_id, group_id, actor_id=actor_id)
     return True
 
 
@@ -579,6 +583,9 @@ def record_agent_share_added(agent_id: str, group_id: str, *, actor_id: str, via
     from app.services.agent_share_notify import notify_owner_share_changed
 
     notify_owner_share_changed(agent_id, group_id, actor_id=actor_id, via=via, added=True)
+    from app.services.agent_share_notify import notify_agent_shared_with_you
+
+    notify_agent_shared_with_you(agent_id, group_id, actor_id=actor_id)
 
 
 def set_shares(
@@ -752,9 +759,11 @@ def set_shares(
             decided = sr_repo.decide(row["id"], status="approved", decided_by=actor_id)
             if decided is not None:
                 _audit_request_closed(actor_id, "share_request.approved", decided)
-                from app.services.agent_share_notify import notify_decision
+                from app.services.agent_share_notify import notify_agent_shared_with_you, notify_decision
 
                 notify_decision(decided)
+                if resource_type == ResourceType.AGENT.value:
+                    notify_agent_shared_with_you(resource_id, gid, actor_id=actor_id)
 
     if resource_type == ResourceType.AGENT.value:
         for gid in sorted(written - set(pending_by_group)):

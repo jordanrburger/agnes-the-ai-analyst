@@ -149,6 +149,75 @@ def notify_owner_share_changed(agent_id: str, group_id: str, *, actor_id: str, v
         logger.warning("agent-share: owner change notification failed for %s", agent_id, exc_info=True)
 
 
+def notify_agent_shared_with_you(agent_id: str, group_id: str, *, actor_id: str | None) -> None:
+    """Tell the active members of a NAMED group that an agent now reaches them.
+
+    Called wherever an AGENT grant for a group becomes effective. Skips
+    Everyone (a broadcast to every account is noise), the owner, the actor,
+    and anyone who could already use the agent through another grant (another
+    group, or an Everyone grant). Idempotent through the per-person
+    ``event_key``, so approving twice never notifies twice. Best-effort:
+    never raises into the caller."""
+    try:
+        from app.notifications import publish_notification
+        from src.grant_scopes import audience_id, carrier_group_id
+        from src.repositories import (
+            agents_repo,
+            resource_grants_repo,
+            user_group_members_repo,
+            user_groups_repo,
+            users_repo,
+        )
+
+        carrier = carrier_group_id()
+        if not group_id or group_id == carrier:
+            return
+        agent = agents_repo().get_by_id(agent_id) or {}
+        owner_id = str(agent.get("owner_user_id") or "")
+        if not owner_id or agent.get("deleted_at") is not None:
+            return
+        owner = users_repo().get_by_id(owner_id)
+        if owner is None or owner.get("active") is False:
+            return
+        group = user_groups_repo().get(group_id)
+        if not group:
+            return
+
+        other_groups: set[str] = set()
+        for grant in resource_grants_repo().list_all(resource_type="agent"):
+            if str(grant["resource_id"]) != str(agent_id):
+                continue
+            if audience_id(grant, carrier) == "everyone":
+                return  # everyone could already use it: nobody gains access
+            if str(grant["group_id"]) != str(group_id):
+                other_groups.add(str(grant["group_id"]))
+
+        members = user_group_members_repo()
+        by_group = members.list_active_member_ids_by_group([group_id, *sorted(other_groups)])
+        already = {str(u) for g in other_groups for u in by_group.get(g, [])}
+        recipients = sorted({str(u) for u in by_group.get(group_id, [])} - already - {owner_id, str(actor_id or "")})
+        if not recipients:
+            return
+
+        name = _one_line(agent.get("name") or "an agent")
+        title = f"{_display_name(owner)} shared “{name}” with {_one_line(group.get('name') or 'your group')}"
+        for user_id in recipients:
+            publish_notification(
+                user_id,
+                {
+                    "kind": "agent_shared_with_you",
+                    "title": title,
+                    "body": "You can chat with it now.",
+                    "url": f"/agents?open={agent_id}",
+                    "event_key": f"agent_shared_with_you:{agent_id}:{group_id}:{user_id}",
+                    "target_type": "agent",
+                    "target_id": agent_id,
+                },
+            )
+    except Exception:
+        logger.warning("agent-share: recipient notifications failed for %s", agent_id, exc_info=True)
+
+
 def _notify_decision_safely(row: dict[str, Any]) -> None:
     try:
         _notify_decision(row)
