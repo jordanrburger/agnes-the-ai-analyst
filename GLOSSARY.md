@@ -440,7 +440,7 @@ The chain time of the last block Wallet Reconciliation has read. Wallet Reconcil
 _Avoid_: Last scanned, synced until
 
 **Scan Failure**:
-Why the latest Wallet Reconciliation run could not finish, as a stable code (the provider refused the query range, the provider is too limited to keep up, the provider is unavailable, no provider is configured, or an internal error), never the provider's own message. It stays set until a run finishes and keeps the time of the first failure in a row.
+Why the latest Wallet Reconciliation run could not finish, as a stable code (the provider refused the query range, the provider is too limited to keep up, the provider is unavailable, the provider is limiting Agnes's requests, no provider is configured, or an internal error), with a sanitized **Scan Failure Detail** beside it: the provider's HTTP status, RPC code and a short message with URLs, keys and tokens removed, never the raw answer. It stays set until a run finishes and keeps the time of the first failure in a row.
 _Avoid_: RPC error, sync error
 
 **Unreconciled Difference**:
