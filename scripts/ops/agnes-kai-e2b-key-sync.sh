@@ -18,14 +18,23 @@ dc() { docker compose "$@"; }
 PENDING_TMP=""
 trap '[ -z "$PENDING_TMP" ] || rm -f "$PENDING_TMP"' EXIT
 
-resolve_api_service() {
+resolve_api_services() {
     local running candidate
+    API_SERVICES=()
     running=$(dc "$@" ps --services --status running 2>/dev/null) || return 1
     for candidate in app api1 api2; do
         if grep -qx "$candidate" <<<"$running"; then
-            API_SERVICE="$candidate"
-            return 0
+            API_SERVICES+=("$candidate")
         fi
+    done
+    [ "${#API_SERVICES[@]}" -gt 0 ]
+}
+
+on_any_api() {
+    local reader="$1"
+    shift
+    for API_SERVICE in "${API_SERVICES[@]+"${API_SERVICES[@]}"}"; do
+        "$reader" "$@" && return 0
     done
     return 1
 }
@@ -98,29 +107,30 @@ build_template() {
 KEY=""
 DOMAIN=""
 API_SERVICE=""
+API_SERVICES=()
 case "$MODE" in
     boot)
-        resolve_api_service "$@" || say "WARN: no running API service found"
-        if [ -z "$API_SERVICE" ] || ! read_key "$@"; then
+        resolve_api_services "$@" || say "WARN: no running API service found"
+        if ! on_any_api read_key "$@"; then
             KEY=""
             say "WARN: could not read the E2B key from the vault; the engine starts without E2B"
         fi
-        if [ -z "$API_SERVICE" ] || ! read_domain "$@"; then
+        if ! on_any_api read_domain "$@"; then
             DOMAIN=""
             say "WARN: could not read the E2B domain; the engine starts with the deployment's E2B_DOMAIN, if any"
         fi
         write_block
         ;;
     apply)
-        if ! resolve_api_service "$@"; then
+        if ! resolve_api_services "$@"; then
             say "no running API service (app, api1 or api2) found; nothing changed"
             exit 1
         fi
-        if ! read_key "$@"; then
+        if ! on_any_api read_key "$@"; then
             say "could not read the E2B key from the vault; nothing changed"
             exit 1
         fi
-        if ! read_domain "$@"; then
+        if ! on_any_api read_domain "$@"; then
             say "could not read the E2B domain; nothing changed"
             exit 1
         fi

@@ -62,7 +62,7 @@ def host(tmp_path):
         env.pop("COMPOSE_FILE", None)
         env.pop("KAI_SANDBOX_BACKEND", None)
         env.update(extra)
-        env["FAKE_EXEC_OK"] = (env["FAKE_RUNNING"].split() or ["none"])[0]
+        env.setdefault("FAKE_EXEC_OK", (env["FAKE_RUNNING"].split() or ["none"])[0])
         return subprocess.run(["bash", str(SCRIPT), mode], env=env, capture_output=True, text=True, check=False)
 
     run.env_file = env_file
@@ -271,6 +271,15 @@ def test_apply_falls_back_to_api2_when_only_it_runs(host):
     assert "E2B_API_KEY=e2b_abc" in host.env_file.read_text()
     execs = [c for c in host.calls() if " exec -T " in f" {c} "]
     assert execs and all("exec -T api2 " in c for c in execs)
+
+
+def test_apply_reads_through_api2_when_api1_runs_but_its_cli_fails(host):
+    r = host("apply", FAKE_RUNNING="api1\napi2\nkai-agent", FAKE_EXEC_OK="api2")
+    assert r.returncode == 0
+    assert "E2B_API_KEY=e2b_abc" in host.env_file.read_text()
+    execs = [c for c in host.calls() if " exec -T " in f" {c} "]
+    assert any("exec -T api1 " in c for c in execs)
+    assert any("exec -T api2 " in c for c in execs)
 
 
 def test_apply_ignores_a_kai_sandbox_backend_env_override(host):
