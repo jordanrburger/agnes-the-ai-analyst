@@ -348,7 +348,7 @@ def summarize_answer(answer: str | None) -> str | None:
 
 
 END_DETAIL_ENGINES = frozenset({"claude-code", "kai-agent"})
-END_DETAIL_LOCAL_CAUSES = frozenset({"human_input_timeout", "cancel_requested", "run_budget_exhausted", "turn_crashed"})
+END_DETAIL_LOCAL_CAUSES = frozenset({"human_input_timeout", "cancel_requested", "run_budget_exhausted", "turn_crashed", "turn_spend_fuse"})
 END_DETAIL_RESULT_SUBTYPES = frozenset(
     {
         "success",
@@ -480,7 +480,7 @@ def end_reason(row: Mapping[str, Any]) -> str | None:
         return "timed_out"
     if (
         error_code == "run_budget_exhausted"
-        or cause == "run_budget_exhausted"
+        or cause in ("run_budget_exhausted", "turn_spend_fuse")
         or detail.get("result_subtype") == "error_max_budget_usd"
     ):
         return "budget_exhausted"

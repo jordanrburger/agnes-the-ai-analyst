@@ -131,7 +131,7 @@ from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_
 
 logger = logging.getLogger(__name__)
 
-ACTIVITY_KINDS: tuple[str, ...] = ("starting", "thinking", "tool_input")
+ACTIVITY_KINDS: tuple[str, ...] = ("starting", "thinking", "tool_input", "compacting")
 
 #: ``sandbox_id`` namespace persisted via ``set_sandbox_ref`` — carries the
 #: chat id so ``resume()`` (which may receive an empty env on legacy paths)
@@ -177,6 +177,15 @@ _RUN_BUDGET_MESSAGE = (
     "This run reached its run budget, so the agent was stopped. "
     "The agent's owner can raise the run budget in the agent's execution settings."
 )
+_PAUSED_REASON_TURN_BUDGET = "turn-budget"
+TURN_PAUSED_KIND = "turn_paused"
+TURN_PAUSED_MESSAGE = (
+    "This answer was paused to prevent runaway spend: it was using an unusually large amount of AI in one go. "
+    "Any background tasks it had started were stopped. "
+    'Send "continue" to pick up where it left off.'
+)
+_COMPACTION_STARTED = "*Compacting conversation...*"
+_COMPACTION_FINISHED = "*Conversation compacted.*"
 
 
 def _refusal_names(body: Any) -> set[str]:
@@ -405,6 +414,8 @@ class _TurnState:
         self.step_finish_reason: str | None = None
         self.failed = False
         self.local_cause: str | None = None
+        self.compactions = 0
+        self.paused_for_spend = False
 
     def note_cause(self, cause: str) -> None:
         if self.local_cause is None:
@@ -416,16 +427,18 @@ class _TurnState:
         stop_reason = None
         if isinstance(reason, str) and reason != "error":
             stop_reason = _FINISH_REASON_TO_STOP_REASON.get(reason, "other")
-        cause = self.local_cause or ("cancel_requested" if stop_requested else None)
+        cause = self.local_cause or ("turn_spend_fuse" if self.paused_for_spend else None)
+        cause = cause or ("cancel_requested" if stop_requested else None)
+        terminal_observed = self.finish_observed and stop_reason is not None and not failed
         return {
             "local_cause": cause,
-            "terminal_observed": self.finish_observed and stop_reason is not None and not failed,
+            "terminal_observed": terminal_observed,
             "stop_reason": stop_reason,
             "is_error": True if failed else None,
             "context_exhausted": False,
             "result_attributed": True,
             "background_tasks_pending": None,
-            "compactions_complete": False,
+            "compactions_complete": terminal_observed or self.paused_for_spend,
         }
 
     def text(self) -> str:
@@ -1705,6 +1718,10 @@ class KaiEngineHandle:
             # drains only on an `assistant_message` frame reaching the
             # manager).
             self.stdout.feed_frame({"type": "assistant_message", "content": content})
+        if state.paused_for_spend:
+            self.stdout.feed_frame(
+                {"type": "error", "kind": TURN_PAUSED_KIND, "message": TURN_PAUSED_MESSAGE, "resumable": True}
+            )
         if state.turn_id:
             self.stdout.feed_frame(
                 {
@@ -1713,7 +1730,7 @@ class KaiEngineHandle:
                     "turn_id": state.turn_id,
                     "seq": 1,
                     "final": True,
-                    "compactions": None,
+                    "compactions": state.compactions,
                     "facts": state.end_facts(stop_requested=self._stop_requested),
                 }
             )
@@ -1736,9 +1753,18 @@ class KaiEngineHandle:
             self.stdout.feed_frame({"type": "activity", "kind": "thinking"})
         elif etype == "text-delta":
             delta = str(event.get("delta", ""))
-            if delta:
+            if delta.strip() == _COMPACTION_STARTED:
+                state.compactions += 1
+                self.stdout.feed_frame({"type": "activity", "kind": "compacting"})
+            elif delta.strip() == _COMPACTION_FINISHED:
+                self.stdout.feed_frame({"type": "activity", "kind": "thinking"})
+            elif delta:
                 state.parts.setdefault(str(event.get("id", "")), []).append(delta)
                 self.stdout.feed_frame({"type": "token", "text": delta})
+        elif etype == "message-metadata":
+            metadata = event.get("messageMetadata")
+            if isinstance(metadata, dict) and metadata.get("pausedReason") == _PAUSED_REASON_TURN_BUDGET:
+                state.paused_for_spend = True
         elif etype == "tool-input-start":
             tool_name = str(event.get("toolName", "") or "")
             if tool_name:

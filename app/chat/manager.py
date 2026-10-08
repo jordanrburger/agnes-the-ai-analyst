@@ -5610,6 +5610,8 @@ class ChatManager:
                     )
                     if persisted and frame.get("resumable"):
                         live.turn_interrupted_notice_persisted = True
+                elif live.turn_error_kind == "turn_paused":
+                    self._persist_interrupted_message(live, reason="turn_paused", content=live.turn_error_message)
             elif ftype == "confirmation_required":
                 # The turn is parked on the tool-call budget, not finished —
                 # but when it does end, "budget" is the honest label for why.

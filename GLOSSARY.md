@@ -572,8 +572,12 @@ Why an agent run ended, as one word from a closed list (`completed`, `background
 _Avoid_: Stop reason (that is the engine's own field, one input to the end reason), exit code, result
 
 **Compaction**:
-The engine shortening a long conversation to stay inside the model's context window. A run records how many it went through; the count is unknown for an engine that does not report it, which is different from zero.
+The engine shortening a long conversation to stay inside the model's context window. A run records how many it went through; the count is unknown only for a run recorded before this existed or on an instance without Postgres app-state, which is different from zero.
 _Avoid_: Summarization, truncation, context reset
+
+**Paused Turn**:
+A chat turn the engine stopped partway because it was using an unusually large amount of AI in one go. It is a safety stop, not a limit anyone sets, and it says nothing about a budget. The next message, usually "continue", resumes it; background tasks it had started are stopped and do not resume.
+_Avoid_: Spend limit, budget exhausted, cancelled turn
 
 ## Agent Triggers
 

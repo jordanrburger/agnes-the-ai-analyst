@@ -303,7 +303,8 @@ means the engine gave no clear sign of a normal ending, for example the connecti
 dropped; read the conversation before relying on the result. `compactions` counts how
 often the engine had to compress the conversation to keep going: `0` means none, a number
 marked `at least` means the run ended before the count was complete, and `unknown` means
-the engine does not report it. Runs from before this was recorded show `unknown`.
+the run was recorded before this existed. A turn the engine paused because it was using
+an unusually large amount of AI shows `budget_exhausted`; continue it to resume.
 
 `list`, `show`, `ask` and `chat` work with your normal CLI login.
 Changing settings with `agnes agent update` needs a full-surface personal

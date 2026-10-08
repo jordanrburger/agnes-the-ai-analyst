@@ -7244,8 +7244,8 @@ def register_foundation_tools(
         Every finished run also carries ``end_reason`` (why it ended:
         completed, background_wait, context_exhausted, max_turns, error,
         cancelled, unknown, ...) and ``compactions`` (how many times the
-        engine compacted its context; null when the engine does not report
-        it). ``unknown`` means the engine gave no affirmative sign of a normal
+        engine compacted its context; null only for runs recorded before
+        this was tracked). ``unknown`` means the engine gave no affirmative sign of a normal
         ending, not that the run succeeded.
 
         Args:
@@ -7286,8 +7286,8 @@ def register_foundation_tools(
         cheap to scan.
 
         ``end_reason`` says why the run ended and ``compactions`` how many
-        context compactions it went through (null when the engine does not
-        report them); ``end_detail`` holds the engine's closed-vocabulary
+        context compactions it went through (null only for runs recorded
+        before this was tracked); ``end_detail`` holds the engine's closed-vocabulary
         facts behind both (stop reason, turn count, pending background
         tasks), never message text.
 
