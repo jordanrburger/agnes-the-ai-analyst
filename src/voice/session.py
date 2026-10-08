@@ -149,6 +149,7 @@ class VoiceSession:
         self._last_connect_at = 0.0
         self._connected_at: float | None = None
         self._ended = False
+        self._writes: set[asyncio.Future[None]] = set()
 
     @property
     def outcome(self) -> tuple[str, str] | None:
@@ -338,12 +339,11 @@ class VoiceSession:
             self._turn.add("agent", event.text)
         elif isinstance(event, TurnComplete):
             await self.transport.end_turn()
-            await self._write_turn(interrupted=False)
+            await self._persist(self._write_turn(interrupted=False))
             self._turn_completed.set()
         elif isinstance(event, Interrupted):
             await self.transport.flush()
-            await self._write_turn(interrupted=True)
-            await self._mark_unplayed_interrupted()
+            await self._persist(self._settle_interrupted())
             self._pending_marks.clear()
         elif isinstance(event, ResumptionHandle):
             self._handle = event.handle
@@ -369,6 +369,16 @@ class VoiceSession:
             with contextlib.suppress(Exception):
                 await old.close()
         return True
+
+    async def _persist(self, write: Awaitable[None]) -> None:
+        task = asyncio.ensure_future(write)
+        self._writes.add(task)
+        task.add_done_callback(self._writes.discard)
+        await asyncio.shield(task)
+
+    async def _settle_interrupted(self) -> None:
+        await self._write_turn(interrupted=True)
+        await self._mark_unplayed_interrupted()
 
     async def _write_turn(self, *, interrupted: bool) -> None:
         turn, self._turn = self._turn, _Turn()
@@ -471,6 +481,7 @@ class VoiceSession:
         if self._ended:
             return
         self._ended = True
+        await asyncio.gather(*self._writes, return_exceptions=True)
         try:
             await self._write_turn(interrupted=True)
         except Exception:

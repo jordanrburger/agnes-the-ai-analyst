@@ -206,6 +206,31 @@ def test_barge_in_flushes_and_marks_unplayed_interrupted(env, fake_provider):
     assert last["speaker"] == "agent" and last["interrupted"] is True
 
 
+def test_hangup_during_barge_in_write_keeps_the_interrupted_turn(env, fake_provider, monkeypatch):
+    from src.voice import session as session_module
+
+    real_append = session_module.append_transcript
+
+    def slow_append(*args, **kwargs):
+        time.sleep(0.5)
+        return real_append(*args, **kwargs)
+
+    monkeypatch.setattr(session_module, "append_transcript", slow_append)
+    fake_provider.script = [
+        AudioOut(b"\x03\x00" * 240),
+        OutputTranscript("Let me walk you through the whole quarterly plan"),
+        Interrupted(),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, lambda message: (_json(message) or {}).get("type") == "flush")
+        ws.send_json({"type": "hangup"})
+        _until_closed(ws)
+        chunks = _chunks(t["call_id"])
+    assert [(c["speaker"], c["interrupted"]) for c in chunks] == [("agent", True)]
+
+
 def test_closing_socket_ends_call(env, fake_provider):
     t = _ticket(env)
     with _socket(env, t) as ws:

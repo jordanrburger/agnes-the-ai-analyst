@@ -91,7 +91,7 @@ def _refuse(user: dict, agent: dict, channel: str, code: str, reason: str | None
         action="voice.call.reject",
         resource=f"agent:{agent.get('id')}",
         params={"agent_id": agent.get("id"), "channel": channel, "code": code, "reason": reason or code},
-        result="refused",
+        result="denied",
     )
     return AdmissionRefused(code, reason)
 
@@ -204,7 +204,7 @@ def admit_call(
             "allowance_seconds": admission.allowance_seconds,
             "artifact_version": instructions.version,
         },
-        result="admitted",
+        result="success",
     )
     publish_presence(user, row, agent)
     return row
