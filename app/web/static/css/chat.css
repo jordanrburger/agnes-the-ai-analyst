@@ -6455,9 +6455,10 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
 .cloud-chat-shared-line-text {
   min-width: 0;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: pre;
+  /* wrap on a phone rather than cut the group name off; pre-wrap keeps the
+     trailing " · " space that a flex item would otherwise trim */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .cloud-chat-shared-line-about { color: var(--ds-primary); font-weight: 600; text-decoration: none; }
 .cloud-chat-shared-line-about:hover { text-decoration: underline; }
