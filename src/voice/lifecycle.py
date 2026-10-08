@@ -295,12 +295,20 @@ def finalize_call(call_id: str, terminal_state: str, reason: str) -> bool:
         },
         result=terminal_state,
     )
-    _publish_for(row)
     try:
         complete_post_end(call_id)
     except Exception:
         logger.exception("voice call %s: post-end steps failed; the sweeper retries them", call_id)
+    _publish_for(_reloaded(call_id, row))
     return True
+
+
+def _reloaded(call_id: str, row: dict) -> dict:
+    try:
+        return _calls().get(call_id) or row
+    except Exception:
+        logger.warning("voice call %s: could not reload the ended call", call_id, exc_info=True)
+        return row
 
 
 def _defang(text: str) -> str:
