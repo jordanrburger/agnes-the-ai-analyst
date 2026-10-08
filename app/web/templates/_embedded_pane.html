@@ -96,9 +96,10 @@ html[data-embedded] .pd-form-row > * { max-width: 100%; }
   if (typeof nativeFetch === "function") {
     window.fetch = function (input, init) {
       var method = ((init && init.method) || (input && typeof input === "object" && input.method) || "GET").toUpperCase();
-      var target = typeof input === "string" ? input : input && input.url;
+      var target = typeof input === "string" ? input : input && (input.href || input.url);
+      if (typeof target !== "string" || !target) target = null;
       var result = nativeFetch.apply(this, arguments);
-      if (method !== "GET" && method !== "HEAD" && sameOrigin(target)) {
+      if (target !== null && method !== "GET" && method !== "HEAD" && sameOrigin(target)) {
         result.then(function (res) {
           if (res && res.ok) tellParent({ type: CHANGED_FLAG });
         }, function () {});
