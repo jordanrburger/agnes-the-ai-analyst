@@ -962,6 +962,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_facets",
     "artifact_tag",
     "artifact_set_summary",
+    "artifact_set_cover",
+    "artifact_clear_cover",
     "artifact_suggest_summary",
     "artifact_versions",
     "artifact_diff",
@@ -8572,7 +8574,7 @@ def register_foundation_tools(
 
         Returns ``{"id", "share_id", "title", "status", "visibility",
         "head_version", "comments_open", "comments_visible", "form_responses",
-        "reader_menu", "reader_menu_hidden", "url", "raw_url", "meta_url", "versions_url",
+        "cover_source", "cover_url", "reader_menu", "reader_menu_hidden", "url", "raw_url", "meta_url", "versions_url",
         "review_url", "head_summary", "head_keywords", ...}``. ``status`` is the DOCUMENT's ``"draft"`` /
         ``"final"`` / ``"trashed"`` — read it before calling
         ``artifact_update``/``artifact_comment``, both of which 409 once
@@ -10361,6 +10363,51 @@ def register_foundation_tools(
         """
         artifact_id = await _artifact_id(artifact_id)
         return await _artifact_call("delete", f"/api/artifacts/{_path_segment(artifact_id)}")
+
+    @tool(read_only=False, idempotent=True, title="Set Artifact Cover Image")
+    async def artifact_set_cover(artifact_id: str, image: str, mime: str | None = None) -> dict:
+        """Set an artifact's cover image — the picture shown in link previews and library tiles.
+
+        For Editors. Setting a cover publishes no new version. Without one,
+        Agnes uses an image found inside the document, else draws a card from
+        the title and summary.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            image:       The image as base64, or as a data URL
+                         (``data:image/png;base64,...``). PNG, JPEG, WebP or
+                         GIF, about 2 MB at most; it is scaled to 1200x630.
+            mime:        ``image/png``, ``image/jpeg``, ``image/webp`` or
+                         ``image/gif`` — only needed when ``image`` is bare
+                         base64 (default ``image/png``).
+
+        Returns ``{"cover_source", "cover_url"}`` (``cover_source`` is
+        ``"author"``). Mirrors ``PUT /api/artifacts/{id}/cover`` and
+        ``agnes artifact cover set``. 400 ``cover_image_invalid`` when the
+        image cannot be used, 413 ``cover_image_too_large``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        data_url = image.strip()
+        if not data_url.startswith("data:"):
+            data_url = f"data:{(mime or 'image/png').strip()};base64,{data_url}"
+        return await _artifact_call(
+            "put", f"/api/artifacts/{_path_segment(artifact_id)}/cover", json={"image": data_url}
+        )
+
+    @tool(read_only=False, destructive=True, idempotent=True, title="Remove Artifact Cover Image")
+    async def artifact_clear_cover(artifact_id: str) -> dict:
+        """Remove an artifact's uploaded cover image — Editors.
+
+        The cover found inside the document, or the generated card, takes over.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+
+        Returns ``{"cover_source", "cover_url"}`` for what shows now. Mirrors
+        ``DELETE /api/artifacts/{id}/cover`` and ``agnes artifact cover clear``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("delete", f"/api/artifacts/{_path_segment(artifact_id)}/cover")
 
     @tool(read_only=False, idempotent=True, title="Remove Artifact from Trash (Restore)")
     async def artifact_restore(artifact_id: str) -> dict:
