@@ -21,8 +21,28 @@ def serialized_size(value: Any) -> int:
     return len(json.dumps(value, ensure_ascii=False, default=str))
 
 
-def _interrupted(tool_calls: Any) -> bool:
-    return isinstance(tool_calls, list) and any(isinstance(c, dict) and c.get("interrupted") for c in tool_calls)
+INTERRUPTION_NOTICES = {
+    "turn_paused": (
+        "This answer was paused to prevent runaway spend: it was using an unusually large amount of AI in one go. "
+        "Any background tasks it had started were stopped. "
+        'Send "continue" to pick up where it left off.'
+    ),
+}
+
+
+def fixed_interruption_notice(content: str | None, tool_calls: Any) -> str:
+    reason = _interruption_reason(tool_calls)
+    fixed = INTERRUPTION_NOTICES.get(reason or "", "")
+    return "" if not fixed or _compact(fixed) in _compact(content or "") else fixed
+
+
+def _interruption_reason(tool_calls: Any) -> str | None:
+    if not isinstance(tool_calls, list):
+        return None
+    for call in tool_calls:
+        if isinstance(call, dict) and call.get("interrupted"):
+            return str(call.get("reason") or "")
+    return None
 
 
 def _compact(text: str) -> str:
@@ -54,7 +74,8 @@ def interruption_notice(content: str | None, parts: list[dict[str, Any]]) -> str
 def synthesize_parts(*, content: str | None, parts: Any, tool_calls: Any) -> list[dict[str, Any]]:
     if isinstance(parts, list) and parts:
         stored = [p for p in parts if isinstance(p, dict)]
-        notice = interruption_notice(content, stored) if _interrupted(tool_calls) else ""
+        reason = _interruption_reason(tool_calls)
+        notice = "" if reason is None else interruption_notice(content, stored) or INTERRUPTION_NOTICES.get(reason, "")
         return [*stored, {"type": "text", "text": notice, "notice": True}] if notice else stored
     out: list[dict[str, Any]] = []
     if content:
@@ -71,6 +92,9 @@ def synthesize_parts(*, content: str | None, parts: Any, tool_calls: Any) -> lis
                 "state": STATE_INPUT_AVAILABLE,
             }
         )
+    notice = fixed_interruption_notice(content, tool_calls)
+    if notice:
+        out.append({"type": "text", "text": notice, "notice": True})
     return out
 
 
