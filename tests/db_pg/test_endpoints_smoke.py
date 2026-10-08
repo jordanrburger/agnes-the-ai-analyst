@@ -450,6 +450,48 @@ class TestMemorySignalsSmoke:
         assert c.get("/api/memory/signals", headers=h).status_code == 403
 
 
+class TestMemoryReviewSmoke:
+    COVERED_ROUTES = {
+        "GET /api/memory/proposals",
+        "GET /api/memory/proposals/{proposal_id}",
+        "PATCH /api/memory/proposals/{proposal_id}",
+        "GET /api/memory/items",
+        "GET /api/memory/items/{item_id}",
+        "POST /api/memory/items/{item_id}/retire",
+    }
+
+    def test_lists(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        for path, key in (("/api/memory/proposals", "proposals"), ("/api/memory/items", "items")):
+            r = c.get(path, headers=h)
+            if seeded_app_both["backend"] == "duckdb":
+                assert r.status_code == 501, r.text
+                assert r.json()["error"] == "requires_postgres_backend"
+                continue
+            assert r.status_code == 200, r.text
+            assert r.json() == {key: []}
+
+    def test_unknown_ids(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        responses = [
+            c.get("/api/memory/proposals/prop_x", headers=h),
+            c.patch("/api/memory/proposals/prop_x", json={"decision": "reject"}, headers=h),
+            c.get("/api/memory/items/mem_x", headers=h),
+            c.post("/api/memory/items/mem_x/retire", json={}, headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 4, [r.text for r in responses]
+            assert {r.json()["error"] for r in responses} == {"requires_postgres_backend"}
+        else:
+            assert [r.status_code for r in responses] == [404] * 4, [r.text for r in responses]
+
+    def test_requires_a_curator(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        r = c.get("/api/memory/proposals", headers=h)
+        assert r.status_code == 403, r.text
+        assert r.json()["detail"] == {"error": "not_a_curator"}
+
+
 class TestArtifactsStoreProbeSmoke:
     COVERED_ROUTES = {"POST /api/admin/artifacts/store-probe"}
 

@@ -20112,6 +20112,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Memory Items
+         * @description Memory items in the store. Admins see all; a domain curator sees items in their domains.
+         */
+        get: operations["list_memory_items_api_memory_items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Memory Item
+         * @description One memory item with its revision history. Admins, or a curator of one of its domains.
+         *
+         *     An admin sees every revision; a curator sees the revisions written while the item was in a domain they curate.
+         */
+        get: operations["get_memory_item_api_memory_items__item_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/items/{item_id}/mark-mandatory": {
         parameters: {
             query?: never;
@@ -20155,6 +20197,28 @@ export interface paths {
          *     ``{new_value: false}``.
          */
         post: operations["mark_unmandatory_api_memory_items__item_id__mark_unmandatory_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/items/{item_id}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retire Memory Item
+         * @description Retire a memory item so it is no longer delivered. Its history is kept.
+         *
+         *     A curator retires only an item whose domains are all domains they curate.
+         */
+        post: operations["retire_memory_item_api_memory_items__item_id__retire_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -20225,6 +20289,54 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/memory/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Memory Proposals
+         * @description Memory proposals waiting for or past review. Admins see all; a domain curator sees proposals in their domains.
+         */
+        get: operations["list_memory_proposals_api_memory_proposals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/proposals/{proposal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Memory Proposal
+         * @description One memory proposal with its evidence. Admins, or a curator of one of its domains.
+         */
+        get: operations["get_memory_proposal_api_memory_proposals__proposal_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Decide Memory Proposal
+         * @description Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.
+         *
+         *     A curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they
+         *     also curate every domain the approval touches: the domains after any edit, and the current domains of the
+         *     item it updates or retires and of every item a conflict resolution retires. A reject ignores edits.
+         */
+        patch: operations["decide_memory_proposal_api_memory_proposals__proposal_id__patch"];
         trace?: never;
     };
     "/api/memory/signals": {
@@ -35751,6 +35863,8 @@ export interface components {
             files_in_folder: number;
             /** Job Id */
             job_id: string;
+            /** Path */
+            path: string;
             /** Size Level */
             size_level: ("notice" | "warning") | null;
             /**
@@ -35766,8 +35880,10 @@ export interface components {
              * @default false
              */
             confirm_large: boolean;
+            /** Link */
+            link?: string | null;
             /** Path */
-            path: string;
+            path?: string | null;
         };
         /** FolderReindexStatus */
         FolderReindexStatus: {
@@ -38349,6 +38465,11 @@ export interface components {
             /** Content */
             content: string;
         };
+        /** MemoryDecisionOut */
+        MemoryDecisionOut: {
+            item: components["schemas"]["MemoryItemOut"] | null;
+            proposal: components["schemas"]["MemoryProposalOut"];
+        };
         /** MemoryDomainDetailResponse */
         MemoryDomainDetailResponse: {
             /** Color */
@@ -38426,12 +38547,66 @@ export interface components {
              */
             upvotes: number;
         };
+        /** MemoryEvidenceOut */
+        MemoryEvidenceOut: {
+            /** Conversation End */
+            conversation_end: string | null;
+            /** Evidence Kind */
+            evidence_kind: string;
+            /** Evidence Quote */
+            evidence_quote: string;
+            /** Id */
+            id: string;
+            /** Legacy Item Id */
+            legacy_item_id: string | null;
+            /** Signal Kind */
+            signal_kind: string | null;
+            /** Source */
+            source: string | null;
+            /** Statement */
+            statement: string;
+            /** Thread Id */
+            thread_id: string | null;
+            /** User Id */
+            user_id: string | null;
+        };
         /** MemoryItemContributor */
         MemoryItemContributor: {
             /** Initials */
             initials: string;
             /** Name */
             name: string;
+        };
+        /** MemoryItemDetailOut */
+        MemoryItemDetailOut: {
+            /** Audience */
+            audience: string;
+            /** Domain Ids */
+            domain_ids: string[];
+            /** Entities */
+            entities: string[];
+            /** Id */
+            id: string;
+            /** Legacy Required */
+            legacy_required: boolean;
+            /** Proposal Id */
+            proposal_id: string | null;
+            /** Provenance */
+            provenance: string;
+            /** Revision */
+            revision: number;
+            /** Revisions */
+            revisions: components["schemas"]["MemoryRevisionOut"][];
+            /** Statement */
+            statement: string;
+            /** Status */
+            status: string;
+            /** Title */
+            title: string;
+            /** Updated At */
+            updated_at: string | null;
+            /** Verification */
+            verification: string;
         };
         /** MemoryItemFollowUp */
         MemoryItemFollowUp: {
@@ -38444,6 +38619,40 @@ export interface components {
             source?: string | null;
             /** Text */
             text: string;
+        };
+        /** MemoryItemListResponse */
+        MemoryItemListResponse: {
+            /** Items */
+            items: components["schemas"]["MemoryItemOut"][];
+        };
+        /** MemoryItemOut */
+        MemoryItemOut: {
+            /** Audience */
+            audience: string;
+            /** Domain Ids */
+            domain_ids: string[];
+            /** Entities */
+            entities: string[];
+            /** Id */
+            id: string;
+            /** Legacy Required */
+            legacy_required: boolean;
+            /** Proposal Id */
+            proposal_id: string | null;
+            /** Provenance */
+            provenance: string;
+            /** Revision */
+            revision: number;
+            /** Statement */
+            statement: string;
+            /** Status */
+            status: string;
+            /** Title */
+            title: string;
+            /** Updated At */
+            updated_at: string | null;
+            /** Verification */
+            verification: string;
         };
         /** MemoryListResponse */
         MemoryListResponse: {
@@ -38495,6 +38704,137 @@ export interface components {
             pending_review_count: number;
             /** Stack Entries */
             stack_entries: components["schemas"]["MemoryOverviewEntry"][];
+        };
+        /** MemoryProposalDecisionIn */
+        MemoryProposalDecisionIn: {
+            /** Audience */
+            audience?: string | null;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approve" | "reject";
+            /** Domain Ids */
+            domain_ids?: string[] | null;
+            /** Entities */
+            entities?: string[] | null;
+            /** Note */
+            note?: string | null;
+            /** Statement */
+            statement?: string | null;
+            /** Title */
+            title?: string | null;
+        };
+        /** MemoryProposalListResponse */
+        MemoryProposalListResponse: {
+            /** Proposals */
+            proposals: components["schemas"]["MemoryProposalSummaryOut"][];
+        };
+        /** MemoryProposalOut */
+        MemoryProposalOut: {
+            /** Action */
+            action: string;
+            /** Audience */
+            audience: string;
+            /** Conflict Item Ids */
+            conflict_item_ids: string[];
+            /** Created At */
+            created_at: string | null;
+            /** Decided At */
+            decided_at: string | null;
+            /** Decided By */
+            decided_by: string | null;
+            /** Decision Note */
+            decision_note: string | null;
+            /** Directive Findings */
+            directive_findings: {
+                [key: string]: unknown;
+            }[];
+            /** Domain Ids */
+            domain_ids: string[];
+            /** Evidence */
+            evidence: components["schemas"]["MemoryEvidenceOut"][];
+            /** Id */
+            id: string;
+            /** Policy Decision */
+            policy_decision: string | null;
+            /** Statement */
+            statement: string;
+            /** Status */
+            status: string;
+            /** Subject */
+            subject: string;
+            /** Support Distinct Users */
+            support_distinct_users: number;
+            /** Target Id */
+            target_id: string | null;
+            /** Target Kind */
+            target_kind: string;
+            /** Title */
+            title: string;
+        };
+        /** MemoryProposalSummaryOut */
+        MemoryProposalSummaryOut: {
+            /** Action */
+            action: string;
+            /** Audience */
+            audience: string;
+            /** Conflict Item Ids */
+            conflict_item_ids: string[];
+            /** Created At */
+            created_at: string | null;
+            /** Decided At */
+            decided_at: string | null;
+            /** Decided By */
+            decided_by: string | null;
+            /** Decision Note */
+            decision_note: string | null;
+            /** Directive Findings */
+            directive_findings: {
+                [key: string]: unknown;
+            }[];
+            /** Domain Ids */
+            domain_ids: string[];
+            /** Id */
+            id: string;
+            /** Policy Decision */
+            policy_decision: string | null;
+            /** Statement */
+            statement: string;
+            /** Status */
+            status: string;
+            /** Subject */
+            subject: string;
+            /** Support Distinct Users */
+            support_distinct_users: number;
+            /** Target Id */
+            target_id: string | null;
+            /** Target Kind */
+            target_kind: string;
+            /** Title */
+            title: string;
+        };
+        /** MemoryRetireIn */
+        MemoryRetireIn: {
+            /** Note */
+            note?: string | null;
+        };
+        /** MemoryRevisionOut */
+        MemoryRevisionOut: {
+            /** Audience */
+            audience: string;
+            /** Created At */
+            created_at: string | null;
+            /** Created By */
+            created_by: string | null;
+            /** Proposal Id */
+            proposal_id: string | null;
+            /** Revision */
+            revision: number;
+            /** Statement */
+            statement: string;
+            /** Title */
+            title: string;
         };
         /** MemoryRow */
         MemoryRow: {
@@ -74831,7 +75171,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description an agent or co-session principal cannot request a folder reindex yet */
+            /** @description a principal other than a user or an agent, such as a co-session, cannot request a folder reindex */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -83409,6 +83749,102 @@ export interface operations {
             };
         };
     };
+    list_memory_items_api_memory_items_get: {
+        parameters: {
+            query?: {
+                status?: ("active" | "retired") | null;
+                domain_id?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryItemListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_memory_item_api_memory_items__item_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryItemDetailOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     mark_mandatory_api_memory_items__item_id__mark_mandatory_post: {
         parameters: {
             query?: never;
@@ -83476,6 +83912,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retire_memory_item_api_memory_items__item_id__retire_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryRetireIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryItemOut"];
                 };
             };
             /** @description Not authenticated */
@@ -83611,6 +84098,152 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryOverviewResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_memory_proposals_api_memory_proposals_get: {
+        parameters: {
+            query?: {
+                status?: ("unverified" | "verified" | "rejected" | "applied") | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryProposalListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_memory_proposal_api_memory_proposals__proposal_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryProposalOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_memory_proposal_api_memory_proposals__proposal_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryProposalDecisionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDecisionOut"];
                 };
             };
             /** @description Not authenticated */
