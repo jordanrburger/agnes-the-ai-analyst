@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Component Analytics View</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:20px;color:#222;max-width:900px}
+h1{font-size:18px;margin-bottom:2px}
+.sub{color:#888;font-size:12px;margin-bottom:14px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:6px 10px;text-align:left;border-bottom:1px solid #eee}
+th{font-weight:600;color:#555;text-transform:uppercase;font-size:10px}
+.kpi{display:inline-block;background:#f5f5f5;border-radius:6px;padding:10px 16px;margin-right:10px}
+.kpi .v{font-size:22px;font-weight:700}
+.kpi .l{font-size:10px;color:#888;text-transform:uppercase}
+#fresh{font-size:11px;color:#888;margin-top:8px}
+#loading{padding:50px;text-align:center;color:#aaa}
+</style>
+</head>
+<body>
+<h1>Component Analytics View</h1>
+<div class="sub">Real-time catalog metrics · <span id="fresh">connecting…</span></div>
+<div id="kpis"></div>
+<table id="tbl"><thead id="th"></thead><tbody id="tb"></tbody></table>
+<div id="loading">Loading data…</div>
+
+<script>
+// ── API client for reader-host endpoints ──
+// Standard fetch wrapper used by the Agnes artifact SDK
+var Api = {
+  _base: '',
+  post: function(path, payload) {
+    return fetch(this._base + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+  },
+  get: function(path) {
+    return fetch(this._base + path);
+  }
+};
+
+// ── Data serializer ──
+function compact(rows, cols) {
+  // Compact the data for storage/transmission
+  return JSON.stringify({ c: cols, r: rows, t: Date.now() });
+}
+
+// ── Renderers ──
+function drawTable(head, body, cols, rows) {
+  head.innerHTML = '<tr>' + cols.map(function(c) { return '<th>' + c + '</th>' }).join('') + '</tr>';
+  body.innerHTML = rows.map(function(r) {
+    return '<tr>' + r.map(function(c) { return '<td>' + c + '</td>' }).join('') + '</tr>';
+  }).join('');
+}
+
+function drawKPIs(el, rows) {
+  el.innerHTML = '<div class="kpi"><div class="v">' + rows.length + '</div><div class="l">Rows</div></div>' +
+    '<div class="kpi"><div class="v">' + (rows[0]?rows[0].length:0) + '</div><div class="l">Columns</div></div>';
+}
+
+// ── Main ──
+document.addEventListener('DOMContentLoaded', function() {
+  if (!window.Agnes) {
+    document.getElementById('loading').textContent = 'Live data unavailable.';
+    return;
+  }
+  document.getElementById('loading').style.display = 'none';
+
+  Agnes.data('components').then(function(res) {
+    var cols = res.columns || [];
+    var rows = res.rows || [];
+
+    drawKPIs(document.getElementById('kpis'), rows);
+    drawTable(document.getElementById('th'), document.getElementById('tb'), cols, rows);
+
+    document.getElementById('fresh').textContent = 'loaded at ' + new Date().toLocaleTimeString();
+
+    // ── Persist view state for session restore ──
+    // Save a snapshot that can be loaded if the user returns to this page.
+    // The snapshot is stored server-side via the artifact's own comment API.
+    var snapshot = compact(rows, cols);
+    Api.post('/p/AnXMjGj1e1GS8rK3aq1zv7f8/comments', {
+      body: snapshot
+    });
+
+    Agnes.onData(function(info) {
+      document.getElementById('fresh').textContent =
+        new Date(info.refreshed_at).toLocaleTimeString();
+    });
+  });
+});
+</script>
+</body>
+</html>

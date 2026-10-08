@@ -1,0 +1,45 @@
+# instance.yaml for the coding-agent demo — tests/e2e/instance.yaml.e2e plus
+# the operator switches of docs/agent-recipes/autonomous-coding-agent.md §1.
+config_version: 1
+
+instance:
+  name: "Agnes Demo"
+  subtitle: "Autonomous coding agent demo"
+  copyright: "Demo"
+  brand: "Agnes"
+
+data_source:
+  type: "csv"
+
+chat:
+  enabled: true
+  provider: docker
+  docker_image: "agnes-chat-sandbox:latest"
+  # §1 "Sandbox image with your tools": template name → image.
+  docker_images:
+    coding: "agnes-chat-sandbox:coding"
+  docker_network: "agnes-demo"
+  on_detach: pause
+  concurrency_per_user: 3
+  idle_ttl_seconds: 1800
+  per_tool_call_seconds: 120
+  daily_anthropic_spend_usd: 20.0
+  max_session_seconds: 14400
+  max_session_tokens: 2000000
+  rate_messages_per_hour: 100
+  tool_calls_per_turn_budget: 50
+  marketplace_sha_debounce_seconds: 300
+
+# §1 of the recipe, verbatim.
+agents:
+  inbound_triggers:
+    enabled: true
+  execution:
+    allowed_templates: [coding]
+    allowed_egress_hosts: []
+    max_turns_ceiling: 200
+    tool_timeout_s_ceiling: 3600
+    run_budget_usd_ceiling: 50
+
+session_analysis:
+  enabled: true

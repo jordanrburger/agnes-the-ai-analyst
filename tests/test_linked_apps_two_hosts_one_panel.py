@@ -256,3 +256,20 @@ def test_nothing_promises_a_refresh_that_does_not_happen(panel):
     assert "'daily 03:00'" in panel, "the registry would refuse the mode change without it"
     assert "data-la-refresh" not in panel, "the refresh switch is back"
     assert "Read again to pick up" in panel, "the panel no longer says the catalogue is a snapshot"
+
+
+def test_both_hosts_gate_publishing_on_the_panels_busy_state():
+    """The refusal lives in the panel's ``publish()`` and is tested as behavior
+    there; the hosts' buttons must not invite a click it will refuse. A
+    source-level check, because neither host can be run without a DOM."""
+    page = PAGE.read_text(encoding="utf-8")
+    can = re.search(r"function canPublish\(\) \{(.*?)\n  \}", page, re.DOTALL)
+    assert can and "busy" in can.group(1), "the standalone page's Publish ignores an in-flight read or save"
+    blocker = re.search(r"function publishBlocker\(\) \{(.*?)\n  \}", page, re.DOTALL)
+    assert blocker and "busy" in blocker.group(1), "its disabled Publish does not say why"
+    builder = MCP.read_text(encoding="utf-8")
+    done = re.search(r"function done\(\) \{(.*?)\n  \}", builder, re.DOTALL)
+    assert done and "busy" in done.group(1), "the builder's Done publishes during an in-flight read or save"
+    assert "state().busy" in builder[builder.index('id="mcp-done"') : builder.index('id="mcp-done"') + 220], (
+        "the builder's Done button stays clickable while the panel is busy"
+    )

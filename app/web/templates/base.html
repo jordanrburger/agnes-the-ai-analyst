@@ -61,16 +61,12 @@
        topnav/blue instances. Mirrors base_ds.html. #}
     <link rel="stylesheet" href="{{ static_url('css/rail.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/paper-skin.css') }}">
-    {# Shared resource-detail layout — same attribute-scoped contract.
-       Loaded here too because catalog_package_detail.html and the other
-       catalog detail pages still extend this base. Must stay ABOVE
-       head_extra: the detail pages' own detail.styles() block is what it
-       overrides. Mirrors base_ds.html. #}
     <link rel="stylesheet" href="{{ static_url('css/detail-page.css') }}">
     <!-- v113: one trust vocabulary (Organization / Verified / Community) for the
          Library table + grid, catalog cards and every detail hero. Replaced four
          separate spellings, two of which read from different data. -->
     <link rel="stylesheet" href="{{ static_url('css/trustmark.css') }}">
+    {% include "_conversation_list_styles.html" %}
     {# Read-only view-as banner. Legacy base, but "every page" has to mean
        every page — the handful of templates still extending this one would
        otherwise be the only place the mode is invisible. #}
@@ -78,6 +74,12 @@
     {# app.js is loaded by _app_rail.html itself (the sole nav partial now),
        so any page rendering it gets the nav-dropdown wiring regardless of
        which base template it extends. #}
+    {# Shared JS globals inline page scripts call (window.AgnesTime,
+       window.AgnesIdentity). In <head> on purpose: `_app_scripts.html` at
+       the end of <body> is parsed after the content block, so a helper
+       loaded there cannot be guaranteed to exist when an inline page
+       script calls it. See _shared_globals.html. #}
+    {% include "_shared_globals.html" %}
     {% block head_extra %}{% endblock %}
     {% include '_theme.html' %}
     {# Operator-injected scripts (placement=head_end, the default) —
@@ -88,6 +90,7 @@
     {% endfor %}
 </head>
 <body {% block body_attrs %}{% endblock %}>
+    {% include '_skip_link.html' %}
     {# Self-guarded: renders nothing outside a read-only view-as session. #}
     {% include '_view_as_banner.html' %}
     {# Production nav — the fixed left sidebar. The topnav chrome
@@ -120,7 +123,7 @@
         {% endif %}
         {% endwith %}
 
-        <main>
+        <main id="main-content" tabindex="-1">
             {% block content %}{% endblock %}
         </main>
 

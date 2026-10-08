@@ -54,7 +54,9 @@ def test_nudge_is_armed_after_the_onboarding_takeover_check():
     # file line to `text`, and the gap resolver matches on what was typed.
     # `composedText` rides along separately, only for the resolver's own
     # resubmit (#2446 — "Onboarding resubmit drops attachments").
-    takeover = js.index("if (await onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble }))")
+    takeover = js.index(
+        "const onboardingTook = await onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts, selection: pendingSelection });"
+    )
     armed = js.index("onboardingNoteTurnStarted()")
     ready_wait = js.index("serverReadyPromise,")
     assert takeover < armed < ready_wait
@@ -196,19 +198,25 @@ def test_nudge_card_styles_use_tokens_only():
 # --- 2. The checklist sub-action -------------------------------------------
 
 
-def test_journey_has_six_steps():
-    """v116 added the sixth step, "Create your first agent".
+def test_the_journey_is_three_finishable_steps():
+    """Cut from six, and "Create your first agent" is the one that had to go.
 
-    This guard used to say the opposite — no sixth step — for a specific
-    reason: a new journey column defaults FALSE, so shipping one would drop
-    every already-onboarded user from Complete ✓ back to 5/6 and bring the
-    retired rail card back. That objection is answered rather than overruled,
-    by the v116 backfill (see the next test), so the count moved instead.
+    The history is worth keeping because it is a warning. This guard once said
+    "no sixth step", on the reasoning that a new column defaults FALSE and would
+    drop every onboarded user from Complete back to 5/6. v116 answered that with
+    a backfill and added the step anyway — and the step it added was authoring an
+    agent, which most analysts never do. So the card stopped being finishable at
+    all: not 5/6 for a while, 5/6 forever.
+
+    Three steps, all of which an ordinary analyst completes by using the product.
+    The retired flags are still written and still readable (see
+    tests/test_journey_milestones.py) — they are simply not counted, which is
+    what makes this reversible in one line.
     """
     js = _onboarding_js()
     keys = js.split("const STEP_KEYS = [", 1)[1].split("]", 1)[0]
-    assert keys.count('"') == 12, "STEP_KEYS must hold six entries"
-    assert "agent_created" in keys
+    assert keys.count('"') == 6, "STEP_KEYS must hold three entries"
+    assert "agent_created" not in keys
 
 
 def test_the_sixth_step_is_backfilled_so_nobody_regresses():

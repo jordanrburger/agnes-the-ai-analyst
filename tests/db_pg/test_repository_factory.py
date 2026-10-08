@@ -15,6 +15,8 @@ import os
 import duckdb
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 
 _FACTORY_NAMES = (
     # Core user / RBAC cluster
@@ -84,20 +86,24 @@ def test_factory_picks_duckdb_when_url_unset(tmp_path, monkeypatch):
     assert repo.__class__.__name__ == "UserRepository"
 
 
-def test_factory_picks_pg_when_url_set(_pg_url, monkeypatch):
-    """AGNES_DB_URL set → Postgres-backed repos."""
+def test_factory_picks_pg_when_url_set(_pg_url, pg_engine, monkeypatch):
+    """AGNES_DB_URL set → Postgres-backed repos.
+
+    ``pg_engine`` empties ``public`` first: ``_pg_url`` is one database per
+    xdist worker, so a ``users`` row an earlier test left there would collide
+    with the insert below.
+    """
     monkeypatch.setenv("AGNES_DB_URL", _pg_url)
 
     # Run alembic so the PG side has the schema
     from pathlib import Path
-    from alembic import command
     from alembic.config import Config
 
     REPO_ROOT = Path(__file__).resolve().parents[2]
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = _pg_url
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     import src.db_pg as db_pg
     db_pg.dispose()
@@ -113,8 +119,11 @@ def test_factory_picks_pg_when_url_set(_pg_url, monkeypatch):
     assert repo.get_by_id("u1")["email"] == "alice@example.com"
 
 
-def test_factory_audit_repo_works_on_both_backends(_pg_url, tmp_path, monkeypatch):
-    """Same factory call site, identical observable behaviour."""
+def test_factory_audit_repo_works_on_both_backends(_pg_url, pg_engine, tmp_path, monkeypatch):
+    """Same factory call site, identical observable behaviour.
+
+    ``pg_engine`` empties ``public`` first, so the PG row count is this test's own.
+    """
     import importlib
     import src.repositories
 
@@ -135,14 +144,13 @@ def test_factory_audit_repo_works_on_both_backends(_pg_url, tmp_path, monkeypatc
     # --- Postgres path ---
     monkeypatch.setenv("AGNES_DB_URL", _pg_url)
     from pathlib import Path
-    from alembic import command
     from alembic.config import Config
 
     REPO_ROOT = Path(__file__).resolve().parents[2]
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = _pg_url
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     import src.db_pg as db_pg
     db_pg.dispose()

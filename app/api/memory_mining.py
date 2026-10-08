@@ -54,20 +54,39 @@ class ConsentBody(BaseModel):
     opt_in: bool
 
 
-@public_router.get("/consent")
+class ConsentState(BaseModel):
+    opted_in: bool
+
+
+class MiningRunResult(BaseModel):
+    """``run_mining``'s return shape — what the admin moderation queue's
+    "Run memory mining" action (``/admin/studio/suggestions``) reports in
+    its toast: how many candidates were created vs. skipped, and why."""
+
+    created: list[str]
+    skipped_pii: int
+    skipped_existing: int
+    authors: int
+
+
+@public_router.get("/consent", response_model=ConsentState)
 async def get_consent(user: dict = Depends(get_current_user)) -> Dict[str, Any]:
     return {"opted_in": memory_mining_consent_repo().is_opted_in(user["email"])}
 
 
-@public_router.post("/consent")
+@public_router.post("/consent", response_model=ConsentState)
 async def set_consent(body: ConsentBody, user: dict = Depends(get_current_user)) -> Dict[str, Any]:
     memory_mining_consent_repo().set_consent(user["email"], opted_in=body.opt_in)
     return {"opted_in": body.opt_in}
 
 
-@admin_router.post("/run")
+@admin_router.post("/run", response_model=MiningRunResult)
 async def run_mining(_admin: dict = Depends(require_admin)) -> Dict[str, Any]:
     """Mine opted-in users into corporate-memory suggestions (privacy-gated)."""
+    from app.instance_config import legacy_corporate_memory_enabled
+
+    if not legacy_corporate_memory_enabled():
+        return {"created": [], "skipped_pii": 0, "skipped_existing": 0, "authors": 0}
     consent = memory_mining_consent_repo()
     sugg = authoring_suggestions_repo()
     # Dedup: skip authors who already have a PENDING corporate-memory proposal,

@@ -8,6 +8,8 @@ prompt.
 
 from __future__ import annotations
 
+from app.chat.types import Surface
+
 
 class _FakeBindings:
     def __init__(self, meta):
@@ -105,7 +107,7 @@ def test_build_profile_prefers_the_bound_prompt(monkeypatch, tmp_path):
     monkeypatch.setattr(iw, "_iwt_snapshot", lambda: root)
     _patch_bindings(monkeypatch, {"source_mode": "git", "git_path": "agents/a.md", "base_sha": "x"})
 
-    profile = build_profile({"id": "a1", "slug": "a", "system_prompt": "STORED PERSONA"})
+    profile = build_profile({"id": "a1", "slug": "a", "system_prompt": "STORED PERSONA"}, surface=Surface.WEB)
     assert "REPO PERSONA" in profile.claude_md
     assert "STORED PERSONA" not in profile.claude_md
 
@@ -114,7 +116,7 @@ def test_build_profile_uses_stored_prompt_when_unbound(monkeypatch):
     from app.chat.agent_profile import build_profile
 
     _patch_bindings(monkeypatch, _editor_meta())
-    profile = build_profile({"id": "a1", "slug": "a", "system_prompt": "STORED PERSONA"})
+    profile = build_profile({"id": "a1", "slug": "a", "system_prompt": "STORED PERSONA"}, surface=Surface.WEB)
     assert "STORED PERSONA" in profile.claude_md
 
 
@@ -123,7 +125,7 @@ def test_build_profile_still_returns_none_for_an_empty_prompt(monkeypatch):
     from app.chat.agent_profile import build_profile
 
     _patch_bindings(monkeypatch, _editor_meta())
-    assert build_profile({"id": "a1", "slug": "a", "system_prompt": "  "}) is None
+    assert build_profile({"id": "a1", "slug": "a", "system_prompt": "  "}, surface=Surface.WEB) is None
 
 
 def test_blank_bound_file_falls_back_to_the_stored_prompt(monkeypatch, tmp_path, caplog):
@@ -152,7 +154,7 @@ def test_blank_bound_file_keeps_the_persona_at_the_render_site(monkeypatch, tmp_
     monkeypatch.setattr(iw, "_iwt_snapshot", lambda: root)
     _patch_bindings(monkeypatch, {"source_mode": "git", "git_path": "agents/a.md", "base_sha": "x"})
 
-    profile = build_profile({"id": "a1", "slug": "a", "system_prompt": "STORED PERSONA"})
+    profile = build_profile({"id": "a1", "slug": "a", "system_prompt": "STORED PERSONA"}, surface=Surface.WEB)
     assert profile is not None, "a blank bound file must not erase the agent's profile"
     assert "STORED PERSONA" in profile.claude_md
 
@@ -245,9 +247,7 @@ def test_resolvable_and_the_resolver_agree_on_a_bundled_only_path(monkeypatch, t
     # ...and both the status check and the runtime resolver say "no".
     assert prompts._git_path_exists("agent", "workspace/CLAUDE.md") is False
 
-    _patch_bindings(
-        monkeypatch, {"source_mode": "git", "git_path": "workspace/CLAUDE.md", "base_sha": "x"}
-    )
+    _patch_bindings(monkeypatch, {"source_mode": "git", "git_path": "workspace/CLAUDE.md", "base_sha": "x"})
     assert iw.resolve_agent_prompt({"id": "a1"}) is None
 
 

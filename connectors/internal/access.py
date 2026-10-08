@@ -29,9 +29,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.remote_engines import strip_one_trailing_semicolon
+from src.duckdb_sql_lexer import duckdb_lex
 from src.sql_ident import quote_ident
-from src.sql_masking import terminate_subquery_body
+from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
 
 logger = logging.getLogger(__name__)
 
@@ -210,7 +210,12 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "session_id": "UUID of the owning session.",
             "user_id": "Canonical owner key (users.id); the row-level filter keys on this.",
             "surface": "Where the turn happened: claude_code, web, slack_dm, slack_thread, telegram, …",
-            "turn_uuid": "Unique id of the turn within its session file (idempotency key with session_file).",
+            "turn_uuid": (
+                "Unique id of the turn within its session file (idempotency key with session_file). "
+                "A Claude Code message written over several transcript lines is one turn, "
+                "keyed by the uuid of its first line. A message copied into a forked session "
+                "is recorded once, under the session file that was recorded first."
+            ),
             "parent_uuid": "UUID of the parent transcript event, when known.",
             "model": "Model that served this turn.",
             "input_tokens": "Uncached input tokens for this turn.",
@@ -279,13 +284,13 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         },
     ),
     # Postgres-only, same reasoning as `agnes_turns`/`agnes_extraction_runs`
-    # above: `facts_ingest_runs` landed after the A3 freeze (Alembic revision
+    # above: `graph_ingest_runs` landed after the A3 freeze (Alembic revision
     # 0078, no `src/db.py` ladder step).
     #
     # `filter_kind='admin_only'`, for the same reason as `agnes_extraction_
     # runs`: there is no per-row owner column. `caller` names who triggered
-    # the batch, but `POST /api/facts/ingest` is itself admin-only
-    # (`app/api/facts.py`), so every row's caller is already an admin —
+    # the batch, but `POST /api/graph/ingest` is itself admin-only
+    # (`app/api/graph.py`), so every row's caller is already an admin —
     # scoping "your own" against it would filter admins against each other,
     # not protect analysts from each other. `corpus_ids` names the
     # collections a batch touched, not an owner; building a collection-
@@ -300,13 +305,22 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
     # failure. Admin-only sidesteps that risk entirely: every non-admin
     # caller sees zero rows, admins see every run.
     InternalTable(
+        # DELIBERATELY still `agnes_facts_ingest_runs` after the 2026-09-22
+        # vocabulary alignment renamed the table underneath it. `registry_id`
+        # is what an analyst TYPES IN SQL, and this dataclass has no alias
+        # field — so unlike the REST paths, MCP tools and CLI verbs, a rename
+        # here has no one-release grace available: every saved query, notebook
+        # and data app referencing it would break on the deploy, with no
+        # period in which both spellings work. Where no alias mechanism
+        # exists, stability IS the grace. Rename it only alongside an alias
+        # mechanism, or never.
         registry_id="agnes_facts_ingest_runs",
-        source_table="facts_ingest_runs",
+        source_table="graph_ingest_runs",
         filter_column=None,
         filter_kind="admin_only",
-        display_name="Agnes facts ingest runs",
+        display_name="Agnes graph ingest runs",
         description=(
-            "One row per POST /api/facts/ingest batch — the fact graph's "
+            "One row per POST /api/graph/ingest batch — the node graph's "
             "ingest history, including the real LLM spend ledger "
             "(`llm_usage`). Admin/operator data, not a per-user table — "
             "ingest is admin-only and a run's corpus_ids name collections "
@@ -380,6 +394,10 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
                 "open | awaiting_customer | resolved. awaiting_customer is set by the support "
                 "tracker and means support is waiting on the reporter, not the other way round; "
                 "it is not resolved, so count it with open when asking what is outstanding."
+            ),
+            "external_replies_closed": (
+                "TRUE once the support tracker has closed the report for good: it takes no more "
+                "comments, so a follow-up needs a new report. The tracker sets it together with resolved."
             ),
             "created_by": "Reporter's user id (the row filter).",
             "created_by_email": "Reporter's email for display.",
@@ -485,6 +503,10 @@ def is_internal_table(table_id: str) -> bool:
     return table_id in INTERNAL_TABLES_BY_ID
 
 
+def internal_table_ids() -> tuple[str, ...]:
+    return tuple(INTERNAL_TABLES_BY_ID)
+
+
 # ---------------------------------------------------------------------------
 # RBAC filter resolution
 # ---------------------------------------------------------------------------
@@ -574,7 +596,7 @@ def sample_internal_rows(table: InternalTable, where_clause: str, n: int) -> lis
     ``:token`` in the literal as a bind parameter.
     """
     n = max(1, int(n))
-    sql = f"SELECT * FROM {table.source_table} {where_clause} LIMIT {n}"
+    sql = f"SELECT * FROM {table.source_table} {where_clause} LIMIT {int(n)}"
 
     from src.repositories import use_pg
 
@@ -602,55 +624,19 @@ _TABLE_REF_RE = re.compile(
     re.IGNORECASE,
 )
 
-# DuckDB dollar-quoted string literals: $$...$$ or $tag$...$tag$. Their body
-# can contain single quotes, so they MUST be stripped before the single-quote
-# scanner runs — otherwise a `'` inside a dollar-quoted block desyncs it,
-# blanking the wrong span and hiding a state-table reference from the scanners
-# below while DuckDB still executes it as live SQL.
-_SQL_DOLLAR_QUOTE_RE = re.compile(r"\$(\w*)\$[\s\S]*?\$\1\$")
-
-# DuckDB Postgres-style escape strings: E'...' / e'...' where a backslash
-# escapes the next char (so `E'\''` is the literal `'`). The plain single-quote
-# regex mis-lexes these (it treats the escaped `'` as a real close), so strip
-# them explicitly too. Together with the dollar-quote form these are the known
-# lexer-desync vectors against a regex string-stripper; the PRIMARY defense for
-# non-admin queries is allowlist-by-construction (see
-# _materialized_internal_duckdb_from_duckdb) — this keeps the routing scan and
-# the denylist honest as defense-in-depth.
-#
-# ReDoS note (security audit F5): the body alternation MUST keep its branches
-# mutually exclusive so the regex engine has exactly one way to tokenise every
-# character. The earlier form `(?:\\.|''|[^'])*` let a lone backslash match
-# BOTH `\\.` and `[^']`, so a long run of backslashes produced exponential
-# backtracking and pinned a CPU (single-worker DoS). The `[^'\\]` first branch
-# below can never match a backslash, so `\\.` is the only path for one — linear
-# time. Keep the branches disjoint if you ever edit this.
-_SQL_ESCAPE_STRING_RE = re.compile(r"(?<![A-Za-z0-9_])[eE]'(?:[^'\\]|\\.|'')*'")
-
-# Single-quoted SQL string literals (with `''` escape handling). Stripped
-# before reference detection so a non-admin can't trigger the internal
-# privileged code path by smuggling the alias inside a literal.
-_SQL_STRING_LITERAL_RE = re.compile(r"'(?:''|[^'])*'")
-
-# SQL comments — block `/* … */` and `--` line forms. Stripped so a
-# comment-wrapped table name (`/**/users/**/`) can't slip past the
-# identifier scan downstream.
-_SQL_BLOCK_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
-_SQL_LINE_COMMENT_RE = re.compile(r"--[^\n]*")
-
 
 def _strip_sql_noise(sql: str) -> str:
-    """Strip string literals + block + line comments so the identifier
-    scanners that follow see only structural SQL. Order matters: dollar-quoted
-    and E'' escape strings first (their bodies can contain `'` and would desync
-    the single-quote scanner), then single-quoted literals, then comments.
-    String content is replaced with empty `''` to keep token spacing intact."""
-    s = _SQL_DOLLAR_QUOTE_RE.sub("''", sql)
-    s = _SQL_ESCAPE_STRING_RE.sub("''", s)
-    s = _SQL_STRING_LITERAL_RE.sub("''", s)
-    s = _SQL_BLOCK_COMMENT_RE.sub(" ", s)
-    s = _SQL_LINE_COMMENT_RE.sub(" ", s)
-    return s
+    lexed = duckdb_lex(sql)
+    out: list[str] = []
+    copied = 0
+    for span in lexed.spans:
+        if span.kind == "identifier" or not span.closed:
+            continue
+        out.append(lexed.text[copied : span.start])
+        out.append("''" if span.kind == "literal" else " ")
+        copied = span.end
+    out.append(lexed.text[copied:])
+    return "".join(out)
 
 
 _INTERNAL_ALIAS_NAMES: frozenset[str] = frozenset(t.registry_id.lower() for t in INTERNAL_TABLES)
@@ -921,8 +907,15 @@ def execute_internal_query(
     is_admin: bool,
     sql: str,
     limit: int = 1000,
+    timeout_s: float | None = None,
 ) -> tuple[list[str], list[tuple], bool]:
     """Run a SELECT against per-request-scoped internal views.
+
+    ``timeout_s`` arms the same wall-clock deadline the analytics path uses
+    (:func:`src.query_deadline.arm_query_deadline`) on this statement's own
+    cursor: past it the statement raises ``duckdb.InterruptException``.
+    Interrupting the cursor, not the connection, matters on the admin path,
+    where the connection is the shared system-DuckDB singleton.
 
     Approach: wrap the user SQL in a CTE prefix that defines one
     ``agnes_*`` alias per referenced internal table, each scoped to the
@@ -1042,12 +1035,17 @@ def execute_internal_query(
             if _close is not None:
                 _close()
 
+    from src.query_deadline import arm_query_deadline
+
+    deadline = arm_query_deadline(cursor, timeout_s)
     try:
         rows = cursor.execute(wrapped).fetchmany(limit + 1)
         cols = [d[0] for d in cursor.description] if cursor.description else []
         truncated = len(rows) > limit
         return cols, rows[:limit], truncated
     finally:
+        if deadline is not None:
+            deadline.cancel()
         try:
             _cleanup()
         except Exception:

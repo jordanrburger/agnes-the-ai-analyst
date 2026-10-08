@@ -12,7 +12,8 @@ Key responsibilities:
 - Serve a resized WebP variant when the request carries ``?w=480`` or
   ``?w=960``; any other value (or none) serves the original, unchanged.
 - ``VersionedStaticFiles`` does the same for the ``/static`` mount: immutable
-  only when the request carries the ``?v=`` cache-buster.
+  only when the request carries the ``?v=`` cache-buster. Files under
+  ``spa/assets/`` are content-hashed by Vite and immutable without ``?v=``.
 
 Design constraints:
 - Filenames are content-addressed (SHA256 of bytes), so immutable is safe.
@@ -127,9 +128,17 @@ STATIC_VERSIONED_CACHE_CONTROL: Final = "public, max-age=31536000, immutable"
 STATIC_UNVERSIONED_CACHE_CONTROL: Final = "no-cache"
 
 
+SPA_IMMUTABLE_PREFIX: Final = "spa/assets/"
+
+
 def _has_version_param(query_string: bytes) -> bool:
     """True if the raw ASGI query string carries a ``v`` param (any value)."""
     return "v" in parse_qs(query_string.decode("latin-1"))
+
+
+def _is_immutable(path: str, query_string: bytes) -> bool:
+    """Vite's ``spa/assets/*`` files carry a content hash in the name; everything else needs ``?v=``."""
+    return path.startswith(SPA_IMMUTABLE_PREFIX) or _has_version_param(query_string)
 
 
 class VersionedStaticFiles(StaticFiles):
@@ -143,13 +152,14 @@ class VersionedStaticFiles(StaticFiles):
     so the old cached response is never reused for new bytes. A request
     without ``?v=`` (a stale bookmark, a manual curl) gets only ``no-cache``
     -- it must revalidate every time, since nothing here guarantees the file
-    behind that exact URL hasn't changed.
+    behind that exact URL hasn't changed. Files under ``spa/assets/`` are
+    content-hashed by Vite and immutable without ``?v=``.
     """
 
     async def get_response(self, path: str, scope: Scope) -> Response:
         response = await super().get_response(path, scope)
         if response.status_code in (200, 304):
-            versioned = _has_version_param(scope.get("query_string", b""))
+            versioned = _is_immutable(path, scope.get("query_string", b""))
             response.headers["cache-control"] = (
                 STATIC_VERSIONED_CACHE_CONTROL if versioned else STATIC_UNVERSIONED_CACHE_CONTROL
             )

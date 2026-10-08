@@ -5,6 +5,7 @@ on:
     branches: [main, "feature/**"]
     paths:
       - "clients/macos/**"
+      - "clients/shared/vocabulary.json"
       - ".github/workflows/macos-desktop.yml"
       - "cli/commands/chat.py"
       - "cli/client.py"
@@ -18,6 +19,7 @@ on:
     branches: [main]
     paths:
       - "clients/macos/**"
+      - "clients/shared/vocabulary.json"
       - ".github/workflows/macos-desktop.yml"
       - "cli/commands/chat.py"
       - "cli/client.py"

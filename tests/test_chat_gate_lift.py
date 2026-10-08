@@ -39,6 +39,7 @@ from fastapi.testclient import TestClient
 
 import app.main as main_mod
 from app.roles import Role, reset_roles_cache, role_enabled
+from tests._system_db import migrated_system_db
 
 # ---------------------------------------------------------------------------
 # Group 1: the UVICORN_WORKERS / coordination-backend chat gate
@@ -241,14 +242,10 @@ def _build_isolated_dm_app_state(monkeypatch):
     from datetime import datetime, timezone
     from types import SimpleNamespace
 
-    import duckdb
-
     from app.chat.persistence import ChatRepository
     from app.chat.types import ChatSession
-    from src.db import _ensure_schema
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     conn.execute("INSERT INTO users(id, email, name) VALUES ('uid1', 'bob@example.com', 'Bob')")
     monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
     repo = ChatRepository(conn)
@@ -351,9 +348,6 @@ def test_slack_mention_owned_elsewhere_forwards_without_local_attach(monkeypatch
     the monkeypatched non-async ``send_ephemeral_to_user`` stub. See that
     helper's docstring for the full explanation.
     """
-    import duckdb
-
-    from src.db import _ensure_schema
     from tests.test_slack_bot import _FakeApp, _FakeMgr, _allow_channel, _seed_bound_chat_user
 
     import services.slack_bot.events as ev
@@ -362,8 +356,7 @@ def test_slack_mention_owned_elsewhere_forwards_without_local_attach(monkeypatch
     monkeypatch.setattr(ev.routing, "this_gateway_id", lambda: "gw-A")
     monkeypatch.setattr(ev.routing, "owner_of", lambda chat_id: "gw-B")
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
     _seed_bound_chat_user(conn)
     _allow_channel(conn)
@@ -577,14 +570,10 @@ def _build_api_role_app_state(monkeypatch):
     in-memory DuckDB + ``src.repositories.get_system_db`` redirect)."""
     from types import SimpleNamespace
 
-    import duckdb
-
     from app.chat.config import ChatConfig
     from app.chat.persistence import ChatRepository
-    from src.db import _ensure_schema
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     conn.execute("INSERT INTO users(id, email, name) VALUES ('uid1', 'bob@example.com', 'Bob')")
     monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
     repo = ChatRepository(conn)
@@ -658,9 +647,6 @@ def test_slack_mention_api_role_thin_producer_forwards(monkeypatch, _fresh_coord
     replica, with the mention token stripped before forwarding."""
     from types import SimpleNamespace
 
-    import duckdb
-
-    from src.db import _ensure_schema
     from tests.test_slack_bot import _allow_channel, _seed_bound_chat_user
 
     import services.slack_bot.events as ev
@@ -669,8 +655,7 @@ def test_slack_mention_api_role_thin_producer_forwards(monkeypatch, _fresh_coord
     from app.chat.persistence import ChatRepository
 
     monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
     _seed_bound_chat_user(conn)
     _allow_channel(conn)

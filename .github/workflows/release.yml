@@ -36,7 +36,7 @@ permissions:
 # one for CalVer tags.
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # Cheap gate that replaces the removed `paths-ignore` push filter. GitHub's
@@ -196,7 +196,7 @@ jobs:
           echo "versioned_tag=${TAG}" >> "$GITHUB_OUTPUT"
           # Build id for the CLI version stamp. Deliberately NOT the CalVer N
           # above: N restarts at 1 every month and lives in the hundreds, while
-          # the variant workflows (image-rich, keboola-deploy) have no claimed
+          # the variant workflow (image-rich) has no claimed
           # counter at all. Mixing magnitudes in a PEP 440 local segment breaks
           # ACROSS channels — a CLI installed from one would outrank every
           # later build of another and stop upgrading when its owner switched
@@ -452,6 +452,8 @@ jobs:
         run: |
           # Create empty .env (docker-compose.yml requires env_file: .env, gitignored)
           touch .env
+          # docker-compose.ci.yml mounts this EMPTY dir over /app/config, as on a VM.
+          mkdir -p .ci-host-config
           # Use prod compose (GHCR images) + the Postgres side-car overlay
           # (A1: fresh installs default to it — see docker-compose.postgres.yml)
           # + CI overlay (test secrets).

@@ -32,6 +32,101 @@ def test_run_success_writes_status_and_lkg(monkeypatch, tmp_path):
     assert lkg["sha256"]
 
 
+def test_write_status_preserves_pending_changelog_hint(tmp_path):
+    """`self_upgrade.py::_spawn_windows_deferred_update` stages the pending
+    "what's new" hint before handing off to this helper. `_write_status`
+    must merge into the existing file rather than overwrite it, or the
+    hint is silently lost the moment the deferred install finishes."""
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "upgrade_status.json").write_text(
+        json.dumps(
+            {
+                "last_attempt_ts": 1,
+                "last_outcome": "success",
+                "consecutive_failures": 0,
+                "last_upgrade_from": "0.72.1",
+                "last_upgrade_to": "0.72.2",
+                "changelog_hint_shown": False,
+            }
+        )
+    )
+
+    h._write_status(str(cfg), success=True)
+
+    status = json.loads((cfg / "upgrade_status.json").read_text())
+    assert status["last_outcome"] == "success"
+    assert status["last_upgrade_from"] == "0.72.1"
+    assert status["last_upgrade_to"] == "0.72.2"
+    assert status["changelog_hint_shown"] is False
+
+
+def test_write_status_failure_preserves_hint_and_sets_reason(tmp_path):
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "upgrade_status.json").write_text(
+        json.dumps(
+            {
+                "last_upgrade_from": "0.72.1",
+                "last_upgrade_to": "0.72.2",
+                "changelog_hint_shown": False,
+            }
+        )
+    )
+
+    h._write_status(str(cfg), success=False, reason="verify mismatch")
+
+    status = json.loads((cfg / "upgrade_status.json").read_text())
+    assert status["last_outcome"] == "failure"
+    assert status["last_failure_reason"] == "verify mismatch"
+    assert status["last_upgrade_from"] == "0.72.1"
+    assert status["last_upgrade_to"] == "0.72.2"
+
+
+def test_write_status_success_clears_stale_failure_reason(tmp_path):
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "upgrade_status.json").write_text(json.dumps({"last_failure_reason": "old reason"}))
+
+    h._write_status(str(cfg), success=True)
+
+    status = json.loads((cfg / "upgrade_status.json").read_text())
+    assert "last_failure_reason" not in status
+
+
+def test_write_status_success_clears_warned_at_failures(tmp_path):
+    """A prior failure streak already warned at count 3
+    (`cli.upgrade_status.mark_warned`); a successful deferred install must
+    drop `warned_at_failures` along with `consecutive_failures`, or a LATER,
+    entirely new streak that climbs back to 3 would silently skip its own
+    warning (`should_warn`'s "already warned at this count" check would see
+    the stale value and match)."""
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "upgrade_status.json").write_text(json.dumps({"consecutive_failures": 3, "warned_at_failures": 3}))
+
+    h._write_status(str(cfg), success=True)
+
+    status = json.loads((cfg / "upgrade_status.json").read_text())
+    assert status["consecutive_failures"] == 0
+    assert "warned_at_failures" not in status
+
+
+def test_write_status_failure_preserves_warned_at_failures(tmp_path):
+    """A FAILURE write must not itself clear `warned_at_failures` -- that
+    bookkeeping belongs to `should_warn`/`mark_warned` on the next non-quiet
+    command, not to this helper."""
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "upgrade_status.json").write_text(json.dumps({"consecutive_failures": 3, "warned_at_failures": 3}))
+
+    h._write_status(str(cfg), success=False, reason="still failing")
+
+    status = json.loads((cfg / "upgrade_status.json").read_text())
+    assert status["consecutive_failures"] == 4
+    assert status["warned_at_failures"] == 3
+
+
 def test_run_install_fails_records_failure_reason(monkeypatch, tmp_path):
     monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
     monkeypatch.setattr(h, "_uv_install", lambda wheel, **k: (2, ""))  # never succeeds
@@ -79,7 +174,44 @@ def test_main_parses_args_and_empty_rollback_is_none(monkeypatch):
     monkeypatch.setattr(h, "run", _cap)
     rc = h.main(["1234", "w.whl", "0.72.2", "/cfg", ""])
     assert rc == 0
-    assert seen["args"] == (1234, "w.whl", "0.72.2", "/cfg", None)
+    assert seen["args"] == (1234, "w.whl", "0.72.2", "/cfg", None, "/cfg")
+
+
+def test_main_passes_install_state_dir(monkeypatch):
+    seen = {}
+
+    def _cap(*a):
+        seen["args"] = a
+        return 0
+
+    monkeypatch.setattr(h, "run", _cap)
+    assert h.main(["1234", "w.whl", "0.72.2", "/cfg/profiles/acme", "", "/cfg"]) == 0
+    assert seen["args"] == (1234, "w.whl", "0.72.2", "/cfg/profiles/acme", None, "/cfg")
+
+
+def test_run_writes_shared_state_to_install_state_dir(monkeypatch, tmp_path):
+    sentinel_seen = []
+    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
+
+    def _install(wheel, **k):
+        sentinel_seen.append((tmp_path / "shared" / h._UPDATING_SENTINEL).exists())
+        return (0, "")
+
+    monkeypatch.setattr(h, "_uv_install", _install)
+    monkeypatch.setattr(h, "_installed_version_ok", lambda v: (True, v))
+    wheel = tmp_path / "0.72.2.whl"
+    wheel.write_bytes(b"w")
+    cfg = tmp_path / "profile-cfg"
+    shared = tmp_path / "shared"
+    cfg.mkdir()
+    shared.mkdir()
+    assert h.run(1234, str(wheel), "0.72.2", str(cfg), None, str(shared)) == 0
+    assert sentinel_seen == [True]
+    assert (shared / "last_known_good.json").exists()
+    assert not (cfg / "last_known_good.json").exists()
+    assert (cfg / "upgrade_status.json").exists()
+    assert not (shared / "upgrade_status.json").exists()
+    assert not (shared / h._UPDATING_SENTINEL).exists()
 
 
 def test_main_usage_error_on_missing_args():
@@ -204,3 +336,56 @@ def test_installed_version_ok_exact_match_not_substring(monkeypatch):
     monkeypatch.setattr(h.subprocess, "run",
                         lambda *a, **k: _FakeProc(1, stdout="agnes 0.72.9\n"))
     assert h._installed_version_ok("0.72.9")[0] is False
+
+
+def test_installed_version_ok_accepts_the_wheel_filename_spelling(monkeypatch):
+    monkeypatch.setattr(h.subprocess, "run",
+                        lambda *a, **k: _FakeProc(0, stdout="agnes 1.3.0+2026.09.36912345678\n"))
+    assert h._installed_version_ok("1.3.0+2026.9.36912345678")[0] is True
+    assert h._installed_version_ok("1.3.0+2026.9.36912345679")[0] is False
+    assert h._installed_version_ok("1.3.0")[0] is False
+
+
+def test_installed_version_ok_ignores_trailing_zero_release_parts(monkeypatch):
+    monkeypatch.setattr(h.subprocess, "run",
+                        lambda *a, **k: _FakeProc(0, stdout="agnes 1.3.0.0+2026.9.1\n"))
+    assert h._installed_version_ok("1.3.0+2026.9.1")[0] is True
+    assert h._installed_version_ok("1.3+2026.9.1")[0] is True
+    assert h._installed_version_ok("1.3.1+2026.9.1")[0] is False
+
+
+def test_uv_install_keeps_the_target_venvs_base_python(monkeypatch, tmp_path):
+    venv = tmp_path / "agnes-the-ai-analyst"
+    (venv / "Scripts").mkdir(parents=True)
+    home = tmp_path / "Python312"
+    home.mkdir()
+    (home / "python.exe").write_text("")
+    (venv / "pyvenv.cfg").write_text(f"home = {home}\nimplementation = CPython\nversion_info = 3.12.7\n")
+    monkeypatch.setattr(h, "_venv_python", lambda: str(venv / "Scripts" / "python.exe"))
+    monkeypatch.setattr(h, "_venv_free", lambda py: True)
+    calls = []
+    monkeypatch.setattr(h.subprocess, "run", lambda cmd, **k: calls.append(cmd) or _FakeProc(0, stderr=""))
+    rc, _ = h._uv_install("x.whl", config_dir=str(tmp_path), budget_s=5.0, backoff_s=0.01)
+    assert rc == 0
+    assert calls == [["uv", "tool", "install", "--force", "--python", str(home / "python.exe"), "x.whl"]]
+
+
+def test_uv_install_falls_back_to_the_venvs_version(monkeypatch, tmp_path):
+    venv = tmp_path / "agnes-the-ai-analyst"
+    (venv / "Scripts").mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text(f"home = {tmp_path / 'gone'}\nversion_info = 3.12.7\n")
+    monkeypatch.setattr(h, "_venv_python", lambda: str(venv / "Scripts" / "python.exe"))
+    monkeypatch.setattr(h, "_venv_free", lambda py: True)
+    calls = []
+    monkeypatch.setattr(h.subprocess, "run", lambda cmd, **k: calls.append(cmd) or _FakeProc(0, stderr=""))
+    h._uv_install("x.whl", config_dir=str(tmp_path), budget_s=5.0, backoff_s=0.01)
+    assert calls == [["uv", "tool", "install", "--force", "--python", "3.12", "x.whl"]]
+
+
+def test_uv_install_without_a_readable_venv_does_not_pin(monkeypatch, tmp_path):
+    monkeypatch.setattr(h, "_venv_python", lambda: None)
+    monkeypatch.setattr(h, "_venv_free", lambda py: True)
+    calls = []
+    monkeypatch.setattr(h.subprocess, "run", lambda cmd, **k: calls.append(cmd) or _FakeProc(0, stderr=""))
+    h._uv_install("x.whl", config_dir=str(tmp_path), budget_s=5.0, backoff_s=0.01)
+    assert calls == [["uv", "tool", "install", "--force", "x.whl"]]

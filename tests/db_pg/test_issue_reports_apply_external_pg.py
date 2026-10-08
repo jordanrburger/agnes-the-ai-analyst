@@ -29,6 +29,8 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 #: Deliberately in the PAST rather than "now" or later. One test asserts that
@@ -41,13 +43,12 @@ T0 = datetime(2026, 9, 10, 12, 0, tzinfo=UTC)
 
 @pytest.fixture
 def repo(pg_engine):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     from src.repositories.issue_reports_pg import IssueReportsPgRepository
 
@@ -172,6 +173,33 @@ class TestComments:
         assert rows[0]["external_comment_id"] == "10234"
         assert rows[0]["issue_owner_id"] == "u1"
         assert rows[0]["author_display_name"] == "Support Person (Agnes Support)"
+
+    def test_only_newly_inserted_support_comments_are_returned(self, repo, issue):
+        first = repo.apply_external_change(
+            issue["id"],
+            status="open",
+            external_category=None,
+            external_updated_at=T0,
+            comments=[_comment("1", kind="support"), _comment("2", kind="reporter")],
+        )
+        again = repo.apply_external_change(
+            issue["id"],
+            status="open",
+            external_category=None,
+            external_updated_at=T0 + timedelta(seconds=1),
+            comments=[_comment("1", kind="support"), _comment("2", kind="reporter"), _comment("3", kind="support")],
+        )
+        stale = repo.apply_external_change(
+            issue["id"],
+            status="open",
+            external_category=None,
+            external_updated_at=T0,
+            comments=[_comment("4", kind="support")],
+        )
+
+        assert first["last_new_support_comment_id"] == "1"
+        assert again["last_new_support_comment_id"] == "3"
+        assert stale["last_new_support_comment_id"] is None
 
     def test_author_kind_is_taken_verbatim(self, repo, issue):
         """Never re-derived. The sender classifies identity-first."""

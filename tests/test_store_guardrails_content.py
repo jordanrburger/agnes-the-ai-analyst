@@ -9,8 +9,11 @@ content tier fails even with manifest + security passing.
 from __future__ import annotations
 
 import json
+import random
+import re
 import shutil
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -22,7 +25,6 @@ from src.store_guardrails.content_check import (
     summarize_components,
     summarize_for_preview,
 )
-
 
 _OK_DESC = "Use when validating per-component description guardrails end to end"
 _OK_BODY = "Body content explaining what this component does, when to use it, and the constraints. " * 4
@@ -44,7 +46,9 @@ def _write_skill(plugin_dir: Path, *, description: str = _OK_DESC, body: str = _
     )
 
 
-def _write_agent(plugin_dir: Path, *, name: str = "reviewer", description: str = _OK_DESC, body: str = _OK_BODY) -> None:
+def _write_agent(
+    plugin_dir: Path, *, name: str = "reviewer", description: str = _OK_DESC, body: str = _OK_BODY
+) -> None:
     target = plugin_dir / "agents"
     target.mkdir(parents=True, exist_ok=True)
     (target / f"{name}.md").write_text(
@@ -62,7 +66,9 @@ def _write_plugin_json(plugin_dir: Path, *, description: str = _OK_DESC) -> None
     )
 
 
-def _write_command(plugin_dir: Path, *, name: str = "run", description: str = "Run the test suite and report failures") -> None:
+def _write_command(
+    plugin_dir: Path, *, name: str = "run", description: str = "Run the test suite and report failures"
+) -> None:
     target = plugin_dir / "commands"
     target.mkdir(parents=True, exist_ok=True)
     (target / f"{name}.md").write_text(
@@ -341,6 +347,159 @@ class TestSkillsWalkerSkipsNonMd:
         src = inspect.getsource(_cc._iter_components)
         # The skills section must use the .md filter at the glob layer.
         assert 'rglob("*.md")' in src or "rglob('*.md')" in src, (
-            "skills walker must filter at the glob layer "
-            "(rglob('*.md')) — not stat() every asset under skills/"
+            "skills walker must filter at the glob layer (rglob('*.md')) — not stat() every asset under skills/"
         )
+
+
+# ── linear time: _PLACEHOLDER_TOKEN_RE ──────────────────────────────────────
+
+# Matches the real ceiling (the 1 MiB multipart field limit — neither
+# store.py nor this module caps a description further) rather than the
+# smaller round number used elsewhere: at 100,000 characters, a mutant that
+# forgets to short-circuit once "no closing brace exists at all" is found
+# (rediscovering that fact on every later candidate instead of remembering
+# it) still finishes in well under a second — the O(n) vs O(n^2) gap here
+# only becomes clearly visible at the real input size (measured: the
+# forgetful version takes ~300s at 10,000,000 characters against ~0.5s for
+# this module's implementation).
+_N = 1_000_000
+
+#: One hostile input per unbounded piece of the old
+#: ``\{\{\s*[A-Za-z_][A-Za-z0-9_\-]*[^}]*\}\}`` pattern. The middle character
+#: class is a strict SUBSET of the one after it (every letter/digit/``_``/``-``
+#: is also "not ``}``"), so the two adjacent greedy quantifiers can split a run
+#: of qualifying characters in any of ``len+1`` ways — the classic
+#: ``(a*)(a*)b`` shape — and ``.search()`` retries the whole thing at every
+#: ``{{`` it finds, which a dense run of braces supplies plenty of.
+_HOSTILE_PLACEHOLDER_INPUTS = {
+    "many anchors, brace-dense, never closed": ("{{" * _N, False),
+    "one anchor, long qualifying run, never closed": ("{{" + "a" * _N, False),
+    "many anchors each with a long run, never closed": ("{{a" * (_N // 3), False),
+    "one anchor, long run, then a real close": ("{{" + "a" * _N + "}}", True),
+    "whitespace before the identifier, never closed": ("{{" + " " * _N + "a", False),
+}
+
+
+class TestPlaceholderTokenIsLinear:
+    """``_PLACEHOLDER_TOKEN_RE`` ran on a component's frontmatter description
+    or a ``plugin.json`` description — bounded only by the 1 MiB multipart
+    field limit, since neither ``store.py`` nor this module caps description
+    length on its own. ``re`` holds the GIL for the whole match, so a worker
+    thread does not help."""
+
+    @pytest.mark.parametrize("case", sorted(_HOSTILE_PLACEHOLDER_INPUTS))
+    def test_a_long_run_in_any_position_stays_linear(self, case):
+        from src.store_guardrails.content_check import _has_placeholder_token
+
+        raw, expected = _HOSTILE_PLACEHOLDER_INPUTS[case]
+
+        started = time.monotonic()
+        result = _has_placeholder_token(raw)
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0, f"{case}: {elapsed:.1f}s"
+        assert result is expected, case
+
+
+# ── the replacement reads a string exactly as the regex did ─────────────────
+
+_OLD_PLACEHOLDER_TOKEN_RE = re.compile(r"\{\{\s*[A-Za-z_][A-Za-z0-9_\-]*[^}]*\}\}")
+
+
+def _old_has_placeholder_token(raw: str) -> bool:
+    """Kept HERE, as the oracle the replacement is compared with — never
+    imported from the module under test."""
+    return _OLD_PLACEHOLDER_TOKEN_RE.search(raw) is not None
+
+
+#: A stray, un-paired ``}`` blocks the match outright — ``[^}]*`` cannot step
+#: over it, so there is no backtrack that lets a LATER ``}}`` count instead.
+#: Found by probing rather than by review: a naive replacement that just
+#: looked for "any later `}}`" would accept ``{{x}yz}}``, which the regex
+#: itself refuses.
+_PLACEHOLDER_EDGE_CASES = [
+    "",
+    "{",
+    "{{",
+    "{{}}",
+    "{{ }}",
+    "{{x}}",
+    "{{x }}",
+    "{{ x}}",
+    "{{_x}}",
+    "{{9x}}",
+    "{{-x}}",
+    "{{x}yz}}",
+    "{{x} }}",
+    "{{x}}}",
+    "{{{x}}",
+    "{{{{x}}",
+    "{{x}}{{y}}",
+    "{{x-y_z}}",
+    "{{x\ty}}",
+    "{{x\ny}}",
+    "text {{x}} more",
+    "{{x}}{{",
+    "{{{{}}",
+    "{{}{{x}}",
+    "{{x}{{y}}",
+    "a{b{{c}}d}",
+    "{{a" + " " * 10 + "}}",
+    "{{" + " " * 10 + "a}}",
+    "{{" + " " * 10 + "9}}",
+]
+
+
+class TestPlaceholderTokenReadsExactlyAsTheRegexDid:
+    """Replacing the regex was a change of algorithm, not of behaviour, so
+    the OLD pattern is the oracle: the edge cases above plus seeded random
+    strings over the characters that matter — ``{``, ``}``, a letter, ``_``,
+    a digit, a hyphen, whitespace, and a non-ASCII letter (``re.IGNORECASE``
+    is not set here, so no look-alike folding applies — only plain ASCII
+    ``[A-Za-z_]`` counts as a qualifying first character)."""
+
+    def test_has_placeholder_token_agrees_with_the_regex(self):
+        from src.store_guardrails.content_check import _has_placeholder_token
+
+        rng = random.Random(20260929)
+        alphabet = ["{", "}", "a", "_", "9", "-", " ", "\t", "\n", "É"]
+        fuzz = ["".join(rng.choice(alphabet) for _ in range(rng.randint(0, 25))) for _ in range(20_000)]
+        brace_heavy = [
+            "".join(rng.choice(["{", "}", "a", " "]) for _ in range(rng.randint(0, 40))) for _ in range(20_000)
+        ]
+
+        matched = 0
+        for case in _PLACEHOLDER_EDGE_CASES + fuzz + brace_heavy:
+            expected = _old_has_placeholder_token(case)
+            matched += expected
+            assert _has_placeholder_token(case) == expected, repr(case)
+        assert matched > 500, "the generator stopped producing matches; the comparison proves little"
+
+
+class TestPlaceholderTokenUsesConstantMemory:
+    """A first draft was linear in TIME but not in
+    SPACE — it precomputed one array entry per character of ``raw``, so a
+    190 MB brace-free description (accepted by the ZIP's own 200 MB
+    uncompressed cap; nothing caps a component description on its own)
+    allocated roughly 1.5 GB before returning ``False``. The replacement
+    tracks a single forward-only cursor instead."""
+
+    def test_a_huge_brace_free_input_allocates_no_extra_structure(self):
+        import tracemalloc
+
+        from src.store_guardrails.content_check import _has_placeholder_token
+
+        hostile = "{{" + "a" * 5_000_000  # 5 MB, no closing brace anywhere
+
+        tracemalloc.start()
+        try:
+            result = _has_placeholder_token(hostile)
+            _current, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert result is False
+        # A per-character array would need ~40 MB here (8 bytes/entry). A
+        # generous ceiling catches that regression without pinning an exact
+        # byte count to Python's own bookkeeping.
+        assert peak < 1_000_000, f"peak extra memory was {peak} bytes — looks like an O(n) structure is back"

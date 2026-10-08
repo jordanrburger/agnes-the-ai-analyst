@@ -1,0 +1,101 @@
+import Foundation
+
+/// A three-component CLI version, parsed out of whatever `agnes --version`
+/// prints (Click's default is `agnes, version X.Y.Z`).
+public struct AgnesCLIVersion: Comparable, Equatable, Sendable {
+  public let major: Int
+  public let minor: Int
+  public let patch: Int
+
+  public init(_ major: Int, _ minor: Int, _ patch: Int) {
+    self.major = major
+    self.minor = minor
+    self.patch = patch
+  }
+
+  public init?(_ text: String) {
+    // First `<digits>.<digits>.<digits>` run in the line; a pre-release
+    // suffix is ignored rather than rejected.
+    var digits: [Int] = []
+    var current = ""
+    var started = false
+    for character in text {
+      if character.isNumber {
+        current.append(character)
+        started = true
+      } else if character == ".", started, !current.isEmpty {
+        digits.append(Int(current) ?? 0)
+        current = ""
+      } else if started {
+        if !current.isEmpty { digits.append(Int(current) ?? 0) }
+        if digits.count >= 3 { break }
+        digits = []
+        current = ""
+        started = false
+      }
+    }
+    if !current.isEmpty, digits.count < 3 { digits.append(Int(current) ?? 0) }
+    guard digits.count >= 3 else { return nil }
+    self.init(digits[0], digits[1], digits[2])
+  }
+
+  public static func < (lhs: AgnesCLIVersion, rhs: AgnesCLIVersion) -> Bool {
+    (lhs.major, lhs.minor, lhs.patch) < (rhs.major, rhs.minor, rhs.patch)
+  }
+
+  public var displayText: String { "\(major).\(minor).\(patch)" }
+}
+
+/// Every CLI command this desktop build needs, with the release that
+/// introduced it (spec 8). A surface whose command is missing renders the
+/// "Update the Agnes CLI" state for that surface only — never a blank list
+/// and never a raw CLI usage error.
+public enum CLICommandRequirement: String, CaseIterable, Sendable {
+  case whoami
+  case status
+  case authStatus
+  case libraryList
+  case libraryShow
+  case libraryMutate
+  case libraryUpload
+  case chatSuggestions
+  case chatSessionCommands
+  case chatSessionFiles
+  case chatTranscript
+  case agentCards
+  case search
+}
+
+public enum CLIRequirements {
+  /// The release that ships step 1 of this design (server + CLI, spec 8's
+  /// landing order puts it before this desktop step). Every command below
+  /// arrives together in it; the table stays per-command so a later split
+  /// release only edits one row.
+  public static let step1Release = AgnesCLIVersion(0, 102, 0)
+
+  public static let minimumVersions: [CLICommandRequirement: AgnesCLIVersion] = [
+    .whoami: step1Release,
+    .status: step1Release,
+    .authStatus: step1Release,
+    .libraryList: step1Release,
+    .libraryShow: step1Release,
+    .libraryMutate: step1Release,
+    .libraryUpload: step1Release,
+    .chatSuggestions: step1Release,
+    .chatSessionCommands: step1Release,
+    .chatSessionFiles: step1Release,
+    .chatTranscript: step1Release,
+    .agentCards: step1Release,
+    .search: step1Release,
+  ]
+
+  /// `nil` version (an unreadable `--version`) satisfies nothing: an unknown
+  /// CLI is treated as too old, so the failure is a visible update notice
+  /// rather than a command that errors at the worst moment.
+  public static func isSatisfied(_ command: CLICommandRequirement, by version: AgnesCLIVersion?)
+    -> Bool
+  {
+    guard let version, let minimum = minimumVersions[command] else { return false }
+    return version >= minimum
+  }
+}

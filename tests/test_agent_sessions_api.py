@@ -289,6 +289,27 @@ def test_create_session_chat_disabled_returns_503(env, monkeypatch):
     assert r.json()["detail"]["code"] == "chat_disabled"
 
 
+def test_create_session_at_the_cap_says_how_many_of_how_many(env, monkeypatch):
+    from app.chat.manager import ConcurrencyCapHit
+
+    class CappedManager(FakeManager):
+        async def create_session(self, *, user_email, surface, agent_id=None, **kwargs):
+            raise ConcurrencyCapHit(
+                f"user {user_email} has 5 active sessions; cap = 5", active=5, cap=5, session_ids=("a", "b")
+            )
+
+    _patch_manager(monkeypatch, CappedManager())
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/sessions",
+        json={},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 429
+    detail = r.json()["detail"]
+    assert detail["code"] == "concurrency_cap"
+    assert (detail["open"], detail["cap"], detail["sessions"]) == (5, 5, ["a", "b"])
+
+
 def test_create_session_unknown_slug_returns_404(env, monkeypatch):
     manager = FakeManager()
     _patch_manager(monkeypatch, manager)
@@ -1315,9 +1336,7 @@ def test_the_grace_clock_starts_at_acquisition_not_at_the_first_byte(monkeypatch
     async def _run(anchor_age: float) -> bool:
         lost = asyncio.Event()
         acquired_at = asyncio.get_running_loop().time() - anchor_age
-        task = asyncio.ensure_future(
-            agent_sessions._renew_until_lost("k", "h", lost, acquired_at)
-        )
+        task = asyncio.ensure_future(agent_sessions._renew_until_lost("k", "h", lost, acquired_at))
         try:
             await asyncio.wait_for(lost.wait(), timeout=2)
             return True
@@ -1476,9 +1495,7 @@ def _drive_lease_loss_stream(monkeypatch, manager, *, turn_id, lock_suffix):
 
     async def _drive():
         chunks: list[bytes] = []
-        gen = agent_sessions._event_stream(
-            manager, lock_suffix, StallingSink(), lock_key, lock_holder, turn_id
-        )
+        gen = agent_sessions._event_stream(manager, lock_suffix, StallingSink(), lock_key, lock_holder, turn_id)
         async for chunk in gen:
             chunks.append(chunk)
         return b"".join(chunks)
@@ -2797,3 +2814,86 @@ def test_an_audit_failure_does_not_fail_the_mutation(env, monkeypatch):
 
     assert r.status_code == 202, r.text
     assert manager.cancelled == [sid]
+
+
+# ---------------------------------------------------------------------------
+# artifact-companion sessions are web-only: the agent-session API never drives one
+# ---------------------------------------------------------------------------
+
+
+#: The artifact-bound rows these refusals cover (#2983): a companion, and an
+#: `artifact-discuss` conversation bound to the artifact's chat settings.
+_ARTIFACT_BOUND_ROWS = [
+    pytest.param(
+        "artifact-companion",
+        {"artifact_id": "shr_1", "version": 1, "agent_id": None, "pin_fingerprint": None},
+        id="companion",
+    ),
+    pytest.param(
+        "artifact-discuss",
+        {"kind": "artifact_chat", "artifact_id": "shr_1", "agent_id": None, "pin_fingerprint": None},
+        id="bound_discuss",
+    ),
+]
+
+
+def _mark_companion(
+    monkeypatch,
+    session_id: str,
+    profile: str = "artifact-companion",
+    context: dict | None = None,
+) -> None:
+    """Overlay the PG-only companion columns on the DuckDB harness's row."""
+    if context is None:
+        context = {"artifact_id": "shr_1", "version": 1, "agent_id": None, "pin_fingerprint": None}
+    import dataclasses
+
+    from app.api import agent_sessions
+
+    real_repo = agent_sessions.chat_session_repo
+
+    class _Overlay:
+        def get_session(self, sid):
+            row = real_repo().get_session(sid)
+            if row is not None and sid == session_id:
+                return dataclasses.replace(
+                    row,
+                    profile=profile,
+                    profile_subject_id="shr_1",
+                    profile_context=context,
+                )
+            return row
+
+        def __getattr__(self, name):
+            return getattr(real_repo(), name)
+
+    monkeypatch.setattr(agent_sessions, "chat_session_repo", lambda: _Overlay())
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("post", "/messages", {"input": "hello"}),
+        ("post", "/approvals/appr-1", {"decision": "allow"}),
+        ("post", "/questions/q-1", {"answers": {"k": "v"}}),
+    ],
+)
+@pytest.mark.parametrize(("profile", "context"), _ARTIFACT_BOUND_ROWS)
+def test_a_companion_session_cannot_be_driven_by_the_agent_session_api(
+    env, monkeypatch, method, path, body, profile, context
+):
+    """Ask Agnes phase 2 (B4): a companion exists on the interactive web
+    surface only. Driving it by PAT/token through the agent-session API
+    would let a turn (or an affirmative continuation) bypass the companion's
+    human-in-the-loop posture — refused with the route's own non-leak 404."""
+    session_id = _create_session(env, monkeypatch)
+    manager = FakeManager()
+    _patch_manager(monkeypatch, manager)
+    _mark_companion(monkeypatch, session_id, profile, context)
+
+    r = getattr(env["client"], method)(
+        f"/api/v1/sessions/{session_id}{path}", json=body, headers=_auth(env["owner_token"])
+    )
+    assert r.status_code == 404, r.text
+    assert r.json()["detail"]["code"] == "session_not_found"
+    assert manager.attached == [] and manager.sent_messages == []

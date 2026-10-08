@@ -31,7 +31,7 @@ analyst visibility into that table — ordinary analyst access is entirely
 Data-Package-mediated (`src/rbac.py::can_access_table` / `get_accessible_tables`).
 What a direct `TABLE` grant still does is set the ceiling that **agent
 scoping** (`tables_mode='selected'`, `src/agent_scope_intersection.py::
-compute_agent_intersection`) and **co-session** grant intersection
+resolve_agent_authority`) and **co-session** grant intersection
 (`src/grant_intersection.py::compute_grant_intersection`) narrow against —
 both read `app.auth.access._allowed_ids_for_user(owner_id, 'table')`, a raw
 `resource_grants` lookup that never expands through a Data Package.
@@ -44,7 +44,7 @@ true with the one-agent-model change (`docs/superpowers/plans/
 
 What is true: the data axis resolves to `raw TABLE grants ∪ tables in the
 identity's data packages` (`src/agent_scope_intersection.py`
-`_axis_allowed_ids`, the `base | _package_table_ids(pkgs)` branch). A
+`_owner_ids_for_type`, the `base | _package_table_ids(pkgs)` branch). A
 declared `data_package` scope row stands for its member tables and is
 expanded LIVE per request, so a package edit reaches every agent scoped to
 it without a re-save. The `/agents` builder only ever declares packages,
@@ -84,7 +84,7 @@ table for the visibility half, and forks in two for the row half:
   table has a per-row owner column. A crawl run is keyed on a data-source
   connection (an admin-managed entity with no per-user access model of its
   own); a fact-ingest run is keyed on a set of collections it touched, and
-  the route that creates the row (`POST /api/facts/ingest`) is itself
+  the route that creates the row (`POST /api/graph/ingest`) is itself
   admin-only. Inventing a per-user filter here would claim a scoping
   guarantee the columns cannot back up, so instead every non-admin caller
   gets an unconditional zero-row result — the query still succeeds (the
@@ -206,6 +206,57 @@ actor and any un-share both stay instant. The queue table is Postgres-only
 (A3 ratchet); on a DuckDB-backed instance the approval step is inactive and
 a non-admin's agent share falls back to the pre-C6 instant grant rather than
 failing — see `docs/api-reference.md` → `/api/admin/share-requests`.
+
+### Authoring an app is its own capability, separate from reading one
+
+`data_app` grants a view of ONE existing app. Creating an app, pushing code to
+its repository and deploying it are granted by `data_app_authoring`, a
+singleton capability with one resource id, `data_app_authoring`.
+
+It is separate because the two sides are not the same risk. Opening someone's
+app renders a page; authoring one ends in arbitrary code running in a
+container that holds the app's own `AGNES_TOKEN`, its viewer secret and its
+git credential — so the authoring right is, in practice, code execution under
+the identity that app's queries run as. It used to be carried by every
+authenticated account (TEAG-138 / AGN-001 in the 2026 internal penetration
+test); it is now default-deny, with the `Admin` group short-circuiting as
+everywhere else, and an admin grants it on `/admin/access` under Capabilities.
+
+Six surfaces check it, all of them write paths: `POST /api/data-apps` (hosted
+modes only), `POST /api/data-apps/{slug}/deploy`,
+`POST /api/data-apps/{slug}/git-credential`, `POST /api/data-apps/{slug}/drafts`,
+`PATCH /api/data-apps/{slug}` when it changes `data_identity` (that branch
+redeploys), and `git-receive-pack` on `/data-apps.git/{slug}`
+(`app/api/data_apps_git.py`). Ownership is still required on the five that name
+an app — the capability is an additional condition, never a replacement for the
+owner check — and it is re-read per request, so withdrawing it stops the owner's
+next push rather than waiting for the 24-hour authoring credential they already
+hold to expire. Reading, listing, stopping and deleting an app are not authoring
+and are unchanged, and so is editing a description.
+
+"Withdrawing it" has one move that always works and one that does not always
+apply. **Removing the grant from the group** takes effect on the group's next
+request, whatever the group's source. **Removing the member** only works for a
+membership an admin added: `DELETE /api/admin/groups/{id}/members/{user}` passes
+`require_source='admin'`, so a membership that came from Google or Entra sync
+answers "No admin-managed membership for this user in this group" and stays.
+
+That matters because removing someone from the upstream **Google or Entra** group
+is not immediate either: the local membership snapshot is what gets read, and it
+refreshes on sign-in or on a resync that only runs after an access check has
+already MISSED — so a stale snapshot that still grants is never re-checked. For a
+synced group, the move that bites now is removing the grant.
+
+**What it does not reach: an existing `repo_mode='external'` app.** Its code
+lives in a repository Agnes does not host, and the container clones the branch
+HEAD each time it boots — `deploy` refuses an explicit `sha` with
+`external_repo_sha_unsupported`, because there is no ref for Agnes to pin
+(sha pinning is future work, noted in `app/api/data_apps.py`). Withdrawing the
+capability therefore stops the owner from deploying or re-pointing the app, but
+not from changing what that branch contains and having the next idle-wake pick
+it up. Creating such an app needs the capability, so this reaches only apps
+whose owner held it at the time; an operator who needs it to stop now should
+delete the app rather than rely on the grant.
 
 Governance note for `data_app`, decided deliberately (Devin Review on #1321):
 sharing a hosted app shares its **rendered output**. The app executes under
@@ -419,7 +470,7 @@ whether it is **honored** (mirrored into an Agnes group) or **unhonored**
 | Entra security/M365 group | yes | Transitive membership (`transitiveMembers`), keyed `entra:<object-id>` — the SAME key the Microsoft login-time group sync uses for the same group (`src.entra_identity.entra_group_name`), so the two writers converge on one row. |
 | Direct user role assignment | yes | Resolvable `email`/`mail`/`userPrincipalName`, matched case-insensitively. |
 | `siteUser` | yes, if resolvable | `email`/`mail`, or the claims `loginName`'s trailing segment (`i:0#.f\|membership\|user@example.com`) when they're absent. A Windows-claims login name (`i:0#.w\|domain\user`) has no email and stays unhonored (`kind: "site_user_no_email"`). |
-| SharePoint site group (Owners/Members/Visitors, custom) | only if mapped | Not enumerable through the app-only Graph surface the connector uses. `config.acl_site_group_map` (`{"<displayName>": [agnes_group_id, ...]}`) grants the mapped Agnes group(s) directly — their OWN membership is never read from Graph, so keeping it in sync with the real site group stays the admin's job. `PATCH …/connections/{id}/acl-site-group-map` (`agnes admin sharepoint acl map-site-group <id> --site-group "<name>" --group <agnes_group_id> [--unmap]`, read-modify-write so mapping a second site group never clobbers the first), or the source card's Access panel → **Map site groups…** form. An unmapped one is `kind: "site_group"` in the run's `unhonored` list. |
+| SharePoint site group (Owners/Members/Visitors, custom) | only if mapped | Not enumerable through the app-only Graph surface the connector uses. `config.acl_site_group_map` (`{"<displayName>": [agnes_group_id, ...]}`) grants the mapped Agnes group(s) directly — their OWN membership is never read from Graph, so keeping it in sync with the real site group stays the admin's job. `PATCH …/connections/{id}/acl-site-group-map` (`agnes admin sharepoint acl map-site-group <id> --site-group "<name>" --group <agnes_group_id> [--unmap]`, read-modify-write so mapping a second site group never clobbers the first), or the source card's Access panel → **Map site groups…** form. An unmapped one is `kind: "site_group"` in the run's `unhonored` list. Deleting an Agnes group removes its id from every connection's map (audited as `sharepoint_connection.acl_site_group_map_scrubbed`); should a stale id survive, the sync skips it with a warning and `--unmap` drops the entry. |
 | Sharing link ("specific people" / "people in your org"), anonymous link, external/guest (`#EXT#`), application principal, email-less user | no | Always fail-closed, no mapping mechanism. |
 
 **Roles are not read.** Every honored principal gets read access
@@ -497,6 +548,7 @@ The one editor rule has two deliberate exceptions, both *transposes* rather than
 ```bash
 agnes admin add-user alice@example.com --name "Alice" --invite
 agnes admin reset-password alice@example.com   # setup link for an existing account
+agnes admin set-name alice@example.com "Alice Novak"   # change the display name; `agnes auth set-name` renames yourself
 
 agnes admin group list
 agnes admin group create Engineering --description "Eng team"
@@ -522,7 +574,7 @@ All subcommands authenticate via PAT and exit non-zero on API errors.
 | `/api/admin/groups/{id}` | PATCH / DELETE | rename / delete (system groups read-only) |
 | `/api/admin/groups/{id}/members` | GET / POST | list / add member |
 | `/api/admin/groups/{id}/members/{user_id}` | DELETE | remove (admin-source rows only) |
-| `/api/admin/grants` | GET / POST | list (with `?resource_type=` / `?group_id=`) / create |
+| `/api/admin/grants` | GET / POST | list (with `?resource_type=` / `?group_id=`) / create — `resource_type=artifact` is refused (`422 use_artifact_sharing`): artifacts are shared through `PUT /api/sharing/artifact/{id}` / `agnes artifact share` only ([artifacts.md](artifacts.md)); existing artifact rows still list and delete here |
 | `/api/admin/grants/{id}` | DELETE | delete |
 | `/api/admin/resource-types` | GET | enumerate the StrEnum |
 
@@ -578,7 +630,7 @@ stderr nudge on non-quiet commands once the token is within
 `AGNES_TOKEN_RENEW_DAYS` (default 7 days; `0` disables) of expiring, at
 most once per UTC day. `agnes auth whoami` shows the same expiry
 year-round; `agnes update`'s convergence report carries a `token` stage
-(status `ok` / `renew-soon` / `skipped`) for the same info without ever
+(status `ok` / `renew-soon` / `expired` / `skipped`) for the same info without ever
 prompting from the unattended SessionStart hook. Renewal is just
 `agnes auth login` again — it overwrites the stored token in place.
 
@@ -610,7 +662,8 @@ revoke-token`, or the "Service accounts" section on `/admin/users`):
   PAT-authenticated admin gets a typed 403, preserving the rule that durable
   credentials are only ever minted from an interactive session. The minted
   PAT authenticates on REST/CLI/MCP exactly like a human's, scoped by
-  whatever groups the service account itself belongs to.
+  whatever groups the service account itself belongs to. Like every PAT it
+  expires within 365 days (`--ttl` at most `365d`); rotate it before then.
 - **Deactivate / activate** — the identical `users.active` flip a human
   account gets; `resolve_token_to_user`'s existing `active` check then kills
   every one of its PATs with zero new code. Deactivating an unrelated human

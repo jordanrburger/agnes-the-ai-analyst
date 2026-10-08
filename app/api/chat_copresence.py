@@ -16,11 +16,14 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from app.auth.access import can_access
-from app.auth.dependencies import get_current_user, _get_db
+from app.auth.access import can_access, require_chat_access
+from app.auth.dependencies import _get_db, refuse_driving_another_session
+from app.chat.artifact_chat import is_artifact_bound
 from app.chat.session_principal_guard import deny_principal
 from app.resource_types import ResourceType
 from src.repositories import users_repo
+from src.source_access import session_audience
+from src.source_access.session_origin import inherited_origin
 
 router = APIRouter(prefix="/api/chat", tags=["chat-copresence"])
 
@@ -72,15 +75,12 @@ def _engine_session_id(request: Request):
 async def co_session_messages(
     session_id: str,
     request: Request,
-    user=Depends(get_current_user),
-    conn=Depends(_get_db),
+    user=Depends(require_chat_access),
 ):
     """List messages for a co-session.  Accessible to any live participant
     who STILL holds CHAT access (membership alone is not enough — a revoked
     CHAT grant must take effect immediately, even mid-session)."""
     deny_principal(user)
-    if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
-        raise HTTPException(403, "no chat access")
     repo = _get_repo(request)
     s = repo.get_session(session_id)
     if s is None:
@@ -114,7 +114,7 @@ async def invite(
     session_id: str,
     body: InviteBody,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_chat_access),
     conn=Depends(_get_db),
 ):
     """Fork S0 into a co-session and invite body.invitee_email.
@@ -128,6 +128,14 @@ async def invite(
     s0 = repo.get_session(session_id)
     if s0 is None or s0.user_email != user["email"]:
         raise HTTPException(403, "only the owner can invite")
+    if is_artifact_bound(s0):
+        # An `artifact-companion` transcript — and an artifact-bound Discuss
+        # conversation's (#2983) — is private to the reader who
+        # opened it (Ask Agnes phase 2, B10): no invite and no co-session
+        # conversion, so neither an artifact editor nor a pin owner can
+        # reach another reader's conversation through co-presence. The
+        # explicit "Open in full chat" flow (a NEW session) ships separately.
+        raise HTTPException(status_code=409, detail={"error": "companion_session"})
     inv_row = users_repo().get_by_email_ci((body.invitee_email or "").strip())
     if inv_row is None:
         raise HTTPException(403, "invitee not found or lacks chat access")
@@ -142,6 +150,7 @@ async def invite(
     invitee_email = inv_row["email"]
     if not can_access(inv_user_id, ResourceType.CHAT.value, "chat", conn):
         raise HTTPException(403, "invitee lacks chat access")
+    session_audience.mark_shared(session_id, user["id"])
 
     # SR-8: seed with a summary, never a raw clone.
     from app.chat.copresence_summary import build_intersection_summary
@@ -156,6 +165,7 @@ async def invite(
         invitee_user_id=inv_user_id,
         seed_summary=seed,
         session_id=_engine_session_id(request),
+        origin=inherited_origin(session_id),
     )
 
     from app.chat.audit import write_audit
@@ -175,7 +185,7 @@ async def invite(
 async def join_ticket(
     session_id: str,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_chat_access),
     conn=Depends(_get_db),
 ):
     """Issue a short-lived WS ticket for a live participant of a co-session.
@@ -190,10 +200,12 @@ async def join_ticket(
     participant membership (SR-9), and calls add_sink.
     """
     deny_principal(user)
+    refuse_driving_another_session(request, user, session_id)
     repo = _get_repo(request)
     parts = repo.get_session_participants(session_id)
     if not any(p.user_email == user["email"] and p.left_at is None for p in parts):
         raise HTTPException(403, "not a live participant")
+    session_audience.refuse_if_private(session_id, user["id"])
     from app.api.chat import _issue_ticket
 
     ticket = _issue_ticket(session_id, user["email"])
@@ -214,7 +226,7 @@ async def join_ticket(
 async def leave(
     session_id: str,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_chat_access),
     conn=Depends(_get_db),
 ):
     """Leave a co-session.  Owner leave kills the session; collaborator leave
@@ -256,7 +268,7 @@ async def leave(
 async def fork(
     session_id: str,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_chat_access),
     conn=Depends(_get_db),
 ):
     """Fork a co-session into a private session for the calling participant.
@@ -269,9 +281,13 @@ async def fork(
     parts = repo.get_session_participants(session_id)
     if not any(p.user_email == user["email"] and p.left_at is None for p in parts):
         raise HTTPException(403, "not a participant")
+    source = repo.get_session(session_id)
+    if source is not None and source.user_email != user["email"]:
+        session_audience.refuse_if_private(session_id, user["id"])
     new_id = repo.fork_co_session_to_private(
         source_session_id=session_id,
         owner_email=user["email"],
         session_id=_engine_session_id(request),
+        origin=inherited_origin(session_id),
     )
     return {"session_id": new_id}

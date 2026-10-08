@@ -2,7 +2,7 @@
 observability design §3.5).
 
 There is no jsdom dependency in this repo, so — following the precedent in
-``tests/test_chat_facts_rendering_ui.py`` — this file pins the shipped
+``tests/test_chat_graph_rendering_ui.py`` — this file pins the shipped
 source text rather than executing DOM-building functions: the article that
 gets rated carries ``dataset.turnId`` (stamped from the live frame's
 ``turn_id`` before ``attachMessageActions`` runs, and from a reloaded
@@ -68,7 +68,7 @@ def test_finalize_stamps_turn_id_before_attaching_actions():
 
 def test_render_message_stamps_turn_id_from_the_history_row():
     js = _read(CHAT_JS)
-    fn = _slice(js, "function renderMessage(m)", "\nfunction enhanceTables(root)")
+    fn = _slice(js, "function renderMessage(m)", "\nfunction enhanceTables(")
     assert 'if (m.role === "assistant" && m.turn_id) tailArticle.dataset.turnId = m.turn_id;' in fn
     # Stamped before the actions row renders off it.
     assert fn.index("tailArticle.dataset.turnId = m.turn_id") < fn.index("attachMessageActions(tailArticle")

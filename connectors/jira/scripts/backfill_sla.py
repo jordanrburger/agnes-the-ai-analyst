@@ -3,16 +3,16 @@
 Jira field backfill - fetch the configured refresh fields into existing issues.
 
 One-time migration script that fetches the operator-configured custom fields from
-the Jira API with the primary token (JIRA_EMAIL / JIRA_API_TOKEN) and embeds them
+the Jira API with the primary token (jira.email / the api_token secret) and embeds them
 into existing issue JSON files. The token's account needs whatever read permission
 each field requires (e.g. a JSM Agent licence for SLA fields). The field ids come
-from JIRA_REFRESH_FIELDS (no defaults); discover them with
+from jira.refresh_fields (no defaults); discover them with
 `verify_sla_access --list-fields`.
 
 NOTE: A classic API token uses the site domain URL
 (https://your-org.atlassian.net/rest/api/3/...). A scoped token must use the
 gateway URL (https://api.atlassian.com/ex/jira/{cloud_id}/rest/api/3/...);
-set JIRA_CLOUD_ID to switch to it.
+set jira.cloud_id to switch to it.
 
 Usage:
     # On server:
@@ -27,12 +27,13 @@ Usage:
     # Force re-fetch even if SLA data already present:
     python -m connectors.jira.scripts.backfill_sla --force
 
-Environment variables (loaded from .env):
-    JIRA_DOMAIN - Atlassian site host (e.g. your-org.atlassian.net)
-    JIRA_EMAIL - Email for API authentication
-    JIRA_API_TOKEN - Primary API token (account needs a JSM Agent licence)
-    JIRA_CLOUD_ID - Optional; set only for a scoped token (gateway base URL)
-    JIRA_REFRESH_FIELDS - field ids to refresh (field_id or field_id:column, comma-separated)
+Configuration (read per call from instance.yaml and the vault; the legacy
+JIRA_* environment variables, loaded from .env, are a fallback while a value
+is missing there):
+    jira.domain, jira.email - Atlassian site host and the API token's account
+    vault jira/api_token - API token (`agnes admin jira-secret set api_token`)
+    jira.cloud_id - Optional; set only for a scoped token (gateway base URL)
+    jira.refresh_fields - field ids to refresh (field_id or field_id:column, comma-separated)
     JIRA_DATA_DIR - Directory for raw Jira data (default: /data/src_data/raw/jira)
 """
 
@@ -49,6 +50,7 @@ from pathlib import Path
 import httpx
 from dotenv import load_dotenv
 
+from connectors.jira import config as jira_config
 from connectors.jira.service import refresh_fields
 
 from app.logging_config import setup_logging
@@ -58,12 +60,12 @@ logger = logging.getLogger(__name__)
 
 
 def configured_field_ids() -> list[str]:
-    """Field ids from JIRA_REFRESH_FIELDS (no defaults), resolved at call time."""
+    """Field ids from jira.refresh_fields (no defaults), resolved at call time."""
     return [fid for fid, _ in refresh_fields()]
 
 
 def load_config() -> dict:
-    """Load configuration from environment variables."""
+    """Load the Jira configuration from instance.yaml and the vault, the environment as fallback."""
     # Customer-specific install paths (e.g. /opt/<deployment>/.env) can be
     # injected via the AGNES_ENV_FILE env var without editing this list.
     env_paths = [
@@ -78,22 +80,21 @@ def load_config() -> dict:
             logger.info(f"Loaded environment from {env_path}")
             break
 
-    required = ["JIRA_DOMAIN", "JIRA_EMAIL", "JIRA_API_TOKEN"]
-    missing = [var for var in required if not os.environ.get(var)]
-    if missing:
-        raise ValueError(f"Missing required environment variables: {', '.join(missing)}")
+    settings = jira_config.load_settings()
+    if not settings.is_configured():
+        raise ValueError(jira_config.not_configured_message(settings))
 
-    cloud_id = os.environ.get("JIRA_CLOUD_ID", "")
+    cloud_id = settings.cloud_id
     if cloud_id:
         # Scoped API tokens must use the api.atlassian.com gateway.
         base_url = f"https://api.atlassian.com/ex/jira/{cloud_id}/rest/api/3"
     else:
         # Classic API token: the site domain URL serves the same REST API.
-        base_url = f"https://{os.environ['JIRA_DOMAIN']}/rest/api/3"
+        base_url = f"https://{settings.domain}/rest/api/3"
 
     return {
-        "email": os.environ["JIRA_EMAIL"],
-        "api_token": os.environ["JIRA_API_TOKEN"],
+        "email": settings.email,
+        "api_token": settings.api_token,
         "base_url": base_url,
         "data_dir": Path(os.environ.get("JIRA_DATA_DIR", "/data/src_data/raw/jira")),
         "refresh_fields": configured_field_ids(),
@@ -238,8 +239,8 @@ def main():
     field_ids = configured_field_ids()
     if not field_ids:
         logger.warning(
-            "JIRA_REFRESH_FIELDS is not configured — nothing to backfill. "
-            "Set JIRA_REFRESH_FIELDS to e.g. 'customfield_10328:first_response' to enable."
+            "jira.refresh_fields is not configured — nothing to backfill. "
+            "Set jira.refresh_fields to e.g. 'customfield_10328:first_response' to enable."
         )
         sys.exit(0)
 

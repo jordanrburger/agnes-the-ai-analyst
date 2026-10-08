@@ -26,6 +26,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _MUTES = "/api/admin/semantic-layer/mutes"
@@ -41,13 +43,12 @@ def _iso(delta: timedelta) -> str:
 
 @pytest.fixture
 def repo(pg_engine):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     from src.repositories.semantic_health_mutes_pg import SemanticHealthMutesPgRepository
 
@@ -383,7 +384,7 @@ class TestTheCli:
 
     Under `admin` since #1707 Block 6: every mute endpoint is `require_admin`,
     which the old `agnes semantic-model …` home did not say. The old spelling
-    still runs as a hidden deprecated alias (covered in
+    was a hidden deprecated alias for one release and is gone (pinned in
     `tests/test_cli_semantic_consolidation.py`)."""
 
     def test_mute_then_list_shows_who_and_why(self, state_backend, cli_client_both):

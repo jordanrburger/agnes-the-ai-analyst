@@ -289,6 +289,25 @@ class LlmCallsPgRepository:
         with self._engine.connect() as conn:
             return int(conn.execute(sa.text("SELECT COUNT(*) FROM llm_calls")).scalar() or 0)
 
+    # ------------------------------------------------ per-run spend cap
+
+    def session_cost_usd(self, session_id: str) -> float:
+        """Total priced spend recorded for one chat session.
+
+        The broker's per-run budget check (agent execution profiles, §E of
+        the 2026-09-23 autonomous-coding-agents design) calls this before
+        every completion of a session whose agent sets ``run_budget_usd``,
+        so it is one aggregate over ``idx_llm_calls_session_time`` and
+        nothing more. Rows still buffered in the broker's accumulator are
+        not here yet; the caller adds those.
+        """
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text("SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls WHERE session_id = :s"),
+                {"s": session_id},
+            ).scalar()
+        return float(value or 0)
+
     # ------------------------------------------------ conversation export
 
     def totals_for_sessions(self, session_ids: Sequence[str]) -> dict[str, dict[str, Any]]:

@@ -15,11 +15,6 @@ boot loop (tracked in #221). The other half of this TODO — wiring into
 services/scheduler/__main__.py's JOBS list and exposing an admin endpoint —
 has landed: see the "corporate-memory" job kind in the scheduler and
 POST /api/admin/run-corporate-memory in app/api/admin.py.
-
-Notifications (#1573): when a collection run leaves new items pending
-review, ``_notify_admins_of_pending_items`` below pings every Admin-group
-member's desktop notification channel, gated on
-``corporate_memory.notify_on_new_items`` (default on).
 """
 
 import hashlib
@@ -30,10 +25,11 @@ import re
 import string
 import sys
 import tempfile
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import UTC, datetime
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from app.logging_config import setup_logging
 from app.utils import local_md_filename, uploaded_local_md_dir
@@ -67,7 +63,7 @@ DEDUP_NEAR_DUPLICATE_THRESHOLD = 0.9
 _DEDUP_MIN_TEXT_LENGTH = 20
 
 
-def _normalize_dedup_text(text: Optional[str]) -> str:
+def _normalize_dedup_text(text: str | None) -> str:
     """Casefold, collapse internal whitespace, strip edge punctuation.
 
     Deliberately loose — no stemming, no stopword removal — so it stays
@@ -108,9 +104,9 @@ def _is_duplicate_content(candidate: str, existing: str) -> bool:
 
 def _find_duplicate_in_category(
     content: str,
-    category: Optional[str],
+    category: str | None,
     catalog_items: dict[str, dict],
-) -> Optional[str]:
+) -> str | None:
     """Return the id of a same-category catalog item that ``content``
     duplicates, or ``None``.
 
@@ -132,6 +128,158 @@ def _find_duplicate_in_category(
         if _is_duplicate_content(normalized_candidate, normalized_existing):
             return item_id
     return None
+
+
+_NEGATION_WORDS = frozenset({"not", "no", "never", "without", "none", "nobody", "nothing", "neither", "nor"})
+_TOKEN_PATTERN = re.compile(r"[a-z]+|\d+(?:[.,]\d+)*")
+_CAN_NOT_PATTERN = re.compile(r"\bcan(?:'t|not)\b")
+_WONT_PATTERN = re.compile(r"\bwon't\b")
+_CONTRACTED_NOT_PATTERN = re.compile(r"\b([a-z]+)n't\b")
+_CLAUSE_BOUNDARY_PATTERN = re.compile(r"[;:.!?]\s+|,\s+|\s+(?:and|but|while|whereas)\s+")
+_DOT_THOUSANDS_PATTERN = re.compile(r"\d{1,3}(?:\.\d{3})+")
+_COMMA_THOUSANDS_PATTERN = re.compile(r"\d{1,3}(?:,\d{3})+")
+_MAX_DIFF_TOKENS = 400
+
+
+def _normalize_number(token: str) -> str:
+    if "." in token and "," in token:
+        decimal = "." if token.rfind(".") > token.rfind(",") else ","
+        grouping = "," if decimal == "." else "."
+        token = token.replace(grouping, "").replace(decimal, ".")
+    elif _DOT_THOUSANDS_PATTERN.fullmatch(token) or _COMMA_THOUSANDS_PATTERN.fullmatch(token):
+        return token.replace(".", "").replace(",", "")
+    else:
+        token = token.replace(",", ".")
+    if "." in token:
+        token = token.rstrip("0").rstrip(".")
+    return token
+
+
+def _normalize_token(token: str) -> str:
+    return _normalize_number(token) if token[0].isdigit() else token
+
+
+def _tokens(normalized: str) -> list[str]:
+    expanded = normalized.replace("\u2019", "'")
+    expanded = _CAN_NOT_PATTERN.sub("can not", expanded)
+    expanded = _WONT_PATTERN.sub("will not", expanded)
+    expanded = _CONTRACTED_NOT_PATTERN.sub(r"\1 not", expanded)
+    return [_normalize_token(token) for token in _TOKEN_PATTERN.findall(expanded)]
+
+
+def _changed_tokens(candidate: list[str], existing: list[str]) -> list[str]:
+    changed: list[str] = []
+    matcher = SequenceMatcher(None, candidate, existing, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag != "equal":
+            changed.extend(candidate[i1:i2])
+            changed.extend(existing[j1:j2])
+    return changed
+
+
+def _unbounded_reasons(candidate: list[str], existing: list[str]) -> set[str]:
+    if candidate == existing:
+        return set()
+    differing = (Counter(candidate) - Counter(existing)) + (Counter(existing) - Counter(candidate))
+    return _signal_reasons(list(differing)) or _signal_reasons(candidate + existing)
+
+
+def _chunk_reasons(candidate: list[str], existing: list[str]) -> set[str]:
+    if len(candidate) > _MAX_DIFF_TOKENS or len(existing) > _MAX_DIFF_TOKENS:
+        return _unbounded_reasons(candidate, existing)
+    return _signal_reasons(_changed_tokens(candidate, existing))
+
+
+def _long_text_reasons(candidate_clauses: list[list[str]], existing_clauses: list[list[str]]) -> set[str]:
+    candidate_keys = [tuple(clause) for clause in candidate_clauses]
+    existing_keys = [tuple(clause) for clause in existing_clauses]
+    if len(candidate_keys) > _MAX_DIFF_TOKENS or len(existing_keys) > _MAX_DIFF_TOKENS:
+        return _unbounded_reasons(
+            [token for clause in candidate_keys for token in clause],
+            [token for clause in existing_keys for token in clause],
+        )
+    reasons: set[str] = set()
+    matcher = SequenceMatcher(None, candidate_keys, existing_keys, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag != "equal":
+            reasons |= _chunk_reasons(
+                [token for clause in candidate_keys[i1:i2] for token in clause],
+                [token for clause in existing_keys[j1:j2] for token in clause],
+            )
+    return reasons
+
+
+def _clause_tokens(normalized: str) -> list[list[str]]:
+    clauses = (_tokens(clause) for clause in _CLAUSE_BOUNDARY_PATTERN.split(normalized))
+    return [tokens for tokens in clauses if tokens]
+
+
+def _is_signal(token: str) -> bool:
+    return token in _NEGATION_WORDS or token[0].isdigit()
+
+
+def _signal_reasons(tokens: list[str]) -> set[str]:
+    reasons: set[str] = set()
+    for token in tokens:
+        if token in _NEGATION_WORDS:
+            reasons.add("negation")
+        elif token[0].isdigit():
+            reasons.add("numeric_change")
+    return reasons
+
+
+def _clause_signal_reasons(candidate_clauses: list[list[str]], existing_clauses: list[list[str]]) -> set[str]:
+    if len(candidate_clauses) != len(existing_clauses):
+        return set()
+    reasons: set[str] = set()
+    for candidate_clause, existing_clause in zip(candidate_clauses, existing_clauses):
+        candidate_signals = Counter(filter(_is_signal, candidate_clause))
+        existing_signals = Counter(filter(_is_signal, existing_clause))
+        reasons |= _signal_reasons(
+            list((candidate_signals - existing_signals) + (existing_signals - candidate_signals))
+        )
+    return reasons
+
+
+def _contradiction_reasons(candidate: str, existing: str) -> list[str]:
+    normalized_candidate = _normalize_dedup_text(candidate)
+    normalized_existing = _normalize_dedup_text(existing)
+    if not normalized_candidate or not normalized_existing:
+        return []
+    candidate_clauses = _clause_tokens(normalized_candidate)
+    existing_clauses = _clause_tokens(normalized_existing)
+    if Counter(map(tuple, candidate_clauses)) == Counter(map(tuple, existing_clauses)):
+        return []
+    candidate_tokens = _tokens(normalized_candidate)
+    existing_tokens = _tokens(normalized_existing)
+    if len(candidate_tokens) > _MAX_DIFF_TOKENS or len(existing_tokens) > _MAX_DIFF_TOKENS:
+        reasons = _long_text_reasons(candidate_clauses, existing_clauses)
+    else:
+        reasons = _signal_reasons(_changed_tokens(candidate_tokens, existing_tokens))
+    reasons |= _clause_signal_reasons(candidate_clauses, existing_clauses)
+    return [reason for reason in ("negation", "numeric_change") if reason in reasons]
+
+
+def _find_duplicate_or_contradictions(
+    content: str,
+    category: str | None,
+    catalog_items: dict[str, dict],
+) -> tuple[str | None, list[tuple[str, list[str]]]]:
+    normalized_candidate = _normalize_dedup_text(content)
+    if not normalized_candidate:
+        return None, []
+    contradictions: list[tuple[str, list[str]]] = []
+    for item_id, item in catalog_items.items():
+        if item.get("category") != category:
+            continue
+        existing_content = item.get("content")
+        if not _is_duplicate_content(normalized_candidate, _normalize_dedup_text(existing_content)):
+            continue
+        reasons = _contradiction_reasons(content, existing_content)
+        if not reasons:
+            return item_id, []
+        contradictions.append((item_id, reasons))
+    return None, contradictions
 
 
 # Fields preserved across re-collections when item already exists
@@ -487,7 +635,7 @@ def _process_catalog_response(
     """
     existing_items = existing.get("items", {})
     existing_ids = set(existing_items.keys())
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
 
     result: dict[str, dict] = {}
 
@@ -577,76 +725,6 @@ def check_sensitivity(extractor, item: dict) -> bool:
         return False
 
 
-def _notify_admins_of_pending_items(new_pending_count: int) -> None:
-    """Best-effort desktop notification to every Admin-group member when a
-    collection run leaves new items awaiting review (#1573 finding 2).
-
-    ``new_pending_count`` is the number of ``pending`` rows *this run*
-    inserted into ``knowledge_items`` — never the size of the whole queue,
-    and never a count taken off the catalog file. Two reasons, in that
-    order:
-
-    * The catalog is rebuilt by full refresh on every run, so items an
-      earlier run queued are carried over into ``final_items`` still marked
-      ``pending``; counting those too would re-notify every admin about the
-      entire backlog whenever any watched file changed, and call all of it
-      "new" (which is exactly what the message below says).
-    * The queue admins actually open is ``repo.list_items(statuses=
-      ["pending"])`` on ``/admin/corporate-memory``, i.e. the DB. A count
-      taken off ``final_items`` announces items whose insert failed —
-      sending admins to a queue that does not contain them — and then goes
-      silent on the retry run that finally lands the row, because by then
-      the item is a *preserved* catalog entry rather than a new one.
-
-    The backlog gauge lives in ``stats["items_pending"]`` and the catalog's
-    own new-item count in ``stats["items_pending_new"]``; neither is what
-    gets published here.
-
-    Mirrors ``app.services.sync_notifier.notify_sync_completed``'s fan-out
-    pattern: ``publish_notification`` only reaches a member with a live
-    desktop WebSocket (``app/api/notifications_ws.py``), keyed on
-    ``users.id`` — the same best-aligned-but-unverified channel key
-    documented there. A dropped notification (no live socket, coordination
-    backend down, no Admin group) is an acceptable degradation — the review
-    queue is still there next time an admin opens
-    ``/admin/corporate-memory`` — so this never raises into the caller.
-    """
-    if new_pending_count <= 0:
-        return
-    try:
-        from app.notifications import publish_notification
-        from src.db import SYSTEM_ADMIN_GROUP
-        from src.repositories import user_group_members_repo, user_groups_repo
-
-        admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
-        if not admin_group:
-            return
-        members = user_group_members_repo().list_members_for_group(admin_group["id"])
-        message = (
-            "1 new knowledge item awaiting review"
-            if new_pending_count == 1
-            else f"{new_pending_count} new knowledge items awaiting review"
-        )
-        for member in members:
-            if not member.get("active", True):
-                continue
-            try:
-                publish_notification(
-                    member["id"],
-                    {
-                        "kind": "corporate_memory_pending",
-                        "title": "Corporate Memory review queue",
-                        "message": message,
-                        "new_pending_count": new_pending_count,
-                        "url": "/admin/corporate-memory",
-                    },
-                )
-            except Exception:
-                logger.warning("pending-items notification dropped for admin %s", member.get("id"))
-    except Exception:
-        logger.exception("pending-items notifier failed")
-
-
 def collect_all(dry_run: bool = False) -> dict:
     """Main collection routine using full-refresh approach.
 
@@ -680,6 +758,13 @@ def collect_all(dry_run: bool = False) -> dict:
         "items_db_updated": 0,
         "items_db_errors": 0,
     }
+
+    from app.instance_config import legacy_corporate_memory_enabled
+
+    if not legacy_corporate_memory_enabled():
+        logger.info("corporate_memory_v2 is on; the legacy CLAUDE.local.md collector does not run")
+        stats["skipped"] = True
+        return stats
 
     # Step 1: Check for changes
     has_changes, user_files = _check_for_changes()
@@ -884,7 +969,7 @@ def collect_all(dry_run: bool = False) -> dict:
     updated = {
         "items": final_items,
         "metadata": {
-            "last_collection": datetime.now(timezone.utc).isoformat(),
+            "last_collection": datetime.now(UTC).isoformat(),
             "total_users": stats["users_scanned"],
         },
     }
@@ -958,17 +1043,6 @@ def collect_all(dry_run: bool = False) -> dict:
         stats["items_db_errors"] = errors
         stats["items_pending_queued"] = pending_queued
 
-        # #1573: notify admins that this run queued something new to triage,
-        # unless the instance opted out. Defaults on to match the schema
-        # default. Deliberately items_pending_queued, not items_pending — the
-        # knob is named notify_on_new_items, and re-announcing the standing
-        # backlog on every run is how a notification channel gets muted. An
-        # item is announced exactly once, on the run that inserts its row:
-        # every later run takes the ``update()`` branch and cannot re-count
-        # it, so the muting loop cannot come back through this path either.
-        if governance_config.get("notify_on_new_items", True):
-            _notify_admins_of_pending_items(pending_queued)
-
         # Save user hashes only after DB sync — if every item failed to sync,
         # skip the hash write so the next scheduled run retries rather than
         # treating this run as up-to-date and skipping entirely.
@@ -985,7 +1059,7 @@ def collect_all(dry_run: bool = False) -> dict:
                 USER_HASHES_FILE,
                 {
                     "hashes": current_hashes,
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                    "updated_at": datetime.now(UTC).isoformat(),
                 },
             )
             logger.info("User hashes updated")

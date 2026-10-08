@@ -57,18 +57,59 @@ def mark_journey(user_id: str | None, **flags: bool) -> None:
         log.debug("journey: could not mark %s for %s", sorted(flags), user_id, exc_info=True)
 
 
+def mark_journey_by_email(email: str | None, **flags: bool) -> None:
+    """``mark_journey`` for a caller we know only by email.
+
+    The chat delivery paths carry ``sender_email`` and no user id, and they are
+    the only place that can honestly record "this person asked a question" —
+    see ``first_asked``'s note below. Resolving the id lives here rather than at
+    those call sites so the lookup, and the rule that bookkeeping never breaks
+    the action, stay in one module.
+
+    Costs one email lookup per message until the milestone is set. That is the
+    same bargain ``mark_journey``'s read-before-write already takes, and it
+    stops the moment every flag passed is already true.
+    """
+    if not email or not flags:
+        return
+    try:
+        from src.repositories import users_repo
+
+        # Case-insensitive, the way sign-in provisioning resolves the same
+        # address (app/auth/provisioning.py): a Slack or CLI sender whose email
+        # casing differs from the account row is the same person, and an exact
+        # match left their first question unrecorded (Devin Review on #2523).
+        user = users_repo().get_by_email_ci(email)
+        if user:
+            mark_journey(user.get("id"), **flags)
+    except Exception:  # pragma: no cover - defensive; see module docstring
+        log.debug("journey: could not resolve %s for %s", sorted(flags), email, exc_info=True)
+
+
 #: The checklist's steps, in the order the rail's onboarding card lists them —
 #: a mirror of ``STEP_KEYS`` in ``app/web/static/js/chat_onboarding.js``, and
-#: pinned equal to it by ``tests/test_rail_onboarding_first_paint.py``. Six of
-#: the journey's seven booleans: ``onboarded`` records that the greeting was
-#: shown, and is not a step anyone completes.
+#: pinned equal to it by ``tests/test_rail_onboarding_first_paint.py``.
+#:
+#: THREE, down from six. The cut is the point, not a tidy-up:
+#:
+#: * The old sixth step was ``agent_created`` — authoring an agent — which most
+#:   analysts never do. A checklist whose last step is an advanced action is a
+#:   checklist that reads "5 of 6" forever, and a progress meter that can never
+#:   reach the end is the reason people want the card gone rather than finished.
+#: * Three of the six pointed at ``/library``, and merely ARRIVING there sets
+#:   ``explored_stack`` — so following one step silently ticked another. No two
+#:   steps below share a destination, so that cannot happen again.
+#: * What is left are the three moments that actually make Agnes worth using:
+#:   ask it something, give it something to read, take it where you work.
+#:
+#: The dropped booleans are NOT removed from ``user_journey_state`` and their
+#: call sites still write them. They are simply no longer COUNTED. Nothing is
+#: migrated, no history is lost, and restoring a step is a one-line change here
+#: and in the mirror — which is also why this is the safe direction to try it in.
 JOURNEY_STEP_KEYS: tuple[str, ...] = (
     "first_asked",
-    "explored_stack",
     "stack_setup_done",
-    "catalog_discovered",
     "use_anywhere",
-    "agent_created",
 )
 
 

@@ -1,17 +1,15 @@
 """Unit tests for WelcomeTemplateRepository."""
 
-import duckdb
 import pytest
 
-from src.db import _ensure_schema
 from src.repositories.welcome_template import WelcomeTemplateRepository
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture
 def conn(tmp_path):
     db_path = tmp_path / "system.duckdb"
-    c = duckdb.connect(str(db_path))
-    _ensure_schema(c)
+    c = migrated_system_db(str(db_path))
     yield c
     c.close()
 

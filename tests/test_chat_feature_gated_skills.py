@@ -71,31 +71,47 @@ def test_a_workspace_without_skills_is_not_an_error(tmp_path, monkeypatch):
 def test_every_gated_skill_is_actually_bundled():
     """A typo in the registry key would silently gate nothing at all — the
     prune would look like it ran and the skill would ship anyway."""
-    bundled = Path("app/initial_workspace_default/.claude/skills")
+    bundled_roots = [Path("app/initial_workspace_default/.claude/skills")]
+    bundled_roots.extend(sorted(Path("src/_builtin_marketplace/plugins").glob("*/skills")))
     for skill_name in _FEATURE_GATED_SKILLS:
-        assert (bundled / skill_name).is_dir(), (
+        assert any((root / skill_name).is_dir() for root in bundled_roots), (
             f"{skill_name} is registered as feature-gated but is not a bundled skill — the gate would be a no-op"
         )
 
 
-def test_the_scaffold_path_is_absolute_and_says_where_it_is_not():
-    """Watched live: "sibling of this skill's session workspace" was read as a
-    path relative to the skill directory. The agent ran `ls` against
-    `.claude/skills/agnes-data-apps-extras/scaffolds/` three times, then `find`
-    (refused by the egress/enumeration hook) and `Read` (EISDIR), and never
-    tried `/work/scaffolds/` — where the scaffolds actually are, symlinked in
-    by WORKSPACE_LINK_ENTRIES. The run stalled there.
+def test_the_artifact_skills_are_gated_on_the_artifacts_switch(monkeypatch):
+    from app.chat.workdir import skill_disabled_on_this_instance
 
-    A relative path in a skill is read relative to whatever the reader thinks
-    "here" is. This one is absolute, and says out loud where it is NOT.
-    """
-    skill = Path("app/initial_workspace_default/.claude/skills/agnes-data-apps-extras/SKILL.md")
-    body = skill.read_text(encoding="utf-8")
-    assert "/work/scaffolds/nodejs-dashboard/" in body, "the scaffold path must be absolute"
-    assert "not** inside this skill" in body, "say where it is not — that is the misread that happened"
-    # And the thing it points at has to exist, or the absolute path is just a
-    # more confident way to be wrong.
-    assert Path("app/initial_workspace_default/scaffolds/nodejs-dashboard").is_dir()
+    artifact_skills = ("artifact-collaboration", "artifact-live-data", "artifact-publisher")
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
+    assert all(skill_disabled_on_this_instance(name) for name in artifact_skills)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    assert not any(skill_disabled_on_this_instance(name) for name in artifact_skills)
+
+
+def test_the_agent_wallet_skill_is_gated_on_the_wallet_switch(monkeypatch):
+    from app.chat.workdir import skill_disabled_on_this_instance
+
+    monkeypatch.setattr("app.instance_config.get_value", lambda *a, **k: False)
+    assert skill_disabled_on_this_instance("agent-wallet")
+    monkeypatch.setattr("app.instance_config.get_value", lambda *a, **k: True)
+    assert not skill_disabled_on_this_instance("agent-wallet")
+
+
+def test_the_scaffold_ships_inside_the_skill_directory_and_no_path_is_provider_specific():
+    plugin = Path("src/_builtin_marketplace/plugins/data-app-builder")
+    skill_dir = plugin / "skills" / "agnes-data-apps-extras"
+    assert (skill_dir / "scaffolds" / "nodejs-dashboard" / "package.json").is_file()
+    assert "scaffolds/nodejs-dashboard/" in (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    for path in [skill_dir / "SKILL.md", *sorted((skill_dir / "references").glob("*.md"))]:
+        assert "/work/" not in path.read_text(encoding="utf-8"), path
+    assert not Path("app/initial_workspace_default/scaffolds").exists()
+    assert not Path("app/initial_workspace_default/.claude/skills/agnes-data-apps-extras").exists()
+
+
+def test_the_data_app_create_description_names_no_provider_specific_path():
+    for path in ("app/api/mcp/foundation_tools.py", "cli/mcp/server.py"):
+        assert "/work/scaffolds" not in Path(path).read_text(encoding="utf-8"), path
 
 
 def test_scaffolds_are_linked_into_the_session_workspace():

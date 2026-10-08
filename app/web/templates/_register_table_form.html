@@ -125,6 +125,17 @@
           <p class="ds-drawer__hint">Live access only — leave blank unless the table lives in a different project.</p>
         </div>
 
+        <div class="ds-drawer__field" id="rtfEnforcementField" hidden>
+          <label for="rtfEnforcement">Enforcement</label>
+          <select id="rtfEnforcement" aria-describedby="rtfEnforcementHint">
+            <option value="inherit">Inherit from the connection</option>
+            <option value="service">Service</option>
+            <option value="passthrough">Passthrough</option>
+          </select>
+          <p class="ds-drawer__hint" id="rtfEnforcementHint">Who BigQuery reads these tables as. Inherit follows the BigQuery connection;
+            Service reads as the service account; Passthrough reads as the person asking and allows no synced copy.</p>
+        </div>
+
         <div class="ds-drawer__field" id="rtfCustomQueryField" hidden>
           <label for="rtfCustomQuery" id="rtfCustomQueryLabel">SQL</label>
           <textarea id="rtfCustomQuery" rows="8"></textarea>
@@ -219,8 +230,24 @@
           </div>
         </div>
 
+        {# TEAG-45 Part 1c — Keboola-only refresh-mode choice, shown before
+           the free-text schedule so the wizard's default (`on_change`) is
+           visible and changeable before Register, not just discoverable
+           later in Edit. Non-Keboola connectors never show this field —
+           `_applyModeVisibility` keeps their plain schedule input as-is. #}
+        <div class="ds-drawer__row" id="rtfRefreshModeRow">
+          <div class="ds-drawer__field" id="rtfRefreshModeField">
+            <label for="rtfRefreshMode">Refresh</label>
+            <select id="rtfRefreshMode" onchange="RegisterTableForm.onRefreshModeChange()">
+              <option value="on_change">When the data changes in Keboola</option>
+              <option value="scheduled">On a schedule</option>
+              <option value="manual">Manually only</option>
+            </select>
+            <p class="ds-drawer__hint" id="rtfRefreshModeHint"></p>
+          </div>
+        </div>
         <div class="ds-drawer__row" id="rtfScheduleRow">
-          <div class="ds-drawer__field">
+          <div class="ds-drawer__field" id="rtfSyncScheduleField">
             <label for="rtfSyncSchedule">Sync schedule <span class="ds-drawer__opt">(default every 1h)</span></label>
             <input type="text" id="rtfSyncSchedule" placeholder="every 6h">
           </div>

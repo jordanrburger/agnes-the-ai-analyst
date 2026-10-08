@@ -344,12 +344,17 @@ def test_a_mixed_bare_sweep_hands_the_extractor_only_keboola_rows(tmp_path, monk
     assert "--merge" not in cmds[0]
 
 
-def test_a_pass_omitting_a_remote_sibling_merges(tmp_path, monkeypatch):
-    """End-to-end counterpart of the surface unit test: with a Keboola remote
-    row registered, a bare sweep selects local rows only (`list_local`), so it
-    cannot account for the remote half and must merge. Otherwise the rebuild
-    drops the remote view and the `_remote_attach` row the orchestrator needs
-    to re-ATTACH the extension."""
+def test_a_bare_sweep_now_carries_its_remote_sibling_and_still_prunes(tmp_path, monkeypatch):
+    """#2624: a bare sweep's `table_configs` used to come from `list_local()`
+    alone, which only ever returns `query_mode='local'` rows — so a Keboola
+    `remote` row never reached this pass, and the prune-coverage predicate
+    below (correctly) refused to prune: a pass that cannot see the remote
+    half of the surface must not delete its view. That merge was a symptom,
+    not the fix — with `remote` rows now folded into the bare sweep too, this
+    pass DOES cover the whole surface again, so it prunes exactly like
+    `test_a_full_sweep_still_prunes`, AND the remote row's `kbc` view /
+    `_remote_attach` row are (re)written by this same pass rather than
+    surviving only by not being touched."""
     cmds = _harness(
         tmp_path,
         monkeypatch,
@@ -368,9 +373,8 @@ def test_a_pass_omitting_a_remote_sibling_merges(tmp_path, monkeypatch):
     sync_module._run_sync(tables=None)
 
     assert len(cmds) == 1
-    assert "--merge" in cmds[0], (
-        "a sweep that carries no remote rows still pruned — the remote view and "
-        "`_remote_attach` row would be deleted from the extract"
+    assert "--merge" not in cmds[0], (
+        "a sweep that now carries its remote sibling should prune exactly like any other full sweep"
     )
 
 
@@ -407,6 +411,45 @@ def test_custom_connectors_run_for_a_pass_with_no_keboola_rows(tmp_path, monkeyp
     sync_module._run_sync(tables=["sf_ledger"])
 
     assert ran, "a custom connector was skipped because the pass carried no Keboola rows"
+
+
+def test_custom_connectors_do_not_run_for_a_remote_only_pass(tmp_path, monkeypatch):
+    """Devin review on #2624/#2711 (BUG_..._0003): folding `remote` Keboola
+    rows into `table_configs` (#2624) made `bool(table_configs)` true for a
+    pass with no LOCAL row at all — the custom-connector gate must stay tied
+    to "any local row", exactly as its own comment already says, or a
+    due-only-remote-row sweep launches every mounted custom connector for
+    nothing."""
+    connectors_dir = tmp_path / "custom"
+    (connectors_dir / "acme").mkdir(parents=True)
+    (connectors_dir / "acme" / "extractor.py").write_text("")
+    monkeypatch.setenv("CONNECTORS_DIR", str(connectors_dir))
+
+    ran: list = []
+    _harness(
+        tmp_path,
+        monkeypatch,
+        extra_rows=[
+            dict(
+                id="kbc_live",
+                name="kbc_live",
+                source_type="keboola",
+                query_mode="remote",
+                bucket="in.c-foo",
+                source_table="live",
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        sync_module.subprocess,
+        "run",
+        lambda cmd, **kw: ran.append(cmd) or _CompletedStub(),
+    )
+
+    # A scoped trigger naming ONLY the remote row — no local row in this pass.
+    sync_module._run_sync(tables=["kbc_live"])
+
+    assert ran == [], "a remote-only pass launched a custom connector meant to be driven by a local row"
 
 
 class _CompletedStub:

@@ -3,7 +3,7 @@
 
 PG-only, no DuckDB half to parametrize against (A3 ratchet) -- see
 ``docs/migrations.md`` -> "Adding a PG-only feature". Two layers, mirroring
-``tests/db_pg/test_facts_ingest_pg.py``:
+``tests/db_pg/test_graph_ingest_pg.py``:
 
 * Direct :class:`OntologyDraftsPgRepository` calls -- precise, fast.
 * HTTP round-trips via ``build_seeded_client("pg", ...)`` -- draft CRUD,
@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -24,13 +26,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _repo(pg_engine):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     from src.repositories.ontology_drafts_pg import OntologyDraftsPgRepository
 
@@ -79,7 +80,7 @@ def _auth(token: str) -> dict:
 def _pg_client(tmp_path, monkeypatch, pg_engine):
     from tests.db_pg._parity_sweep_util import build_seeded_client
 
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     return client, admin_token
 

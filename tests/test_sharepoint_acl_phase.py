@@ -12,12 +12,12 @@ Runs entirely against the DuckDB-backed system db, mirroring
 ``system.duckdb`` under a tmp ``DATA_DIR``, the ``sharepoint`` switch on, a
 resolvable-but-never-parsed certificate env var). Reachability is asserted
 at the ``app.auth.access.accessible_collection_ids`` level — the same
-function every read surface (search, neighbors, claims, ``facts_pg.py``'s
+function every read surface (search, neighbors, claims, ``graph_pg.py``'s
 own visibility helpers) calls to resolve a caller's readable collections —
-rather than through a live ``facts_repo()`` search, since that repo is
+rather than through a live ``graph_repo()`` search, since that repo is
 PG-only (A3 ratchet) and this file's other two tests (S7, C9) need no PG at
 all. The claim-visibility form of S1 (an actual seeded claim, read back
-through a real ``facts_repo().search()``/``.claims()`` call) lives
+through a real ``graph_repo().search()``/``.claims()`` call) lives
 separately in ``tests/db_pg/test_sharepoint_acl_phase_pg.py`` — this file's
 S1 proves the mirrored grant exists and is reachable; that file's test
 proves a claim behind it is actually answerable end to end.

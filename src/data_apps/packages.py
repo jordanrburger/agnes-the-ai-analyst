@@ -109,6 +109,45 @@ def missing_package_grants(package_ids: list[str], group_ids: list[str]) -> dict
     return missing
 
 
+def packages_with_row_policy(package_ids: list[str]) -> list[str]:
+    if not package_ids:
+        return []
+    from src.repositories import data_packages_repo, table_registry_repo
+
+    packages = data_packages_repo()
+    registry = table_registry_repo()
+    flagged: list[str] = []
+    for package_id in package_ids:
+        if package_id in flagged:
+            continue
+        for table in packages.list_tables(package_id):
+            row = registry.get(table["id"]) or {}
+            if (row.get("access_policy_sql") or "").strip():
+                flagged.append(package_id)
+                break
+    return flagged
+
+
+def row_policy_hint(rls_package_ids: list[str]) -> str:
+    if not rls_package_ids:
+        return ""
+    return (
+        f" Row-level access policies apply to {', '.join(rls_package_ids)}: in 'owner' identity each viewer "
+        "sees the owner's filtered rows instead of their own. Switch to data_identity='viewer' unless this "
+        "app deliberately shows everyone the same view."
+    )
+
+
+def broad_share_confirmation_detail(package_ids: list[str], hint_lead: str, hint_tail: str) -> dict[str, Any]:
+    rls_package_ids = packages_with_row_policy(package_ids)
+    return {
+        "error": "broad_share_needs_confirmation",
+        "rls_package_ids": rls_package_ids,
+        "hint": hint_lead + row_policy_hint(rls_package_ids) + hint_tail,
+        "data_package_ids": package_ids,
+    }
+
+
 def declared_package_ids_of(row: Mapping[str, Any] | None) -> list[str]:
     """The list of ``data_packages.id`` values a data app declares it is
     built on — ``[]`` for an absent key (DuckDB backend, or a row dict built

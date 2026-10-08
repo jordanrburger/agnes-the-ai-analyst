@@ -116,6 +116,11 @@ class SandboxProvider(Protocol):
         workdir: Path,
         env: dict[str, str],
         argv: list[str],
+        # Agent execution profile's template name. ChatManager passes it only
+        # when a profile set one, so an implementation may omit the keyword;
+        # the docker provider maps it through ``chat.docker_images``, the
+        # kai engine provider ignores it (the engine gets it via its JWT).
+        sandbox_template: str | None = None,
     ) -> SandboxHandle: ...
 
     async def pause(self, handle: SandboxHandle) -> None:

@@ -46,7 +46,7 @@ def _node_run(script: str) -> str:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
-    out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     return out.stdout
 
@@ -71,7 +71,7 @@ def _drawer_slice() -> str:
 #: Stubs for everything the sliced block reaches out to. ``fetchSessionFiles``
 #: captures its listing at call time and only then honours a delay, so a test
 #: can put two fetches in flight and land them out of order.
-_HARNESS_PREAMBLE = """
+_HARNESS_PREAMBLE = r"""
 let currentChatId = null;
 let _drawerIsOpen = false;
 let _nextFiles = () => [];
@@ -91,6 +91,8 @@ function _mkEl() {
   const el = {
     className: "", textContent: "", title: "", href: "", type: "", disabled: false,
     dataset: {}, kids: [],
+    // A deck chip's name is a button that marks itself (chat.js buildFileChip).
+    classList: { add() {}, remove() {}, toggle() {} },
     setAttribute() {}, addEventListener() {}, replaceWith() {},
     appendChild(c) { el.kids.push(c); if (el === _chipRow && c.dataset.path) chipped.push(c.dataset.path); return c; },
     querySelector() { return null; },
@@ -105,12 +107,20 @@ const _bubble = {
 const _article = { querySelector: () => _bubble };
 const document = {
   addEventListener(name, fn) { (_handlers[name] = _handlers[name] || []).push(fn); },
+  // The turn-end handler tells an open deck pane about the chat's decks.
+  dispatchEvent() { return true; },
   querySelectorAll(sel) { return sel.indexOf("msg-assistant") !== -1 ? [_article] : []; },
   createElement() { return _mkEl(); },
 };
 const CSS = { escape: (s) => s };
 function fmtSize(n) { return String(n) + " B"; }
 function showToast() {}
+// Real predicate, duplicated here because it lives outside the sliced block
+// (deck preview island, ADR-FE-7): buildFileChip calls it unconditionally.
+function isDeck(f) { return /\.pptx$/i.test(f.name || f.path || ""); }
+// Stubbed: the island's open call is exercised by tests/test_chat_file_preview_ui.py.
+const deckOpens = [];
+function openDeckPreview(chatId, f, auto) { deckOpens.push([chatId, f.path, !!auto]); return false; }
 const filesListEl = { replaceChildren() { listStatus.push("cleared"); } };
 const filesErrorEl = {};
 const errors = [];
@@ -134,7 +144,11 @@ async function fetchSessionFiles(chatId, { quiet = false } = {}) {
     return { files: [], truncated: false, supported: true, ok: false };
   }
   return {
-    files: paths.map((p) => ({ path: p, name: p.split("/").pop(), size_bytes: 1 })),
+    // A listing entry is a path, or an object when a test needs `modified_at`.
+    files: paths.map((p) => {
+      const f = typeof p === "string" ? { path: p } : p;
+      return { name: f.path.split("/").pop(), size_bytes: 1, ...f };
+    }),
     truncated: false,
     supported: true,
     ok: true,
@@ -430,7 +444,7 @@ def test_an_engine_without_a_files_channel_still_says_so_in_the_drawer():
     assert "if (!supported)" in render_fn
     assert "doesn't expose them yet" in render_fn
     # Every render call site passes the flag through, or the notice is dead code.
-    assert js.count("renderFileList(chatId, files, truncated, supported)") == 3
+    assert js.count("renderFileList(chatId, files, truncated, supported)") == 4
 
 
 def test_open_session_is_the_one_place_that_announces_a_conversation_change():
@@ -445,7 +459,7 @@ def test_open_session_is_the_one_place_that_announces_a_conversation_change():
         "the event must follow the currentChatId assignment it describes"
     )
     # Nowhere else may assign a non-null currentChatId, or the seam has a hole.
-    assert len(re.findall(r"^\s*currentChatId = (?!null)", js, re.M)) == 1
+    assert len(re.findall(r"^\s*currentChatId = (?!null)", js, re.MULTILINE)) == 1
 
 
 def test_sandbox_prompt_tells_the_agent_where_deliverables_go():
@@ -523,9 +537,7 @@ def test_a_long_filename_can_ellipsize_inside_its_chip():
 
     block = _css_block(css, ".cloud-chat-file-chip-label")
     assert "text-overflow: ellipsis" in block, "premise: the label truncates rather than wraps"
-    assert re.search(r"min-width:\s*0", block), (
-        "a flex child needs min-width: 0 or the ellipsis never fires"
-    )
+    assert re.search(r"min-width:\s*0", block), "a flex child needs min-width: 0 or the ellipsis never fires"
     # The chip is itself a flex item of the chips row, with the same
     # content-based min-width floor — which outranks its own max-width: 100%.
     # Without this the LABEL ellipsized and the chip still overflowed the
@@ -534,3 +546,89 @@ def test_a_long_filename_can_ellipsize_inside_its_chip():
         "the chip needs min-width: 0 too, or max-width: 100% loses to its "
         "content-based minimum and it overflows the message bubble"
     )
+
+
+def test_a_deck_saved_again_under_its_path_is_shown_again():
+    """A deck the agent rewrites keeps its path, but its slides changed: the
+    pane opens on it, and the answer that saved it again gets a chip of its own
+    (that answer names it, and the pane may stay shut — closed, or a phone). A
+    deck the turn left alone stays shut and gets nothing."""
+    res = _run_scenario(
+        """
+        currentChatId = "c1";
+        _nextFiles = () => [
+          { path: "outputs/report.pptx", modified_at: "t1" },
+          { path: "outputs/other.pptx", modified_at: "t1" },
+        ];
+        await fire("agnes:session-open", { chatId: "c1", switching: true });
+        await fire("agnes:turn-end");
+        const untouched = deckOpens.length;
+        _nextFiles = () => [
+          { path: "outputs/report.pptx", modified_at: "t2" },
+          { path: "outputs/other.pptx", modified_at: "t1" },
+        ];
+        await fire("agnes:turn-end");
+        process.stdout.write(JSON.stringify({ untouched, deckOpens, chipped }));
+        """
+    )
+    assert res["untouched"] == 0, "a turn that rewrote nothing must not open the pane"
+    assert res["deckOpens"] == [["c1", "outputs/report.pptx", True]]
+    assert res["chipped"] == ["outputs/report.pptx"], "the re-saving answer gets the rewritten deck's chip"
+
+
+def test_a_same_size_rewrite_is_a_new_version_of_the_deck():
+    """A host-backed deck rewritten at the same size: its moved ``modified_at``
+    makes it saved again, and the version the pane keys "closed" on moves too,
+    so a deck the reader closed still opens on its new save."""
+    res = _run_scenario(
+        """
+        currentChatId = "c1";
+        const v1 = { path: "outputs/report.pptx", modified_at: "t1", size_bytes: 100 };
+        const v2 = { path: "outputs/report.pptx", modified_at: "t2", size_bytes: 100 };
+        _nextFiles = () => [v1];
+        await fire("agnes:session-open", { chatId: "c1", switching: true });
+        _nextFiles = () => [v2];
+        await fire("agnes:turn-end");
+        const moved = saveStamp(v1) !== saveStamp(v2);
+        const switched = saveStamp({ ...v1, modified_at: null }) !== saveStamp(v1);
+        process.stdout.write(JSON.stringify({ deckOpens, moved, switched }));
+        """
+    )
+    assert res["deckOpens"] == [["c1", "outputs/report.pptx", True]]
+    assert res["moved"] is True, "the dismissal key must move with a same-size rewrite"
+    # A source switch moves the key too, which is harmless: no open is asked
+    # for without a real new save (test_a_listing_that_switches_source_…).
+    assert res["switched"] is True
+
+
+def test_a_listing_that_switches_source_is_not_a_new_save():
+    """Live engine entries carry no ``modified_at``; the harvested fallback
+    does. A deck that merely moved from one to the other is the same save."""
+    res = _run_scenario(
+        """
+        currentChatId = "c1";
+        _nextFiles = () => [{ path: "outputs/report.pptx", modified_at: null, size_bytes: 100 }];
+        await fire("agnes:session-open", { chatId: "c1", switching: true });
+        _nextFiles = () => [{ path: "outputs/report.pptx", modified_at: "2026-09-29T10:00:00Z", size_bytes: 100 }];
+        await fire("agnes:turn-end");
+        process.stdout.write(JSON.stringify({ deckOpens, chipped }));
+        """
+    )
+    assert res["deckOpens"] == []
+    assert res["chipped"] == []
+
+
+def test_an_engine_listing_without_mtimes_still_notices_a_resaved_deck():
+    """The engine's listing has no ``modified_at``: the size stands in, or a
+    deck the agent saved again would never be shown again."""
+    res = _run_scenario(
+        """
+        currentChatId = "c1";
+        _nextFiles = () => [{ path: "outputs/report.pptx", modified_at: null, size_bytes: 100 }];
+        await fire("agnes:session-open", { chatId: "c1", switching: true });
+        _nextFiles = () => [{ path: "outputs/report.pptx", modified_at: null, size_bytes: 140 }];
+        await fire("agnes:turn-end");
+        process.stdout.write(JSON.stringify({ deckOpens }));
+        """
+    )
+    assert res["deckOpens"] == [["c1", "outputs/report.pptx", True]]

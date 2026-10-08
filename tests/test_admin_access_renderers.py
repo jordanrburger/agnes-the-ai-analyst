@@ -338,6 +338,18 @@ class TestTheTierSentenceIsPerKind:
         assert "cannot opt out" in req
         assert "choice" in avail
 
+    def test_the_head_word_matches_the_column_keys_vocabulary(self):
+        """TCRD-347 item 6: the toast used to open with "Required —"/
+        "Available —" while the tier facet's column key spelled the same
+        tiers "Automatic"/"Optional" — one vocabulary now, sourced from the
+        same WORDS the boot blob sends."""
+        req = _run("OUT = api.tierSentence('data_package', 'required');")
+        avail = _run("OUT = api.tierSentence('data_package', 'available');")
+        assert req.startswith(vocabulary.TIER_AUTOMATIC + " —")
+        assert avail.startswith(vocabulary.TIER_OPTIONAL + " —")
+        assert "Required —" not in req
+        assert "Available —" not in avail
+
 
 class TestARowNamesWhoseThingItIs:
     """U7. A chat file-drop becomes a one-file collection named after the
@@ -685,3 +697,104 @@ class TestTheColumnHeaderHasRowsToHead:
         """The `Admin` case: every row is unactionable here, and each is still
         a row with a kind, a tier and a Manage cell."""
         assert _run('OUT = api.holdingHeadsRows("", "<div class=\\"ax-r\\"></div>");') is True
+
+
+class TestTheCorpusFilePreviewNoteNamesTheTotal:
+    """TCRD-347 item 5. `app/resource_types.py::_corpus_file_blocks` sends
+    `items_total` alongside `items_truncated` on a `corpus_file` block, but
+    the preview note only ever read `items_truncated` — so an admin staring
+    at a truncated file list saw "not every file" with no idea how many
+    files that meant.
+
+    Both call sites that build the note (the bundle-table overview and the
+    "Add" picker's subtitle) live below this file's declarations-only node
+    slice (`_SLICE_END`), so this is a source-level regression pin rather
+    than an executed one — it fails loudly if either call site stops reading
+    `items_total` next to `items_truncated`."""
+
+    def test_bundle_table_note_reads_items_total(self):
+        js = access_js()
+        # The block that computes `truncatedNote` must read `items_total`
+        # from the corpus_file blocks it flags `filesTruncated` from.
+        idx = js.index('if (t.type_key === "corpus_file") {')
+        window = js[idx : idx + 400]
+        assert "items_total" in window
+
+    def test_picker_subtitle_reads_items_total(self):
+        js = access_js()
+        idx = js.index("only a preview is listed")
+        window = js[idx - 400 : idx]
+        assert "items_total" in window
+
+
+class TestMultipleTruncatedCollectionsSumTheirTotals:
+    """Devin review on #2732 (two rounds):
+
+    Round 1 — the first cut of item 5 read `items_total` from the LAST
+    truncated `corpus_file` block only, overwriting rather than summing —
+    with two truncated collections (A: 340 files, B: 100), the note could
+    read "100 total" for a 440-file reality.
+
+    Round 2 — the round-1 fix still filtered the sum to truncated blocks
+    only. The note describes the file count across the WHOLE overview once
+    ANY one collection truncates, so a complete (non-truncated) collection
+    sitting beside a truncated one must still be counted in. Fixture below:
+    A truncated at 340, B complete at 60 files (not truncated) → 400 total,
+    not 340.
+
+    These tests execute the ACTUAL accumulation block lifted verbatim out of
+    `admin_access.js` (not a reimplementation, which could drift from the
+    real code) against a two-block fixture, proving the sum rather than just
+    the presence of `items_total`."""
+
+    _FIXTURE = """
+const blocks = [
+  { items_truncated: true, items_total: 340 },
+  { items_truncated: false, items_total: 60 },
+];
+"""
+
+    def test_bundle_table_note_sums_across_blocks(self):
+        js = access_js()
+        start = js.index('if (t.type_key === "corpus_file") {')
+        # Closing brace of that if-block sits right before the loop's own
+        # closing brace — grab up to the first blank-ish `        }` after it.
+        end = js.index("\n        }\n", start) + len("\n        }")
+        block = js[start:end]
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = f"""
+let filesTotal = null;
+let filesTruncated = false;
+const t = {{ type_key: "corpus_file" }};
+{self._FIXTURE}
+for (const b of blocks) {{
+  {block}
+}}
+console.log(JSON.stringify({{ filesTotal, filesTruncated }}));
+"""
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        result = json.loads(out.stdout)
+        assert result == {"filesTotal": 400, "filesTruncated": True}
+
+    def test_picker_subtitle_sums_across_blocks(self):
+        js = access_js()
+        start = js.index("const truncatedTotal = fileBlocksForTotal.reduce(")
+        end = js.index(");", start) + 2
+        reduce_stmt = js[start:end]
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = f"""
+const fileBlocksForTotal = [
+  {{ items_truncated: true, items_total: 340 }},
+  {{ items_truncated: false, items_total: 60 }},
+];
+{reduce_stmt}
+console.log(JSON.stringify(truncatedTotal));
+"""
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        assert json.loads(out.stdout) == 400

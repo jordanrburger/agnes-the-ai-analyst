@@ -25,7 +25,6 @@ corruption:
 
 from __future__ import annotations
 
-import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -73,7 +72,7 @@ def _quiet_write_path(monkeypatch):
     import app.services.support_sender as sender
 
     monkeypatch.setattr(sender, "post_file", lambda row: sender.SendResult())
-    monkeypatch.setattr(sender, "post_comment", lambda c: sender.SendResult())
+    monkeypatch.setattr(sender, "post_comment", lambda c, **_kw: sender.SendResult())
 
 
 # ---------------------------------------------------------------------------
@@ -127,7 +126,7 @@ def test_reports_are_sent_before_comments(state_backend, seeded_app_both, config
     order: list[str] = []
     monkeypatch.setattr(sender, "post_file", lambda r: order.append("file") or sender.SendResult(external_id="SUP-7"))
     monkeypatch.setattr(
-        sender, "post_comment", lambda cm: order.append("comment") or sender.SendResult(external_id="120388")
+        sender, "post_comment", lambda cm, **_kw: order.append("comment") or sender.SendResult(external_id="120388")
     )
     _make_due()
     _run()
@@ -159,7 +158,7 @@ def test_one_issue_stops_at_its_first_failed_comment(state_backend, seeded_app_b
     sent: list[str] = []
     considered: list[str] = []
 
-    def _fail_the_first(cm):
+    def _fail_the_first(cm, **_kw):
         if cm["id"] == first["id"]:
             return sender.SendResult()  # transient
         sent.append(cm["id"])
@@ -170,9 +169,9 @@ def test_one_issue_stops_at_its_first_failed_comment(state_backend, seeded_app_b
     # refused there, so counting `post_comment` cannot tell the two apart.
     real_deliver = sender.deliver_comment
 
-    def _counting_deliver(cm):
+    def _counting_deliver(cm, **kw):
         considered.append(cm["id"])
-        return real_deliver(cm)
+        return real_deliver(cm, **kw)
 
     monkeypatch.setattr(sender, "post_comment", _fail_the_first)
     monkeypatch.setattr(sender, "deliver_comment", _counting_deliver)
@@ -201,7 +200,7 @@ def test_a_stuck_issue_does_not_hold_up_another(state_backend, seeded_app_both, 
 
     sent: list[str] = []
 
-    def _fail_only_the_stuck_issue(cm):
+    def _fail_only_the_stuck_issue(cm, **_kw):
         if cm["issue_id"] == stuck["id"]:
             return sender.SendResult()
         sent.append(cm["id"])
@@ -330,7 +329,7 @@ def test_one_chatty_stuck_thread_cannot_fill_the_window(state_backend, seeded_ap
 
     sent: list[str] = []
 
-    def _only_the_other_issue_works(cm):
+    def _only_the_other_issue_works(cm, **_kw):
         if cm["issue_id"] == stuck["id"]:
             return sender.SendResult()
         sent.append(cm["id"])
@@ -391,13 +390,17 @@ def test_comments_still_run_when_reports_use_their_whole_slice(state_backend, se
     clock = _Clock()
     monkeypatch.setattr(worker, "time", clock)
 
+    refusals = 0
+
     def _slow_refusal(row):
+        nonlocal refusals
+        refusals += 1
         clock.now += 0.05  # one whole report slice, to the microsecond
         return sender.SendResult()
 
     monkeypatch.setattr(sender, "post_file", _slow_refusal)  # tracker refuses new tickets
     monkeypatch.setattr(
-        sender, "post_comment", lambda cm: sent.append(cm["id"]) or sender.SendResult(external_id="120388")
+        sender, "post_comment", lambda cm, **_kw: sent.append(cm["id"]) or sender.SendResult(external_id="120388")
     )
     # A tiny budget the slow refusals exhaust within the report phase;
     # comments must still get their reserved share.
@@ -407,8 +410,13 @@ def test_comments_still_run_when_reports_use_their_whole_slice(state_backend, se
     result = _run()
 
     assert sent == [reply["id"]], "comments were starved by the report phase"
-    # The report phase really did exhaust its slice — without this the
-    # assertion above could pass on a tick that never filled the window.
+    # The report phase really did exhaust its slice: three reports were
+    # pending and the first refusal spent the whole slice, so the second was
+    # never attempted. Without this the assertion above passes on a tick that
+    # never filled the window. `deadline_reached` cannot stand in for it —
+    # the attachment phase sets it whenever less than one send timeout is
+    # left, which on a 0.1 s budget is always, slice spent or not.
+    assert refusals == 1, f"the report phase did not stop at its slice ({refusals} refusals)"
     assert result["deadline_reached"] is True
 
 
@@ -502,7 +510,7 @@ def test_a_missing_cutover_still_retries_a_comment_on_a_report_that_filed(
 
     # Now the cutover goes away. The comment is still deliverable.
     monkeypatch.delenv("AGNES_SUPPORT_CUTOVER_AT", raising=False)
-    monkeypatch.setattr(sender, "post_comment", lambda c: sender.SendResult(external_id="C-1"))
+    monkeypatch.setattr(sender, "post_comment", lambda c, **_kw: sender.SendResult(external_id="C-1"))
     _make_due()
     result = _run()
     assert result.get("skipped") is None, "the tick must not be skipped over a missing cutover"
@@ -533,7 +541,9 @@ def test_the_comment_phase_stops_at_the_deadline_too(state_backend, seeded_app_b
 
     sent: list[str] = []
     monkeypatch.setattr(
-        sender, "post_comment", lambda cm: sent.append(cm["id"]) or sender.SendResult(external_id=f"1203{len(sent)}")
+        sender,
+        "post_comment",
+        lambda cm, **_kw: sent.append(cm["id"]) or sender.SendResult(external_id=f"1203{len(sent)}"),
     )
 
     # A CONTROLLED clock rather than real sleeps against a real budget. Making

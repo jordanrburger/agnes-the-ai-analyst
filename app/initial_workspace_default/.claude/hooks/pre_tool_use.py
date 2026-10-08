@@ -87,6 +87,37 @@ _host = _agnes_host()
 if _host:
     ALLOWED_HOSTS.add(_host)
 
+
+def _git_broker_hosts() -> set[str]:
+    """Git hosts the runner rewrites through the loopback git broker.
+
+    When the session's agent holds a git credential the runner sets
+    ``AGNES_GIT_BASE`` and a ``url.<base>/<host>/.insteadOf=https://<host>/``
+    rewrite (``app/chat/runner.py::_configure_git_broker_env``), so a
+    ``git clone https://github.com/o/r`` never leaves the sandbox for
+    github.com — it goes to 127.0.0.1. Refusing the command because its text
+    names github.com would refuse the one path the broker exists to serve.
+    Read from the rewrite itself (``GIT_CONFIG_KEY_n``), not a list here, so
+    the hook admits exactly the hosts that are actually rewritten.
+    """
+    import os
+
+    base = (os.environ.get("AGNES_GIT_BASE") or "").strip()
+    if not base:
+        return set()
+    hosts: set[str] = set()
+    prefix = f"url.{base}/"
+    for key, value in os.environ.items():
+        if not key.startswith("GIT_CONFIG_KEY_") or not value.startswith(prefix):
+            continue
+        host = value[len(prefix) :].split("/", 1)[0]
+        if host:
+            hosts.add(host)
+    return hosts
+
+
+ALLOWED_HOSTS.update(_git_broker_hosts())
+
 DESTRUCTIVE_PATHS = ("workspace/snapshots/", "workspace/scripts/")
 DESTRUCTIVE_PREFIXES = ("rm ", "rm\t", "unlink ", "truncate -s 0", "shred ")
 
@@ -126,13 +157,10 @@ DATA_APP_PROMPT_PREFIXES = (
 # Verified against cli/commands/admin_semantic.py + cli/commands/
 # semantic_model.py (Block 6 of #1707 collapsed five command groups into two —
 # "agnes admin semantic-model apply" never existed; the real write command is
-# "agnes semantic-model apply"). The old pre-Block-6 group spellings
-# (admin_semantic_model.py / admin_semantic_source.py / the semantic-model
-# health/mute/mutes/unmute/coverage/feedback-resolve aliases) still execute —
-# hidden, kept for one release, each delegating to the exact same function —
-# so they are listed too; drop them once those alias modules are deleted.
+# "agnes semantic-model apply"). The old pre-Block-6 group spellings were
+# hidden aliases for one release and are gone, so only the current spellings
+# are listed.
 SEMANTIC_LAYER_PROMPT_PREFIXES = (
-    # Canonical (post-Block-6) spellings.
     "agnes semantic-model apply",
     "agnes admin semantic import",
     "agnes admin semantic delete",
@@ -148,19 +176,6 @@ SEMANTIC_LAYER_PROMPT_PREFIXES = (
     "agnes admin semantic coverage tag",
     "agnes admin semantic coverage untag",
     "agnes admin semantic feedback resolve",
-    # Deprecated one-release aliases — same functions, different spelling.
-    "agnes admin semantic-model import",
-    "agnes admin semantic-model detach",
-    "agnes admin semantic-model reattach",
-    "agnes admin semantic-model link-package",
-    "agnes admin semantic-model unlink-package",
-    "agnes admin semantic-source add",
-    "agnes admin semantic-source sync",
-    "agnes semantic-model mute",
-    "agnes semantic-model unmute",
-    "agnes semantic-model coverage tag",
-    "agnes semantic-model coverage untag",
-    "agnes semantic-model feedback resolve",
 )
 
 _ENUM_PREFIXES = ("find /", "ls /home", "ls /etc", "cat /etc/", "cat /proc/")
@@ -890,6 +905,95 @@ def _bare_hosts(toks: list[str]) -> list[str]:
 _MAX_SCAN_CHARS = 100_000
 
 
+_GLOB_OR_BRACE = frozenset("{}*?[")
+_FIND_LEAVES_ITS_ROOTS = frozenset({"-exec", "-execdir", "-ok", "-okdir", "-follow"})
+_MAX_RESOLVED_PATHS = 8
+_MAX_RESOLVED_PATHS_PER_COMMAND = 16
+_MAX_RESOLVED_PATH_CHARS = 1024
+_MAX_RESOLVED_PATH_PARTS = 24
+
+
+def _workdir() -> str:
+    import os
+
+    return os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+
+
+def _without_redirections(toks: list[str]) -> list[str]:
+    kept = []
+    i = 0
+    while i < len(toks):
+        if re.fullmatch(r"\d+", toks[i]) and i + 1 < len(toks) and re.fullmatch(r"&?[<>]{1,3}&?", toks[i + 1]):
+            i += 1
+        elif re.fullmatch(r"\d*&?[<>]{1,3}&?", toks[i]):
+            i += 2
+        else:
+            kept.append(toks[i])
+            i += 1
+    return kept
+
+
+def _quoted_whole(seg: str) -> collections.Counter[str]:
+    lex = shlex.shlex(seg, posix=False)
+    lex.whitespace_split = True
+    lex.commenters = ""
+    try:
+        raw = list(lex)
+    except ValueError:
+        return collections.Counter()
+    return collections.Counter(
+        tok[1:-1]
+        for tok in raw
+        if len(tok) >= 2 and tok[0] in "'\"" and tok[-1] == tok[0] and tok.count(tok[0]) == 2 and "\\" not in tok
+    )
+
+
+def _stays_in_workdir(cmd: str, seg: str, toks: list[str], workdir: str, resolved_so_far: list[str]) -> bool:
+    import os
+
+    if workdir == "/":
+        return False
+    args = _without_redirections(toks[1:])
+    if any("$" in arg for arg in args):
+        return False
+    if toks[0] == "find":
+        expression_at = next(
+            (i for i, arg in enumerate(args) if arg.startswith("-") or arg == "!"),
+            len(args),
+        )
+        listed, expression = args[:expression_at], args[expression_at:]
+        if any(arg in _FIND_LEAVES_ITS_ROOTS for arg in expression):
+            return False
+    else:
+        listed, expression = [arg for arg in args if not arg.startswith("-")], []
+        if any(
+            arg.startswith("--dereference") or (arg.startswith("-") and not arg.startswith("--") and "L" in arg)
+            for arg in args
+        ):
+            return False
+    if not listed or not all(arg.startswith("/") for arg in listed):
+        return False
+    paths = listed + [arg for arg in expression if arg.startswith("/")]
+    if len(paths) > _MAX_RESOLVED_PATHS or any(
+        len(path) > _MAX_RESOLVED_PATH_CHARS or path.count("/") > _MAX_RESOLVED_PATH_PARTS for path in paths
+    ):
+        return False
+    resolved_so_far.extend(paths)
+    if len(resolved_so_far) > _MAX_RESOLVED_PATHS_PER_COMMAND:
+        return False
+    quoted_whole = _quoted_whole(seg)
+    occurrences = collections.Counter(_tokens(seg))
+    for path in paths:
+        if "`" in cmd and any(char.isspace() for char in path):
+            return False
+        if any(char in path for char in _GLOB_OR_BRACE) and quoted_whole[path] < occurrences[path]:
+            return False
+        resolved = os.path.realpath(path)
+        if resolved != workdir and not resolved.startswith(workdir + "/"):
+            return False
+    return True
+
+
 def _scan(cmd: str) -> list[tuple[str, str]]:
     """Collect every (decision, reason) the command trips, across segments."""
     verdicts: list[tuple[str, str]] = []
@@ -961,6 +1065,8 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
         if host not in ALLOWED_HOSTS:
             verdicts.append(("deny", _egress_reason(host)))
 
+    workdir = _workdir()
+    resolved_so_far: list[str] = []
     for seg in _split_segments(cmd):
         toks = _unwrap(_tokens(seg))
         unwrapped_lower = " ".join(toks).lower()
@@ -988,8 +1094,17 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
             )
 
         # Filesystem enumeration outside the workspace
-        if any(unwrapped_lower.startswith(p) for p in _ENUM_PREFIXES):
-            verdicts.append(("deny", "Refusing to enumerate outside the working directory."))
+        if any(unwrapped_lower.startswith(p) for p in _ENUM_PREFIXES) and not _stays_in_workdir(
+            cmd, seg, toks, workdir, resolved_so_far
+        ):
+            verdicts.append(
+                (
+                    "deny",
+                    "Refusing to enumerate outside the working directory. A path inside it must be relative, "
+                    "or absolute and literal: no variable, substitution, glob or backslash escape; "
+                    "quote the whole argument if its name needs it.",
+                )
+            )
 
         # Floor: irreversible destruction
         if toks[0].startswith("mkfs"):
@@ -1067,12 +1182,18 @@ def _decide(payload: dict) -> dict:
     return {"permissionDecision": "allow"}
 
 
+def _hook_output(verdict: dict) -> dict:
+    if verdict.get("permissionDecision") not in ("deny", "ask"):
+        return {}
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", **verdict}}
+
+
 def main() -> None:
     try:
         payload = json.loads(sys.stdin.read() or "{}")
     except json.JSONDecodeError:
         payload = {}
-    sys.stdout.write(json.dumps(_decide(payload)))
+    sys.stdout.write(json.dumps(_hook_output(_decide(payload))))
     sys.stdout.flush()
 
 

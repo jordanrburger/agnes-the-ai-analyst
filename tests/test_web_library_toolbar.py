@@ -236,7 +236,7 @@ def test_files_of_every_format_share_one_files_section(seeded_app):
     text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
     # One merged section, not per-format ones.
     assert 'data-lib-sec="files"' in text
-    assert ">Artifacts<" in text
+    assert ">Files<" in text
     for retired in ("image", "document", "collection", "spreadsheet"):
         assert f'data-lib-sec="{retired}"' not in text
     # The row still says what the file actually is — its format, on the second
@@ -525,7 +525,9 @@ def test_long_category_gets_its_own_search_field(seeded_app):
     assert "function setupCatSearch(cat)" in js
     assert "if (opts.length <= CAT_SEARCH_MIN) return;" in js
     # It narrows the OPTIONS of one category, not the page's rows.
-    assert "e.el.hidden = !hit;" in js
+    # With its own mark, never `hidden` — that attribute is the page's (see
+    # tests/test_filter_toolbar_cat_search.py for the behaviour).
+    assert "e.el.classList.toggle('fbar-menu__opt--miss', !hit);" in js
     # The tally is a count, not part of a name — searching "1" must not match
     # every option on the page.
     assert "'.fbar-menu__opt-text'" in js
@@ -537,7 +539,10 @@ def test_long_category_gets_its_own_search_field(seeded_app):
     # handler close the menu.
     assert "if (e.key === 'Escape' && input.value)" in js
     # Focus outranks the hover grace period — typing must not lose the popover.
-    assert "if (cat.contains(document.activeElement)) return;" in js
+    # Typing in the field is keyboard focus, so the grace period still spares it;
+    # a mouse-clicked category button no longer does (tests/test_schedules_ui_real_user_fixes.py).
+    assert "if (a && cat.contains(a) && isKeyboardFocus(a)) return;" in js
+    assert "if (el.tagName === 'INPUT' && /^(search|text)$/.test(el.type || 'text')) return true;" in js
 
     css = seeded_app["client"].get("/static/css/filter_toolbar.css").text
     # The field stays reachable while its results scroll.

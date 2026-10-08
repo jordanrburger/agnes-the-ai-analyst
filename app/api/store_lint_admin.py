@@ -43,7 +43,76 @@ class LintDismissBody(BaseModel):
     rule_id: str
 
 
-@router.get("/lint-findings")
+class LintFinding(BaseModel):
+    """One ``store_lint_findings`` row, enriched with the entity's name and
+    type so a caller (the React admin page, ``agnes admin store lint-findings``,
+    the MCP tool) never has to look the entity up separately — the legacy
+    Jinja route (``app/web/router.py::store_lint_admin_page``) already did
+    this join server-side before rendering, this just moves it into the API
+    response instead of leaving it Jinja-only."""
+
+    id: str
+    run_id: str
+    entity_id: str
+    entity_name: str
+    entity_type: str
+    rule_id: str
+    severity: str
+    message: str
+    evidence: Dict[str, Any] = {}
+    doc_url: str = ""
+    content_hash: str = ""
+    created_at: datetime | None = None
+
+
+class LintRun(BaseModel):
+    id: str
+    trigger: str
+    started_at: datetime
+    finished_at: datetime | None = None
+    entities_linted: int = 0
+    entities_skipped: int = 0
+    findings_count: int = 0
+
+
+class LintFindingsResponse(BaseModel):
+    findings: list[LintFinding]
+    last_run: LintRun | None = None
+
+
+class LintAuditResult(BaseModel):
+    """``POST /lint-audit``'s three possible shapes, unioned: the self-guard
+    skip (``skipped`` + ``last_run``), the normal completed run, and the
+    failed-to-list-skills branch (adds ``error``, counts all zero)."""
+
+    skipped: bool = False
+    run_id: str | None = None
+    trigger: str | None = None
+    error: str | None = None
+    entities_linted: int = 0
+    entities_skipped: int = 0
+    findings_count: int = 0
+    last_run: LintRun | None = None
+
+
+class LintDismissResult(BaseModel):
+    dismissed: bool
+
+
+def _enrich_finding(f: Dict[str, Any], entities: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """Add ``entity_name``/``entity_type`` to a raw finding dict — the same
+    lookup ``store_lint_admin_page`` does per group, done per finding here so
+    the flat list the API returns still carries what the entity is.
+    ``entities`` is the caller's per-request cache, keyed by entity id."""
+    ent = entities.get(f["entity_id"]) or {}
+    return {
+        **f,
+        "entity_name": ent.get("name") or f["entity_id"],
+        "entity_type": ent.get("type") or "skill",
+    }
+
+
+@router.get("/lint-findings", response_model=LintFindingsResponse)
 async def list_lint_findings(
     include_dismissed: bool = False,
     admin: dict = Depends(require_admin),
@@ -51,8 +120,16 @@ async def list_lint_findings(
     """Every entity's current-generation findings, plus the most recent
     audit run (of any trigger) for the admin UI's "last checked" chip."""
     repo = store_lint_repo()
+    entities_repo = store_entities_repo()
+    findings = repo.all_latest_findings(include_dismissed=include_dismissed)
+    # One lookup per distinct entity, not per finding: several rules can flag
+    # the same skill, and each ``get`` is a database read.
+    entities = {
+        entity_id: entities_repo.get(entity_id) or {}
+        for entity_id in {f["entity_id"] for f in findings}
+    }
     return {
-        "findings": repo.all_latest_findings(include_dismissed=include_dismissed),
+        "findings": [_enrich_finding(f, entities) for f in findings],
         "last_run": repo.last_run(),
     }
 
@@ -198,7 +275,7 @@ def _run_full_audit(trigger: str) -> Dict[str, Any]:
     }
 
 
-@router.post("/lint-audit")
+@router.post("/lint-audit", response_model=LintAuditResult)
 async def run_lint_audit(
     request: Request,
     body: LintAuditBody = LintAuditBody(),
@@ -253,7 +330,7 @@ async def run_lint_audit(
     return result
 
 
-@router.post("/lint-dismiss")
+@router.post("/lint-dismiss", response_model=LintDismissResult)
 async def dismiss_lint_finding(
     body: LintDismissBody,
     admin: dict = Depends(require_admin),

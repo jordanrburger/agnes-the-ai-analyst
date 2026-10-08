@@ -59,6 +59,14 @@ _EXEMPT: dict[str, str] = {
         "/api/webhooks/sharepoint/{connection_id} and /webhooks/jira. See "
         "app/api/support.py::receive_support_changes"
     ),
+    "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}": (
+        "signed download link for a reporter's file over the support transport's "
+        "attachment cap, followed from the support tracker by someone with no account "
+        "on this instance. Admission is an HMAC-SHA256 signature over the report, the "
+        "upload and the expiry (30 days), compared in constant time before any "
+        "repository is resolved; bad, expired and deleted all answer 404; served as an "
+        "attachment only; audit-logged. See app/api/issues.py::download_linked_upload"
+    ),
     "/api/version": "build/version info — public, no secrets (app/api/health.py)",
     "/api/sync/status": (
         "public sync-in-flight probe used by the host auto-upgrade cron to avoid "
@@ -86,6 +94,17 @@ _EXEMPT: dict[str, str] = {
         "page instead of a raw 401 JSON body (same pattern as "
         "/api/initial-workspace.zip; Devin Review on #1130)"
     ),
+    "/api/source-credentials/{connection}/connect": (
+        "browser landing page starting the per-user source OAuth connect flow — "
+        "Depends(get_optional_user) plus a manual redirect-to-/login with next= "
+        "back to this URL, same pattern as /api/mcp/sources/{source_id}/oauth/authorize"
+    ),
+    "/api/source-credentials/callback": (
+        "browser landing page Google redirects to after consent — "
+        "Depends(get_optional_user); the flow is bound by the signed state and a "
+        "single-use nonce owned by the signed-in user, every outcome a 303 to "
+        "/me/connections (app/api/source_credentials.py)"
+    ),
     "/api/data-apps/{slug}/readiness": (
         "authenticates INSIDE the handler via the proxy's own resolver "
         "(app/api/data_apps_proxy.py::_resolve_proxy_caller) rather than a "
@@ -102,6 +121,15 @@ _EXEMPT: dict[str, str] = {
         "uses Depends(get_optional_user) plus a manual 401/redirect check in the "
         "handler body (not a Depends-chain auth dependency) so an anonymous browser "
         "hit can redirect to /login instead of only ever raising a raw 401"
+    ),
+    "/api/v1/triggers/{trigger_id}/fire": (
+        "inbound agent-trigger receiver — an external system (a code host, a "
+        "ticket tracker, a script) is the caller, so there is no session/PAT to "
+        "require. Admission is the delivery's HMAC signature under THIS "
+        "trigger's own secret, compared with hmac.compare_digest on bytes in "
+        "src/agent_triggers.py, plus the agents.inbound_triggers.enabled gate "
+        "(404 when off, default off). Same webhook class as the Slack and "
+        "SharePoint receivers. See app/api/agent_triggers.py::fire_trigger"
     ),
     "/api/webhooks/sharepoint/{connection_id}": (
         "Microsoft Graph change-notification receiver — Graph is the caller, so "
@@ -152,6 +180,8 @@ def _is_authenticated(dependant, recognized_calls, seen=None) -> bool:
             return True
         if getattr(call, "__qualname__", "").startswith("require_resource_access.<locals>"):
             return True
+        if getattr(call, "__qualname__", "").startswith("require_artifact_level.<locals>"):
+            return True
         if _is_authenticated(sub, recognized_calls, seen):
             return True
     return False
@@ -174,6 +204,7 @@ def test_all_routes_authenticated():
     """
     from app.api.broker import require_broker_ticket
     from app.api.kai import _require_session_credential
+    from app.api.otlp import require_otlp_principal
     from app.auth.access import require_admin
     from app.auth.dependencies import get_current_user, require_session_token
 
@@ -183,6 +214,7 @@ def test_all_routes_authenticated():
         require_session_token,
         require_broker_ticket,
         _require_session_credential,
+        require_otlp_principal,
     )
 
     offenders = []

@@ -206,6 +206,28 @@ def test_the_slack_sink_strips_the_next_actions_trailer_on_both_post_paths():
 # ── tool labels: a reader-facing verb, never a raw tool id ───────────────────
 
 
+def test_wallet_tool_labels_say_what_the_agent_does():
+    js = _read(CHAT_JS)
+    fn = js[js.index("const _TOOL_LABELS") : js.index("function renderApprovalRequest")]
+    tools = [
+        "mcp__agnes__wallet_discover",
+        "mcp__agnes__wallet_paid_fetch",
+        "mcp__agnes__wallet_status",
+        "mcp__agnes-wallet__wallet_discover",
+        "mcp__agnes-wallet__paid_fetch",
+        "mcp__agnes-wallet__wallet_status",
+    ]
+    script = fn + f"\nprocess.stdout.write(JSON.stringify({json.dumps(tools)}.map((t) => _toolLabel(t, {{}}))));\n"
+    assert json.loads(_node_run(script)) == [
+        "Search paid services (x402 catalog)",
+        "Buy with company wallet",
+        "Check my spending budget",
+        "Search paid services (x402 catalog)",
+        "Buy with company wallet",
+        "Check my spending budget",
+    ]
+
+
 def test_tool_label_executable():
     js = _read(CHAT_JS)
     fn = js[js.index("const _TOOL_LABELS") : js.index("function renderApprovalRequest")]
@@ -391,7 +413,7 @@ def test_a_tabular_result_that_arrived_as_text_still_becomes_a_table():
     query` over **Bash**, whose stdout is a string, so the object-shaped check
     never saw it and a 400-row answer rendered as one line of JSON in a
     paragraph. The preview now tests the payload AS AN OBJECT, parsing a string
-    first — through the SAME `_asToolResultObject` the fact_claims route uses,
+    first — through the SAME `_asToolResultObject` the graph_claims route uses,
     not a second near-copy of it.
 
     Narrow by construction: parsing decides nothing on its own. Only a payload
@@ -588,19 +610,32 @@ def test_streaming_renders_markdown_not_textcontent():
     assert "_scheduleStreamRender()" in body
     # The PER-PAINT path only: _flushStreamingTail/_resetStreamingState run
     # once at close-out and legitimately finish the bubble — the throttled
-    # painter is what must stay light.
-    stream = js[js.index("function _renderStreamingMarkdown") : js.index("function _flushStreamingTail")]
+    # painter is what must stay light. Since #2951 the painter is the block
+    # sealer (_paintStreamingBody and its helpers, declared just above
+    # _scheduleStreamRender) plus _renderStreamingMarkdown itself.
+    stream = js[js.index("// ---------- Block sealing") : js.index("function _flushStreamingTail")]
+    assert "function _paintStreamingBody" in stream
     assert "renderAnswerMarkdown(" in stream, "streaming and finalize must share the pipeline"
+    assert "marked.parse" not in stream, "every markdown→HTML step goes through renderMarkdownSafe"
     assert "renderMermaidBlocks" not in stream, "no mermaid on partial content"
     assert "enhanceCodeBlocks" not in stream, "heavy enhancement waits for finalize"
     # The LIGHT table pass is the exception (TCRD-288): marked's bare <table>
     # has no border, no padding and a centered bold header, so without it a
-    # streamed table looked like a different widget until finalize.
-    assert "enhanceTables(currentAssistantBody)" in stream, "a streamed table is styled while it grows"
+    # streamed table looked like a different widget until finalize. Both the
+    # sealing path (each rendered chunk) and the kill-switch path (the whole
+    # body) must run it.
+    assert "enhanceTables(box)" in stream, "a streamed block is styled as it is sealed"
+    assert "enhanceTables(body)" in stream, "the kill-switch path styles the table while it grows"
+    # The sealed prefix survives a paint only because the full repaints
+    # invalidate the cache; a full repaint that forgot would leave stale
+    # sealed-node counts describing a bubble that was rebuilt under them.
     flush = js[js.index("function _flushStreamingTail") : js.index("function _resetStreamingState")]
     assert "enhanceTables(currentAssistantBody)" in flush, (
         "the full-text flush replaces the DOM — a cancelled/error frame must not un-style the table"
     )
+    assert "_sealBody = null" in flush, "the flush repaint must drop the seal cache"
+    fin = js[js.index("function finalizeAssistantMessage") : js.index("// ---------- Inline tool-call blocks")]
+    assert "_sealBody = null" in fin, "finalize repaints the whole bubble and must drop the seal cache"
 
 
 def test_finalize_clears_the_stream_timer():
@@ -752,6 +787,61 @@ def test_transcript_export_keeps_the_raw_tool_id():
     assert "${call.label} (${call.tool})" in export
     card = js[js.index("function _buildToolCard") : js.index("function renderToolCallStart")]
     assert "name.title = tool" in card, "the rendered card's tooltip carries the raw id (both paths)"
+
+
+def test_last_sealable_boundary_keeps_a_list_item_paragraph_in_its_list():
+    """A loose list item's next paragraph is indented to the item's content
+    column — two spaces under `- `, three under `1. ` — not to four. Sealing
+    at the blank line before it parses the paragraph on its own and paints it
+    OUTSIDE its list for the rest of the stream (review on #2951). While a
+    list is open the splitter treats one-to-three spaces as a continuation:
+    the cost of the other misread is only a later seal. Under plain prose it
+    does not — an answer written as indented paragraphs would otherwise never
+    seal at all (review on #2999). The inputs end right after the continuation
+    line, as the stream does mid-answer — once a column-0 line follows, every
+    rule agrees on the final cut and the misread is invisible."""
+    js = _read(CHAT_JS)
+    fn = js[js.index("const _FENCE_LINE_RE") : js.index("function _appendRenderedBlocks")]
+    cases = {
+        "two_space_bullet": "- First paragraph\n\n  Second paragraph\n",
+        "three_space_ordered": "1. First\n\n   Second paragraph\n\n2. Next item\n",
+        "nested_marker": "- item\n\n  - nested\n",
+        "indented_code": "Prose.\n\n    code line\n",
+        "column_zero_after_list": "- a\n\n  b\n\nOutside\n",
+        "plain_paragraphs": "One.\n\nTwo.\n\nThree\n",
+        "blank_inside_fence": "```sql\nSELECT 1\n\nFROM t\n```\n\nAfter\n",
+        "indented_prose": "  One.\n\n  Two.\n\n  Three\n",
+        "list_then_prose_then_indented": "- a\n\n  b\n\nOutside\n\n  Indented\n",
+        "marker_after_prose": "Prose.\n\n- first item\n\n  its paragraph\n",
+        "space_tab_in_list": "- a\n\n  \tcode\n",
+        "space_tab_under_prose": "Prose.\n\n  \tcode\n",
+    }
+    script = (
+        fn
+        + f"\nprocess.stdout.write(JSON.stringify(Object.fromEntries(Object.entries({json.dumps(cases)}).map(([k, v]) => [k, _lastSealableBoundary(v, 0)]))));\n"
+    )
+    res = json.loads(_node_run(script))
+    c = cases
+    assert res["two_space_bullet"] == 0, "a two-space continuation paragraph must stay in its `- ` item"
+    assert res["three_space_ordered"] == 0, "a three-space paragraph stays in its `1. ` item; `2.` continues the list"
+    assert res["nested_marker"] == 0
+    assert res["indented_code"] == 0
+    assert res["column_zero_after_list"] == c["column_zero_after_list"].index("Outside"), (
+        "a column-0 line after a blank is the next block: the list seals before it"
+    )
+    assert res["plain_paragraphs"] == c["plain_paragraphs"].index("Three"), "consecutive paragraphs seal one by one"
+    assert res["blank_inside_fence"] == c["blank_inside_fence"].index("After"), "a blank line inside a fence is not a boundary"
+    assert res["indented_prose"] == c["indented_prose"].index("  Three"), (
+        "one-to-three-space paragraphs under plain prose are fresh blocks: they seal one by one"
+    )
+    assert res["list_then_prose_then_indented"] == c["list_then_prose_then_indented"].index("  Indented"), (
+        "once a column-0 line closes the list, an indented line is prose again"
+    )
+    assert res["marker_after_prose"] == c["marker_after_prose"].index("- first"), (
+        "a marker under prose opens a fresh list; the paragraph under it stays in the item"
+    )
+    assert res["space_tab_in_list"] == 0, "spaces then a tab reach column four the way marked expands them"
+    assert res["space_tab_under_prose"] == 0, "under prose too: column four is indented code, which continues"
 
 
 def test_streaming_safe_text_executable():
@@ -1216,7 +1306,7 @@ def test_a_replayed_card_shows_the_outcome_the_record_actually_carries():
     on both. A part with NO state (a pre-v123 row) still claims nothing."""
     js = _read(CHAT_JS)
     fn = js[js.index("function _buildToolCard") : js.index("function renderToolCallStart")]
-    # `tool` rides along too (facts-graph wave — routes `fact_claims` through
+    # `tool` rides along too (facts-graph wave — routes `graph_claims` through
     # its own preview) but it is still the ONE shared call for both paths.
     assert "_renderToolResultPreview(result, tool, wrapIsError)" in fn, "one result renderer for both paths"
     assert 'state === "output-error"' in fn and 'state === "output-available"' in fn, (
@@ -1290,7 +1380,10 @@ def test_history_renders_parts_in_order_with_nothing_hoisted():
     assert "if (!formatToolCall(tc)) continue;" in fn
     # The primary article is whichever text bubble comes first, and a
     # tool-only row still gets one — appended LAST so cards keep their spots.
-    assert "if (primary === null) pushTextBubble(m.content)" in fn
+    # An interrupted (TEAG-215) row pushes it empty: the notice below already
+    # renders m.content via chatErrorCopy, and pushing it here too would
+    # double the same sentence onto the row.
+    assert 'if (primary === null) pushTextBubble(_isInterruptedRow(m) ? "" : m.content)' in fn
 
 
 def test_a_tool_first_turn_reloads_card_before_prose():
@@ -2026,8 +2119,11 @@ def test_an_answer_that_is_a_document_reads_like_one():
     Two properties are pinned. The scale stays at reading sizes — a reply is
     not a page and never competes with a page title. And every heading carries
     more space ABOVE than below, which is the asymmetry that makes it read as
-    belonging to the block it introduces rather than floating between two."""
-    css = _read(CHAT_CSS)
+    belonging to the block it introduces rather than floating between two.
+
+    The rules live in markdown.css since the builder previews started sharing
+    them (ADR-PV-1)."""
+    css = Path("app/web/static/css/markdown.css").read_text(encoding="utf-8")
 
     def rule(sel):
         block = css[css.index(sel + " {") :]
@@ -2146,4 +2242,46 @@ def test_a_follow_up_label_can_shrink_inside_a_narrow_bubble():
     wrapper = css.split(".rdb-action-txt {", 1)[1].split("}", 1)[0]
     assert "min-width: 0" in wrapper and "overflow: hidden" in wrapper, (
         "the wrapper is only load-bearing while it carries the shrink rules"
+    )
+
+
+# ── approval card vs its tool row: either may arrive first ───────────────────
+
+
+def test_a_tool_row_finds_an_approval_that_arrived_before_it():
+    """The native gate raises its card while the SDK is still handing the
+    call out, so the card can land before the row it gates. The row asks on
+    its way in; runs the SHIPPED helper under node, for both key styles
+    (native `tool_use_id`, engine `request_id` = call id) and a miss."""
+    js = _read(CHAT_JS)
+    fn = js[js.index("function _pendingApprovalForTool") : js.index("function renderApprovalRequest")]
+    script = (
+        "const pendingApprovalFrames = new Map([\n"
+        "  ['appr-1-x', {request_id: 'appr-1-x', tool_use_id: 'toolu_1'}],\n"
+        "  ['call-9',   {request_id: 'call-9'}],\n"
+        "]);\n" + fn + "\nprocess.stdout.write(JSON.stringify(["
+        "  !!_pendingApprovalForTool('toolu_1'),"
+        "  !!_pendingApprovalForTool('call-9'),"
+        "  !!_pendingApprovalForTool('appr-1-x'),"
+        "  !!_pendingApprovalForTool('toolu_other'),"
+        "  !!_pendingApprovalForTool(undefined),"
+        "]));\n"
+    )
+    res = json.loads(_node_run(script))
+    assert res == [True, True, False, False, False], (
+        "native card matched by tool id, engine card by request id; a native "
+        "request id is not a tool id, and no key means no match"
+    )
+
+
+def test_both_arrival_orders_mark_the_row_as_waiting():
+    """Call-first: the card marks the row it finds. Card-first: the row
+    consults the pending cards when it is created. Losing either leaves the
+    row saying "running…" for the whole wait in that order."""
+    js = _read(CHAT_JS)
+    card = js[js.index("function renderApprovalRequest") : js.index("function resolveApprovalCard")]
+    assert "inFlightToolCalls.get(requestToolKey)" in card, "call-first order: the card marks an existing row"
+    start = js.index("inFlightToolCalls.set(_toolCallId(frame), wrap);")
+    assert "_pendingApprovalForTool(_toolCallId(frame))" in js[start : start + 400], (
+        "card-first order: a new row must pick up an approval already pending for it"
     )

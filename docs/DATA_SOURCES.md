@@ -190,6 +190,26 @@ agnes admin register-table --source-type keboola --bucket "in.c-crm" --table "co
 2. Produces `extract.duckdb` with `_meta` table + parquet files in `/data/extracts/keboola/data/`
 3. The SyncOrchestrator ATTACHes `extract.duckdb` into `analytics.duckdb` and creates views
 
+### Per-table refresh mode (`sync_schedule`)
+
+A Keboola `local` table's `sync_schedule` string decides both when the
+cadence sweep considers it due AND how the download happens:
+
+- Empty, `daily HH:MM`, `every Nm`/`Nh`, or `cron ...` — the default:
+  downloaded unconditionally whenever due, exactly like any other connector.
+- `on_change` — checked on every sync cycle, but downloaded only when
+  Keboola Storage reports the table actually changed since its last
+  extraction (`lastImportDate` / `lastChangeDate` vs. the extract's own
+  `_meta.extracted_at`). This makes a fast cadence cheap: a sweep costs one
+  Storage bucket listing instead of a download when nothing moved.
+- `manual` — never picked up by the cadence sweep at all; only an explicit
+  `POST /api/sync/trigger` (or `agnes admin sync --tables ...`) with the
+  table named extracts it.
+
+See [`connectors/keboola/README.md`](../connectors/keboola/README.md#per-table-refresh-mode)
+for the full mechanics of the `on_change` check, its fail-open cases, and the
+`extracts/keboola/change_detection.json` freshness sidecar.
+
 ### Materialized rows: parquet export, with an automatic CSV fallback
 
 A `query_mode='materialized'` Keboola row is exported through the Storage API's
@@ -234,8 +254,9 @@ Queries BigQuery tables on-demand using the DuckDB BigQuery extension (remote at
 
 In `config/instance.yaml`:
 ```yaml
-bigquery:
-  project_id: "your-gcp-project"
+data_source:
+  bigquery:
+    project: "your-gcp-project"
 ```
 
 ## BigQuery Adapter
@@ -251,9 +272,10 @@ filtered subsets locally.
 - A GCP service account with `bigquery.metadata.get` on the dataset and
   `bigquery.data.viewer` (or finer) on the table; `bigquery.jobs.create` on the
   billing project for views and `agnes snapshot create` queries.
-- Credentials resolution: GCE metadata server first, then Application Default
-  Credentials (`gcloud auth application-default login` or
-  `GOOGLE_APPLICATION_CREDENTIALS`). See `connectors/bigquery/auth.py`.
+- Credentials resolution: `GOOGLE_APPLICATION_CREDENTIALS` first, then the vault
+  `BIGQUERY_SERVICE_ACCOUNT_JSON` secret, then the GCE metadata server, then
+  Application Default Credentials (`gcloud auth application-default login`).
+  See `connectors/bigquery/auth.py`.
 
 ### Configuration
 
@@ -269,6 +291,69 @@ data_source:
                                           # the data project
     location: us
 ```
+
+### Project moves and the billing project
+
+Every BigQuery path resolves the data project the same way:
+`BIGQUERY_PROJECT`, else the default BigQuery connection's `project`, else
+`data_source.bigquery.project`. The extract's jobs and view queries bill to
+the billing project (the connection's `billing_project`, else
+`data_source.bigquery.billing_project`, else the data project). A write that
+changes either (a default BigQuery connection created, edited, promoted or
+deleted, or a settings or setup-wizard save that changes a value the
+resolution reads, including `data_source.bigquery.billing_project` under a
+default connection that names no `billing_project` of its own) queues a
+rebuild of the BigQuery extract. Until it lands, every read
+connection, the long-lived DuckLake reader included, compares the project the
+extract attaches with the resolved data project on each read and withholds the
+service BigQuery source while they differ: a query on a BigQuery service view
+fails rather than read the old project. A data project Agnes cannot work out
+withholds it too.
+
+An extract built before the billing project was recorded in its attach target
+(`project=<data>` with no `billing_project`) is not withheld for that alone:
+it matches while its data project equals the resolved one, and keeps billing
+its view queries to the data project until it is rewritten. Every process
+checks the extract at startup and, when its attach target differs from the
+resolved one, queues an `analytics-rebuild` job that rewrites it, so an
+upgrade does not wait for the next sync. A recorded `billing_project` that
+differs from the resolved one is withheld like a data project move.
+
+### Enforcement modes: service or passthrough
+
+Each BigQuery source connection carries an enforcement mode
+(`config.enforcement_mode`), and a table can override it. It decides whose
+identity BigQuery sees for that table:
+
+- **`service`** (default): every read runs as the service account above, and
+  Agnes's groups, grants and table access policies decide who sees what.
+- **`passthrough`**: every read runs as the person asking, under the Google
+  account they connected on [My connections](/me/connections) (`agnes sources
+  connect bigquery`). BigQuery's own IAM, policy tags, masking and row access
+  policies apply per person, and Agnes can only narrow them. Passthrough keeps
+  no shared or materialized copy: `materialized` BigQuery rows, snapshots and
+  scans are refused, a
+  statement may not mix a passthrough table with another source, and anything Agnes
+  cannot run as the person is a structured refusal, never a silent read as
+  the service account. The service account above still serves table
+  registration and schema metadata.
+
+Set the connection's mode on the Data tab (`/admin/data-sources`, or the
+BigQuery step of **+ Add source**) or with
+`agnes admin connection mode <id> service|passthrough`. Override one table
+(`inherit`, `service`, `passthrough`) in its edit dialog on `/admin/tables` or
+with `agnes admin update-table --enforcement-mode`; overrides need Postgres
+app-state. A table's effective mode is its override, else its connection's
+mode (the pinned `connection_id`, else the default BigQuery connection), else
+`service`; it takes effect on the next request. One statement reads tables of
+one mode: a mix of passthrough and service tables is refused
+`mixed_enforcement_unsupported`. A change that moves tables back to `service`
+asks for confirmation (`enforcement_mode_would_widen`). The former
+instance-wide `data_source.bigquery.enforcement_mode` key is retired and
+ignored. Prerequisites (Postgres app-state, the Google client's redirect URI,
+per-person IAM), how service statements are checked while any table reads as
+passthrough, and every refusal reason:
+[`source-permissions.md`](source-permissions.md).
 
 ### Registering BigQuery tables
 
@@ -315,6 +400,13 @@ Server-side only. Admins can POST `{sql, register_bq: {alias: bq_sql}}` to
 `/api/query/hybrid` (`app/api/query_hybrid.py`); the BigQuery sub-queries
 run server-side, where BQ credentials live, and the join runs against the
 server's local parquet views in a single DuckDB session.
+A `register_bq` sub-query that reads a passthrough BigQuery table is refused
+(`passthrough_path_unsupported`): the sub-queries run as the service
+account. While any table reads as passthrough, every sub-query is also checked
+against the tables BigQuery reports it reads
+([`source-permissions.md`](source-permissions.md#service-statements-while-any-table-reads-as-passthrough)).
+In every mode the hybrid statement may not call `bigquery_query`,
+`bigquery_scan`, `query` or `query_table`.
 
 Analysts who need to combine a local table with a remote one should
 `agnes snapshot create` a filtered slice of the remote table and join it
@@ -329,7 +421,7 @@ Real-time webhook-based connector that updates parquet files incrementally.
 
 ### How it works
 
-1. Jira webhooks hit `/api/jira/webhook` endpoint
+1. Jira webhooks hit the `POST /webhooks/jira` endpoint (`app/api/jira_webhooks.py`)
 2. The connector (`connectors/jira/`) processes webhook events and updates parquet files
 3. Produces `extract.duckdb` with `_meta` table + incremental parquet data
 
@@ -378,12 +470,12 @@ rows come in two shapes:
 
 ```bash
 # Custom SQL — this is where semantic-layer queries live:
-agnes admin register-table --name revenue_by_day --source-type databricks \
+agnes admin register-table revenue_by_day --source-type databricks \
     --query-mode materialized \
-    --source-query 'SELECT order_date, MEASURE(`Total Revenue`) FROM `main`.`sales`.`kpis` GROUP BY order_date'
+    --query 'SELECT order_date, MEASURE(`Total Revenue`) FROM `main`.`sales`.`kpis` GROUP BY order_date'
 
 # Full-table dump — server generates SELECT * FROM `catalog`.`schema`.`table`:
-agnes admin register-table --name orders --source-type databricks \
+agnes admin register-table orders --source-type databricks \
     --query-mode materialized --bucket sales --source-table orders
 ```
 
@@ -401,11 +493,11 @@ rejected with a structured error — never written as data.
 ### Remote rows (`query_mode='remote'`)
 
 ```bash
-agnes admin register-table --name orders --source-type databricks \
+agnes admin register-table orders --source-type databricks \
     --query-mode remote --bucket sales --source-table orders_raw
 ```
 
-No `--source-query`: the statement that runs is the analyst's.
+No `--query`: the statement that runs is the analyst's.
 `bucket`+`source_table` are what a bare reference to the row gets rewritten
 into.
 

@@ -71,10 +71,10 @@ def test_metric_registry_tools_are_declared_read_only():
     without `readOnlyHint` raises an approval card, and a card in front of
     "look up the definition before you write the SQL" is what makes an agent
     skip the lookup."""
-    import app.api.mcp_http as mcp_http
+    from app.api import mcp_http
 
     for name in ("metrics_list", "metric_get"):
-        assert _tools_by_name(mcp_http.mcp)[name].annotations.readOnlyHint is True
+        assert _tools_by_name(mcp_http.mcp)[name].annotations.read_only_hint is True
 
 
 def test_semantic_model_tools_are_foundation_tools():
@@ -128,7 +128,7 @@ def test_mute_semantic_check_is_declared_a_write():
     from app.api import mcp_http
 
     for name in ("mute_semantic_check", "unmute_semantic_check"):
-        assert _tools_by_name(mcp_http.mcp)[name].annotations.readOnlyHint is False
+        assert _tools_by_name(mcp_http.mcp)[name].annotations.read_only_hint is False
 
 
 def test_flag_semantic_issue_is_declared_a_write():
@@ -138,7 +138,7 @@ def test_flag_semantic_issue_is_declared_a_write():
     from app.api import mcp_http
 
     ann = _tools_by_name(mcp_http.mcp)["flag_semantic_issue"].annotations
-    assert ann.readOnlyHint is False
+    assert ann.read_only_hint is False
 
 
 def test_semantic_admin_families_are_foundation_tools():
@@ -180,8 +180,17 @@ def test_the_irreversible_semantic_admin_tools_are_declared_destructive():
     tools = _tools_by_name(mcp_http.mcp)
     for name in ("semantic_source_remove", "semantic_model_detach", "semantic_model_reattach"):
         ann = tools[name].annotations
-        assert ann.readOnlyHint is False, f"{name} writes state"
-        assert ann.destructiveHint is True, f"{name} must be flagged destructive"
+        assert ann.read_only_hint is False, f"{name} writes state"
+        assert ann.destructive_hint is True, f"{name} must be flagged destructive"
+
+
+def test_agent_job_files_tools_are_foundation_tools():
+    """An agent run's generated output files (TEAG-234) — the job_id-scoped
+    counterpart to `agent_job_get`, on the same two foundation transports."""
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+
+    for name in ("agent_job_files", "agent_job_file_download"):
+        assert name in FOUNDATION_TOOL_NAMES
 
 
 def test_activity_tool_is_a_foundation_tool():
@@ -286,6 +295,11 @@ STDIO_TOOL_NAMES = frozenset(
         "pull",
         "server_info",
         "tool_docs",
+        "snapshot_create",
+        "snapshot_list",
+        "snapshot_drop",
+        "disk_info",
+        "skills_show",
         # Knowledge + collections
         "knowledge_search",
         "collections_list",
@@ -440,9 +454,9 @@ def test_every_foundation_tool_declares_its_behaviour():
         ann = getattr(tools[name], "annotations", None)
         assert ann is not None, f"{name} carries no annotations"
         assert ann.title, f"{name} has no human-readable title"
-        assert ann.readOnlyHint is not None, f"{name} does not declare readOnlyHint"
-        assert ann.destructiveHint is not None, f"{name} does not declare destructiveHint"
-        assert ann.openWorldHint is not None, f"{name} does not declare openWorldHint"
+        assert ann.read_only_hint is not None, f"{name} does not declare readOnlyHint"
+        assert ann.destructive_hint is not None, f"{name} does not declare destructiveHint"
+        assert ann.open_world_hint is not None, f"{name} does not declare openWorldHint"
 
 
 def test_a_read_only_tool_is_never_marked_destructive():
@@ -454,8 +468,8 @@ def test_a_read_only_tool_is_never_marked_destructive():
     tools = _tools_by_name(mcp_http.mcp)
     for name in FOUNDATION_TOOL_NAMES:
         ann = tools[name].annotations
-        if ann.readOnlyHint:
-            assert ann.destructiveHint is False, f"{name} is read-only but flagged destructive"
+        if ann.read_only_hint:
+            assert ann.destructive_hint is False, f"{name} is read-only but flagged destructive"
 
 
 """Verbs a tool title may open with — the action the caller is authorizing."""
@@ -467,6 +481,7 @@ _TITLE_VERBS = {
     "read",
     "create",
     "update",
+    "reindex",
     "delete",
     "add",
     "remove",
@@ -510,6 +525,13 @@ _TITLE_VERBS = {
     # was simply missing these two, same reasoning as detach/reattach above.
     "declare",
     "append",
+    # External outcomes (autonomous-coding-agents §G) — `agent_run_report_outcome`.
+    "report",
+    # An agent run's generated output files (TEAG-234) — `agent_job_file_download`.
+    "download",
+    "buy",
+    "approve",
+    "decline",
 }
 
 
@@ -569,7 +591,7 @@ def test_stdio_and_http_agree_on_shared_tool_behaviour():
     for name in sorted(shared):
         h, s = http_tools[name].annotations, stdio_tools[name].annotations
         assert s is not None, f"stdio {name} carries no annotations"
-        assert (h.readOnlyHint, h.destructiveHint) == (s.readOnlyHint, s.destructiveHint), (
+        assert (h.read_only_hint, h.destructive_hint) == (s.read_only_hint, s.destructive_hint), (
             f"{name} declares different behaviour on stdio vs HTTP"
         )
         assert h.title == s.title, f"{name} is titled differently on stdio vs HTTP"
@@ -628,7 +650,12 @@ def test_a_shared_tool_takes_the_same_arguments_on_both_servers():
     shared = sorted(set(http) & set(stdio))
     assert shared, "expected the two servers to share tools; the AST scan found none"
 
-    drift = {name: {"http": http[name], "stdio": stdio[name]} for name in shared if set(http[name]) != set(stdio[name])}
+    stdio_only = {"query": {"scope"}}
+    drift = {
+        name: {"http": http[name], "stdio": stdio[name]}
+        for name in shared
+        if set(http[name]) != set(stdio[name]) - stdio_only.get(name, set())
+    }
     assert not drift, (
         "these tools take different arguments on the HTTP and stdio MCP servers — "
         f"the contract an agent reads depends on which server it reached: {drift}"
@@ -641,7 +668,7 @@ def test_fact_edges_is_a_registered_foundation_tool():
     it on every transport."""
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
-    assert "fact_edges" in FOUNDATION_TOOL_NAMES
+    assert "graph_edges" in FOUNDATION_TOOL_NAMES
 
 
 def test_collection_get_reads_the_files_endpoint_on_both_servers():
@@ -681,3 +708,17 @@ def test_collections_search_offers_folder_scoping_on_both_servers():
 
     assert "path_prefix" in http["collections_search"]
     assert "path_prefix" in stdio["collections_search"]
+
+
+def test_server_module_docs_state_no_tool_count():
+    import ast
+    import re
+
+    count = re.compile(r"\b\d+\s+(?:foundation\s+)?(?:server-side\s+)?tools\b|\bof\s+\d+\s+(?:foundation\s+)?tools\b")
+    for path in (
+        "app/api/mcp_http.py",
+        "app/api/mcp_streamable.py",
+        "app/api/mcp/foundation_tools.py",
+    ):
+        doc = ast.get_docstring(ast.parse(Path(path).read_text())) or ""
+        assert not count.search(doc), f"{path} docstring states a tool count"

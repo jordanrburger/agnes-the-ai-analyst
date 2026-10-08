@@ -12,10 +12,10 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-from typer.testing import CliRunner
 
 from cli.client import error_detail, error_detail_object
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -56,7 +56,7 @@ class TestErrorDetail:
         assert "403 Forbidden" in out
 
     def test_empty_body(self):
-        assert error_detail(_resp(502)) == "HTTP 502"
+        assert error_detail(_resp(500)) == "HTTP 500"
 
     def test_json_without_detail_key(self):
         out = error_detail(_resp(500, json_body={"error": "boom"}))

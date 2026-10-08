@@ -1,0 +1,142 @@
+"""Postgres repository for ``process_restart_requests`` — admin-triggered
+restarts of Agnes's own processes (design
+``docs/superpowers/specs/2026-09-29-admin-process-restart-design.md``).
+
+PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline").
+There is deliberately no DuckDB sibling: resolving
+``src.repositories.process_restart_requests_repo()`` on a DuckDB-backed
+instance raises :class:`src.repositories.RequiresPostgresBackend`, which the
+app-wide handler answers with a typed ``501``.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Engine
+
+# One key for every restart request: the cooldown check and the insert are
+# serialised across processes, so two concurrent clicks cannot both pass.
+_ADVISORY_LOCK_KEY = "agnes.process_restart_requests"
+
+_COLUMNS = "id, target, lane, requested_by, requested_at, acks"
+
+
+def _row(row: Any) -> dict[str, Any]:
+    requested_at = row.requested_at
+    return {
+        "id": int(row.id),
+        "target": row.target,
+        "lane": row.lane,
+        "requested_by": row.requested_by,
+        "requested_at": requested_at.isoformat() if requested_at is not None else None,
+        "acks": list(row.acks or []),
+    }
+
+
+class ProcessRestartRequestsPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def create(
+        self, *, target: str, lane: str | None, requested_by: str, cooldown_seconds: int
+    ) -> tuple[dict[str, Any] | None, int]:
+        """Insert a request unless one for the same ``(target, lane)`` was
+        made within ``cooldown_seconds``.
+
+        Returns ``(row, 0)`` on insert, ``(None, retry_after_seconds)`` when
+        the cooldown refused it. Ages are measured on the database clock.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": _ADVISORY_LOCK_KEY})
+            age = conn.execute(
+                sa.text(
+                    """
+                    SELECT EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - max(requested_at)))
+                    FROM process_restart_requests
+                    WHERE target = :target AND lane IS NOT DISTINCT FROM :lane
+                    """
+                ),
+                {"target": target, "lane": lane},
+            ).scalar()
+            if age is not None and float(age) < cooldown_seconds:
+                return None, max(1, int(cooldown_seconds - float(age) + 0.999))
+            row = conn.execute(
+                sa.text(
+                    f"""
+                    INSERT INTO process_restart_requests (target, lane, requested_by)
+                    VALUES (:target, :lane, :requested_by)
+                    RETURNING {_COLUMNS}
+                    """
+                ),
+                {"target": target, "lane": lane, "requested_by": requested_by},
+            ).one()
+        return _row(row), 0
+
+    def latest_id(self) -> int:
+        """The newest request id, ``0`` when there is none — the baseline a
+        process reads at start."""
+        with self._engine.connect() as conn:
+            value = conn.execute(sa.text("SELECT COALESCE(max(id), 0) FROM process_restart_requests")).scalar()
+        return int(value or 0)
+
+    def list_after(self, after_id: int, *, limit: int = 100) -> list[dict[str, Any]]:
+        """Requests with ``id > after_id``, oldest first."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(f"SELECT {_COLUMNS} FROM process_restart_requests WHERE id > :after ORDER BY id LIMIT :limit"),
+                {"after": after_id, "limit": limit},
+            ).all()
+        return [_row(r) for r in rows]
+
+    def latest_for_target(self, target: str, *, after_id: int = 0) -> dict[str, Any] | None:
+        """The newest request for ``target`` with ``id > after_id``."""
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    f"""
+                    SELECT {_COLUMNS} FROM process_restart_requests
+                    WHERE target = :target AND id > :after
+                    ORDER BY id DESC LIMIT 1
+                    """
+                ),
+                {"target": target, "after": after_id},
+            ).first()
+        return _row(row) if row is not None else None
+
+    def get(self, request_id: int) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(f"SELECT {_COLUMNS} FROM process_restart_requests WHERE id = :id"), {"id": request_id}
+            ).first()
+        return _row(row) if row is not None else None
+
+    def list_recent(self, *, limit: int = 20) -> list[dict[str, Any]]:
+        """Newest first."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(f"SELECT {_COLUMNS} FROM process_restart_requests ORDER BY id DESC LIMIT :limit"),
+                {"limit": limit},
+            ).all()
+        return [_row(r) for r in rows]
+
+    def ack(self, request_id: int, entry: dict[str, Any]) -> bool:
+        """Append one process's answer (``acknowledged_at`` stamped by the
+        database). ``False`` when the request does not exist."""
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    """
+                    UPDATE process_restart_requests
+                    SET acks = acks || jsonb_build_array(
+                        CAST(:entry AS jsonb)
+                        || jsonb_build_object('acknowledged_at', to_jsonb(CURRENT_TIMESTAMP))
+                    )
+                    WHERE id = :id
+                    """
+                ),
+                {"id": request_id, "entry": json.dumps(entry)},
+            )
+        return (result.rowcount or 0) > 0

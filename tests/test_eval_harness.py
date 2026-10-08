@@ -821,7 +821,7 @@ _FACTS_ENDPOINT_AVAILABLE = bool(_EVAL_BASE_URL) and metrics.probe_facts_endpoin
 
 @pytest.mark.skipif(
     not _FACTS_ENDPOINT_AVAILABLE,
-    reason="facts REST API not available (AGNES_EVAL_BASE_URL unset or /api/facts/search absent)",
+    reason="facts REST API not available (AGNES_EVAL_BASE_URL unset or /api/graph/search absent)",
 )
 def test_fetch_and_score_release_against_a_live_server():
     record = metrics.fetch_and_score_release(

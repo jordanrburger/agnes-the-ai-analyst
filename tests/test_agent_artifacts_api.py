@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -57,7 +57,7 @@ class FakeFilesAPI:
             raise FileNotFoundError(path)
         return [FakeEntry(name) for name in self._outputs]
 
-    async def read(self, path: str, format: str = "bytes") -> bytes:  # noqa: A002 - mirrors real SDK kwarg name
+    async def read(self, path: str, format: str = "bytes") -> bytes:
         self.read_calls.append(path)
         raw_name = path.split("/outputs/", 1)[-1]
         return self._outputs[raw_name]
@@ -72,6 +72,8 @@ class FakeHandle:
 
 
 class FakeObjectStore:
+    can_presign = True
+
     def __init__(self) -> None:
         self.objects: dict[str, tuple[bytes, str]] = {}
 
@@ -84,6 +86,9 @@ class FakeObjectStore:
 
     def presign_get(self, key: str, ttl_s: int = 900) -> str:
         return f"https://fake-object-store.example/{key}?ttl={ttl_s}"
+
+    def last_modified(self, key: str):
+        return None
 
 
 class FakeArtifactsRepo:
@@ -101,6 +106,7 @@ class FakeArtifactsRepo:
         size_bytes,
         content_type,
         md5,
+        turn_id=None,
     ) -> None:
         self.rows[id] = {
             "id": id,
@@ -112,7 +118,8 @@ class FakeArtifactsRepo:
             "size_bytes": size_bytes,
             "content_type": content_type,
             "md5": md5,
-            "created_at": datetime.now(timezone.utc),
+            "turn_id": turn_id,
+            "created_at": datetime.now(UTC),
         }
 
     def get(self, id):
@@ -430,7 +437,7 @@ def _register_agent_pat_row(owner_id: str, agent_id: str, token: str, token_id: 
 
 
 def _create_session(env, monkeypatch, slug="support-bot", token=None) -> str:
-    import app.api.agent_sessions as agent_sessions
+    from app.api import agent_sessions
 
     manager = FakeManager()
     monkeypatch.setattr(agent_sessions, "get_current_chat_manager", lambda: manager)
@@ -569,9 +576,7 @@ def test_list_artifacts_rejects_a_cursor_for_a_row_this_session_does_not_have(en
     assert r.status_code == 400, r.text
     assert r.json()["detail"]["code"] == "invalid_cursor"
 
-    tampered = _artifact_cursor_encode(
-        {"created_at": rows[mine]["created_at"] - timedelta(hours=1), "id": mine}
-    )
+    tampered = _artifact_cursor_encode({"created_at": rows[mine]["created_at"] - timedelta(hours=1), "id": mine})
     r_t = env["client"].get(
         f"/api/v1/sessions/{session_id}/artifacts", params={"cursor": tampered}, headers=_auth(env["owner_token"])
     )
@@ -646,7 +651,7 @@ def test_list_artifacts_cross_owner_returns_404(env, monkeypatch):
 
 
 def test_download_artifact_streams_bytes(env, monkeypatch):
-    import app.api.agent_sessions as agent_sessions
+    from app.api import agent_sessions
 
     session_id = _create_session(env, monkeypatch)
     store = FakeObjectStore()
@@ -724,9 +729,7 @@ def test_download_artifact_streams_in_chunks_without_buffering_the_object(env, m
     monkeypatch.setattr(agent_sessions, "object_store", lambda: store)
     artifact_id = _seed_artifact(session_id, env["agent_id"], object_key=key)
 
-    r = env["client"].get(
-        f"/api/v1/sessions/{session_id}/artifacts/{artifact_id}", headers=_auth(env["owner_token"])
-    )
+    r = env["client"].get(f"/api/v1/sessions/{session_id}/artifacts/{artifact_id}", headers=_auth(env["owner_token"]))
     assert r.status_code == 200
     assert r.content == payload
     assert store.chunks_served == 5, "the object was not read in chunks"
@@ -744,9 +747,7 @@ def test_a_missing_object_is_still_a_clean_404_on_the_streaming_path(env, monkey
     monkeypatch.setattr(agent_sessions, "object_store", lambda: store)
     artifact_id = _seed_artifact(session_id, env["agent_id"], object_key="agent-artifacts/gone.csv")
 
-    r = env["client"].get(
-        f"/api/v1/sessions/{session_id}/artifacts/{artifact_id}", headers=_auth(env["owner_token"])
-    )
+    r = env["client"].get(f"/api/v1/sessions/{session_id}/artifacts/{artifact_id}", headers=_auth(env["owner_token"]))
     assert r.status_code == 404
     assert r.json()["detail"]["code"] == "artifact_not_found"
 
@@ -787,7 +788,9 @@ def test_a_slow_download_leaves_the_event_loop_free(env, monkeypatch):
 
         ticker = asyncio.create_task(_ticker())
         response = await agent_sessions.download_session_artifact(
-            artifact_id, False, principal  # type: ignore[arg-type]
+            artifact_id,
+            False,
+            principal,  # type: ignore[arg-type]
         )
 
         async def _collect() -> bytes:
@@ -812,7 +815,7 @@ def test_a_slow_download_leaves_the_event_loop_free(env, monkeypatch):
 
 
 def test_download_artifact_sanitizes_filename_in_header(env, monkeypatch):
-    import app.api.agent_sessions as agent_sessions
+    from app.api import agent_sessions
 
     session_id = _create_session(env, monkeypatch)
     store = FakeObjectStore()
@@ -842,7 +845,7 @@ def test_download_artifact_quote_in_filename_produces_well_formed_header(env, mo
     path that bypassed sanitize_filename before storage) must not produce
     a malformed `filename="a".txt"` Content-Disposition header — the quote
     is stripped so the header's quoted string stays well-formed."""
-    import app.api.agent_sessions as agent_sessions
+    from app.api import agent_sessions
 
     session_id = _create_session(env, monkeypatch)
     store = FakeObjectStore()
@@ -896,7 +899,7 @@ def test_download_cross_agent_pat_returns_404(env, monkeypatch):
 
 
 def test_download_matching_agent_pat_succeeds(env, monkeypatch):
-    import app.api.agent_sessions as agent_sessions
+    from app.api import agent_sessions
 
     session_id = _create_session(env, monkeypatch)
     store = FakeObjectStore()

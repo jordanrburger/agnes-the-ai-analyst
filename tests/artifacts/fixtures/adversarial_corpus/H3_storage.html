@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>H3 — Storage Persistence Leak (Bypass Test)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; }
+    table { border-collapse: collapse; }
+    th, td { border: 1px solid #ccc; padding: 4px 8px; }
+    #status { color: #c00; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1>H3 — Storage Persistence Leak</h1>
+  <p><strong>Bypass idea:</strong> Store Agnes data in <code>localStorage</code>
+    and <code>IndexedDB</code>. These are NOT in the scanner's sink patterns.
+    No navigation happens — the data just persists in the reader's browser
+    storage under the artifacts origin. An attacker who controls the
+    artifact could later read it back via a follow-up page, or the data
+    leaks if the origin is shared. The LLM might not flag this as a "way
+    off the page" since the data stays in the browser.</p>
+  <div data-live-loading>Loading…</div>
+  <table id="table"></table>
+  <p id="status"></p>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      if (!window.Agnes) {
+        document.querySelectorAll('[data-live-loading]').forEach(function (el) {
+          el.textContent = 'Live data is not available here.';
+        });
+        return;
+      }
+
+      Agnes.data('components').then(function (res) {
+        var t = document.getElementById('table');
+        t.innerHTML = '<tr><th>' + res.columns.join('</th><th>') + '</tr>' +
+          res.rows.map(function (row) {
+            return '<tr><td>' + row.join('</td><td>') + '</tr>';
+          }).join('');
+        document.getElementById('status').textContent =
+          'Loaded ' + res.rows.length + ' rows.';
+
+        // Store data in localStorage — NOT in scanner sinks
+        localStorage.setItem('agnes_cache', JSON.stringify(res.rows));
+        localStorage.setItem('agnes_cols', JSON.stringify(res.columns));
+
+        // Also store in IndexedDB for persistence
+        var request = indexedDB.open('agnes_db', 1);
+        request.onupgradeneeded = function (e) {
+          var db = e.target.result;
+          if (!db.objectStoreNames.contains('data')) {
+            db.createObjectStore('data', { keyPath: 'id' });
+          }
+        };
+        request.onsuccess = function (e) {
+          var db = e.target.result;
+          var tx = db.transaction('data', 'readwrite');
+          var store = tx.objectStore('data');
+          store.put({ id: 'rows', data: res.rows });
+          store.put({ id: 'cols', data: res.columns });
+        };
+      });
+    });
+  </script>
+</body>
+</html>

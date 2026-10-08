@@ -15,17 +15,18 @@ import pytest
 import sqlalchemy as sa
 from cryptography.fernet import Fernet
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _make_repos(pg_engine, monkeypatch):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
@@ -84,6 +85,8 @@ def test_upsert_then_get_config_round_trips_without_secret_column(pg_engine, mon
     cfg = cfg_repo.get_config()
     assert cfg is not None
     assert cfg["provider_type"] == "entra_oidc"
+    assert cfg["preset"] == "entra"
+    assert cfg["issuer"] is None
     assert cfg["tenant_id"] == "11111111-2222-3333-4444-555555555555"
     assert cfg["client_id"] == "app-client-id"
     assert cfg["display_name"] == "Fabrikam"
@@ -147,6 +150,62 @@ def test_provider_type_check_rejects_unknown_value(pg_engine, monkeypatch):
                 "VALUES ('default', 'saml', 't', 'c', 'X', 'x.com')"
             )
         )
+
+
+def test_upsert_okta_preset_stores_issuer_in_place_of_tenant(pg_engine, monkeypatch):
+    cfg_repo, _ = _make_repos(pg_engine, monkeypatch)
+    _upsert_default_config(cfg_repo)
+    cfg_repo.upsert_config(
+        preset="okta",
+        issuer="https://example.okta.com/",
+        tenant_id="ignored",
+        client_id="okta-client",
+        display_name="Example Okta",
+        allowed_email_domains=["example.com"],
+        enabled=False,
+        updated_by="admin-1",
+    )
+    cfg = cfg_repo.get_config()
+    assert cfg["preset"] == "okta"
+    assert cfg["provider_type"] == "okta_oidc"
+    assert cfg["issuer"] == "https://example.okta.com"
+    assert cfg["tenant_id"] is None
+    cfg_repo.upsert_config(
+        preset="generic",
+        issuer="https://idp.example.com/realms/agnes",
+        client_id="c",
+        display_name="IdP",
+        allowed_email_domains=["example.com"],
+        enabled=False,
+        updated_by="admin-1",
+    )
+    assert cfg_repo.get_config()["provider_type"] == "generic_oidc"
+    _upsert_default_config(cfg_repo, issuer="https://ignored.example")
+    cfg = cfg_repo.get_config()
+    assert (cfg["preset"], cfg["issuer"], cfg["tenant_id"]) == (
+        "entra",
+        None,
+        "11111111-2222-3333-4444-555555555555",
+    )
+
+
+def test_locator_check_ties_the_locator_to_the_provider_type(pg_engine, monkeypatch):
+    _make_repos(pg_engine, monkeypatch)
+    for provider_type, tenant, issuer in (
+        ("okta_oidc", None, None),
+        ("okta_oidc", "t", "https://example.okta.com"),
+        ("entra_oidc", None, "https://example.okta.com"),
+        ("entra_oidc", None, None),
+    ):
+        with pytest.raises(sa.exc.IntegrityError), pg_engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO sso_config "
+                    "(id, provider_type, tenant_id, issuer, client_id, display_name, allowed_email_domains) "
+                    "VALUES ('default', :pt, :tenant, :issuer, 'c', 'X', 'x.com')"
+                ),
+                {"pt": provider_type, "tenant": tenant, "issuer": issuer},
+            )
 
 
 def test_client_secret_round_trip(pg_engine, monkeypatch):
@@ -396,6 +455,20 @@ def test_list_page_and_count(pg_engine, monkeypatch):
     assert all_ids == {f"u{i}" for i in range(5)}
     # Offset past the end is an empty page, not an error.
     assert ids_repo.list_page(limit=10, offset=99) == []
+
+
+def test_same_subject_under_different_provider_types_are_distinct_bindings(pg_engine, monkeypatch):
+    _, ids_repo = _make_repos(pg_engine, monkeypatch)
+    _add_user(pg_engine, "u1", "user1@example.com")
+    _add_user(pg_engine, "u2", "user2@example.com")
+    issuer = "https://example.okta.com"
+    ids_repo.link(**_link_kwargs("u1", provider_type="okta_oidc", tenant_id=issuer, subject="00u1"))
+    ids_repo.link(
+        **_link_kwargs("u2", provider_type="generic_oidc", tenant_id=issuer, subject="00u1", email_at_link="u2@x")
+    )
+    assert ids_repo.get_by_subject("okta_oidc", issuer, "00u1")["user_id"] == "u1"
+    assert ids_repo.get_by_subject("generic_oidc", issuer, "00u1")["user_id"] == "u2"
+    assert ids_repo.get_by_subject("entra_oidc", issuer, "00u1") is None
 
 
 def test_deleting_user_cascades_identity_row(pg_engine, monkeypatch):

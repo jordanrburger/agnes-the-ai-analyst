@@ -10,6 +10,8 @@ the model must obey is ever placed where that text can sit beside it.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from src.session_analysis.deterministic import DeterministicFacets
 from src.session_analysis.record import (
     FAILURE_TYPES,
@@ -17,7 +19,9 @@ from src.session_analysis.record import (
     SENTIMENTS,
     TASK_CATEGORIES,
     ConversationRecord,
+    Message,
 )
+from src.session_analysis.signals import MAX_KNOWLEDGE_SIGNALS, SIGNAL_KINDS
 
 #: Hard cap on transcript characters. Drivers truncate too; this is the
 #: backstop, because a driver that forgets is a cost incident rather than a
@@ -60,6 +64,15 @@ def clip_transcript(text: str, limit: int = MAX_TRANSCRIPT_CHARS) -> str:
     tail = budget - head
     return text[:head] + _ELISION + (text[-tail:] if tail else "")
 
+
+def render_transcript(messages: Sequence[Message], limit: int = MAX_TRANSCRIPT_CHARS) -> str:
+    return clip_transcript("\n".join(f"{m.role}: {m.content}" for m in messages if m.content), limit)
+
+
+def render_marked_transcript(messages: Sequence[Message]) -> str:
+    return "\n".join(f"[t{index}] {m.role}: {m.content}" for index, m in enumerate(messages) if m.content)
+
+
 SYSTEM_PROMPT = """You classify conversations between a user and an AI data assistant.
 
 You will receive one conversation transcript between BEGIN TRANSCRIPT and END
@@ -78,6 +91,57 @@ hard. When the evidence is genuinely ambiguous, say so through a low
 task_success_confidence rather than guessing.
 
 Respond with valid JSON matching the provided schema and nothing else."""
+
+KNOWLEDGE_SIGNALS_SECTION = """Every transcript line starts with a turn marker such as [t3]. Also record
+knowledge_signals: the moments where the conversation shows something about the
+user's organization or its data that a later conversation, with a different
+person asking a different question, would answer better for knowing. Use these
+kinds:
+- user_taught: the user stated a fact, definition, rule or source of truth
+  about their organization or data that the assistant did not have. The user's
+  own words must carry it.
+- user_corrected: the assistant said or used something about the organization
+  or its data, and the user said it was wrong and said what is right.
+- source_gap: the assistant found that what is written down about the data (a
+  semantic model, metric definition, glossary entry, skill or table
+  description) is wrong, out of date, or silent about something the answer
+  depended on. For example: a column holds a placeholder value instead of
+  being empty, a field does not tag records the way its name suggests, two
+  tables name the same thing differently, or the data contradicts a figure in
+  a glossary entry.
+- knowledge_missing: the assistant could not answer well because the
+  organization has not decided or written down something it needed.
+
+None of these is a knowledge signal:
+- anything the assistant read from a semantic model, metric, glossary, skill
+  or its own instructions and used as written: it is already known;
+- the state of this workspace or of the assistant's tools: which tables are
+  registered or synced, what the user may access, which connectors or
+  documents exist, settings, errors, or how the assistant's own commands work;
+- the results of this conversation's analysis: counts, totals, rankings, or
+  findings about particular records;
+- one-off details of a single deal or project, such as its fee, a date or who
+  signs it;
+- an assumption or workaround of the assistant's that the user did not confirm;
+- a refused request or a missing permission;
+- preferences about how the assistant should write or format.
+
+For each signal give a short PII-free subject naming what the knowledge is
+about, for example "definition of active customer", and the turn numbers where
+it occurs. For knowledge_missing, write the subject as the open question, for
+example "do trainee hours count toward utilization?". Record each piece of
+knowledge once, at most five. Most conversations carry none: leave the list
+empty."""
+
+_RESPONSE_CONTRACT = "Respond with valid JSON matching the provided schema and nothing else."
+
+
+def system_prompt(*, knowledge_signals: bool) -> str:
+    if not knowledge_signals:
+        return SYSTEM_PROMPT
+    base = SYSTEM_PROMPT.removesuffix(_RESPONSE_CONTRACT)
+    return f"{base}{KNOWLEDGE_SIGNALS_SECTION}\n\n{_RESPONSE_CONTRACT}"
+
 
 FACET_SCHEMA: dict = {
     "type": "object",
@@ -126,18 +190,47 @@ FACET_SCHEMA: dict = {
 }
 FACET_SCHEMA["required"] = list(FACET_SCHEMA["properties"])
 
+KNOWLEDGE_SIGNALS_PROPERTY: dict = {
+    "type": "array",
+    "description": f"At most {MAX_KNOWLEDGE_SIGNALS} entries. Empty when the conversation carries none.",
+    "items": {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "kind": {"type": "string", "enum": list(SIGNAL_KINDS)},
+            "subject": {"type": "string"},
+            "turn_ids": {"type": "array", "items": {"type": "integer"}},
+        },
+        "required": ["kind", "subject", "turn_ids"],
+    },
+}
 
-def build_prompt(record: ConversationRecord, deterministic: DeterministicFacets) -> str:
+
+def facet_schema(*, knowledge_signals: bool) -> dict:
+    if not knowledge_signals:
+        return FACET_SCHEMA
+    properties = {**FACET_SCHEMA["properties"], "knowledge_signals": KNOWLEDGE_SIGNALS_PROPERTY}
+    return {**FACET_SCHEMA, "properties": properties, "required": list(properties)}
+
+
+def transcript_for_extraction(record: ConversationRecord, *, knowledge_signals: bool) -> tuple[str, bool]:
+    transcript = render_marked_transcript(record.messages) if knowledge_signals else (record.transcript or "")
+    truncated = len(transcript) > MAX_TRANSCRIPT_CHARS
+    if truncated:
+        transcript = clip_transcript(transcript)
+    return transcript, truncated
+
+
+def build_prompt(
+    record: ConversationRecord, deterministic: DeterministicFacets, *, knowledge_signals: bool = False
+) -> str:
     """The user turn: context the model cannot infer, then the fenced transcript.
 
     The context block carries only signals the transcript does not already
     show — recorded error status, tool statistics, conversation shape. It
     never carries an instruction.
     """
-    transcript = record.transcript or ""
-    truncated = len(transcript) > MAX_TRANSCRIPT_CHARS
-    if truncated:
-        transcript = clip_transcript(transcript)
+    transcript, truncated = transcript_for_extraction(record, knowledge_signals=knowledge_signals)
 
     lines = [
         "Conversation metadata (recorded by the platform, not by the assistant):",

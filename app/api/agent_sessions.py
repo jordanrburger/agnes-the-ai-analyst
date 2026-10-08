@@ -89,12 +89,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
-from app.api.agent_runtime import AgentRuntimePrincipal, require_agent_runtime_principal
+from app.api.agent_runtime import AgentRuntimePrincipal, concurrency_cap_detail, require_agent_creation_principal
 from app.api.agent_sse import SSE_TERMINAL_TYPES, frame_to_agui, sse_bytes
 from app.auth.access import can_access, require_agent_profiles_enabled
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.dependencies import _get_db, get_current_user, refuse_driving_another_session
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.chat.artifact_chat import is_artifact_bound
 from app.chat.manager import (
     APPROVAL_DECISIONS,
     CANCEL_TURN_CHANGED,
@@ -114,6 +115,12 @@ from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.object_store import object_store
 from src.repositories import agent_artifacts_repo, agents_repo, chat_message_repo, chat_session_repo
+from src.source_access import session_audience
+from src.source_access.session_origin import (
+    mark_driven_by_agent_pat,
+    mark_driven_by_foreign_principal,
+    origin_for_request,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -265,9 +272,7 @@ async def _renew_turn_lease(lock_key: str, lock_holder: str) -> str:
     rather than being silently swallowed into a client-visible `lease_lost`.
     """
     try:
-        renewed = await asyncio.to_thread(
-            coordination().lease_renew, lock_key, lock_holder, ttl_s=_TURN_LOCK_TTL_S
-        )
+        renewed = await asyncio.to_thread(coordination().lease_renew, lock_key, lock_holder, ttl_s=_TURN_LOCK_TTL_S)
     except CoordinationUnavailable:
         logger.warning("agent-session turn lease renewal unavailable for %s", lock_key, exc_info=True)
         return _RENEW_UNAVAILABLE
@@ -462,14 +467,44 @@ def require_session_principal(
     if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
         raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
 
-    return SessionRuntimePrincipal(user=user, agent=agent, session=session)
+    principal = SessionRuntimePrincipal(user=user, agent=agent, session=session)
+    if getattr(session, "private_since", None) is not None and (
+        _drives_someone_elses_session(principal) or session_audience.hidden_under_view_as(session, user)
+    ):
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+    return principal
+
+
+def require_driving_session_principal(
+    request: Request,
+    principal: SessionRuntimePrincipal = Depends(require_session_principal),
+) -> SessionRuntimePrincipal:
+    refuse_driving_another_session(request, principal.user, principal.session.id)
+    if agent_id_from_request(request) is not None:
+        mark_driven_by_agent_pat(principal.session.id)
+    elif _drives_someone_elses_session(principal):
+        mark_driven_by_foreign_principal(principal.session.id)
+    return principal
+
+
+def _drives_someone_elses_session(principal: SessionRuntimePrincipal) -> bool:
+    from src.repositories import users_repo
+
+    driver = str(principal.user.get("id") or "")
+    email = principal.session.user_email
+    creator = None
+    if email:
+        users = users_repo()
+        creator = users.get_by_email(email) or users.get_by_email_ci(email)
+    return not driver or not creator or str(creator.get("id") or "") != driver
 
 
 @router.post("/agents/{slug}/sessions", status_code=201)
 async def create_agent_session(
     slug: str,
     body: CreateAgentSessionBody,
-    principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+    request: Request,
+    principal: AgentRuntimePrincipal = Depends(require_agent_creation_principal),
 ) -> dict:
     user, agent = principal.user, principal.agent
     manager = get_current_chat_manager()
@@ -488,9 +523,10 @@ async def create_agent_session(
             user_email=user["email"],
             surface=Surface.API,
             agent_id=agent["id"],
+            origin=await asyncio.to_thread(origin_for_request, request, user),
         )
     except ConcurrencyCapHit as exc:
-        raise HTTPException(status_code=429, detail={"code": "concurrency_cap", "hint": str(exc)}) from exc
+        raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
     except RuntimeError as exc:
         # `ChatManager.create_session` raises this specific message when
         # `chat.enabled` is false at the config level — normally unreachable
@@ -730,6 +766,15 @@ async def _event_stream(
                 )
                 break
             last_frame_at = loop.time()
+            frame_turn = frame.get("turn_id")
+            if turn_id is not None and frame_turn is not None and frame_turn != turn_id:
+                # Another turn's output: the runner is still finishing a turn
+                # that was sent before ours (its stream idle-timed out and
+                # released the lease; the turn itself runs on), and our
+                # message waits behind it. Its answer and `done` are not this
+                # request's to return. It still proves the runner is working
+                # towards our turn, so the idle clock above is reset.
+                continue
             event = frame_to_agui(frame)
             if event is None:
                 continue
@@ -802,13 +847,25 @@ async def _event_stream(
                 pass
 
 
+def _refuse_companion(principal: SessionRuntimePrincipal) -> None:
+    """An artifact-bound conversation — an `artifact-companion`, or an
+    `artifact-discuss` one bound to the artifact's chat settings (#2983) —
+    lives on the interactive web surface only (Ask Agnes phase 2, B4): a
+    turn or an affirmative continuation driven through this API by a token
+    would bypass its human-in-the-loop posture. The route's own non-leak
+    404, so a caller learns nothing about what kind of session they named."""
+    if is_artifact_bound(principal.session):
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+
+
 @router.post("/sessions/{session_id}/messages")
 async def post_session_message(
     session_id: str,
     body: SendSessionMessageBody,
     request: Request,
-    principal: SessionRuntimePrincipal = Depends(require_session_principal),
+    principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
 ) -> StreamingResponse:
+    _refuse_companion(principal)
     manager = get_current_chat_manager()
     if manager is None:
         raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
@@ -859,8 +916,29 @@ async def post_session_message(
     if body.response_format is not None:
         effective_input = f"{body.input}\n\n{schema_directive(body.response_format)}"
 
+    if lease_lost.is_set():
+        # The renewer already proved the lease lost while attach() ran (a
+        # sandbox spawn can outlast a lapsed lease): a competitor may hold the
+        # session by now, so this request must not put a turn on its runner.
+        try:
+            await manager.detach_sink(session_id, sink)
+        finally:
+            await _release_lease()
+        raise HTTPException(status_code=409, detail={"code": "turn_in_flight"})
+
     try:
         await manager.send_user_message(session_id, effective_input, sender_email=principal.user["email"])
+    except ConcurrencyCapHit as exc:
+        # TEAG-214: this send would have resumed an idle/awaiting-answer
+        # session into a running turn while the sender is already at their
+        # cap — same refusal `create_agent_session` answers on a fresh
+        # create, translated the same way (429, structured detail) rather
+        # than left to fall into the generic 500 below.
+        try:
+            await manager.detach_sink(session_id, sink)
+        finally:
+            await _release_lease()
+        raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
     except Exception:
         # Unlike attach() above, the sink IS seated by this point (attach()
         # already returned successfully) — leaving it attached would leak it
@@ -880,8 +958,10 @@ async def post_session_message(
     )
 
     request_id = request_id_var.get() or uuid.uuid4().hex
-    # Captured now, while this turn is the one the runner is executing: the
-    # lease-loss path compares against it before cancelling anything.
+    # Captured now, with no await since the send, so it is THIS request's
+    # turn (the last delivered) — which may still be queued behind a turn the
+    # runner has not finished. The stream uses it to skip other turns' frames,
+    # and the lease-loss path names it in its cancel.
     turn_id = manager.current_turn_id(session_id) if hasattr(manager, "current_turn_id") else None
 
     return StreamingResponse(
@@ -919,7 +999,7 @@ async def answer_session_approval(
     session_id: str,
     request_id: str,
     body: ApprovalDecisionBody,
-    principal: SessionRuntimePrincipal = Depends(require_session_principal),
+    principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
 ) -> dict:
     """Answer one pending approval card raised during an interactive turn.
 
@@ -938,6 +1018,7 @@ async def answer_session_approval(
     the session registers the card before the fan-out that makes it visible
     (Devin review round 3).
     """
+    _refuse_companion(principal)
     manager = get_current_chat_manager()
     if manager is None:
         raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
@@ -970,7 +1051,7 @@ async def answer_session_question(
     session_id: str,
     request_id: str,
     body: QuestionAnswerBody,
-    principal: SessionRuntimePrincipal = Depends(require_session_principal),
+    principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
 ) -> dict:
     """Answer (or dismiss) one pending AskUserQuestion card.
 
@@ -991,6 +1072,7 @@ async def answer_session_question(
     "unknown_request"`, never `accepted_local` for an answer the engine is
     about to drop (Devin review round 2).
     """
+    _refuse_companion(principal)
     manager = get_current_chat_manager()
     if manager is None:
         raise HTTPException(status_code=503, detail={"code": "chat_disabled"})

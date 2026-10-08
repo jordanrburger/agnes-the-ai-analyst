@@ -8,7 +8,9 @@ Mirrors ``src/repositories/usage.py``. ``INSERT OR IGNORE`` becomes
 from __future__ import annotations
 
 import json
+import logging
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -17,9 +19,12 @@ from sqlalchemy.engine import Engine
 
 from services.session_processors.usage_lib import (
     _MARKETPLACE_30D_TRACKER,
+    _MARKETPLACE_ATTRIBUTION_TRACKER,
+    MARKETPLACE_ATTRIBUTION_VERSION,
     WINDOW_30D_REFRESH_SECONDS,
     _aggregate_events,
 )
+from src.marketplace_item_index import BareNameIndex, load_bare_name_index
 from src.repositories.usage import (
     _configured_bq_data_project,
     _merge_frequency,
@@ -27,6 +32,8 @@ from src.repositories.usage import (
     _registry_identity_keys,
     _slow_actions_from_raw,
 )
+
+logger = logging.getLogger(__name__)
 
 _EVENT_COLS = [
     "id",
@@ -150,7 +157,97 @@ _SESSION_COLS = [
     "output_tokens",
     "cache_read_tokens",
     "cache_creation_tokens",
+    "origin",
 ]
+
+
+_SUMMARY_UPSERT_SQL = """
+    INSERT INTO usage_session_summary
+        (session_file, session_id, username, started_at, ended_at,
+         active_seconds, wall_seconds, user_messages, assistant_messages,
+         tool_calls, tool_errors, skill_invocations, subagent_dispatches,
+         mcp_calls, slash_commands, distinct_tools, distinct_skills,
+         primary_model, input_tokens, output_tokens, cache_read_tokens,
+         cache_creation_tokens, processor_version, user_id,
+         uploaded_at, origin)
+    VALUES (:sf, :sid, :u, :sa, :ea,
+            :acts, :walls, :um, :am,
+            :tc, :te, :si, :sd,
+            :mc, :sc, :dt, :ds,
+            :pm, :it, :ot, :crt,
+            :cct, :pv, :uid,
+            COALESCE(:upat, CURRENT_TIMESTAMP), :origin)
+    ON CONFLICT (session_file) DO UPDATE SET
+      session_id           = EXCLUDED.session_id,
+      username             = EXCLUDED.username,
+      started_at           = EXCLUDED.started_at,
+      ended_at             = EXCLUDED.ended_at,
+      active_seconds       = EXCLUDED.active_seconds,
+      wall_seconds         = EXCLUDED.wall_seconds,
+      user_messages        = EXCLUDED.user_messages,
+      assistant_messages   = EXCLUDED.assistant_messages,
+      tool_calls           = EXCLUDED.tool_calls,
+      tool_errors          = EXCLUDED.tool_errors,
+      skill_invocations    = EXCLUDED.skill_invocations,
+      subagent_dispatches  = EXCLUDED.subagent_dispatches,
+      mcp_calls            = EXCLUDED.mcp_calls,
+      slash_commands       = EXCLUDED.slash_commands,
+      distinct_tools       = EXCLUDED.distinct_tools,
+      distinct_skills      = EXCLUDED.distinct_skills,
+      primary_model        = EXCLUDED.primary_model,
+      input_tokens         = EXCLUDED.input_tokens,
+      output_tokens        = EXCLUDED.output_tokens,
+      cache_read_tokens    = EXCLUDED.cache_read_tokens,
+      cache_creation_tokens= EXCLUDED.cache_creation_tokens,
+      processor_version    = EXCLUDED.processor_version,
+      user_id              = EXCLUDED.user_id,
+      uploaded_at = COALESCE(usage_session_summary.uploaded_at, EXCLUDED.uploaded_at),
+      origin = COALESCE(EXCLUDED.origin, usage_session_summary.origin)
+"""
+
+
+def _summary_params(summary: dict, processor_version: int) -> dict:
+    return {
+        "sf": summary["session_file"],
+        "sid": summary.get("session_id", ""),
+        "u": summary.get("username"),
+        "sa": summary.get("started_at"),
+        "ea": summary.get("ended_at"),
+        "acts": summary.get("active_seconds", 0),
+        "walls": summary.get("wall_seconds", 0),
+        "um": summary.get("user_messages", 0),
+        "am": summary.get("assistant_messages", 0),
+        "tc": summary.get("tool_calls", 0),
+        "te": summary.get("tool_errors", 0),
+        "si": summary.get("skill_invocations", 0),
+        "sd": summary.get("subagent_dispatches", 0),
+        "mc": summary.get("mcp_calls", 0),
+        "sc": summary.get("slash_commands", 0),
+        "dt": summary.get("distinct_tools", 0),
+        "ds": summary.get("distinct_skills", 0),
+        "pm": summary.get("primary_model"),
+        "it": summary.get("input_tokens", 0),
+        "ot": summary.get("output_tokens", 0),
+        "crt": summary.get("cache_read_tokens", 0),
+        "cct": summary.get("cache_creation_tokens", 0),
+        "pv": processor_version,
+        "uid": summary.get("user_id"),
+        "upat": summary.get("uploaded_at"),
+        "origin": summary.get("origin"),
+    }
+
+
+def _insert_events(conn: sa.Connection, rows: list[dict], processor_version: int) -> None:
+    if not rows:
+        return
+    placeholders = ",".join(f":{c}" for c in _EVENT_COLS)
+    sql = f"INSERT INTO usage_events ({','.join(_EVENT_COLS)}) VALUES ({placeholders}) ON CONFLICT (id) DO NOTHING"
+    for r in rows:
+        params = {c: r.get(c) for c in _EVENT_COLS}
+        if params.get("is_error") is None:
+            params["is_error"] = False
+        params["processor_version"] = processor_version
+        conn.execute(sa.text(sql), params)
 
 
 class UsagePgRepository:
@@ -245,6 +342,44 @@ class UsagePgRepository:
                 {"start": start_date},
             ).fetchall()
         return {r[0]: int(r[1]) for r in rows}
+
+    def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
+        """Mirrors ``UsageRepository.summary_active_days_by_user``. See that
+        docstring for the ``tools_used`` approximation and the two callers
+        (self strip / community leaderboard)."""
+        where = ["user_id IS NOT NULL", "started_at >= :since"]
+        params: dict = {"since": since}
+        if user_id is not None:
+            where.append("user_id = :user_id")
+            params["user_id"] = user_id
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"""SELECT
+                            user_id,
+                            COUNT(DISTINCT CAST((started_at AT TIME ZONE 'UTC') AS DATE)) AS active_days,
+                            COUNT(*) AS sessions,
+                            COALESCE(SUM(user_messages), 0) AS prompts,
+                            SUM(CASE WHEN user_messages > 0 THEN 1 ELSE 0 END) AS prompted_sessions,
+                            COALESCE(SUM(distinct_tools), 0) AS tools_used
+                        FROM usage_session_summary
+                        WHERE {" AND ".join(where)}
+                        GROUP BY user_id
+                        ORDER BY active_days DESC, sessions DESC"""
+                ),
+                params,
+            ).fetchall()
+        return [
+            {
+                "user_id": r[0],
+                "active_days": int(r[1] or 0),
+                "sessions": int(r[2] or 0),
+                "prompts": int(r[3] or 0),
+                "prompted_sessions": int(r[4] or 0),
+                "tools_used": int(r[5] or 0),
+            }
+            for r in rows
+        ]
 
     def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         # PG has no approx_quantile; pull raw durations and reuse the shared
@@ -366,6 +501,48 @@ class UsagePgRepository:
             "local_queries": int(totals[2] or 0),
             "snapshot_creates": int(totals[3] or 0),
         }
+
+    def table_usage_ranking(self, *, since: datetime, until: datetime, user_id: str | None = None) -> list[dict]:
+        table_id_expr = "lower(split_part(substring(resource from 7), ':as:', 1))"
+        failed_expr = "SUM(CASE WHEN result LIKE 'error%' THEN 1 ELSE 0 END)"
+        where = (
+            "timestamp >= :since AND timestamp < :until "
+            "AND action IN ('query.remote', 'query.local') AND resource LIKE 'table:%'"
+        )
+        params: dict = {"since": since, "until": until}
+        if user_id is not None:
+            where += " AND user_id = :user_id"
+            params["user_id"] = user_id
+        with self._engine.connect() as conn:
+            registry_rows = conn.execute(
+                sa.text(
+                    """SELECT id, name, source_type, bucket, source_table, bq_fqn
+                       FROM table_registry
+                       ORDER BY registered_at, id"""
+                )
+            ).fetchall()
+            rows = conn.execute(
+                sa.text(
+                    f"""SELECT {table_id_expr} AS table_id,
+                               COUNT(*) AS queries,
+                               {failed_expr} AS failed,
+                               0 AS scan_bytes,
+                               SUM(CASE WHEN action = 'query.remote' THEN 1 ELSE 0 END) AS remote,
+                               SUM(CASE WHEN action = 'query.local'  THEN 1 ELSE 0 END) AS local
+                        FROM audit_log
+                        WHERE {where}
+                        GROUP BY {table_id_expr}"""
+                ),
+                params,
+            ).fetchall()
+        identity_keys = _registry_identity_keys(
+            [
+                {"id": r[0], "name": r[1], "source_type": r[2], "bucket": r[3], "source_table": r[4], "bq_fqn": r[5]}
+                for r in registry_rows
+            ],
+            _configured_bq_data_project(),
+        )
+        return _merge_top_tables([tuple(r) for r in rows], identity_keys, 0)
 
     def telemetry_facets(self, since: datetime) -> dict:
         def _facet(col: str, lim: int) -> list:
@@ -706,9 +883,7 @@ class UsagePgRepository:
                 # whose absence `unknown` asserts.
                 where.append("1 = 0")
             else:
-                corpus = (
-                    "CASE WHEN " + _CHAT_FILE_PREDICATE + " THEN 'chat' ELSE 'analyst' END"
-                )
+                corpus = "CASE WHEN " + _CHAT_FILE_PREDICATE + " THEN 'chat' ELSE 'analyst' END"
                 terms = [
                     "f.thread_id = usage_session_summary.session_id",
                     f"f.source = {corpus}",
@@ -721,11 +896,68 @@ class UsagePgRepository:
                     params["facet_succeeded"] = outcome == "succeeded"
                 exists = "EXISTS (SELECT 1 FROM session_facets f WHERE " + " AND ".join(terms) + ")"
                 where.append(f"NOT {exists}" if outcome == "unknown" else exists)
+        # A human's own reading of the session: tag, review state, thumb.
+        # Same shape as the verdict filter above and for the same reasons —
+        # a correlated EXISTS inside the one statement that already carries
+        # the window, rather than a pre-resolved list of session ids.
+        tag = filters.get("tag")
+        review = filters.get("review")
+        rating = filters.get("rating")
+        if tag or review or rating:
+            ann = "SELECT 1 FROM session_annotations a WHERE a.session_file = usage_session_summary.session_file"
+            if tag:
+                # The tags are one JSON array per row; expanding it in the
+                # EXISTS keeps the match exact (a `LIKE '%billing%'` would
+                # also match `billing-escalation`).
+                where.append(
+                    f"EXISTS ({ann} AND EXISTS (SELECT 1 FROM json_array_elements_text(a.tags) t "
+                    "WHERE t.value = :ann_tag))"
+                )
+                params["ann_tag"] = tag
+            if rating:
+                where.append(f"EXISTS ({ann} AND a.rating = :ann_rating)")
+                params["ann_rating"] = rating
+            if review == "reviewed":
+                where.append(f"EXISTS ({ann} AND a.review_state = 'reviewed')")
+            elif review == "unreviewed":
+                # No annotation at all, or one that says nothing about review
+                # — "nobody has said either way", which is not the same as
+                # "somebody looked and moved on".
+                where.append(f"NOT EXISTS ({ann} AND a.review_state IS NOT NULL)")
+            elif review == "needs_review":
+                # The QUEUE, and the reason it is not just a stored flag:
+                # a conversation the extraction itself flagged (low
+                # confidence, self-contradiction, no category, no label) is
+                # waiting for a human whether or not anyone has pressed a
+                # button on it. What takes it OUT of the queue is a human
+                # saying "reviewed" — so the two halves are "somebody asked
+                # for a look" and "the machine asked for one and nobody has
+                # answered".
+                #
+                # The flag predicate is compiled from its single definition
+                # in `session_facets_pg`, never restated here: the queue and
+                # the audit page must not disagree about what "flagged"
+                # means.
+                from src.repositories.session_facets_pg import any_flag_sql
+
+                corpus = "CASE WHEN " + _CHAT_FILE_PREDICATE + " THEN 'chat' ELSE 'analyst' END"
+                flagged = (
+                    "EXISTS (SELECT 1 FROM session_facets WHERE "
+                    "session_facets.thread_id = usage_session_summary.session_id AND "
+                    f"session_facets.source = {corpus} AND ({any_flag_sql()}))"
+                )
+                signed_off = f"EXISTS ({ann} AND a.review_state = 'reviewed')"
+                asked_for = f"EXISTS ({ann} AND a.review_state = 'needs_review')"
+                where.append(f"({asked_for} OR ({flagged} AND NOT {signed_off}))")
         source = filters.get("source")
         if source == "chat":
             where.append(f"({_CHAT_FILE_PREDICATE})")
         elif source == "cli":
             where.append(f"NOT ({_CHAT_FILE_PREDICATE})")
+        elif source == "upload":
+            where.append(f"NOT ({_CHAT_FILE_PREDICATE}) AND origin IS NULL")
+        elif source == "telemetry":
+            where.append("origin IS NOT NULL")
         return " AND ".join(where), params
 
     def sessions_count(self, filters: dict) -> int:
@@ -876,6 +1108,153 @@ class UsagePgRepository:
             for r in rows
         ]
 
+    def _priced_contributions_sql(self, where_sql: str, bucket_expr: str) -> str:
+        return f"""WITH s AS (
+                SELECT session_file,
+                       primary_model,
+                       {bucket_expr} AS bucket,
+                       CASE WHEN {_CHAT_FILE_PREDICATE}
+                            THEN regexp_replace(session_file, '^.*/', '')
+                            ELSE session_file END AS turn_key,
+                       COALESCE(input_tokens, 0) AS i,
+                       COALESCE(output_tokens, 0) AS o,
+                       COALESCE(cache_read_tokens, 0) AS cr,
+                       COALESCE(cache_creation_tokens, 0) AS cc
+                FROM usage_session_summary WHERE {where_sql}
+            ),
+            t AS (
+                SELECT session_file AS turn_key,
+                       model,
+                       SUM(COALESCE(input_tokens, 0)) AS i,
+                       SUM(COALESCE(output_tokens, 0)) AS o,
+                       SUM(COALESCE(cache_read_tokens, 0)) AS cr,
+                       SUM(COALESCE(cache_creation_tokens, 0)) AS cc
+                FROM usage_turns
+                WHERE session_file IN (SELECT turn_key FROM s)
+                GROUP BY session_file, model
+            ),
+            tt AS (
+                SELECT turn_key, SUM(i) AS i, SUM(o) AS o, SUM(cr) AS cr, SUM(cc) AS cc
+                FROM t GROUP BY turn_key
+            ),
+            dup AS (
+                SELECT turn_key FROM (
+                    SELECT CASE WHEN {_CHAT_FILE_PREDICATE}
+                                THEN regexp_replace(session_file, '^.*/', '')
+                                ELSE session_file END AS turn_key
+                    FROM usage_session_summary
+                ) a
+                WHERE turn_key IN (SELECT turn_key FROM s)
+                GROUP BY turn_key HAVING COUNT(*) > 1
+            ),
+            ok AS (
+                SELECT s.session_file, s.turn_key
+                FROM s JOIN tt ON tt.turn_key = s.turn_key
+                WHERE tt.i = s.i AND tt.o = s.o AND tt.cr = s.cr AND tt.cc = s.cc
+                  AND s.i + s.o + s.cr + s.cc > 0
+                  AND s.turn_key NOT IN (SELECT turn_key FROM dup)
+            ),
+            g AS (
+                SELECT s.session_file, s.bucket, t.model, 'per_model' AS basis,
+                       t.i, t.o, t.cr, t.cc
+                FROM ok
+                JOIN s ON s.session_file = ok.session_file
+                JOIN t ON t.turn_key = ok.turn_key
+                WHERE t.i + t.o + t.cr + t.cc > 0
+                UNION ALL
+                SELECT s.session_file, s.bucket, s.primary_model, 'primary_model' AS basis,
+                       s.i, s.o, s.cr, s.cc
+                FROM s
+                WHERE s.session_file NOT IN (SELECT session_file FROM ok)
+            )"""
+
+    def sessions_priced_token_groups(self, filters: dict, *, unit: str | None = None) -> list[dict]:
+        if unit is not None and unit not in self._BUCKET_UNITS:
+            raise ValueError(f"unit must be one of {self._BUCKET_UNITS}, got {unit!r}")
+        where_sql, params = self._sessions_where(filters)
+        if unit is None:
+            bucket_expr = "CAST(NULL AS timestamp)"
+        else:
+            anchor_col = self._anchor_col(filters.get("anchor"))
+            bucket_expr = f"date_trunc('{unit}', ({anchor_col}) AT TIME ZONE 'UTC')"
+        cte = self._priced_contributions_sql(where_sql, bucket_expr)
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"""{cte}
+                        SELECT bucket, model, basis,
+                               SUM(i), SUM(o), SUM(cr), SUM(cc),
+                               COUNT(DISTINCT CASE WHEN i + o + cr + cc > 0 THEN session_file END)
+                        FROM g
+                        GROUP BY bucket, model, basis
+                        ORDER BY bucket, model, basis"""
+                ),
+                params,
+            ).fetchall()
+        return [
+            {
+                "bucket": r[0],
+                "model": r[1],
+                "basis": r[2],
+                "input_tokens": int(r[3] or 0),
+                "output_tokens": int(r[4] or 0),
+                "cache_read_tokens": int(r[5] or 0),
+                "cache_creation_tokens": int(r[6] or 0),
+                "measured_sessions": int(r[7] or 0),
+            }
+            for r in rows
+        ]
+
+    def sessions_cost_basis_counts(self, filters: dict, unpriced_models: list[str | None]) -> dict:
+        where_sql, params = self._sessions_where(filters)
+        cte = self._priced_contributions_sql(where_sql, "CAST(NULL AS timestamp)")
+        named = [m for m in unpriced_models if m is not None]
+        terms = ["model IS NULL"] if None in unpriced_models else []
+        if named:
+            terms.append("model IN :unpriced_models")
+        unpriced_sql = " OR ".join(terms) or "FALSE"
+        statement = sa.text(
+            f"""{cte}
+                SELECT COUNT(DISTINCT CASE WHEN basis = 'per_model' THEN session_file END),
+                       COUNT(DISTINCT CASE WHEN {unpriced_sql} THEN session_file END)
+                FROM g
+                WHERE i + o + cr + cc > 0"""
+        )
+        if named:
+            statement = statement.bindparams(sa.bindparam("unpriced_models", expanding=True))
+            params = {**params, "unpriced_models": named}
+        with self._engine.connect() as conn:
+            row = conn.execute(statement, params).one()
+        return {"per_model_sessions": int(row[0] or 0), "default_priced_sessions": int(row[1] or 0)}
+
+    def sessions_model_split(self, session_files: list[str]) -> dict[str, list[dict]]:
+        if not session_files:
+            return {}
+        cte = self._priced_contributions_sql("session_file IN :split_files", "CAST(NULL AS timestamp)")
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"""{cte}
+                        SELECT session_file, model, i, o, cr, cc
+                        FROM g
+                        WHERE basis = 'per_model'
+                        ORDER BY session_file, i + o + cr + cc DESC, model"""
+                ).bindparams(sa.bindparam("split_files", expanding=True)),
+                {"split_files": list(session_files)},
+            ).fetchall()
+        out: dict[str, list[dict]] = {}
+        for r in rows:
+            out.setdefault(r[0], []).append(
+                {
+                    "model": r[1],
+                    "input_tokens": int(r[2] or 0),
+                    "output_tokens": int(r[3] or 0),
+                    "cache_read_tokens": int(r[4] or 0),
+                    "cache_creation_tokens": int(r[5] or 0),
+                }
+            )
+        return out
+
     def sessions_duration_percentiles(self, filters: dict) -> dict:
         """Mirror of ``UsageRepository.sessions_duration_percentiles`` —
         ``None`` on an empty window, never 0."""
@@ -952,16 +1331,26 @@ class UsagePgRepository:
             ).fetchall()
             sources = conn.execute(
                 sa.text(
-                    f"SELECT CASE WHEN {_CHAT_FILE_PREDICATE} THEN 'chat' ELSE 'cli' END AS src, "
+                    f"SELECT CASE WHEN {_CHAT_FILE_PREDICATE} THEN 'chat' WHEN origin IS NOT NULL "
+                    "THEN 'telemetry' ELSE 'upload' END AS src, "
                     "COUNT(*) AS n FROM usage_session_summary "
                     f"WHERE {anchor_col} >= :since GROUP BY 1 ORDER BY n DESC"
                 ),
                 {"since": since},
             ).fetchall()
+        by_source = {r[0]: r[1] for r in sources}
+        merged = {"chat": by_source.get("chat", 0), "cli": by_source.get("upload", 0) + by_source.get("telemetry", 0)}
+        if by_source.get("telemetry"):
+            merged["upload"] = by_source.get("upload", 0)
+            merged["telemetry"] = by_source["telemetry"]
         return {
             "users": [{"value": r[0], "count": r[1]} for r in users],
             "models": [{"value": r[0], "count": r[1]} for r in models],
-            "sources": [{"value": r[0], "count": r[1]} for r in sources],
+            "sources": [
+                {"value": value, "count": count}
+                for value, count in sorted(merged.items(), key=lambda kv: -kv[1])
+                if count
+            ],
         }
 
     def get_session_summary(self, session_file: str) -> dict | None:
@@ -1086,12 +1475,21 @@ class UsagePgRepository:
     # Keyed on ``user_id`` (see list_sessions_for_user_self).
     # ------------------------------------------------------------------
 
-    def tokens_daily_series(self, user_id: str, days: int) -> list[dict]:
+    def tokens_daily_series(self, user_id: str, days: int, since: datetime | None = None) -> list[dict]:
+        """Mirrors ``UsageRepository.tokens_daily_series`` (explicit ``since``
+        boundary, else the rolling last ``days`` days)."""
         # PARITY: PG interval window mirrors delete_older_than's dialect.
+        if since is not None:
+            window, params = "started_at >= :since", {"uid": user_id, "since": since}
+        else:
+            window, params = (
+                "started_at >= (CURRENT_TIMESTAMP - (:days * INTERVAL '1 day'))",
+                {"uid": user_id, "days": days},
+            )
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    """
+                    f"""
                     SELECT
                         CAST((started_at AT TIME ZONE 'UTC') AS DATE) AS day,
                         COALESCE(SUM(input_tokens), 0)          AS input_tokens,
@@ -1101,12 +1499,12 @@ class UsagePgRepository:
                         COUNT(*) AS sessions
                     FROM usage_session_summary
                     WHERE user_id = :uid
-                      AND started_at >= (CURRENT_TIMESTAMP - (:days * INTERVAL '1 day'))
+                      AND {window}
                     GROUP BY 1
                     ORDER BY 1
                     """
                 ),
-                {"uid": user_id, "days": days},
+                params,
             ).fetchall()
         return [
             {
@@ -1159,11 +1557,18 @@ class UsagePgRepository:
             for (m, i, o, cr, cc, s) in rows
         ]
 
-    def tokens_top_sessions(self, user_id: str, limit: int = 10) -> list[dict]:
+    def tokens_top_sessions(self, user_id: str, limit: int = 10, since: datetime | None = None) -> list[dict]:
+        """Mirrors ``UsageRepository.tokens_top_sessions`` (``since`` narrows
+        to sessions started at or after it; ``None`` is the lifetime read)."""
+        where = ["user_id = :uid"]
+        params: dict = {"uid": user_id, "lim": limit}
+        if since is not None:
+            where.append("started_at >= :since")
+            params["since"] = since
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    """
+                    f"""
                     SELECT
                         session_file, session_id, started_at, primary_model,
                         input_tokens, output_tokens,
@@ -1172,12 +1577,12 @@ class UsagePgRepository:
                          + COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0))
                         AS tokens_total
                     FROM usage_session_summary
-                    WHERE user_id = :uid
+                    WHERE {" AND ".join(where)}
                     ORDER BY tokens_total DESC
                     LIMIT :lim
                     """
                 ),
-                {"uid": user_id, "lim": limit},
+                params,
             ).fetchall()
         return [
             {
@@ -1241,7 +1646,8 @@ class UsagePgRepository:
     # Mirrored in the sibling backend; the copies are pinned equal by a test.
     REAL_SESSION_PREDICATE = """NOT (COALESCE(primary_model, '') = '<synthetic>'
                                   AND COALESCE(tool_calls, 0) = 0
-                                  AND COALESCE(active_seconds, 0) = 0)"""
+                                  AND COALESCE(active_seconds, 0) = 0)
+                                  AND username IS NOT NULL"""
 
     def adoption_kpis(self, since: datetime) -> dict:
         with self._engine.connect() as conn:
@@ -1582,18 +1988,19 @@ class UsagePgRepository:
     def upsert_events(self, rows: list[dict], *, processor_version: int) -> int:
         if not rows:
             return 0
-        placeholders = ",".join(f":{c}" for c in _EVENT_COLS)
-        sql = f"INSERT INTO usage_events ({','.join(_EVENT_COLS)}) VALUES ({placeholders}) ON CONFLICT (id) DO NOTHING"
         with self._engine.begin() as conn:
-            for r in rows:
-                params = {c: r.get(c) for c in _EVENT_COLS}
-                # Backfill the DEFAULT-FALSE columns DuckDB would coerce from
-                # NULL silently. PG is strict on NOT NULL even when a default
-                # exists — see GH-XXX for the equivalent INSERT semantics gap.
-                if params.get("is_error") is None:
-                    params["is_error"] = False
-                params["processor_version"] = processor_version
-                conn.execute(sa.text(sql), params)
+            _insert_events(conn, rows, processor_version)
+        return len(rows)
+
+    def replace_session_events(self, session_file: str, rows: list[dict], *, processor_version: int) -> int:
+        with self._engine.begin() as conn:
+            return self.replace_events_in(conn, session_file, rows, processor_version=processor_version)
+
+    def replace_events_in(
+        self, conn: sa.Connection, session_file: str, rows: list[dict], *, processor_version: int
+    ) -> int:
+        conn.execute(sa.text("DELETE FROM usage_events WHERE session_file = :sf"), {"sf": session_file})
+        _insert_events(conn, rows, processor_version)
         return len(rows)
 
     def emit_server_event(
@@ -1696,80 +2103,10 @@ class UsagePgRepository:
         backends.
         """
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    """
-                    INSERT INTO usage_session_summary
-                        (session_file, session_id, username, started_at, ended_at,
-                         active_seconds, wall_seconds, user_messages, assistant_messages,
-                         tool_calls, tool_errors, skill_invocations, subagent_dispatches,
-                         mcp_calls, slash_commands, distinct_tools, distinct_skills,
-                         primary_model, input_tokens, output_tokens, cache_read_tokens,
-                         cache_creation_tokens, processor_version, user_id,
-                         uploaded_at)
-                    VALUES (:sf, :sid, :u, :sa, :ea,
-                            :acts, :walls, :um, :am,
-                            :tc, :te, :si, :sd,
-                            :mc, :sc, :dt, :ds,
-                            :pm, :it, :ot, :crt,
-                            :cct, :pv, :uid,
-                            COALESCE(:upat, CURRENT_TIMESTAMP))
-                    ON CONFLICT (session_file) DO UPDATE SET
-                      session_id           = EXCLUDED.session_id,
-                      username             = EXCLUDED.username,
-                      started_at           = EXCLUDED.started_at,
-                      ended_at             = EXCLUDED.ended_at,
-                      active_seconds       = EXCLUDED.active_seconds,
-                      wall_seconds         = EXCLUDED.wall_seconds,
-                      user_messages        = EXCLUDED.user_messages,
-                      assistant_messages   = EXCLUDED.assistant_messages,
-                      tool_calls           = EXCLUDED.tool_calls,
-                      tool_errors          = EXCLUDED.tool_errors,
-                      skill_invocations    = EXCLUDED.skill_invocations,
-                      subagent_dispatches  = EXCLUDED.subagent_dispatches,
-                      mcp_calls            = EXCLUDED.mcp_calls,
-                      slash_commands       = EXCLUDED.slash_commands,
-                      distinct_tools       = EXCLUDED.distinct_tools,
-                      distinct_skills      = EXCLUDED.distinct_skills,
-                      primary_model        = EXCLUDED.primary_model,
-                      input_tokens         = EXCLUDED.input_tokens,
-                      output_tokens        = EXCLUDED.output_tokens,
-                      cache_read_tokens    = EXCLUDED.cache_read_tokens,
-                      cache_creation_tokens= EXCLUDED.cache_creation_tokens,
-                      processor_version    = EXCLUDED.processor_version,
-                      user_id              = EXCLUDED.user_id,
-                      -- first arrival wins (anchor semantics, spec Phase C)
-                      uploaded_at = COALESCE(usage_session_summary.uploaded_at, EXCLUDED.uploaded_at)
-                    """
-                ),
-                {
-                    "sf": summary["session_file"],
-                    "sid": summary.get("session_id", ""),
-                    "u": summary["username"],
-                    "sa": summary.get("started_at"),
-                    "ea": summary.get("ended_at"),
-                    "acts": summary.get("active_seconds", 0),
-                    "walls": summary.get("wall_seconds", 0),
-                    "um": summary.get("user_messages", 0),
-                    "am": summary.get("assistant_messages", 0),
-                    "tc": summary.get("tool_calls", 0),
-                    "te": summary.get("tool_errors", 0),
-                    "si": summary.get("skill_invocations", 0),
-                    "sd": summary.get("subagent_dispatches", 0),
-                    "mc": summary.get("mcp_calls", 0),
-                    "sc": summary.get("slash_commands", 0),
-                    "dt": summary.get("distinct_tools", 0),
-                    "ds": summary.get("distinct_skills", 0),
-                    "pm": summary.get("primary_model"),
-                    "it": summary.get("input_tokens", 0),
-                    "ot": summary.get("output_tokens", 0),
-                    "crt": summary.get("cache_read_tokens", 0),
-                    "cct": summary.get("cache_creation_tokens", 0),
-                    "pv": processor_version,
-                    "uid": summary.get("user_id"),
-                    "upat": summary.get("uploaded_at"),
-                },
-            )
+            self.upsert_summary_in(conn, summary, processor_version=processor_version)
+
+    def upsert_summary_in(self, conn: sa.Connection, summary: dict, *, processor_version: int) -> None:
+        conn.execute(sa.text(_SUMMARY_UPSERT_SQL), _summary_params(summary, processor_version))
 
     def purge_for_session(self, session_file: str) -> int:
         with self._engine.begin() as conn:
@@ -1784,16 +2121,94 @@ class UsagePgRepository:
             )
         return events_deleted
 
-    def delete_older_than(self, days: int) -> int:
-        with self._engine.begin() as conn:
+    def session_keys_for_user(self, user_id: str, dir_names: Sequence[str] = ()) -> list[tuple[str, str]]:
+        prefixes = [f"{name}/" for name in dir_names if name]
+        params: dict[str, Any] = {"uid": user_id}
+        where = ["user_id = :uid"]
+        for i, prefix in enumerate(prefixes):
+            where.append(f"starts_with(session_file, :p{i})")
+            params[f"p{i}"] = prefix
+        with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "DELETE FROM usage_events "
-                    "WHERE occurred_at < (CURRENT_TIMESTAMP - (:days * INTERVAL '1 day')) "
-                    "RETURNING 1"
+                    f"SELECT session_file, session_id FROM usage_session_summary WHERE {' OR '.join(where)} "
+                    'ORDER BY session_file COLLATE "C"'
                 ),
-                {"days": days},
+                params,
             ).all()
+        return [(r[0], r[1]) for r in rows]
+
+    def own_file_summaries(self, client: str, client_session_id: str) -> list[dict]:
+        base = "regexp_replace(session_file, '^.*/', '')"
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT session_file, user_id, uploaded_at FROM usage_session_summary "
+                        "WHERE session_id = :sid AND origin IS NULL AND user_id IS NOT NULL AND ("
+                        f"(:client = 'claude_code' AND {base} = :name) OR "
+                        f"(:client = 'codex' AND starts_with({base}, 'rollout-') "
+                        f"AND right({base}, char_length(:suffix)) = :suffix)"
+                        ') ORDER BY session_file COLLATE "C"'
+                    ),
+                    {
+                        "sid": client_session_id,
+                        "client": client,
+                        "name": f"{client_session_id}.jsonl",
+                        "suffix": f"-{client_session_id}.jsonl",
+                    },
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(row) for row in rows]
+
+    def session_ids_claimed_by_other_files(self, session_ids: Sequence[str], session_files: Sequence[str]) -> set[str]:
+        ids = [i for i in dict.fromkeys(session_ids) if i]
+        if not ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT session_id FROM usage_session_summary "
+                    "WHERE session_id = ANY(:ids) AND NOT (session_file = ANY(:files))"
+                ),
+                {"ids": ids, "files": list(dict.fromkeys(session_files))},
+            ).all()
+        return {r[0] for r in rows}
+
+    def purge_for_user(self, user_id: str) -> int:
+        with self._engine.begin() as conn:
+            events = conn.execute(
+                sa.text("DELETE FROM usage_events WHERE user_id = :uid RETURNING 1"), {"uid": user_id}
+            ).all()
+            conn.execute(sa.text("DELETE FROM usage_session_summary WHERE user_id = :uid"), {"uid": user_id})
+        return len(events)
+
+    def delete_older_than(self, days: int, *, limit: int | None = None) -> int:
+        """Retention prune; mirrors ``UsageRepository.delete_older_than``, including ``limit``
+        (at most that many rows, oldest first, timestamp ties by id bytewise as on DuckDB). The
+        DuckDB backend needs the bound; this one is normally called without it."""
+        if limit is not None and limit < 1:
+            raise ValueError("limit must be at least 1, or None for no limit")
+        if limit is None:
+            statement = sa.text(
+                "DELETE FROM usage_events "
+                "WHERE occurred_at < (CURRENT_TIMESTAMP - (:days * INTERVAL '1 day')) "
+                "RETURNING 1"
+            )
+            params = {"days": days}
+        else:
+            statement = sa.text(
+                "DELETE FROM usage_events WHERE id IN ("
+                "SELECT id FROM usage_events "
+                "WHERE occurred_at < (CURRENT_TIMESTAMP - (:days * INTERVAL '1 day')) "
+                'ORDER BY occurred_at, id COLLATE "C" LIMIT :limit) '
+                "RETURNING 1"
+            )
+            params = {"days": days, "limit": limit}
+        with self._engine.begin() as conn:
+            rows = conn.execute(statement, params).all()
         return len(rows)
 
     def count_events(self) -> int:
@@ -1807,7 +2222,16 @@ class UsagePgRepository:
         engine.begin(); returns per-table deleted counts. When
         ``clear_processors`` is given, the matching ``session_processor_state``
         rows are deleted in the SAME transaction (reported under ``state_rows``)
-        so the reprocess reset is all-or-nothing — see the DuckDB sibling."""
+        so the reprocess reset is all-or-nothing — see the DuckDB sibling.
+
+        Deliberately NOT mirroring the DuckDB sibling's batched, multi-checkpoint
+        ``usage_events`` deletion: that works around a DuckDB app-state storage
+        bug (a single DELETE that (nearly) empties a large ``usage_events``
+        crashes DuckDB at its next CHECKPOINT), which Postgres does not have —
+        measured at 1,000,000 expired rows, a single unbatched DELETE here costs
+        ~1.3s. ``events`` stays in this one transaction with everything else, so
+        this side keeps the plain all-or-nothing reset the DuckDB sibling's
+        docstring describes giving up for events."""
         out: dict[str, int] = {}
         with self._engine.begin() as conn:
             if clear_processors:
@@ -1850,6 +2274,53 @@ class UsagePgRepository:
         flea_plugins = {synthetic for synthetic, ent_type in flea_entities.items() if ent_type == "plugin"}
         return curated_plugins, flea_entities, flea_plugins
 
+    def _bare_name_index(self) -> BareNameIndex | None:
+        try:
+            with self._engine.connect() as conn:
+                curated = [
+                    (r[0], r[1], r[2])
+                    for r in conn.execute(
+                        sa.text("SELECT marketplace_id, name, raw FROM marketplace_plugins")
+                    ).fetchall()
+                ]
+                flea = [
+                    (r[0], r[1], r[2])
+                    for r in conn.execute(
+                        sa.text(
+                            "SELECT id, synthetic_name, type FROM store_entities WHERE visibility_status='approved'"
+                        )
+                    ).fetchall()
+                ]
+        except Exception:
+            logger.warning("usage rollup: marketplace registry unreadable, bare names stay unattributed", exc_info=True)
+            return None
+        return load_bare_name_index(curated, flea)
+
+    def _attribution_upgrade_due(self, conn) -> bool:
+        row = conn.execute(
+            sa.text(
+                "SELECT items_extracted FROM session_processor_state "
+                "WHERE processor_name = :p AND session_file = '__rollup__'"
+            ),
+            {"p": _MARKETPLACE_ATTRIBUTION_TRACKER},
+        ).fetchone()
+        return row is None or row[0] is None or row[0] < MARKETPLACE_ATTRIBUTION_VERSION
+
+    def _mark_attribution_upgraded(self, conn) -> None:
+        conn.execute(
+            sa.text(
+                """
+                INSERT INTO session_processor_state
+                    (processor_name, session_file, username, processed_at, items_extracted)
+                VALUES (:p, '__rollup__', 'system', :now, :v)
+                ON CONFLICT (processor_name, session_file) DO UPDATE SET
+                    processed_at = EXCLUDED.processed_at,
+                    items_extracted = EXCLUDED.items_extracted
+                """
+            ),
+            {"p": _MARKETPLACE_ATTRIBUTION_TRACKER, "now": datetime.now(UTC), "v": MARKETPLACE_ATTRIBUTION_VERSION},
+        )
+
     def _last_30d_due(self, conn) -> bool:
         row = conn.execute(
             sa.text(
@@ -1884,7 +2355,14 @@ class UsagePgRepository:
         )
 
     def _rebuild_window(
-        self, conn, period_label: str, cutoff_day, curated_plugins: set, flea_entities: dict, flea_plugins: set
+        self,
+        conn,
+        period_label: str,
+        cutoff_day,
+        curated_plugins: set,
+        flea_entities: dict,
+        flea_plugins: set,
+        bare_index: BareNameIndex | None = None,
     ) -> None:
         events = conn.execute(
             sa.text(
@@ -1903,7 +2381,9 @@ class UsagePgRepository:
             ),
             {"cutoff": cutoff_day},
         ).fetchall()
-        buckets = _aggregate_events(events, curated_plugins, flea_entities, flea_plugins, group_by_day=False)
+        buckets = _aggregate_events(
+            events, curated_plugins, flea_entities, flea_plugins, group_by_day=False, bare_index=bare_index
+        )
         conn.execute(
             sa.text("DELETE FROM usage_marketplace_item_window WHERE period_label = :pl"),
             {"pl": period_label},
@@ -1931,7 +2411,9 @@ class UsagePgRepository:
                 ],
             )
 
-    def rebuild_rollups(self, *, since_day: date | None = None, force_30d: bool = False) -> None:
+    def rebuild_rollups(
+        self, *, since_day: date | None = None, force_30d: bool = False, upgrade_attribution: bool = False
+    ) -> None:
         """PG mirror of UsageRepository.rebuild_rollups — identical semantics,
         one transaction via ``engine.begin()``.
 
@@ -1940,7 +2422,17 @@ class UsagePgRepository:
         1.5.4-only PRIMARY KEY index assertion bug, not a general SQL
         anti-pattern. Postgres has no equivalent issue with this pattern.
         """
+        bare_index = self._bare_name_index()
         with self._engine.begin() as conn:
+            stamp_attribution = (
+                upgrade_attribution
+                and bare_index is not None
+                and bare_index.complete
+                and self._attribution_upgrade_due(conn)
+            )
+            if stamp_attribution:
+                since_day = None
+                force_30d = True
             if since_day is None:
                 row = conn.execute(
                     sa.text("SELECT MIN(CAST((occurred_at AT TIME ZONE 'UTC') AS DATE)) FROM usage_events")
@@ -1993,7 +2485,7 @@ class UsagePgRepository:
                 {"since": since_day},
             ).fetchall()
             daily_buckets = _aggregate_events(
-                daily_events, curated_plugins, flea_entities, flea_plugins, group_by_day=True
+                daily_events, curated_plugins, flea_entities, flea_plugins, group_by_day=True, bare_index=bare_index
             )
             conn.execute(sa.text("DELETE FROM usage_marketplace_item_daily WHERE day >= :since"), {"since": since_day})
             if daily_buckets:
@@ -2022,13 +2514,18 @@ class UsagePgRepository:
 
             # ---- usage_marketplace_item_window period_label='last_7d' (full) ----
             cutoff_7d = (datetime.now(UTC) - timedelta(days=7)).date()
-            self._rebuild_window(conn, "last_7d", cutoff_7d, curated_plugins, flea_entities, flea_plugins)
+            self._rebuild_window(conn, "last_7d", cutoff_7d, curated_plugins, flea_entities, flea_plugins, bare_index)
 
             # ---- usage_marketplace_item_window period_label='last_30d' (hourly) ----
             if do_30d:
                 cutoff_30d = (datetime.now(UTC) - timedelta(days=30)).date()
-                self._rebuild_window(conn, "last_30d", cutoff_30d, curated_plugins, flea_entities, flea_plugins)
+                self._rebuild_window(
+                    conn, "last_30d", cutoff_30d, curated_plugins, flea_entities, flea_plugins, bare_index
+                )
                 self._mark_last_30d_refreshed(conn)
+
+            if stamp_attribution:
+                self._mark_attribution_upgraded(conn)
 
 
 def _decode_props(raw) -> dict:

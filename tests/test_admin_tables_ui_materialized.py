@@ -377,11 +377,14 @@ def test_keboola_test_connection_button_in_register_and_edit_modals(seeded_app):
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
     html = c.get("/admin/tables", headers=_auth(token)).text
-    assert html.count('onclick="onTestKeboola(this)"') == 1
+    assert html.count("onclick=\"onTestKeboola(this, 'editKb')\"") == 1
     assert "Test connection" in html
     assert 'class="kbc-test-result"' in html
     assert "function onTestKeboola(" in html
     assert "/api/admin/keboola/test-connection" in html
+    # #2727: a selected project probes THAT connection, not the instance token.
+    assert "/api/admin/source-connections/' + encodeURIComponent(connId) + '/test'" in html
+    assert "_kbSelectedConnectionId(prefix || 'editKb')" in html
     assert "editKbcResult.hidden = true" in html
 
 

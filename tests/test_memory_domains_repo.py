@@ -8,14 +8,13 @@ seeded rows when it needs a clean slate; otherwise it relies on them.
 import duckdb
 import pytest
 
-from src.db import _ensure_schema
 from src.repositories.memory_domains import MemoryDomainsRepository
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture
 def repo():
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     return MemoryDomainsRepository(conn)
 
 

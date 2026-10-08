@@ -100,7 +100,8 @@ def test_mirrors_the_thin_prompt_shape():
         "agnes init",
         "agnes catalog",
         "agnes refresh-marketplace",
-        "agnes connectors show",
+        "agnes tools show",
+        "agnes connectors show",  # the spelling before the rename; a forked seed can still carry it
         "Run diagnostics",
         "(Y/n)",
     ):

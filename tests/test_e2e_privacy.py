@@ -13,10 +13,11 @@ contract.
 
 from __future__ import annotations
 
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 
 from cli.commands.mark_private import mark_private_app
 from cli.commands.push import push_app
+from cli.lib.content_export import write_policy
 from cli.lib.upload_log import (
     failed_log_path,
     private_skipped_log_path,
@@ -62,6 +63,7 @@ def _stub_push(monkeypatch, workspace, files) -> None:
     # call to whatever `get_server_url()` resolves to on the machine running
     # the suite (see `_stub_config` in test_cli_push.py for the full story).
     monkeypatch.setattr("cli.commands.push.api_get", lambda p, **kw: _FakeHealthResp())
+    write_policy(workspace, enabled=True, recorded_by="test")
 
 
 def _mark_private(workspace, session_id, monkeypatch) -> None:

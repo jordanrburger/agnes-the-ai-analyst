@@ -31,6 +31,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from typing import TypeVar
 
 from connectors.llm.exceptions import LLMTimeoutError
 
@@ -68,7 +69,14 @@ def live_calls() -> int:
         return _live
 
 
-def call_with_deadline[T](fn: Callable[[], T], seconds: float, *, what: str) -> T:
+# ``pyproject.toml`` declares ``requires-python = ">=3.11"``; PEP 695 syntax
+# (``def f[T](...)``) is a SyntaxError on 3.11, so the TypeVar spelling stays
+# until the floor moves to 3.12 (ruff's ``target-version = "py313"`` would
+# otherwise ask for the bracket form — hence the noqa).
+T = TypeVar("T")
+
+
+def call_with_deadline(fn: Callable[[], T], seconds: float, *, what: str) -> T:  # noqa: UP047
     """Run ``fn()`` and give up waiting after ``seconds``.
 
     Raises :class:`LLMTimeoutError` at the deadline; an exception ``fn``

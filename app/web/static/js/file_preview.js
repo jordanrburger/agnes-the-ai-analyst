@@ -31,6 +31,11 @@
  *     detailHref,                    // shows "Open file page" in the foot
  *     downloadHref, downloadName,    // shows a Download action in the foot
  *   })
+ *
+ * or, from code that must not reach into the page's globals (a React
+ * island, ADR-FE-7 rule 2), the same options as an event:
+ *
+ *   document.dispatchEvent(new CustomEvent('agnes:file-preview-open', { detail: opts }))
  * ===================================================================== */
 (function () {
   'use strict';
@@ -422,6 +427,10 @@
   };
 
   window.closeFilePreview = close;
+
+  document.addEventListener('agnes:file-preview-open', function (e) {
+    window.openFilePreview(e.detail);
+  });
 
   /* Delegated opener: any element carrying data-preview-file="<file_id>"
      plus data-preview-collection="<collection_id>" opens the modal. Lets a

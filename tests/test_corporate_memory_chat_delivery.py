@@ -26,20 +26,19 @@ import os
 from pathlib import Path
 from unittest import mock
 
-import duckdb
 import pytest
 from filelock import FileLock
 
 from app.chat.memory_rules import materialize_memory_rules, render_memory_rule_files
 from app.chat.persistence import ChatRepository
 from app.chat.workdir import WorkdirManager
-from src.db import _ensure_schema
 from src.memory_rules import (
     WRITER_PULL,
     WRITER_SANDBOX,
     render_rule_files,
     write_rule_files,
 )
+from tests._system_db import migrated_system_db
 
 REQUIRED = {"id": "ki_req1", "title": "Revenue rule", "content": "Exclude test accounts."}
 APPROVED = {"id": "ki_ok1", "title": "Naming", "content": "Prefix staging tables with stg_."}
@@ -727,8 +726,7 @@ def test_an_agent_scoped_to_no_memory_gets_none_of_it(seeded_app):
 @pytest.fixture
 def workdir(tmp_path):
     """A WorkdirManager plus a recording corporate-memory hook."""
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     bundled = tmp_path / "bundled"
     (bundled / ".claude").mkdir(parents=True)
     (bundled / "CLAUDE.md").write_text("bundled", encoding="utf-8")
@@ -970,6 +968,32 @@ def test_a_passthrough_agent_is_left_on_the_shared_workspace_set(workdir, seeded
 
     assert (sdir / ".claude").is_symlink(), "an unnarrowed session keeps the shared workspace link"
     assert (sdir / ".claude" / "rules" / "km_ki_a.md").exists()
+
+
+def test_a_failed_narrowing_withholds_the_callers_rules(workdir, seeded_app, monkeypatch):
+    from types import SimpleNamespace
+
+    import src.repositories as repos
+    from app.chat.manager import ChatManager
+
+    mgr = workdir["build"]()
+    mgr.ensure_user_workdir("admin@test.com")
+    sdir = mgr.prepare_session_dir("admin@test.com", "chat-broken")
+    assert (sdir / ".claude" / "rules" / "km_ki_a.md").exists()
+
+    def _boom():
+        raise RuntimeError("users table unreachable")
+
+    monkeypatch.setattr(repos, "users_repo", _boom)
+
+    session = SimpleNamespace(
+        id="chat-broken", user_email="admin@test.com", agent_id="ag_s", is_co_session=False, started_at=None
+    )
+    ChatManager._narrow_session_memory_rules(SimpleNamespace(_workdir_mgr=mgr), session, {"id": "ag_s"}, sdir)
+
+    assert not (sdir / ".claude").is_symlink()
+    assert not list((sdir / ".claude" / "rules").glob("km_*.md"))
+    assert (_rules(mgr, "admin@test.com") / "km_ki_a.md").exists(), "the user's own workspace is untouched"
 
 
 def test_the_spawn_path_still_calls_the_narrowing_seam():

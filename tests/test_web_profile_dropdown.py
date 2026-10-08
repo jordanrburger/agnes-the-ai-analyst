@@ -45,8 +45,9 @@ class TestProfileTokenTtlDropdown:
         assert 'id="create-ttl-dd-menu"' in text
         assert 'role="menu"' in text
         assert 'role="menuitemradio"' in text
-        for value in ("30", "90", "365", ""):
+        for value in ("30", "90", "365"):
             assert f'data-value="{value}"' in text
+        assert '<option value="">Never</option>' not in text
         # Default selection (matches the native select's initial `selected`).
         assert 'aria-checked="true"' in text
 

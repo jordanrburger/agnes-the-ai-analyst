@@ -88,6 +88,11 @@ class VerificationProcessor:
     def __init__(self, extractor: StructuredExtractor):
         self.extractor = extractor
 
+    def is_enabled(self) -> bool:
+        from app.instance_config import legacy_corporate_memory_enabled
+
+        return legacy_corporate_memory_enabled()
+
     def process_session(
         self,
         session_path: Path,
@@ -473,7 +478,7 @@ def dry_run_verification_detection(
     """
     import os
 
-    from app.instance_config import get_corporate_memory_config
+    from app.instance_config import get_corporate_memory_config, legacy_corporate_memory_enabled
     from services.session_pipeline.runner import resolve_user_identity
     from src.repositories import session_processor_state_repo
 
@@ -499,7 +504,7 @@ def dry_run_verification_detection(
         "disabled": False,
     }
 
-    if session_transcripts_config.get("enabled", True) is False:
+    if session_transcripts_config.get("enabled", True) is False or not legacy_corporate_memory_enabled():
         result["disabled"] = True
         record_detection_run(
             source="session_transcripts",
@@ -517,9 +522,9 @@ def dry_run_verification_detection(
     # Same version the processor scans with — passing None here would show
     # an admin an empty preview while the real run had every session
     # queued (they disagree about what "already processed" means).
-    candidates = state_repo.scan_unprocessed_for(
-        "verification", effective_dir, version=VERIFICATION_PROCESSOR_VERSION
-    )[:limit]
+    candidates = state_repo.scan_unprocessed_for("verification", effective_dir, version=VERIFICATION_PROCESSOR_VERSION)[
+        :limit
+    ]
 
     knowledge = knowledge_repo()
 

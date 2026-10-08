@@ -56,6 +56,29 @@ def test_embed_texts_encode_failure_self_corrects_capability(monkeypatch):
     assert embeddings.embedding_capability() is False
 
 
+def test_extra_installed_ignores_the_cached_model(monkeypatch):
+    """``embedding_extra_installed`` answers about the PACKAGE, nothing else.
+
+    ``_load_model`` caches ``_model = False`` for two very different
+    reasons — the import failed, or the model would not construct — and
+    ``embedding_capability`` folds that cache in, so it cannot separate
+    them. This probe deliberately does not, which is what lets a caller
+    tell "rebuild the image" from "fix this host's model cache or egress"
+    (Devin review PR #2746).
+    """
+    import importlib.util
+
+    import src.ingest.embeddings as embeddings
+
+    installed = importlib.util.find_spec("sentence_transformers") is not None
+
+    monkeypatch.setattr(embeddings, "_model", False)
+    assert embeddings.embedding_capability() is False
+    assert embeddings.embedding_extra_installed() is installed, (
+        "a failed model load must not make the package look absent"
+    )
+
+
 def test_embed_texts_success_path_unaffected(monkeypatch):
     """The guard must not change anything about a normal, successful encode."""
     import src.ingest.embeddings as embeddings

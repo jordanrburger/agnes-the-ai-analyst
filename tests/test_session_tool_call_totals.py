@@ -23,7 +23,9 @@ TEMPLATES = Path("app/web/templates")
 
 class TestTemplatesTotalAllCallKinds:
     def test_detail_header_totals_and_breaks_down_calls(self):
-        template = (TEMPLATES / "admin_session_detail.html").read_text(encoding="utf-8")
+        template = (TEMPLATES / "admin_session_detail.html").read_text(encoding="utf-8") + Path(
+            "app/web/static/js/session_transcript.js"
+        ).read_text(encoding="utf-8")
         assert "mcp_calls" in template and "subagent_dispatches" in template, (
             "the detail header must total native + MCP + subagent calls, not render s.tool_calls alone"
         )

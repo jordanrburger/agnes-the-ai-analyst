@@ -832,8 +832,18 @@ class KnowledgeRepository:
         Decision 4). Dicts are JSON-encoded into the existing TEXT column so
         no schema migration is needed; the read side decodes back to dict.
         """
+        return self._insert_contradiction(item_a_id, item_b_id, explanation, severity, suggested_resolution)
+
+    def _insert_contradiction(
+        self,
+        item_a_id: str,
+        item_b_id: str,
+        explanation: str,
+        severity: str | None,
+        suggested_resolution: Any | None,
+    ) -> str:
         if isinstance(suggested_resolution, dict):
-            suggested_resolution_db: Optional[str] = json.dumps(suggested_resolution)
+            suggested_resolution_db: str | None = json.dumps(suggested_resolution)
         else:
             suggested_resolution_db = suggested_resolution
         contradiction_id = f"kc_{uuid.uuid4().hex[:12]}"
@@ -844,6 +854,38 @@ class KnowledgeRepository:
             [contradiction_id, item_a_id, item_b_id, explanation, severity, suggested_resolution_db],
         )
         return contradiction_id
+
+    def create_contradiction_unless_open(
+        self,
+        item_a_id: str,
+        item_b_id: str,
+        explanation: str,
+        severity: str | None = None,
+        suggested_resolution: Any | None = None,
+    ) -> tuple[str, bool]:
+        self.conn.execute("BEGIN")
+        committed = False
+        try:
+            row = self.conn.execute(
+                """SELECT id FROM knowledge_contradictions
+                WHERE COALESCE(resolved, FALSE) = FALSE
+                  AND ((item_a_id = ? AND item_b_id = ?) OR (item_a_id = ? AND item_b_id = ?))
+                ORDER BY detected_at DESC LIMIT 1""",
+                [item_a_id, item_b_id, item_b_id, item_a_id],
+            ).fetchone()
+            if row is not None:
+                result = (row[0], False)
+            else:
+                result = (
+                    self._insert_contradiction(item_a_id, item_b_id, explanation, severity, suggested_resolution),
+                    True,
+                )
+            self.conn.execute("COMMIT")
+            committed = True
+        finally:
+            if not committed:
+                self.conn.execute("ROLLBACK")
+        return result
 
     @staticmethod
     def _decode_suggested_resolution(row: Dict[str, Any]) -> Dict[str, Any]:

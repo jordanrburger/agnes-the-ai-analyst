@@ -11,12 +11,13 @@ import functools
 import logging
 import threading
 from collections import deque
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, Iterator, List, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    import pyarrow as pa  # noqa: F401
+    import pyarrow as pa
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +63,19 @@ class BqAccessError(Exception):
         self.message = message
         self.details = details or {}
         super().__init__(message)
+
+
+class BqQueryTimeout(TimeoutError):
+    """A caller-supplied deadline expired before the BigQuery job finished.
+
+    Raised by :func:`run_bq_query_to_arrow` after it asked BigQuery to cancel
+    the job. The message names only the deadline -- never SQL or engine text
+    -- so a policied caller may surface it without leaking a policy literal.
+    """
+
+    def __init__(self, timeout_s: float | None):
+        self.timeout_s = timeout_s
+        super().__init__(f"The BigQuery job did not finish within {float(timeout_s or 0):.0f}s and was cancelled.")
 
 
 _RESPONSE_TOO_LARGE_HINT = (
@@ -252,7 +266,7 @@ def bq_query_parameters_from_policy_params(params: dict) -> list:
     and they travel as typed job-config parameters, exactly like the
     DuckDB bind path (§6.2).
     """
-    from google.cloud import bigquery  # noqa: PLC0415
+    from google.cloud import bigquery
 
     query_parameters = []
     for name, value in params.items():
@@ -264,12 +278,13 @@ def bq_query_parameters_from_policy_params(params: dict) -> list:
 
 
 def run_bq_query_to_arrow(
-    bq: "BqAccess",
+    bq: BqAccess,
     sql: str,
     *,
     labels: dict[str, str] | None = None,
     query_parameters: list | None = None,
-) -> tuple["pa.Table", dict]:
+    timeout_s: float | None = None,
+) -> tuple[pa.Table, dict]:
     """Run a billable BigQuery query via ``google-cloud-bigquery``
     ``client.query(labels=...)`` and return ``(arrow_table, job_info)``.
 
@@ -294,15 +309,32 @@ def run_bq_query_to_arrow(
     ``job_info`` has keys ``bq_job_id`` / ``bytes_scanned`` / ``bytes_billed``
     for the caller's audit log. SQL here is user-derived → BadRequest → 400
     (``bad_request_status="client_error"``).
+
+    ``timeout_s`` (the artifacts refresh's per-query deadline; ``None`` for
+    every other caller, which then behaves exactly as before) binds the job
+    twice: ``job_timeout_ms`` makes BigQuery itself stop the job past it, and
+    a bounded ``job.result(timeout=)`` wait releases this thread, cancels the
+    job and raises :class:`BqQueryTimeout`. The wait covers the job; the
+    result download after it is bounded by the caller's row cap, not the
+    clock.
     """
-    from google.cloud import bigquery  # noqa: PLC0415
+    from google.cloud import bigquery
 
     client = bq.client()  # raises BqAccessError(bq_lib_missing/auth_failed) — propagates
+    job_config = bigquery.QueryJobConfig(labels=labels or {}, query_parameters=query_parameters or [])
+    if timeout_s:
+        job_config.job_timeout_ms = max(1, int(timeout_s * 1000))
     try:
-        job = client.query(
-            sql,
-            job_config=bigquery.QueryJobConfig(labels=labels or {}, query_parameters=query_parameters or []),
-        )
+        job = client.query(sql, job_config=job_config)
+        if timeout_s:
+            try:
+                job.result(timeout=timeout_s)
+            except TimeoutError:  # concurrent.futures.TimeoutError is this alias
+                try:
+                    job.cancel()
+                except Exception:  # noqa: BLE001 -- best effort; job_timeout_ms still stops it
+                    logger.warning("BQ job %s could not be cancelled after its deadline", getattr(job, "job_id", None))
+                raise BqQueryTimeout(timeout_s) from None
         try:
             table = job.to_arrow()
         except Exception as storage_exc:
@@ -314,6 +346,8 @@ def run_bq_query_to_arrow(
                 table = job.to_arrow(create_bqstorage_client=False)
             else:
                 raise
+    except BqQueryTimeout:
+        raise
     except Exception as e:
         raise translate_bq_error(e, bq.projects, bad_request_status="client_error")
 
@@ -325,6 +359,95 @@ def run_bq_query_to_arrow(
     return table, job_info
 
 
+def dry_run_query_job(
+    bq: BqAccess,
+    sql: str,
+    *,
+    labels: dict[str, str] | None = None,
+    query_parameters: list | None = None,
+):
+    from google.cloud import bigquery
+
+    client = bq.client()
+    try:
+        return client.query(
+            sql,
+            job_config=bigquery.QueryJobConfig(
+                dry_run=True,
+                use_query_cache=False,
+                labels=labels or {},
+                query_parameters=query_parameters or [],
+            ),
+        )
+    except Exception as e:  # noqa: BLE001
+        raise translate_bq_error(e, bq.projects, bad_request_status="client_error")
+
+
+def bq_object_type(bq: BqAccess, project: str, dataset: str, table: str) -> str | None:
+    try:
+        found = bq.client().get_table(f"{project}.{dataset}.{table}").table_type
+    except Exception as e:  # noqa: BLE001
+        logger.info("BigQuery object type of %s.%s.%s unavailable: %s", project, dataset, table, type(e).__name__)
+        return None
+    return str(found) if found else None
+
+
+def _is_storage_read_denied(exc: BaseException) -> bool:
+    return "readsessions" in str(exc) or "PERMISSION_DENIED" in str(exc)
+
+
+def run_bq_query_to_arrow_stream(
+    bq: BqAccess,
+    sql: str,
+    *,
+    labels: dict[str, str] | None = None,
+) -> tuple[pa.Table | pa.RecordBatchReader, dict]:
+    """Like :func:`run_bq_query_to_arrow`, but hand the result back as a
+    ``RecordBatchReader`` that downloads batch by batch.
+
+    For a caller that serializes under a byte cap (``/api/v2/scan``): the cap
+    then stops the download, instead of the whole result being materialized
+    in the app process first. A snapshot of a few million wide rows used to
+    hold the full table, its IPC copy and a decoded copy of that at once —
+    roughly 3.7x the result size — which is enough to OOM-kill the app.
+
+    Same Storage-Read-API-then-REST fallback as the materializing helper. An
+    empty result comes back as an (empty) ``pa.Table`` so it keeps its schema.
+    """
+    import itertools
+
+    import pyarrow as pa
+    from google.cloud import bigquery
+
+    client = bq.client()  # raises BqAccessError(bq_lib_missing/auth_failed) — propagates
+    job_config = bigquery.QueryJobConfig(labels=labels or {})
+    try:
+        job = client.query(sql, job_config=job_config)
+        rows = job.result()
+        try:
+            batches = iter(rows.to_arrow_iterable(bqstorage_client=client._ensure_bqstorage_client()))
+            first = next(batches, None)
+        except Exception as storage_exc:
+            if not _is_storage_read_denied(storage_exc):
+                raise
+            logger.warning("BQ Storage API unavailable, falling back to REST")
+            batches = iter(job.result().to_arrow_iterable())
+            first = next(batches, None)
+        if first is None:
+            result: pa.Table | pa.RecordBatchReader = job.to_arrow(create_bqstorage_client=False)
+        else:
+            result = pa.RecordBatchReader.from_batches(first.schema, itertools.chain([first], batches))
+    except Exception as e:
+        raise translate_bq_error(e, bq.projects, bad_request_status="client_error")
+
+    job_info = {
+        "bq_job_id": getattr(job, "job_id", None),
+        "bytes_scanned": getattr(job, "total_bytes_processed", None),
+        "bytes_billed": getattr(job, "total_bytes_billed", None),
+    }
+    return result, job_info
+
+
 def _vault_credentials():
     """Return google-auth Credentials from the vault SA JSON, or None if absent.
 
@@ -333,14 +456,15 @@ def _vault_credentials():
     DuckDB BQ extension path.  Returns None silently when the vault entry is missing.
     """
     try:
-        from app.datasource_secrets import datasource_secret  # noqa: PLC0415
-        from google.oauth2 import service_account  # type: ignore  # noqa: PLC0415
-        from google.auth.transport.requests import Request as _GAuthRequest  # type: ignore  # noqa: PLC0415
+        from google.auth.transport.requests import Request as _GAuthRequest  # type: ignore
+        from google.oauth2 import service_account  # type: ignore
+
+        from app.datasource_secrets import datasource_secret
 
         sa_json = datasource_secret("BIGQUERY_SERVICE_ACCOUNT_JSON")
         if not sa_json:
             return None
-        import json as _json  # noqa: PLC0415
+        import json as _json
 
         info = _json.loads(sa_json)
         creds = service_account.Credentials.from_service_account_info(
@@ -370,8 +494,8 @@ def _default_client_factory(projects: BqProjects):
     a helpful hint instead of a raw stack trace.
     """
     try:
-        from google.cloud import bigquery  # type: ignore
         from google.api_core.client_options import ClientOptions  # type: ignore
+        from google.cloud import bigquery  # type: ignore
     except ImportError as e:
         raise BqAccessError(
             "bq_lib_missing",
@@ -452,7 +576,7 @@ def _build_fresh_bq_session():
 
     Used internally by the pool; also used directly when pooling is disabled.
     """
-    from connectors.bigquery.auth import get_metadata_token, BQMetadataAuthError
+    from connectors.bigquery.auth import BQMetadataAuthError, get_metadata_token
     from src.duckdb_conn import _open_duckdb
 
     try:
@@ -942,17 +1066,97 @@ def _resolve_bq_projects() -> BqProjects | None:
 
     from src.connection_resolver import resolve_source_connection
 
-    row = resolve_source_connection("bigquery")
-    if row is not None:
-        config = row.get("config") or {}
-        data = str(config.get("project") or "").strip()
-        billing = str(config.get("billing_project") or "").strip() or data
-        return BqProjects(billing=billing, data=data) if data else None
+    return bq_projects_for_default_connection(resolve_source_connection("bigquery"))
+
+
+def bigquery_project_inputs() -> tuple[str, str, str]:
+    import os
 
     from app.instance_config import get_value
 
-    billing = (get_value("data_source", "bigquery", "billing_project", default="") or "").strip()
-    data = (get_value("data_source", "bigquery", "project", default="") or "").strip()
+    return (
+        os.environ.get("BIGQUERY_PROJECT", "").strip(),
+        str(get_value("data_source", "bigquery", "project", default="") or "").strip(),
+        str(get_value("data_source", "bigquery", "billing_project", default="") or "").strip(),
+    )
+
+
+def bigquery_projects() -> BqProjects | None:
+    return _resolve_bq_projects()
+
+
+def bigquery_data_project() -> str:
+    projects = _resolve_bq_projects()
+    return str(projects.data or "").strip() if projects is not None else ""
+
+
+def bigquery_attach_url(projects: BqProjects) -> str:
+    if projects.billing and projects.billing != projects.data:
+        return f"project={projects.data} billing_project={projects.billing}"
+    return f"project={projects.data}"
+
+
+def _attach_url_parts(url: str | None) -> dict[str, str]:
+    parts: dict[str, str] = {}
+    for part in (url or "").split():
+        key, _, value = part.partition("=")
+        parts.setdefault(key, value)
+    return parts
+
+
+def bigquery_attach_url_project(url: str | None) -> str:
+    return _attach_url_parts(url).get("project", "")
+
+
+def bigquery_attach_url_projects(url: str | None) -> BqProjects | None:
+    parts = _attach_url_parts(url)
+    data = parts.get("project", "")
+    if not data:
+        return None
+    return BqProjects(billing=parts.get("billing_project") or data, data=data)
+
+
+def attach_url_matches(recorded: str | None, projects: BqProjects | None) -> bool:
+    if projects is None or not projects.data:
+        return False
+    parts = _attach_url_parts(recorded)
+    if parts.get("project") != projects.data:
+        return False
+    if "billing_project" not in parts:
+        return True
+    return parts["billing_project"] == (projects.billing or projects.data)
+
+
+def _configured_bigquery_value(key: str, instance: Mapping[str, Any] | None) -> str:
+    if instance is not None:
+        return str(instance.get(key) or "").strip()
+    from app.instance_config import get_value
+
+    return str(get_value("data_source", "bigquery", key, default="") or "").strip()
+
+
+def bq_projects_for_default_connection(
+    row: dict | None, instance: Mapping[str, Any] | None = None
+) -> BqProjects | None:
+    import os
+
+    env_project = os.environ.get("BIGQUERY_PROJECT", "").strip()
+    if env_project:
+        return BqProjects(billing=env_project, data=env_project)
+    if row is not None:
+        config = row.get("config") or {}
+        data = str(config.get("project") or "").strip()
+        if not data:
+            return None
+        billing = (
+            str(config.get("billing_project") or "").strip()
+            or _configured_bigquery_value("billing_project", instance)
+            or data
+        )
+        return BqProjects(billing=billing, data=data)
+
+    billing = _configured_bigquery_value("billing_project", instance)
+    data = _configured_bigquery_value("project", instance)
     if not data:
         return None
     if not billing:
@@ -1034,7 +1238,7 @@ def get_bq_access() -> BqAccess:
 get_bq_access.cache_clear = _bq_access_for_projects.cache_clear  # type: ignore[attr-defined]
 
 
-def validate_bigquery_startup_config() -> List[str]:
+def validate_bigquery_startup_config() -> list[str]:
     """Surface common config gaps that only fail at first BQ call (not at boot).
 
     Returns a list of warning strings (empty when nothing notable). Caller
@@ -1063,7 +1267,7 @@ def validate_bigquery_startup_config() -> List[str]:
     Lives in this module (not app/main.py) so the SDK / CLI / scripts that
     use ``BqAccess`` outside the FastAPI process can call it too.
     """
-    warnings: List[str] = []
+    warnings: list[str] = []
     try:
         from app.instance_config import get_value
     except Exception:

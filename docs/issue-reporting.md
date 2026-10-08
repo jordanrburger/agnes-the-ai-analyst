@@ -67,9 +67,12 @@ Notes:
   no UI at all.
 - The `agnes_*` keys are Marker custom data; the Marker.io project settings
   decide which of them are mapped into the connected tracker's fields.
-- Set `silent: true` in `window.markerConfig` if you want the rail button to
-  be the only entry point and hide Marker's own floating button — see the
-  Marker.io widget documentation.
+- The rail button is the only entry point: when it hands off to Marker it
+  hides Marker's own floating launcher (`Marker.hide()` on the widget's
+  `load` event, and again on every `show`, because Marker re-shows the
+  launcher after a capture closes). Nothing to configure. Note that
+  `silent: true` in `window.markerConfig` does **not** hide the launcher — it
+  only mutes Marker's console logging.
 - The native dialog and `POST /api/issues` stay as the fallback: an instance
   without a widget, or a hand-off whose widget method throws, gets the dialog.
   `agnes issue report` and the `report_issue` MCP tool always file into the
@@ -114,12 +117,104 @@ that is not resolved**, which includes one the support tracker has moved to
 `awaiting_customer`: that one badges as **Waiting for you** (**Waiting on
 reporter** in the admin queue) and means support has answered and is waiting
 on you. It is deliberately not a fourth tab, because a filter is the wrong
-place to learn that the ball is yours. Opening one shows the
+place to learn that the ball is yours. When support replies, the reporter
+also gets a [notification](../app/user_docs/notifications.md) (kind
+`issue_support_reply`) that opens the report: "Support replied on AGNES-8
+“…”", or "Support is waiting for your reply on …" when the report is
+`awaiting_customer`. One per ticket per push from the tracker,
+however many replies it carries, keyed on the tracker's id for one of them,
+so a re-push never repeats it. The reporter's own emailed replies and status
+changes alone notify nobody. A reminder from the tracker is a reply like any
+other, so a tracker rule that nudges by posting a public comment reaches the
+reporter this way.
+
+Opening a report shows the
 body, the auto-captured context rendered readably (page, version, browser,
 chat session, recent client errors), the screenshot when there is one, the
 comment thread, and a box to add a comment. It is a static page: everything
 on it comes from the same JSON API the CLI and MCP tools use below, fetched
 client-side — there is no separate web-only endpoint.
+
+**A closed report takes no more replies.** When the support tracker closes
+a report for good (it pushes `replies_closed`, see
+[`api-reference.md`](api-reference.md) under `/api/support/changes`), the
+report stays **Resolved** and its reply box is replaced by "This report is
+closed. If you still need help, report a new problem.", where "report a new
+problem" closes the report's panel and opens the same **Report a problem**
+dialog as everywhere else, with nothing prefilled. The admin's report panel
+shows "This report is closed in the support tracker, so replies are turned
+off." instead. The API refuses a comment or a comment upload on such a report
+with `409 replies_closed`, for the reporter and for an admin, so `agnes issue
+comment`, `agnes admin issue reply` and the MCP comment tools say the same; a
+panel that meets the refusal shows it and swaps the reply box for the notice.
+A resolved report the tracker has not closed keeps taking replies, and a
+reply there reopens it. A comment posted moments before the close arrived is
+still sent, but a file uploaded onto it after the close is refused, so the
+comment goes without it. `agnes issue show` prints `replies closed` in its
+header line. Clearing the external link (`POST
+/api/admin/issues/{id}/unlink-external`, the External tracker section of the
+admin's report panel) clears the flag with the rest of the link.
+
+**Files over 3.5 MB reach support as a link.** A reply may carry up to five
+files of up to 50 MB each. The link between Agnes and the support tracker is
+capped at 5 MiB per request, so only a file up to 3.5 MB (3,500,000 bytes)
+crosses as an attachment drawn on the ticket. A larger file stays on the
+instance, shows in the reporter's thread like any other, and the copy of the
+comment sent to the tracker (never the stored comment the reporter reads)
+starts with one line per such file:
+
+```
+[capture.mp4 (12.3 MB, link valid until 2026-11-06)](https://<your-host>/api/issue-file-links/...)
+```
+
+The lines come before the reporter's words because the tracker shortens a
+comment that is too long by cutting its tail, so a link can never be the part
+that is cut. A reply that is only such files is sent with the link lines as
+its whole text. A comment waits for the files its reply box announced for up
+to 15 minutes after the latest of them landed (not after the comment was
+written), so a slow 50 MB upload does not miss its comment. While the comment
+carrying a link is on its way to the tracker, the file cannot be deleted
+(`409 upload_in_flight`). Once the comment has gone the file counts as sent, and the
+reporter can no longer delete it (`409 already_sent`, saying a copy support
+saved would not be removed).
+
+The link needs no login and works for 30 days from when the comment is sent.
+Why that was accepted: a file mirrored into the tracker stays there
+indefinitely, and a link that expires after 30 days is less exposure over
+time. The trade is that anyone who holds a copied URL can download the file
+until it expires. The guards that bound it:
+
+- the URL carries an HMAC-SHA256 signature over the report, the upload and the
+  expiry, under a key derived only for these links from the server's signing
+  secret (not a transport secret such as the push secret), compared in
+  constant time before anything is read from the database;
+- a bad signature, an expired link, a deleted upload and a missing file all
+  answer the same `404`, so the route reveals nothing about which ids exist;
+- the file is always a download (`Content-Disposition: attachment`,
+  `application/octet-stream`, `nosniff`, a sandboxing CSP), so an uploaded
+  HTML or SVG never renders in the instance's origin, with
+  `Cache-Control: private, no-store`;
+- no session is read or written, and every download is audit-logged as
+  `issue.file_link_download` with the upload id, never the bytes.
+
+The link is built from the instance's public URL, resolved the way every
+absolute link Agnes mints is (`PUBLIC_URL`, then `server.public_url`, then the
+base URL the instance was deployed with), and only when that is `https`.
+Without one the limit is 3.5 MB: `GET /api/issues/{id}` reports it as
+`max_upload_bytes`, the reply box refuses a larger file when it is picked, and
+the API answers `413 upload_too_large` naming 3.5 MB, rather than ever sending
+a relative or cleartext link. If the URL disappears between the upload and the
+send, the comment goes without that file, which is then stamped "not in the
+thread: the comment was sent without it". Over 50 MB the
+file is refused outright: "that file is over 50 MB, too large to attach
+here", with no alternative offered. Rotating the server's signing secret
+(`JWT_SECRET_KEY`) invalidates every link already sent.
+
+**Disk.** These files live under `{DATA_DIR}/issues/<id>/uploads/` for the
+life of the report, like every upload. What bounds the total today is only
+the per-file cap and the five files per comment, so one comment can hold
+250 MB; there is no per-reporter quota and no retention sweep. Size the data
+disk for it, or watch its usage.
 
 **What identifies a row.** Once the outbound send lands, the support
 tracker's own key (`external_key`) is the identifier shown on the list and in
@@ -142,7 +237,8 @@ The **Category** column is the tracker's classification after triage
 two ordinary cases: a report filed minutes ago that nobody has triaged yet,
 and a legacy row that predates the tracker sending categories at all.
 Neither gets a placeholder. The column is left off the table altogether when
-the instance has no tracker configured to push (`support.push_secret`) AND no
+the instance has no tracker configured to push (`AGNES_SUPPORT_PUSH_SECRET`, from
+the environment or the vault) AND no
 report carries a category — the second half matters because retiring a
 tracker must not hide the classifications it already wrote. There is no kind picker
 on any surface: the classification is the tracker's, applied by whoever
@@ -194,8 +290,12 @@ admin's reply) on those issues; an admin sees every row. Server-side only
 every reporter — the same shape as `/me/issues` plus who filed it. Opening
 one adds a reply box and a **Resolve** action with an optional note; a
 second Resolve on an already-closed report surfaces the exact 409 message
-("#42 was already resolved by X at T") rather than a generic failure. Same
-CLI and MCP surface underneath:
+("#42 was already resolved by X at T") rather than a generic failure. The
+reply box on both pages is the design system's `MarkdownEditor`
+(`@keboola/design/markdown-editor`, wrapped in
+`web/src/features/issues/IssueCommentEditor.tsx`): WYSIWYG, a floating
+toolbar on selection, Markdown shortcuts, Cmd/Ctrl+Enter to send, and an
+8,000-character counter; the send button is disabled past the limit. Same CLI and MCP surface underneath:
 
 ```bash
 agnes admin issue list [--status active|open|awaiting_customer|resolved|all] [--limit N] [--json]

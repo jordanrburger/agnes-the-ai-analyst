@@ -1,4 +1,4 @@
-"""Per-user session status stream — derivation, publication, transport.
+"""Per-user session status stream — derivation, artifact, transport.
 
 Covers `app/chat/session_status.py` (pure derivation + coordination
 publish/read), the `ChatManager` call sites that publish on every state
@@ -15,12 +15,15 @@ import pytest
 from app.chat.session_status import (
     STATUS_KV_PREFIX,
     build_status,
+    counts_toward_cap,
     derive_state,
     publish_session_status,
     read_session_status,
+    session_counts_toward_cap,
     status_channel,
 )
 from app.coordination.factory import reset_coordination_for_tests
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture(autouse=True)
@@ -61,6 +64,57 @@ class _Live:
 )
 def test_derive_state_priority(live, expected):
     assert derive_state(live) == expected
+
+
+# ---------------------------------------------------------------------------
+# counts_toward_cap / session_counts_toward_cap (TEAG-214 / #2833)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        ("running", True),
+        ("awaiting_approval", True),  # deliberately left counting — see the plan doc
+        ("awaiting_answer", False),
+        ("idle", False),
+    ],
+)
+def test_counts_toward_cap(state, expected):
+    assert counts_toward_cap(state) is expected
+
+
+def test_session_counts_toward_cap_local_session_uses_derive_state():
+    # A turn ran and ended: idle for real, not "never started one".
+    assert session_counts_toward_cap("c1", _Live(turn_id="t-1")) is False
+    assert session_counts_toward_cap("c1", _Live(turn_id="t-1", in_flight=True)) is True
+    assert session_counts_toward_cap("c1", _Live(turn_id="t-1", questions={"q": {}})) is False
+    assert session_counts_toward_cap("c1", _Live(turn_id="t-1", approvals={"a": {}})) is True
+
+
+def test_session_counts_toward_cap_never_turned_session_still_counts():
+    """`turn_id is None` means no turn has ever run — indistinguishable from
+    `idle` by `derive_state()` alone, but a brand-new session must keep
+    holding its slot exactly as it always has (this ticket only exempts a
+    conversation that finished a turn or is waiting on one)."""
+    assert session_counts_toward_cap("c1", _Live(turn_id=None)) is True
+
+
+def test_session_counts_toward_cap_foreign_session_reads_the_status_snapshot():
+    # No snapshot yet is, in practice, a never-turned session (any turn
+    # publishes one and it outlives any live lease) — same rule as the local
+    # turn_id-is-None branch: it counts.
+    assert session_counts_toward_cap("chat-a", None) is True
+
+    publish_session_status(
+        "u@x", {"chat_id": "chat-a", "state": "running", "outcome": None, "turn_id": "t-1", "at": "x"}
+    )
+    assert session_counts_toward_cap("chat-a", None) is True
+
+    publish_session_status(
+        "u@x", {"chat_id": "chat-a", "state": "idle", "outcome": "completed", "turn_id": "t-1", "at": "y"}
+    )
+    assert session_counts_toward_cap("chat-a", None) is False
 
 
 def test_build_status_shape_and_outcome_only_when_idle():
@@ -200,16 +254,12 @@ def manager(tmp_path):
     """
     from unittest.mock import AsyncMock, MagicMock
 
-    import duckdb
-
     from app.chat.config import ChatConfig
     from app.chat.manager import ChatManager
     from app.chat.persistence import ChatRepository
     from app.chat.workdir import WorkdirManager
-    from src.db import _ensure_schema
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir()
@@ -274,7 +324,25 @@ def _pairs(seen: list[dict]) -> list[tuple]:
 
 
 async def _run_pump(mgr, live, emit: list[dict], *, until):
-    """Emit ``emit`` through the runner's stdout and pump until ``until()``."""
+    """Emit ``emit`` through the runner's stdout and pump until ``until()``.
+
+    Waits for the pump to go quiescent before cancelling it. ``until()``
+    alone is not a safe stopping point: every predicate these tests pass
+    observes session state that ``ChatManager._pump_frames`` sets EARLY in
+    its loop body — a card is registered in ``pending_approvals`` /
+    ``pending_questions`` before the fan-out it then awaits ("REGISTER
+    BEFORE PUBLISH", app/chat/manager.py) — while the status publish this
+    module asserts on is the LAST thing that body does. So the predicate
+    goes true with the publish still pending, and cancelling right there
+    can pre-empt it: the subscriber sees nothing and the test fails
+    ``assert [] == [(...)]``. On an unloaded machine the pump happens to
+    finish the body within one 0.01s poll tick and the window never opens,
+    which is why this only ever failed on a contended CI runner.
+
+    ``pump_parked`` closes it by describing the pump's actual position —
+    queue drained and the loop back to awaiting its next line — rather than
+    waiting a guessed amount of time for it to get there.
+    """
     import asyncio
 
     from tests.chat_fakes import _wait_until
@@ -283,6 +351,7 @@ async def _run_pump(mgr, live, emit: list[dict], *, until):
     for frame in emit:
         live.handle.emit(frame)
     await _wait_until(until)
+    await _wait_until(lambda: pump.done() or live.handle.pump_parked)
     pump.cancel()
     try:
         await pump
@@ -327,7 +396,15 @@ def test_approval_request_then_resolved_moves_awaiting_and_back(manager):
             manager,
             live,
             [{"type": "approval_request", "request_id": "a1", "tool": "Bash", "timeout_seconds": 300}],
-            until=lambda: bool(live.pending_approvals),
+            # `live.pending_approvals` is mutated before the frame's fan-out
+            # (`_broadcast`, which awaits — see its docstring); the status
+            # publish itself only happens afterwards, once the frame's whole
+            # handling block has run. Waiting on the dict alone races the
+            # pump: the poller can observe the dict already populated and
+            # return before `_publish_status` ran, so the pump then gets
+            # cancelled with the frame it saw never actually published.
+            # Wait on the thing under test instead.
+            until=lambda: len(seen) >= 1,
         )
         assert _pairs(seen) == [("awaiting_approval", None)]
 
@@ -335,7 +412,7 @@ def test_approval_request_then_resolved_moves_awaiting_and_back(manager):
             manager,
             live,
             [{"type": "approval_resolved", "request_id": "a1", "decision": "allow"}],
-            until=lambda: not live.pending_approvals,
+            until=lambda: len(seen) >= 2,
         )
         # Back to running: the turn never stopped being in flight.
         assert _pairs(seen) == [("awaiting_approval", None), ("running", None)]
@@ -359,7 +436,11 @@ def test_question_request_publishes_awaiting_answer(manager):
             manager,
             live,
             [{"type": "question_request", "request_id": "q1", "questions": []}],
-            until=lambda: bool(live.pending_questions),
+            # See the analogous wait in
+            # test_approval_request_then_resolved_moves_awaiting_and_back:
+            # `live.pending_questions` is mutated before the status publish,
+            # not after, so waiting on it races the pump's own cancellation.
+            until=lambda: len(seen) >= 1,
         )
         assert _pairs(seen) == [("awaiting_answer", None)]
 
@@ -367,7 +448,7 @@ def test_question_request_publishes_awaiting_answer(manager):
             manager,
             live,
             [{"type": "question_resolved", "request_id": "q1", "decision": "answered"}],
-            until=lambda: not live.pending_questions,
+            until=lambda: len(seen) >= 2,
         )
         assert _pairs(seen) == [("awaiting_answer", None), ("running", None)]
 

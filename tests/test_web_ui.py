@@ -135,7 +135,7 @@ class TestWebUISmoke:
         body = resp.text
         # Shared chrome — the rail, the only one there is since Wave 0 (2026-08).
         assert 'class="rail' in body
-        # User-self menu post-consolidation: Profile + My activity only.
+        # User-self menu post-consolidation: Profile + Activity center only.
         # Auth debug folded into /me/profile troubleshooting section; the
         # /me/debug nav entry is gone.
         assert 'href="/me/profile"' in body
@@ -163,7 +163,7 @@ class TestWebUISmoke:
         assert 'href="/me/profile"' in body
         assert ">Profile<" in body
         assert 'href="/me/activity"' in body
-        assert ">My activity<" in body
+        assert ">Activity center<" in body
         # Auth debug entry is gone from the nav — folded into /me/profile.
         assert 'href="/me/debug"' not in body
         assert ">Auth debug<" not in body
@@ -368,7 +368,7 @@ class TestClaudeSetupPreview:
         # Connector bodies were never inlined and are not even referenced
         # now (the Atlassian MCP registration lives inside the SKILL.md
         # body the user pulls up after setup).
-        assert "agnes connectors show" not in clipboard
+        assert "agnes tools show" not in clipboard
         assert "claude mcp add --transport sse atlassian" not in clipboard
         # Legacy admin-only auth verbs are gone from the generated prompt.
         assert "agnes auth import-token" not in clipboard
@@ -536,7 +536,7 @@ class TestAdminRoleGuards:
         """/me/activity renders for authenticated users (consolidated view)."""
         r = web_client.get("/me/activity", cookies=analyst_cookie, follow_redirects=False)
         assert r.status_code == 200
-        assert b"My activity" in r.content
+        assert b"Activity center" in r.content
 
     def test_profile_session_download_returns_file_for_owner(self, web_client, analyst_cookie, tmp_path, monkeypatch):
         """Authenticated owner can fetch their own jsonl with proper Content-Disposition."""

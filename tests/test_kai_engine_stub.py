@@ -158,6 +158,13 @@ def test_interleaved_scenario_keeps_text_and_tools_in_wire_order(stub_env):
     ], f"interleaving lost: {collapsed}"
 
 
+def test_a_stub_turn_announces_starting_then_thinking_through_the_provider(stub_env):
+    frames = asyncio.run(_turn(stub_env, "show me the interleaved turn"))
+    kinds = [f["kind"] for f in frames if f["type"] == "activity"]
+    assert kinds[:2] == ["starting", "thinking"]
+    assert kinds[2:] == ["tool_input", "tool_input"]
+
+
 def test_turn_ends_with_assistant_message_then_done(stub_env):
     frames = asyncio.run(_turn(stub_env, "interleaved"))
     assert [f["type"] for f in frames][-2:] == ["assistant_message", "done"]
@@ -289,6 +296,58 @@ def test_every_non_blocking_scenario_completes_a_turn(stub_env):
         assert frames and frames[-1]["type"] == "done", f"scenario {keyword!r} never finished"
 
 
+def _unwrapped_result(frames):
+    result = next(f for f in frames if f.get("type") == "tool_result")
+    envelope = json.loads(result["result"])
+    return json.loads("".join(b["text"] for b in envelope["content"]))
+
+
+_REMEMBER_CASES = [
+    (
+        "remember",
+        {"content": "Report volumes in hectolitres.", "origin": "stated", "reason": "", "replaces": ""},
+        ("stub-note", "stub-agent", None),
+    ),
+    (
+        "remember-observed",
+        {
+            "content": "Break revenue down by brand.",
+            "origin": "observed",
+            "reason": "You asked for a brand breakdown three times here.",
+            "replaces": "",
+        },
+        ("stub-note", "stub-agent", None),
+    ),
+    (
+        "remember-replace",
+        {"content": "Report volumes in litres.", "origin": "stated", "reason": "", "replaces": "stub-old-note"},
+        ("stub-note", "stub-agent", "stub-old-note"),
+    ),
+]
+
+
+@pytest.mark.parametrize("message,args,ids", _REMEMBER_CASES)
+def test_remember_scenarios_propose_a_note_without_an_approval_card(stub_env, message, args, ids):
+    frames = asyncio.run(_turn(stub_env, message))
+    calls = [f for f in frames if f.get("type") == "tool_call"]
+    assert [c["tool"] for c in calls] == ["mcp__host__remember"]
+    assert calls[0]["args"] == args
+    assert "approval_request" not in [f["type"] for f in frames]
+    payload = _unwrapped_result(frames)
+    assert payload["ok"] is True
+    assert payload["status"] == "pending"
+    assert (payload["id"], payload["agent_id"], payload["replaces"]) == ids
+    assert frames[-1]["type"] == "done"
+
+
+def test_remember_scenario_takes_its_ids_from_the_message(stub_env):
+    frames = asyncio.run(_turn(stub_env, "remember-replace note=n1 agent=a1 replaces=n0"))
+    payload = _unwrapped_result(frames)
+    assert (payload["id"], payload["agent_id"], payload["replaces"]) == ("n1", "a1", "n0")
+    call = next(f for f in frames if f.get("type") == "tool_call")
+    assert call["args"]["replaces"] == "n0"
+
+
 def test_tabular_scenario_streams_the_table_head_across_deltas(stub_env):
     """The `tabular` scenario exists to show a MODEL-written table arriving the
     way a model streams it (TCRD-288): the header row and the delimiter row
@@ -341,7 +400,7 @@ def test_stub_does_not_squat_the_real_engine_service_name():
     the default endpoint still resolves to the real engine's name.
     """
     compose = Path("docker-compose.yml").read_text(encoding="utf-8")
-    services = set(re.findall(r"^  ([a-z0-9-]+):$", compose, re.M))
+    services = set(re.findall(r"^  ([a-z0-9-]+):$", compose, re.MULTILINE))
     assert "kai-agent-stub" in services, "expected the local-dev stub service"
     assert "kai-agent" not in services, (
         "docker-compose.yml defines a service named `kai-agent`, which is the real "
@@ -433,3 +492,131 @@ def test_text_parts_are_distinct_across_tool_boundaries(stub_env):
     ids = [e["id"] for e in stub_api.SCENARIOS["interleav"] if e.get("type") == "text-delta"]
     assert len(set(ids)) >= 3, f"expected a new text part after each tool call, got {ids}"
     assert None not in ids, "every text delta must carry a resolved part id"
+
+
+async def _turn_answering_questions(stub_api, text: str, answers: dict) -> list[dict]:
+    """Like ``_turn`` but answers every question card the way the web client
+    does — a ``question_answer`` frame keyed by the card's request_id."""
+    provider = _provider(stub_api)
+    handle = await provider.spawn(
+        workdir=Path("/tmp"),
+        env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@example.com"},
+        argv=[],
+    )
+    handle.stdin.write((json.dumps({"type": "user_msg", "text": text}) + "\n").encode())
+    await handle.stdin.drain()
+    frames: list[dict] = []
+
+    async def _read() -> None:
+        while True:
+            line = await handle.stdout.readline()
+            if not line:
+                return
+            frame = json.loads(line)
+            frames.append(frame)
+            if frame.get("type") == "question_request":
+                handle.stdin.write(
+                    (
+                        json.dumps({"type": "question_answer", "request_id": frame["request_id"], "answers": answers})
+                        + "\n"
+                    ).encode()
+                )
+                await handle.stdin.drain()
+            if frame.get("type") == "done":
+                return
+
+    await asyncio.wait_for(_read(), 15.0)
+    # `question_resolved` is emitted once the provider's answer POST has
+    # RETURNED, and the stub resumes its stream the moment the POST arrives —
+    # so with no step delay the turn's `done` can land before the resolution
+    # frame does. That ordering is the provider's (the page clears the card
+    # itself on answer); the test only needs to see the frame, so read on
+    # briefly past `done` rather than stop at it.
+    if not any(f.get("type") == "question_resolved" for f in frames):
+        try:
+            while True:
+                line = await asyncio.wait_for(handle.stdout.readline(), 3.0)
+                if not line:
+                    break
+                frame = json.loads(line)
+                frames.append(frame)
+                if frame.get("type") == "question_resolved":
+                    break
+        except TimeoutError:
+            pass
+    return frames
+
+
+def test_askuser_scenario_raises_a_question_card_and_resumes_on_the_answer(stub_env):
+    """The engine parks AskUserQuestion on the approval channel; the provider
+    must turn it into a question card (never an approval card) and carry on
+    once the answer arrives — the #2151 contract, now reproducible locally."""
+    frames = asyncio.run(_turn_answering_questions(stub_env, "askuser", {"Who will use this agent?": "Finance team"}))
+    types = [f["type"] for f in frames]
+    assert "question_request" in types, types
+    q = next(f for f in frames if f["type"] == "question_request")
+    assert q["questions"][0]["question"] == "Who will use this agent?"
+    assert q["questions"][0]["options"][0]["label"] == "Finance team"
+    assert "question_resolved" in types
+    assert types.index("question_resolved") > types.index("question_request")
+    # The turn RESUMED after the answer and finished normally. `done` is not
+    # necessarily last (see _turn_answering_questions), so look at what
+    # precedes it rather than at the tail.
+    done_at = types.index("done")
+    assert types[done_at - 1] == "assistant_message", types
+    assert "tool_result" in types[types.index("question_request") :], "the tool's own result must follow the answer"
+    assert "approval_request" not in types, "a question must never render as an approval card"
+
+
+def test_builder_scenario_ends_with_the_patch_trailer(stub_env):
+    frames = asyncio.run(_turn(stub_env, "builder"))
+    content = next(f for f in frames if f["type"] == "assistant_message")["content"]
+    assert "```builder_patch" in content
+    assert content.index("```builder_patch") < content.index("```next_actions"), (
+        "patch BEFORE next_actions, as the profile contract asks"
+    )
+    assert json.loads(content.split("```builder_patch\n", 1)[1].split("```", 1)[0])["name"] == "Finance helper"
+
+
+def test_propose_scenario_streams_two_tool_calls_with_a_patch_argument(stub_env):
+    """The builder's primary channel: the page reads its patch off the
+    `tool_call` frame's args, so the frame must carry them, in order."""
+    frames = asyncio.run(_turn(stub_env, "propose"))
+    calls = [f for f in frames if f["type"] == "tool_call"]
+    assert [c["tool"] for c in calls] == ["MCP_HOST_AGENT_BUILDER_PROPOSE"] * 2
+    assert calls[0]["args"]["patch"]["name"] == "Finance helper"
+    assert "instructions" in calls[1]["args"]["patch"]
+    assert [f["type"] for f in frames][-2:] == ["assistant_message", "done"]
+
+
+def test_every_tool_call_is_announced_before_its_arguments(stub_env):
+    """The real engine emits `tool-input-start` the moment the model begins a
+    tool call, then `tool-input-available` once the arguments are complete. A
+    stub that skipped the first would leave the `activity` frame — and the
+    chat's wait indicator that reads it — unreachable locally."""
+    frames = asyncio.run(_turn(stub_env, "show me the interleaved turn"))
+    shape = [f for f in frames if f["type"] == "tool_call" or f.get("kind") == "tool_input"]
+    assert [f["type"] for f in shape] == ["activity", "tool_call", "activity", "tool_call"]
+    for announced, call in zip(shape[0::2], shape[1::2]):
+        assert announced["kind"] == "tool_input"
+        assert announced["tool"] == call["tool"]
+        assert announced["tool_use_id"] == call["tool_use_id"]
+
+
+def test_composing_scenario_announces_the_call_once_then_makes_the_reader_wait(stub_env):
+    """The shape the wait indicator exists for: the call is announced, the
+    arguments take a while, and only then does the card's frame arrive. The
+    scripted announcement must not be doubled by the automatic one."""
+    frames = asyncio.run(_turn(stub_env, "composing"))
+    shape = [
+        f["type"]
+        for f in frames
+        if f["type"] in ("token", "tool_call", "tool_result") or (f["type"] == "activity" and f["kind"] == "tool_input")
+    ]
+    collapsed: list[str] = []
+    for kind in shape:
+        if not collapsed or collapsed[-1] != kind:
+            collapsed.append(kind)
+    assert collapsed == ["token", "activity", "tool_call", "tool_result", "token"], collapsed
+    assert shape.count("activity") == 1
+    assert not any(f["type"] == "stub-pause" for f in frames), "the pause is pacing, never a frame"

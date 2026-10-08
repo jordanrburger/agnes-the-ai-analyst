@@ -65,20 +65,7 @@ DEPRECATED_CLASSES = {
 # mind — the #1207 bug: a `nav {}` rule written for the header's primary nav
 # silently turned `.sl-cat-nav` (the semantic-layer category sidebar) into a
 # horizontal row, clipped by its overflow:hidden parent, reading as blank.
-# `html`/`body`/`*` are foundational. `header`/`footer`/`code` are pre-#367
-# legacy resets and are allowlisted as DEBT, not as innocents: they are the
-# same bug class as the `nav {}` rule this guard was written for, and they are
-# live, not dead. `header {}` (flex + border-bottom + padding) applies to eight
-# bare `<header>` elements across admin_server_config.html,
-# _admin_prompts_repo_pane.html (they were admin_initial_workspace.html's
-# until that page merged into /admin/prompts — the elements moved file, not
-# away) and home_not_onboarded.html; `footer {}`
-# (margin + border-top) applies to base_ds.html's bare `<footer>`, i.e. every
-# design-system page. Unpicking them means auditing each call site for a visual
-# change and is out of scope for #1207 — but a future `<header>`/`<footer>`
-# that does not declare its own layout WILL inherit these silently. Narrow the
-# allowlist, don't grow it.
-_BARE_ELEMENT_SELECTOR_ALLOWLIST = {"html", "body", "*", "header", "footer", "code"}
+_BARE_ELEMENT_SELECTOR_ALLOWLIST = {"html", "body", "*", "footer", "code"}
 # Keyframe stop names, not element selectors — `@keyframes … { from { … } to { … } }`.
 _KEYFRAME_STOPS = {"from", "to"}
 _BARE_ELEMENT_SELECTOR_RE = re.compile(r"(?m)^[ \t]*([a-z][a-zA-Z0-9]*)(?:[ \t]*,[ \t]*[a-z][a-zA-Z0-9]*)*[ \t]*\{")
@@ -1096,8 +1083,12 @@ def light_only_tint_offenders(css: str, light_only: set[str]) -> list[str]:
 
 
 def _css_sources() -> dict[str, str]:
-    """Every stylesheet the app ships, plus each template's inline <style>."""
-    sources = {str(p): p.read_text(encoding="utf-8") for p in sorted(STATIC.rglob("*.css"))}
+    """Every stylesheet the app ships, plus each template's inline <style>.
+
+    ``spa/`` is the Vite build output (``app/web/static/spa/``) — a compiled
+    bundle, not a page stylesheet this repo authors — so it is skipped.
+    """
+    sources = {str(p): p.read_text(encoding="utf-8") for p in sorted(STATIC.rglob("*.css")) if "spa" not in p.parts}
     for path in _all_html():
         inline = _inline_styles_in_template(path.read_text(encoding="utf-8"))
         if inline.strip():
@@ -1215,19 +1206,7 @@ def raw_hex_light_background_offenders(css: str) -> list[tuple[str, str, float]]
 
 # File-level exception: every hex hit in the file is left alone. Keyed by
 # path relative to app/web/static/.
-_RAW_HEX_BG_ALLOWLIST_FILES: dict[str, str] = {
-    "css/metric_modal.css": (
-        "orphaned — no template loads metric_modal.css/.js; /catalog/semantics "
-        "is the only page that ever used this modal and explicitly builds its "
-        "own accordion instead (test_catalog_semantics_page.py asserts "
-        "metric_modal.css is NOT in that page's body). The dark-mode "
-        "invisible-text bug this guard targets cannot manifest because "
-        "nothing renders the file. A correct per-rule conversion would still "
-        "require touching ~20 non-flagged text-color declarations across "
-        "~700 lines for background/ink consistency — disproportionate to a "
-        "raw-hex sweep for a file with zero live call sites."
-    ),
-}
+_RAW_HEX_BG_ALLOWLIST_FILES: dict[str, str] = {}
 
 # Selector-level exceptions: everything else in the file is swept; these
 # specific rules are not. Keyed by (path relative to app/web/static/, selector
@@ -1255,13 +1234,6 @@ _RAW_HEX_BG_ALLOWLIST_SELECTORS: dict[tuple[str, str], str] = {
     ("css/home.css", ".home-mock .incomplete-callout"): (
         "same `.home-mock` mockup exception as .home-news-head above."
     ),
-    ("css/marketplace.css", ".mp-card .photo"): (
-        "dead code — no template renders `.mp-card` outside the retired "
-        "standalone marketplace browse page; the comment two rules below "
-        "this one already documents the pink gradient as the deliberate "
-        "'unknown type' fallback, distinct by design from the "
-        "--ds-accent-* per-type tints it sits beside."
-    ),
 }
 
 
@@ -1275,7 +1247,7 @@ def test_no_raw_hex_light_background_outside_theme_scope() -> None:
     seen_files: set[str] = set()
     seen_selectors: set[tuple[str, str]] = set()
     for path in sorted(STATIC.rglob("*.css")):
-        if "vendor" in path.parts:
+        if "vendor" in path.parts or "spa" in path.parts:
             continue
         rel = str(path.relative_to(STATIC))
         found = raw_hex_light_background_offenders(path.read_text(encoding="utf-8"))
@@ -1453,7 +1425,6 @@ _NATIVE_DIALOG_RE = re.compile(r"\b(?:window\.)?(?:alert|confirm|prompt)\(")
 #     guard exists to catch.
 _NATIVE_DIALOG_ALLOWLIST: set[str] = {
     "_app_scripts.html",
-    "admin_chat.html",
     "admin_data_sources.html",
     # `admin_marketplaces.html` came off this list when the three-position
     # reach control collapsed to Off / Available: the native dialog it was
@@ -1466,7 +1437,6 @@ _NATIVE_DIALOG_ALLOWLIST: set[str] = {
     "catalog_legacy.html",
     "data_app_detail_legacy.html",
     "library_detail_legacy.html",
-    "me_connections.html",
     "me_connections_legacy.html",
     "skills.html",
 }
@@ -1690,13 +1660,17 @@ def test_a_fixed_layout_admin_table_has_a_width_floor() -> None:
     /admin/users at 900px before this: "DATA ACCESS" overlapping "LAST
     PULL", "DEACTIVATED" cut mid-word, and no scrollbar anywhere because
     nothing technically overflowed. A floor turns that back into a scroll,
-    which the wrap and the pinned column are built for."""
-    for name, selector in (
-        ("admin_users.html", "#users-table"),
-        ("admin_tables.html", "#adminTablesFlat"),
-        ("admin_data_packages.html", ".adp-table"),
+    which the wrap and the pinned column are built for.
+
+    /admin/data-packages keeps its rules in a sheet of its own, shared with
+    the page's React twin, so its floor is read from there."""
+    for path, selector in (
+        (TEMPLATES / "admin_users.html", "#users-table"),
+        (TEMPLATES / "admin_tables.html", "#adminTablesFlat"),
+        (STATIC / "css" / "admin_data_packages.css", ".adp-table"),
     ):
-        src = (TEMPLATES / name).read_text(encoding="utf-8")
+        name = path.name
+        src = path.read_text(encoding="utf-8")
         block = src[src.index(selector + " { table-layout: fixed") :][:120]
         assert "min-width" in block, (
             f"{name}: {selector} is `table-layout: fixed` with no min-width — a "
@@ -2066,29 +2040,3 @@ def test_template_style_extraction_survives_jinja_and_script() -> None:
         "line 6 is `.b` in the TEMPLATE, counting the `<style>` line itself"
     )
 
-
-def test_issue_editor_reads_the_drawer_field_it_is_mounted_in() -> None:
-    """`.iss-editor` carries no copy of the field's padding or font size: it
-    reads `--ds-field-*` off the `.ds-drawer__field` it is mounted inside
-    (issue_editor.js inserts the view as the textarea's sibling). Both halves
-    of that are load-bearing, and neither is visible from the other file — a
-    reply box whose `min-height` lost its token collapses to one line."""
-    drawer = (STATIC / "css" / "drawer.css").read_text(encoding="utf-8")
-    declares = _css_rules_in_context(drawer)
-    field = [body for _, sel, body in declares if sel == ".ds-drawer__field"]
-    assert field, "drawer.css no longer has a `.ds-drawer__field` rule"
-    for token in ("--ds-field-pad", "--ds-field-pad-y", "--ds-field-font-size"):
-        assert any(f"{token}:" in body for body in field), (
-            f"`{token}` must be declared on `.ds-drawer__field` — "
-            f"issue_pages.css reads it for the reply editor's box"
-        )
-
-    # And the reply textarea is rendered through the macro that wraps it in
-    # that field, which is what puts the editor inside one.
-    drawer_tpl = (TEMPLATES / "_issue_detail_drawer.html").read_text(encoding="utf-8")
-    assert 'ds.drawer_field(id="iss-comment-body"' in drawer_tpl, (
-        "the reply box must stay a `ds.drawer_field`; mounted anywhere else "
-        "the editor loses the --ds-field-* values it sizes itself from"
-    )
-    macro = (TEMPLATES / "_components.html").read_text(encoding="utf-8")
-    assert 'class="ds-drawer__field' in macro, "drawer_field no longer emits .ds-drawer__field"

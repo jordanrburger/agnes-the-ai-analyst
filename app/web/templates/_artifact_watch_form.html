@@ -1,0 +1,116 @@
+{#
+  The watch / channel form — one partial, three uses (`aw_mode`):
+
+  - 'watch'   — "Watch this artifact" on a shared artifact's detail page and
+                the artifacts list's Watch popover: pick one of your channels
+                (or set up a new one inline), choose what to hear about, go.
+  - 'channel' — /me/artifact-watches: only the new-channel part.
+  - 'agent'   — the owner's Webhooks panel, "Send to: my agent": pick one of
+                your agent channels or set one up; the panel's own Add button
+                creates the watch (js/artifact_watch.js).
+
+  Everything data-driven — your channels, your runnable agents, which of
+  Telegram / Slack can reach you — comes from the API; the markup only
+  carries fields. Laid out as one `.aw-grid`: labels above fields, full-width
+  rows for the long ones, one column on a phone.
+#}
+{% set _aw_default_instruction = "When an artifact I watch changes, read the change, tell me in two sentences what changed and whether it affects me." %}
+<div class="aw-form" data-aw-form data-aw-mode="{{ aw_mode }}">
+  {% if aw_mode in ('watch', 'agent') %}
+  <div class="aw-grid">
+    {{ ds.drawer_select(id='aw-channel', label=('Where changes go' if aw_mode == 'watch' else 'Your agent setup'),
+                        klass='aw-full', options=[{'value': '', 'label': 'Loading your channels…'}]) }}
+  </div>
+  {% endif %}
+
+  <div class="aw-new" data-aw-new{% if aw_mode != 'channel' %} hidden{% endif %}>
+    {% if aw_mode != 'agent' %}
+    <fieldset class="aw-cards aw-full" data-aw-kind>
+      <legend>What happens on a change</legend>
+      <label class="aw-card-opt"><input type="radio" name="aw-kind" value="agent" checked>
+        <span class="aw-card-opt__title">My agent</span>
+        <span class="aw-card-opt__desc">It reads the change and writes you a short note about what it means.</span></label>
+      <label class="aw-card-opt"><input type="radio" name="aw-kind" value="url">
+        <span class="aw-card-opt__title">A URL</span>
+        <span class="aw-card-opt__desc">Agnes sends a signed notice to a system of yours.</span></label>
+    </fieldset>
+    {% endif %}
+
+    <div class="aw-agent" data-aw-agent-fields>
+      <div class="aw-grid">
+        <div class="aw-full aw-agent-pick" data-aw-agent-pick>
+          {{ ds.drawer_select(id='aw-agent', label='Agent', klass='aw-grow', options=[{'value': '', 'label': 'Loading your agents…'}]) }}
+          {{ ds.button('Refresh agents', variant='secondary', size='sm', attrs='data-aw-refresh-agents') }}
+        </div>
+        <p class="aw-note aw-full" data-aw-create-result hidden></p>
+        {# No agent yet: one click creates a ready "Artifact watcher" agent with
+           the instruction below (POST /api/v1/agents), selects it, and links
+           to the builder to review it — no retyping in the builder. #}
+        <div class="aw-full aw-cta" data-aw-agent-cta hidden>
+          <p class="aw-cta__title">Create a watcher agent</p>
+          <p class="aw-cta__text">An agent reads each change and tells you what it means. You have none yet —
+            one click creates <strong>Artifact watcher</strong> with this instruction and selects it here. You can
+            fine-tune it later in the agent builder.</p>
+          <blockquote class="aw-cta__quote" data-aw-cta-text>{{ _aw_default_instruction }}</blockquote>
+          <div class="aw-actions">
+            {{ ds.button('Create a watcher agent', variant='primary', size='sm', attrs='data-aw-create-agent') }}
+            {{ ds.button('Copy instruction', variant='secondary', size='sm', attrs='data-aw-copy-instruction') }}
+            {{ ds.button('Refresh agents', variant='secondary', size='sm', attrs='data-aw-refresh-agents') }}
+          </div>
+        </div>
+        {{ ds.drawer_field(id='aw-instruction', label='What your agent does with each change', type='textarea',
+                           value=_aw_default_instruction, klass='aw-full', attrs='rows="3" maxlength="4000"') }}
+        <fieldset class="aw-cards aw-cards--stack aw-full" data-aw-deliver>
+          <legend>Where your agent's answer goes</legend>
+          <p class="aw-note">Your agent reads the change and writes you a short note; choose where that note arrives.</p>
+          <label class="aw-card-opt" data-aw-surface="agnes"><input type="radio" name="aw-deliver-to" value="agnes" checked>
+            <span class="aw-card-opt__title">Agnes</span>
+            <span class="aw-card-opt__desc">The bell icon (top right) and the agent's conversation history —
+              <a href="/chats" target="_blank" rel="noopener">see your conversations</a>.</span></label>
+          <label class="aw-card-opt" data-aw-surface="telegram"><input type="radio" name="aw-deliver-to" value="telegram">
+            <span class="aw-card-opt__title">Telegram</span>
+            <span class="aw-card-opt__desc" data-aw-surface-note>A message from the Agnes bot.</span></label>
+          <label class="aw-card-opt" data-aw-surface="slack"><input type="radio" name="aw-deliver-to" value="slack">
+            <span class="aw-card-opt__title">Slack</span>
+            <span class="aw-card-opt__desc" data-aw-surface-note>A direct message from the Agnes app.</span></label>
+        </fieldset>
+      </div>
+    </div>
+
+    <div class="aw-url aw-grid" data-aw-url-fields hidden>
+      {{ ds.drawer_field(id='aw-url', label='Receiver URL', placeholder='https://example.com/hooks/agnes', klass='aw-full') }}
+    </div>
+
+    <div class="aw-grid">
+      {{ ds.drawer_select(id='aw-digest', label='Send', selected='15',
+                          hint='Several changes arrive as one message — fewer pings and fewer agent runs.',
+                          options=[
+           {'value': '0', 'label': 'Immediately'},
+           {'value': '15', 'label': 'A summary every 15 minutes'},
+           {'value': '60', 'label': 'Hourly'},
+           {'value': '1440', 'label': 'Daily'},
+         ]) }}
+      {{ ds.drawer_field(id='aw-name', label='Name', placeholder='Artifact watcher',
+                         hint='To pick it again for the next artifact.', attrs='maxlength="64"') }}
+    </div>
+  </div>
+
+  {% if aw_mode == 'watch' %}
+  <fieldset class="aw-cards aw-cards--stack" data-aw-events>
+    <legend>Tell me about</legend>
+    <label class="aw-card-opt"><input type="checkbox" value="version" checked>
+      <span class="aw-card-opt__title">New version</span>
+      <span class="aw-card-opt__desc">The owner published a new version.</span></label>
+    <label class="aw-card-opt"><input type="checkbox" value="comment" checked>
+      <span class="aw-card-opt__title">New comment</span>
+      <span class="aw-card-opt__desc">Someone left a note on a passage.</span></label>
+  </fieldset>
+  {% endif %}
+
+  <p class="aw-err" data-aw-err hidden></p>
+  {% if aw_mode != 'agent' %}
+  <div class="aw-actions">
+    {{ ds.button('Watch this artifact' if aw_mode == 'watch' else 'Create channel', variant='primary', size='sm', attrs='data-aw-submit') }}
+  </div>
+  {% endif %}
+</div>

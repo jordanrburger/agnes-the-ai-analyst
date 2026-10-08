@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "agnes-e2e-artifacts",
+      "credentials": [
+        {
+          "accessKey": "e2e-artifacts-access-key",
+          "secretKey": "e2e-artifacts-secret-key"
+        }
+      ],
+      "actions": ["Read", "Write", "List", "Tagging", "Admin"]
+    }
+  ]
+}

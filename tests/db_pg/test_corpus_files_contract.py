@@ -13,6 +13,8 @@ import duckdb
 import pytest
 import sqlalchemy as sa
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -34,13 +36,12 @@ def _make_duckdb_repo(tmp_path):
 
 
 def _make_pg_repo(pg_engine, monkeypatch):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     # seed parent corpus
     with pg_engine.begin() as conn:
@@ -1369,3 +1370,23 @@ def test_filenames_for_ids_empty_input_returns_empty_dict(repo):
 
 def test_filenames_for_ids_all_unknown_returns_empty_dict(repo):
     assert repo.filenames_for_ids(["cf_nope1", "cf_nope2"]) == {}
+
+
+def test_count_under_folder_matches_whole_segments_case_insensitively_and_caps(repo):
+    for index, path in enumerate(
+        ["Projects/Aurora/a.md", "projects/aurora/Deep/b.md", "Projects/Aurora2/c.md", "Projects/Aurora_x/d.md"]
+    ):
+        repo.add(
+            corpus_id=CORPUS_ID,
+            filename=path.rsplit("/", 1)[-1],
+            sha256=f"f{index}",
+            file_type="md",
+            size_bytes=1,
+            storage_path=f"/tmp/f{index}.md",
+            path=path,
+        )
+
+    assert repo.count_under_folder(CORPUS_ID, "Projects/Aurora", cap=100) == 2
+    assert repo.count_under_folder(CORPUS_ID, "Projects/Aurora", cap=1) == 1
+    assert repo.count_under_folder(CORPUS_ID, "Projects/Auror_", cap=100) == 0
+    assert repo.count_under_folder("col_other", "Projects/Aurora", cap=100) == 0

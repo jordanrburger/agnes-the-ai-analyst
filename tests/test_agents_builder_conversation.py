@@ -14,7 +14,10 @@ server-side half — what a turn is allowed to write — is
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -61,20 +64,28 @@ class TestTheConversationWritesTheConfiguration:
         unsaved patch grants nothing, and Save re-derives the enforced scope
         server-side — see test_saving_reflects_the_servers_row.
         """
-        block = re.search(r"function sendBuilderTurn\(text\) \{(.*?)\n  \}\n", markup, re.S)
-        assert block, "sendBuilderTurn not found"
+        # `sendBuilderTurn` is the transport switch now; the one-shot body it
+        # falls back to is `sendOneShotTurn`, and the engine transport is
+        # pinned not to write by tests/test_agent_builder_engine_transport.py.
+        block = re.search(r"function sendOneShotTurn\(text, file\) \{(.*?)\n  \}\n", markup, re.DOTALL)
+        assert block, "sendOneShotTurn not found"
         body = block.group(1)
         assert "apply: false" in body, "the turn is writing to the server again"
         assert "config: agentPayload(a)" in body, (
             "the turn is not given the unsaved working copy, so it reasons "
             "about the last-saved configuration instead of the one on screen"
         )
-        assert "touch();" in body, "a conversation edit does not mark the agent dirty"
+        # The merge — and the dirty mark it sets — lives in `mergePatch`, shared
+        # by both transports so they cannot disagree about whose field is whose.
+        assert "mergePatch(" in body, "the one-shot turn no longer merges its patch through mergePatch"
+        merge = re.search(r"function mergePatch\(a, patch, sent\) \{(.*?)\n  \}\n", markup, re.DOTALL)
+        assert merge, "mergePatch not found"
+        assert "touch();" in merge.group(1), "a conversation edit does not mark the agent dirty"
 
     def test_saving_reflects_the_servers_row(self, markup):
         """Save is the only writer, and what comes back is what the agent
         actually is — including the slug a rename re-derives server-side."""
-        block = re.search(r"function saveAgent\(\) \{(.*?)\n  \}", markup, re.S)
+        block = re.search(r"function saveAgent\(\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert block, "saveAgent not found"
         body = block.group(1)
         # PUT, not PATCH: the save re-pointed to `/api/v1/agents/{id}` when
@@ -82,7 +93,11 @@ class TestTheConversationWritesTheConfiguration:
         assert "method: 'PUT'" in body
         assert "/api/v1/agents/" in body
         assert "if (updated && updated.slug) a.slug = updated.slug;" in body
-        assert "setBaseline();" in body, "a successful save does not reset the dirty baseline"
+        # The baseline resets to what the request SENT, so an edit typed
+        # during the PUT stays unsaved (behaviour pinned in
+        # test_agents_preview_is_a_live_chat.py::test_an_edit_during_the_save_stays_unsaved).
+        assert "var sentSnap = snapshot(a);" in body
+        assert "if (current() === a) baseline = sentSnap;" in body, "a successful save does not reset the dirty baseline"
 
     def test_the_history_sent_excludes_the_message_being_answered(self, markup):
         """`conv` already has the new turn pushed onto it; sending it whole
@@ -98,7 +113,7 @@ class TestTheConversationWritesTheConfiguration:
         # The claim, not the sentence carrying it: the panel must advertise
         # hand-editing. Pinning the full lede made a copy edit a test failure.
         assert "editable by hand" in markup
-        cfg = re.search(r"function cfgBodyHtml\(a\) \{(.*?)\n  \}", markup, re.S)
+        cfg = re.search(r"function cfgBodyHtml\(a\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert cfg, "cfgBodyHtml not found"
         assert "disabled" not in cfg.group(1)
 
@@ -111,11 +126,23 @@ class TestPaneLifecycle:
         assert re.search(r"if \(currentId !== id\) resetBuilderPanes\(\);", markup)
 
     def test_leaving_the_builder_closes_the_preview_socket(self, markup):
-        block = re.search(r"function closeBuilder\(opts\) \{(.*?)\}", markup, re.S)
+        block = re.search(r"function closeBuilder\(opts\) \{(.*?)\}", markup, re.DOTALL)
         assert block and "resetBuilderPanes()" in block.group(1)
 
+    def test_an_agent_switch_archives_the_preview_but_keeps_the_conversation(self, markup):
+        """The preview session is never picked up again, so it is restarted
+        (archived — its concurrency slot freed); the builder conversation is
+        re-adopted when the agent is reopened, so it is only reset."""
+        block = re.search(r"function resetBuilderPanes\(\) \{(.*?)\n  \}", markup, re.DOTALL)
+        assert block, "resetBuilderPanes not found"
+        body = block.group(1)
+        assert "preview.restart();" in body and "preview.reset()" not in body
+        assert "builderEngine.reset();" in body and "builderEngine.restart" not in body
+
     def test_a_half_typed_message_survives_a_tab_switch(self, markup):
-        assert "convDraft = live.value" in markup
+        # Through the one per-tab table, whose Create setter is `convDraft`.
+        assert "if (live) paneFor(builderTab).setDraft(live.value);" in markup
+        assert "setDraft: function (v) { convDraft = v; }," in markup
 
     def test_a_half_typed_message_survives_a_config_rerender(self, markup):
         """The config pane re-renders whenever a turn lands; a draft that only
@@ -141,7 +168,7 @@ class TestThePanelShowsOnlyWhatIsConnected:
 
     def test_the_panel_lists_attached_items_not_the_whole_pool(self, markup):
         for fn, field in (("knowledgeBody", "a.knowledge"), ("capabilitiesBody", "a.plugins")):
-            block = re.search(r"function " + fn + r"\(a\) \{(.*?)\n  \}", markup, re.S)
+            block = re.search(r"function " + fn + r"\(a\) \{(.*?)\n  \}", markup, re.DOTALL)
             assert block, f"{fn} not found"
             body = block.group(1)
             assert f"{field}.indexOf" in body, (
@@ -153,7 +180,7 @@ class TestThePanelShowsOnlyWhatIsConnected:
         """The search box belongs to the picker. Inline, it implied the panel
         was a place to go shopping."""
         for fn in ("knowledgeBody", "capabilitiesBody"):
-            block = re.search(r"function " + fn + r"\(a\) \{(.*?)\n  \}", markup, re.S)
+            block = re.search(r"function " + fn + r"\(a\) \{(.*?)\n  \}", markup, re.DOTALL)
             assert "toolbar(" not in block.group(1), f"{fn} renders the pool toolbar inline"
 
     def test_each_pooled_section_offers_a_manual_add(self, markup):
@@ -164,7 +191,7 @@ class TestThePanelShowsOnlyWhatIsConnected:
     def test_the_picker_is_the_shared_modal_not_a_private_overlay(self, markup, shell_js):
         """The chrome moved into the shell; the page must still reach for it
         rather than rolling a private overlay of its own."""
-        block = re.search(r"function picker\(o\) \{(.*?)\n  \}", shell_js, re.S)
+        block = re.search(r"function picker\(o\) \{(.*?)\n  \}", shell_js, re.DOTALL)
         assert block, "BuilderShell.picker not found"
         assert "modal-backdrop" in block.group(1) and "modal-card" in block.group(1)
         assert "BuilderShell.picker({" in markup
@@ -179,7 +206,7 @@ class TestThePanelShowsOnlyWhatIsConnected:
         updates the row that changed, in place — the same rule, one notch
         stricter.
         """
-        block = re.search(r"function afterIngredientChange\(\) \{(.*?)\n  \}", markup, re.S)
+        block = re.search(r"function afterIngredientChange\(\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert block, "afterIngredientChange not found"
         body = block.group(1)
         assert "if (picker)" in body and "syncPickerRow()" in body
@@ -188,7 +215,7 @@ class TestThePanelShowsOnlyWhatIsConnected:
         )
         # ...and both toggles route through it rather than re-rendering directly.
         for attr in ("data-ag-kn", "data-ag-cap"):
-            handler = re.search(r"t\.hasAttribute\('" + attr + r"'\) && a\) \{(.*?)\n    \}", markup, re.S)
+            handler = re.search(r"t\.hasAttribute\('" + attr + r"'\) && a\) \{(.*?)\n    \}", markup, re.DOTALL)
             assert handler and "afterIngredientChange()" in handler.group(1), (
                 f"the {attr} toggle does not go through afterIngredientChange"
             )
@@ -198,7 +225,7 @@ class TestThePanelShowsOnlyWhatIsConnected:
         Dropping it silently would make the panel disagree with the agent."""
         assert "function unknownRow(" in markup
         for fn in ("knowledgeBody", "capabilitiesBody"):
-            block = re.search(r"function " + fn + r"\(a\) \{(.*?)\n  \}", markup, re.S)
+            block = re.search(r"function " + fn + r"\(a\) \{(.*?)\n  \}", markup, re.DOTALL)
             assert "unknownRow(" in block.group(1), f"{fn} drops unresolvable ids"
 
     def test_escape_closes_the_picker(self, markup):
@@ -232,7 +259,7 @@ class TestCollapsingASectionKeepsYourPlace:
         threw away ag-cfg-body's scrollTop, snapping the panel back to the top
         every time you opened section 5.
         """
-        branch = re.search(r"t\.hasAttribute\('data-ag-toggle-sec'\)\) \{(.*?)\n    \} else if", markup, re.S)
+        branch = re.search(r"t\.hasAttribute\('data-ag-toggle-sec'\)\) \{(.*?)\n    \} else if", markup, re.DOTALL)
         assert branch, "the data-ag-toggle-sec branch moved"
         body = branch.group(1)
         assert "classList.toggle('collapsed'" in body, "the toggle no longer flips in place"
@@ -247,7 +274,7 @@ class TestCollapsingASectionKeepsYourPlace:
         body were conditionally rendered, opening a section would show nothing.
         """
         assert ".ag-sec.collapsed .ag-sec-body { display: none; }" in builder_css
-        sec = re.search(r"function section\(o\) \{(.*?)\n  \}", shell_js, re.S)
+        sec = re.search(r"function section\(o\) \{(.*?)\n  \}", shell_js, re.DOTALL)
         assert sec, "BuilderShell.section not found"
         assert "ag-sec-body" in sec.group(1), "the shell no longer always emits the body"
 
@@ -268,7 +295,7 @@ class TestEditingIsExplicit:
     def test_a_field_edit_only_marks_dirty(self, markup):
         """Typing must not write, and must not re-render the panel it is being
         typed into — only the header's Save state changes."""
-        block = re.search(r"function touch\(\) \{(.*?)\n  \}", markup, re.S)
+        block = re.search(r"function touch\(\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert block, "touch not found"
         body = block.group(1)
         assert "fetch(" not in body, "a keystroke is hitting the API"
@@ -276,9 +303,9 @@ class TestEditingIsExplicit:
 
     def test_dirtiness_is_measured_against_the_last_agreement_with_the_server(self, markup):
         assert "function setBaseline()" in markup
-        assert re.search(r"function isDirty\(\) \{.*?snapshot\(a\) !== baseline", markup, re.S)
+        assert re.search(r"function isDirty\(\) \{.*?snapshot\(a\) !== baseline", markup, re.DOTALL)
         # Opening an agent takes the snapshot everything is compared against.
-        opened = re.search(r"function openBuilder\(id, opts\) \{(.*?)\n  \}", markup, re.S)
+        opened = re.search(r"function openBuilder\(id, opts\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert opened and "setBaseline();" in opened.group(1)
 
 
@@ -287,34 +314,34 @@ class TestLeavingTheBuilderAsksFirst:
         """The placeholder row exists server-side because the conversation and
         the preview both address the agent by id — so abandoning the attempt
         has to remove it, or every false start litters the list."""
-        block = re.search(r"function leaveBuilder\(opts\) \{(.*?)\n  \}", markup, re.S)
+        block = re.search(r"function leaveBuilder\(opts\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert block, "leaveBuilder not found"
         body = block.group(1)
         assert "if (isNewAgent)" in body and "discardNewAgent(a, opts)" in body
-        disc = re.search(r"function discardNewAgent\(a, opts\) \{(.*?)\n  \}", markup, re.S)
+        disc = re.search(r"function discardNewAgent\(a, opts\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert disc and "method: 'DELETE'" in disc.group(1)
 
     def test_a_failed_discard_puts_the_row_back(self, markup):
         """Otherwise the list denies the existence of an agent the server
         still has."""
-        disc = re.search(r"function discardNewAgent\(a, opts\) \{(.*?)\n  \}", markup, re.S)
+        disc = re.search(r"function discardNewAgent\(a, opts\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert "agents.push(a); renderList();" in disc.group(1)
 
     def test_an_edited_existing_agent_is_rolled_back(self, markup):
-        block = re.search(r"function leaveBuilder\(opts\) \{(.*?)\n  \}", markup, re.S)
+        block = re.search(r"function leaveBuilder\(opts\) \{(.*?)\n  \}", markup, re.DOTALL)
         body = block.group(1)
         assert "revertToBaseline(a)" in body
-        rev = re.search(r"function revertToBaseline\(a\) \{(.*?)\n  \}", markup, re.S)
+        rev = re.search(r"function revertToBaseline\(a\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert rev and "JSON.parse(baseline)" in rev.group(1)
 
     def test_a_clean_agent_leaves_without_a_dialog(self, markup):
         """Confirming when there is nothing to lose trains people to click
         through the dialog that matters."""
-        block = re.search(r"function leaveBuilder\(opts\) \{(.*?)\n  \}", markup, re.S)
+        block = re.search(r"function leaveBuilder\(opts\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert "if (!isDirty()) { closeBuilder(opts); return Promise.resolve(true); }" in block.group(1)
 
     def test_the_dialog_is_the_shared_modal_not_a_native_confirm(self, markup):
-        block = re.search(r"function leaveBuilder\(opts\) \{(.*?)\n  \}", markup, re.S)
+        block = re.search(r"function leaveBuilder\(opts\) \{(.*?)\n  \}", markup, re.DOTALL)
         body = block.group(1)
         assert body.count("confirmModal(") == 2
         assert "window.confirm" not in body
@@ -326,7 +353,7 @@ class TestLeavingTheBuilderAsksFirst:
         assert "function hasPendingWork()" in markup
         # A never-saved agent counts as pending even before it is touched:
         # leaving throws the whole row away.
-        assert re.search(r"function hasPendingWork\(\).*?isNewAgent \|\| isDirty\(\)", markup, re.S)
+        assert re.search(r"function hasPendingWork\(\).*?isNewAgent \|\| isDirty\(\)", markup, re.DOTALL)
 
 
 class TestTheHeaderVerbsFollowTheAgentsLife:
@@ -334,22 +361,22 @@ class TestTheHeaderVerbsFollowTheAgentsLife:
         """There is nothing yet to delete, and "← All agents" already
         discards. Two buttons for one outcome, one sounding permanent and the
         other harmless, is worse than one."""
-        fn = re.search(r"function headActionsHtml\(a\) \{(.*?)\n  \}", markup, re.S)
+        fn = re.search(r"function headActionsHtml\(a\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert fn, "headActionsHtml not found"
-        new_branch = re.search(r"if \(isNewAgent\) \{(.*?)\n    \}", fn.group(1), re.S)
+        new_branch = re.search(r"if \(isNewAgent\) \{(.*?)\n    \}", fn.group(1), re.DOTALL)
         assert new_branch, "no isNewAgent branch"
         assert "data-ag-del" not in new_branch.group(1)
         assert "Save as draft" in new_branch.group(1)
 
     def test_an_existing_agent_gets_save_status_and_delete(self, markup):
-        fn = re.search(r"function headActionsHtml\(a\) \{(.*?)\n  \}", markup, re.S)
+        fn = re.search(r"function headActionsHtml\(a\) \{(.*?)\n  \}", markup, re.DOTALL)
         existing = fn.group(1).rsplit("return statusPill(a) +", 1)[-1]
         for hook in ("data-ag-del", "data-ag-status", "data-ag-save"):
             assert hook in existing, f"{hook} missing from the existing-agent header"
         assert "Revert to draft" in existing
 
     def test_save_is_dead_until_there_is_something_to_save(self, markup):
-        fn = re.search(r"function headActionsHtml\(a\) \{(.*?)\n  \}", markup, re.S)
+        fn = re.search(r"function headActionsHtml\(a\) \{(.*?)\n  \}", markup, re.DOTALL)
         existing = fn.group(1).rsplit("return statusPill(a) +", 1)[-1]
         assert "saving || !dirty ? ' disabled' : ''" in existing
 
@@ -359,3 +386,43 @@ class TestTheHeaderVerbsFollowTheAgentsLife:
         the first time."""
         sel = re.search(r"var t = e\.target\.closest\('([^']*)'\)", markup)
         assert sel and "[data-ag-save]" in sel.group(1)
+
+
+class TestASendClickKeepsTheBoxFocused:
+    """#2823 item 4: the text box lost focus while the agent was thinking. A
+    click on Send or Stop focuses that button, which the busy toggle then
+    hides (`data-busy`), so the focus fell to the page body. Enter never moved
+    it; a click now hands it back to the composer."""
+
+    def test_focus_composer_focuses_an_enabled_box_only(self, markup):
+        fn = re.search(r"(  function focusComposer\(kind\) \{.*?\n  \})", markup, re.DOTALL)
+        assert fn, "focusComposer not found"
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = fn.group(1) + r"""
+const focused = [];
+let box = { disabled: false, focus() { focused.push('box'); } };
+const builderView = { querySelector: (sel) => (sel.indexOf('data-ag-comp') >= 0 ? box : null) };
+focusComposer('create');
+box.disabled = true; focusComposer('create');
+box = null; focusComposer('create');
+console.log(JSON.stringify({ focused }));
+"""
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        assert json.loads(out.stdout.strip().splitlines()[-1]) == {"focused": ["box"]}
+
+    def test_the_send_and_stop_clicks_refocus_the_box(self, markup):
+        stop = re.search(r"if \(t\.hasAttribute\('data-ag-stop'\)\) \{(.*?)\n    \}", markup, re.DOTALL)
+        send = re.search(r"if \(t\.hasAttribute\('data-ag-send'\)\) \{(.*?)\n    \}", markup, re.DOTALL)
+        assert stop and "focusComposer(stopKind);" in stop.group(1)
+        assert send and "focusComposer(t.getAttribute('data-ag-send'));" in send.group(1)
+
+    def test_a_landed_reply_ends_the_turn_before_the_merge_repaints(self, markup):
+        """`mergePatch` → `touch()` can repaint the pane; the busy row must
+        already be gone, or the kept stream and the final row both render."""
+        fn = re.search(r"function engineReplyText\(a, raw\) \{(.*?)\n  \}", markup, re.DOTALL)
+        ok = fn.group(1).split("}, function (err) {")[0]
+        assert ok.index("convBusy = false;") < ok.index("mergePatch(a, body.patch || {}, sent);")
+

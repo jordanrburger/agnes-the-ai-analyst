@@ -12,6 +12,17 @@
         var trigger = document.getElementById(triggerId);
         var panel = document.getElementById(panelId);
         if (!trigger || !panel) return;
+        // js/rail_menu.js owns the rail's menus now — open/close plus the
+        // arrow-key navigation, Tab trap and focus return that this function
+        // never had, and that the panel's own `role="menu"` has been promising
+        // since it was written. It stamps the wrapper before this runs (both
+        // tags are `defer`red and its own comes first), so the flag is a
+        // hand-off, not a race. Without standing down, both would bind a click
+        // on the same trigger and one gesture would toggle the panel twice —
+        // open then shut, i.e. a menu that never opens.
+        var claimed = trigger.closest("[data-rail-menu-wired]")
+            || panel.closest("[data-rail-menu-wired]");
+        if (claimed) return;
         // The primary nav's #navMore panel lives inside `.app-header-nav
         // .is-priority`, which sets `overflow: hidden` so the priority-plus
         // JS can measure available width. That same clip crops the open

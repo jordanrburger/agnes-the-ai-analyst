@@ -8,18 +8,16 @@ And the negatives: unset URL → no POST; a webhook that raises → sync still
 completes (best-effort).
 """
 
-import duckdb
 
-from src.db import _ensure_schema
 from src.repositories.table_registry import TableRegistryRepository
+from tests._system_db import migrated_system_db
 
 
 def _seed_bq_only_registry(tmp_path):
     """A single materialized BQ row so _run_sync runs the materialized pass +
     orchestrator rebuild without spawning the Keboola extractor subprocess."""
     db_path = tmp_path / "system.duckdb"
-    conn = duckdb.connect(str(db_path))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(db_path))
     repo = TableRegistryRepository(conn)
     repo.register(
         id="m1",
@@ -469,7 +467,7 @@ def test_run_sync_nothing_due_no_completed_notification(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(
         "app.services.sync_notifier.publish_notification",
-        lambda user, payload: calls.append((user, payload)),
+        lambda user, payload, **kw: calls.append((user, payload)),
     )
 
     sync_mod._run_sync()
@@ -510,7 +508,7 @@ def test_run_sync_two_synced_tables_fire_one_event_with_count(tmp_path, monkeypa
     )
     monkeypatch.setattr(
         "app.services.sync_notifier.publish_notification",
-        lambda user, payload: calls.append((user, payload)),
+        lambda user, payload, **kw: calls.append((user, payload)),
     )
 
     sync_mod._run_sync()

@@ -12,11 +12,8 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import List, Optional
 
 import typer
-
-from src.store_categories import STORE_CATEGORIES
 
 from cli.v2_client import (
     V2ClientError,
@@ -28,6 +25,7 @@ from cli.v2_client import (
     api_put_json,
     api_put_multipart,
 )
+from src.store_categories import STORE_CATEGORIES
 
 store_app = typer.Typer(help="Flea Market — upload and manage your own skills/agents/plugins")
 
@@ -36,14 +34,14 @@ store_app = typer.Typer(help="Flea Market — upload and manage your own skills/
 def upload_entity(
     type: str = typer.Argument(..., help="skill | agent | plugin"),
     zip_path: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True),
-    name: Optional[str] = typer.Option(None, "--name"),
-    description: Optional[str] = typer.Option(None, "--description"),
-    category: Optional[str] = typer.Option(
+    name: str | None = typer.Option(None, "--name"),
+    description: str | None = typer.Option(None, "--description"),
+    category: str | None = typer.Option(
         None,
         "--category",
         help="Category (case-insensitive). One of: " + ", ".join(STORE_CATEGORIES),
     ),
-    video_url: Optional[str] = typer.Option(None, "--video-url"),
+    video_url: str | None = typer.Option(None, "--video-url"),
 ):
     """Upload a Flea Market entity from a local ZIP file."""
     files = {
@@ -75,8 +73,8 @@ def publish_markdown(
     name: str = typer.Argument(..., help="Skill/agent name (lowercase, digits, dashes)"),
     skill_md: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True, help="Path to the Markdown file"),
     type: str = typer.Option("skill", "--type", help="skill | agent"),
-    description: Optional[str] = typer.Option(None, "--description"),
-    category: Optional[str] = typer.Option(
+    description: str | None = typer.Option(None, "--description"),
+    category: str | None = typer.Option(
         None,
         "--category",
         help="Category (case-insensitive). One of: " + ", ".join(STORE_CATEGORIES),
@@ -109,7 +107,7 @@ def publish_markdown(
 @store_app.command("show-md")
 def show_markdown(
     entity_id: str = typer.Argument(..., help="Entity id (from `agnes store mine`)"),
-    out: Optional[Path] = typer.Option(None, "--out", help="Write to this file instead of stdout"),
+    out: Path | None = typer.Option(None, "--out", help="Write to this file instead of stdout"),
 ):
     """Print the Markdown behind a skill or agent template you own.
 
@@ -135,9 +133,9 @@ def show_markdown(
 def edit_markdown(
     entity_id: str = typer.Argument(..., help="Entity id (from `agnes store mine`)"),
     skill_md: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True, help="Path to the Markdown file"),
-    name: Optional[str] = typer.Option(None, "--name", help="Rename it (default: keep the current name)"),
-    description: Optional[str] = typer.Option(None, "--description"),
-    category: Optional[str] = typer.Option(
+    name: str | None = typer.Option(None, "--name", help="Rename it (default: keep the current name)"),
+    description: str | None = typer.Option(None, "--description"),
+    category: str | None = typer.Option(
         None,
         "--category",
         help="Category (case-insensitive). One of: " + ", ".join(STORE_CATEGORIES),
@@ -178,13 +176,13 @@ def edit_markdown(
 @store_app.command("compose")
 def compose_plugin(
     name: str = typer.Argument(..., help="Plugin name (lowercase, digits, dashes)"),
-    add: List[str] = typer.Option(
+    add: list[str] = typer.Option(
         ...,
         "--add",
         help="Entity id to bundle in. Repeat for each one (skills and agent templates only).",
     ),
-    description: Optional[str] = typer.Option(None, "--description"),
-    category: Optional[str] = typer.Option(
+    description: str | None = typer.Option(None, "--description"),
+    category: str | None = typer.Option(
         None,
         "--category",
         help="Category (case-insensitive). One of: " + ", ".join(STORE_CATEGORIES),
@@ -259,14 +257,14 @@ def delete_entity(
 @store_app.command("update")
 def update_entity(
     entity_id: str = typer.Argument(...),
-    description: Optional[str] = typer.Option(None, "--description"),
-    category: Optional[str] = typer.Option(
+    description: str | None = typer.Option(None, "--description"),
+    category: str | None = typer.Option(
         None,
         "--category",
         help="Category (case-insensitive). One of: " + ", ".join(STORE_CATEGORIES),
     ),
-    video_url: Optional[str] = typer.Option(None, "--video-url"),
-    photo: Optional[Path] = typer.Option(
+    video_url: str | None = typer.Option(None, "--video-url"),
+    photo: Path | None = typer.Option(
         None,
         "--photo",
         exists=True,
@@ -274,7 +272,7 @@ def update_entity(
         readable=True,
         help="Replace the entity's photo with this image file",
     ),
-    zip_path: Optional[Path] = typer.Option(
+    zip_path: Path | None = typer.Option(
         None,
         "--zip",
         exists=True,
@@ -282,15 +280,35 @@ def update_entity(
         readable=True,
         help="Replace the plugin tree with this new ZIP",
     ),
+    access: str | None = typer.Option(
+        None,
+        "--access",
+        help="private | everyone. private→everyone re-enters guardrail review and "
+        "lands on 'pending', never straight to 'approved'; everyone→private is a "
+        "plain, review-free visibility flip. Must be the ONLY field changed in the "
+        "call — see the docstring.",
+    ),
 ):
     """In-place edit a Flea Market entity. Owner or admin only.
 
     Server-side authorization (PUT /api/store/entities/{id}) admits the
     owner OR any member of the Admin group; CLI doesn't enforce, the
     server does. Pass any combination of --description / --category /
-    --video-url / --photo / --zip; omitted fields are left untouched
+    --video-url / --photo / --zip / --access (--access excepted — see
+    below, it must be passed alone); omitted fields are left untouched
     (note: an empty string clears nothing — there's no API affordance to
     clear a field back to NULL via PUT today).
+
+    --access must be a STANDALONE call: it cannot be combined with ANY other
+    field in this list (--description / --category / --video-url / --photo
+    / --zip) in the same call — an access-tier change re-reviews the
+    on-disk bundle, which any other field's new value is not written into
+    until after that review would have already run (400
+    ``access_change_must_be_standalone``). Run them as two separate calls.
+    An access-tier change is also refused on an archived entity (400
+    ``entity_archived``) and when privatizing an organization-published
+    entity (409 ``private_entity_cannot_be_org_published`` — change
+    publisher attribution back to the owner first).
     """
     files: dict = {}
     data: dict = {}
@@ -304,9 +322,12 @@ def update_entity(
         data["category"] = category
     if video_url is not None:
         data["video_url"] = video_url
+    if access is not None:
+        data["access"] = access
     if not files and not data:
         typer.echo(
-            "Nothing to update — pass at least one of --description / --category / --video-url / --photo / --zip.",
+            "Nothing to update — pass at least one of --description / --category / "
+            "--video-url / --photo / --zip / --access.",
             err=True,
         )
         raise typer.Exit(2)
@@ -413,7 +434,7 @@ def pull_my_entities(
         "--out",
         help="Where to save the ZIP (default: ./my-store-entities.zip)",
     ),
-    unpack: Optional[Path] = typer.Option(
+    unpack: Path | None = typer.Option(
         None,
         "--unpack",
         help="Instead of saving the ZIP, unpack it into this directory.",

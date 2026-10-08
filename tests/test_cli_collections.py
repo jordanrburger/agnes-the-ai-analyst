@@ -13,9 +13,9 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.commands.collections import collections_app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -31,7 +31,7 @@ FOUNDATION_TOOLS_SRC = ROOT / "app" / "api" / "mcp" / "foundation_tools.py"
 def test_collections_help_lists_subcommands():
     r = runner.invoke(collections_app, ["--help"])
     assert r.exit_code == 0, r.output
-    for cmd in ("create", "list", "show", "upload", "cat", "rm", "rm-file"):
+    for cmd in ("create", "list", "show", "upload", "cat", "download", "rm", "rm-file"):
         assert cmd in r.output, f"missing subcommand {cmd!r} in help"
 
 
@@ -741,6 +741,112 @@ def test_collections_reingest_server_error_exits_nonzero(monkeypatch):
     assert r.exit_code != 0
 
 
+def _fake_stream_writing(payload: bytes, calls: list):
+    def _stream(path, dest, /, **params):
+        calls.append((path, dest, params))
+        Path(dest).write_bytes(payload)
+        return len(payload)
+
+    return _stream
+
+
+def test_download_saves_the_original_bytes_under_its_own_name(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    calls: list = []
+    with (
+        patch("cli.commands.collections.api_get_json", return_value={"filename": "policy.docx"}),
+        patch("cli.commands.collections.api_get_stream", _fake_stream_writing(b"PK\x03\x04docx", calls)),
+    ):
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_1"])
+    assert r.exit_code == 0, r.output
+    assert (tmp_path / "policy.docx").read_bytes() == b"PK\x03\x04docx"
+    assert calls[0][0] == "/api/collections/col_1/files/cf_1/raw"
+    assert "policy.docx" in r.output
+
+
+def test_download_out_picks_the_destination_without_asking_the_server_for_a_name(tmp_path):
+    calls: list = []
+    target = tmp_path / "copy.bin"
+    with (
+        patch("cli.commands.collections.api_get_json", side_effect=AssertionError("no name lookup needed")),
+        patch("cli.commands.collections.api_get_stream", _fake_stream_writing(b"bytes", calls)),
+    ):
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_1", "--out", str(target)])
+    assert r.exit_code == 0, r.output
+    assert target.read_bytes() == b"bytes"
+
+
+def test_download_out_directory_receives_the_file_under_its_own_name(tmp_path):
+    calls: list = []
+    with (
+        patch("cli.commands.collections.api_get_json", return_value={"filename": "../../sneaky.csv"}),
+        patch("cli.commands.collections.api_get_stream", _fake_stream_writing(b"a,b", calls)),
+    ):
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_1", "--out", str(tmp_path)])
+    assert r.exit_code == 0, r.output
+    assert (tmp_path / "sneaky.csv").read_bytes() == b"a,b"
+
+
+def test_download_refuses_to_overwrite_without_force(tmp_path):
+    target = tmp_path / "keep.docx"
+    target.write_bytes(b"mine")
+    with patch("cli.commands.collections.api_get_stream") as stream:
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_1", "--out", str(target)])
+    assert r.exit_code != 0
+    assert "--force" in r.output
+    assert target.read_bytes() == b"mine"
+    stream.assert_not_called()
+
+
+def test_download_force_overwrites(tmp_path):
+    target = tmp_path / "keep.docx"
+    target.write_bytes(b"mine")
+    calls: list = []
+    with patch("cli.commands.collections.api_get_stream", _fake_stream_writing(b"theirs", calls)):
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_1", "--out", str(target), "--force"])
+    assert r.exit_code == 0, r.output
+    assert calls[0][2]["overwrite"] is True
+    assert target.read_bytes() == b"theirs"
+
+
+def test_download_without_force_streams_in_no_clobber_mode(tmp_path):
+    target = tmp_path / "fresh.docx"
+    calls: list = []
+    with patch("cli.commands.collections.api_get_stream", _fake_stream_writing(b"bytes", calls)):
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_1", "--out", str(target)])
+    assert r.exit_code == 0, r.output
+    assert calls[0][2]["overwrite"] is False
+
+
+def test_download_refuses_a_file_that_appeared_while_streaming(tmp_path):
+    target = tmp_path / "fresh.docx"
+    with patch("cli.commands.collections.api_get_stream", side_effect=FileExistsError(str(target))):
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_1", "--out", str(target)])
+    assert r.exit_code == 1
+    assert "--force" in r.output
+
+
+def test_download_not_found_hints_the_next_step(tmp_path):
+    from cli.v2_client import V2ClientError
+
+    with patch(
+        "cli.commands.collections.api_get_stream",
+        side_effect=V2ClientError(status_code=404, body={"detail": "file_not_found"}),
+    ):
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_missing", "--out", str(tmp_path / "x.bin")])
+    assert r.exit_code != 0
+    assert "agnes collections show col_1" in r.output
+    assert not (tmp_path / "x.bin").exists()
+
+
+def test_download_json_reports_path_and_size(tmp_path):
+    target = tmp_path / "out.csv"
+    with patch("cli.commands.collections.api_get_stream", _fake_stream_writing(b"a,b\n", [])):
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_1", "--out", str(target), "--json"])
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.output) == {"path": str(target), "size_bytes": 4}
+
+
 # ---------------------------------------------------------------------------
 # Registration check — `agnes collections` must exist in the top-level app
 # ---------------------------------------------------------------------------
@@ -754,3 +860,141 @@ def test_collections_registered_in_main():
     assert "collections" in group_names, (
         "collections_app not registered in cli/main.py — add `app.add_typer(collections_app, name='collections')`"
     )
+
+
+def _reindex_status(state: str, **extra) -> dict:
+    return {
+        "job_id": "job_1",
+        "state": state,
+        "path": "Projects/Aurora",
+        "started_at": None,
+        "finished_at": None,
+        "counts": None,
+        "error": None,
+        "up_to_date_as_of": None,
+        **extra,
+    }
+
+
+def test_reindex_folder_queues_and_waits_until_done(monkeypatch):
+    monkeypatch.setattr("cli.commands.collections._REINDEX_POLL_S", 0)
+    posts: list = []
+    polls = iter(
+        [
+            _reindex_status("queued"),
+            _reindex_status("running"),
+            _reindex_status(
+                "done",
+                counts={
+                    "files_seen": 3,
+                    "files_indexed": 1,
+                    "files_unchanged": 2,
+                    "files_failed": 0,
+                    "files_removed": 1,
+                },
+            ),
+        ]
+    )
+
+    def fake_post(path, payload):
+        posts.append((path, payload))
+        return {"job_id": "job_1", "state": "queued", "files_in_folder": 12_000, "size_level": "notice"}
+
+    with (
+        patch("cli.commands.collections.api_post_json", fake_post),
+        patch("cli.commands.collections.api_get_json", lambda path: next(polls)),
+    ):
+        r = runner.invoke(collections_app, ["reindex-folder", "col_1", "Projects/Aurora", "--wait"])
+
+    assert r.exit_code == 0, r.output
+    assert posts == [("/api/collections/col_1/folder-reindex", {"path": "Projects/Aurora", "confirm_large": False})]
+    assert "about 12,000 file(s)" in r.output
+    assert "several minutes" in r.output
+    assert "done" in r.output and "removed=1" in r.output
+
+
+def test_reindex_folder_follows_an_earlier_job_without_starting_one(monkeypatch):
+    seen: list = []
+
+    def fake_get(path):
+        seen.append(path)
+        return _reindex_status("failed", error="the folder moved")
+
+    with (
+        patch("cli.commands.collections.api_post_json", side_effect=AssertionError("must not post")),
+        patch("cli.commands.collections.api_get_json", fake_get),
+    ):
+        r = runner.invoke(collections_app, ["reindex-folder", "col_1", "--job", "job_1", "--json"])
+
+    assert r.exit_code == 1
+    assert seen == ["/api/collections/col_1/folder-reindex/job_1"]
+    assert json.loads(r.output)["error"] == "the folder moved"
+
+
+def test_reindex_folder_stops_on_a_large_folder_until_yes_is_given():
+    from cli.v2_client import V2ClientError
+
+    posts: list = []
+    large = {"error": "folder_is_large", "path": "Projects", "files_in_folder": 12_000, "size_level": "notice"}
+
+    def fake_post(path, payload):
+        posts.append(payload)
+        if not payload["confirm_large"]:
+            raise V2ClientError(status_code=409, body=large)
+        return {"job_id": "job_1", "state": "queued", "files_in_folder": 12_000, "size_level": "notice"}
+
+    with (
+        patch("cli.commands.collections.api_post_json", fake_post),
+        patch("cli.commands.collections.api_get_json", lambda path: _reindex_status("queued")),
+    ):
+        stopped = runner.invoke(collections_app, ["reindex-folder", "col_1", "Projects"])
+        started = runner.invoke(collections_app, ["reindex-folder", "col_1", "Projects", "--yes"])
+
+    assert stopped.exit_code == 1
+    assert "about 12,000 files" in stopped.output and "add --yes" in stopped.output
+    assert started.exit_code == 0, started.output
+    assert [payload["confirm_large"] for payload in posts] == [False, True]
+
+
+def test_reindex_folder_large_folder_answer_stays_json_with_json():
+    from cli.v2_client import V2ClientError
+
+    large = {"error": "folder_is_large", "path": "Projects", "files_in_folder": 12_000, "size_level": "notice"}
+
+    with patch("cli.commands.collections.api_post_json", side_effect=V2ClientError(status_code=409, body=large)):
+        r = runner.invoke(collections_app, ["reindex-folder", "col_1", "Projects", "--json"])
+
+    assert r.exit_code == 1
+    assert json.loads(r.stdout) == large
+
+
+def test_reindex_folder_wait_that_runs_out_of_time_exits_nonzero(monkeypatch):
+    monkeypatch.setattr("cli.commands.collections._REINDEX_POLL_S", 0)
+    monkeypatch.setattr("cli.commands.collections._REINDEX_WAIT_S", 0)
+
+    with (
+        patch("cli.commands.collections.api_post_json", side_effect=AssertionError("must not post")),
+        patch("cli.commands.collections.api_get_json", lambda path: _reindex_status("running")),
+    ):
+        r = runner.invoke(collections_app, ["reindex-folder", "col_1", "--job", "job_1", "--wait"])
+
+    assert r.exit_code == 1
+    assert "--job job_1 --wait" in r.output
+
+
+def test_reindex_folder_without_a_path_or_job_explains_what_it_needs():
+    r = runner.invoke(collections_app, ["reindex-folder", "col_1"])
+    assert r.exit_code == 2
+    assert "--job" in r.output
+
+
+def test_reindex_folder_refusal_hints_the_next_step():
+    from cli.v2_client import V2ClientError
+
+    with patch(
+        "cli.commands.collections.api_post_json",
+        side_effect=V2ClientError(status_code=404, body={"error": "folder_not_reindexable"}),
+    ):
+        r = runner.invoke(collections_app, ["reindex-folder", "col_1", "Nope"])
+    assert r.exit_code == 1
+    assert "agnes collections show col_1" in r.output

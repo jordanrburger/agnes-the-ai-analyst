@@ -313,6 +313,57 @@ def test_admin_read_route_replayed_for_admin(broker_app, e2e_env):
     assert r2.status_code == 200, r2.text
 
 
+def test_admin_identity_replays_with_admin_closed_outside_admin_reads(broker_app, e2e_env):
+    tok = _seed_admin_session("broker_admin_closed@test.com", "broker_admin_closed1")
+
+    r = _replay_via_broker(broker_app, tok, "GET", "/api/me")
+    assert r.status_code == 200, r.text
+    assert r.json()["is_admin"] is False
+
+    r2 = _replay_via_broker(broker_app, tok, "GET", "/api/users")
+    assert r2.status_code == 200, r2.text
+
+
+def test_identity_jwt_carries_the_admin_closure_unless_opened(broker_app, e2e_env):
+    from app.api.broker import _mint_identity_jwt
+    from app.auth.jwt import verify_token
+    from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+    from src.repositories import users_repo
+
+    users_repo().create(id="broker_claim1", email="broker_claim@test.com", name="Claim User")
+    session = chat_session_repo().create_session(user_email="broker_claim@test.com", surface=Surface.WEB)
+
+    assert verify_token(_mint_identity_jwt(session.id)).get(ADMIN_GATE_CLOSED_CLAIM) is True
+    opened = verify_token(_mint_identity_jwt(session.id, admin_gate_closed=False))
+    assert ADMIN_GATE_CLOSED_CLAIM not in opened
+
+
+def test_admin_sandbox_cannot_reach_another_users_app_repo(broker_app, e2e_env):
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import data_apps_repo, user_group_members_repo, user_groups_repo, users_repo
+
+    users_repo().create(id="git_owner1", email="git_owner@test.com", name="App Owner")
+    users_repo().create(id="git_admin1", email="git_admin@test.com", name="Git Admin")
+    admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+    assert admin_group is not None
+    user_group_members_repo().add_member("git_admin1", admin_group["id"], source="system_seed")
+    data_apps_repo().create(slug="owners-app", name="Owner's App", owner_user_id="git_owner1")
+    session = chat_session_repo().create_session(user_email="git_admin@test.com", surface=Surface.WEB)
+    tok = ticket_repo().mint(session.id, "data_apps")
+
+    async def _run():
+        transport = httpx.ASGITransport(app=broker_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return await c.get(
+                "/api/broker/data-apps.git/owners-app/info/refs?service=git-receive-pack",
+                headers={"Authorization": f"Bearer {tok}"},
+            )
+
+    r = asyncio.run(_run())
+    assert r.status_code == 403, r.text
+    assert r.json().get("detail") == "forbidden"
+
+
 def test_admin_read_route_still_requires_admin_downstream(broker_app, e2e_env):
     """The broker adds no privilege on the read path: a NON-admin identity's
     GET replay reaches the route and gets the route's own require_admin 403
@@ -1785,7 +1836,10 @@ def test_anthropic_sse_upstream_closed_even_when_stream_breaks(broker_app, monke
 
     asyncio.run(_run())
     assert calls.get("resp_closed") is True, "upstream response must close when the stream breaks"
-    assert calls.get("client_closed") is True, "per-request client must close when the stream breaks"
+    # The client is the process-wide keep-alive pool (``_upstream_client``):
+    # closing the RESPONSE returns its connection; closing the client would
+    # break every other call in flight.
+    assert calls.get("client_closed") is None, "the shared upstream client must stay open"
 
 
 def test_anthropic_sse_stream_records_agent_usage(broker_app, broker_agent_session, monkeypatch):

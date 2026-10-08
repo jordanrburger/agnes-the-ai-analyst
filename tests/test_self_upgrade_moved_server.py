@@ -33,10 +33,10 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
 from cli.upgrade_status import _WARN_THRESHOLD, consecutive_failures, read_status, should_warn
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

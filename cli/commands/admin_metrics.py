@@ -1,8 +1,7 @@
 """`agnes admin metrics {import,export,validate}` — lifted from cli/commands/metrics.py.
 
 Write paths to metric definitions live under `admin` because they mutate the
-server-side metric registry (DuckDB direct, no API). Read paths (list/show)
-live in `agnes catalog --metrics`.
+server-side metric registry. Read paths (list/show) live in `agnes catalog --metrics`.
 """
 
 from pathlib import Path
@@ -10,6 +9,9 @@ from typing import Optional
 
 import typer
 
+from cli.client import api_post, error_detail
+from cli.config import get_token, resolve_server_url
+from src.metric_yaml import SINGLE_FILE_PRUNE_REFUSAL, discover_metric_files
 from src.repositories import (
     metric_repo,
     table_registry_repo,
@@ -17,6 +19,9 @@ from src.repositories import (
 )
 
 admin_metrics_app = typer.Typer(help="Admin: metric definition management")
+
+
+IMPORT_SCOPES = ("auto", "local", "server")
 
 
 @admin_metrics_app.command("import")
@@ -37,21 +42,53 @@ def import_metrics(
         "--dry-run",
         help="Report what would be added, updated and deleted. Writes nothing.",
     ),
+    scope: str = typer.Option(
+        "auto",
+        "--scope",
+        help=(
+            "Where the import runs: server = through the API of the configured instance, "
+            "local = straight into this host's database (server host only), "
+            "auto = server when a server and token are configured, otherwise local."
+        ),
+    ),
 ):
-    """Import metric definitions from YAML into DuckDB (direct, no API).
+    """Import metric definitions from YAML, through the API or straight into the database.
 
-    Upsert-only by default, so the registry can grow but never shrink. Add
-    ``--prune`` to make it MATCH the directory — scoped to the rows this
-    importer wrote, so a metric authored in the UI or created by another
-    connector is out of reach by construction. Run ``--dry-run`` first: a
-    rename is indistinguishable from delete + create at the id level.
+    Reads `<dir>/<category>/<name>.yml` (one level deep); a metric with no
+    `category:` of its own takes its directory name. Files outside that shape
+    are listed on stderr as skipped. Upsert-only by default, so the registry
+    can grow but never shrink. Add ``--prune`` to make it MATCH the directory
+    — scoped to the rows this importer wrote, so a metric authored in the UI
+    or created by another connector is out of reach by construction. Run
+    ``--dry-run`` first: a rename is indistinguishable from delete + create at
+    the id level.
     """
-    from src.db import get_system_db
+    if scope not in IMPORT_SCOPES:
+        typer.echo(f"--scope must be one of: {', '.join(IMPORT_SCOPES)}", err=True)
+        raise typer.Exit(2)
 
     import_path = Path(path)
     if not import_path.exists():
         typer.echo(f"Path not found: {path}", err=True)
         raise typer.Exit(1)
+
+    configured = bool(resolve_server_url() and get_token())
+    if scope == "server" and not configured:
+        typer.echo(
+            "No server and token configured for --scope server. Run `agnes auth login --server <url>` first.",
+            err=True,
+        )
+        raise typer.Exit(1)
+
+    if scope == "server" or (scope == "auto" and configured):
+        report = _import_through_api(import_path, source_ref=source_ref, prune=prune, dry_run=dry_run)
+    else:
+        report = _import_directly(import_path, source_ref=source_ref, prune=prune, dry_run=dry_run)
+    _echo_report(report, path=path, dry_run=dry_run, prune=prune)
+
+
+def _import_directly(import_path: Path, *, source_ref: str | None, prune: bool, dry_run: bool) -> dict:
+    from src.db import get_system_db
 
     # Repo work routes through the factory (PG or DuckDB); the system DuckDB
     # must never be opened on a Postgres instance (get_system_db raises there).
@@ -59,7 +96,7 @@ def import_metrics(
     try:
         repo = metric_repo()
         try:
-            report = repo.reconcile_from_yaml(
+            return repo.reconcile_from_yaml(
                 import_path,
                 source_ref=source_ref,
                 prune=prune,
@@ -72,10 +109,72 @@ def import_metrics(
             # away from the safe form.
             typer.echo(f"Error: {e}", err=True)
             raise typer.Exit(1)
-        _echo_report(report, path=path, dry_run=dry_run, prune=prune)
     finally:
         if conn is not None:
             conn.close()
+
+
+def _empty_report(*, skipped: list[str], unreadable: list[str]) -> dict:
+    return {
+        "added": [],
+        "updated": [],
+        "adopted": [],
+        "written": [],
+        "deleted": [],
+        "unreadable": unreadable,
+        "skipped": skipped,
+    }
+
+
+def _import_through_api(import_path: Path, *, source_ref: str | None, prune: bool, dry_run: bool) -> dict:
+    found, skipped_paths = discover_metric_files(import_path)
+    skipped = [str(p) for p in skipped_paths]
+    if prune and import_path.is_file():
+        typer.echo(f"Error: {SINGLE_FILE_PRUNE_REFUSAL}", err=True)
+        raise typer.Exit(1)
+
+    root = import_path if import_path.is_dir() else import_path.resolve().parent
+    files = []
+    unreadable: list[str] = []
+    for file_path in found:
+        relative = file_path.relative_to(root) if import_path.is_dir() else Path(root.name) / file_path.name
+        try:
+            content = file_path.read_bytes()
+        except OSError:
+            unreadable.append(str(file_path))
+            continue
+        files.append(("file", (relative.as_posix(), content, "application/x-yaml")))
+
+    if prune and unreadable:
+        typer.echo(
+            f"Error: refusing to prune: {len(unreadable)} file(s) could not be read ({', '.join(unreadable[:5])}). "
+            "A half-written export is indistinguishable from one that dropped those metrics.",
+            err=True,
+        )
+        raise typer.Exit(1)
+    if prune and not files:
+        typer.echo(
+            f"Error: refusing to prune: no metrics found under {import_path} — expected "
+            "<dir>/<category>/<name>.yml files. Pruning on an empty read would delete every metric "
+            "this importer previously wrote.",
+            err=True,
+        )
+        raise typer.Exit(1)
+    if not files:
+        return _empty_report(skipped=skipped, unreadable=unreadable)
+
+    data = {"mode": "directory", "dry_run": str(dry_run).lower(), "prune": str(prune).lower()}
+    if source_ref:
+        data["source_ref"] = source_ref
+    resp = api_post("/api/admin/metrics/import", files=files, data=data, timeout=600)
+    if resp.status_code != 200:
+        typer.echo(f"Error: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    report = resp.json()
+    report["written"] = [*report["added"], *report["updated"], *report["adopted"]]
+    report["unreadable"] = unreadable + report.get("unreadable", [])
+    report["skipped"] = skipped + report.get("skipped", [])
+    return report
 
 
 def _echo_report(report: dict, *, path: str, dry_run: bool, prune: bool) -> None:
@@ -93,6 +192,8 @@ def _echo_report(report: dict, *, path: str, dry_run: bool, prune: bool) -> None
         typer.echo(f"  {'would take over' if dry_run else 'took over'} {metric_id} (was owned by another source)")
     for bad in report.get("unreadable", []):
         typer.echo(f"  skipped {bad} (no metric could be parsed from it)", err=True)
+    for ignored in report.get("skipped", []):
+        typer.echo(f"  skipped {ignored} (not at <dir>/<category>/<name>.yml, so not read)", err=True)
     for metric_id in report["deleted"]:
         typer.echo(f"  {'would delete' if dry_run else 'deleted'} {metric_id}")
     if not prune:

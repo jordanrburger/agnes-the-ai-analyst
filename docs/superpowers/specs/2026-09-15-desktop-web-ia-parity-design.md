@@ -181,7 +181,9 @@ items (browser).
 Tabs, sections and columns exactly as the web:
 
 - **Knowledge**: Artifacts, Data packages, Apps, Recipes, Memory.
-- **Capabilities**: Skills, Plugins, Agent templates.
+- **Capabilities**: Skills, Plugins, Agent templates, Connections (MCP
+  sources the caller's agents can reach; read-only, see
+  `2026-09-30-mcp-connections-library-and-builder-chat-design.md`).
 - Columns Name (kind icon, title, description), Owner, Sharing, Access.
 - Access cell rendered from the structured access model (5.1): the pill "Your
   agents use this" when the row is a member, the button **Add to my agents**
@@ -440,6 +442,7 @@ extraction):
 | data_package, memory_domain | stack browse | `POST /api/stack/subscribe` | `DELETE /api/stack/subscription/{type}/{id}` |
 | files (Artifacts), collections | stack artefacts candidates + owned collections | `POST /api/stack/artefacts/{id}` | `DELETE /api/stack/artefacts/{id}` |
 | data_app | data-apps list | none (`unsupported_kind`) | none |
+| mcp_source | visible passthrough tools grouped by MCP source | none (`unsupported_kind`) | none |
 | recipe | recipes | recipe stack route | recipe stack route |
 | skill, plugin, agent_template (curated) | marketplace curated | marketplace install | marketplace uninstall |
 | skill, plugin, agent_template (store) | store items | store add | store remove |

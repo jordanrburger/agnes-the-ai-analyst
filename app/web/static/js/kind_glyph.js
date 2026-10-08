@@ -4,10 +4,10 @@
  * The server-side twin is the `kind_glyph(kind)` macro in
  * macros/_catalog_card.html, and this file is a transcription of it rather
  * than a second drawing of the same shapes. It exists because three
- * surfaces render rows in JS (the catalog card runtime, /admin/access, the
- * Library's hydrated drafts) and each was otherwise going to keep its own
- * copy — catalog_card.js already carried one that had fallen six kinds
- * behind the macro, which is the failure this replaces.
+ * surfaces render rows in JS (/admin/access, the Library's hydrated drafts,
+ * and the catalog card's since-retired runtime) and each was otherwise
+ * going to keep its own copy — one had already fallen six kinds behind the
+ * macro, which is the failure this replaces.
  *
  * Keys are the `--ds-kind-*` token names, so a caller that already resolved
  * a kind to its COLOUR has, by construction, resolved it to its GLYPH:
@@ -50,6 +50,7 @@
   library: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 7h6l4 4v9a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M15 7v4h4" stroke="currentColor" stroke-width="1.6"/><path d="M6 16H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h6l1 1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   memory: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4.5" y="3.5" width="15" height="17" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M9.9 3.5v8.5l2.1-1.8 2.1 1.8v-8.5" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>',
   plugins: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M10 4a2 2 0 1 1 4 0v2h3a1 1 0 0 1 1 1v3h2a2 2 0 1 1 0 4h-2v3a1 1 0 0 1-1 1h-3v-2a2 2 0 1 0-4 0v2H7a1 1 0 0 1-1-1v-3H4a2 2 0 1 1 0-4h2V7a1 1 0 0 1 1-1h3V4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>',
+  connection: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   recipes: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3h9l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M14 3v4h4M8.5 12h7M8.5 16h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
   // The agreed vocabulary — metrics and glossary terms. See the macro's own
   // note: an open reference book, deliberately NOT the 'data' cylinder,

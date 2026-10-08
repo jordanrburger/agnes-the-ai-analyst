@@ -757,13 +757,22 @@ class TestWalkingTheBuilderEndToEnd:
         assert "var offerIsOpen = convOffer && !convOffer.dismissed;" in page
 
     def test_stop_is_offered_only_where_a_turn_can_be_stopped(self, shell):
-        """Two callers pass `busy: true` to mean "not usable yet" rather than
-        "a turn is running" — the Preview tab with nothing written is one —
-        so gating on `busy` put a Stop button over nothing."""
-        assert "o.busy && o.stoppable" in shell
+        """`busy` used to mean both "a turn is running" and "not usable yet" —
+        the Preview tab with nothing written was the second — so gating Stop
+        on it put a Stop button over nothing. The composer now has ONE state,
+        and only `busy` shows Stop: `locked` (nothing to preview yet) is its
+        own state, and an unknown one throws rather than render live."""
+        assert "var COMPOSER_STATES = ['idle', 'busy', 'locked', 'readonly'];" in shell
+        assert "(state === 'busy' ? ' data-busy' : '')" in shell
+        assert "stoppable" not in shell.split("function composer(o)")[1].split("function setComposerBusy")[0]
 
-    def test_only_the_create_composer_opts_into_stop(self, page):
-        assert page.count("stoppable: true,") == 1
+    def test_both_composers_can_be_stopped(self, page):
+        """The preview composer comes from the shared preview view, whose
+        `busy` state is a Stop that reaches `preview.cancel()` — it never
+        offered one before, because it never passed `stoppable`."""
+        assert "state: convBusy ? 'busy' : (llmUnavailable ? 'readonly' : 'idle')," in page
+        assert "BuilderShell.previewPane({" in page
+        assert "if (t.getAttribute('data-ag-stop') === 'preview') preview.cancel();" in page
 
     def test_editing_after_a_save_becomes_an_edit_of_what_was_saved(self, page):
         """The form stayed live and inviting after a save, `persist()` refused

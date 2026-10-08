@@ -290,6 +290,19 @@ def test_admin_page_is_refused_while_in_view_as(va):
     assert client.get("/admin/access", follow_redirects=False).status_code == 403
 
 
+def test_a_not_found_page_in_view_as_does_not_blame_admin_pages(va):
+    """The "admin pages are unavailable" copy explains the 403 an admin page
+    answers during view-as. On a 404 (an artifact link the target cannot
+    open, say) it named a cause that was not the cause."""
+    client = va["client"]
+    assert _enter(client).status_code == 303
+    admin_refusal = client.get("/admin/access", headers={"Accept": "text/html"}, follow_redirects=False)
+    assert "Admin pages are unavailable" in admin_refusal.text
+    missing = client.get("/no-such-page-anywhere", headers={"Accept": "text/html"}, follow_redirects=False)
+    assert missing.status_code == 404
+    assert "Admin pages are unavailable" not in missing.text
+
+
 def test_view_as_does_not_widen_a_target_beyond_their_own_grants(va):
     """Belt and braces on "narrow only": a resource NOBODY granted the
     target stays unreachable, even though the viewer is an admin."""

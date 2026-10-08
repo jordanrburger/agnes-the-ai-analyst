@@ -12,6 +12,8 @@ from __future__ import annotations
 import duckdb
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
@@ -39,14 +41,13 @@ def _make_duckdb_repos(tmp_path):
 
 def _make_pg_repos(pg_engine, monkeypatch):
     from pathlib import Path
-    from alembic import command
     from alembic.config import Config
 
     REPO_ROOT = Path(__file__).resolve().parents[2]
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     import sqlalchemy as sa
 
@@ -272,6 +273,50 @@ def test_ensure_grant_creates_then_idempotent(rbac_repos):
     assert grants.has_grant([grp["id"]], "marketplace_plugin", "agnes-builtin/agnes-analyst") is True
 
 
+def test_grant_writes_in_a_caller_transaction(rbac_repos):
+    """``ensure_grant`` / ``delete`` take a caller's connection on Postgres
+    (the artifact sharing PUT writes every grant layer in one transaction),
+    and a rollback there undoes them. The frozen DuckDB sibling accepts the
+    keyword but refuses a connection rather than silently dropping the
+    atomicity the caller asked for."""
+    repos, _, backend = rbac_repos
+    groups, grants = repos["groups"], repos["grants"]
+    grp = groups.create(name="tx-grp", created_by="admin@x.com")
+    # `conn=None` is the ordinary path on both backends.
+    assert grants.ensure_grant(grp["id"], "artifact", "a-1", "u", conn=None) is True
+    row = next(g for g in grants.list_all(resource_type="artifact") if g["resource_id"] == "a-1")
+    if backend == "duckdb":
+        from src.repository_errors import RequiresPostgresBackend
+
+        with pytest.raises(RequiresPostgresBackend):
+            grants.ensure_grant(grp["id"], "artifact", "a-2", "u", conn=object())
+        with pytest.raises(RequiresPostgresBackend):
+            grants.delete(row["id"], conn=object())
+        assert grants.delete(row["id"], conn=None) is True
+        return
+
+    import src.db_pg as db_pg
+
+    engine = db_pg.get_engine()
+
+    class _Rollback(Exception):
+        pass
+
+    with pytest.raises(_Rollback):
+        with engine.begin() as conn:
+            grants.ensure_grant(grp["id"], "artifact", "a-2", "u", conn=conn)
+            assert grants.delete(row["id"], conn=conn) is True
+            raise _Rollback
+    ids = {g["resource_id"] for g in grants.list_all(resource_type="artifact")}
+    assert ids == {"a-1"}  # the insert and the delete both rolled back
+
+    with engine.begin() as conn:
+        grants.ensure_grant(grp["id"], "artifact", "a-2", "u", conn=conn)
+        assert grants.delete(row["id"], conn=conn) is True
+    ids = {g["resource_id"] for g in grants.list_all(resource_type="artifact")}
+    assert ids == {"a-2"}
+
+
 def test_grant_source_accepted_by_both_backends_and_surfaced_by_pg(rbac_repos):
     """`source` records WHICH surface wrote a grant, so /admin/access can say
     where a grant is managed instead of re-deriving it (only the Required-plugin
@@ -325,6 +370,31 @@ def test_grant_source_accepted_by_both_backends_and_surfaced_by_pg(rbac_repos):
     else:
         assert by_rid["acme/from-wizard"]["source"] == "sharepoint_wizard"
         assert by_rid["acme/from-sync"]["source"] == "marketplace_sync"
+
+
+def test_ensure_grant_widens_a_membership_grant_on_the_carrier_to_everyone(rbac_repos):
+    repos, _, backend = rbac_repos
+    groups = repos["groups"]
+    grants = repos["grants"]
+    carrier = groups.get_by_name("Everyone")
+    assert carrier, "the seeded carrier group is missing from the fixture baseline"
+
+    def row():
+        found = [g for g in grants.list_all(resource_type="agent") if g["resource_id"] == "ag-widen"]
+        assert len(found) == 1
+        return found[0]
+
+    assert grants.ensure_grant(carrier["id"], "agent", "ag-widen", "u") is True
+    assert row().get("scope") is None
+    assert grants.ensure_grant(carrier["id"], "agent", "ag-widen", "u", scope="everyone") is True
+    widened = row()
+    assert grants.ensure_grant(carrier["id"], "agent", "ag-widen", "u") is True
+    assert row() == widened
+    if backend == "duckdb":
+        assert widened.get("scope") is None
+        return
+    assert widened["scope"] == "everyone"
+    assert grants.has_grant([], "agent", "ag-widen") is True
 
 
 def test_grant_scope_accepted_by_both_backends_and_surfaced_by_pg(rbac_repos):
@@ -418,18 +488,24 @@ def test_grant_scope_accepted_by_both_backends_and_surfaced_by_pg(rbac_repos):
 
     # And a caller CAN ask the narrower question, for the admin surfaces that
     # attribute a row to a group.
-    assert grants.has_grant(
-        [carrier["id"]],
-        "marketplace_plugin",
-        "acme/for-everyone",
-        include_everyone=False,
-    ) is True
-    assert grants.has_grant(
-        [narrow["id"]],
-        "marketplace_plugin",
-        "acme/for-everyone",
-        include_everyone=False,
-    ) is False
+    assert (
+        grants.has_grant(
+            [carrier["id"]],
+            "marketplace_plugin",
+            "acme/for-everyone",
+            include_everyone=False,
+        )
+        is True
+    )
+    assert (
+        grants.has_grant(
+            [narrow["id"]],
+            "marketplace_plugin",
+            "acme/for-everyone",
+            include_everyone=False,
+        )
+        is False
+    )
 
     # The carrier does not OWN what it carries: revoking one of these must
     # not read as revoking one of the group's own grants, so they are not
@@ -633,9 +709,7 @@ def test_list_for_groups_returns_same_ids_both_backends(rbac_repos):
     assert grants.list_for_groups([], "marketplace_plugin") == []
 
 
-def test_an_everyone_scope_survives_the_authorization_path_for_a_groupless_account(
-    pg_engine, monkeypatch
-):
+def test_an_everyone_scope_survives_the_authorization_path_for_a_groupless_account(pg_engine, monkeypatch):
     """The scope is only real if the AUTHORIZATION path honours it.
 
     Not a repository test — the repositories were already correct. Four
@@ -658,14 +732,13 @@ def test_an_everyone_scope_survives_the_authorization_path_for_a_groupless_accou
     from pathlib import Path
 
     import sqlalchemy as sa
-    from alembic import command
     from alembic.config import Config
 
     repo_root = Path(__file__).resolve().parents[2]
     cfg = Config(str(repo_root / "alembic.ini"))
     cfg.set_main_option("script_location", str(repo_root / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     carrier_id = _uuid.uuid4().hex
     user_id = "u-" + _uuid.uuid4().hex[:8]
@@ -678,9 +751,7 @@ def test_an_everyone_scope_survives_the_authorization_path_for_a_groupless_accou
             ),
             {"id": carrier_id},
         )
-        carrier_id = conn.execute(
-            sa.text("SELECT id FROM user_groups WHERE name = 'Everyone'")
-        ).scalar_one()
+        carrier_id = conn.execute(sa.text("SELECT id FROM user_groups WHERE name = 'Everyone'")).scalar_one()
         conn.execute(
             sa.text("INSERT INTO users (id, email, name) VALUES (:id, :e, 'Groupless')"),
             {"id": user_id, "e": f"{user_id}@example.com"},
@@ -796,10 +867,7 @@ def test_move_all_members_preserves_source_and_add_all_users_backfills(rbac_repo
     assert moved == 2
     assert members.list_members_for_group(src["id"]) == []
 
-    by_user = {
-        r["group_id"]: r
-        for r in members.list_groups_with_meta_for_user("m1")
-    }
+    by_user = {r["group_id"]: r for r in members.list_groups_with_meta_for_user("m1")}
     assert tgt["id"] in by_user
     assert by_user[tgt["id"]]["source"] == "google_sync", (
         "the move rewrote `source`, so the sync no longer owns its own row"

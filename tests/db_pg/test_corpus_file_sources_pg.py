@@ -7,22 +7,24 @@ There is no DuckDB half to parametrize against (PG-first ratchet, A3) — see
 
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 
 import sqlalchemy as sa
+
+from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CORPUS_ID = "col_test"
 
 
 def _make_repo(pg_engine, monkeypatch):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     with pg_engine.begin() as conn:
         conn.execute(
@@ -257,3 +259,40 @@ def test_cascade_delete_removes_mapping(pg_engine, monkeypatch):
     cf_repo.delete(file_id)
     assert repo.get(file_id) is None
     assert repo.resolve(CORPUS_ID, "graph:abc123") is None
+
+
+def test_graph_anchored_paths_narrows_to_whole_path_segments(pg_engine, monkeypatch):
+    repo, cf_repo = _make_repo(pg_engine, monkeypatch)
+    for index, (stable_id, path) in enumerate(
+        [
+            ("graph:in", "Projects/Aurora/a.md"),
+            ("graph:nested", "Projects/Aurora/Deep/b.md"),
+            ("graph:sibling", "Projects/Aurora2/c.md"),
+            ("upload:x", "Projects/Aurora/d.md"),
+        ]
+    ):
+        file_id = _add_file(cf_repo, sha256=f"s{index}", path=path)
+        repo.upsert(corpus_file_id=file_id, corpus_id=CORPUS_ID, source_stable_id=stable_id)
+
+    later = repo.db_now() + timedelta(minutes=1)
+    assert sorted(repo.graph_anchored_paths(CORPUS_ID, "Projects/Aurora", updated_before=later)) == [
+        ("graph:in", "Projects/Aurora/a.md"),
+        ("graph:nested", "Projects/Aurora/Deep/b.md"),
+    ]
+    assert len(repo.graph_anchored_paths(CORPUS_ID, "", updated_before=later)) == 3
+    assert repo.graph_anchored_paths("col_other", "", updated_before=later) == []
+
+
+def test_graph_anchored_paths_leaves_out_rows_written_after_the_listing_began(pg_engine, monkeypatch):
+    repo, cf_repo = _make_repo(pg_engine, monkeypatch)
+    old_id = _add_file(cf_repo, sha256="old", path="Projects/Aurora/old.md")
+    repo.upsert(corpus_file_id=old_id, corpus_id=CORPUS_ID, source_stable_id="graph:old")
+    listing_started_at = repo.db_now()
+    new_id = _add_file(cf_repo, sha256="new", path="Projects/Aurora/new.md")
+    repo.upsert(corpus_file_id=new_id, corpus_id=CORPUS_ID, source_stable_id="graph:new")
+
+    assert repo.graph_anchored_paths(CORPUS_ID, "Projects/Aurora", updated_before=listing_started_at) == [
+        ("graph:old", "Projects/Aurora/old.md")
+    ]
+    later = listing_started_at + timedelta(minutes=1)
+    assert len(repo.graph_anchored_paths(CORPUS_ID, "Projects/Aurora", updated_before=later)) == 2

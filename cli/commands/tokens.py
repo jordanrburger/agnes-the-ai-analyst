@@ -11,20 +11,18 @@ from cli.client import api_post, api_get, api_delete, error_detail
 token_app = typer.Typer(help="Personal access tokens (long-lived CLI/CI auth)")
 
 
-def _parse_ttl(ttl: Optional[str]) -> Optional[int]:
-    """Parse "30d", "90d", "365d", "never" → days (int) or None."""
-    if not ttl or ttl.lower() in ("never", "none", "no-expiry"):
-        return None
-    m = re.fullmatch(r"(\d+)d", ttl.lower().strip())
+def _parse_ttl(ttl: Optional[str]) -> int:
+    """Parse "30d", "90d", "365d" → days."""
+    m = re.fullmatch(r"(\d+)d", (ttl or "").lower().strip())
     if not m:
-        raise typer.BadParameter(f"Invalid TTL: {ttl}. Use e.g. 30d, 90d, 365d, or 'never'.")
+        raise typer.BadParameter(f"Invalid TTL: {ttl!r}. Use e.g. 30d, 90d or 365d; tokens expire within 365d.")
     return int(m.group(1))
 
 
 @token_app.command("create")
 def create(
     name: str = typer.Option(..., "--name", help="Human label for the token"),
-    ttl: str = typer.Option("90d", "--ttl", help="Lifetime (e.g. 30d, 90d, 365d, never)"),
+    ttl: str = typer.Option("90d", "--ttl", help="Lifetime, at most 365d (e.g. 30d, 90d, 365d)"),
     raw: bool = typer.Option(False, "--raw", help="Print only the raw token (for CI)"),
     surface: str = typer.Option(
         "all",

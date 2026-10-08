@@ -30,6 +30,9 @@ HOOK = Path("app/initial_workspace_default/.claude/hooks/pre_tool_use.py")
 def _load_hook(agnes_server: str | None):
     """Import the bundled hook with a chosen AGNES_SERVER, as the sandbox does."""
     prev = os.environ.get("AGNES_SERVER")
+    # The hook prefers AGNES_REAL_SERVER (set by a running relay); this test
+    # is about AGNES_SERVER, so a value another test left behind must not win.
+    prev_real = os.environ.pop("AGNES_REAL_SERVER", None)
     if agnes_server is None:
         os.environ.pop("AGNES_SERVER", None)
     else:
@@ -45,6 +48,8 @@ def _load_hook(agnes_server: str | None):
             os.environ.pop("AGNES_SERVER", None)
         else:
             os.environ["AGNES_SERVER"] = prev
+        if prev_real is not None:
+            os.environ["AGNES_REAL_SERVER"] = prev_real
 
 
 def test_the_hook_admits_this_instance_own_host():

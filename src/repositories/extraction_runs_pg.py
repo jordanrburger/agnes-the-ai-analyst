@@ -37,6 +37,7 @@ DONE = "done"
 INTERRUPTED = "interrupted"
 FAILED = "failed"
 STATUSES = (RUNNING, DONE, INTERRUPTED, FAILED)
+PARTIAL_SHARD_RERUN_KEY = "partial_shard_rerun"
 
 #: JSONB columns — decoded back to dicts on read so a caller never has to
 #: care whether the driver handed back a string or a mapping.
@@ -253,18 +254,25 @@ class ExtractionRunsPgRepository:
         files_seen: Optional[int] = None,
         files_done: Optional[int] = None,
         error: Optional[str] = None,
-    ) -> None:
+        expected_status: Optional[str] = None,
+    ) -> bool:
         """Close the row with its outcome and its final report.
 
         ``status`` must be one of ``done``/``interrupted``/``failed`` — a
         finalize into ``running`` is refused rather than stored, because a
         row that says "running" with a ``finished_at`` is exactly the kind
         of value that looks checked and is not.
+
+        ``expected_status`` (optional) makes the write conditional on the
+        row's CURRENT status, in the same statement: a crawl whose row an
+        admin cancel already closed passes ``"running"`` so its own late
+        finalize cannot overwrite the cancellation (#2954). Returns whether
+        a row was updated.
         """
         if status not in (DONE, INTERRUPTED, FAILED):
             raise ValueError(f"extraction run cannot finalize into status {status!r}")
         with self._engine.begin() as conn:
-            conn.execute(
+            result = conn.execute(
                 sa.text(
                     "UPDATE extraction_runs SET "
                     "  status = :status, "
@@ -277,10 +285,11 @@ class ExtractionRunsPgRepository:
                     "  files_seen = COALESCE(:files_seen, files_seen), "
                     "  files_done = COALESCE(:files_done, files_done), "
                     "  error = :error "
-                    "WHERE id = :id"
+                    "WHERE id = :id" + (" AND status = :expected_status" if expected_status is not None else "")
                 ),
                 {
                     "id": run_id,
+                    "expected_status": expected_status,
                     "status": status,
                     "finished_at": _now(),
                     "report": json.dumps(report or {}),
@@ -291,6 +300,7 @@ class ExtractionRunsPgRepository:
                     "error": error,
                 },
             )
+        return bool(result.rowcount)
 
     # -- shard-crawl (2026-09-03 auto-parallel-crawl design §4.3) ---------
 
@@ -752,6 +762,48 @@ class ExtractionRunsPgRepository:
                 {"cid": connection_id},
             ).scalar()
         return int(value or 0)
+
+    def last_finished(self, connection_id: str) -> Optional[Dict[str, Any]]:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM extraction_runs "
+                        "WHERE connection_id = :cid AND status IN (:done, :interrupted, :failed) "
+                        "AND parent_run_id IS NULL AND finished_at IS NOT NULL "
+                        "ORDER BY finished_at DESC LIMIT 1"
+                    ),
+                    {"cid": connection_id, "done": DONE, "interrupted": INTERRUPTED, "failed": FAILED},
+                )
+                .mappings()
+                .first()
+            )
+        return _decode_row(dict(row)) if row else None
+
+    def mark_partial_shard_rerun(self, run_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE extraction_runs SET report = report || CAST(:marker AS jsonb) WHERE id = :id"),
+                {"id": run_id, "marker": json.dumps({PARTIAL_SHARD_RERUN_KEY: True})},
+            )
+
+    def latest_covering_start(self, connection_id: str, source_scope_id: str) -> Optional[datetime]:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT started_at FROM extraction_runs "
+                    "WHERE connection_id = :cid AND status = :done AND parent_run_id IS NULL "
+                    "AND NOT COALESCE((report->>:partial)::boolean, false) "
+                    "AND NOT EXISTS ("
+                    "  SELECT 1 FROM jsonb_array_elements("
+                    "    CASE WHEN jsonb_typeof(report->'scope_errors') = 'array' "
+                    "    THEN report->'scope_errors' ELSE '[]'::jsonb END"
+                    "  ) AS scope_error WHERE scope_error->>'scope' = :scope"
+                    ") "
+                    "ORDER BY started_at DESC LIMIT 1"
+                ),
+                {"cid": connection_id, "done": DONE, "partial": PARTIAL_SHARD_RERUN_KEY, "scope": source_scope_id},
+            ).scalar_one_or_none()
 
     def last_completed(self, connection_id: str) -> Optional[Dict[str, Any]]:
         """The newest TOP-LEVEL run that actually ended (``done`` or

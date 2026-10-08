@@ -1,0 +1,6 @@
+{"key": "engagement:corundum-foods-sell-side-it-dd|for_client|client:corundum-foods", "doc_id": "document:9d1c994b95f6c230", "supported": 0.95, "model": "jev-1.13.0", "usage": {"input_tokens": 606, "output_tokens": 71}}
+{"key": "engagement:vantable-systems-ai-value-backlog|for_client|client:vantable-systems", "doc_id": "document:88b5d64187616227", "supported": 0.91, "model": "jev-1.13.0", "usage": {"input_tokens": 664, "output_tokens": 71}}
+{"key": "engagement:corundum-foods-sell-side-it-dd|for_client|client:corundum-foods", "doc_id": "document:c5a75cb1db7bbdbc", "supported": 0.31, "model": "jev-1.13.0", "usage": {"input_tokens": 518, "output_tokens": 71}}
+{"key": "engagement:corundum-foods-sell-side-it-dd|of_type|service_offering:sell-side-it-due-diligence", "doc_id": "document:c5a75cb1db7bbdbc", "supported": 0.13, "model": "jev-1.13.0", "usage": {"input_tokens": 522, "output_tokens": 71}}
+{"key": "client:osprey-fulfillment-group|owned_by|sponsor:meridian-peak-advisors", "doc_id": "document:16bf90bc7fe22c45", "supported": 0.02, "model": "jev-1.13.0", "usage": {"input_tokens": 525, "output_tokens": 71}}
+{"key": "engagement:vantable-systems-ai-value-backlog|for_client|client:vantable-systems", "doc_id": "document:0f11ca3ad678d626", "supported": 0.56, "model": "jev-1.13.0", "usage": {"input_tokens": 526, "output_tokens": 71}}

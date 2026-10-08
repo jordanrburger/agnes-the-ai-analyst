@@ -1,0 +1,14 @@
+{% extends "base_admin.html" %}
+{% block title %}{{ spa_title }} — {{ config.INSTANCE_NAME }}{% endblock %}
+
+{% block head_extra %}
+{% for sheet in spa_stylesheets %}<link rel="stylesheet" href="{{ static_url(sheet) }}">
+{% endfor %}{% if spa_tokens_css %}<style id="agnes-spa-tokens">{{ spa_tokens_css }}</style>{% endif %}
+{% endblock %}
+
+{% block admin_content %}
+<div id="agnes-spa"></div>
+<div data-agnes-spa-portal class="tailwindcss-preflight"></div>
+<script id="agnes-bootstrap" type="application/json">{{ spa_bootstrap_json }}</script>
+{{ spa_asset_tags }}
+{% endblock %}

@@ -612,7 +612,9 @@ class TestRebuildFromRegistryDisarms:
         from connectors.bigquery import extractor
 
         _write_extract(tmp_path / "extract.duckdb", alias="bq", extension="bigquery", token_env="")
-        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_project_id", lambda: "some-project")
+        monkeypatch.setattr(
+            "connectors.bigquery.extractor._resolve_bq_extract_projects", lambda: ("some-project", "some-project")
+        )
         monkeypatch.setattr("src.repositories.table_registry_repo", self._EmptyRegistry)
 
         result = extractor.rebuild_from_registry(output_dir=str(tmp_path))
@@ -626,7 +628,9 @@ class TestRebuildFromRegistryDisarms:
         from connectors.bigquery import extractor
 
         _write_extract(tmp_path / "extract.duckdb", alias="bq", extension="bigquery", token_env="")
-        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_project_id", lambda: "some-project")
+        monkeypatch.setattr(
+            "connectors.bigquery.extractor._resolve_bq_extract_projects", lambda: ("some-project", "some-project")
+        )
 
         class _OneRow(self._EmptyRegistry):
             def list_by_source(self, source):
@@ -694,7 +698,7 @@ class TestDevinReviewFollowUps:
         from connectors.bigquery import extractor
 
         _write_extract(tmp_path / "extract.duckdb", alias="bq", extension="bigquery", token_env="")
-        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_project_id", lambda: "")
+        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_extract_projects", lambda: ("", ""))
 
         result = extractor.rebuild_from_registry(output_dir=str(tmp_path))
 
@@ -710,7 +714,9 @@ class TestDevinReviewFollowUps:
         discovered through it."""
         from connectors.bigquery import extractor
 
-        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_project_id", lambda: "some-project")
+        monkeypatch.setattr(
+            "connectors.bigquery.extractor._resolve_bq_extract_projects", lambda: ("some-project", "some-project")
+        )
 
         class _MaterializedOnly:
             def list_by_source(self, source):
@@ -721,7 +727,7 @@ class TestDevinReviewFollowUps:
 
         monkeypatch.setattr("src.repositories.table_registry_repo", _MaterializedOnly)
 
-        def _fake_init_extract(output_dir, project_id, tables):
+        def _fake_init_extract(output_dir, project_id, tables, billing_project=None):
             _write_extract(
                 pathlib.Path(output_dir) / "extract.duckdb",
                 alias="bq",
@@ -742,7 +748,9 @@ class TestDevinReviewFollowUps:
         """Positive control for the two BigQuery cases above."""
         from connectors.bigquery import extractor
 
-        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_project_id", lambda: "some-project")
+        monkeypatch.setattr(
+            "connectors.bigquery.extractor._resolve_bq_extract_projects", lambda: ("some-project", "some-project")
+        )
 
         class _Mixed:
             def list_by_source(self, source):
@@ -756,7 +764,7 @@ class TestDevinReviewFollowUps:
 
         monkeypatch.setattr("src.repositories.table_registry_repo", _Mixed)
 
-        def _fake_init_extract(output_dir, project_id, tables):
+        def _fake_init_extract(output_dir, project_id, tables, billing_project=None):
             _write_extract(
                 pathlib.Path(output_dir) / "extract.duckdb",
                 alias="bq",
@@ -908,7 +916,7 @@ class TestACacheReadThatLosesARaceIsNotPublished:
     """A read that started before a registry write must not install its
     pre-write rows afterwards (Devin review, PR #2600).
 
-    The invalidation and the publication each take the lock, but the registry
+    The invalidation and the artifact each take the lock, but the registry
     read happens between them without it. So a reader could fetch the old rows,
     lose the race to a write + invalidation, and then publish the old set with
     a fresh timestamp — freezing the stale answer for a whole TTL. A generation

@@ -188,11 +188,10 @@ def test_smoke_test_translates_trampoline_stderr():
 def test_self_upgrade_prints_hint_and_records_reason(tmp_path, monkeypatch):
     """End to end: a smoke failure classified as an application-control block
     prints the actionable hint and persists a reason naming it."""
-    from typer.testing import CliRunner
-
     from cli import upgrade_status as us
     from cli.main import app
     from cli.update_check import UpdateInfo
+    from tests._cli import CliRunner
 
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
     monkeypatch.delenv("AGNES_SELF_UPGRADE_IN_PROGRESS", raising=False)

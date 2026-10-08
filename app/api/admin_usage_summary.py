@@ -1,4 +1,4 @@
-"""GET /api/admin/usage/summary?window=7d|30d|all — aggregated telemetry overview.
+"""GET /api/admin/telemetry/summary?window=7d|30d|all — aggregated telemetry overview.
 
 Drives the legacy /admin/usage HTML page. All admin-only, audit-logged.
 

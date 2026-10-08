@@ -12,7 +12,8 @@ import tempfile
 import uuid
 
 import pytest
-from typer.testing import CliRunner
+
+from tests._cli import CliRunner
 
 
 @pytest.fixture

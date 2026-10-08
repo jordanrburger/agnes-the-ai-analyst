@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 
 from cli.commands.pull import pull_app
 from cli.lib.pull import PullResult

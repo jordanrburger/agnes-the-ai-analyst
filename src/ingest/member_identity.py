@@ -2,7 +2,7 @@
 
 Split out of ``src/ingest/bundle.py`` (the minting side, ``_member_stable_id``)
 so the READ/validation side has a home neither the repository layer
-(``src/repositories/facts_pg.py``) nor the app layer
+(``src/repositories/graph_pg.py``) nor the app layer
 (``app/api/collections.py``) needs to reach into the ingestion pipeline
 module for — a pure, dependency-free predicate both can import directly.
 

@@ -21,7 +21,7 @@ from urllib.parse import quote
 
 import typer
 
-from cli.client import api_get
+from cli.client import api_delete, api_get, api_put
 from cli.commands.admin_activity import _handle_error, _parse_since
 
 sessions_app = typer.Typer(help="Browse Claude Code sessions across all users")
@@ -117,7 +117,7 @@ def list_sessions(
     source: str | None = typer.Option(
         None,
         "--source",
-        help="Surface the session came from: 'chat' (exported web chat) or 'cli' (Claude Code). Both by default.",
+        help="Where the session came from: 'chat' (exported web chat), 'cli' (every coding-agent session), 'upload' (an uploaded transcript) or 'telemetry' (received over OpenTelemetry). All by default.",
     ),
     outcome: str | None = typer.Option(
         None,
@@ -137,6 +137,16 @@ def list_sessions(
         "-q",
         help="Search session_id or filename",
     ),
+    tag: str | None = typer.Option(
+        None, "--tag", help="Only sessions a reviewer tagged with this tag. Needs Postgres."
+    ),
+    review: str | None = typer.Option(
+        None,
+        "--review",
+        help="Review queue: 'needs_review' (the extraction flagged it, or somebody asked), "
+        "'reviewed', or 'unreviewed' (nobody has looked). Needs Postgres.",
+    ),
+    rating: str | None = typer.Option(None, "--rating", help="A reviewer's own call: 'good' or 'bad'. Needs Postgres."),
     limit: int = typer.Option(50, "--limit", help="Rows per page (1–200)"),
     offset: int = typer.Option(0, "--offset"),
     sort: str = typer.Option(
@@ -176,6 +186,12 @@ def list_sessions(
         params["only_errors"] = "true"
     if q:
         params["q"] = q
+    if tag:
+        params["tag"] = tag
+    if review:
+        params["review"] = review
+    if rating:
+        params["rating"] = rating
 
     resp = api_get("/api/admin/sessions/list", params=params)
     _handle_error(resp, "sessions list")
@@ -193,7 +209,7 @@ def list_sessions(
     # Compact table layout — fits a 120-char terminal.
     outcomes_on = bool((data.get("outcomes") or {}).get("available"))
     header = (
-        f"{'When':<17} {'User':<20} {'Active':>7} {'Tools':>6} {'Errs':>5} "
+        f"{'When':<17} {'User':<20} {'Source':<10} {'Active':>7} {'Tools':>6} {'Errs':>5} "
         + (f"{'Outcome':<22} " if outcomes_on else "")
         + f"{'Tokens':>8} {'Cost':>9} {'Model':<28} {'File':<24}"
     )
@@ -201,7 +217,8 @@ def list_sessions(
     typer.echo("-" * len(header))
     for r in rows:
         when = _fmt_ts(r.get("started_at"))
-        uname = (r.get("username") or "—")[:20]
+        uname = (r.get("username") or ("(unassigned)" if r.get("identity") == "unassigned" else "—"))[:20]
+        source_s = (r.get("source") or "—")[:10]
         active = _fmt_duration(r.get("active_seconds"))
         # ALL call kinds, from the server's own derived figure: which
         # columns add up to that depends on the row's processor version
@@ -222,7 +239,7 @@ def list_sessions(
         if r.get("cost_usd") is not None and r.get("priced_as") is None:
             cost = "~" + cost
         typer.echo(
-            f"{prefix}{when:<15} {uname:<20} {active:>7} {tools:>6} {errs:>5} "
+            f"{prefix}{when:<15} {uname:<20} {source_s:<10} {active:>7} {tools:>6} {errs:>5} "
             + (f"{_fmt_outcome(r.get('outcome')):<22} " if outcomes_on else "")
             + f"{tokens:>8} {cost:>9} {model_s:<28} {fname:<24}"
         )
@@ -237,6 +254,76 @@ def list_sessions(
     )
 
 
+@sessions_app.command("annotate")
+def annotate(
+    user: str = typer.Argument(..., help="The e-mail in the User column, or the on-disk session directory"),
+    session_file: str = typer.Argument(..., help="The session's filename, e.g. 8b1d-claude.jsonl"),
+    tag: list[str] = typer.Option(
+        None, "--tag", help="Set the tags (repeatable). Passing none leaves existing tags alone; --tag '' clears them."
+    ),
+    note: str | None = typer.Option(None, "--note", help="Free-text note. Pass '' to clear it."),
+    review: str | None = typer.Option(
+        None, "--review", help="'needs_review', 'reviewed', or '' to say nothing either way."
+    ),
+    rating: str | None = typer.Option(None, "--rating", help="Your own call: 'good', 'bad', or '' for none."),
+    remove: bool = typer.Option(False, "--remove", help="Delete the annotation entirely."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Record what a human thinks of one session.
+
+    Partial by design: what you do not pass is left as it is, so adding a
+    rating never drops somebody else's tags. An empty string CLEARS a field
+    — that is a different instruction from leaving it out.
+
+    Needs the Postgres app-state backend (`session_annotations` is PG-only);
+    on a DuckDB instance this refuses with a typed 501 rather than
+    pretending to have stored something.
+    """
+    path = f"/api/admin/sessions/{_seg(user)}/{_seg(session_file)}/annotation"
+
+    if remove:
+        resp = api_delete(path)
+        _handle_error(resp, "session annotation")
+        # 204, no body: "already gone" and "just removed" are the same success.
+        # `--json` still has to emit JSON — a caller that asked for a parseable
+        # answer gets one on every path, or the flag is a promise the command
+        # keeps only sometimes.
+        if as_json:
+            typer.echo(json_lib.dumps({"removed": True, "session_file": session_file}, indent=2))
+            return
+        typer.echo("Annotation removed.")
+        return
+
+    body: dict = {}
+    if tag:
+        # `--tag ''` is the clear; anything else is the new set.
+        body["tags"] = [t for t in tag if t]
+    if note is not None:
+        body["note"] = note or None
+    if review is not None:
+        body["review_state"] = review or None
+    if rating is not None:
+        body["rating"] = rating or None
+    if not body:
+        typer.echo("Nothing to set. Pass --tag, --note, --review, --rating, or --remove.", err=True)
+        raise typer.Exit(2)
+
+    resp = api_put(path, json=body)
+    _handle_error(resp, "session annotation")
+    data = resp.json()
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2, default=str))
+        return
+    typer.echo(f"{data.get('session_file')}")
+    typer.echo(f"  tags    {', '.join(data.get('tags') or []) or '—'}")
+    typer.echo(f"  review  {data.get('review_state') or '—'}")
+    typer.echo(f"  rating  {data.get('rating') or '—'}")
+    if data.get("note"):
+        typer.echo(f"  note    {data['note']}")
+    # Who and when, always: an annotation nobody owns is a rumour.
+    typer.echo(f"  by      {data.get('updated_by_email') or '—'} at {data.get('updated_at') or '—'}")
+
+
 @sessions_app.command("search")
 def search_sessions(
     term: str = typer.Argument(..., help="Text to look for in the transcripts, summaries and ids"),
@@ -244,7 +331,7 @@ def search_sessions(
     anchor: str = typer.Option("uploaded", "--anchor", help="Window anchor: 'uploaded' (default) or 'started'"),
     user: str | None = typer.Option(None, "--user", "-u", help="Filter to a single user (exact e-mail)"),
     model: str | None = typer.Option(None, "--model", help="Filter by primary model name"),
-    source: str | None = typer.Option(None, "--source", help="'chat' (exported web chat) or 'cli' (Claude Code)"),
+    source: str | None = typer.Option(None, "--source", help="'chat', 'cli', 'upload' or 'telemetry'"),
     outcome: str | None = typer.Option(
         None,
         "--outcome",
@@ -254,6 +341,11 @@ def search_sessions(
         None, "--category", help="Analyzed task category (see `/admin/session-analysis`). Needs Postgres."
     ),
     errors_only: bool = typer.Option(False, "--errors", help="Only sessions where a tool call failed"),
+    tag: str | None = typer.Option(None, "--tag", help="Only sessions carrying this reviewer tag. Needs Postgres."),
+    review: str | None = typer.Option(
+        None, "--review", help="'needs_review', 'reviewed' or 'unreviewed'. Needs Postgres."
+    ),
+    rating: str | None = typer.Option(None, "--rating", help="A reviewer's own call: 'good' or 'bad'. Needs Postgres."),
     limit: int = typer.Option(50, "--limit", help="Rows to print (1–200)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -288,6 +380,12 @@ def search_sessions(
         ("source", source),
         ("outcome", outcome),
         ("category", category),
+        # The same filters the listing takes: a search is a narrowing of the
+        # same window, and a filter that exists on one and not the other
+        # sends the operator back to the page to do half the job.
+        ("tag", tag),
+        ("review", review),
+        ("rating", rating),
     ):
         if value:
             params[key] = value
@@ -296,7 +394,9 @@ def search_sessions(
 
     # Origin, stated rather than assumed — same `[scope]` convention as
     # `agnes query`'s auto-fallback note.
-    typer.echo("[scope] server — cross-user transcripts live only where they were collected", err=True)
+    from cli.query_hints import scope_line
+
+    typer.echo(scope_line("server — cross-user transcripts live only where they were collected"), err=True)
 
     resp = api_get("/api/admin/sessions/search", params=params)
     _handle_error(resp, "sessions search")
@@ -507,7 +607,7 @@ def kpis(
     source: str | None = typer.Option(
         None,
         "--source",
-        help="Surface: 'chat' (exported web chat) or 'cli' (Claude Code). Both by default.",
+        help="Where the session came from: 'chat' (exported web chat), 'cli' (every coding-agent session), 'upload' (an uploaded transcript) or 'telemetry' (received over OpenTelemetry). All by default.",
     ),
     outcome: str | None = typer.Option(
         None, "--outcome", help="Verdict: succeeded | failed | unknown. Needs Postgres."
@@ -544,8 +644,7 @@ def kpis(
     # how much failed, never what.
     for tool in data.get("failing_tools") or []:
         typer.echo(
-            f"  ! {tool['tool_name']:<20} {tool['errors']:>5} of {tool['invocations']:<6} "
-            f"({tool['rate'] * 100:.1f}%)"
+            f"  ! {tool['tool_name']:<20} {tool['errors']:>5} of {tool['invocations']:<6} ({tool['rate'] * 100:.1f}%)"
         )
     typer.echo(f"Tokens total:       {data.get('tokens_total', 0):,}")
     # `session_coverage` says how much of the window was measured: `none` -> the server
@@ -563,7 +662,15 @@ def kpis(
         )
     else:
         typer.echo(f"Cost total:         {_fmt_cost(data.get('cost_usd_total'))}")
-    if data.get("cost_basis") == "primary_model":
+    per_model = data.get("per_model_sessions") or 0
+    if data.get("cost_basis") == "per_model":
+        typer.echo("                    (each session priced per model, from its recorded turns)")
+    elif data.get("cost_basis") == "primary_model" and per_model:
+        typer.echo(
+            f"                    ({per_model} session(s) priced per model from recorded turns, "
+            "the rest at their primary model's rates)"
+        )
+    elif data.get("cost_basis") == "primary_model":
         typer.echo("                    (each session priced at its primary model's rates)")
     guessed = data.get("default_priced_sessions") or 0
     if guessed:
@@ -573,10 +680,12 @@ def kpis(
         )
     dur = data.get("duration_seconds") or {}
     if dur.get("p50") is not None:
-        typer.echo(f"Session length:     p50 {_fmt_duration(int(dur['p50']))} · p95 {_fmt_duration(int(dur.get('p95') or 0))}")
+        typer.echo(
+            f"Session length:     p50 {_fmt_duration(int(dur['p50']))} · p95 {_fmt_duration(int(dur.get('p95') or 0))}"
+        )
     if data.get("cache_accounting") == "unknown":
         # A transcript that never recorded cache tokens is stored as zero, so
         # every figure above is a floor — say it rather than let the number
-        # read as a bill. `agnes admin usage chat-cost` answers per-turn cache
+        # read as a bill. `agnes admin telemetry chat-cost` answers per-turn cache
         # accounting for chat sessions.
         typer.echo("                    (cache tokens unrecorded on some sessions — costs are a floor)")

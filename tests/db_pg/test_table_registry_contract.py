@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 
 def _make_duckdb_repo(tmp_path):
     # Route through `_open_duckdb` (rather than bare `duckdb.connect`) so the
@@ -37,14 +39,13 @@ def _make_duckdb_repo(tmp_path):
 
 def _make_pg_repo(pg_engine, monkeypatch):
     from pathlib import Path
-    from alembic import command
     from alembic.config import Config
 
     REPO_ROOT = Path(__file__).resolve().parents[2]
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     import src.db_pg as db_pg
@@ -96,6 +97,19 @@ class TestGetByName:
         _seed(repos, "tbl_id", "human_readable_name", source_type="keboola")
         assert repos["registry"].get_by_name("human_readable_name") is not None
         assert repos["registry"].get_by_name("tbl_id") is None
+
+
+class TestListNameIndex:
+    def test_empty_registry(self, repos):
+        assert repos["registry"].list_name_index() == []
+
+    def test_pairs_every_row_id_with_its_name(self, repos):
+        _seed(repos, "t-b", "Beta", source_type="keboola")
+        _seed(repos, "t-a", "alpha", source_type="bigquery")
+        _seed(repos, "t-i", "Agnes Internal", source_type="internal")
+        index = repos["registry"].list_name_index()
+        assert sorted(index) == [("t-a", "alpha"), ("t-b", "Beta"), ("t-i", "Agnes Internal")]
+        assert {row_id for row_id, _ in index} == {r["id"] for r in repos["registry"].list_all()}
 
 
 class TestCountNonInternal:
@@ -580,3 +594,149 @@ class TestPoliciedRowRegisterInvariant:
         row = repos["registry"].get("plain2")
         assert bool(row["server_only"]) is False
         assert not (row["access_policy_sql"] or "")
+
+
+class TestEnforcementModeOverride:
+    def _bq(self, repos, table_id="bq_t"):
+        repos["registry"].register(id=table_id, name=table_id, source_type="bigquery", query_mode="remote")
+
+    def test_a_fresh_row_inherits(self, repos):
+        self._bq(repos)
+        assert repos["registry"].get("bq_t")["enforcement_mode"] is None
+        assert repos["registry"].list_by_source("bigquery")[0]["enforcement_mode"] is None
+        assert next(r for r in repos["registry"].list_all() if r["id"] == "bq_t")["enforcement_mode"] is None
+
+    def test_clearing_is_accepted_on_both_backends(self, repos):
+        self._bq(repos)
+        repos["registry"].set_enforcement_mode("bq_t", None)
+        assert repos["registry"].get("bq_t")["enforcement_mode"] is None
+
+    def test_setting_round_trips_on_pg_and_is_refused_on_duckdb(self, repos):
+        from src.repositories import RequiresPostgresBackend
+
+        self._bq(repos)
+        if repos["backend"] == "duckdb":
+            with pytest.raises(RequiresPostgresBackend):
+                repos["registry"].set_enforcement_mode("bq_t", "passthrough")
+            assert repos["registry"].get("bq_t")["enforcement_mode"] is None
+            return
+        repos["registry"].set_enforcement_mode("bq_t", "passthrough")
+        assert repos["registry"].get("bq_t")["enforcement_mode"] == "passthrough"
+        repos["registry"].set_enforcement_mode("bq_t", "service")
+        assert repos["registry"].get("bq_t")["enforcement_mode"] == "service"
+
+    def test_reregistering_keeps_the_override(self, repos):
+        if repos["backend"] == "duckdb":
+            pytest.skip("the override is Postgres-only")
+        self._bq(repos)
+        repos["registry"].set_enforcement_mode("bq_t", "passthrough")
+        self._bq(repos)
+        assert repos["registry"].get("bq_t")["enforcement_mode"] == "passthrough"
+
+    def test_the_column_refuses_an_unknown_value(self, repos):
+        if repos["backend"] == "duckdb":
+            pytest.skip("the override is Postgres-only")
+        import sqlalchemy as sa
+
+        self._bq(repos)
+        with pytest.raises(sa.exc.IntegrityError):
+            with repos["engine"].begin() as conn:
+                conn.execute(sa.text("UPDATE table_registry SET enforcement_mode = 'mirror' WHERE id = 'bq_t'"))
+
+    def test_register_writes_the_override_with_the_row(self, repos):
+        from src.repositories import RequiresPostgresBackend
+
+        registry = repos["registry"]
+        if repos["backend"] == "duckdb":
+            with pytest.raises(RequiresPostgresBackend):
+                registry.register(
+                    id="bq_t", name="bq_t", source_type="bigquery", query_mode="remote", enforcement_mode="passthrough"
+                )
+            assert registry.get("bq_t") is None
+            return
+        registry.register(
+            id="bq_t", name="bq_t", source_type="bigquery", query_mode="remote", enforcement_mode="passthrough"
+        )
+        assert registry.get("bq_t")["enforcement_mode"] == "passthrough"
+        registry.register(id="bq_t", name="bq_t", source_type="bigquery", query_mode="remote", enforcement_mode=None)
+        assert registry.get("bq_t")["enforcement_mode"] is None
+
+    def test_register_with_an_explicit_inherit_is_accepted_on_both_backends(self, repos):
+        repos["registry"].register(
+            id="bq_t", name="bq_t", source_type="bigquery", query_mode="remote", enforcement_mode=None
+        )
+        assert repos["registry"].get("bq_t")["enforcement_mode"] is None
+
+    def test_a_refused_override_leaves_no_row(self, repos):
+        if repos["backend"] == "duckdb":
+            pytest.skip("the override is Postgres-only")
+        import sqlalchemy as sa
+
+        with pytest.raises(sa.exc.IntegrityError):
+            repos["registry"].register(
+                id="bq_t", name="bq_t", source_type="bigquery", query_mode="remote", enforcement_mode="mirror"
+            )
+        assert repos["registry"].get("bq_t") is None
+
+
+@pytest.mark.parametrize("other", ["keboola", "data_app", None])
+def test_a_non_bigquery_upsert_cannot_take_over_a_bigquery_row(repos, other):
+    from src.repository_errors import BigQueryRegistryIdTaken
+
+    repo = repos["registry"]
+    repo.register(
+        id="bq.fin.ue", name="ue", source_type="bigquery", bucket="fin", source_table="ue", query_mode="remote"
+    )
+
+    with pytest.raises(BigQueryRegistryIdTaken) as exc:
+        repo.register(id="bq.fin.ue", name="ue", source_type=other, query_mode="local")
+
+    assert exc.value.table_id == "bq.fin.ue"
+    row = repo.get("bq.fin.ue")
+    assert row["source_type"] == "bigquery"
+    assert row["query_mode"] == "remote"
+
+
+def test_a_bigquery_row_may_still_be_rewritten_as_bigquery_and_others_as_anything(repos):
+    repo = repos["registry"]
+    repo.register(
+        id="bq.fin.ue", name="ue", source_type="bigquery", bucket="fin", source_table="ue", query_mode="remote"
+    )
+    repo.register(
+        id="bq.fin.ue", name="ue2", source_type="bigquery", bucket="fin", source_table="ue", query_mode="remote"
+    )
+    repo.register(id="kb_t", name="kb_t", source_type="keboola", query_mode="local")
+    repo.register(id="kb_t", name="kb_t", source_type="bigquery", bucket="fin", source_table="t", query_mode="remote")
+
+    assert repo.get("bq.fin.ue")["name"] == "ue2"
+    assert repo.get("kb_t")["source_type"] == "bigquery"
+
+
+def test_a_bigquery_row_written_after_the_prior_read_is_not_overwritten(repos, monkeypatch):
+    if repos["backend"] != "pg":
+        pytest.skip("the race needs a second writer; DuckDB app-state is single-writer")
+    import sqlalchemy as sa
+
+    import src.repositories.table_registry_pg as registry_pg
+    from src.repository_errors import BigQueryRegistryIdTaken
+
+    real_guard = registry_pg._policy_guarded_server_only
+    second_writer = sa.create_engine(repos["engine"].url, poolclass=sa.pool.NullPool)
+
+    def a_bigquery_row_lands_meanwhile(**kwargs):
+        with second_writer.begin() as other:
+            other.execute(
+                sa.text(
+                    "INSERT INTO table_registry (id, name, source_type, bucket, source_table, query_mode) "
+                    "VALUES ('bq.fin.ue', 'ue', 'bigquery', 'fin', 'ue', 'remote')"
+                )
+            )
+        return real_guard(**kwargs)
+
+    monkeypatch.setattr(registry_pg, "_policy_guarded_server_only", a_bigquery_row_lands_meanwhile)
+
+    with pytest.raises(BigQueryRegistryIdTaken):
+        repos["registry"].register(id="bq.fin.ue", name="ue", source_type="data_app", query_mode="local")
+
+    second_writer.dispose()
+    assert repos["registry"].get("bq.fin.ue")["source_type"] == "bigquery"

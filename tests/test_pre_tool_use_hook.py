@@ -14,7 +14,9 @@ def _decide(cmd: str) -> str:
         timeout=5,
     )
     assert proc.returncode == 0, proc.stderr
-    return json.loads(proc.stdout)["permissionDecision"]
+    out = json.loads(proc.stdout)
+    assert set(out) <= {"hookSpecificOutput"}, out
+    return out.get("hookSpecificOutput", {}).get("permissionDecision", "allow")
 
 
 def test_schemeless_curl_denied():

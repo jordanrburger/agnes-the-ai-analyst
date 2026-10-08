@@ -20,82 +20,40 @@ final class AppModelTests: XCTestCase {
     super.tearDown()
   }
 
-  func testBootstrapLoadsBrowseAndAuthoritativeStackWithoutAgentList() async throws {
+  /// The navigation wiring itself had no test — a future edit could
+  /// silently drop `.chat` as the first case or change the default
+  /// destination without any suite catching it.
+  ///
+  /// Task 3: the destination list is now the web's four (spec 3.1); the
+  /// fuller navigation coverage (gating, rail ordering) lives in
+  /// `NavigationTests.swift`. The old marketplace catalog screen, One-shot
+  /// runs and Settings left the destination list (spec 3.1's "Removed from
+  /// the rail") but their underlying AppModel state and views are untouched
+  /// here — Task 4 replaced the catalog screen with Library, Task 9 owns
+  /// replacing Settings and adding the Developer menu that will make
+  /// One-shot runs reachable again.
+  func testChatIsTheFirstDestinationAndTheDefaultSelection() {
+    let model = AppModel(cli: ChatTestCLI())
+
+    XCTAssertEqual(model.selectedDestination, .chat)
+    XCTAssertEqual(
+      AppModel.Destination.allCases.map(\.rawValue), ["chat", "chats", "library", "agents"])
+  }
+
+  func testBootstrapResolvesAndVerifiesTheExecutable() async throws {
     let executable = try makeExecutable()
     defer { try? FileManager.default.removeItem(at: executable.deletingLastPathComponent()) }
-    let cli = ModelTestCLI(initiallyInstalled: false)
+    let cli = ModelTestCLI()
     let model = AppModel(cli: cli)
     model.preferredExecutablePath = executable.path
 
     await model.bootstrap()
 
     XCTAssertEqual(model.cliStatus, .ready(version: "agnes test"))
-    XCTAssertEqual(model.marketplaceItems.map(\.id), ["curated-foundry-ai/pdf-generator"])
-    XCTAssertEqual(model.marketplaceTotal, 1)
-    XCTAssertTrue(model.marketplaceStackItems.isEmpty)
-    XCTAssertNil(model.marketplaceError)
-    XCTAssertEqual(
-      cli.capturedSearchInvocations(),
-      [
-        .init(
-          query: nil,
-          type: nil,
-          source: nil,
-          sort: .recent,
-          limit: 48
-        )
-      ]
-    )
-    XCTAssertEqual(cli.capturedMyStackInvocationCount(), 1)
+    XCTAssertFalse(model.isVerifyingCLI)
   }
 
-  func testMarketplaceRefreshFailureKeepsThePreviousSuccessfulShelf() async throws {
-    let executable = try makeExecutable()
-    defer { try? FileManager.default.removeItem(at: executable.deletingLastPathComponent()) }
-    let cli = ModelTestCLI(initiallyInstalled: false)
-    let model = AppModel(cli: cli)
-    model.preferredExecutablePath = executable.path
-    await model.bootstrap()
-    let firstShelf = model.marketplaceItems
-
-    cli.failNextMarketplaceSearch(with: TestError.offline)
-    model.marketplaceQuery = "pdf"
-    await model.refreshMarketplace()
-
-    XCTAssertEqual(model.marketplaceItems, firstShelf)
-    XCTAssertEqual(model.marketplaceTotal, 1)
-    XCTAssertEqual(model.marketplaceError, TestError.offline.localizedDescription)
-    XCTAssertFalse(model.isRefreshingMarketplace)
-    XCTAssertEqual(cli.capturedSearchInvocations().last?.query, "pdf")
-  }
-
-  func testMyStackUsesItsOwnCLIResultAndKeepsItAfterAFailedRefresh() async throws {
-    let executable = try makeExecutable()
-    defer { try? FileManager.default.removeItem(at: executable.deletingLastPathComponent()) }
-    let cli = ModelTestCLI(initiallyInstalled: true)
-    let model = AppModel(cli: cli)
-    model.preferredExecutablePath = executable.path
-    await model.bootstrap()
-
-    XCTAssertEqual(model.installedMarketplaceCount, 1)
-    XCTAssertEqual(model.marketplaceStackItems.map(\.id), ["curated-foundry-ai/pdf-generator"])
-
-    model.marketplaceQuery = "this must not filter the stack"
-    await model.selectMarketplaceShelf(.stack)
-
-    XCTAssertEqual(model.visibleMarketplaceItems, model.marketplaceStackItems)
-    XCTAssertEqual(cli.capturedSearchInvocations().count, 1)
-    XCTAssertEqual(cli.capturedMyStackInvocationCount(), 2)
-
-    cli.failNextMyStack(with: TestError.offline)
-    await model.refreshMarketplace()
-
-    XCTAssertEqual(model.marketplaceStackItems.map(\.id), ["curated-foundry-ai/pdf-generator"])
-    XCTAssertEqual(model.marketplaceError, TestError.offline.localizedDescription)
-    XCTAssertNil(model.marketplaceBrowseError)
-  }
-
-  func testVersionFailureIsVisibleOnTheMarketplaceSurface() async throws {
+  func testVersionFailureIsVisibleOnTheCLIStatus() async throws {
     let executable = try makeExecutable()
     defer { try? FileManager.default.removeItem(at: executable.deletingLastPathComponent()) }
     let cli = ModelTestCLI(versionError: TestError.offline)
@@ -106,9 +64,6 @@ final class AppModelTests: XCTestCase {
 
     let message = TestError.offline.localizedDescription
     XCTAssertEqual(model.cliStatus, .unavailable(message))
-    XCTAssertEqual(model.marketplaceError, message)
-    XCTAssertTrue(model.marketplaceItems.isEmpty)
-    XCTAssertTrue(cli.capturedSearchInvocations().isEmpty)
   }
 
   func testManualAgentRunCanBeCancelledByRequestID() async throws {
@@ -164,7 +119,7 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(model.agentUsage?.totalTokens, 250)
   }
 
-  func testMarketplaceRefreshCanRunWhileAnAgentRunIsActive() async throws {
+  func testCLIVerificationCanRunWhileAnAgentRunIsActive() async throws {
     let executable = try makeExecutable()
     defer { try? FileManager.default.removeItem(at: executable.deletingLastPathComponent()) }
     let cli = ModelTestCLI(blockRun: true)
@@ -176,10 +131,10 @@ final class AppModelTests: XCTestCase {
     model.submitRun()
     await cli.waitUntilRunStarted()
 
-    await model.refreshMarketplace()
+    await model.verifyCLI()
 
     XCTAssertTrue(model.isRunningAgent)
-    XCTAssertEqual(cli.capturedSearchInvocations().count, 2)
+    XCTAssertEqual(model.cliStatus, .ready(version: "agnes test"))
     model.stopRun()
     await waitForAgentRunToFinish(in: model)
   }
@@ -209,79 +164,82 @@ final class AppModelTests: XCTestCase {
     XCTAssertFalse(model.isLoadingAgentUsage)
   }
 
-  func testAddAndRemoveRefreshTheMarketplaceStack() async throws {
+  /// Task 9 deferred Important: the same latch pattern `ChatModel.
+  /// beginTerminating()` uses, applied to `AppModel` — a one-shot run
+  /// requested after termination has begun must never spawn.
+  func testSubmitRunIsRefusedAfterTerminationBegins() async throws {
     let executable = try makeExecutable()
     defer { try? FileManager.default.removeItem(at: executable.deletingLastPathComponent()) }
-    let cli = ModelTestCLI(initiallyInstalled: false)
+    let cli = ModelTestCLI()
     let model = AppModel(cli: cli)
     model.preferredExecutablePath = executable.path
     await model.bootstrap()
-    guard let item = model.marketplaceItems.first else {
-      return XCTFail("Expected a marketplace fixture")
-    }
+    model.agentSlug = "manual-analyst"
+    model.prompt = "Keep working"
+    XCTAssertTrue(model.canRun)
 
-    model.presentMarketplaceItem(item)
-    await waitForMarketplaceDetail(in: model)
-    await model.setPresentedMarketplaceItemInstalled(true)
+    model.beginTerminating()
+    model.submitRun()
 
-    XCTAssertEqual(cli.capturedAddedItemIDs(), [item.id])
-    XCTAssertTrue(model.marketplaceItems.first?.installed == true)
-    XCTAssertEqual(model.marketplaceStackItems.map(\.id), [item.id])
-    XCTAssertEqual(model.installedMarketplaceCount, 1)
-    XCTAssertEqual(model.marketplaceActionMessage, "Added to your stack.")
-    XCTAssertEqual(
-      model.marketplaceActionOutcome,
-      .init(itemID: item.id, installed: true, message: "Added to your stack.")
-    )
-
-    await model.setPresentedMarketplaceItemInstalled(false)
-
-    XCTAssertEqual(cli.capturedRemovedItemIDs(), [item.id])
-    XCTAssertFalse(model.marketplaceItems.first?.installed == true)
-    XCTAssertTrue(model.marketplaceStackItems.isEmpty)
-    XCTAssertEqual(model.installedMarketplaceCount, 0)
-    XCTAssertEqual(model.marketplaceActionMessage, "Removed from your stack.")
-    XCTAssertEqual(
-      model.marketplaceActionOutcome,
-      .init(itemID: item.id, installed: false, message: "Removed from your stack.")
-    )
-    XCTAssertEqual(cli.capturedMyStackInvocationCount(), 3)
+    XCTAssertFalse(model.isRunningAgent)
+    XCTAssertNil(cli.capturedRunInvocation(), "a run requested after termination began must never spawn")
   }
 
-  func testOpeningAnotherItemDoesNotReuseThePreviousStackActionOutcome() async throws {
+  /// Paired with the latch above: cancelling a one-shot
+  /// run for termination must await the run task's own completion rather
+  /// than firing the cancel and returning immediately.
+  func testCancelForTerminationAwaitsTheRunTaskRatherThanFiringAndForgetting() async throws {
     let executable = try makeExecutable()
     defer { try? FileManager.default.removeItem(at: executable.deletingLastPathComponent()) }
-    let cli = ModelTestCLI(initiallyInstalled: false)
+    let cli = ModelTestCLI(blockRun: true)
     let model = AppModel(cli: cli)
     model.preferredExecutablePath = executable.path
     await model.bootstrap()
-    guard let firstItem = model.marketplaceItems.first else {
-      return XCTFail("Expected a marketplace fixture")
-    }
+    model.agentSlug = "manual-analyst"
+    model.prompt = "Keep working"
+    model.submitRun()
+    await cli.waitUntilRunStarted()
 
-    model.presentMarketplaceItem(firstItem)
-    await waitForMarketplaceDetail(in: model)
-    await model.setPresentedMarketplaceItemInstalled(true)
-    XCTAssertNotNil(model.marketplaceActionOutcome)
+    await model.cancelForTermination()
 
-    model.dismissMarketplaceDetail()
-    model.presentMarketplaceItem(
-      MarketplaceItem(
-        id: "curated-example/another-plugin",
-        source: .curated,
-        type: .plugin,
-        name: "another-plugin"
-      )
-    )
-
-    XCTAssertNil(model.marketplaceActionOutcome)
+    // If this merely fired the cancel and returned, this would be racy —
+    // awaiting it must guarantee the run task has already finished by the
+    // time control returns here.
+    XCTAssertFalse(model.isRunningAgent)
+    XCTAssertEqual(model.runs.first?.state, .stopped)
   }
 
-  private func waitForMarketplaceDetail(in model: AppModel) async {
-    for _ in 0..<20 where model.marketplaceDetail == nil && model.marketplaceDetailError == nil {
-      await Task.yield()
-    }
-    XCTAssertNotNil(model.marketplaceDetail)
+  /// `submitRun()`'s own `runTask` tail unconditionally calls
+  /// `refreshAgentUsage(for:executable:)` once a run finishes — including a
+  /// run that finishes *normally* (not cancelled) after termination has
+  /// already begun. That call must be refused by the same latch
+  /// `submitRun()` itself checks, or a fresh `agnes agent usage` child is
+  /// spawned inside the shutdown window.
+  func testARunFinishingAfterTerminationBeginsSpawnsNoFollowUpCLICall() async throws {
+    let executable = try makeExecutable()
+    defer { try? FileManager.default.removeItem(at: executable.deletingLastPathComponent()) }
+    let cli = ModelTestCLI(blockRun: true)
+    let model = AppModel(cli: cli)
+    model.preferredExecutablePath = executable.path
+    await model.bootstrap()
+    model.agentSlug = "manual-analyst"
+    model.prompt = "Keep working"
+    model.submitRun()
+    await cli.waitUntilRunStarted()
+
+    model.beginTerminating()
+    // The run finishes on its own (success), not via cancellation —
+    // `runTask`'s tail still runs and still tries to refresh agent usage.
+    cli.completeBlockedRun()
+    await waitForAgentRunToFinish(in: model)
+    // Give the (wrongly, if the guard is missing) scheduled usage refresh
+    // every remaining scheduling opportunity to run before asserting it
+    // never did.
+    for _ in 0..<50 { await Task.yield() }
+
+    XCTAssertEqual(
+      cli.capturedAgentUsageCallCount(), 0,
+      "a run finishing after termination began must never spawn agnes agent usage")
   }
 
   private func waitForAgentRunToFinish(in model: AppModel) async {
@@ -308,19 +266,11 @@ private enum TestError: LocalizedError {
   case offline
 
   var errorDescription: String? {
-    "Marketplace is temporarily unavailable."
+    "Agnes CLI is temporarily unavailable."
   }
 }
 
 private final class ModelTestCLI: AgnesCLIProviding, @unchecked Sendable {
-  struct SearchInvocation: Equatable {
-    let query: String?
-    let type: MarketplaceItemType?
-    let source: MarketplaceSource?
-    let sort: MarketplaceSort
-    let limit: Int
-  }
-
   struct RunInvocation: Equatable {
     let requestID: UUID
     let agentSlug: String
@@ -331,13 +281,6 @@ private final class ModelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private let blockRun: Bool
   private let blockUsage: Bool
   private let versionError: Error?
-  private var installed: Bool
-  private var nextSearchError: Error?
-  private var nextMyStackError: Error?
-  private var searchInvocations: [SearchInvocation] = []
-  private var myStackInvocationCount = 0
-  private var addedItemIDs: [String] = []
-  private var removedItemIDs: [String] = []
   private var runInvocation: RunInvocation?
   private var runContinuation: CheckedContinuation<AgentRunResult, Error>?
   private var runStarted = false
@@ -347,14 +290,13 @@ private final class ModelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var usageContinuation: CheckedContinuation<AgentUsage, Never>?
   private var usageStarted = false
   private var usageStartWaiters: [CheckedContinuation<Void, Never>] = []
+  private var agentUsageCallCount = 0
 
   init(
-    initiallyInstalled: Bool = false,
     blockRun: Bool = false,
     blockUsage: Bool = false,
     versionError: Error? = nil
   ) {
-    installed = initiallyInstalled
     self.blockRun = blockRun
     self.blockUsage = blockUsage
     self.versionError = versionError
@@ -365,60 +307,8 @@ private final class ModelTestCLI: AgnesCLIProviding, @unchecked Sendable {
     return "agnes test"
   }
 
-  func searchMarketplace(
-    executable: URL,
-    query: String?,
-    type: MarketplaceItemType?,
-    source: MarketplaceSource?,
-    sort: MarketplaceSort,
-    limit: Int
-  ) async throws -> MarketplaceSearchResult {
-    let state = lock.withLock { () -> (Bool, Error?) in
-      searchInvocations.append(
-        .init(query: query, type: type, source: source, sort: sort, limit: limit)
-      )
-      let error = nextSearchError
-      nextSearchError = nil
-      return (installed, error)
-    }
-    if let error = state.1 { throw error }
-    return MarketplaceSearchResult(items: [try marketplaceItem(installed: state.0)])
-  }
-
-  func marketplaceDetail(executable: URL, itemID: String) async throws -> MarketplaceDetail {
-    try makeMarketplaceDetail(installed: lock.withLock { installed })
-  }
-
-  func myStack(executable: URL) async throws -> MarketplaceStackResult {
-    let state = lock.withLock { () -> (Bool, Error?) in
-      myStackInvocationCount += 1
-      let error = nextMyStackError
-      nextMyStackError = nil
-      return (installed, error)
-    }
-    if let error = state.1 { throw error }
-    return MarketplaceStackResult(
-      items: state.0 ? [try marketplaceItem(installed: true)] : []
-    )
-  }
-
-  func addMarketplaceItem(executable: URL, itemID: String) async throws -> String {
-    lock.withLock {
-      addedItemIDs.append(itemID)
-      installed = true
-    }
-    return "Added to your stack."
-  }
-
-  func removeMarketplaceItem(executable: URL, itemID: String) async throws -> String {
-    lock.withLock {
-      removedItemIDs.append(itemID)
-      installed = false
-    }
-    return "Removed from your stack."
-  }
-
   func agentUsage(executable: URL, agentSlug: String) async throws -> AgentUsage {
+    lock.withLock { agentUsageCallCount += 1 }
     guard blockUsage else { return makeUsage(agentSlug: agentSlug) }
     return await withCheckedContinuation { continuation in
       let waiters = lock.withLock {
@@ -491,13 +381,33 @@ private final class ModelTestCLI: AgnesCLIProviding, @unchecked Sendable {
     }
   }
 
-  func failNextMarketplaceSearch(with error: Error) {
-    lock.withLock { nextSearchError = error }
+  /// Test-only completion path distinct from `cancel`: resumes a blocked
+  /// `runAgent` with a normal, successful result rather than throwing —
+  /// exercises the "the run finishes on its own after termination began"
+  /// case, as opposed to "the run was cancelled".
+  func completeBlockedRun() {
+    let continuation: CheckedContinuation<AgentRunResult, Error>? = lock.withLock {
+      let continuation = runContinuation
+      runContinuation = nil
+      return continuation
+    }
+    continuation?.resume(returning: completedRunResult())
   }
 
-  func failNextMyStack(with error: Error) {
-    lock.withLock { nextMyStackError = error }
-  }
+  func capturedAgentUsageCallCount() -> Int { lock.withLock { agentUsageCallCount } }
+
+  // The one-shot screen never calls either of these.
+  func listChatSessions(
+    executable: URL, scope: ChatSessionScope, limit: Int?, cursor: String?
+  ) async throws -> [ConversationRow] { [] }
+  func listChatSessionsPage(
+    executable: URL, scope: ChatSessionScope, limit: Int?, cursor: String?
+  ) async throws -> ConversationPage { ConversationPage(rows: [], nextCursor: nil) }
+  func listAgents(executable: URL) async throws -> [AgentRow] { [] }
+
+  // Every other `AgnesCLIProviding` surface (whoami through search) is
+  // unused by this one-shot-screen double and comes from the shared default
+  // in `AgnesCLIProvidingTestDefaults.swift`.
 
   func waitUntilRunStarted() async {
     await withCheckedContinuation { continuation in
@@ -532,22 +442,6 @@ private final class ModelTestCLI: AgnesCLIProviding, @unchecked Sendable {
       return (continuation, runInvocation?.agentSlug ?? "manual-analyst")
     }
     state.0?.resume(returning: makeUsage(agentSlug: state.1))
-  }
-
-  func capturedSearchInvocations() -> [SearchInvocation] {
-    lock.withLock { searchInvocations }
-  }
-
-  func capturedMyStackInvocationCount() -> Int {
-    lock.withLock { myStackInvocationCount }
-  }
-
-  func capturedAddedItemIDs() -> [String] {
-    lock.withLock { addedItemIDs }
-  }
-
-  func capturedRemovedItemIDs() -> [String] {
-    lock.withLock { removedItemIDs }
   }
 
   func capturedRunInvocation() -> RunInvocation? {
@@ -585,32 +479,4 @@ private final class ModelTestCLI: AgnesCLIProviding, @unchecked Sendable {
       rawEventsJSON: #"[{"type":"RUN_FINISHED"}]"#
     )
   }
-}
-
-private func marketplaceItem(installed: Bool) throws -> MarketplaceItem {
-  let json = """
-    {
-      "id": "curated-foundry-ai/pdf-generator",
-      "source": "curated",
-      "type": "plugin",
-      "name": "pdf-generator",
-      "display_name": "PDF Generator",
-      "installed": \(installed)
-    }
-    """
-  return try JSONDecoder().decode(MarketplaceItem.self, from: Data(json.utf8))
-}
-
-private func makeMarketplaceDetail(installed: Bool) throws -> MarketplaceDetail {
-  let json = """
-    {
-      "source": "curated",
-      "marketplace_id": "foundry-ai",
-      "plugin_name": "pdf-generator",
-      "manifest_name": "pdf-generator",
-      "installed": \(installed),
-      "installable": true
-    }
-    """
-  return try JSONDecoder().decode(MarketplaceDetail.self, from: Data(json.utf8))
 }

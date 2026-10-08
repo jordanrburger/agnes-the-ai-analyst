@@ -42,6 +42,7 @@ from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
 from app.job_correlation import stamp_request_id
 from src.repositories import audit_repo, jobs_repo
+from src.repositories.agent_job_protocol_pg import DURABLE_AGENT_JOB_KIND
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,33 @@ class EnqueueJobRequest(BaseModel):
     kind: str
     payload: Dict[str, Any] = {}
     idempotency_key: Optional[str] = None
+
+
+class JobRecord(BaseModel):
+    """A ``jobs`` row as ``_serialize`` renders it — timestamp columns are
+    already isoformatted strings."""
+
+    id: str
+    kind: str
+    payload: Dict[str, Any] = {}
+    status: str
+    priority: int = 0
+    run_after: Optional[str] = None
+    attempts: int = 0
+    max_attempts: int = 3
+    lease_expires_at: Optional[str] = None
+    leased_by: Optional[str] = None
+    idempotency_key: Optional[str] = None
+    error: Optional[str] = None
+    created_at: Optional[str] = None
+    started_at: Optional[str] = None
+    finished_at: Optional[str] = None
+
+
+class JobEnvelope(BaseModel):
+    """``GET /api/jobs/{job_id}``'s response shape."""
+
+    job: JobRecord
 
 
 def _audit(actor_id: str, action: str, resource: str, params: Optional[Dict[str, Any]] = None) -> None:
@@ -104,6 +132,14 @@ async def enqueue_job(
     """
     from app.worker.registry import JOB_KINDS
 
+    if payload.kind == DURABLE_AGENT_JOB_KIND:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"{DURABLE_AGENT_JOB_KIND!r} jobs are created only with their run and binding; "
+                "start an agent run through POST /api/v1/agents/{slug}/responses instead"
+            ),
+        )
     if payload.kind not in JOB_KINDS:
         registered = sorted(JOB_KINDS) or ["(none registered)"]
         raise HTTPException(
@@ -125,7 +161,7 @@ async def enqueue_job(
     return {"job": _serialize(job)}
 
 
-@router.get("/{job_id}")
+@router.get("/{job_id}", response_model=JobEnvelope)
 async def get_job(
     job_id: str,
     user: dict = Depends(require_admin),

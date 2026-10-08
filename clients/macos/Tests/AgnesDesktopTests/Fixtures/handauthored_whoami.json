@@ -1,0 +1,6 @@
+{"account_id": "u_1", "name": "Ada Lovelace", "first_name": "Ada", "email": "user@example.com",
+ "is_admin": true, "admin_elevated": false, "credential": "stack_pat",
+ "features": {"can_chat": true, "can_agent_profiles": true, "can_news": false, "password_auth": false, "data_apps": true},
+ "brand": {"name": "Agnes"},
+ "instance": {"id": "i_1", "web_url": "https://agnes.example.com"},
+ "journey": {"started": true, "completed_steps": 5, "total_steps": 6}}

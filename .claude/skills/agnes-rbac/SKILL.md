@@ -44,9 +44,10 @@ Both imports live in `app.auth.access`.
 
 ## Admin layer is the source of truth for auto-sync
 
-For `agnes pull`: `query_mode IN ('local', 'materialized')` plus a
-`resource_grants` row for one of the analyst's groups → table appears in
-their manifest. There is no per-user sync config.
+For `agnes pull`: a `query_mode IN ('local', 'materialized')` table added to a
+data package that is granted to one of the analyst's groups → table appears in
+their manifest (per-table `resource_grants` rows no longer surface tables —
+`app/api/sync.py`). There is no per-user sync config.
 
 ## Auth providers
 
@@ -55,7 +56,13 @@ Auth providers live in `app/auth/`:
 - **Google OAuth** — sign-in via Google. Workspace group memberships are
   pulled at sign-in (see `docs/auth-groups.md` for GCP setup checklist + the
   `security` label gotcha).
+- **Microsoft Entra ID** — single-tenant OIDC; optional Graph group sync
+  (`source='microsoft_sync'`, off by default). See `docs/auth-microsoft-oauth.md`.
+- **Generic SSO (Entra ID, runtime-configured)** — `app/auth/providers/sso.py`;
+  see `docs/auth-sso-entra.md`.
+- **Keboola** — OAuth via the Keboola stack (project-bound).
 - **Email magic link** — itsdangerous token.
+- **Password** — local accounts (`app/auth/providers/password.py`).
 - **Desktop JWT** — for the CLI / API.
 
 ## Admin UI and CLI

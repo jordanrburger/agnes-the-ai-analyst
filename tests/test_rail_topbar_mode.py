@@ -1,7 +1,7 @@
 """The rail's third presentation mode: a horizontal topbar.
 
 `_app_rail.html` already has a precedent for a second presentation of the
-SAME markup — `.rail-icon-mode.rail-strip-only`, toggled by a class on the
+SAME markup — `.rail-icon-mode`, toggled by a class on the
 wrapping `<nav>`, with the server supplying the value for first paint. The
 topbar mode (`nav_style == "topbar"` in the template context — supplied by
 whatever renders the page, read here with a safe default) follows the exact
@@ -254,14 +254,13 @@ class TestTopbarZoneCoverage:
         for expected in (
             frozenset({"rail-logo-row"}),
             frozenset({"rail-collapsible"}),
-            frozenset({"rail-search"}),
+            frozenset({"rail-i", "rail-search-row"}),
             frozenset({"rail-nav", "rail-nav-top"}),
             frozenset({"rail-history"}),
-            frozenset({"rail-nav", "rail-nav-bottom"}),
+            frozenset({"rail-nav", "rail-nav-browse"}),
             frozenset({"rail-admin"}),
             frozenset({"rail-foot"}),
-            frozenset({"rail-getstarted", "rail-setupchain"}),
-            frozenset({"app-user-menu", "rail-user-menu"}),
+            frozenset({"rail-account"}),
         ):
             assert expected in found, f"zone extractor missed {sorted(expected)}"
         # At least one bare, class-less zone — the inline <script> blocks.
@@ -314,8 +313,8 @@ class TestNavStyleReadsWithASafeDefault:
 
         env = Environment()
         tmpl = env.from_string(
-            'rail{% if _admin_page and nav_style != "topbar" %}'
-            " rail-icon-mode rail-strip-only{% endif %}"
+            '{% set _admin_mode = _admin_page and nav_style != "topbar" %}'
+            'rail{% if _admin_mode %} rail-admin-mode{% endif %}'
             '{% if nav_style == "topbar" %} rail-topbar{% endif %}'
         )
         return tmpl.render(**rendered_context)
@@ -324,16 +323,12 @@ class TestNavStyleReadsWithASafeDefault:
         assert self._class_attr({"_admin_page": False}) == "rail"
 
     def test_admin_default_is_unchanged_when_nav_style_is_absent(self):
-        assert self._class_attr({"_admin_page": True}) == "rail rail-icon-mode rail-strip-only"
+        assert self._class_attr({"_admin_page": True}) == "rail rail-admin-mode"
 
     def test_topbar_value_adds_the_one_new_class(self):
         assert self._class_attr({"_admin_page": False, "nav_style": "topbar"}) == "rail rail-topbar"
 
-    def test_topbar_wins_over_the_admin_icon_strip(self):
-        """The two are different PRESENTATIONS of the same rail, not
-        layers — combining a vertical 56px-strip collapse with a horizontal
-        56px bar has no coherent rendering, so an instance-wide topbar
-        choice is not also collapsed to icon-mode on /admin."""
+    def test_topbar_keeps_the_admin_column_instead_of_admin_mode(self):
         assert self._class_attr({"_admin_page": True, "nav_style": "topbar"}) == "rail rail-topbar"
 
     def test_garbage_nav_style_falls_back_to_the_default(self):
@@ -551,45 +546,38 @@ class TestStoredCollapseCannotReachTheBar:
 
     def test_bootstrap_bails_and_strips_stale_classes(self):
         src = RAIL_TEMPLATE.read_text()
-        boot = src[src.index("var KEY = 'agnes.rail.collapsed.'") - 900 : src.index("var KEY = 'agnes.rail.collapsed.'")]
+        boot = src[src.index("var KEY = 'agnes.rail.collapsed'") - 900 : src.index("var KEY = 'agnes.rail.collapsed'")]
         assert "classList.contains('rail-topbar')" in boot, "bootstrap restores a stored collapse in topbar mode"
-        assert "classList.remove('rail-icon-mode', 'rail-strip-only', 'rail-no-peek')" in boot
+        assert "classList.remove('rail-icon-mode')" in boot
         assert boot.index("classList.contains('rail-topbar')") < len(boot), "guard must run before the stored read"
 
     def test_toggle_module_bails_in_topbar(self):
         js = (ROOT / "app/web/static/js/rail_toggle.js").read_text()
         guard = js.index('classList.contains("rail-topbar")')
-        wiring = js.index('const KEY = "agnes.rail.collapsed."')
+        wiring = js.index('const KEY = "agnes.rail.collapsed"')
         assert guard < wiring, "rail_toggle.js wires the collapse (and Cmd+\\) before checking for the bar"
 
 
-class TestAdminSetupChainStaysReachableInTheBar:
-    """The admin setup chain (`.rail-getstarted.rail-setupchain`) is the only
-    surface carrying setup progress on admin pages. It shares the analyst
-    ring's anatomy — toggle + ring, steps inside the `.rail-getstarted-panel`
-    popover — so the bar shows it as a ring like the other; hiding the whole
-    card made the progress vanish (Devin Review on #2524)."""
+class TestAdminSetupProgressStaysReachableInTheBar:
+    """An admin's unfinished setup has ONE surface in the rail: the "Finish
+    setup" row (`.rail-i.rail-setup`, _app_rail.html) — a task row that carries
+    how many steps are left and leads to /admin, where the chain itself
+    renders. The launcher-plus-popover card this class used to guard is gone,
+    but the reason it existed has not changed: hiding that surface in the bar
+    removed an admin's setup progress with nothing else carrying it (Devin
+    Review on #2524)."""
 
-    def test_setupchain_is_not_hidden_by_a_topbar_rule(self):
+    def test_the_setup_row_is_not_hidden_by_a_topbar_rule(self):
         hidden = _hidden_in_topbar(RAIL_CSS.read_text())
-        offenders = [sel for sel in hidden if re.search(r"\.rail-setupchain(?![\w-])", sel)]
-        assert not offenders, f"the setup chain launcher is hidden in the bar again: {offenders}"
+        offenders = [sel for sel in hidden if re.search(r"\.rail-setup(?![\w-])|\.rail-i-count(?![\w-])", sel)]
+        assert not offenders, f"the setup row or its count is hidden in the bar: {offenders}"
 
-    def test_its_panel_opens_below_the_bar(self):
-        block = _topbar_block_src()
-        panel = [b for sel, b in _rule_pairs(block) if ".rail-getstarted-panel" in sel]
-        assert panel, "no topbar rule for .rail-getstarted-panel"
-        assert any(re.search(r"bottom\s*:\s*auto", b) and re.search(r"top\s*:\s*calc\(100%", b) for b in panel), (
-            "the popover still anchors upward, off the foot of a column"
-        )
-        # The base rule spans the panel across its container; in the bar that
-        # container is the ~60px launcher, which rendered the steps as a
-        # syllable-wrapped sliver. The bar must give the panel its own width.
-        assert any(re.search(r"width\s*:\s*\d{3}px", b) and re.search(r"left\s*:\s*auto", b) for b in panel), (
-            "the panel has no width of its own in the bar and collapses to the launcher's"
-        )
-
-    def test_setup_chain_shares_the_launcher_anatomy(self):
+    def test_the_setup_row_carries_its_count_and_its_steps(self):
         src = RAIL_TEMPLATE.read_text()
-        chain = src[src.index('id="railSetupChain"') : src.index('id="rail-setupchain-panel"')]
-        assert "rail-getstarted-ring" in chain, "the chain's toggle has no ring — the bar would show an empty button"
+        at = src.index('class="rail-i rail-setup"')
+        row = src[at : src.index("</button>", at)]
+        assert "rail-i-count" in row, "the row has no count — in the bar it would name the job but not how much is left"
+        assert "_setup_chain.remaining" in row
+        panel = src[src.index('id="rail-setupchain-panel"') : src.index("</ul>", at)]
+        assert "_setup_chain.steps" in panel, "the launcher opens onto nothing"
+        assert 'href="/admin"' in src[at:], "the panel must lead to the page that renders the chain in full"

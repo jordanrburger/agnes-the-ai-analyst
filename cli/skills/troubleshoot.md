@@ -9,8 +9,8 @@ agnes diagnose --json
 
 ### Data not updating
 1. `agnes diagnose --component data` — check data freshness
-2. `agnes server logs scheduler --since 1h` — check scheduler logs
-3. Verify data source credentials: `agnes admin test-connection`
+2. On the server host: `docker compose logs scheduler --since 1h` — check scheduler logs
+3. Verify data source credentials: `agnes setup test-connection`
 
 ### Cannot login
 1. Check server is running: `curl http://server:8000/api/health`

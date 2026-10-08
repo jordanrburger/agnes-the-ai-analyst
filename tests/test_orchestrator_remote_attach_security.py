@@ -121,7 +121,11 @@ class TestTokenEnvAllowlist:
         monkeypatch.setenv("AGNES_REMOTE_ATTACH_TOKEN_ENVS", "MY_RANDOM_TOKEN")
         monkeypatch.setenv("MY_RANDOM_TOKEN", "value")
         conn, sql_calls, set_rows = captured_conn
-        set_rows([("alias1", "keboola", "https://x", "MY_RANDOM_TOKEN")])
+        # alias must be the global `kbc` alias here — #2624 routes any
+        # OTHER keboola alias through the connection-scoped resolver, which
+        # this test (about the generic token-env allowlist, not connection
+        # scoping) is not exercising.
+        set_rows([("kbc", "keboola", "https://x", "MY_RANDOM_TOKEN")])
         SyncOrchestrator()._attach_remote_extensions(conn, "src1")
         assert _attach_call_count(sql_calls) == 1
 
@@ -131,7 +135,9 @@ class TestTokenEnvAllowlist:
         monkeypatch.setenv("AGNES_REMOTE_ATTACH_TOKEN_ENVS", "")
         monkeypatch.setenv("KBC_TOKEN", "value")
         conn, sql_calls, set_rows = captured_conn
-        set_rows([("alias1", "keboola", "https://x", "KBC_TOKEN")])
+        # alias must be the global `kbc` alias — see the comment in
+        # test_operator_override_replaces_default above.
+        set_rows([("kbc", "keboola", "https://x", "KBC_TOKEN")])
         SyncOrchestrator()._attach_remote_extensions(conn, "src1")
         assert _attach_call_count(sql_calls) == 1
 
@@ -164,7 +170,9 @@ class TestTokenEnvAllowlist:
             [
                 ("a1", "keboola", "https://x", "kbc_token"),  # lowercase
                 ("a2", "keboola", "https://x", "KBC TOKEN"),  # space
-                ("a3", "keboola", "https://x", "LEGIT_TOKEN"),  # OK
+                # alias must be `kbc` (the global alias) — #2624 routes any
+                # OTHER keboola alias through the connection-scoped resolver.
+                ("kbc", "keboola", "https://x", "LEGIT_TOKEN"),  # OK
             ]
         )
         SyncOrchestrator()._attach_remote_extensions(conn, "src1")

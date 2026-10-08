@@ -1,0 +1,492 @@
+"""REST-layer tests for the fact graph over Collections write surface
+(build order step 4 of
+docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md):
+``POST /api/graph/ingest``, ``PUT/DELETE /api/graph/corrections/{kind}/{id}``,
+``GET /api/graph/corrections``.
+
+DuckDB backend (the default ``seeded_app`` fixture) — proves the HTTP
+wiring: the router-level feature-flag gate, the admin/scheduler-token auth
+gate, request validation shape, and the PG-only typed-501 fail-clean shape.
+Every assertion here resolves BEFORE the PG-only ``graph_repo()`` call, so
+none of it needs a real Postgres backend. Batch-cap enforcement,
+itemization, corrections CRUD round-trips, the verbatim gate, the
+collections-delete sweep hook, and the real upload -> ingest -> search
+end-to-end path all need a genuine Postgres backend (``pg_engine`` is a
+``tests/db_pg/`` fixture, not visible here) and live in
+``tests/db_pg/test_graph_ingest_pg.py`` instead — same split
+``tests/test_api_graph.py`` / ``tests/db_pg/test_graph_read_pg.py`` use for
+the read surface.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def graph_client(seeded_app, duckdb_backend_pinned, monkeypatch):
+    # `duckdb_backend_pinned`: the `*_fails_clean_on_duckdb` tests below must
+    # resolve DuckDB regardless of a `tests/db_pg/` test having run earlier
+    # in this worker process (issue #1658) — see `tests/_backend_pin.py`.
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    return seeded_app
+
+
+# ---------------------------------------------------------------------------
+# flag gate — the whole router (including the new routes) disappears when off.
+# ---------------------------------------------------------------------------
+
+
+def test_ingest_404s_when_flag_off(seeded_app):
+    r = seeded_app["client"].post("/api/graph/ingest", json={}, headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 404
+
+
+def test_corrections_get_404s_when_flag_off(seeded_app):
+    r = seeded_app["client"].get("/api/graph/corrections", headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 404
+
+
+def test_corrections_put_404s_when_flag_off(seeded_app):
+    r = seeded_app["client"].put(
+        "/api/graph/corrections/fact/f_x",
+        json={"verdict": "wrong", "reason": "x"},
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert r.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# auth — anon 401, non-admin PAT 403, admin/scheduler pass the gate.
+# ---------------------------------------------------------------------------
+
+
+def test_ingest_requires_authentication(graph_client):
+    r = graph_client["client"].post("/api/graph/ingest", json={})
+    assert r.status_code == 401
+
+
+def test_ingest_requires_admin_not_just_any_caller(graph_client):
+    r = graph_client["client"].post("/api/graph/ingest", json={}, headers=_auth(graph_client["analyst_token"]))
+    assert r.status_code == 403
+
+
+def test_corrections_crud_requires_admin(graph_client):
+    headers = _auth(graph_client["analyst_token"])
+    put = graph_client["client"].put(
+        "/api/graph/corrections/fact/f_x", json={"verdict": "wrong", "reason": "x"}, headers=headers
+    )
+    assert put.status_code == 403
+    delete = graph_client["client"].delete("/api/graph/corrections/fact/f_x", headers=headers)
+    assert delete.status_code == 403
+    get = graph_client["client"].get("/api/graph/corrections", headers=headers)
+    assert get.status_code == 403
+
+
+def test_corrections_get_anon_401(graph_client):
+    r = graph_client["client"].get("/api/graph/corrections")
+    assert r.status_code == 401
+
+
+def test_scheduler_token_passes_the_admin_gate_on_ingest(graph_client, monkeypatch):
+    """The scheduler shared-secret resolves to the synthetic Admin-group
+    user through get_current_user (app/auth/scheduler_token.py) — same
+    dual-accept pattern app/api/jobs.py documents. Proven by NOT getting
+    401/403; DuckDB backend still 501s past the gate (graph_repo() is
+    PG-only), which is the assertion that the gate itself was cleared."""
+    secret = "x" * 40
+    monkeypatch.setenv("SCHEDULER_API_TOKEN", secret)
+    r = graph_client["client"].post("/api/graph/ingest", json={}, headers=_auth(secret))
+    assert r.status_code == 501, r.text
+    assert r.json()["error"] == "requires_postgres_backend"
+
+
+def test_scheduler_token_passes_the_admin_gate_on_corrections_export(graph_client, monkeypatch):
+    secret = "y" * 40
+    monkeypatch.setenv("SCHEDULER_API_TOKEN", secret)
+    r = graph_client["client"].get("/api/graph/corrections", headers=_auth(secret))
+    assert r.status_code == 501, r.text
+
+
+# ---------------------------------------------------------------------------
+# PG-only fail-clean on DuckDB.
+# ---------------------------------------------------------------------------
+
+
+def test_ingest_fails_clean_on_duckdb(graph_client):
+    r = graph_client["client"].post("/api/graph/ingest", json={}, headers=_auth(graph_client["admin_token"]))
+    assert r.status_code == 501, r.text
+    assert r.json()["error"] == "requires_postgres_backend"
+
+
+def test_corrections_put_fails_clean_on_duckdb(graph_client):
+    r = graph_client["client"].put(
+        "/api/graph/corrections/fact/f_x",
+        json={"verdict": "wrong", "reason": "hallucinated"},
+        headers=_auth(graph_client["admin_token"]),
+    )
+    assert r.status_code == 501, r.text
+
+
+# ---------------------------------------------------------------------------
+# request validation shape (runs before the PG-only repo is ever reached).
+# ---------------------------------------------------------------------------
+
+
+def test_corrections_put_invalid_verdict_is_422(graph_client):
+    r = graph_client["client"].put(
+        "/api/graph/corrections/fact/f_x",
+        json={"verdict": "maybe", "reason": "x"},
+        headers=_auth(graph_client["admin_token"]),
+    )
+    assert r.status_code == 422
+
+
+def test_corrections_put_invalid_subject_kind_is_422(graph_client):
+    r = graph_client["client"].put(
+        "/api/graph/corrections/widget/f_x",
+        json={"verdict": "wrong", "reason": "x"},
+        headers=_auth(graph_client["admin_token"]),
+    )
+    assert r.status_code == 422
+
+
+def test_corrections_put_empty_reason_is_422(graph_client):
+    r = graph_client["client"].put(
+        "/api/graph/corrections/fact/f_x",
+        json={"verdict": "wrong", "reason": ""},
+        headers=_auth(graph_client["admin_token"]),
+    )
+    assert r.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# GET /api/graph/ingest-runs — persisted run reports (spec §7.2/§13.2), the
+# source card's data. Same DuckDB-side split as every other route on this
+# router: flag/auth/fail-clean here, real reads in
+# tests/db_pg/test_graph_ingest_runs_pg.py + the E2E extension in
+# tests/db_pg/test_graph_ingest_pg.py.
+# ---------------------------------------------------------------------------
+
+
+def test_ingest_runs_404s_when_flag_off(seeded_app):
+    r = seeded_app["client"].get("/api/graph/ingest-runs", headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 404
+
+
+def test_ingest_runs_anon_401(graph_client):
+    r = graph_client["client"].get("/api/graph/ingest-runs")
+    assert r.status_code == 401
+
+
+def test_ingest_runs_requires_admin_not_just_any_caller(graph_client):
+    r = graph_client["client"].get("/api/graph/ingest-runs", headers=_auth(graph_client["analyst_token"]))
+    assert r.status_code == 403
+
+
+def test_ingest_runs_fails_clean_on_duckdb(graph_client):
+    r = graph_client["client"].get("/api/graph/ingest-runs", headers=_auth(graph_client["admin_token"]))
+    assert r.status_code == 501, r.text
+    assert r.json()["error"] == "requires_postgres_backend"
+
+
+def test_ingest_runs_invalid_limit_is_422(graph_client):
+    r = graph_client["client"].get(
+        "/api/graph/ingest-runs", params={"limit": 0}, headers=_auth(graph_client["admin_token"])
+    )
+    assert r.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# `anonymization` block on POST /api/graph/ingest (spec §9.2) — additive,
+# optional, validated BEFORE the PG-only repo call, so a malformed block
+# 422s cleanly even on the DuckDB backend.
+# ---------------------------------------------------------------------------
+
+
+def test_ingest_malformed_anonymization_declared_is_422(graph_client):
+    r = graph_client["client"].post(
+        "/api/graph/ingest",
+        json={"anonymization": {"declared": "not-a-bool"}},
+        headers=_auth(graph_client["admin_token"]),
+    )
+    assert r.status_code == 422
+
+
+def test_ingest_malformed_anonymization_scope_count_is_422(graph_client):
+    r = graph_client["client"].post(
+        "/api/graph/ingest",
+        json={"anonymization": {"scopes": {"col_a": {"docs_anonymized": -1}}}},
+        headers=_auth(graph_client["admin_token"]),
+    )
+    assert r.status_code == 422
+
+
+def test_ingest_omitted_anonymization_is_fine_pre_pg(graph_client):
+    """No `anonymization` key at all — the field is optional; the request
+    still validates and only fails past the gate at the PG-only repo call,
+    same as every other bare ingest request against the DuckDB backend."""
+    r = graph_client["client"].post("/api/graph/ingest", json={}, headers=_auth(graph_client["admin_token"]))
+    assert r.status_code == 501, r.text
+
+
+# ---------------------------------------------------------------------------
+# `llm_usage` block on POST /api/graph/ingest (cost-visibility) — additive,
+# optional, strictly typed (same posture as `anonymization` above), validated
+# BEFORE the PG-only repo call, so a malformed block 422s cleanly even on the
+# DuckDB backend.
+# ---------------------------------------------------------------------------
+
+
+def test_ingest_malformed_llm_usage_negative_token_count_is_422(graph_client):
+    r = graph_client["client"].post(
+        "/api/graph/ingest",
+        json={"llm_usage": {"input_tokens": -5}},
+        headers=_auth(graph_client["admin_token"]),
+    )
+    assert r.status_code == 422
+
+
+def test_ingest_malformed_llm_usage_wall_seconds_wrong_type_is_422(graph_client):
+    r = graph_client["client"].post(
+        "/api/graph/ingest",
+        json={"llm_usage": {"wall_seconds": "not-a-number"}},
+        headers=_auth(graph_client["admin_token"]),
+    )
+    assert r.status_code == 422
+
+
+def test_ingest_malformed_llm_usage_models_wrong_type_is_422(graph_client):
+    r = graph_client["client"].post(
+        "/api/graph/ingest",
+        json={"llm_usage": {"models": "claude-sonnet-4"}},  # must be a list, not a bare string
+        headers=_auth(graph_client["admin_token"]),
+    )
+    assert r.status_code == 422
+
+
+def test_ingest_omitted_llm_usage_is_fine_pre_pg(graph_client):
+    """No `llm_usage` key at all — the field is optional; the request still
+    validates and only fails past the gate at the PG-only repo call, same as
+    every other bare ingest request against the DuckDB backend."""
+    r = graph_client["client"].post("/api/graph/ingest", json={}, headers=_auth(graph_client["admin_token"]))
+    assert r.status_code == 501, r.text
+
+
+def test_ingest_well_formed_llm_usage_is_fine_pre_pg(graph_client):
+    r = graph_client["client"].post(
+        "/api/graph/ingest",
+        json={
+            "llm_usage": {
+                "input_tokens": 1000,
+                "output_tokens": 200,
+                "cache_read_input_tokens": 50,
+                "cache_creation_input_tokens": 5,
+                "models": ["claude-sonnet-4"],
+                "documents": 3,
+                "wall_seconds": 4.2,
+            }
+        },
+        headers=_auth(graph_client["admin_token"]),
+    )
+    assert r.status_code == 501, r.text  # cleared validation; fails clean past it, same as every other body
+
+
+# ---------------------------------------------------------------------------
+# anonymize-fail-closed gate: refuse a batch that carries claims for a
+# corpus whose SharePoint scope is anonymize-marked unless the batch's own
+# `anonymization` block declares it. Runs BEFORE the PG-only `graph_repo()`
+# call, keyed off `source_connections` (a DuckDB<->PG frozen pair) — so the
+# whole gate is provable on the DuckDB backend without a real Postgres.
+# ---------------------------------------------------------------------------
+
+
+def _create_sharepoint_connection(client, admin_token, *, name: str, corpus_id: str, anonymize: bool = True) -> None:
+    r = client.post(
+        "/api/admin/source-connections",
+        json={
+            "name": name,
+            "source_type": "sharepoint",
+            "config": {
+                "tenant_id": "tenant-1",
+                "client_id": "client-1",
+                "scopes": [
+                    {
+                        "source_scope_id": "site1!drive1",
+                        "display_path": "Contracts",
+                        "anonymize": anonymize,
+                        "collection_id": corpus_id,
+                    }
+                ],
+            },
+        },
+        headers=_auth(admin_token),
+    )
+    assert r.status_code == 201, r.text
+
+
+def test_ingest_refuses_anonymize_marked_corpus_without_declaration(graph_client):
+    """The report's exact failure mode: a corpus whose SharePoint scope is
+    anonymize=true, ingested with no `anonymization` block at all — refused
+    with a typed reason, itemizing the offending corpus, before the PG-only
+    repo (and therefore any write) is ever reached."""
+    client, token = graph_client["client"], graph_client["admin_token"]
+    _create_sharepoint_connection(client, token, name="sp-gate-1", corpus_id="col_marked")
+
+    r = client.post(
+        "/api/graph/ingest",
+        json={"documents": [{"doc_id": "d1", "corpus_id": "col_marked", "path": "f.md"}]},
+        headers=_auth(token),
+    )
+    assert r.status_code == 403, r.text
+    detail = r.json()["detail"]
+    assert detail["reason"] == "anonymization_not_declared"
+    assert detail["corpus_ids"] == ["col_marked"]
+
+
+def test_ingest_accepts_when_declaration_covers_the_corpus(graph_client):
+    """Same shape, but the batch declares the corpus — the gate must let it
+    through to the PG-only repo call (proven by the 501, not a 403)."""
+    client, token = graph_client["client"], graph_client["admin_token"]
+    _create_sharepoint_connection(client, token, name="sp-gate-2", corpus_id="col_declared")
+
+    r = client.post(
+        "/api/graph/ingest",
+        json={
+            "documents": [{"doc_id": "d1", "corpus_id": "col_declared", "path": "f.md"}],
+            "anonymization": {"declared": True, "scopes": {"col_declared": {"docs_anonymized": 1}}},
+        },
+        headers=_auth(token),
+    )
+    assert r.status_code == 501, r.text
+    assert r.json()["error"] == "requires_postgres_backend"
+
+
+def test_ingest_unmarked_corpus_is_unaffected(graph_client):
+    """No SharePoint connection at all marks this corpus — the gate must be
+    a no-op (proven by the 501 falling through unchanged, exactly like the
+    pre-existing `test_ingest_omitted_anonymization_is_fine_pre_pg`)."""
+    client, token = graph_client["client"], graph_client["admin_token"]
+    r = client.post(
+        "/api/graph/ingest",
+        json={"documents": [{"doc_id": "d1", "corpus_id": "col_unmarked", "path": "f.md"}]},
+        headers=_auth(token),
+    )
+    assert r.status_code == 501, r.text
+
+
+def test_ingest_lookup_failure_refuses_never_falls_through_to_accept(graph_client, monkeypatch):
+    """A broken `source_connections` lookup must not be read as "nothing is
+    marked" — that would silently accept plaintext into a corpus this
+    instance cannot prove is safe. Fails closed: refused, not 501/200."""
+    client, token = graph_client["client"], graph_client["admin_token"]
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("connections table unreadable")
+
+    monkeypatch.setattr("src.repositories.source_connections_repo", _boom)
+
+    r = client.post(
+        "/api/graph/ingest",
+        json={"documents": [{"doc_id": "d1", "corpus_id": "col_x", "path": "f.md"}]},
+        headers=_auth(token),
+    )
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"]["reason"] == "anonymization_check_unavailable"
+
+
+# ---------------------------------------------------------------------------
+# SharePoint source-ACL ingest gate (2026-08-31 plan, Task 5 —
+# connectors/sharepoint/ingest_gate.py) — independent of, and checked
+# alongside, the anonymize-fail-closed gate above. Direct
+# repo writes (never the wizard's HTTP endpoint) so the fixture can seed
+# `excluded_subtrees`/`access_mode`, which `_create_sharepoint_connection`
+# above does not exercise.
+# ---------------------------------------------------------------------------
+
+
+def _seed_sharepoint_scope_with_exclusion(corpus_id: str, *, connection_id: str) -> None:
+    from src.repositories import source_connections_repo
+
+    source_connections_repo().create(
+        id=connection_id,
+        name=f"SP Facts Gate {connection_id}",
+        source_type="sharepoint",
+        config={
+            "tenant_id": "tenant-1",
+            "client_id": "client-1",
+            "scopes": [
+                {
+                    "source_scope_id": "root-1",
+                    "display_path": "Site/Documents",
+                    "anonymize": False,
+                    "collection_id": corpus_id,
+                    "drive_id": "d1",
+                    "access_mode": "mirrored",
+                    "excluded_subtrees": [
+                        {
+                            "item_id": "X",
+                            "path": "Secret",
+                            "rel_path": "Secret",
+                            "kind": "folder",
+                            "detected_at": "2026-08-31T00:00:00+00:00",
+                        }
+                    ],
+                }
+            ],
+        },
+    )
+
+
+def test_ingest_refuses_a_document_under_an_excluded_sharepoint_subtree(graph_client, monkeypatch):
+    """The fact-graph ingest gate independently enforces the same
+    SharePoint source-ACL exclusions the upload endpoint does — a producer
+    that batches claims straight from crawl metadata cannot land them for
+    content Agnes has already excluded, even if it skipped the upload."""
+    monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
+    client, token = graph_client["client"], graph_client["admin_token"]
+    _seed_sharepoint_scope_with_exclusion("col_gate_1", connection_id="conn-facts-gate-1")
+
+    r = client.post(
+        "/api/graph/ingest",
+        json={"documents": [{"doc_id": "d1", "corpus_id": "col_gate_1", "path": "Secret/contract.docx"}]},
+        headers=_auth(token),
+    )
+    assert r.status_code == 403, r.text
+    detail = r.json()["detail"]
+    assert detail["error"] == "source_acl_excluded_documents"
+    assert detail["items"] == [{"doc_id": "d1", "reason": "source_acl_excluded"}]
+
+
+def test_ingest_allows_a_document_outside_the_excluded_subtree(graph_client, monkeypatch):
+    monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
+    client, token = graph_client["client"], graph_client["admin_token"]
+    _seed_sharepoint_scope_with_exclusion("col_gate_2", connection_id="conn-facts-gate-2")
+
+    r = client.post(
+        "/api/graph/ingest",
+        json={"documents": [{"doc_id": "d1", "corpus_id": "col_gate_2", "path": "open/notes.md"}]},
+        headers=_auth(token),
+    )
+    assert r.status_code == 501, r.text  # cleared this gate; PG-only repo fails clean past it
+    assert r.json()["error"] == "requires_postgres_backend"
+
+
+def test_ingest_source_acl_gate_is_a_noop_when_sharepoint_is_off(graph_client):
+    """Same excluded-subtree config, but the feature flag stays off — the
+    gate must be a strict no-op (proven by the 501 falling through
+    unchanged, exactly like the pre-existing anonymize/producer no-op
+    tests above)."""
+    client, token = graph_client["client"], graph_client["admin_token"]
+    _seed_sharepoint_scope_with_exclusion("col_gate_3", connection_id="conn-facts-gate-3")
+
+    r = client.post(
+        "/api/graph/ingest",
+        json={"documents": [{"doc_id": "d1", "corpus_id": "col_gate_3", "path": "Secret/contract.docx"}]},
+        headers=_auth(token),
+    )
+    assert r.status_code == 501, r.text

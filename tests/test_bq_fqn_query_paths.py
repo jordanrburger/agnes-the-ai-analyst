@@ -344,18 +344,19 @@ class TestRewriterKeywordNamedTableIsOnlyRewrittenInTableRefPositions:
 
         assert sql == "SELECT * FROM /* the fact table */ `proj.ds.tbl`"
 
-    def test_non_keyword_name_keeps_substitute_everywhere_behaviour(self):
-        """Scope guard: the positional anchor applies ONLY to names that are
-        reserved SQL keywords. A normal name keeps the long-standing
-        documented behaviour (rewritten wherever the word appears), so this
-        change cannot regress the working path."""
+    def test_non_keyword_name_rewrites_table_and_qualifier_positions_only(self):
+        """A normal name is rewritten where the parser finds a table reference
+        or a ``name.column`` qualifier, never where it is a column of the
+        same name. (This pinned substitute-everywhere until the rewrite
+        started asking sqlglot for the syntactic role — the column half was
+        the residual bug the rewriter's docstring used to list.)"""
         sql = _rewrite_bq_table_refs_to_native(
-            "SELECT orders FROM orders WHERE orders > 1",
+            "SELECT orders, orders.id FROM orders WHERE orders > 1",
             [("orders", "ds", "tbl")],
             "proj",
         )
 
-        assert sql == "SELECT `proj.ds.tbl` FROM `proj.ds.tbl` WHERE `proj.ds.tbl` > 1"
+        assert sql == "SELECT orders, `proj.ds.tbl`.id FROM `proj.ds.tbl` WHERE orders > 1"
 
     def test_keyword_and_normal_names_share_one_pass(self):
         """Both classes go through the SAME single-pass alternation, so the

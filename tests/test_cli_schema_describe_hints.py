@@ -8,10 +8,9 @@ generic message verbatim.
 
 from unittest.mock import patch
 
-from typer.testing import CliRunner
-
 from cli.main import app
 from cli.v2_client import V2ClientError
+from tests._cli import CliRunner
 
 
 def _hint(table_id: str) -> str:

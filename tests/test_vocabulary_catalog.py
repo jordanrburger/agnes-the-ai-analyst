@@ -271,7 +271,6 @@ _JINJA_FILES = {
     "app/web/templates/agents.html",
     "app/web/templates/chats.html",
     "app/web/templates/activity_center.html",
-    "app/web/templates/catalog_package_detail.html",
     "app/web/templates/marketplace_plugin_detail.html",
 }
 
@@ -282,19 +281,6 @@ def _auth(token: str) -> dict:
 
 def _enable_chat(app):
     app.state.chat_config = SimpleNamespace(enabled=True)
-
-
-def _make_package_slug(client, admin_headers) -> str:
-    """A real data package the admin can open directly (god-mode bypasses
-    the grant check), so `/catalog/p/{slug}` renders the full detail page."""
-    slug = "vocabulary-catalog-subject"
-    resp = client.post(
-        "/api/admin/data-packages",
-        headers=admin_headers,
-        json={"name": "Vocabulary catalog subject", "slug": slug},
-    )
-    assert resp.status_code in (201, 409), resp.text
-    return slug
 
 
 def _seed_library_rows(client, admin_headers, everyone_group_id: str) -> None:
@@ -349,8 +335,9 @@ def _seed_library_rows(client, admin_headers, everyone_group_id: str) -> None:
 
 
 def _make_unagented_session(app, *, user_email: str) -> str:
-    """A chat session with no `agent_id`, so chats.html's Agent column falls
-    back to the "Default agent" label (app/web/router.py:11163)."""
+    """A chat session with no `agent_id`, so chats.html's Agent column reads
+    it as the DEFAULT agent's and labels it with the instance's short brand
+    (see the `agent_kind == "default"` branch of the /chats route)."""
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface
     from src.db import get_system_db
@@ -515,11 +502,6 @@ def rendered(tmp_path, monkeypatch, seeded_app):
     assert r.status_code == 200, r.text
     _add("app/web/templates/activity_center.html", r.text)
 
-    slug = _make_package_slug(client, admin)
-    r = client.get(f"/catalog/p/{slug}", headers=admin)
-    assert r.status_code == 200, r.text
-    _add("app/web/templates/catalog_package_detail.html", r.text)
-
     r = client.get("/marketplace/curated/vocab-test/does-not-exist", headers=admin)
     assert r.status_code == 200, r.text
     _add("app/web/templates/marketplace_plugin_detail.html", r.text)
@@ -545,6 +527,15 @@ def _brand() -> str:
     return get_instance_brand()
 
 
+def _brand_short() -> str:
+    """The instance's SHORT brand — what the conversation list calls the
+    default agent (its own row is literally named "Default", which answers
+    "who am I talking to" with the mechanism)."""
+    from app.instance_config import get_instance_brand_short
+
+    return get_instance_brand_short()
+
+
 def _escape_collapsing_whitespace(literal: str) -> str:
     """`re.escape`, but any run of whitespace in the literal becomes `\\s+`.
 
@@ -557,8 +548,8 @@ def _escape_collapsing_whitespace(literal: str) -> str:
 
 
 def _pattern(text: str) -> re.Pattern:
-    """Turn a catalog string into a regex: `{brand}` becomes the real
-    instance brand (known and stable within a test run), every other
+    """Turn a catalog string into a regex: `{brand}` / `{brand_short}` become
+    the real instance brand (known and stable within a test run), every other
     `{var}` becomes a wildcard (its value is runtime data — a session id,
     a first name, a count — that this test has no reason to predict)."""
     brand = _brand()
@@ -570,6 +561,8 @@ def _pattern(text: str) -> re.Pattern:
             out.append(_escape_collapsing_whitespace(part))
         elif m.group(1) == "brand":
             out.append(_escape_collapsing_whitespace(brand))
+        elif m.group(1) == "brand_short":
+            out.append(_escape_collapsing_whitespace(_brand_short()))
         else:
             out.append(r".*?")
     return re.compile("".join(out), re.DOTALL)
@@ -726,7 +719,7 @@ def _js_source_for(file: str, repo_root: Path) -> list[str]:
     `js: true` claim."""
     source_path = repo_root / file
     text = source_path.read_text(encoding="utf-8", errors="replace")
-    if file.endswith(".js"):
+    if file.endswith((".js", ".ts", ".tsx")):
         return [text]
     return _SCRIPT_BLOCK_RE.findall(text)
 

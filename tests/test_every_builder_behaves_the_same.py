@@ -106,7 +106,10 @@ def test_a_turn_in_flight_can_be_got_out_of(name):
     ``BuilderShell.turn``, so every one of them CAN abort; four of the five
     simply never offered it, leaving a spinner and no way back."""
     src = BUILDERS[name].read_text(encoding="utf-8")
-    assert "stoppable: true," in src, f"{name}: a turn in flight cannot be stopped"
+    # The composer's `busy` state is the one that shows Stop (it used to take
+    # a separate `stoppable` flag, which a page could forget).
+    assert "convBusy ? 'busy'" in src, f"{name}: a turn in flight cannot be stopped"
+    assert "stoppable" not in src, f"{name}: still passes the retired `stoppable` option"
     assert "data-ag-stop" in src, f"{name}: nothing answers the Stop button"
     assert "BuilderShell.abortTurn()" in src, f"{name}: Stop does not abort the turn"
 
@@ -130,3 +133,19 @@ def test_the_pane_says_what_the_thing_is(name):
     src = BUILDERS[name].read_text(encoding="utf-8")
     assert "about:" in src, f"{name}: the conversation never explains what it is building"
     assert "BuilderShell.about({" in src, f"{name}: rolls its own explainer instead of the shared one"
+
+
+@pytest.mark.parametrize("name", sorted(BUILDERS))
+def test_replies_render_as_markdown_and_the_authors_words_do_not(name):
+    """The assistant's replies read the same on every builder as in /chat —
+    headings, lists, code through the one sanitizer — and the author's own
+    rows stay the text they typed. One helper decides which is which, so a
+    page cannot render one pane's replies raw and another's as markdown."""
+    src = BUILDERS[name].read_text(encoding="utf-8")
+    assert "BuilderShell.replies(" in src, f"{name}: its replies are rendered as raw escaped text"
+
+
+def test_the_replies_helper_marks_assistant_rows_only(shell):
+    body = shell.split("function replies(rows) {")[1].split("\n  }")[0]
+    assert "m.role === 'assistant' ? Object.assign({ markdown: true }, m) : m" in body
+    assert "replies: replies," in shell

@@ -11,9 +11,9 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -188,6 +188,104 @@ def test_deploy_default():
     assert "abc123" in result.stdout
     assert mock_post.call_args.args[0] == "/api/data-apps/sapp/deploy"
     assert mock_post.call_args.kwargs["json"] == {}
+
+
+def test_deploy_202_still_starting_is_success_with_a_hint():
+    fake = _mock_response(202, {"state": "deploying", "ready": False, "deployed_sha": "abc123"})
+    with patch("cli.commands.data_apps.api_post", return_value=fake):
+        result = runner.invoke(app, ["app", "deploy", "sapp"])
+    assert result.exit_code == 0, result.output
+    assert "deploying" in result.stdout
+    assert "--wait" in result.stdout
+
+
+def test_deploy_app_failed_to_start_is_a_failure():
+    fake = _mock_response(502, {"detail": {"error": "app_failed_to_start", "state": "error"}})
+    with patch("cli.commands.data_apps.api_post", return_value=fake):
+        result = runner.invoke(app, ["app", "deploy", "sapp"])
+    assert result.exit_code == 1
+    output = result.output + str(result.stderr_bytes or b"")
+    assert "did not start" in output
+    assert "agnes app logs" in output
+
+
+def test_deploy_wait_polls_readiness_until_running():
+    post = _mock_response(202, {"state": "deploying", "ready": False, "deployed_sha": "abc123"})
+    polls = [
+        _mock_response(200, {"state": "deploying", "ready": False}),
+        _mock_response(200, {"state": "running", "ready": True}),
+    ]
+    with (
+        patch("cli.commands.data_apps.api_post", return_value=post),
+        patch("cli.commands.data_apps.api_get", side_effect=polls) as mock_get,
+        patch("cli.commands.data_apps.time.sleep"),
+    ):
+        result = runner.invoke(app, ["app", "deploy", "sapp", "--wait"])
+    assert result.exit_code == 0, result.output
+    assert mock_get.call_args.args[0] == "/api/data-apps/sapp/readiness"
+    assert "running" in result.stdout
+
+
+def test_deploy_wait_fails_when_the_app_lands_in_error():
+    post = _mock_response(202, {"state": "deploying", "ready": False, "deployed_sha": "abc123"})
+    poll = _mock_response(200, {"state": "error", "ready": False})
+    with (
+        patch("cli.commands.data_apps.api_post", return_value=post),
+        patch("cli.commands.data_apps.api_get", return_value=poll),
+        patch("cli.commands.data_apps.time.sleep"),
+    ):
+        result = runner.invoke(app, ["app", "deploy", "sapp", "--wait"])
+    assert result.exit_code == 1
+    assert "agnes app logs" in (result.output + str(result.stderr_bytes or b""))
+
+
+def test_deploy_wait_times_out_nonzero():
+    post = _mock_response(202, {"state": "deploying", "ready": False, "deployed_sha": "abc123"})
+    poll = _mock_response(200, {"state": "deploying", "ready": False})
+    clock = iter([0, 1, 2, 10_000, 10_001])
+    with (
+        patch("cli.commands.data_apps.api_post", return_value=post),
+        patch("cli.commands.data_apps.api_get", return_value=poll),
+        patch("cli.commands.data_apps.time.sleep"),
+        patch("cli.commands.data_apps.time.monotonic", side_effect=lambda: next(clock)),
+    ):
+        result = runner.invoke(app, ["app", "deploy", "sapp", "--wait"])
+    assert result.exit_code == 1
+    assert "still starting" in (result.output + str(result.stderr_bytes or b""))
+
+
+def test_deploy_request_outlives_the_server_side_wait():
+    post = _mock_response(200, {"state": "running", "ready": True, "deployed_sha": "abc123"})
+    with patch("cli.commands.data_apps.api_post", return_value=post) as mock_post:
+        result = runner.invoke(app, ["app", "deploy", "sapp"])
+    assert result.exit_code == 0, result.output
+    assert mock_post.call_args.kwargs["timeout"] >= 120 + 30
+
+
+def test_deploy_wait_clock_starts_before_the_deploy_request():
+    post = _mock_response(202, {"state": "deploying", "ready": False, "deployed_sha": "abc123"})
+    poll = _mock_response(200, {"state": "deploying", "ready": False})
+    clock = iter([0, 500, 501])
+    with (
+        patch("cli.commands.data_apps.api_post", return_value=post),
+        patch("cli.commands.data_apps.api_get", return_value=poll) as mock_get,
+        patch("cli.commands.data_apps.time.sleep"),
+        patch("cli.commands.data_apps.time.monotonic", side_effect=lambda: next(clock)),
+    ):
+        result = runner.invoke(app, ["app", "deploy", "sapp", "--wait"])
+    assert result.exit_code == 1
+    mock_get.assert_not_called()
+
+
+def test_deploy_wait_is_a_noop_when_the_deploy_is_already_running():
+    post = _mock_response(200, {"state": "running", "ready": True, "deployed_sha": "abc123"})
+    with (
+        patch("cli.commands.data_apps.api_post", return_value=post),
+        patch("cli.commands.data_apps.api_get") as mock_get,
+    ):
+        result = runner.invoke(app, ["app", "deploy", "sapp", "--wait"])
+    assert result.exit_code == 0, result.output
+    mock_get.assert_not_called()
 
 
 def test_deploy_with_sha():
@@ -1387,3 +1485,55 @@ def test_tables_delete_without_yes_prompts():
         result = runner.invoke(app, ["app", "tables", "delete", "demo", "answers"], input="n\n")
     assert result.exit_code != 0
     mock_delete.assert_not_called()
+
+
+def test_share_broad_share_with_row_policy_packages_prints_the_server_hint():
+    groups = _mock_response(200, _SHARE_GROUPS)
+    put_resp = _mock_response(
+        409,
+        {
+            "detail": {
+                "error": "broad_share_needs_confirmation",
+                "data_package_ids": ["pkg_sales", "pkg_kpi"],
+                "rls_package_ids": ["pkg_sales"],
+                "hint": (
+                    "This app is shared broadly while still in 'owner' data identity. "
+                    "Row-level access policies apply to: pkg_sales. "
+                    "Resend with confirm_broad_share=true to share anyway."
+                ),
+            }
+        },
+    )
+    with (
+        patch("cli.commands.data_apps.api_get", return_value=groups),
+        patch("cli.commands.data_apps.api_put", return_value=put_resp),
+    ):
+        result = runner.invoke(app, ["app", "share", "kbc-x", "--group", "analysts"])
+    assert result.exit_code != 0
+    output = result.output + str(result.stderr_bytes or b"")
+    assert "pkg_sales" in output
+    assert "--confirm-broad-share" in output
+    assert "confirm_broad_share=true" not in output
+
+
+def test_show_prefers_the_friendly_state_label():
+    fake = _mock_response(
+        200,
+        {"slug": "sapp", "name": "S", "state": "created", "state_label": "not deployed", "url": "/apps/sapp/"},
+    )
+    with patch("cli.commands.data_apps.api_get", return_value=fake):
+        result = runner.invoke(app, ["app", "show", "sapp"])
+    assert result.exit_code == 0
+    assert "not deployed" in result.stdout
+
+
+def test_list_shows_not_deployed_for_a_never_deployed_app():
+    fake = _mock_response(
+        200,
+        [{"slug": "sapp", "name": "S", "state": "created", "state_label": "not deployed", "url": "/apps/sapp/"}],
+    )
+    with patch("cli.commands.data_apps.api_get", return_value=fake):
+        result = runner.invoke(app, ["app", "list"])
+    assert result.exit_code == 0
+    assert "not deployed" in result.stdout
+    assert "created" not in result.stdout

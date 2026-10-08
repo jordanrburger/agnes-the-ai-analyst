@@ -17,7 +17,7 @@ commit per task), passed by the parent.
 ## Procedure
 
 1. **Order.** Topologically sort tasks by `depends_on`. The `migration_task_id`
-   (if any) is applied **LAST** — the `SCHEMA_VERSION` ladder is serial, so a
+   (if any) is applied **LAST** — the Alembic `down_revision` chain is serial, so a
    migration must land after all other schema-touching work.
 2. **Bring in each task** in order. For each worktree, apply its commits to the
    target branch (e.g. `git cherry-pick <range>` or `git merge --no-ff` the task
@@ -32,11 +32,10 @@ commit per task), passed by the parent.
    -> STOP, leave the tree clean (abort the cherry-pick/merge), and report which
    two tasks collided and on which file — the decomposer should have coupled them.
    Do NOT force a resolution you are unsure about.
-5. **Verify.** After integration, run `.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q`
-   once, plus `--lane impacted` for the integrated diff. Report both results and
-   the lane line each printed. The full suite runs in CI on the push — reach for
-   it locally only if integration touched a merge magnet (`src/db.py`,
-   `tests/conftest.py`, `app/main.py`).
+5. **Verify.** After integration, run `.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`
+   once for the integrated diff. Report the result and the lane line it printed;
+   if the diff is too broad to target, report that stop instead of overriding it.
+   CI runs the full suite for such a diff, merge magnets included.
 
 ## Output
 

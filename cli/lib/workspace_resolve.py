@@ -24,16 +24,35 @@ from cli.config import get_workspace_root
 
 
 def is_workspace_shaped(p: Path) -> bool:
-    """True when ``p`` looks like an Agnes workspace: the init sentinel,
-    a local analytics DuckDB, or a parquet tree."""
     try:
         return (
             (p / ".claude" / "init-complete").exists()
+            or _has_workspace_manifest(p)
             or (p / "user" / "duckdb" / "analytics.duckdb").exists()
             or (p / "server" / "parquet").is_dir()
         )
     except OSError:
         return False
+
+
+def _has_workspace_manifest(p: Path) -> bool:
+    if not (p / ".agnes" / "workspace.json").exists():
+        return False
+    return p.resolve() != Path.home().resolve()
+
+
+def workspace_containing(path: Path) -> Path | None:
+    try:
+        start = path.resolve()
+    except OSError:
+        return None
+    home = Path.home().resolve()
+    for candidate in (start, *start.parents):
+        if candidate == home:
+            return None
+        if _has_workspace_manifest(candidate) or (candidate / ".claude" / "init-complete").exists():
+            return candidate
+    return None
 
 
 def workspace_anchor() -> Optional[Path]:
@@ -56,6 +75,15 @@ def workspace_anchor() -> Optional[Path]:
 
 
 def resolve_data_workspace() -> Optional[Path]:
+    workspace = _resolve_data_workspace_unchecked()
+    if workspace is not None:
+        from cli.profile import check_workspace_binding
+
+        check_workspace_binding(workspace)
+    return workspace
+
+
+def _resolve_data_workspace_unchecked() -> Path | None:
     # `if env_dir:` — an EMPTY `AGNES_LOCAL_DIR` falls through to the chain
     # below rather than meaning cwd, which the old inline
     # `Path(os.environ.get("AGNES_LOCAL_DIR", ".")).resolve()` did via

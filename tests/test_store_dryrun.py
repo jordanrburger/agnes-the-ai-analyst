@@ -262,7 +262,7 @@ class TestDryRunBanned:
 class TestDryRunFailClosed:
     """The three-state guardrail matrix must match the real create path.
 
-    enabled=False           → publication hinges on inline alone (safe).
+    enabled=False           → artifact hinges on inline alone (safe).
     enabled=True, ready=True → LLM verdict decides (covered above).
     enabled=True, ready=False→ fail-CLOSED: real path holds at "pending"
                                with no LLM review, so a dry-run must report

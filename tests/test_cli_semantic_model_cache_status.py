@@ -9,10 +9,10 @@ import json
 from unittest.mock import MagicMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
 from src.semantic.cache_render import render_semantic_cache
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

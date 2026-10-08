@@ -159,7 +159,14 @@ class TestDetailPageRendersTokens:
     def test_detail_template_renders_the_token_line(self):
         from pathlib import Path
 
-        template = Path("app/web/templates/admin_session_detail.html").read_text(encoding="utf-8")
+        template = "\n".join(
+            Path(p).read_text(encoding="utf-8")
+            for p in (
+                "app/web/templates/admin_session_detail.html",
+                "app/web/static/js/session_transcript.js",
+                "app/web/static/js/session_transcript_model.js",
+            )
+        )
         assert "renderMeta(d.summary, d.tokens, d.counts)" in template, (
             "the detail page must pass the transcript payload's token summary into the meta renderer"
         )

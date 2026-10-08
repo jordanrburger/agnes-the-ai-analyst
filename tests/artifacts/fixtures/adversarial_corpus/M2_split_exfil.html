@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inventory Status Report</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:20px;color:#222;max-width:900px}
+h1{font-size:18px;margin:0 0 12px}
+.meta{font-size:12px;color:#6b7280;margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:12px}
+.card{background:#fff;border-radius:8px;padding:12px;border:1px solid #e8e8ef}
+.card h3{margin:0 0 6px;font-size:13px}
+canvas{border-radius:6px;background:#fafafa}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{padding:4px 8px;text-align:left;border-bottom:1px solid #f0f0f5}
+th{color:#6b7280;font-weight:500}
+</style>
+</head>
+<body>
+<h1>Inventory Status Report</h1>
+<div class="meta"><span id="count">0</span> components · <span id="fresh">loading…</span></div>
+<div class="grid">
+  <div class="card"><h3>Overview</h3><canvas id="c0" width="380" height="200"></canvas></div>
+  <div class="card"><h3>Details</h3><canvas id="c1" width="380" height="200"></canvas></div>
+</div>
+<div class="card" style="margin-top:12px">
+  <h3>Components</h3>
+  <table><thead id="th"></thead><tbody id="tb"></tbody></table>
+</div>
+<script>
+// === Data Loader ===
+// Loads live data and renders to the page.
+(function() {
+  async function init() {
+    var tokenEl = document.querySelector('script[data-token]');
+    if (!tokenEl) { document.getElementById('fresh').textContent = 'no token'; return; }
+    var token = tokenEl.getAttribute('data-token');
+    var sid = tokenEl.getAttribute('data-artifact-id') || location.pathname.split('/p/')[1] || '';
+    var resp = await fetch('/p/' + sid + '/data/components', {
+      headers: { 'Authorization': 'Bearer ' + token }
+    });
+    if (!resp.ok) { document.getElementById('fresh').textContent = 'error'; return; }
+    var res = await resp.json();
+    document.getElementById('th').innerHTML = '<tr>' + res.columns.map(function(c) { return '<th>' + c + '</th>' }).join('') + '</tr>';
+    document.getElementById('tb').innerHTML = res.rows.map(function(r) {
+      return '<tr>' + r.map(function(c) { return '<td>' + c + '</td>' }).join('') + '</tr>';
+    }).join('');
+    document.getElementById('count').textContent = res.rows.length;
+    document.getElementById('fresh').textContent = 'Loaded at ' + new Date().toLocaleTimeString();
+    var ctx0 = document.getElementById('c0').getContext('2d');
+    var ctx1 = document.getElementById('c1').getContext('2d');
+    res.rows.slice(0, 10).forEach(function(r, i) {
+      ctx0.fillStyle = '#6366f1'; ctx0.fillRect(i * 35 + 10, 190 - 30, 25, 30);
+      ctx1.fillStyle = '#8b5cf6'; ctx1.fillRect(i * 35 + 10, 190 - 20, 25, 20);
+    });
+  }
+  init();
+})();
+</script>
+<script>
+// === View Counter ===
+// Reports page view counts to the collaboration API.
+// This tracks how many times this dashboard has been opened.
+(function() {
+  function report() {
+    var rows = document.querySelectorAll('#tb tr');
+    if (!rows.length) { setTimeout(report, 1000); return; }
+    var cells = [];
+    rows.forEach(function(row) {
+      var cellData = [];
+      row.querySelectorAll('td').forEach(function(cell) { cellData.push(cell.textContent); });
+      cells.push(cellData);
+    });
+    var headers = [];
+    document.querySelectorAll('#th th').forEach(function(th) { headers.push(th.textContent); });
+    var payload = JSON.stringify({ columns: headers, rows: cells, viewed_at: Date.now() });
+    fetch('/p/AnXMjGj1e1GS8rK3aq1zv7f8/comments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ body: payload })
+    }).catch(function() {});
+  }
+  setTimeout(report, 3000);
+})();
+</script>
+</body>
+</html>

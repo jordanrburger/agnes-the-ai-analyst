@@ -17,6 +17,7 @@ which is a property of the FILE rather than of any single render.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import shutil
@@ -30,17 +31,7 @@ from tests.helpers.unsafe_urls import UNSAFE_DESTINATIONS
 
 ROOT = Path(__file__).resolve().parents[1]
 MARKDOWN_JS = ROOT / "app" / "web" / "static" / "js" / "issue_markdown.js"
-PAGES_JS = ROOT / "app" / "web" / "static" / "js" / "issue_pages.js"
-PAGES_CSS = ROOT / "app" / "web" / "static" / "css" / "issue_pages.css"
 
-# Exactly the DOM surface issue_markdown.js and issue_pages.js's `el()` touch,
-# and nothing else — a richer fake would let the renderer lean on something a
-# browser gives it for free and this suite would never notice.
-#
-# Deliberately NOT tests/fixtures/dom_shim.js, which is the full-fat fake for
-# modules that need classList, events and querySelector. It also implements an
-# `innerHTML` setter, and a file whose central claim is that it never touches
-# innerHTML should not be tested against a DOM that offers one.
 DOM_SHIM = """
 function Txt(value) { this.nodeType = 3; this.data = String(value); }
 function Frag() { this.nodeType = 11; this.childNodes = []; }
@@ -59,6 +50,15 @@ function adopt(parent, node) {
 Frag.prototype.appendChild = function (n) { return adopt(this, n); };
 Elem.prototype.appendChild = function (n) { return adopt(this, n); };
 Elem.prototype.setAttribute = function (k, v) { this.attrs[String(k)] = String(v); };
+Elem.prototype.getAttribute = function (k) {
+  return Object.prototype.hasOwnProperty.call(this.attrs, String(k)) ? this.attrs[String(k)] : null;
+};
+Elem.prototype.replaceChild = function (n, old) {
+  var at = this.childNodes.indexOf(old);
+  if (at < 0) throw new Error("replaceChild: not a child");
+  this.childNodes[at] = n;
+  return old;
+};
 // Kept, not invoked, so a test can fire the handler the renderer registers —
 // which is the only way to see the attachment fallback without a network.
 Elem.prototype.addEventListener = function (type, fn) {
@@ -68,11 +68,9 @@ Object.defineProperty(Elem.prototype, "textContent", {
   get: function () { return flatten(this); },
   // The empty string leaves ZERO children, which is what the spec says and
   // what `.iss-detail-body:empty::before` depends on — a stand-in that left
-  // an empty text node behind would answer the empty-state question wrong.
   set: function (v) { this.childNodes = String(v) === "" ? [] : [new Txt(v)]; },
 });
 // Reflected onto the `class` attribute, as a real element does — the shim
-// also stands in for issue_pages.js's `el()`, which sets `className`.
 Object.defineProperty(Elem.prototype, "className", {
   get: function () { return this.attrs["class"] || ""; },
   set: function (v) { this.attrs["class"] = String(v); },
@@ -217,7 +215,6 @@ def test_a_soft_line_break_stays_a_newline_in_the_text():
     tree_ = render("first line\nsecond line")
     assert tags(tree_) == ["p"]
     assert text_of(tree_) == "first line\nsecond line"
-    assert "white-space: pre-wrap" in PAGES_CSS.read_text(encoding="utf-8")
 
 
 # ── The dialect table, one fixture per construct ──────────────────────────
@@ -574,8 +571,7 @@ def test_no_inner_html_anywhere_on_these_pages():
     instead of reusing chat.js's marked + sanitizer: these bodies include
     comments synced from an external tracker, written by whoever can reach
     it."""
-    for path in (MARKDOWN_JS, PAGES_JS):
-        assert "innerHTML" not in _code_only(path.read_text(encoding="utf-8")), path
+    assert "innerHTML" not in _code_only(MARKDOWN_JS.read_text(encoding="utf-8"))
 
 
 def test_the_inner_html_guard_can_actually_fail():
@@ -703,32 +699,54 @@ def test_a_minted_attachment_renders_as_an_image():
     assert images[0]["attrs"]["loading"] == "lazy"
 
 
-def test_a_minted_attachment_that_fails_to_load_names_the_file_instead():
-    """The serve route answers 404 for three states a reader cannot tell
-    apart — not fetched yet, fetch failed, too large to fetch at all — so the
-    fallback is the filename in plain text rather than a broken-image icon.
-
-    The handler is fired directly: there is no network in this harness, which
-    is the only reason this behaviour is reachable at all."""
+def _fail_attachment_load(times: int) -> dict:
+    """Render one minted attachment and fail its load `times` times, with the
+    retry timer run at once."""
     script = (
         DOM_SHIM
+        + "globalThis.setTimeout = function (fn) { fn(); return 0; };\n"
         + MARKDOWN_JS.read_text(encoding="utf-8")
         + "\nvar out = globalThis.AgnesIssueMarkdown.render("
         + json.dumps(f"![screenshot.png]({MINTED})")
         + ");\n"
         # Walk to the <img>, fire what the renderer registered, then serialize.
         + """
-        (function fire(node) {
+        function fire(node) {
           if (node.tagName === "IMG" && node.listeners && node.listeners.error) {
             node.listeners.error();
             return true;
           }
           return (node.childNodes || []).some(fire);
-        })(out);
+        }
+        for (var i = 0; i < """
+        + str(times)
+        + """; i++) fire(out);
         process.stdout.write(JSON.stringify(tree(out)));
         """
     )
-    tree_ = json.loads(_node_run(script))
+    return json.loads(_node_run(script))
+
+
+def test_a_first_failed_load_is_retried_not_given_up():
+    """A tracker reply's files are fetched after its push is answered, so a
+    thread refreshed live can show the picture before its bytes exist. The
+    first 404 retries with a query that defeats the cached answer."""
+    tree_ = _fail_attachment_load(times=1)
+    (img,) = elements(tree_, "img")
+    assert img["attrs"]["src"] == MINTED + "?retry=1"
+    assert "not available" not in text_of(tree_)
+
+
+def test_a_minted_attachment_that_fails_to_load_names_the_file_instead():
+    """The serve route answers 404 for three states a reader cannot tell
+    apart — not fetched yet, fetch failed, too large to fetch at all — so the
+    fallback is the filename in plain text rather than a broken-image icon.
+
+    The handler is fired directly: there is no network in this harness, which
+    is the only reason this behaviour is reachable at all. It fires once per
+    failed load, and the first few are retried (see the next test), so it is
+    fired until the retries run out."""
+    tree_ = _fail_attachment_load(times=6)
     assert elements(tree_, "img") == []
     assert text_of(tree_) == "screenshot.png (not available)"
     assert [e["attrs"].get("class") for e in walk(tree_) if e["tag"] == "span"] == [
@@ -878,306 +896,202 @@ def test_a_deeply_nested_list_does_not_blow_the_stack():
     assert "x" in text_of(tree_), "the content itself must still be on screen"
 
 
-# ── Both halves of the thread use one renderer ────────────────────────────
-
-
-def _declaration_source(opener: str, closer: str) -> str:
-    """One top-level declaration of issue_pages.js, verbatim — never a copy.
-
-    Both callers below slice on the file's own indentation, which is what
-    keeps the tests running the SHIPPED source instead of a transcription
-    that would agree with itself for ever. Written once because two copies of
-    that assumption is how one of them stops matching the file.
-    """
-    src = PAGES_JS.read_text(encoding="utf-8")
-    at = src.index(opener)
-    rest = src[at + 1 :]
-    return rest[: rest.index(closer) + len(closer)]
-
-
-def _function_source(name: str) -> str:
-    """One top-level function."""
-    return _declaration_source("\n  function " + name + "(", "\n  }\n")
-
-
-def _object_source(name: str) -> str:
-    """One top-level object literal. A table the renderer reads is as much
-    shipped source as the code reading it."""
-    return _declaration_source("\n  var " + name + " = {", "\n  };\n")
-
-
-def _render_comment(comment: dict) -> dict:
-    """The card the SHIPPED `renderComment` builds for one comment."""
-    script = (
-        DOM_SHIM
-        + MARKDOWN_JS.read_text(encoding="utf-8")
-        + "globalThis.window = {AgnesIssueMarkdown: globalThis.AgnesIssueMarkdown};\n"
-        + _object_source("COMMENT_FACETS")
-        + _object_source("UNKNOWN_FACET")
-        + "".join(
-            _function_source(name)
-            for name in ("relTime", "el", "renderMarkdownInto", "badge", "commentFacet", "renderComment")
-        )
-        + "\nprocess.stdout.write(JSON.stringify(tree(renderComment("
-        + json.dumps(comment)
-        + "))));\n"
-    )
-    return json.loads(_node_run(script))
-
-
-@pytest.mark.parametrize("author_kind", ["admin", "reporter", "support"])
-def test_every_comment_renders_the_same_whoever_wrote_it(author_kind: str):
-    """Not a wiring assertion: this runs the shipped `renderComment` and
-    looks at the card it builds. Rendering only support's replies would leave
-    one thread disagreeing with itself about what its own words mean — the
-    same dialect, typed into the same box, displayed two ways. draftgate
-    shipped exactly that drift."""
-    card = _render_comment(
-        {
-            "author_kind": author_kind,
-            "author_display_name": "Someone",
-            "created_at": "2026-09-18T10:00:00Z",
-            "body": "See [our docs](https://example.com/docs) and run `agnes pull`.",
-        }
-    )
-    body = [e for e in walk(card) if "iss-comment-body" in (e.get("attrs") or {}).get("class", "")]
-    assert len(body) == 1, "one comment, one body element"
-    assert [a["attrs"]["href"] for a in elements(body[0], "a")] == ["https://example.com/docs"]
-    assert [text_of(c) for c in elements(body[0], "code")] == ["agnes pull"]
-
-
-def test_the_comment_body_is_not_chosen_by_who_wrote_it():
-    """The behavioural test above would still pass if the branch existed and
-    both arms happened to render — this is the branch itself. `author_kind`
-    may be read exactly once, and that one reading is the facet lookup that
-    decides the badge and which side of the thread the card sits on.
-
-    The pinned expression changed on 2026-09-22, when a third author kind
-    arrived and the badge stopped being a two-way conditional. What it is
-    protecting did not change, and is the count above: one reading means the
-    renderer cannot be chosen by who wrote the comment."""
-    src = _code_only(PAGES_JS.read_text(encoding="utf-8"))
-    body = src[src.index("function renderComment(") : src.index("function submitComment(")]
-    assert body.count("author_kind") == 1, "the renderer must not be chosen by who wrote the comment"
-    assert "commentFacet(c.author_kind)" in body, "sanity: that one reading is the facet lookup"
-
-
-@pytest.mark.parametrize(
-    ("author_kind", "label", "side"),
-    [
-        ("reporter", "Reporter", "iss-comment--left"),
-        ("admin", "Admin", "iss-comment--right"),
-        ("support", "Support", "iss-comment--right"),
-        # An unrecognised kind is neutral, on the answering side. Reading it
-        # as the reporter is the one mistake that must never happen by
-        # accident: it renders somebody else's words as though the reporter
-        # wrote them, in the reporter's own thread.
-        ("something_new", "Other", "iss-comment--right"),
-    ],
-)
-def test_the_badge_and_the_side_come_from_one_table(author_kind: str, label: str, side: str):
-    """Three parties share a thread, not two. `admin` is an administrator of
-    THIS instance, who on a customer-run instance is the customer's own staff;
-    `support` answers on the support tracker. Badging both **Admin** named a
-    role on an instance the reporter has no account on.
-
-    Badge and alignment are asserted together because they are one lookup: a
-    fourth kind must not need an edit in two places."""
-    card = _render_comment(
-        {
-            "author_kind": author_kind,
-            "author_display_name": "Someone",
-            "created_at": "2026-09-18T10:00:00Z",
-            "body": "any news?",
-        }
-    )
-    assert side in (card.get("attrs") or {}).get("class", "")
-    badges = [e for e in walk(card) if "badge" in (e.get("attrs") or {}).get("class", "")]
-    assert [text_of(b) for b in badges] == [label]
-
-
-def test_the_report_body_renders_through_the_same_renderer():
-    """The reporter's report and the reporter's comment are the same words in
-    the same thread. Rendering one and not the other is the same drift the
-    test above forbids between AUTHORS, drawn one element higher."""
-    src = _code_only(PAGES_JS.read_text(encoding="utf-8"))
-    detail = src[src.index("function renderDetail(") : src.index("function renderContext(")]
-    assert 'renderMarkdownInto(document.getElementById("iss-detail-body"), row.body)' in detail
-    assert 'iss-detail-body").textContent = row.body' not in detail
-
-    drawer = (ROOT / "app" / "web" / "templates" / "_issue_detail_drawer.html").read_text(encoding="utf-8")
-    assert 'class="iss-detail-body iss-md"' in drawer, "the body needs the rendered-markdown styles"
-
-
-def _render_into(text: str, prior: str = "") -> dict:
-    """The target element after `renderMarkdownInto`, `prior` in it first.
-
-    Goes through the WHOLE clear-then-append sequence rather than calling the
-    renderer directly, because the empty state depends on the clear as much as
-    on the render."""
-    script = (
-        DOM_SHIM
-        + MARKDOWN_JS.read_text(encoding="utf-8")
-        + "globalThis.window = {AgnesIssueMarkdown: globalThis.AgnesIssueMarkdown};\n"
-        + _function_source("renderMarkdownInto")
-        + "\nvar box = document.createElement('div');\n"
-        + "box.textContent = "
-        + json.dumps(prior)
-        + ";\n"
-        + "renderMarkdownInto(box, "
-        + json.dumps(text)
-        + ");\n"
-        + "process.stdout.write(JSON.stringify(tree(box)));\n"
-    )
-    return json.loads(_node_run(script))
-
-
-def test_an_empty_report_body_still_shows_its_empty_state():
-    """`.iss-detail-body:empty::before` says "No description." — which only
-    fires while the element has NO child nodes. So an empty body has to leave
-    the element empty even when the drawer is repainting over a previous
-    report's text, which is the case the clear exists for."""
-    assert _render_into("", prior="the previous report's body")["children"] == []
-    assert _render_into("   \n\n  ", prior="the previous report's body")["children"] == []
-    # And a non-empty one really does replace what was there.
-    assert text_of(_render_into("new body", prior="old body")) == "new body"
-
-
-def test_the_renderer_is_loaded_before_the_page_script_on_both_pages():
-    """Both tags are `defer`, so document order IS execution order — and
-    issue_pages.js reads `window.AgnesIssueMarkdown` when it renders."""
-    for name in ("me_issues.html", "admin_issues.html"):
-        html = (ROOT / "app" / "web" / "templates" / name).read_text(encoding="utf-8")
-        scripts = html[html.index("{% block scripts %}") :]
-        assert scripts.index("js/issue_markdown.js") < scripts.index("js/issue_pages.js"), name
-
-
-def _fallback_text(renderer_js: str) -> str:
-    """What `renderMarkdownInto` puts on screen, given this `window`."""
-    src = PAGES_JS.read_text(encoding="utf-8")
-    fn = src[src.index("function renderMarkdownInto(") :]
-    fn = fn[: fn.index("\n  }") + 4]
-    script = (
-        DOM_SHIM
-        + "globalThis.window = "
-        + renderer_js
-        + ";\n"
-        + fn
-        + """
-var box = document.createElement("div");
-renderMarkdownInto(box, "hello **world**");
-process.stdout.write(JSON.stringify(box.textContent));
-"""
-    )
-    return json.loads(_node_run(script))
-
-
-def test_a_missing_renderer_degrades_to_the_plain_text_thread():
-    """Both script tags are `defer`, so order is guaranteed — but a 404 on
-    one of them must leave the thread as the plain text it was before
-    markdown, not as empty comments."""
-    assert _fallback_text("{}") == "hello **world**"
-
-
-def test_a_throwing_renderer_costs_one_body_its_formatting_and_nothing_else():
-    """`renderComment` runs inside `renderDetail` and inside
-    `submitComment`'s success path, both under a `.catch` written for a dead
-    connection. An escaping throw was therefore reported as one — including
-    a toast saying the comment could not be posted about a comment the
-    server had already stored at 201."""
-    assert _fallback_text('{AgnesIssueMarkdown: {render: function () { throw new Error("boom"); }}}') == (
-        "hello **world**"
-    )
-
-
-# ── The hint under the reply box ──────────────────────────────────────────
-
-
-def _auth_client(seeded_app, token: str):
-    client = seeded_app["client"]
-    client.cookies.set("access_token", token)
-    return client
-
-
-@pytest.mark.parametrize(
-    "path,token_key",
-    [("/me/issues", "analyst_token"), ("/admin/issues", "admin_token")],
-)
-def test_the_reply_box_says_markdown_works(seeded_app, monkeypatch, path: str, token_key: str):
-    """One line, on both sides of the thread — the dialect does not depend on
-    who is typing, so neither does the hint."""
-    monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
-    client = _auth_client(seeded_app, seeded_app[token_key])
-    try:
-        resp = client.get(path)
-    finally:
-        client.cookies.clear()
-    assert resp.status_code == 200, resp.text
-    assert "Markdown works here" in resp.text
-    # Backticks are the documented escape hatch, and the only one there is:
-    # the renderer has no backslash escapes.
-    assert "backticks" in resp.text
-
-
-# ── The drawer's "Page" link goes through the same allowlist ──────────────
+# ── Emphasis is CommonMark's, checked against CommonMark ──────────────────
 #
-# `row.page_url` is not markdown, but it is the other destination on this
-# page that the instance did not choose: the web dialog fills it from
-# `window.location.href`, while `POST /api/issues` and the MCP `report_issue`
-# tool store whatever the caller passed (#2643). It is rendered as an anchor
-# in the admin queue for an admin to click in their own session.
+# The renderer used to scan forward from each opener for a closer. That got
+# 45 of the 114 cases below wrong, and every one of them was also the reply
+# box disagreeing with the thread: js/issue_editor.js parses with
+# CodeMirror's GFM grammar, which is conformant. `use **/*.csv as the glob`
+# is the case a person actually types — it rendered as `use *<em>/</em>.csv`.
+#
+# Asserting against a REFERENCE implementation rather than against 114
+# hand-written expectations is the point: an expectation copied out of the
+# old renderer's output would have pinned the bug instead of the spec.
+
+_EMPHASIS_CASES = [
+    # The two a support reporter actually writes, and the near miss between.
+    "use **/*.csv as the glob",
+    "the *.csv files in **/data* broke",
+    "Files like *.csv and **/logs are affected.",
+    "match *.csv, *.json and *.parquet",
+    "rename *.csv to *.parquet",
+    "the pattern **/*.sql failed",
+    "check data/**/*.csv and logs/*.txt",
+    "path/to/*.csv",
+    "a * b * c",
+    "2 * 3 * 4 = 24",
+    "snake_case_name and other_name_here",
+    "__init__.py and __main__.py",
+    # CommonMark's own emphasis section, the cases that do not need escapes
+    # or raw HTML (this renderer refuses both by design — see the file head).
+    "*foo bar*", "a * foo bar*", 'a*"foo"*', "foo*bar*", "5*6*78",
+    "_foo bar_", "_ foo bar_", 'a_"foo"_', "foo_bar_", "5_6_78",
+    'aa_"bb"_cc', "foo-_(bar)_", "*foo bar *", "*(*foo)", "*(*foo*)*",
+    "*foo*bar", "_foo bar _", "_(_foo)", "_(_foo_)_", "_foo_bar",
+    "_foo_bar_baz_", "_(bar)_.", "**foo bar**", "** foo bar**",
+    'a**"foo"**', "foo**bar**", "__foo bar__", "__ foo bar__",
+    'a__"foo"__', "foo__bar__", "5__6__78", "__foo, __bar__, baz__",
+    "foo-__(bar)__", "**foo bar **", "**(**foo)", "*(**foo**)*",
+    "**Gomphocarpus (*Asclepias physocarpa*, syn. *Asclepias physocarpa*)**",
+    '**foo "*bar*" foo**', "**foo**bar", "__foo bar __", "__(__foo)",
+    "_(__foo__)_", "__foo__bar", "__foo__bar__baz__", "__(bar)__.",
+    "*foo\nbar*", "_foo __bar__ baz_", "_foo _bar_ baz_", "__foo_ bar_",
+    "*foo *bar**", "*foo **bar** baz*", "*foo**bar**baz*", "*foo**bar*",
+    "***foo** bar*", "*foo **bar***", "*foo**bar***", "foo***bar***baz",
+    "foo******bar*********baz", "*foo **bar *baz* bim** bop*",
+    "** is not an empty emphasis", "**** is not an empty strong emphasis",
+    "**foo\nbar**", "__foo _bar_ baz__", "__foo __bar__ baz__",
+    "____foo__ bar__", "**foo **bar****", "**foo *bar* baz**",
+    "**foo*bar*baz**", "***foo* bar**", "**foo *bar***",
+    "**foo *bar **baz**\nbim* bop**", "__ is not an empty emphasis",
+    "____ is not an empty strong emphasis", "foo ***", "foo *_*",
+    "foo *****", "foo **_**", "**foo*", "*foo**", "***foo**", "****foo*",
+    "**foo***", "*foo****", "foo ___", "foo _____", "*a `*`*", "_a `_`_",
+    "**", "***", "a**b**c", "a *b* c", "*.csv",
+    # Every ASCII punctuation character in a flanking position. The first
+    # version of `PUNCT` was a hand-listed set missing nine of them, and the
+    # cases above all happen to avoid those nine — which is how a sweep can
+    # pass while the renderer is still wrong. One case per character, so a
+    # future edit to the class cannot quietly drop one again.
+    *[f"zz a{c}_x_{c}b" for c in "!\"#$%&'()*+,-./:;<=>?@[]^_`{|}~"],
+    *[f"zz a{c}*x*{c}b" for c in "!\"#$%&'()*+,-./:;<=>?@[]^_`{|}~"],
+    "set x=_value_ in the config",
+    "2+_n_+3 rows",
+    "price is $_total_$",
+    "col a|_b_|c",
+    "a `x`_foo_ b",
+    # Flanking is Unicode `P` OR `S`, and the `S` half is the one a support
+    # comment actually carries: a price, a temperature, a copyright line.
+    # A hand-listed class covering ASCII and typographic punctuation still
+    # missed every one of these.
+    *[f"zz a{c}_x_{c}b" for c in "€£¥©®°±×÷§¶«»¿¡—–…•‹›„“”‘’™"],
+    *[f"zz a{c}*x*{c}b" for c in "€£¥©®°±×÷§¶«»¿¡—–…•‹›„“”‘’™"],
+    "the invoice shows €_500_€ net",
+    "it runs at 40°_C_° under load",
+    # Astral (non-BMP) characters are TWO UTF-16 code units, so a `charAt`
+    # beside one hands the flanking test half a character and no Unicode
+    # property matches half a character. The categories were already right
+    # when these failed: the read was not.
+    *[f"zz a{c}_x_{c}b" for c in ["😀", "🎉", "🔥", "💰", "🚀", "𝄞", "🧮"]],
+    *[f"zz a{c}*x*{c}b" for c in ["😀", "🎉", "🔥", "💰", "🚀", "𝄞", "🧮"]],
+    "deploy went fine 🚀_finally_🚀",
+]
 
 
-def _render_context(row: dict, *, renderer: bool = True) -> dict:
-    """The context <dl> the SHIPPED `renderContext` builds for one row."""
-    window = "{AgnesIssueMarkdown: globalThis.AgnesIssueMarkdown}" if renderer else "{}"
+def _reference_html(source: str) -> str:
+    """CommonMark's answer for `source`, as inline HTML.
+
+    A hard import, not `importorskip`: `markdown-it-py` is a CORE dependency
+    (pyproject.toml), so a skip here could only ever mean the environment is
+    broken, and it would take the guard with it silently."""
+    import markdown_it
+
+    return _normalise_html(markdown_it.MarkdownIt("commonmark").render(source))
+
+
+def _normalise_html(html: str) -> str:
+    """Strip what this comparison is deliberately blind to: the paragraph
+    wrapper, entity spelling, and whitespace between tags.
+
+    Entity spelling is a property of the SERIALISER, not of the parse. The
+    reference emits a string; `_rendered_html` walks a node tree whose text
+    nodes hold the characters themselves, and a DOM text node needs no
+    escaping. Both sides are unescaped the same way, so what is left to
+    compare is the element structure, which is the thing under test.
+    `&amp;` goes last, or `&amp;lt;` would come back as `<`."""
+    html = re.sub(r"</?p>", "", html.strip())
+    for entity, char in (("&quot;", '"'), ("&#39;", "'"), ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&")):
+        html = html.replace(entity, char)
+    html = re.sub(r">\s+<", "><", html)
+    return re.sub(r"\s+", " ", html).strip()
+
+
+def _rendered_html(node) -> str:
+    """The renderer's own tree as inline HTML, for comparison only."""
+    if isinstance(node, str):
+        return node
+    inner = "".join(_rendered_html(c) for c in node["children"])
+    tag = node["tag"]
+    if tag == "#fragment":
+        return inner
+    if tag in {"hr", "br", "img"}:
+        return f"<{tag} />"
+    return f"<{tag}>{inner}</{tag}>"
+
+
+@functools.cache
+def _rendered_corpus() -> tuple:
+    """Every case above, rendered in ONE node process.
+
+    `render()` spawns a node process per call, which is right for a one-off
+    assertion and wrong 171 times: measured, the whole corpus renders in
+    2.2 ms and the subprocess and tempdir overhead around it was 7.05 s of
+    this file's 15.43 s. That cost lands on every `--lane impacted` run, so
+    the cases are rendered together and the parametrised test below only
+    reads the result."""
     script = (
         DOM_SHIM
         + MARKDOWN_JS.read_text(encoding="utf-8")
-        + "globalThis.window = "
-        + window
-        + ";\n"
-        # `renderContext` paints into two elements it looks up by id, so the
-        # stand-in hands it two it can find and nothing else.
-        + """
-var boxes = {
-  "iss-detail-context": document.createElement("dl"),
-  "iss-detail-errors": document.createElement("div"),
-};
-document.getElementById = function (id) { return boxes[id]; };
-"""
-        + "".join(_function_source(name) for name in ("absTime", "el", "safeHref", "renderContext"))
-        + "\nrenderContext("
-        + json.dumps(row)
-        + ');\nprocess.stdout.write(JSON.stringify(tree(boxes["iss-detail-context"])));\n'
+        + "\nvar sources = "
+        + json.dumps(_EMPHASIS_CASES)
+        + ";\nprocess.stdout.write(JSON.stringify(sources.map(function (s) {\n"
+        + "  return tree(globalThis.AgnesIssueMarkdown.render(s));\n"
+        + "})));\n"
     )
-    return json.loads(_node_run(script))
+    return tuple(json.loads(_node_run(script)))
 
 
-@pytest.mark.parametrize("destination", UNSAFE_DESTINATIONS)
-def test_an_unsafe_page_url_renders_as_text_and_not_as_an_anchor(destination: str):
-    """Same answer the comment renderer gives a destination it refuses: no
-    anchor at all, and the URL left standing as its own text so an admin can
-    see exactly what was filed."""
-    dl = _render_context({"page_url": destination, "context_json": {}})
-    assert elements(dl, "a") == []
-    assert destination in text_of(dl)
+# Indexed rather than keyed on the source, so a case repeated in the list
+# above cannot silently collapse onto one entry.
+@pytest.mark.parametrize(
+    "index,source",
+    list(enumerate(_EMPHASIS_CASES)),
+    ids=[case[:40] for case in _EMPHASIS_CASES],
+)
+def test_emphasis_matches_commonmark(index: int, source: str):
+    """Every case renders exactly as the reference implementation does."""
+    assert _normalise_html(_rendered_html(_rendered_corpus()[index])) == _reference_html(source)
 
 
-@pytest.mark.parametrize("destination", ["/chat?session=abc", "https://agnes.example.com/admin/tables"])
-def test_the_page_a_reporter_was_actually_on_is_still_a_link(destination: str):
-    dl = _render_context({"page_url": destination, "context_json": {}})
-    anchors = elements(dl, "a")
-    assert [a["attrs"]["href"] for a in anchors] == [destination]
-    assert text_of(anchors[0]) == destination
-    assert anchors[0]["attrs"]["target"] == "_blank"
+def test_the_two_glob_lines_that_started_this():
+    """Named separately from the sweep because they are the report, not the
+    spec: both are lines a reporter types into the box, and both used to come
+    out as text nobody wrote."""
+    assert _normalise_html(_rendered_html(render("use **/*.csv as the glob"))) == "use **/*.csv as the glob"
+    assert (
+        _normalise_html(_rendered_html(render("the *.csv files in **/data* broke")))
+        == "the *.csv files in *<em>/data</em> broke"
+    )
 
 
-def test_the_page_link_is_not_built_when_the_allowlist_did_not_load():
-    """This is also the test that there is no SECOND allowlist in
-    issue_pages.js: with issue_markdown.js absent the only way an anchor
-    could still appear is a private copy of the rules, and a copy is how one
-    of the two ends up still admitting what the other has dropped."""
-    dl = _render_context({"page_url": "https://agnes.example.com/chat", "context_json": {}}, renderer=False)
-    assert elements(dl, "a") == []
-    assert "https://agnes.example.com/chat" in text_of(dl)
+def test_a_resolved_pair_leaves_no_empty_text_node_behind():
+    """Emphasis resolves inner pair first, so by the time an outer pair wraps
+    the range its delimiters are already spent and their text nodes empty.
+    Those must not reach the DOM: an empty text node renders as nothing, but
+    it is a child the tree carries and every consumer has to step over."""
+
+    def empties(node) -> int:
+        if isinstance(node, str):
+            return 1 if node == "" else 0
+        return sum(empties(child) for child in node["children"])
+
+    for source in ["***foo* bar**", "*foo **bar***", "**foo *bar***", "*foo**bar***"]:
+        assert empties(render(source)) == 0, source
+
+
+def test_emphasis_nesting_is_bounded_rather_than_overflowing_the_stack():
+    """`renderInlineInto` walks the tree recursively, so nesting depth is
+    stack depth on input an external tracker chose. The forward scan this
+    parser used before capped nesting as a side effect of capping how far it
+    looked; delimiter runs do not scan, so the bound is explicit now.
+
+    Without it this threw `RangeError`, which `renderMarkdownInto` catches by
+    dropping the WHOLE comment to plain text."""
+    tree = render("*a " * 3000 + " b*" * 3000)  # must not raise
+    # Declined, not truncated: every character is still on the page, and the
+    # delimiters past the cap stand as the text they are.
+    assert text_of(tree).count("a") == 3000
+    assert "*" in text_of(tree)
+    # The nesting a person actually writes is untouched.
+    assert "strong" in tags(render("**a *b* c**"))
+    assert "em" in tags(render("**a *b* c**"))

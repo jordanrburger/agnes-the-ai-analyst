@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -20,13 +22,12 @@ def _make_duckdb_repo(tmp_path):
 
 
 def _make_pg_repo(pg_engine, monkeypatch):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     from src import db_pg
@@ -166,6 +167,50 @@ def test_config_patch_preserves_concurrently_written_other_key(repo):
     row = repo.config_patch("c1", {"acl_sync_last_run": {"ok": True}})
     assert row["config"]["acl_sweep_last_full"] == "2026-08-30T00:00:00+00:00"
     assert row["config"]["acl_sync_last_run"] == {"ok": True}
+
+
+def test_config_transform_key_rewrites_one_key_and_keeps_the_others(repo):
+    repo.create(
+        id="c1",
+        name="a",
+        source_type="sharepoint",
+        config={"keep": "me", "acl_site_group_map": {"Owners": ["g1", "g2"]}},
+    )
+    row = repo.config_transform_key(
+        "c1", "acl_site_group_map", lambda m: {k: [i for i in v if i != "g1"] for k, v in m.items()}
+    )
+    assert row["config"]["acl_site_group_map"] == {"Owners": ["g2"]}
+    assert row["config"]["keep"] == "me"
+    assert repo.get("c1")["config"]["acl_site_group_map"] == {"Owners": ["g2"]}
+
+
+def test_config_transform_key_sees_the_value_committed_just_before(repo):
+    repo.create(id="c1", name="a", source_type="sharepoint", config={"acl_site_group_map": {"Owners": ["gone"]}})
+    stale_snapshot = repo.get("c1")
+    repo.config_patch("c1", {"acl_site_group_map": {"Owners": ["gone"], "Members": ["live"]}})
+    assert "Members" not in stale_snapshot["config"]["acl_site_group_map"]
+    row = repo.config_transform_key("c1", "acl_site_group_map", lambda m: {k: v for k, v in m.items() if v != ["gone"]})
+    assert row["config"]["acl_site_group_map"] == {"Members": ["live"]}
+
+
+def test_config_transform_key_returning_none_writes_nothing(repo):
+    repo.create(id="c1", name="a", source_type="sharepoint", config={"acl_site_group_map": {"Owners": ["g1"]}})
+    seen = []
+    assert repo.config_transform_key("c1", "acl_site_group_map", lambda m: seen.append(m)) is None
+    assert seen == [{"Owners": ["g1"]}]
+    assert repo.get("c1")["config"] == {"acl_site_group_map": {"Owners": ["g1"]}}
+
+
+def test_config_transform_key_gets_none_for_an_absent_key(repo):
+    repo.create(id="c1", name="a", source_type="sharepoint", config={"keep": "me"})
+    row = repo.config_transform_key("c1", "acl_site_group_map", lambda m: {} if m is None else m)
+    assert row["config"] == {"keep": "me", "acl_site_group_map": {}}
+
+
+def test_config_transform_key_unknown_id_returns_none(repo):
+    calls = []
+    assert repo.config_transform_key("nope", "acl_site_group_map", lambda m: calls.append(m) or {}) is None
+    assert calls == []
 
 
 # ---------------------------------------------------------------------------

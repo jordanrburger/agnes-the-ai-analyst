@@ -45,6 +45,27 @@ def _fake_attach(monkeypatch, tables_by_bucket):
     monkeypatch.setattr(extractor, "_try_attach_extension", fake)
 
 
+def _fake_attach_multi_alias(monkeypatch, tables_by_bucket):
+    """Like `_fake_attach`, but ATTACHes under WHATEVER alias it is called
+    with — needed for a named connection's second, connection-scoped ATTACH
+    (see `connectors.keboola.extractor.run`'s `remote_use_extension`)."""
+    from connectors.keboola import extractor
+
+    def fake(conn, url, token, alias=extractor._KBC_GLOBAL_ALIAS):
+        attached = {r[0] for r in conn.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
+        if alias in attached:
+            return True
+        conn.execute(f"ATTACH ':memory:' AS {alias}")
+        for bucket, tables in tables_by_bucket.items():
+            conn.execute(f'CREATE SCHEMA {alias}."{bucket}"')
+            for table in tables:
+                conn.execute(f'CREATE TABLE {alias}."{bucket}"."{table}" (id INTEGER)')
+                conn.execute(f'INSERT INTO {alias}."{bucket}"."{table}" VALUES (1), (2)')
+        return True
+
+    monkeypatch.setattr(extractor, "_try_attach_extension", fake)
+
+
 def _local_cfg(name, bucket):
     return {
         "id": name,
@@ -128,12 +149,25 @@ def test_second_connection_group_merges_instead_of_clobbering(extract_env, monke
 
 def test_remote_rows_and_remote_attach_survive_merge(extract_env, monkeypatch):
     """A view-only remote row from group 1 must survive group 2's merge, and
-    the merge must NOT clobber `_remote_attach` — the `kbc` alias keeps the
-    FIRST (global) group's stack URL, which is the one the orchestrator's
-    token_env resolution matches at re-ATTACH time."""
+    `_remote_attach` must end up with one row per DISTINCT connection's
+    alias — the realistic shape `_run_sync`/`rebuild_from_registry` dispatch
+    (`group_keboola_rows_by_connection` groups every row by `connection_id`
+    exactly once per pass, so two groups never share one alias in practice).
+
+    Devin review on #2624/#2711 (BUG_..._0001) changed what happens when two
+    calls DO target the SAME alias (e.g. two passes over time for the SAME
+    connection, after its stack_url was repointed): the row is now replaced
+    with the LATEST url rather than kept at the first-ever one — a stale
+    `kbc`/`kbc_<id>` row that never picks up a confirmed URL change is a
+    bug, not a safety feature. `test_a_merge_pass_after_a_stack_url_change_
+    replaces_the_old_url` (tests/test_keboola_remote_attach_named_
+    connection.py) pins that directly; this test's two groups use distinct
+    `connection_id`s so it stays about survival-through-merge, not about
+    single-alias replace semantics."""
     from connectors.keboola.extractor import run
 
-    # Group 1: one remote (live) row + one local row against stack A.
+    # Group 1: the global (connection_id IS NULL) project — one remote (live)
+    # row + one local row against stack A.
     _fake_attach(monkeypatch, {"in.c-a": ["orders", "events"]})
     r1 = run(
         extract_env["output"],
@@ -143,11 +177,13 @@ def test_remote_rows_and_remote_attach_survive_merge(extract_env, monkeypatch):
     )
     assert r1["tables_failed"] == 0
 
-    # Group 2: a remote row against stack B, merged on top.
-    _fake_attach(monkeypatch, {"in.c-b": ["clicks"]})
+    # Group 2: a DIFFERENT (named) connection's remote row against stack B,
+    # merged on top — its own alias, never `kbc`.
+    conn_b_cfg = {**_remote_cfg("clicks_live", "in.c-b", "clicks"), "connection_id": "conn-b"}
+    _fake_attach_multi_alias(monkeypatch, {"in.c-b": ["clicks"]})
     r2 = run(
         extract_env["output"],
-        [_remote_cfg("clicks_live", "in.c-b", "clicks")],
+        [conn_b_cfg],
         "https://b.example",
         "tok-b",
         merge=True,
@@ -161,10 +197,16 @@ def test_remote_rows_and_remote_attach_survive_merge(extract_env, monkeypatch):
         modes = dict(conn.execute("SELECT table_name, query_mode FROM _meta").fetchall())
         assert modes["orders_live"] == "remote"
         assert modes["clicks_live"] == "remote"
-        # First writer keeps the kbc alias — group 2's merge must not have
-        # DROP-and-recreated the table with stack B's URL.
-        attach_rows = conn.execute("SELECT alias, extension, url, token_env FROM _remote_attach").fetchall()
-        assert attach_rows == [("kbc", "keboola", "https://a.example", "KEBOOLA_STORAGE_TOKEN")]
+        # Each connection gets its OWN alias/row — group 2 never touches
+        # group 1's `kbc` row.
+        from connectors.keboola.remote_attach import alias_for_connection
+
+        attach_rows = {
+            r[0]: r for r in conn.execute("SELECT alias, extension, url, token_env FROM _remote_attach").fetchall()
+        }
+        assert attach_rows["kbc"] == ("kbc", "keboola", "https://a.example", "KEBOOLA_STORAGE_TOKEN")
+        conn_b_alias = alias_for_connection("conn-b")
+        assert attach_rows[conn_b_alias] == (conn_b_alias, "keboola", "https://b.example", "KEBOOLA_STORAGE_TOKEN")
     finally:
         conn.close()
 

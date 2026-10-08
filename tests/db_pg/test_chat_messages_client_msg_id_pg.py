@@ -17,19 +17,19 @@ from app.chat.persistence import ChatRepository
 from app.chat.types import DuplicateClientMessage, Surface
 from src.db import _ensure_schema
 from src.duckdb_conn import _open_duckdb
+from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
 def pg_repo(pg_engine):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     from src.repositories.chat_messages_pg import ChatMessagePgRepository
 

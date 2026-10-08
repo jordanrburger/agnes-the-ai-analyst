@@ -1,17 +1,6 @@
 """Worker runtime loop: claims jobs off the ``jobs`` queue and runs their
 registered handlers (spec §3.3 / plan wave-2B Task 3).
 
-Up to three independent lanes share one asyncio loop:
-
-- **heavy** — concurrency 1 (one slot/task)
-- **light** — concurrency 2 (two slots/tasks)
-- **extraction** — concurrency **configurable**, default 1 (see
-  :func:`_extraction_concurrency`; spec §7.5 / §16 step 7 of
-  docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md —
-  document extraction gets its OWN lane rather than sharing HEAVY, because a
-  corpus re-extraction sitting in HEAVY's concurrency-1 slot would block
-  every table sync for its whole duration)
-
 Stage 1 of Agnes-owned extraction parallelism (the design note in the PR
 that added this): before this, the ONLY parallelism in a `corpus-extraction`
 run lived inside the external producer's own `--workers` flag — this lane
@@ -29,22 +18,13 @@ see the design note in the PR body that introduced `extraction.concurrency`.
 
 **Which lanes THIS process spawns slots for** is controlled by the
 ``AGNES_WORKER_LANES`` env var (comma-separated lane names — see
-:func:`selected_lanes`). Unset (the default) spawns HEAVY + LIGHT only —
-exactly what every process spawned before the extraction lane existed —
-so no existing single-process/all-in-one deployment is affected by its
-addition: it neither polls for ``corpus-extraction`` nor pays for a third
-idle lane slot unless asked to. A deployment that wants extraction running
+:func:`selected_lanes`). A deployment that wants extraction running
 (after enabling ``extraction.enabled`` in ``instance.yaml``) either adds
 ``extraction`` to this process's own ``AGNES_WORKER_LANES`` list, or runs
 the dedicated ``extraction-worker`` compose service (which sets
 ``AGNES_WORKER_LANES=extraction``, isolating it onto its own
 process/container) — see that service in ``docker-compose.yml`` and the
 ``worker`` Dockerfile build target.
-
-Each lane slot repeats: ``claim_next(kinds=<lane's registered kinds>)`` ->
-if nothing eligible, sleep ``poll_interval_s`` and retry -> otherwise run
-the kind's handler via ``asyncio.to_thread`` while a heartbeat task
-extends the lease every ``lease_seconds/3`` -> ``complete()``/``fail()``.
 
 A third, independent task sweeps ``reap_exhausted()`` once per
 ``poll_interval_s`` tick — this is the stuck-job reaper: a 'running' job
@@ -136,20 +116,34 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import dataclasses
+import functools
 import logging
 import math
 import os
 import socket
 import time
+from concurrent.futures import Executor, ThreadPoolExecutor
 
 from app.api.health_probes import to_thread_drain_on_cancel
 from app.job_correlation import bind_request_id, unbind_request_id
 from app.observability import metrics as obs_metrics
 from app.worker import wakeup
 from app.worker.kinds import dispatch_job
-from app.worker.registry import EXTRACTION_LANE, HEAVY_LANE, JOB_KINDS, LIGHT_LANE, JobKind
+from app.worker.registry import (
+    AGENT_LANE,
+    EXTRACTION_LANE,
+    HEAVY_LANE,
+    INTERACTIVE_LANE,
+    JOB_KINDS,
+    LIGHT_LANE,
+    Deferred,
+    HandedOff,
+    JobKind,
+)
 from src.db_transient import is_transient_db_error
+from src.wallet.access_network import install_log_containment
 
 #: Live finding (64-vCPU extraction-worker host, 2026-09): numpy's OpenBLAS
 #: backend sizes its per-thread scratch buffers by the HOST's CPU count at
@@ -176,8 +170,10 @@ del _blas_env_var
 
 logger = logging.getLogger(__name__)
 
+_DURABLE_AGENT_KIND = "agent_run"
 _HEAVY_CONCURRENCY = 1
 _LIGHT_CONCURRENCY = 2
+_AGENT_CONCURRENCY = 4
 #: Extraction lane concurrency (spec §7.5 / §16 step 7) fallback — this
 #: constant is used only as the STATIC placeholder in `_LANE_CONCURRENCY`
 #: below (kept for the `selected_lanes()` valid-token check); the actual
@@ -212,28 +208,23 @@ _MAX_EXTRACTION_CONCURRENCY = 24
 
 #: Every lane this build knows about, in spawn order — the valid-token set
 #: ``selected_lanes()`` checks an ``AGNES_WORKER_LANES`` token against.
-_ALL_LANES: tuple[str, ...] = (HEAVY_LANE, LIGHT_LANE, EXTRACTION_LANE)
+_ALL_LANES: tuple[str, ...] = (HEAVY_LANE, LIGHT_LANE, EXTRACTION_LANE, AGENT_LANE)
 
-#: What ``selected_lanes()`` returns when ``AGNES_WORKER_LANES`` is unset —
-#: deliberately HEAVY+LIGHT only, NOT ``_ALL_LANES``. This is the exact set
-#: ``worker_loop`` always spawned before the extraction lane existed, so an
-#: instance that never sets the env var (every deployment today, and the
-#: default single-container/all-in-one topology) is byte-for-byte
-#: unaffected: it neither polls for ``corpus-extraction`` nor pays for a
-#: third idle lane slot. Extraction is opt-in the same way the feature
-#: itself is (``extraction.enabled: false`` by default,
-#: config/instance.yaml.example) — a deployment that wants it running
-#: enables the config block AND either runs the dedicated
-#: ``extraction-worker`` compose service (which sets
-#: ``AGNES_WORKER_LANES=extraction``) or adds ``extraction`` to this
-#: process's own ``AGNES_WORKER_LANES`` list.
-_DEFAULT_LANES: tuple[str, ...] = (HEAVY_LANE, LIGHT_LANE)
+_DEFAULT_LANES: tuple[str, ...] = (HEAVY_LANE, LIGHT_LANE, AGENT_LANE)
 
 _LANE_CONCURRENCY: dict[str, int] = {
     HEAVY_LANE: _HEAVY_CONCURRENCY,
     LIGHT_LANE: _LIGHT_CONCURRENCY,
     EXTRACTION_LANE: _EXTRACTION_CONCURRENCY,
+    AGENT_LANE: _AGENT_CONCURRENCY,
 }
+
+_INTERACTIVE_CONCURRENCY = 2
+_IMPLICIT_LANES: dict[str, str] = {EXTRACTION_LANE: INTERACTIVE_LANE}
+
+
+def spawned_lanes(lanes: tuple[str, ...]) -> tuple[str, ...]:
+    return lanes + tuple(_IMPLICIT_LANES[lane] for lane in lanes if lane in _IMPLICIT_LANES)
 
 #: Floor on the heartbeat cadence so a misconfigured/very short
 #: ``lease_seconds`` (e.g. in a test) can't spin the heartbeat loop.
@@ -266,16 +257,6 @@ def selected_lanes() -> tuple[str, ...]:
     every valid lane, rather than silently spawning no slot for it (whose
     registered kinds would then sit ``'queued'`` forever with no signal
     beyond an eventually-noticed backlog).
-
-    Unlike ``active_roles()``, unset does NOT mean "every known lane" —
-    it means :data:`_DEFAULT_LANES` (heavy + light), the exact set
-    ``worker_loop`` always spawned before the extraction lane existed. The
-    extraction lane is opt-in the same way the feature it serves is
-    (``extraction.enabled: false`` by default): a deployment that never
-    sets this env var is byte-for-byte unaffected by its addition, and one
-    that wants extraction running adds it explicitly — either to this
-    process's own list, or by running the dedicated ``extraction-worker``
-    compose service (which sets ``AGNES_WORKER_LANES=extraction``).
 
     Order is preserved and de-duplicated (``"light,heavy,light"`` spawns
     each lane's slots exactly once); an empty or all-whitespace value is
@@ -411,6 +392,13 @@ def _notify_agent_response_webhooks(job: dict, status: str) -> None:
         enqueue_job_event_webhooks(agent_id=agent_id, job_id=job["id"], status=status)
     except Exception:
         logger.warning("worker: agent_response webhook notify failed for job %s (non-fatal)", job["id"], exc_info=True)
+    # A run started by a reader's artifact watch also relays its answer to
+    # the watch channel's surface (in-app, Telegram, Slack). Same terminal
+    # seam, same best-effort contract — `enqueue_relay` never raises and is a
+    # no-op for every run a watch did not start.
+    from app.artifacts.watch_delivery import enqueue_relay
+
+    enqueue_relay(job, status)
 
 
 #: Re-exported so existing importers (and tests) keep one name to reach.
@@ -650,7 +638,30 @@ async def _heartbeat_loop(job_id: str, worker_id: str, lease_token: str, lease_s
             return
 
 
-async def _run_one(job: dict, kind: JobKind, worker_id: str, in_flight: dict[str, _InFlightJob]) -> None:
+async def _settle_typed_result(job_id: str, kind_name: str, lease_token: str, result: object) -> bool:
+    if isinstance(result, HandedOff):
+        return True
+    if isinstance(result, Deferred):
+        deferred = await to_thread_drain_on_cancel(_jobs_repo().defer, job_id, lease_token, result.run_after)
+        if not deferred:
+            logger.warning("worker: deferring job %s (kind=%s) found its claim gone", job_id, kind_name)
+        return True
+    return False
+
+
+async def _fail_durable_agent_run(job_id: str, worker_id: str, lease_token: str, error: str) -> None:
+    from app.chat.agent_jobs import fail_agent_run
+
+    await to_thread_drain_on_cancel(fail_agent_run, job_id, worker_id, lease_token, error)
+
+
+async def _run_one(
+    job: dict,
+    kind: JobKind,
+    worker_id: str,
+    in_flight: dict[str, _InFlightJob],
+    executor: Executor | None = None,
+) -> None:
     """Run one claimed job's handler with a concurrent heartbeat, then
     complete()/fail() it.
 
@@ -699,7 +710,9 @@ async def _run_one(job: dict, kind: JobKind, worker_id: str, in_flight: dict[str
         # writes its `job.run` audit row — every kind funnels through it
         # instead of this module calling `kind.handler(...)` directly, so
         # audit coverage lives in exactly one place regardless of kind.
-        handler_future = asyncio.ensure_future(asyncio.to_thread(dispatch_job, job))
+        handler_future = asyncio.get_running_loop().run_in_executor(
+            executor, functools.partial(contextvars.copy_context().run, dispatch_job, job)
+        )
         handed_off = False
         obs_metrics.begin_job_running(job["kind"], kind.lane)
         started_at = time.monotonic()
@@ -721,6 +734,11 @@ async def _run_one(job: dict, kind: JobKind, worker_id: str, in_flight: dict[str
             raise
         except Exception as exc:
             logger.exception("worker %s: job %s (kind=%s) failed", worker_id, job["id"], job["kind"])
+            if job["kind"] == _DURABLE_AGENT_KIND:
+                await _fail_durable_agent_run(job["id"], worker_id, lease_token, str(exc))
+                obs_metrics.record_job_duration(job["kind"], "failed", time.monotonic() - started_at)
+                obs_metrics.record_job_failure(job["kind"], type(exc).__name__)
+                return
             # TCRD-296 C.11: a job kind that opted in
             # (`kind.transient_retry_in_seconds` — extraction kinds do) gets
             # its OWN raised exception reclassified when it names a
@@ -776,7 +794,14 @@ async def _run_one(job: dict, kind: JobKind, worker_id: str, in_flight: dict[str
                 # stale-lease no-op) should close out its own run row — see
                 # `_finalize_extraction_run_for_job`'s docstring.
                 _finalize_extraction_run_for_job(job["id"], job["kind"], str(exc))
+                # An expiry reminder's webhook that finally failed is recorded
+                # on its notice (enqueueing is not delivering). Raise-free.
+                from app.worker.kinds_artifact_expiry import record_webhook_delivery_failed
+
+                record_webhook_delivery_failed(job)
         else:
+            if await _settle_typed_result(job["id"], job["kind"], lease_token, handler_result):
+                return
             # Same ordering rationale as the failure branch above.
             # `handler_result` is the handler's return value — `None` for
             # every kind except `agent_response` (Task 9), which returns a
@@ -817,6 +842,7 @@ async def _lane_slot(
     worker_id: str,
     poll_interval_s: float,
     in_flight: dict[str, _InFlightJob],
+    executor: Executor | None = None,
 ) -> None:
     """One concurrency slot for ``lane``: claim -> run -> repeat, sleeping
     ``poll_interval_s`` whenever there's nothing to do (no registered
@@ -891,7 +917,7 @@ async def _lane_slot(
             if lane == HEAVY_LANE:
                 await asyncio.to_thread(_sweep_stale_scratch)
 
-            await _run_one(job, kind, worker_id, in_flight)
+            await _run_one(job, kind, worker_id, in_flight, executor)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -922,6 +948,9 @@ async def _reap_loop(poll_interval_s: float) -> None:
             if reaped:
                 logger.info("worker: reaped %d stuck job(s) (lease expired at max attempts)", len(reaped))
                 for job in reaped:
+                    if job.get("kind") == _DURABLE_AGENT_KIND:
+                        await _reconcile_reaped_agent_run(job["id"])
+                        continue
                     _notify_agent_response_webhooks(job, "failed")
                     _close_agent_run_for_job(job, "failed")
                     _finalize_extraction_run_for_job(
@@ -930,6 +959,15 @@ async def _reap_loop(poll_interval_s: float) -> None:
         except Exception:
             logger.exception("worker: reap_exhausted sweep failed (non-fatal)")
         await asyncio.sleep(poll_interval_s)
+
+
+async def _reconcile_reaped_agent_run(job_id: str) -> None:
+    try:
+        from app.chat.agent_jobs import reconcile_job
+
+        await to_thread_drain_on_cancel(reconcile_job, job_id)
+    except Exception:
+        logger.warning("worker: reconciling reaped agent_run job %s failed (non-fatal)", job_id, exc_info=True)
 
 
 async def _notify_in_flight_agent_response(job_id: str, status: str) -> None:
@@ -1039,7 +1077,18 @@ async def _drain_in_flight(
             # (a failed `.fail()`/`.complete()` write must not still report
             # an outcome that never made it to the DB).
             try:
-                if exc is not None:
+                if exc is not None and entry.kind_name == _DURABLE_AGENT_KIND:
+                    logger.exception(
+                        "worker %s: job %s (kind=%s) failed (finished during shutdown drain)",
+                        worker_id,
+                        job_id,
+                        entry.kind_name,
+                        exc_info=exc,
+                    )
+                    await _fail_durable_agent_run(job_id, entry.worker_id, entry.lease_token, str(exc))
+                    obs_metrics.record_job_duration(entry.kind_name, "failed", duration)
+                    obs_metrics.record_job_failure(entry.kind_name, type(exc).__name__)
+                elif exc is not None:
                     logger.exception(
                         "worker %s: job %s (kind=%s) failed (finished during shutdown drain)",
                         worker_id,
@@ -1064,6 +1113,8 @@ async def _drain_in_flight(
                         await _notify_in_flight_agent_response(job_id, "failed")
                     if finalized:
                         _finalize_extraction_run_for_job(job_id, entry.kind_name, str(exc))
+                elif await _settle_typed_result(job_id, entry.kind_name, entry.lease_token, fut.result()):
+                    pass
                 else:
                     handler_result = fut.result()
                     mutated = await to_thread_drain_on_cancel(
@@ -1095,8 +1146,7 @@ async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
     """Run the worker runtime until cancelled.
 
     Starts the reaper task, then — for every lane :func:`selected_lanes`
-    returns (default: heavy + light only, extraction is opt-in; see the
-    module docstring and ``AGNES_WORKER_LANES``) — that lane's own
+    returns — that lane's own
     concurrency worth of slots, and waits on all of them. HEAVY and LIGHT's
     slot counts are the static :data:`_LANE_CONCURRENCY` values; EXTRACTION's
     is resolved fresh HERE, once, via :func:`_extraction_concurrency` —
@@ -1113,12 +1163,20 @@ async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
     Raises ``ValueError`` (from :func:`selected_lanes`) before spawning
     anything if ``AGNES_WORKER_LANES`` names an unknown lane.
     """
-    lanes = selected_lanes()
+    install_log_containment()
+    lanes = spawned_lanes(selected_lanes())
     # EXTRACTION_LANE resolved fresh, not the static _EXTRACTION_CONCURRENCY
     # placeholder — see _extraction_concurrency()'s docstring. HEAVY/LIGHT
     # are untouched (Stage 1 scope — see module docstring).
-    lane_concurrency = {**_LANE_CONCURRENCY, EXTRACTION_LANE: _extraction_concurrency()}
+    lane_concurrency = {
+        **_LANE_CONCURRENCY,
+        EXTRACTION_LANE: _extraction_concurrency(),
+        INTERACTIVE_LANE: _INTERACTIVE_CONCURRENCY,
+    }
     in_flight: dict[str, _InFlightJob] = {}
+    worker_executor = ThreadPoolExecutor(
+        max_workers=sum(lane_concurrency[lane] for lane in lanes), thread_name_prefix="agnes-worker"
+    )
     tasks = [asyncio.create_task(_reap_loop(poll_interval_s), name="worker-reaper")]
     # Best-effort PG LISTEN loop that wakes idle lane slots on a fresh
     # enqueue (see app.worker.wakeup). A clean no-op on DuckDB / if it can't
@@ -1126,7 +1184,9 @@ async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
     tasks.append(asyncio.create_task(wakeup.notify_listener(), name="worker-notify-listener"))
     for lane in lanes:
         tasks += [
-            asyncio.create_task(_lane_slot(lane, worker_id, poll_interval_s, in_flight), name=f"worker-{lane}-{i}")
+            asyncio.create_task(
+                _lane_slot(lane, worker_id, poll_interval_s, in_flight, worker_executor), name=f"worker-{lane}-{i}"
+            )
             for i in range(lane_concurrency[lane])
         ]
     try:
@@ -1190,4 +1250,7 @@ async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
         # into `in_flight` (see _run_one) instead of being abandoned —
         # drain it here, bounded, before this function returns and
         # app/main.py proceeds to close the DB singletons.
-        await _drain_in_flight(in_flight, worker_id, budget_s=shutdown_deadline - time.monotonic())
+        try:
+            await _drain_in_flight(in_flight, worker_id, budget_s=shutdown_deadline - time.monotonic())
+        finally:
+            worker_executor.shutdown(wait=False)

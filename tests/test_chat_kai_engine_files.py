@@ -153,6 +153,64 @@ def test_listing_skips_the_workspace_template(data_dir: Path, monkeypatch: pytes
     assert "scaffolds" not in requested and "snapshots" not in requested
 
 
+def test_listing_skips_an_operators_own_template_tree(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict, tmp_path: Path
+) -> None:
+    """The engine sandbox holds the WHOLE template the archive packs, so a
+    tree the operator's ``initial_workspace`` ships — one this repo never
+    heard of — lands there too. The skip set is derived from that same
+    template, so the tree is not even requested; a directory the template
+    only reserved (a lone ``.gitkeep``) is, because that is where the turn
+    writes."""
+    from app.api import kai
+
+    template = tmp_path / "template"
+    (template / "data" / "pkg").mkdir(parents=True)
+    (template / "data" / "pkg" / "_brief.md").write_text("reference")
+    (template / "deliverables").mkdir()
+    (template / "deliverables" / ".gitkeep").write_text("")
+    monkeypatch.setattr(kai, "_workspace_template_root", lambda: template)
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.params.get("path") or ""
+        requested.append(path)
+        if path == "data":
+            raise AssertionError("walked into the operator's own template tree")
+        if path == "deliverables":
+            return _entries({"name": "answer.md", "path": "deliverables/answer.md", "type": "file", "size": 10})
+        return _entries(
+            {"name": "data", "path": "data", "type": "dir"},
+            {"name": "deliverables", "path": "deliverables", "type": "dir"},
+            {"name": "scaffolds", "path": "scaffolds", "type": "dir"},
+        )
+
+    client = _make_client(data_dir, monkeypatch, handler)
+    body = client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()
+    assert [f["path"] for f in body["files"]] == ["deliverables/answer.md"]
+    assert "data" not in requested and "scaffolds" not in requested
+
+
+def test_listing_never_walks_the_sandbox_uploads_dir(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict
+) -> None:
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(request.url.params.get("path") or "")
+        if request.url.params.get("path") == "uploads":
+            raise AssertionError("walked into the sandbox uploads/ directory")
+        return _entries(
+            {"name": "uploads", "path": "uploads", "type": "dir"},
+            {"name": "scaffolds", "path": "scaffolds", "type": "dir"},
+        )
+
+    client = _make_client(data_dir, monkeypatch, handler)
+    body = client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()
+    assert body["files"] == []
+    assert "uploads" not in requested
+
+
 def test_listing_engine_404_degrades_to_unsupported(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict
 ) -> None:
@@ -191,6 +249,25 @@ def test_listing_engine_malformed_body_maps_to_502(
     """A 200 whose body is empty or not JSON is an engine fault, not a
     caller error — 502, never an unhandled 500 (Devin review on #1628)."""
     client = _make_client(data_dir, monkeypatch, lambda request: httpx.Response(200, content=body))
+    resp = client.get(f"/api/chat/sessions/{CHAT_ID}/files")
+    assert resp.status_code == 502
+    assert resp.json()["detail"]["kind"] == "engine_files_unavailable"
+
+
+def test_listing_engine_unavailable_with_only_an_upload_still_502s(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict
+) -> None:
+    """An upload is an input, not a harvested deliverable: with no outputs
+    to fall back on, a real engine outage must still 502 even when the
+    session has an unrelated upload."""
+    import app.api.chat_session_files as mod
+
+    monkeypatch.setattr(
+        mod,
+        "_chat_upload_entries",
+        lambda email, chat_id: [{"path": "uploads/input.csv", "name": "input.csv", "size_bytes": 3}],
+    )
+    client = _make_client(data_dir, monkeypatch, lambda request: httpx.Response(500))
     resp = client.get(f"/api/chat/sessions/{CHAT_ID}/files")
     assert resp.status_code == 502
     assert resp.json()["detail"]["kind"] == "engine_files_unavailable"
@@ -446,16 +523,35 @@ def test_kai_provider_without_engine_url_is_502(data_dir: Path, monkeypatch: pyt
 def test_source_guard_engine_calls_only_after_validation() -> None:
     """Source-text guard, engine edition: the download/save bodies validate
     the path before any engine helper call, and the mint only ever runs
-    off-loop (asyncio.to_thread)."""
+    off-loop (asyncio.to_thread).
+
+    download_session_file no longer branches on _files_source itself (TEAG-234
+    extracted that into the shared download_file_for_chat, reused by the
+    agent-job download route too) — it now validates, then delegates. The
+    guard follows the split: validation precedes the delegate call in
+    download_session_file, and the engine branch is still there, in the
+    function it delegates to.
+    """
     src = (Path(__file__).parent.parent / "app" / "api" / "chat_session_files.py").read_text()
     assert "asyncio.to_thread(mint_engine_session_token" in src
-    for fn in ("async def download_session_file", "async def save_session_file_as_artefact"):
+
+    def _body_of(fn: str) -> str:
         body = src[src.index(fn) :]
         nxt = body.find("\nasync def")
-        body = body[: nxt if nxt != -1 else len(body)]
-        validate_at = body.index("_validate_rel_path")
-        engine_at = body.index("_files_source")
-        assert validate_at < engine_at, f"{fn}: path validation must precede the engine branch"
+        return body[: nxt if nxt != -1 else len(body)]
+
+    download_body = _body_of("async def download_session_file")
+    validate_at = download_body.index("_validate_rel_path")
+    delegate_at = download_body.index("download_file_for_chat")
+    assert validate_at < delegate_at, (
+        "download_session_file: path validation must precede the download_file_for_chat delegate"
+    )
+    assert "_files_source" in _body_of("async def download_file_for_chat")
+
+    save_body = _body_of("async def save_session_file_as_artefact")
+    validate_at = save_body.index("_validate_rel_path")
+    engine_at = save_body.index("_files_source")
+    assert validate_at < engine_at, "save_session_file_as_artefact: path validation must precede the engine branch"
 
 
 @pytest.mark.anyio

@@ -110,7 +110,7 @@ class UsageSessionSummary(Base):
 
     session_file: Mapped[str] = mapped_column(String, primary_key=True)
     session_id: Mapped[str] = mapped_column(String, nullable=False)
-    username: Mapped[str] = mapped_column(String, nullable=False)
+    username: Mapped[str | None] = mapped_column(String, nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     active_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -140,6 +140,7 @@ class UsageSessionSummary(Base):
     cache_read_tokens: Mapped[int] = mapped_column(BigInteger, server_default=text("0"), nullable=False)
     cache_creation_tokens: Mapped[int] = mapped_column(BigInteger, server_default=text("0"), nullable=False)
     user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    origin: Mapped[str | None] = mapped_column(String, nullable=True)
 
     # No secondary indexes here (dropped in the matching Alembic revision,
     # 0042_usage_summary_idx_fix_v95 — mirrors DuckDB _v94_to_v95):
@@ -185,9 +186,6 @@ class UsageTurn(Base):
     #: participant with no account row, a pre-v45 upload). Self-scoped reads
     #: filter on this column, so a NULL row is instance-wide-only by design.
     user_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    #: Where the turn happened: ``claude_code`` for uploaded session files,
-    #: otherwise the value ``chat_sessions.surface`` holds (``web``,
-    #: ``slack_dm``, ``slack_thread``, ``telegram``, …).
     surface: Mapped[str] = mapped_column(String, server_default=text("'claude_code'"), nullable=False)
     turn_uuid: Mapped[str] = mapped_column(String, nullable=False)
     parent_uuid: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -201,6 +199,7 @@ class UsageTurn(Base):
     #: counting all-time, it just cannot take part in a windowed read.
     occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     processor_version: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
+    agent: Mapped[str | None] = mapped_column(String, nullable=True)
     extracted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

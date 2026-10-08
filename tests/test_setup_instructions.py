@@ -165,7 +165,7 @@ def test_orchestration_steps_are_gone():
     assert "Run diagnostics:" not in joined
     assert "Connect the user's tools" not in joined
     assert "Install required tools" not in joined
-    assert "agnes connectors show" not in joined
+    assert "agnes tools show" not in joined
     assert "claude plugin install" not in joined
     assert "agnes init" not in joined
 

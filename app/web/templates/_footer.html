@@ -45,7 +45,7 @@
         <span class="site-footer__brand">{{ config.INSTANCE_BRAND | default('Agnes', true) }}</span>{#-
         Build slot: filled by the script below, hidden until then so a failed
         or slow /api/version never leaves a dangling separator.
-        -#}<span class="site-footer__build" data-agnes-build hidden></span>{%- if config.INSTANCE_COPYRIGHT -%}
+        -#}<a class="site-footer__build" href="/whats-new" data-agnes-build hidden></a>{%- if config.INSTANCE_COPYRIGHT -%}
         <span class="site-footer__deploy">Deployed by {{ config.INSTANCE_COPYRIGHT }}</span>{%- endif -%}{#-
         Privacy: a normal link to the operator's own policy when they've set
         one (opens their external document, never our modal — see
@@ -84,7 +84,7 @@
         // Only a numbered release gets the "v" — /api/version reports "dev"
         // when AGNES_VERSION is unset, and "vdev" reads like a typo.
         var ver = /^\d/.test(v.version) ? 'v' + v.version : v.version;
-        var label = ver + (age ? ' · updated ' + age : '');
+        var label = ver + (age ? ' · updated ' + age : '') + ' · What\u2019s new';
         Array.prototype.forEach.call(slots, function (el) {
             el.textContent = label;
             el.title = 'version ' + v.version

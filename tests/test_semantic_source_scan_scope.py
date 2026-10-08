@@ -572,6 +572,18 @@ class TestTheOtherSourceResponses:
         assert resp.status_code == 200, resp.text
         assert resp.json()["scan_scope"] == "uploaded documents (1)"
 
+    def test_a_null_enabled_update_round_trips_through_update_and_list(self, seeded_app, system_db):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        _source("ss_a", kind="upload", config={"documents": [DOC]})
+
+        updated = c.put("/api/admin/semantic-sources/ss_a", json={"enabled": None}, headers=_auth(token))
+        listed = c.get("/api/admin/semantic-sources", headers=_auth(token))
+
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["enabled"] is None
+        assert listed.status_code == 200, listed.text
+        assert [r["enabled"] for r in listed.json()] == [None]
+
     def test_a_no_op_update_still_returns_the_field(self, seeded_app, system_db):
         c, token = seeded_app["client"], seeded_app["admin_token"]
         _source("ss_a", kind="upload", config={"documents": [DOC]})

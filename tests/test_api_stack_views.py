@@ -53,6 +53,31 @@ def _create_package(slug: str = "view-pkg") -> str:
     return pkg_id
 
 
+def _stack_surface_pat(user_id: str, email: str) -> str:
+    import hashlib
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    jwt_token = create_access_token(user_id=user_id, email=email, token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id=user_id,
+        name="stack-surface-pat",
+        token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface="stack",
+    )
+    return jwt_token
+
+
+def _set_draft(pkg_id: str) -> None:
+    conn = get_system_db()
+    conn.execute("UPDATE data_packages SET status = 'draft' WHERE id = ?", [pkg_id])
+    conn.close()
+
+
 def _create_domain(slug: str = "view-dom") -> str:
     from src.repositories.memory_domains import MemoryDomainsRepository
 
@@ -142,6 +167,152 @@ class TestDataPackageView:
             "/api/data-packages/does-not-exist",
             headers=_auth(seeded_app["admin_token"]),
         )
+        assert resp.status_code == 404
+
+
+class TestDataPackageDetailView:
+
+    def test_admin_can_view_any(self, seeded_app):
+        _create_package("admin-detail")
+        resp = seeded_app["client"].get(
+            "/api/data-packages/admin-detail/detail",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["slug"] == "admin-detail"
+        assert body["tables"] == []
+        assert body["effective_requirement"] == "available"
+        assert body["in_stack"] is False
+        assert body["badges"] == ["new"]
+
+    def test_non_admin_without_grant_403(self, seeded_app):
+        _create_package("detail-forbidden")
+        resp = seeded_app["client"].get(
+            "/api/data-packages/detail-forbidden/detail",
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 403
+
+    def test_non_admin_with_grant_sees_tables_and_emits_view(self, seeded_app):
+        from src.db import get_system_db
+        from src.repositories.data_packages import DataPackagesRepository
+        from src.repositories.table_registry import TableRegistryRepository
+
+        table_id = f"t-{uuid.uuid4().hex[:8]}"
+        conn = get_system_db()
+        TableRegistryRepository(conn).register(
+            id=table_id,
+            name="Detail Table",
+            source_type="keboola",
+            bucket="in.c-test",
+            source_table=table_id,
+            query_mode="local",
+        )
+        conn.close()
+
+        gid = _create_group_with_analyst("DetailG")
+        pkg_id = _create_package("detail-granted")
+        DataPackagesRepository(get_system_db()).add_table(pkg_id, table_id, added_by="test")
+        _grant(gid, "data_package", pkg_id)
+
+        before = _telemetry_count("data_package.view", "analyst1", "detail-granted")
+        resp = seeded_app["client"].get(
+            "/api/data-packages/detail-granted/detail?source=browse",
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert [t["name"] for t in body["tables"]] == ["Detail Table"]
+        after = _telemetry_count("data_package.view", "analyst1", "detail-granted")
+        assert after == before + 1
+
+    def test_unknown_slug_404(self, seeded_app):
+        resp = seeded_app["client"].get(
+            "/api/data-packages/does-not-exist/detail",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 404
+
+    def test_draft_package_is_404_not_403_for_non_admin(self, seeded_app):
+        from src.db import get_system_db
+
+        pkg_id = _create_package("draft-detail")
+        conn = get_system_db()
+        conn.execute("UPDATE data_packages SET status = 'draft' WHERE id = ?", [pkg_id])
+        conn.close()
+        resp = seeded_app["client"].get(
+            "/api/data-packages/draft-detail/detail",
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 404
+
+    def test_admin_still_sees_a_draft_package(self, seeded_app):
+        from src.db import get_system_db
+
+        pkg_id = _create_package("draft-detail-admin")
+        conn = get_system_db()
+        conn.execute("UPDATE data_packages SET status = 'draft' WHERE id = ?", [pkg_id])
+        conn.close()
+        resp = seeded_app["client"].get(
+            "/api/data-packages/draft-detail-admin/detail",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200
+
+    @pytest.mark.parametrize(("status", "deliverable"), [("prod", True), ("coming-soon", False)])
+    def test_deliverable_follows_the_package_status(self, seeded_app, status, deliverable):
+        from src.repositories import data_packages_repo
+
+        slug = f"deliverable-{uuid.uuid4().hex[:6]}"
+        pkg_id = _create_package(slug)
+        data_packages_repo().update(pkg_id, status=status)
+        resp = seeded_app["client"].get(
+            f"/api/data-packages/{slug}/detail",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["deliverable"] is deliverable
+
+    @pytest.mark.parametrize(("auto", "expected_in_stack"), [(True, True), (False, False)])
+    def test_in_stack_follows_the_stack_resolver(self, seeded_app, monkeypatch, auto, expected_in_stack):
+        monkeypatch.setattr("app.instance_config.get_stack_auto_membership", lambda: auto)
+        gid = _create_group_with_analyst(f"AutoG-{uuid.uuid4().hex[:6]}")
+        slug = f"auto-{uuid.uuid4().hex[:6]}"
+        pkg_id = _create_package(slug)
+        _grant(gid, "data_package", pkg_id, requirement="available")
+        resp = seeded_app["client"].get(
+            f"/api/data-packages/{slug}/detail",
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["in_stack"] is expected_in_stack
+        assert body["materialized"] is False
+
+    def test_granted_member_gets_404_for_a_draft_on_both_package_reads(self, seeded_app):
+        gid = _create_group_with_analyst(f"DraftG-{uuid.uuid4().hex[:6]}")
+        slug = f"draft-granted-{uuid.uuid4().hex[:6]}"
+        pkg_id = _create_package(slug)
+        _grant(gid, "data_package", pkg_id)
+        _set_draft(pkg_id)
+        client = seeded_app["client"]
+        headers = _auth(seeded_app["analyst_token"])
+        assert client.get(f"/api/data-packages/{slug}", headers=headers).status_code == 404
+        assert client.get(f"/api/data-packages/{slug}/detail", headers=headers).status_code == 404
+
+    def test_stack_scoped_admin_token_cannot_read_an_ungranted_package(self, seeded_app):
+        slug = f"stack-admin-{uuid.uuid4().hex[:6]}"
+        _create_package(slug)
+        token = _stack_surface_pat("admin1", "admin@test.com")
+        resp = seeded_app["client"].get(f"/api/data-packages/{slug}/detail", headers=_auth(token))
+        assert resp.status_code == 403
+
+    def test_stack_scoped_admin_token_gets_404_for_a_draft(self, seeded_app):
+        slug = f"stack-admin-draft-{uuid.uuid4().hex[:6]}"
+        _set_draft(_create_package(slug))
+        token = _stack_surface_pat("admin1", "admin@test.com")
+        resp = seeded_app["client"].get(f"/api/data-packages/{slug}/detail", headers=_auth(token))
         assert resp.status_code == 404
 
 

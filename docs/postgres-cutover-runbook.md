@@ -121,7 +121,8 @@ normalised before comparison, as are credential-only differences and
 driver-prefix variants (`postgresql://` vs `postgresql+psycopg://`). Operators
 do not need to format URLs identically — they just need to ensure the target
 URL actually points to a different database instance. The error is a
-**400 Bad Request** with code `url_alias_same_db`.
+**400 Bad Request** whose `detail` says the source and target URL alias the
+same Postgres database (there is no separate machine-readable code).
 
 ## URL redaction
 
@@ -342,7 +343,7 @@ docker compose exec postgres psql -U agnes -d agnes \
   -c "SELECT version_num FROM alembic_version;"
 ```
 
-Compare against the latest revision in `alembic/versions/` shipped with the
+Compare against the latest revision in `migrations/versions/` shipped with the
 release (the highest `NNNN_` prefix).
 
 **Row-count sanity for one migrated table** — compare PG to the DuckDB
@@ -361,7 +362,7 @@ print(c.execute('SELECT count(*) FROM users').fetchone())
 
 The two counts should match. Repeat for `audit_log`, `table_registry`,
 `sync_state`, and any other table the data-migrate script copies (see
-`scripts/migrate_duckdb_to_pg.py` for the full list).
+`TASKS` in `scripts/migrate_duckdb_to_pg/__init__.py` for the full list).
 
 ---
 

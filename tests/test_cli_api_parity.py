@@ -45,7 +45,7 @@ import uuid
 from typing import Dict, List
 
 import pytest
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 
 from cli.main import app as cli_app
 from src.db import get_system_db
@@ -100,6 +100,11 @@ def _patch_cli_to_testclient(monkeypatch, modules: List[str], client, token: str
         kwargs["headers"] = _normalize(kwargs["headers"])
         return client.delete(path, **kwargs)
 
+    def _patch(path: str, *, timeout: float = 30.0, **kwargs):
+        kwargs.setdefault("headers", {})
+        kwargs["headers"] = _normalize(kwargs["headers"])
+        return client.patch(path, **kwargs)
+
     # The `cli.v2_client` family (`api_*_json`) is a second, JSON-shaped
     # generation of the same helpers: they return parsed JSON and raise
     # V2ClientError instead of handing back a Response. Commands built on
@@ -150,6 +155,7 @@ def _patch_cli_to_testclient(monkeypatch, modules: List[str], client, token: str
             ("api_get", _get),
             ("api_post", _post),
             ("api_put", _put),
+            ("api_patch", _patch),
             ("api_delete", _delete_json if v2_style else _delete),
             ("api_get_json", _get_json),
             ("api_post_json", _post_json),
@@ -358,8 +364,10 @@ def parity_env(seeded_app, monkeypatch):
             "cli.commands.admin_marketplace",
             "cli.commands.admin_mcp",
             "cli.commands.admin_connection",
+            "cli.commands.admin_support",
             "cli.commands.mcp",
             "cli.commands.collections",
+            "cli.commands.auth",
         ],
         client=client,
         token=admin_token,
@@ -530,7 +538,7 @@ class TestStackListParity:
 
 
 class TestStackArtefactAddRemoveParity:
-    """``POST/DELETE /api/stack/artefacts/{id}`` ↔ ``agnes stack artefacts add/remove``.
+    """``POST/DELETE /api/stack/artefacts/{id}`` ↔ ``agnes stack collections add/remove``.
 
     Artifacts are NOT resource_grants-gated like data_package/memory_domain
     above — permission is ownership (``file_corpora.created_by``), so the
@@ -568,7 +576,7 @@ class TestStackArtefactAddRemoveParity:
         conn.close()
 
         with _admin_auth_swap(parity_env, parity_env["analyst_token"]):
-            parity_env["run_cli"](["stack", "artefacts", "add", corpus_id])
+            parity_env["run_cli"](["stack", "collections", "add", corpus_id])
 
         conn = get_system_db()
         delta_cli = _snapshot_table(
@@ -610,7 +618,7 @@ class TestStackArtefactAddRemoveParity:
         conn.close()
 
         with _admin_auth_swap(parity_env, parity_env["analyst_token"]):
-            parity_env["run_cli"](["stack", "artefacts", "remove", corpus_id])
+            parity_env["run_cli"](["stack", "collections", "remove", corpus_id])
 
         conn = get_system_db()
         delta_cli = _snapshot_table(
@@ -1889,6 +1897,84 @@ class TestKeboolaChatToolsParity:
         assert delta_api == delta_cli == (None, None, [])
 
 
+class TestSupportSecretParity:
+    """``PUT/DELETE /api/admin/support-secrets/{name}`` ↔
+    ``agnes admin support-secret set|clear``.
+
+    Both paths must leave the same decrypted vault value (compared through
+    the repository, since two Fernet encryptions of one value differ) and
+    the same audit line.
+    """
+
+    NAME = "AGNES_SUPPORT_PUSH_SECRET"
+    VAULT_KEY = "support/push_secret"
+    VALUE = "parity-support-secret-" + "x" * 20
+
+    @pytest.fixture(autouse=True)
+    def _stable_vault_key(self, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        monkeypatch.delenv(self.NAME, raising=False)
+        _reset_ephemeral_key_for_tests()
+        yield
+        _reset_ephemeral_key_for_tests()
+
+    def _snapshot(self) -> tuple:
+        from src.repositories import system_secrets_repo
+
+        conn = get_system_db()
+        audit = _snapshot_audit_actions(conn, prefix="support.secret.")
+        conn.close()
+        return system_secrets_repo().get(self.VAULT_KEY), audit
+
+    def _reset(self):
+        from src.repositories import system_secrets_repo
+
+        system_secrets_repo().delete(self.VAULT_KEY)
+        conn = get_system_db()
+        conn.execute("DELETE FROM audit_log WHERE action LIKE 'support.secret.%'")
+        conn.close()
+
+    def test_set_parity(self, parity_env):
+        self._reset()
+        r = parity_env["client"].put(
+            f"/api/admin/support-secrets/{self.NAME}",
+            json={"value": self.VALUE},
+            headers=_auth(parity_env["admin_token"]),
+        )
+        assert r.status_code == 200, r.text
+        delta_api = self._snapshot()
+
+        self._reset()
+        parity_env["run_cli"](["admin", "support-secret", "set", self.NAME], input=self.VALUE + "\n")
+        delta_cli = self._snapshot()
+
+        assert delta_api == delta_cli
+        assert delta_api[0] == self.VALUE
+
+    def test_clear_parity(self, parity_env):
+        from src.repositories import system_secrets_repo
+
+        self._reset()
+        system_secrets_repo().upsert(self.VAULT_KEY, self.VALUE)
+        r = parity_env["client"].delete(
+            f"/api/admin/support-secrets/{self.NAME}", headers=_auth(parity_env["admin_token"])
+        )
+        assert r.status_code == 204, r.text
+        delta_api = self._snapshot()
+
+        self._reset()
+        system_secrets_repo().upsert(self.VAULT_KEY, self.VALUE)
+        parity_env["run_cli"](["admin", "support-secret", "clear", self.NAME, "--yes"])
+        delta_cli = self._snapshot()
+
+        assert delta_api == delta_cli
+        assert delta_api[0] is None
+
+
 class TestMCPSourceBulkGrantParity:
     """``POST/DELETE /api/admin/mcp-sources/{id}/grants`` ↔
     ``agnes admin mcp source grant [--revoke]``.
@@ -2035,7 +2121,12 @@ class TestMcpToolGrantParity:
             headers=_auth(parity_env["admin_token"]),
         )
         assert r.status_code == 200, r.text
-        assert r.json()["allow_mutating"] is True
+        assert r.json() == {
+            "granted": True,
+            "tool_id": "tg.parity",
+            "group_id": gid,
+            "allow_mutating": True,
+        }
         conn = get_system_db()
         delta_api = self._grants_snapshot(conn)
         conn.execute("DELETE FROM tool_grants WHERE tool_id = 'tg.parity'")
@@ -2130,8 +2221,7 @@ class TestMarketplacePluginDisableParity:
         )
         audit = _snapshot_table(
             conn,
-            "SELECT action, resource, params FROM audit_log "
-            "WHERE action LIKE 'marketplace.plugin.%' ORDER BY id",
+            "SELECT action, resource, params FROM audit_log WHERE action LIKE 'marketplace.plugin.%' ORDER BY id",
         )
         return (state, grants, audit)
 
@@ -2171,8 +2261,7 @@ class TestMarketplacePluginDisableParity:
             self._seed()
             conn = get_system_db()
             conn.execute(
-                "UPDATE marketplace_plugins SET admin_disabled = TRUE "
-                "WHERE marketplace_id = ? AND name = ?",
+                "UPDATE marketplace_plugins SET admin_disabled = TRUE WHERE marketplace_id = ? AND name = ?",
                 [self.MKT, self.PLUGIN],
             )
             _reset_audit_log(conn)
@@ -2200,3 +2289,173 @@ class TestMarketplacePluginDisableParity:
         state, grants, _ = delta_api
         assert state == [(False,)]
         assert grants != [], "enable must NOT touch grants"
+
+
+class TestDisplayNameParity:
+    def _snapshot(self, conn, user_id: str, audit_prefix: str) -> tuple:
+        name = conn.execute("SELECT name FROM users WHERE id = ?", [user_id]).fetchone()[0]
+        return (name, _snapshot_audit_actions(conn, prefix=audit_prefix))
+
+    def _reset(self, user_id: str, name: str) -> None:
+        conn = get_system_db()
+        conn.execute("UPDATE users SET name = ? WHERE id = ?", [name, user_id])
+        _reset_audit_log(conn)
+        conn.close()
+
+    def test_admin_set_name_parity(self, parity_env):
+        self._reset("analyst1", "Analyst")
+        r = parity_env["client"].patch(
+            "/api/users/analyst1",
+            json={"name": "  Alex Doe "},
+            headers=_auth(parity_env["admin_token"]),
+        )
+        assert r.status_code == 200, r.text
+        conn = get_system_db()
+        delta_api = self._snapshot(conn, "analyst1", "user.update")
+        conn.close()
+
+        self._reset("analyst1", "Analyst")
+        parity_env["run_cli"](["admin", "set-name", "analyst@test.com", "  Alex Doe "])
+        conn = get_system_db()
+        delta_cli = self._snapshot(conn, "analyst1", "user.update")
+        conn.close()
+
+        assert delta_api == delta_cli
+        assert delta_api[0] == "Alex Doe"
+        assert len(delta_api[1]) == 1
+
+    def test_auth_set_name_parity(self, parity_env):
+        self._reset("admin1", "Admin")
+        r = parity_env["client"].patch(
+            "/api/me/display-name",
+            json={"name": "  Alex Doe "},
+            headers=_auth(parity_env["admin_token"]),
+        )
+        assert r.status_code == 200, r.text
+        conn = get_system_db()
+        delta_api = self._snapshot(conn, "admin1", "user_display_name_updated")
+        conn.close()
+
+        self._reset("admin1", "Admin")
+        parity_env["run_cli"](["auth", "set-name", "  Alex Doe "])
+        conn = get_system_db()
+        delta_cli = self._snapshot(conn, "admin1", "user_display_name_updated")
+        conn.close()
+
+        assert delta_api == delta_cli
+        assert delta_api[0] == "Alex Doe"
+        assert len(delta_api[1]) == 1
+
+
+class TestSourceCredentialDisconnectParity:
+    def _fake_store(self, monkeypatch):
+        rows: dict[tuple[str, str], dict] = {}
+
+        class _Store:
+            def get(self, connection, user_id):
+                return rows.get((connection, user_id))
+
+            def delete(self, connection, user_id):
+                return rows.pop((connection, user_id), None) is not None
+
+        import app.api.source_credentials as sc
+
+        monkeypatch.setattr(sc, "source_user_credentials_repo", lambda: _Store())
+        revoked: list[str] = []
+        monkeypatch.setattr(sc.google_oauth, "revoke", lambda token: revoked.append(token) or True)
+        return rows, revoked
+
+    def _audit(self):
+        conn = get_system_db()
+        try:
+            found = conn.execute(
+                "SELECT resource, params FROM audit_log WHERE action = 'source_access.disconnect' ORDER BY timestamp"
+            ).fetchall()
+        finally:
+            conn.close()
+        return [(r[0], json.loads(r[1]) if isinstance(r[1], str) else r[1]) for r in found]
+
+    def test_disconnect_parity(self, parity_env, monkeypatch):
+        rows, revoked = self._fake_store(monkeypatch)
+        _patch_cli_to_testclient(monkeypatch, ["cli.commands.sources"], parity_env["client"], parity_env["admin_token"])
+        before = len(self._audit())
+
+        rows[("bigquery", "admin1")] = {"refresh_token": "rt-api"}
+        r = parity_env["client"].delete("/api/source-credentials/bigquery", headers=_auth(parity_env["admin_token"]))
+        assert r.status_code == 204, r.text
+        delta_api = (dict(rows), list(revoked), self._audit()[before:])
+
+        revoked.clear()
+        rows[("bigquery", "admin1")] = {"refresh_token": "rt-api"}
+        parity_env["run_cli"](["sources", "disconnect", "bigquery", "--yes"])
+        delta_cli = (dict(rows), list(revoked), self._audit()[before + 1 :])
+
+        assert delta_api == delta_cli
+        assert delta_api[0] == {}
+        assert delta_api[1] == ["rt-api"]
+        assert delta_api[2] == [
+            ("source_connection:bigquery", {"connection": "bigquery", "deleted": True, "revoked": True})
+        ]
+
+
+class TestAgentUpdateParity:
+    @pytest.mark.parametrize(
+        ("payload", "options"),
+        [
+            (
+                {"name": "Renamed", "tone": "Friendly", "status": "draft"},
+                ["--name", "Renamed", "--tone", "Friendly", "--status", "draft"],
+            ),
+            (
+                {"description": None, "model": None, "token_budget_monthly": None},
+                ["--description", "", "--clear-model", "--clear-budget"],
+            ),
+        ],
+    )
+    def test_update_parity(self, parity_env, monkeypatch, payload, options):
+        from src.repositories import agents_repo
+
+        client = parity_env["client"]
+        token = parity_env["admin_token"]
+        _patch_cli_to_testclient(monkeypatch, ["cli.commands.agent"], client, token)
+        response = client.post(
+            "/api/v1/agents",
+            json={
+                "name": "Original",
+                "slug": "settings-parity",
+                "description": "Original description",
+                "model": "claude-x",
+                "token_budget_monthly": 1000,
+            },
+            headers=_auth(token),
+        )
+        assert response.status_code == 201, response.text
+        agent_id = response.json()["id"]
+        before = agents_repo().get_by_id(agent_id)
+        fields = ["name", "slug", "description", "model", "token_budget_monthly", "tone", "status"]
+
+        def snapshot():
+            conn = get_system_db()
+            try:
+                row = conn.execute(
+                    "SELECT name, slug, description, model, token_budget_monthly, tone, status "
+                    "FROM agents WHERE id = ?",
+                    [agent_id],
+                ).fetchone()
+                return tuple(row), _snapshot_audit_actions(conn, prefix="agent.update")
+            finally:
+                conn.close()
+
+        response = client.put(f"/api/v1/agents/{agent_id}", json=payload, headers=_auth(token))
+        assert response.status_code == 200, response.text
+        delta_api = snapshot()
+        agents_repo().update(agent_id, **{key: before[key] for key in fields})
+        conn = get_system_db()
+        _reset_audit_log(conn)
+        conn.close()
+        parity_env["run_cli"](["agent", "update", "settings-parity", *options])
+        delta_cli = snapshot()
+        assert delta_api == delta_cli
+        assert delta_api[1] == ["agent.update|agent:<id>"]
+        for field, value in payload.items():
+            assert delta_api[0][fields.index(field)] == value

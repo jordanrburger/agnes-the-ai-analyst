@@ -4,9 +4,10 @@ import json
 
 import typer
 
-from cli.client import api_delete, api_get, api_post, api_put, error_detail, error_detail_object
+from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, error_detail_object
 from cli.commands.admin_activity import activity_app
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
+from cli.commands.admin_artifacts import admin_artifacts_app
 from cli.commands.admin_ask import app as admin_ask_app
 from cli.commands.admin_autodoc import autodoc_tables
 from cli.commands.admin_config import admin_config_app
@@ -15,8 +16,10 @@ from cli.commands.admin_conversations import app as admin_conversations_app
 from cli.commands.admin_data_package import admin_data_package_app
 from cli.commands.admin_digest import admin_digest_app
 from cli.commands.admin_doctor import doctor_app as admin_doctor_app
-from cli.commands.admin_facts import admin_facts_app
+from cli.commands.admin_graph import admin_graph_app
+from cli.commands.admin_group_source import admin_group_source_app
 from cli.commands.admin_issue import admin_issue_app
+from cli.commands.admin_jira import admin_jira_secret_app
 from cli.commands.admin_jobs import admin_jobs_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
 from cli.commands.admin_marketplace import admin_marketplace_app
@@ -24,17 +27,18 @@ from cli.commands.admin_mcp import mcp_app as admin_mcp_app
 from cli.commands.admin_memory_domain import admin_memory_domain_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
+from cli.commands.admin_process import admin_process_app
 from cli.commands.admin_semantic import admin_semantic_app
-from cli.commands.admin_semantic_layer import admin_semantic_layer_app
-from cli.commands.admin_semantic_model import admin_semantic_model_app
-from cli.commands.admin_semantic_source import admin_semantic_source_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
 from cli.commands.admin_sessions import sessions_app as admin_sessions_app
 from cli.commands.admin_sharepoint import admin_sharepoint_app
 from cli.commands.admin_skills import admin_skills_app
 from cli.commands.admin_sso import admin_sso_app
 from cli.commands.admin_store import admin_store_app
+from cli.commands.admin_support import admin_support_secret_app
+from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_usage import app as admin_usage_app
+from cli.commands.admin_wallet import admin_wallet_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
 from src.repositories import (
@@ -54,22 +58,30 @@ admin_app.add_typer(admin_sessions_app, name="sessions", help="Browse Claude Cod
 admin_app.add_typer(admin_store_app, name="store")
 admin_app.add_typer(admin_news_app, name="news")
 admin_app.add_typer(memory_admin_app, name="memory")
-# Telemetry subcommand: primary name is "telemetry", "usage" kept as an
-# alias so existing operator scripts that call `agnes admin usage export …`
-# keep working through this release. Drop the alias in a future cleanup
-# once external callers have caught up.
+# The module is still called `admin_usage`; the group is `telemetry`.
 admin_app.add_typer(admin_usage_app, name="telemetry", help="Telemetry export and admin queries")
-admin_app.add_typer(admin_usage_app, name="usage", help="(deprecated alias of `telemetry`)")
 admin_app.add_typer(admin_data_package_app, name="data-package", help="Data Package CRUD (v49)")
 admin_app.add_typer(admin_memory_domain_app, name="memory-domain", help="Memory Domain CRUD (v49)")
 admin_app.add_typer(admin_digest_app, name="digest", help="Maintained digest CRUD (K4)")
+admin_app.add_typer(admin_artifacts_app, name="artifacts", help="Artifacts usage, ownership, GC")
 knowledge_app = typer.Typer(help="Knowledge-artifact packaging + digests (K3/K4)")
 knowledge_app.add_typer(
     admin_knowledge_packaging_app, name="packaging", help="Per-collection knowledge.duckdb artifact packaging (K3)"
 )
 admin_app.add_typer(knowledge_app, name="knowledge")
 admin_app.add_typer(admin_db_app, name="db", help="Manage app-state DB backend (DuckDB / Postgres)")
-admin_app.add_typer(admin_sso_app, name="sso", help="External SSO login (Entra ID OIDC) runtime config")
+admin_app.add_typer(admin_sso_app, name="sso", help="External SSO login (OIDC: Entra ID, Okta, generic) runtime config")
+admin_app.add_typer(admin_group_source_app, name="group-source", help="Group sources that mirror a directory's groups")
+admin_app.add_typer(
+    admin_jira_secret_app,
+    name="jira-secret",
+    help="Jira connector secrets: API token and webhook secret (write-only, vault-backed)",
+)
+admin_app.add_typer(
+    admin_support_secret_app,
+    name="support-secret",
+    help="Support mirror shared secrets (write-only, vault-backed)",
+)
 admin_app.add_typer(
     admin_service_account_app,
     name="service-account",
@@ -77,22 +89,21 @@ admin_app.add_typer(
 )
 admin_app.add_typer(admin_sharepoint_app, name="sharepoint", help="SharePoint connector maintenance triggers")
 admin_app.add_typer(
+    admin_process_app, name="process", help="Restart Agnes's own processes (scheduler, worker, api, gateway)"
+)
+admin_app.add_typer(
     admin_doctor_app, name="doctor", help="Deployment-gate diagnostics (`agnes admin doctor --new-instance`)"
 )
 admin_app.add_typer(
     admin_marketplace_app, name="marketplace", help="Curated marketplace ops (list / sync / disable-plugin)"
 )
 admin_app.add_typer(admin_mcp_app, name="mcp", help="Universal MCP source + tool admin")
-# One semantic-layer admin group (#1707 Block 6). The three it replaced were
-# split by which endpoint family they called, which is not something a reader
-# can guess; they stay registered HIDDEN for one release so no existing
-# invocation breaks, each printing the new path on stderr before delegating.
+# One semantic-layer admin group (#1707 Block 6). The three groups it replaced
+# were split by which endpoint family they called, which is not something a
+# reader can guess.
 admin_app.add_typer(
     admin_semantic_app, name="semantic", help="The semantic layer: documents, their sources, and its health"
 )
-admin_app.add_typer(admin_semantic_layer_app, name="semantic-layer", hidden=True)
-admin_app.add_typer(admin_semantic_model_app, name="semantic-model", hidden=True)
-admin_app.add_typer(admin_semantic_source_app, name="semantic-source", hidden=True)
 admin_app.add_typer(
     admin_connection_app, name="connection", help="Named source-connection CRUD (multi-project Keboola)"
 )
@@ -100,10 +111,14 @@ admin_app.add_typer(
     admin_config_app, name="config", help="Export/apply the server-config overlay as reviewable YAML (Track D3)"
 )
 admin_app.add_typer(admin_skills_app, name="skill", help="Contributed skills management")
+admin_app.add_typer(admin_wallet_app, name="wallet", help="Agent Wallet key and RPC provisioning (experimental)")
 admin_app.add_typer(admin_jobs_app, name="jobs", help="Job queue admin (wave-2B worker runtime)")
 admin_app.add_typer(admin_analytics_app, name="analytics", help="DuckLake analytics-backend migration (wave-2G)")
-admin_app.add_typer(admin_facts_app, name="facts", help="Fact-graph maintenance (TCRD-296 synthesis E.21)")
+admin_app.add_typer(admin_graph_app, name="graph", help="Node-graph maintenance (TCRD-296 synthesis E.21)")
+# Retired `agnes admin facts …` verb — see cli/main.py for the rationale.
+admin_app.add_typer(admin_graph_app, name="facts", hidden=True)
 admin_app.add_typer(admin_issue_app, name="issue", help="Issue reports from users: the queue, replies, resolution")
+admin_app.add_typer(admin_ui_preview_app, name="ui-preview", help="Opt-in UI previews: visits, votes and comments")
 admin_app.add_typer(
     admin_conversations_app,
     name="conversations",
@@ -214,6 +229,17 @@ def remove_user(user_id: str = typer.Argument(..., help="User ID to remove")):
         raise typer.Exit(1)
 
 
+_TABLE_ENFORCEMENT_MODES = ("inherit", "service", "passthrough")
+
+
+def _checked_enforcement_mode(value: str) -> str:
+    mode = value.strip().lower()
+    if mode not in _TABLE_ENFORCEMENT_MODES:
+        typer.echo(f"Error: --enforcement-mode must be one of {', '.join(_TABLE_ENFORCEMENT_MODES)}", err=True)
+        raise typer.Exit(2)
+    return mode
+
+
 @admin_app.command("register-table")
 def register_table(
     name: str = typer.Argument(..., help="Table display name (DuckDB view name for BQ)"),
@@ -239,7 +265,12 @@ def register_table(
     description: str = typer.Option("", help="Table description"),
     sync_schedule: str = typer.Option(
         "",
-        help="Cron schedule (e.g. 'every 6h' / 'daily 03:00'); honored by materialized BQ rows",
+        help=(
+            "Refresh behaviour: 'on_change' (Keboola only — check Storage every sync "
+            "cycle, download only when it changed), 'manual' (never on the automatic "
+            "sweep), or a schedule expression ('every 6h' / 'daily 03:00' / "
+            "'cron 0 */4 * * *') — downloaded whenever due"
+        ),
     ),
     # v26 Keboola sync-strategy support
     sync_strategy: str = typer.Option(
@@ -309,6 +340,14 @@ def register_table(
         help=(
             "Pin this table to a named source connection (source_connections.id). "
             "NULL uses the default connection for the row's source_type."
+        ),
+    ),
+    enforcement_mode: str = typer.Option(
+        None,
+        "--enforcement-mode",
+        help=(
+            "BigQuery only: inherit (follow the table's connection), service (read as the "
+            "connection's service identity) or passthrough (read as each user's own Google credential)."
         ),
     ),
 ):
@@ -414,6 +453,8 @@ def register_table(
         payload["sync_schedule"] = sync_schedule
     if connection_id is not None:
         payload["connection_id"] = connection_id
+    if enforcement_mode is not None:
+        payload["enforcement_mode"] = _checked_enforcement_mode(enforcement_mode)
 
     # v26 sync-strategy support fields. Always send sync_strategy (it has a
     # default). Send the rest only when the operator set them — empty/None
@@ -746,6 +787,11 @@ def unregister_table(
         "-y",
         help="Skip the confirmation prompt (for scripts).",
     ),
+    confirm_widen: bool = typer.Option(
+        False,
+        "--confirm-widen",
+        help="Apply even when BigQuery tables would stop reading as each person and read as the service identity",
+    ),
 ):
     """Unregister a table from the registry.
 
@@ -758,19 +804,38 @@ def unregister_table(
         if not typer.confirm("Continue?"):
             typer.echo("Aborted.")
             raise typer.Exit(0)
-    resp = api_delete(f"/api/admin/registry/{table_id}")
+    resp = api_delete(
+        f"/api/admin/registry/{table_id}", **({"params": {"confirm_widen": "true"}} if confirm_widen else {})
+    )
     if resp.status_code == 204:
         typer.echo(f"Unregistered: {table_id}")
         return
     if resp.status_code == 404:
         typer.echo(f"Not registered: {table_id}", err=True)
         raise typer.Exit(1)
-    try:
-        detail = resp.json().get("detail", resp.text)
-    except Exception:
-        detail = resp.text
+    detail = _response_detail(resp)
+    _echo_refusal_fix(detail, resp.status_code)
     typer.echo(f"Failed: {detail}", err=True)
     raise typer.Exit(1)
+
+
+def _response_detail(resp):
+    try:
+        return resp.json().get("detail", resp.text)
+    except Exception:
+        return resp.text
+
+
+def _echo_refusal_fix(detail, status_code: int) -> None:
+    if isinstance(detail, dict) and detail.get("fix"):
+        typer.echo(f"Refused ({detail.get('reason', status_code)}): {detail['fix']}.", err=True)
+        raise typer.Exit(1)
+    if isinstance(detail, dict) and detail.get("reason") == "enforcement_mode_would_widen":
+        from cli.error_render import render_error
+
+        typer.echo(render_error(status_code, {"detail": detail}), err=True)
+        typer.echo("  Next: re-run with --confirm-widen to apply it.", err=True)
+        raise typer.Exit(1)
 
 
 @admin_app.command("update-table")
@@ -797,7 +862,12 @@ def update_table(
     sync_schedule: str = typer.Option(
         None,
         "--sync-schedule",
-        help="New cron schedule (e.g. 'every 6h' / 'daily 03:00'); honored by materialized BQ rows",
+        help=(
+            "New refresh behaviour: 'on_change' (Keboola only — check Storage every "
+            "sync cycle, download only when it changed), 'manual' (never on the "
+            "automatic sweep), or a schedule expression ('every 6h' / 'daily 03:00' / "
+            "'cron 0 */4 * * *') — downloaded whenever due"
+        ),
     ),
     source_type: str = typer.Option(
         None,
@@ -848,6 +918,19 @@ def update_table(
             "Pin this table to a named source connection (source_connections.id). "
             "NULL uses the default connection for the row's source_type."
         ),
+    ),
+    enforcement_mode: str = typer.Option(
+        None,
+        "--enforcement-mode",
+        help=(
+            "BigQuery only: inherit (follow the table's connection), service (read as the "
+            "connection's service identity) or passthrough (read as each user's own Google credential)."
+        ),
+    ),
+    confirm_widen: bool = typer.Option(
+        False,
+        "--confirm-widen",
+        help="Apply even when BigQuery tables would stop reading as each person and read as the service identity",
     ),
 ):
     """Update a registered table.
@@ -915,17 +998,21 @@ def update_table(
         payload["policy_mapping"] = policy_mapping
     if connection_id is not None:
         payload["connection_id"] = connection_id
+    if enforcement_mode is not None:
+        payload["enforcement_mode"] = _checked_enforcement_mode(enforcement_mode)
 
     if not payload:
         typer.echo(
             "No fields supplied. Pass at least one of --name, --bucket, "
             "--source-table, --query-mode, --query, --description, "
             "--sync-schedule, --source-type, --server-only, --policy, "
-            "--policy-note, --policy-mapping, --connection-id.",
+            "--policy-note, --policy-mapping, --connection-id, --enforcement-mode.",
             err=True,
         )
         raise typer.Exit(2)
 
+    if confirm_widen:
+        payload["confirm_widen"] = True
     resp = api_put(f"/api/admin/registry/{table_id}", json=payload)
     if resp.status_code == 200:
         data = resp.json()
@@ -935,10 +1022,8 @@ def update_table(
     if resp.status_code == 404:
         typer.echo(f"Not registered: {table_id}", err=True)
         raise typer.Exit(1)
-    try:
-        detail = resp.json().get("detail", resp.text)
-    except Exception:
-        detail = resp.text
+    detail = _response_detail(resp)
+    _echo_refusal_fix(detail, resp.status_code)
     typer.echo(f"Failed: {detail}", err=True)
     # design doc §3.1 — a policy write rejected because the table is
     # neither query_mode='remote' nor server_only. Name the exact next
@@ -1304,7 +1389,7 @@ def _resolve_user_id(ref: str) -> str:
     """Accept either a UUID or an email; look up email → id via list."""
     if "@" not in ref:
         return ref
-    resp = api_get("/api/users")
+    resp = api_get("/api/users", params={"search": ref})
     if resp.status_code != 200:
         typer.echo(f"Could not list users: {resp.text}", err=True)
         raise typer.Exit(1)
@@ -1358,6 +1443,29 @@ def activate(user_ref: str = typer.Argument(..., help="User id or email")):
     uid = _resolve_user_id(user_ref)
     resp = api_post(f"/api/users/{uid}/activate")
     _print_user_result(resp, f"Activated {user_ref}")
+
+
+@admin_app.command("set-name")
+def set_name(
+    user_ref: str = typer.Argument(..., help="User id or email"),
+    name: str = typer.Argument(..., help="New display name (up to 120 characters)."),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Change another account's display name.
+
+    The email address does not change. To change your own name without admin
+    rights, use `agnes auth set-name`.
+    """
+    uid = _resolve_user_id(user_ref)
+    resp = api_patch(f"/api/users/{uid}", json={"name": name})
+    if resp.status_code != 200:
+        typer.echo(f"Failed: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    saved = resp.json()
+    if as_json:
+        typer.echo(json.dumps({"id": saved.get("id"), "email": saved.get("email"), "name": saved.get("name")}))
+    else:
+        typer.echo(f"Display name of {saved.get('email') or user_ref} set to: {saved.get('name')}")
 
 
 @admin_app.command("reset-password")

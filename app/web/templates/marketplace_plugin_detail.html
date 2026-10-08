@@ -1,5 +1,5 @@
 {% extends "base_ds.html" %}
-{% block title %}{{ (entity.title if entity else None) or plugin_name }} — {{ config.INSTANCE_NAME }}{% endblock %}
+{% block title %}{{ ((entity.title if entity else None) or plugin_name) | store_display_name }} — {{ config.INSTANCE_NAME }}{% endblock %}
 {% block body_attrs %}class="detail-page"{% endblock %}
 
 {% block head_extra %}
@@ -38,6 +38,9 @@
   .plugin-detail .detail-hero__actions {
     flex-direction: column; align-items: flex-end; align-self: flex-start;
     gap: 10px; width: auto; max-width: none;
+  }
+  @media (max-width: 560px) {
+    .plugin-detail .detail-hero__actions { align-items: flex-start; }
   }
   .plugin-detail .tagline {
     font-size: 14.5px; line-height: 1.55;
@@ -688,7 +691,8 @@
 {% else %}
   {% set _b = detail_back('plugin',
                           '/marketplace?tab=' ~ ('curated' if source == 'curated' else 'flea'),
-                          'Curated Marketplace' if source == 'curated' else 'Flea Market') %}
+                          'Curated Marketplace' if source == 'curated' else 'Flea Market',
+                          marketplace_tab=marketplace_tab | default(none)) %}
   {% set _back = _b.href %}
   {% set _back_label = _b.label %}
 {% endif %}
@@ -730,7 +734,7 @@
   {% if entity and (is_owner or is_admin) %}
     {{ detail.store_menu(entity, is_owner=is_owner, is_admin=is_admin,
                          edit_in_flight=edit_in_flight, own_private=own_private,
-                         before=_cowork) }}
+                         owner_may_withdraw=owner_may_withdraw, before=_cowork) }}
   {% else %}
     {{ detail.menu(_cowork) }}
   {% endif %}
@@ -801,7 +805,7 @@
 
 {% call detail.hero(
      cls='plugin-detail',
-     kind='plugin', name=(entity.title if entity else None) or plugin_name,
+     kind='plugin', name=((entity.title if entity else None) or plugin_name) | store_display_name,
      name_id='hero-name', icon_id='hero-icon', type_label='Plugin',
      trust=(_trust_level if detail.redesign else None), trust_own=is_owner,
      menu=_menu|trim, body_slot=_hero_slot, panel=_hero_panel|trim,
@@ -929,7 +933,7 @@
       {% else %}
         {{ ds.button('Archive (not applicable while ' ~ entity.visibility_status ~ ')',
                      variant='danger', size='sm', type='button', disabled=True,
-                     attrs='title="Archive is only available for approved entities. Use Override (in quarantine banner) to publish, Rescan to re-evaluate, or Hard delete to purge."') }}
+                     attrs='title="Archive is only available for approved entities. Open this submission in the admin review queue (Admin → Store → Submissions) to Override and publish, Rescan to re-evaluate, or Hard delete to purge."') }}
       {% endif %}
       {% call ds.button(variant='danger', size='sm', type='button',
                         id='owner-hard-delete-btn',
@@ -990,6 +994,12 @@
 
   {{ detail.section_open('Documentation', icon='book', id='panel-docs', hidden=True) }}
     <ul class="doc-link-list" id="doc-link-list"></ul>
+  {{ detail.section_close() }}
+
+  {{ detail.section_open('Content systems', icon='book', id='panel-content-systems', hidden=True) }}
+    <p>Ways of composing and writing an artifact. The built-in ones are available to everyone; ask for one by name when you publish, or pass its reference as <code>--content-system</code>.</p>
+    <p id="content-system-stack"></p>
+    <ul class="doc-link-list" id="content-system-list"></ul>
   {{ detail.section_close() }}
 
   {# What is inside the bundle — the same role "Tables in this package" plays
@@ -1320,57 +1330,42 @@
   }
   renderInstallState(!!d.installed);
 
-  // ── Cowork export link ────────────────────────────────────────────
-  // Curated plugins map cleanly to a served prefixed_name
-  // (<marketplace_id>-<plugin_name>); store-type plugins use store-<id>.
-  // Skill/agent flea entities are folded into the shared "flea" bundle
-  // and have no standalone per-plugin zip, so the button stays hidden
-  // for them. The endpoint 404s anything not in the caller's grant set.
-  (function wireCowork() {
-    const btn = document.getElementById('cowork-btn');
-    if (!btn) return;
-    let prefixed = null;
-    if (source === 'curated' && marketplaceId && pluginName) {
-      prefixed = `${marketplaceId}-${pluginName}`;
-    } else if (d.prefixed_name) {
-      prefixed = d.prefixed_name;
-    } else if (source === 'flea' && d.type === 'plugin' && entityId) {
-      prefixed = `store-${entityId}`;
+  const coworkBtn = document.getElementById('cowork-btn');
+  const coworkItem = document.getElementById('cowork-menu-item');
+  let coworkName = null;
+  if (coworkItem) {
+    coworkItem.addEventListener('click', () => {
+      if (!coworkName) return;
+      const a = document.createElement('a');
+      a.href = `/marketplace/cowork/${encodeURIComponent(coworkName)}.zip`;
+      a.download = `${coworkName}.zip`;
+      a.click();
+    });
+  }
+  function renderCowork(prefixed) {
+    if (!coworkBtn) return;
+    coworkName = prefixed || null;
+    if (coworkName) {
+      coworkBtn.href = `/marketplace/cowork/${encodeURIComponent(coworkName)}.zip`;
+      coworkBtn.setAttribute('download', `${coworkName}.zip`);
+      coworkBtn.hidden = coworkBtn.dataset.menuMirrored === '1';
+    } else {
+      coworkBtn.hidden = true;
+      coworkBtn.removeAttribute('href');
     }
-    if (!prefixed) {
-      // No standalone zip for this bundle. Cowork may be the menu's ONLY
-      // item (a curated plugin the caller neither owns nor administers), and
-      // a "⋮" that opens onto nothing is worse than no "⋮" — so the trigger
-      // goes with its last item.
-      const menu = document.querySelector('.detail-menu');
-      if (menu && ![...menu.querySelectorAll('.detail-menu__item')].some(i => !i.hidden)) {
-        menu.hidden = true;
-      }
-      return;
+    if (coworkItem) coworkItem.hidden = !coworkName;
+    const menu = document.querySelector('.detail-menu');
+    if (menu) menu.hidden = ![...menu.querySelectorAll('.detail-menu__item')].some(i => !i.hidden);
+  }
+  renderCowork(d.prefixed_name);
+  async function refreshCowork() {
+    try {
+      const r = await fetch(apiURL);
+      if (r.ok) renderCowork((await r.json()).prefixed_name);
+    } catch (e) {
+      renderCowork(null);
     }
-    const href = `/marketplace/cowork/${encodeURIComponent(prefixed)}.zip`;
-    const filename = `${prefixed}.zip`;
-    // Pin the saved filename client-side so a cached 304 (no
-    // Content-Disposition) can't reuse a stale download name.
-    btn.href = href;
-    btn.setAttribute('download', filename);
-    // Under the redesign Cowork is a secondary path, so it lives in the
-    // header's overflow menu rather than as a second prominent button. The
-    // menu item is a <button> the shared `menu()` macro emitted, so it is
-    // wired to the same URL here instead of being a second <a> to maintain.
-    const item = document.getElementById('cowork-menu-item');
-    if (item) {
-      item.hidden = false;
-      item.addEventListener('click', () => {
-        const a = document.createElement('a');
-        a.href = href;
-        a.download = filename;
-        a.click();
-      });
-    }
-    // The header button stays hidden wherever the menu mirrors it.
-    btn.hidden = btn.dataset.menuMirrored === '1';
-  })();
+  }
 
   // v32+ quarantine: when the entity is non-approved (only owner +
   // admin land here in that state — gated server-side), disable the
@@ -1456,6 +1451,7 @@
     const r = await fetch(installURL, { method: 'POST' });
     if (!r.ok) { await alertModal('Add failed (' + r.status + ')'); return; }
     renderInstallState(true);
+    refreshCowork();
     setHintTitle('added');
     showHint();
   });
@@ -1464,6 +1460,7 @@
     const r = await fetch(installURL, { method: 'DELETE' });
     if (!r.ok) { await alertModal('Remove failed (' + r.status + ')'); return; }
     renderInstallState(false);
+    refreshCowork();
     setHintTitle('removed');
     showHint();
   });
@@ -1576,6 +1573,22 @@
       </li>`;
     }).join('');
     document.getElementById('panel-docs').hidden = false;
+  }
+
+  const contentSystems = (d.content_systems && d.content_systems.length) ? d.content_systems : [];
+  if (contentSystems.length) {
+    const originLabel = { built_in: 'Built in', added: {{ words.has | tojson }} };
+    document.getElementById('content-system-list').innerHTML = contentSystems.map(cs => `<li>
+        <strong>${esc(cs.title)}</strong> <span class="ds-badge">${esc(originLabel[cs.origin] || cs.origin)}</span>
+        <code>${esc(cs.ref)}</code>
+        <div>${esc(cs.purpose)}</div>
+        ${cs.when_to_use ? `<div>When to use: ${esc(cs.when_to_use)}</div>` : ''}
+        ${(cs.outline || []).length ? `<div>Outline: ${cs.outline.map(esc).join(' → ')}</div>` : ''}
+      </li>`).join('');
+    document.getElementById('content-system-stack').textContent = d.installed
+      ? {{ (words.has ~ ': your local Claude Code has these guides too.') | tojson }}
+      : {{ ('Use “' ~ words.add ~ '” on this plugin to get these guides in your local Claude Code too.') | tojson }};
+    document.getElementById('panel-content-systems').hidden = false;
   }
 
   // ── Details ─────────────────────────────────────────────────────

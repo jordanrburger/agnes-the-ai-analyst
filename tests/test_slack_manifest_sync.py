@@ -88,3 +88,29 @@ def test_transport_stanzas():
     assert socket["settings"]["socket_mode_enabled"] is True
     flat = yaml.safe_dump(socket)
     assert "request_url" not in flat, "socket manifest must not carry any request_url"
+
+
+@pytest.mark.parametrize(
+    ("transport", "doc"),
+    [("http", DOC_HTTP), ("socket", DOC_SOCKET)],
+)
+def test_rendered_manifest_matches_the_operator_doc(transport: str, doc: Path):
+    """The admin Server config page shows `render_manifest` output instead of
+    linking to the docs (they do not ship). It must be the same manifest."""
+    from services.slack_bot.manifest import render_manifest
+
+    rendered = yaml.safe_load(render_manifest("<your-host>", transport=transport))
+    assert rendered == MANIFESTS[doc]
+
+
+def test_rendered_manifest_fills_in_the_instance_host():
+    from services.slack_bot.manifest import render_manifest
+
+    text = render_manifest("agnes.example.com", transport="http")
+    assert "YOUR-AGNES-HOST" not in text
+    assert 'request_url: "https://agnes.example.com/api/slack/events"' in text
+    socket = render_manifest("agnes.example.com", transport="socket")
+    assert "agnes.example.com" not in socket
+    assert yaml.safe_load(socket)["settings"]["socket_mode_enabled"] is True
+    with pytest.raises(ValueError):
+        render_manifest("agnes.example.com", transport="carrier-pigeon")

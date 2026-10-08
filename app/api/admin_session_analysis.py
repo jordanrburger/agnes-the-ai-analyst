@@ -21,6 +21,12 @@ what is already knowable — the per-conversation cost and how many
 conversations are already analysed — and lets an optional ``conversations``
 query parameter turn that into a total when the operator supplies one. A
 fabricated total would be worse than none.
+
+The ``topics`` routes (design 2026-09-16) are a fourth thing bolted onto the
+same admin surface rather than a new module: they read/drive the clustering
+tier built on top of ``session_facets`` and share this file's dependency
+style (``require_admin``, the empty-state-not-error convention) with the
+routes above.
 """
 
 from __future__ import annotations
@@ -32,12 +38,40 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.auth.access import require_admin
-from app.instance_config import get_session_analysis_config
+from app.instance_config import (
+    get_memory_config,
+    get_session_analysis_clustering_config,
+    get_session_analysis_config,
+)
+from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
+from src.ingest.embeddings import embedding_capability, embedding_model_name
 from src.llm_pricing import cost_usd
-from src.repositories import session_facets_repo
+from src.repositories import (
+    RequiresPostgresBackend,
+    jobs_repo,
+    session_facet_embeddings_repo,
+    session_facets_repo,
+    session_topics_repo,
+)
 from src.scheduler import format_duration_minutes
-from src.session_analysis.extract import MAX_RESPONSE_TOKENS
+from src.session_analysis.extract import (
+    MAX_RESPONSE_TOKENS,
+    SIGNALS_MAX_RESPONSE_TOKENS,
+    extract_facets,
+)
+from src.session_analysis.facet_text import EMBEDDING_VERSION
+from src.session_analysis.fit import clustering_available
 from src.session_analysis.llm_model import extractor_model
+from src.session_analysis.prompt import system_prompt, transcript_for_extraction
+from src.session_analysis.record import (
+    FAILURE_TYPES,
+    OUTCOME_TYPES,
+    SENTIMENTS,
+    SOURCES,
+    TASK_CATEGORIES,
+    ConversationRecord,
+    facets_prompt_version,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +101,14 @@ router = APIRouter(prefix="/api/admin/session-analysis", tags=["admin-session-an
 #: if `MAX_TRANSCRIPT_CHARS` or the prompt scaffolding changes.
 _EST_INPUT_TOKENS = 3000
 _EST_OUTPUT_TOKENS = MAX_RESPONSE_TOKENS
+_EST_SIGNALS_INPUT_TOKENS = 3500
+_EST_SIGNALS_OUTPUT_TOKENS = SIGNALS_MAX_RESPONSE_TOKENS
+
+
+def _estimate_token_shape() -> tuple[int, int]:
+    if get_memory_config() is not None:
+        return _EST_SIGNALS_INPUT_TOKENS, _EST_SIGNALS_OUTPUT_TOKENS
+    return _EST_INPUT_TOKENS, _EST_OUTPUT_TOKENS
 
 
 def _use_pg() -> bool:
@@ -109,6 +151,12 @@ def _since(days: int) -> datetime:
     """
     start_of_today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     return start_of_today - timedelta(days=days - 1)
+
+
+#: Shape returned by ``/topics`` and ``/topics/{topic_id}`` whenever
+#: clustering is unavailable — one literal, reused so every unavailable
+#: branch answers with the exact same zeroed fields.
+_EMPTY_DRIFT = {"total": 0, "incremental": 0}
 
 
 def _resolved_model(cfg: dict | None) -> str:
@@ -327,11 +375,6 @@ def status(_user: dict = Depends(require_admin)) -> dict:
         "model": _resolved_model(cfg),
         "analyzed_count": repo.count_rows(None),
         "last_analyst_run": last_run.isoformat() if last_run else None,
-        # The scheduler reads its job list once at start-up, so a save that
-        # turns the feature on does not create a scheduled run until the
-        # scheduler restarts. Surfaced rather than buried in a doc: it is the
-        # single most confusing thing about managing this feature.
-        "scheduler_requires_restart": True,
     }
 
 
@@ -462,10 +505,11 @@ def backfill_estimate(
     model = _resolved_model(cfg)
     repo = _repo()
     analyzed_count = repo.count_rows(None)
+    input_tokens, output_tokens = _estimate_token_shape()
     per_conversation = cost_usd(
         model=model,
-        input_tokens=_EST_INPUT_TOKENS,
-        output_tokens=_EST_OUTPUT_TOKENS,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
     )
     estimated_usd = round(per_conversation * conversations, 2) if conversations is not None else None
     return {
@@ -475,3 +519,484 @@ def backfill_estimate(
         "analyzed_count": analyzed_count,
         "estimated_usd": estimated_usd,
     }
+
+
+@router.get("/prompt-disclosure")
+def prompt_disclosure(_user: dict = Depends(require_admin)) -> dict:
+    """What actually produced these numbers: the live system prompt and the
+    four closed vocabularies the model chooses from (design TEAG-37).
+
+    Purely static — it renders the current in-process constants
+    (``src/session_analysis/prompt.py`` + ``record.py``), never reconstructs
+    a stored row. There is nothing to store: an instance runs exactly one
+    prompt generation at a time, and this route always answers with it.
+
+    Resolves ``knowledge_signals`` the same way both scheduled drivers do
+    (``get_memory_config() is not None``, see ``_estimate_token_shape``
+    above) — corporate memory being on selects the signals generation
+    (``SIGNALS_PROMPT_VERSION``, the extended prompt), so a disclosure that
+    always answered with the base generation would show the wrong live
+    prompt on every instance with memory enabled.
+    """
+    knowledge_signals = get_memory_config() is not None
+    version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    return {
+        "prompt_version": version,
+        "system_prompt": system_prompt(knowledge_signals=knowledge_signals),
+        "task_categories": list(TASK_CATEGORIES),
+        "outcome_types": list(OUTCOME_TYPES),
+        "failure_types": list(FAILURE_TYPES),
+        "sentiments": list(SENTIMENTS),
+    }
+
+
+def _facet_row(source: str, thread_id: str) -> dict | None:
+    """The one stored row for ``(source, thread_id)``, or ``None``.
+
+    Goes through the existing ``list_facets`` filter set (``thread_id`` is
+    already a supported filter) rather than adding a new repository method —
+    this is a read shape the repository already answers.
+    """
+    rows = _repo().list_facets(
+        source=source,
+        category=None,
+        succeeded=None,
+        sentiment=None,
+        failure_type=None,
+        since=None,
+        flag=None,
+        thread_id=thread_id,
+        limit=1,
+        offset=0,
+    )
+    for row in rows:
+        if row.get("thread_id") == thread_id:
+            return row
+    return None
+
+
+def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
+    """Reassemble the analyst-corpus ``ConversationRecord`` for ``thread_id``
+    from the JSONL still on disk, or ``None`` when it cannot be found.
+
+    ``thread_id`` is the session id the turns themselves carry (see
+    ``services/session_processors/facets.py::record_from_turns``), not a
+    filename — so the file has to be located by content, via the same
+    ``usage_session_summary`` row the sessions browser already indexes by
+    ``session_id``.
+    """
+    from datetime import datetime as _dt
+
+    from app.api.admin_sessions import _resolve_session_target
+    from services.session_pipeline.lib import parse_jsonl
+    from services.session_processors.facets import record_from_turns
+    from src.repositories import usage_repo
+
+    repo = usage_repo()
+    filters = {"since": _dt(1970, 1, 1, tzinfo=UTC), "q": thread_id}
+    rows = repo.sessions_list(filters, sort_col="started_at", direction="DESC", limit=10, offset=0)
+    for row in rows:
+        if row.get("session_id") != thread_id:
+            continue
+        session_file = row.get("session_file") or ""
+        basename = session_file.rsplit("/", 1)[-1]
+        username = row.get("username") or session_file.rsplit("/", 1)[0]
+        try:
+            _dir, path = _resolve_session_target(username, basename)
+        except HTTPException:
+            continue
+        turns = parse_jsonl(path)
+        if not turns:
+            continue
+        return record_from_turns(turns, thread_id=thread_id)
+    return None
+
+
+def _locate_chat_record(thread_id: str) -> ConversationRecord | None:
+    """Reassemble the chat-corpus ``ConversationRecord`` for ``thread_id``,
+    or ``None`` when the conversation is no longer reachable.
+
+    Uses ``records_for_session_ids`` (an explicit-id lookup, not a
+    ``(since, until)`` window walk) — exactly the read the push sink's
+    late-feedback sweep already relies on for the same reason: this thread
+    id has nothing to do with any keyset position.
+
+    Resolves ``content_mode`` the same way every other reader of this
+    corpus's export shape does — ``content_export_mode(workload="chat")``,
+    scrubbing through ``make_export_scrubber()`` under ``pseudonymized`` and
+    refusing under ``off`` (``app/api/conversations_export.py``,
+    ``app/worker/kinds_conversation_export.py``) — rather than a hardcoded
+    ``"full"``, which would have been a second, unscrubbed door into content
+    the configured policy withholds everywhere else.
+    """
+    from app.api.conversations_export import _export_denial_reason
+    from app.worker.kinds_conversation_export import _repo_bundle
+    from app.worker.kinds_session_facets import record_from_conversation
+    from src.conversation_export import ConversationExportRepoBundle, records_for_session_ids
+    from src.observability.content_policy import content_export_mode, make_export_scrubber
+
+    mode = content_export_mode(workload="chat")
+    if mode == "off":
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "content_export_disabled", "reason": _export_denial_reason("chat")},
+        )
+    anonymizer = make_export_scrubber() if mode == "pseudonymized" else None
+    bundle = ConversationExportRepoBundle(content_mode=mode, anonymizer=anonymizer, **_repo_bundle())
+    records = records_for_session_ids(bundle, [thread_id])
+    if not records:
+        return None
+    return record_from_conversation(records[0])
+
+
+def _locate_record(source: str, thread_id: str) -> ConversationRecord | None:
+    """Reassemble the record either corpus's driver would build today."""
+    if source == "analyst":
+        return _locate_analyst_record(thread_id)
+    if source == "chat":
+        return _locate_chat_record(thread_id)
+    return None
+
+
+def _build_extractor(cfg: dict) -> tuple[Any, str]:
+    """The extractor + model a re-extraction would actually run on.
+
+    Mirrors ``services/session_processors/facets.py::build_facets_processor``'s
+    resolution: the model is read back OFF the extractor, never off ``cfg``,
+    because a missing ``ai:`` block falls back to an env-credential
+    extractor pinned to its own default and ``cfg["model"]`` would then name
+    a model that never ran.
+    """
+    from app.instance_config import load_instance_config
+    from connectors.llm import create_extractor_from_env_or_config
+
+    try:
+        instance_config = load_instance_config()
+    except (ValueError, FileNotFoundError):
+        instance_config = {}
+    ai_config = instance_config.get("ai") if instance_config else None
+    if cfg.get("model") and ai_config:
+        ai_config = {**ai_config, "model": cfg["model"]}
+    extractor = create_extractor_from_env_or_config(ai_config)
+    model = extractor_model(extractor) or cfg.get("model") or "unknown"
+    return extractor, model
+
+
+@router.get("/facets/{source}/{thread_id}/extraction")
+def extraction(
+    source: str,
+    thread_id: str,
+    _user: dict = Depends(require_admin),
+) -> dict:
+    """The per-conversation "what actually produced this" reconstruction
+    (design TEAG-37).
+
+    The raw LLM response is never stored — only the parsed/coerced fields in
+    ``session_facets`` — so this is a RECONSTRUCTION, in one of three
+    states, never a replay of what the model actually saw:
+
+    * ``faithful`` — the transcript can still be located AND the stored row's
+      ``prompt_version`` matches the prompt running today: the clipped
+      transcript this driver would build today is shown alongside the
+      stored facets.
+    * ``stale`` — the transcript is still there but the prompt has moved on;
+      showing today's prompt against yesterday's facets would misrepresent
+      what produced them, so only the stored facets come back.
+    * ``gone`` — the transcript cannot be located at all (file rotated away,
+      chat window unreachable); only the stored facets come back.
+
+    Same three states and the same field names for both corpora — nothing
+    here distinguishes "analyst file missing" from "chat window
+    unreachable" by wording.
+    """
+    if source not in SOURCES:
+        raise HTTPException(status_code=400, detail=f"source must be one of {sorted(SOURCES)}")
+    row = _facet_row(source, thread_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="no facets stored for this conversation")
+
+    record = _locate_record(source, thread_id)
+    if record is None:
+        return {"state": "gone", "row": row}
+    knowledge_signals = get_memory_config() is not None
+    current_version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    if row.get("prompt_version") != current_version:
+        return {"state": "stale", "row": row, "current_prompt_version": current_version}
+    transcript, _truncated = transcript_for_extraction(record, knowledge_signals=knowledge_signals)
+    return {
+        "state": "faithful",
+        "row": row,
+        "transcript": transcript,
+        "prompt_version": current_version,
+    }
+
+
+@router.post("/facets/{source}/{thread_id}/reextract")
+def reextract(
+    source: str,
+    thread_id: str,
+    _user: dict = Depends(require_admin),
+) -> dict:
+    """Re-run extraction for one conversation now, synchronously.
+
+    The counterpart to a ``stale`` reconstruction: one LLM call, blocking
+    this request, then the ``session_facets`` row is overwritten with the
+    fresh generation (new ``prompt_version``, refreshed facets) via the same
+    ``upsert`` every driver already writes through.
+    """
+    if source not in SOURCES:
+        raise HTTPException(status_code=400, detail=f"source must be one of {sorted(SOURCES)}")
+    cfg = get_session_analysis_config()
+    if cfg is None:
+        raise HTTPException(status_code=409, detail="session_analysis is disabled")
+    if source not in cfg["corpora"]:
+        raise HTTPException(
+            status_code=409,
+            detail=f"the {source} corpus is not enabled for session_analysis",
+        )
+
+    record = _locate_record(source, thread_id)
+    if record is None:
+        raise HTTPException(
+            status_code=404,
+            detail="the transcript for this conversation can no longer be located; cannot re-extract",
+        )
+
+    extractor, model = _build_extractor(cfg)
+    facets = extract_facets(
+        record,
+        extractor,
+        model=model,
+        timeout_s=120.0,
+        knowledge_signals=get_memory_config() is not None,
+    )
+    repo = _repo()
+    repo.upsert(facets.to_row())
+    return {"row": _facet_row(source, thread_id)}
+
+
+def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | None, str | None]:
+    """(config, unavailable_reason). Six gates, six distinct messages.
+
+    ``needs_embedder`` mirrors ``app/worker/kinds_session_topics.py::_gate``'s
+    parameter of the same name, deliberately and by the same name: an
+    endpoint must not be stricter than the job it enqueues. A fit reads
+    vectors that are already stored and never calls the embedder, so
+    ``run_fit`` gates on ``clustering_available()`` alone (FIX 8) — and
+    ``/topics/refit``, which does nothing but enqueue that job, has to gate
+    the same way. Reusing the read-side gate made the manual refit
+    unavailable on exactly the instance that needs it most: an embedder
+    degrades, every automatic ``session-topics-assign`` tick then raises at
+    its own embedder gate and can no longer job-chain the fit, so the button
+    is the only remaining way to refresh a stale run over a corpus of
+    perfectly good stored vectors — and it answered ``skipped`` (Devin
+    review PR #2746). Reads keep the strict gate: the page SHOULD say the
+    embedder is degraded, because for assignment it genuinely is.
+
+    Nesting matters: ``get_session_analysis_config()`` is only consulted
+    when ``get_session_analysis_clustering_config()`` itself came back
+    ``None`` — which is exactly the one case where the two possible reasons
+    ("session analysis itself is off" vs. "session analysis is on but
+    clustering is off") need telling apart. Checking the base config
+    unconditionally would report "session analysis is not enabled" even
+    when a caller has a real clustering config in hand (as every gate test
+    past the first one does), masking the other three gates entirely.
+
+    ``embedding_capability()`` returns False BOTH when the extra is absent
+    and when a load/encode already failed — and this endpoint runs in the
+    api process, which has no view of a worker process's cached model at
+    all. Only the persisted signal (``last_degradation_from_jobs``) can tell
+    the two apart, and telling them apart is the difference between
+    "rebuild your image" and "restart your worker". Checked BEFORE
+    ``embedding_capability()`` for that reason.
+
+    ``clustering_available()`` (FIX 8, Devin review PR #2746) is a SEPARATE
+    check from ``embedding_capability()``, deliberately: the two guard two
+    different packages (``sentence-transformers`` for the embedding model,
+    ``scikit-learn`` for the fit — see ``src/session_analysis/fit.py``), and
+    while ``agnes[embeddings]`` ships both together, a partial install (the
+    model present, scikit-learn missing) is a real, distinguishable state —
+    every ``session-topics-fit`` job silently skips (``_gate(needs_embedder=
+    False)`` in ``app/worker/kinds_session_topics.py`` checks
+    ``clustering_available()`` too) while this endpoint, checking only
+    ``embedding_capability()``, would have reported the feature operational.
+    Worded differently from the embedding-model message on purpose, so an
+    operator fixing one half doesn't stop at "rebuilt the image" while the
+    other package is still missing.
+    """
+    cfg = get_session_analysis_clustering_config()
+    if cfg is None:
+        if get_session_analysis_config() is None:
+            return None, "session analysis is not enabled"
+        return None, "session-analysis clustering is not enabled"
+    # last_degradation_from_jobs(), NOT degradation_state(): the worker's
+    # in-process global is invisible here, in the api process. This reads
+    # the marker the assign job persisted into jobs.error, which is the only
+    # channel that crosses the process boundary.
+    if needs_embedder:
+        degraded = last_degradation_from_jobs()
+        if degraded is not None:
+            return None, (
+                f"the embedding model degraded on a worker at {degraded['at']} — restart the worker to recover"
+            )
+        if not embedding_capability():
+            return None, "clustering requires the agnes[embeddings] extra's embedding model (the -rich image)"
+    if not clustering_available():
+        return None, "clustering requires the agnes[embeddings] extra's scikit-learn dependency (the -rich image)"
+    # LAST, and unconditional on `needs_embedder`: resolving a PG-only repo on
+    # a DuckDB instance raises, and both callers need that answer. `/topics`
+    # already caught it at its own repo call, but `/topics/refit` touches only
+    # `jobs_repo()` — a frozen dual-backend pair that resolves fine — so it
+    # enqueued a fit that `run_fit` could only skip, and answered "enqueued"
+    # to an operator for work that provably could not happen. Worse after the
+    # refit gate was split out: `refit_available` then reported True on
+    # DuckDB, so the page ENABLED the button (Devin review PR #2746).
+    #
+    # Resolved rather than asked (`use_pg()`): the question is "can this
+    # instance serve these repos", and the typed error the factory raises is
+    # the only answer that cannot drift from what the repos actually do.
+    try:
+        session_topics_repo()
+    except RequiresPostgresBackend:
+        return None, "requires the Postgres app-state backend"
+    return cfg, None
+
+
+def _unavailable_topics(reason: str, *, refit_reason: str | None) -> dict:
+    """The zeroed ``/topics`` payload, carrying BOTH availability answers.
+
+    ``reason`` is why the panel cannot render; ``refit_reason`` is why a fit
+    cannot run, which is a strictly weaker condition — see ``get_topics``.
+    Factored out so a future return path cannot ship one answer and forget
+    the other, which is how the page came to disable a working button.
+    """
+    return {
+        "available": False,
+        "reason": reason,
+        "refit_available": refit_reason is None,
+        "refit_reason": refit_reason,
+        "run": None,
+        "topics": [],
+        "drift": dict(_EMPTY_DRIFT),
+        "pending_embeddings": 0,
+    }
+
+
+@router.get("/topics")
+def get_topics(_user: dict = Depends(require_admin)) -> dict:
+    """Active clustering run, its topics, drift, and the pending-embedding backlog.
+
+    Answers with ``available: false`` and zeroed fields rather than an error
+    whenever clustering can't run right now — same empty-state convention as
+    ``/summary`` above — and separately, an ``available: true`` empty state
+    (``topics: []``) when clustering is on but no run has completed yet.
+    """
+    cfg, reason = _clustering_availability()
+    # Answered SEPARATELY, because it is a different question: a fit clusters
+    # vectors that are already stored, so it survives a degraded embedder that
+    # has stopped incremental assignment dead — the exact state in which a
+    # stale run most needs refitting. The page used to infer the refit
+    # button's state from `available` and so disabled the one control that
+    # still worked (Devin review PR #2746). Both gates live here; neither is
+    # for a browser to guess at.
+    _fit_cfg, refit_reason = _clustering_availability(needs_embedder=False)
+    if reason is not None:
+        return _unavailable_topics(reason, refit_reason=refit_reason)
+    assert cfg is not None  # narrows for mypy: _clustering_availability's contract
+
+    try:
+        topics_repo = session_topics_repo()
+        embeddings_repo = session_facet_embeddings_repo()
+    except RequiresPostgresBackend:
+        return _unavailable_topics("requires the Postgres app-state backend", refit_reason=refit_reason)
+
+    run = topics_repo.active_run()
+    # topics_for_display, NOT topics_for: the latter includes each topic's
+    # 384-float centroid, which _assign_pending needs and this browser
+    # response never does — see topics_for_display's docstring.
+    topics_list = topics_repo.topics_for_display(run["id"]) if run else []
+    if topics_list:
+        # ONE extra grouped query serves two Devin-review findings on PR
+        # #2746 (see topic_source_breakdown's docstring):
+        #   FIX 9 — the design promises a per-topic `source` breakdown so
+        #   corpus dominance under the joint single fit is visible; neither
+        #   the repo nor the page provided one before this.
+        #   FIX 5 — `assign_many` upserts assignment rows without ever
+        #   touching `session_topics.size`, so that stored column freezes at
+        #   fit time while incremental assignment keeps moving members
+        #   between topics. The response must report each topic's LIVE size
+        #   (the sum of its live per-source counts here), not the stale
+        #   fit-time column — the stored column stays in the database as the
+        #   historical, fit-time record, untouched.
+        breakdown = topics_repo.topic_source_breakdown(run["id"])
+        for topic in topics_list:
+            by_source = breakdown.get(topic["topic_id"], {})
+            topic["by_source"] = by_source
+            topic["size"] = sum(by_source.values())
+
+    return {
+        "available": True,
+        "reason": None,
+        "refit_available": refit_reason is None,
+        "refit_reason": refit_reason,
+        "run": run,
+        "topics": topics_list,
+        "drift": topics_repo.drift_for(run["id"]) if run else dict(_EMPTY_DRIFT),
+        # Reported SEPARATELY from drift, never folded into it: drift is
+        # computed over rows that already have an assignment, so a growing
+        # never-embedded backlog is invisible to it.
+        "pending_embeddings": embeddings_repo.pending_count(EMBEDDING_VERSION, embedding_model_name()),
+    }
+
+
+@router.get("/topics/{topic_id}")
+def get_topic_conversations(
+    topic_id: int,
+    limit: int = Query(default=50, ge=1, le=200),
+    _user: dict = Depends(require_admin),
+) -> dict:
+    """Members of one topic, most representative (nearest centroid) first."""
+    _cfg, reason = _clustering_availability()
+    if reason is not None:
+        return {"topic_id": topic_id, "conversations": [], "reason": reason}
+
+    try:
+        repo = session_topics_repo()
+    except RequiresPostgresBackend:
+        return {
+            "topic_id": topic_id,
+            "conversations": [],
+            "reason": "requires the Postgres app-state backend",
+        }
+
+    run = repo.active_run()
+    if run is None:
+        return {"topic_id": topic_id, "conversations": [], "reason": "no active topic run"}
+    return {
+        "topic_id": topic_id,
+        "conversations": repo.sample_conversations(run["id"], topic_id, limit),
+        "reason": None,
+    }
+
+
+@router.post("/topics/refit")
+def refit_topics(_user: dict = Depends(require_admin)) -> dict:
+    """Enqueue a fit under the SAME fixed key the assign job uses.
+
+    Sharing the key means clicking this during an automatic fit joins that
+    run rather than racing a second KMeans over the same corpus — the jobs
+    table's partial unique index covers status IN ('queued', 'running'). No
+    manual audit write here: the route is declared in ``src.audit_posture``
+    under the real action ``session_topics_refit``, so
+    ``AuditFallbackMiddleware`` writes it on the handler's behalf, exactly
+    as the sibling ``/run`` endpoint above already relies on for
+    ``session_analysis.run``.
+    """
+    # needs_embedder=False, matching `run_fit`'s own `_gate(needs_embedder=
+    # False)`: this enqueues a job that clusters ALREADY-STORED vectors.
+    _cfg, reason = _clustering_availability(needs_embedder=False)
+    if reason is not None:
+        return {"status": "skipped", "reason": reason}
+
+    jobs_repo().enqueue("session-topics-fit", {"reason": "admin_requested"}, idempotency_key=FIT_IDEMPOTENCY_KEY)
+    return {"status": "enqueued", "reason": None}

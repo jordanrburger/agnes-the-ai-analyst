@@ -1,0 +1,52 @@
+{# The two halves of /agents, as one strip both pages render.
+
+   BUILD (/agents) answers "what should this agent be". ACTIVITY
+   (/agents/schedules) answers "what has been happening" — a different question,
+   asked at a different time, and unlike the builder it spans every agent at
+   once. Someone arriving in the morning asks "did anything break overnight",
+   not "how is agent number four".
+
+   A tab rather than a rail row of its own: one table does not earn a claim on
+   the primary navigation, and the two views share an audience. Reversible
+   either way — this macro is the only place the pairing is stated.
+
+   `ds.tabs` renders the strip; the caller passes which half it is, so a page
+   cannot forget to mark itself and end up with neither tab active. #}
+
+{# `ds` is auto-imported into PAGES by base_ds.html, but a macro file has its
+   own namespace and does not inherit it — so import it here, the way
+   macros/_detail.html does. #}
+{% import "_components.html" as ds %}
+
+{% macro strip(active, attention=0) %}
+{#- `attention` puts the count ON the Activity tab, which is the only place it
+    explains itself: the rail's badge says "1" beside the word Agents and a
+    reader has no way to know 1 of what, and a banner saying it in a sentence
+    moved the whole page down every time it appeared or cleared. The tab is
+    fixed chrome sitting against the word it counts, and it is the next step of
+    the same trail — rail, tab, then the row itself. -#}
+{{ ds.tabs(items=[
+     {'label': 'Agents',   'href': '/agents',          'active': active == 'agents'},
+     {'label': 'Schedules', 'href': '/agents/schedules', 'active': active == 'schedules',
+      'count': (attention if attention and attention < 10 else ('9+' if attention else 0)),
+      'count_label': ('%d schedule needs you' % attention) if attention == 1 else ('%d schedules need you' % attention)},
+   ], aria_label='Agents sections') }}
+{% endmacro %}
+
+{# The whole header both pages share — title, lede, strip — as ONE macro, so
+   the strip sits at the same height on either tab. Each page used to type
+   its own title and lede: the ledes were different lengths, and the head's
+   spacing lived in one page's inline stylesheet, so switching tabs moved the
+   strip by two lines. The lede therefore describes the AREA, not the tab; a
+   tab's own explanation belongs below the strip, where content is allowed
+   to differ. `#ag-page-head` is what the builder collapses when it takes
+   over the page. #}
+{% macro head(active, attention=0) %}
+<div class="ag-head" id="ag-page-head">
+  <div>
+    <h1 class="page-title">Agents</h1>
+    <p class="page-lede">An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready; Schedules shows what your agents have been doing on their own.</p>
+  </div>
+</div>
+{{ strip(active, attention) }}
+{% endmacro %}

@@ -392,13 +392,15 @@ class TestServiceFetchIssuePaginates:
 
     def _make_service(self, jira_env):
         from connectors.jira import service as svc
+        from connectors.jira.config import JiraSettings
 
-        svc.Config.JIRA_DOMAIN = "mycompany.atlassian.net"
-        svc.Config.JIRA_EMAIL = "bot@mycompany.com"
-        svc.Config.JIRA_API_TOKEN = "test-token-xyz"
         svc.Config.JIRA_DATA_DIR = jira_env
         svc._jira_service = None
-        return svc.JiraService()
+        return svc.JiraService(
+            JiraSettings(
+                domain="mycompany.atlassian.net", email="bot@mycompany.com", api_token="test-token-xyz", cloud_id=""
+            )
+        )
 
     def test_webhook_full_refetch_completes_truncated_comments(self, tmp_path):
         service = self._make_service(tmp_path)
@@ -776,13 +778,15 @@ class TestWebhookFetchIssueUsesAZeroCommentRetryBudget:
 
     def _make_service(self, tmp_path):
         from connectors.jira import service as svc
+        from connectors.jira.config import JiraSettings
 
-        svc.Config.JIRA_DOMAIN = "mycompany.atlassian.net"
-        svc.Config.JIRA_EMAIL = "bot@mycompany.com"
-        svc.Config.JIRA_API_TOKEN = "test-token-xyz"
         svc.Config.JIRA_DATA_DIR = tmp_path
         svc._jira_service = None
-        return svc.JiraService()
+        return svc.JiraService(
+            JiraSettings(
+                domain="mycompany.atlassian.net", email="bot@mycompany.com", api_token="test-token-xyz", cloud_id=""
+            )
+        )
 
     def test_fetch_issue_forwards_comment_max_retries_to_complete_issue_comments(self, tmp_path):
         service = self._make_service(tmp_path)
@@ -1071,13 +1075,15 @@ class TestWebhookSaveIssueSyncsSidecarMarker:
 
     def _make_service(self, tmp_path):
         from connectors.jira import service as svc
+        from connectors.jira.config import JiraSettings
 
-        svc.Config.JIRA_DOMAIN = "mycompany.atlassian.net"
-        svc.Config.JIRA_EMAIL = "bot@mycompany.com"
-        svc.Config.JIRA_API_TOKEN = "test-token-xyz"
         svc.Config.JIRA_DATA_DIR = tmp_path
         svc._jira_service = None
-        return svc.JiraService()
+        return svc.JiraService(
+            JiraSettings(
+                domain="mycompany.atlassian.net", email="bot@mycompany.com", api_token="test-token-xyz", cloud_id=""
+            )
+        )
 
     def _save(self, service, issue):
         with (
@@ -1189,13 +1195,15 @@ class TestWebhookFallbackPayloadIsNotAuthoritative:
 
     def _make_service(self, tmp_path):
         from connectors.jira import service as svc
+        from connectors.jira.config import JiraSettings
 
-        svc.Config.JIRA_DOMAIN = "mycompany.atlassian.net"
-        svc.Config.JIRA_EMAIL = "bot@mycompany.com"
-        svc.Config.JIRA_API_TOKEN = "test-token-xyz"
         svc.Config.JIRA_DATA_DIR = tmp_path
         svc._jira_service = None
-        return svc.JiraService()
+        return svc.JiraService(
+            JiraSettings(
+                domain="mycompany.atlassian.net", email="bot@mycompany.com", api_token="test-token-xyz", cloud_id=""
+            )
+        )
 
     def _run_fallback(self, tmp_path, embedded_issue):
         service = self._make_service(tmp_path)

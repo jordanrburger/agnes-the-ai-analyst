@@ -96,6 +96,7 @@ python scripts/generate_sample_data.py [OPTIONS]
   --size {xs,s,m,l}   Data size preset (default: s)
   --output PATH        Output directory (default: data/sample)
   --seed INT           Random seed for reproducibility (default: 42)
+  --format {csv,parquet,both}  Output format; parquet goes through the project's ParquetManager (default: csv)
   --list-sizes         Show presets and exit
 ```
 

@@ -1,0 +1,147 @@
+# Agent credentials
+
+An agent can hold credentials **of its own** — a bot token for an MCP source,
+a token for a git host — so that an unattended run (a schedule, an inbound
+trigger) acts under the agent's identity instead of borrowing its owner's.
+Without one, an agent forwards every upstream call under its owner's
+credential, exactly as before.
+
+Design: `docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md` §A.
+API reference: [`api-reference.md`](api-reference.md) → *agent credential vault*.
+
+## Requirements
+
+- **Postgres app-state.** The vault is Postgres-only; on the DuckDB app-state
+  backend the routes answer `501 requires_postgres_backend` and forwards keep
+  using the owner's credential.
+- **`AGNES_VAULT_KEY`** set on the server. Values are Fernet-encrypted at rest
+  with the same key as every other vault secret; without it a write is refused
+  with `409 vault_key_not_configured`.
+
+## Binding kinds
+
+| kind | ref | config | used by |
+|---|---|---|---|
+| `mcp_source` | an MCP source id | none | passthrough MCP calls to that source |
+| `git` | a git host alias — `github.com` only | `{"allowed_repos": ["org/repo", "org/*"]}` — each entry a literal repository or a whole owner | the [git broker](#git-broker) |
+
+An `mcp_source` credential is accepted only for a source that authenticates
+with `bearer` or `basic` (an OAuth source authenticates per user and is
+refused), and only when the source is inside the agent's connection scope.
+
+## Managing credentials
+
+Only the agent's **owner**, from an **interactive session**, can store, rotate
+or remove a credential. An admin may list another user's agent's bindings but
+not change them; a user the agent is shared with cannot see them at all. No
+PAT, no agent-session token, and no token a sandbox runs under is accepted —
+and there is no MCP tool, by design: an agent must never be able to provision
+or enumerate its own credentials.
+
+```bash
+agnes agent credential list coder
+agnes agent credential set coder --mcp-source src_tickets          # value from stdin / hidden prompt
+agnes agent credential set coder --git-host github.com \
+    --allow-repo acme/app --allow-repo tools-org/*                 # repeat --allow-repo
+agnes agent credential remove coder --mcp-source src_tickets --yes
+```
+
+The value is write-only: it is never returned (not even to the owner), never
+logged, and never written to an audit row. Rotating is `set` again. Deleting
+the agent deletes its credentials.
+
+## What changes at call time
+
+When a passthrough MCP call runs for an agent that holds an `mcp_source`
+credential for the tool's source, the upstream sees **the agent's
+credential** — regardless of the source's `scope`. For a `per_user` source
+the agent's credential also counts as "connected", so the call is not refused
+for a missing personal token. Every other gate is unchanged: tool grants,
+`allow_mutating`, the agent's connection scope, rate limits, PII redaction.
+
+This applies wherever the agent's calls are forwarded: the REST passthrough
+(`POST /api/mcp/passthrough/tools/{tool_id}/call`, which the native chat
+sandbox reaches through the secret broker) and the Streamable MCP transport
+that the embedded engine's `/api/kai/mcp` bridge uses. The agent is resolved
+from the calling token — a scope-limited agent's session token, or, for an
+agent with every scope mode `all`, from the chat session the owner token was
+minted for.
+
+The `mcp.passthrough_call` audit row records which credential rode:
+`credential: agent | user | shared | env | none`.
+
+A stored value is bound to its own row (agent, kind, target) inside the
+ciphertext: a value copied onto another row reads as no credential, and the
+server logs an error naming the row.
+
+## Git broker
+
+An agent that holds a `git` credential can clone, fetch and push over HTTPS
+from its sandbox **without the token ever entering the sandbox**. Git
+smart-HTTP goes to the Agnes server's broker, which attaches the agent's
+credential server-side and forwards to the host.
+
+Design: `docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md` §D.
+
+**Route.** `GET|POST /api/broker/git/{host}/{owner}/{repo}/{path}` — `repo`
+with or without a `.git` suffix; `path` is one of `info/refs` (GET, with
+`service=git-upload-pack` or `service=git-receive-pack`), `git-upload-pack`
+(POST) or `git-receive-pack` (POST). Nothing else is reachable — no dumb
+protocol, no LFS, no REST API. `host` is `github.com` only; a new host is a
+code change, never configuration.
+
+**Who may use it.** The request carries a broker ticket, never a user token:
+scope `git` (native chat runner) or `kai_git` (embedded engine). The ticket's
+chat session must run a **live agent** that holds a `git` credential for the
+host, and `owner/repo` must match the binding's `allowed_repos` (a literal
+`owner/repo`, or `owner/*` for a whole owner; case-insensitive). Refusals:
+
+| Status | `detail` | Meaning |
+|---|---|---|
+| 401 | `ticket_scope_mismatch` | a ticket of another scope (`main`, `mcp`, …) |
+| 403 | `git_credential_missing` | no agent on the session, a deleted agent, or no `git` credential for the host (always the answer on the DuckDB app-state backend) |
+| 403 | `git_repo_not_allowed` | the repository is outside `allowed_repos` |
+| 403 | `git_not_available_to_co_session` | a shared (co-)session — there is no single agent to act as |
+| 413 | `git_request_too_large` | the request body passed the broker's cap (512 MiB) |
+| 502 | `git_upstream_auth_failed` / `git_upstream_redirect` / `git_upstream_unreachable` | the host refused the token, redirected, or could not be reached |
+
+**What the host sees.** `Authorization: Basic base64("x-access-token:<token>")`
+— the form GitHub accepts for both fine-grained and installation tokens —
+plus only `Content-Type`, `Accept`, `Git-Protocol` and `Content-Encoding` from
+the sandbox's request and a fixed `User-Agent: agnes-git-broker`. Redirects are
+not followed. Both directions are streamed, so a large clone or push is never
+held in memory. The token is never logged, never put in a URL, and never
+returned — an upstream `401` reaches git as a `502` without its
+`WWW-Authenticate`.
+
+**Audit.** Every call (and every refusal after the ticket resolved) writes one
+row: `agent.git.fetch` for `upload-pack` (clone, fetch, pull) and
+`agent.git.push` for `receive-pack`, with `{agent_id, host, repo, status}` —
+never the token, never a ref or pack content.
+
+### Native chat sandbox
+
+When the session's agent holds a git credential, the manager mints a `git`
+ticket alongside the sandbox's other tickets and spawns the runner with
+`AGNES_GIT_BROKER=1`. The runner then points git at its loopback relay:
+
+- `AGNES_GIT_BASE=http://127.0.0.1:<port>/git`
+- `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` setting
+  `url.$AGNES_GIT_BASE/github.com/.insteadOf=https://github.com/` (an existing
+  `GIT_CONFIG_COUNT` is extended, not replaced)
+- `GIT_TERMINAL_PROMPT=0`, so a refused call fails instead of prompting
+
+so an ordinary `git clone https://github.com/org/repo` goes through the relay's
+`/git` leg (which swaps in the ticket) to the broker. The in-sandbox egress
+hook admits the rewritten host for the same reason. Sessions whose agent holds
+no git credential get none of this — no ticket, no env, no rewrite.
+
+### Embedded engine (kai)
+
+`POST /api/kai/tickets` returns an additional `git` ticket (scope `kai_git`)
+for a session whose agent holds a git credential, and the engine session JWT's
+`sandbox_profile` claim carries `git: true` under the same condition (emitted
+as `{"git": true}` alone for an agent with no execution profile). The engine
+reaches the broker at `HOST_BROKER_GIT_URL` (`<server>/api/broker/git`, set by
+the `customer-instance` module) and enables its own `insteadOf` rewrite only
+when the claim says so.

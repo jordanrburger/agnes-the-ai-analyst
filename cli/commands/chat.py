@@ -5,9 +5,10 @@ Independent things live under one `chat` verb:
   - `agnes chat skills [--json]` — mirrors `GET /api/chat/skills`, the
     server-normalized skills + commands catalog that backs the web chat
     composer's slash menu (see `app/chat/skills_catalog.py`).
-  - `agnes chat upload <file> [--kind data|image|document]
+  - `agnes chat upload <file> --chat-id <id> [--kind data|image|document]
       [--as-table NAME] [--json]` — upload a local file into your chat
-    workspace via `POST /api/chat/uploads`.
+    workspace via `POST /api/chat/uploads`. Visible only in `--chat-id`
+    (TEAG-212) — there is no "next session" pool to fall back on anymore.
 
   - `agnes chat <slug> [--once "<prompt>" [--json]]` — the V1c terminal thin
     client: an interactive, streaming REPL over one composed agent's V1b
@@ -36,6 +37,7 @@ resolution so it can never be shadowed; called out in both the group's
 
 from __future__ import annotations
 
+import html
 import json
 import queue
 import re
@@ -46,18 +48,21 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import Enum
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote
 
+import httpx
 import typer
 from typer.core import TyperGroup
 
 from cli.api_paths import encode_segment
 from cli.auth_errors import AuthError, emit
 from cli.client import AgnesTransportError, ApiSseError, api_get, api_post, api_post_sse
+from cli.config import conversation_link
 from cli.client import api_delete as _sandbox_api_delete
-from cli.error_render import render_error
+from cli.error_render import agent_not_found_access_hint, render_error
 from cli.query_hints import chat_session_not_found_hint
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_get_stream, api_put_json
 
@@ -140,7 +145,15 @@ chat_app = typer.Typer(
         "idle sandbox reclaimed in the background; the next message still "
         "works but loses any in-sandbox state.\n\n"
         "agnes chat --session <id> resumes an existing session instead of "
-        "opening a new one. agnes chat sessions lists your conversations."
+        'opening a new one; with --once "<prompt>" it sends that one message '
+        "to the session and exits, keeping the session. agnes chat sessions "
+        "lists your conversations.\n\n"
+        "Piped stdin (not a terminal) is sent as ONE message, then the command "
+        "exits: printf 'line one\\nline two' | agnes chat --session <id>\n\n"
+        "--jsonl is the machine mode for scripts and other clients: JSON "
+        "commands on stdin, JSON records on stdout, one per line, e.g. "
+        'echo \'{"op": "send", "op_id": "1", "input": "hi"}\' | agnes chat --session <id> --jsonl. '
+        "Protocol reference: docs/cli-chat-jsonl.md."
     ),
 )
 
@@ -247,7 +260,7 @@ def chat_cost(
     """What one of YOUR OWN conversations has cost so far (TEAG-28).
 
     Mirrors ``GET /api/chat/sessions/<chat_id>/cost`` — the self-service
-    counterpart of the admin-only ``agnes admin usage chat-cost``, scoped to
+    counterpart of the admin-only ``agnes admin telemetry chat-cost``, scoped to
     one conversation you own. 404 if the conversation isn't yours (or
     doesn't exist); 501 if this instance's app-state backend is still
     DuckDB, since the prompt-cache figures behind this measurement are
@@ -255,7 +268,7 @@ def chat_cost(
 
     Priced by the model each turn actually ran on, cached vs uncached reads
     reported separately (a cached prefix re-read costs a fraction of the
-    same volume of fresh input) — see `agnes admin usage chat-cost --help`
+    same volume of fresh input) — see `agnes admin telemetry chat-cost --help`
     for the full explanation of why that split matters.
     """
     if window not in ("1d", "7d", "30d", "all"):
@@ -324,6 +337,13 @@ def chat_cost(
 @chat_app.command("upload")
 def chat_upload(
     file: Path = typer.Argument(..., help="Local file to upload into your chat workspace."),
+    chat_id: str = typer.Option(
+        ...,
+        "--chat-id",
+        help="Conversation id, e.g. from the /chats page URL. The upload is only visible in "
+        "this conversation (TEAG-212) — reuse it in another one with the composer's "
+        "'Previous upload' picker or POST /api/chat/uploads/{upload_id}/attach.",
+    ),
     kind: str = typer.Option(
         "data",
         "--kind",
@@ -339,7 +359,8 @@ def chat_upload(
     """Upload a local file into your chat workspace (POST /api/chat/uploads).
 
     The file lands in your per-user workspace ``uploads/`` folder and is
-    available to Claude in your next chat sandbox session.
+    available to Claude in the ``--chat-id`` conversation's next sandbox
+    session — and only there (see ``--chat-id``'s help).
 
     For data files (CSV, parquet, XLSX) pass ``--as-table NAME`` to register
     the file as a workspace-local queryable table so ``agnes query`` can reach
@@ -347,9 +368,9 @@ def chat_upload(
 
     Examples::
 
-        agnes chat upload data.csv --kind data --as-table my_data
-        agnes chat upload report.pdf --kind document
-        agnes chat upload chart.png --kind image --json
+        agnes chat upload data.csv --chat-id <id> --kind data --as-table my_data
+        agnes chat upload report.pdf --chat-id <id> --kind document
+        agnes chat upload chart.png --chat-id <id> --kind image --json
     """
     if not file.exists():
         typer.echo(
@@ -366,7 +387,7 @@ def chat_upload(
         )
         raise typer.Exit(1)
 
-    data: dict[str, str] = {"kind": kind}
+    data: dict[str, str] = {"kind": kind, "chat_id": chat_id}
     if as_table is not None:
         data["register_as_table"] = "true"
         data["table_name"] = as_table
@@ -382,20 +403,24 @@ def chat_upload(
         _fail(resp)
 
     body = resp.json()
+    table_missing = as_table is not None and not body.get("table_name")
     if as_json:
         typer.echo(json.dumps(body, indent=2))
-        return
-
-    typer.echo(f"Uploaded: {body.get('filename')}  ({body.get('size_bytes', 0):,} bytes)")
-    if body.get("table_name"):
-        typer.echo(f"  Registered as table: {body['table_name']}")
-    typer.echo(f"  Workspace path: {body.get('workspace_path')}")
-    hint = body.get("hint")
-    if hint:
-        typer.echo(f"  Hint: {hint}")
-    warning = body.get("delivery_warning")
-    if warning:
-        typer.echo(f"  Warning: {warning}")
+    else:
+        typer.echo(f"Uploaded: {body.get('filename')}  ({body.get('size_bytes', 0):,} bytes)")
+        if body.get("table_name"):
+            typer.echo(f"  Registered as table: {body['table_name']}")
+        typer.echo(f"  Workspace path: {body.get('workspace_path')}")
+        hint = body.get("hint")
+        if hint:
+            typer.echo(f"  Hint: {hint}")
+        warning = body.get("delivery_warning")
+        if warning:
+            typer.echo(f"  Warning: {warning}")
+    if table_missing:
+        reason = body.get("registration_error") or "the server did not register it"
+        typer.echo(f"The file was uploaded, but table '{as_table}' was not registered: {reason}", err=True)
+        raise typer.Exit(1)
 
 
 def _guess_content_type(path: Path) -> str:
@@ -1216,6 +1241,32 @@ class TurnResult:
     http_error: tuple[int, Any] | None = None
     cancelled: bool = False
     transport_error: AgnesTransportError | None = None
+    admitted: bool = False
+    terminal_seen: bool = False
+    finished: bool = False
+    error_code: str | None = None
+
+
+class _TurnOutcome(Enum):
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+    REJECTED = "rejected"
+    UNKNOWN = "unknown"
+
+
+_STREAM_ONLY_ERROR_CODES = frozenset({"idle_timeout", "stream_overflow"})
+
+
+def _turn_outcome(result: TurnResult) -> _TurnOutcome:
+    if result.cancelled:
+        return _TurnOutcome.CANCELLED
+    if result.http_error is not None:
+        return _TurnOutcome.REJECTED
+    if result.finished:
+        return _TurnOutcome.COMPLETED
+    if result.terminal_seen and result.error_code not in _STREAM_ONLY_ERROR_CODES:
+        return _TurnOutcome.COMPLETED
+    return _TurnOutcome.UNKNOWN
 
 
 def _best_effort_cancel(session_id: str) -> None:
@@ -1492,7 +1543,26 @@ def _send_turn(
             return streamed
         return final_content or streamed
 
-    gen = _iter_turn_events(session_id, text, interactive=interactive)
+    admitted = False
+    finished = False
+    error_code: str | None = None
+
+    def _on_headers() -> None:
+        nonlocal admitted
+        admitted = True
+
+    def _result(**outcome: Any) -> TurnResult:
+        return TurnResult(
+            events=events,
+            answer=_answer(),
+            admitted=admitted,
+            terminal_seen=terminal_seen,
+            finished=finished,
+            error_code=error_code,
+            **outcome,
+        )
+
+    gen = _iter_turn_events(session_id, text, interactive=interactive, on_headers=_on_headers)
     try:
         for event in gen:
             events.append(event)
@@ -1537,30 +1607,50 @@ def _send_turn(
                 timeout_s = float(timeout_s) if isinstance(timeout_s, (int, float)) else _CARD_DEADLINE_FALLBACK_S
                 tool = event.get("tool") or "a tool"
                 command = event.get("command") or ""
-                sys.stdout.write(f"\n⚠ {tool} wants to run:\n")
-                if command:
-                    sys.stdout.write(f"  {command}\n")
-                sys.stdout.write(f"  [a]llow / [s]ession / [d]eny (deny in {int(timeout_s)}s) > ")
+                # A plan exit is told apart by the FIELD, not the tool name.
+                plan = event.get("plan") if isinstance(event.get("plan"), str) else ""
+                if plan:
+                    sys.stdout.write("\n⚠ Agnes asks to leave plan mode and implement this plan:\n")
+                    sys.stdout.write(plan.rstrip() + "\n")
+                    # No [s]ession: the runner never remembers a plan, so
+                    # offering it would promise something that never happens.
+                    sys.stdout.write(f"  [a]pprove / [d]eny (deny in {int(timeout_s)}s) > ")
+                else:
+                    sys.stdout.write(f"\n⚠ {tool} wants to run:\n")
+                    if command:
+                        sys.stdout.write(f"  {command}\n")
+                    sys.stdout.write(f"  [a]llow / [s]ession / [d]eny (deny in {int(timeout_s)}s) > ")
                 sys.stdout.flush()
 
                 approval_submitted = threading.Event()
 
-                def _answer_approval(line: str | None, rid=owner_request_id, marker=approval_submitted) -> str:
+                def _answer_approval(
+                    line: str | None,
+                    rid=owner_request_id,
+                    marker=approval_submitted,
+                    is_plan=bool(plan),
+                ) -> str:
                     decision = {
                         "a": "allow",
                         "allow": "allow",
+                        "approve": "allow",
                         "s": "allow_session",
                         "session": "allow_session",
                         "d": "deny",
                         "deny": "deny",
                     }.get((line or "").strip().lower())
+                    if is_plan and decision == "allow_session":
+                        # The plan card never offered it, and the runner
+                        # would not remember it anyway — re-prompt rather
+                        # than quietly turning it into a plain approval.
+                        decision = None
                     if line is None or (line or "").strip() == "":
                         # EOF or a bare Enter: the safe answer is the one that
                         # cannot run anything the user did not ask for.
                         decision = "deny"
                     if decision is None:
-                        # Not a/s/d at all.
-                        sys.stdout.write("  please type a, s or d > ")
+                        # Not one of the offered letters.
+                        sys.stdout.write("  please type a or d > " if is_plan else "  please type a, s or d > ")
                         sys.stdout.flush()
                         return _ANSWER_RETRY
                     # Marked BEFORE the request leaves, so a supersede that
@@ -1687,10 +1777,12 @@ def _send_turn(
                     owner, owner_request_id, owner_decline, owner_submitted = None, None, None, None
             elif etype == "RUN_FINISHED":
                 terminal_seen = True
+                finished = True
                 break
             elif etype == "RUN_ERROR":
                 terminal_seen = True
                 error_message = event.get("message") or "run error"
+                error_code = event.get("code")
                 # Do NOT break, even though `RUN_ERROR` is terminal in the
                 # AG-UI vocabulary and every machine consumer (the `--jsonl`
                 # client, `app.api.agent_sse`) stops there.
@@ -1707,12 +1799,12 @@ def _send_turn(
                 # exhaust the generator (Devin review round 9, on the comment
                 # rather than the code).
     except ApiSseError as exc:
-        return TurnResult(events=events, answer=_answer(), http_error=(exc.status_code, exc.body))
+        return _result(http_error=(exc.status_code, exc.body))
     except AgnesTransportError as exc:
-        return TurnResult(events=events, answer=_answer(), transport_error=exc)
+        return _result(transport_error=exc)
     except KeyboardInterrupt:
         _best_effort_cancel(session_id)
-        return TurnResult(events=events, answer=_answer(), cancelled=True)
+        return _result(cancelled=True)
     finally:
         # Runs on every exit — clean finish, Ctrl-C, transport error — so
         # text the gate was still holding is never lost: a completed trailer
@@ -1728,11 +1820,38 @@ def _send_turn(
             close()
     if not terminal_seen:
         error_message = TRUNCATED_STREAM_MESSAGE
-    return TurnResult(events=events, answer=_answer(), error=error_message)
+    return _result(error=error_message)
 
 
-def _render_turn_error(result: TurnResult) -> None:
-    if result.http_error is not None:
+_UNKNOWN_COMPLETION_MESSAGE = (
+    "Turn completion could not be confirmed for session {session_id}. It may still be running. "
+    "Check saved output with `agnes chat transcript {session_id}` before resubmitting."
+)
+
+
+def _is_connect_phase_failure(exc: AgnesTransportError) -> bool:
+    return isinstance(exc.__cause__, (httpx.ConnectError, httpx.ConnectTimeout))
+
+
+def _render_unknown_completion(result: TurnResult, session_id: str) -> None:
+    exc = result.transport_error
+    if exc is not None and not result.admitted and _is_connect_phase_failure(exc):
+        typer.echo(f"Error: could not connect to the server to stream the turn: {exc.user_message}", err=True)
+    elif exc is not None and not result.admitted:
+        typer.echo(f"Error: no response from the server; the turn may have started: {exc.user_message}", err=True)
+    elif exc is not None:
+        typer.echo(f"Error: the stream was interrupted: {exc.user_message}", err=True)
+    else:
+        typer.echo(f"Error: the stream was interrupted: {result.error}", err=True)
+    typer.echo(_UNKNOWN_COMPLETION_MESSAGE.format(session_id=session_id), err=True)
+    if exc is not None and exc.logfile_path is not None:
+        typer.echo(f"Full traceback: {exc.logfile_path}", err=True)
+
+
+def _render_turn_error(result: TurnResult, *, session_id: str | None = None) -> None:
+    if session_id is not None and _turn_outcome(result) is _TurnOutcome.UNKNOWN:
+        _render_unknown_completion(result, session_id)
+    elif result.http_error is not None:
         status, body = result.http_error
         msg = render_error(status, body)
         if status == 409:
@@ -1864,7 +1983,7 @@ def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[
                 or result.error is not None
                 or result.transport_error is not None
             ):
-                _render_turn_error(result)
+                _render_turn_error(result, session_id=session_id)
             elif not result.answer:
                 typer.echo("(no answer)")
     finally:
@@ -1938,6 +2057,9 @@ def _repl(
     freeing the sandbox immediately; a bare disconnect instead leaves it
     for the server's own idle/paused reaper to reclaim later. A resumed
     session (`--session`) is never deleted on exit — you did not open it.
+    `--once` and piped input also delete their own session, except when the
+    turn's completion could not be confirmed (connection lost, stream cut):
+    the session is kept so `agnes chat transcript <id>` can show what it saved.
     """
     if (slug is None) == (session is None):
         typer.echo("Error: give exactly one of an agent slug or --session <id>.", err=True)
@@ -1951,9 +2073,6 @@ def _repl(
     if as_json and once is None:
         typer.echo("Error: --json only applies together with --once.", err=True)
         raise typer.Exit(2)
-    if session is not None and once is not None:
-        typer.echo("Error: --once cannot be combined with --session.", err=True)
-        raise typer.Exit(2)
 
     if jsonl:
         from cli.commands.chat_jsonl import (
@@ -1962,12 +2081,20 @@ def _repl(
 
         raise typer.Exit(run_jsonl(slug=slug, session_id=session, expected_protocol=protocol))
 
+    piped = once is None and _stdin_is_piped()
+
     if session is not None:
         body, err = _resume_session(session)
         if err is not None:
             typer.echo(err[2], err=True)
             raise typer.Exit(1)
         assert body is not None
+        if once is not None:
+            _send_once(session, once, as_json=as_json, owned=False)
+            return
+        if piped:
+            _send_piped(session, owned=False)
+            return
         _run_interactive(session, f"session {session}", owned=False, history=body["messages"])
         return
 
@@ -1975,44 +2102,79 @@ def _repl(
     session_id, err = _open_session(slug)
     if err is not None:
         typer.echo(err[2], err=True)
+        hint = agent_not_found_access_hint(err[0], err[1])
+        if hint is not None:
+            typer.echo(hint, err=True)
         raise typer.Exit(1)
     assert session_id is not None
+
+    if piped:
+        _send_piped(session_id, owned=True)
+        return
 
     if once is None:
         _run_interactive(session_id, slug, owned=True)
         return
 
+    _send_once(session_id, once, as_json=as_json, owned=True)
+
+
+def _send_once(session_id: str, text: str, *, as_json: bool, owned: bool) -> None:
+    result: TurnResult | None = None
     try:
-        result = _send_turn(session_id, once, live_render=not as_json)
-        if as_json:
-            typer.echo(json.dumps(result.events, indent=2))
-        else:
-            typer.echo("")  # newline after streamed text (or nothing, if none arrived)
-
-        exit_code = 0
-        if result.http_error is not None:
-            _render_turn_error(result)
-            exit_code = 1
-        elif result.cancelled:
-            _render_turn_error(result)
-            exit_code = 130
-        elif result.transport_error is not None:
-            # M2: --once still exits non-zero on a transport error (unlike
-            # the interactive REPL, there's no next prompt to keep alive
-            # for) — rendered only outside --json so it can't corrupt the
-            # JSON dumped above.
-            if not as_json:
-                _render_turn_error(result)
-            exit_code = 1
-        elif result.error is not None:
-            if not as_json:
-                _render_turn_error(result)
-            exit_code = 1
-        elif not as_json and not result.answer:
-            typer.echo("(no answer)")
+        result = _send_turn(session_id, text, live_render=not as_json)
+        exit_code = _single_turn_exit_code(result, as_json=as_json, session_id=session_id)
     finally:
-        _best_effort_delete_session(session_id)
+        if owned and (result is None or _turn_outcome(result) is not _TurnOutcome.UNKNOWN):
+            _best_effort_delete_session(session_id)
+    if exit_code:
+        raise typer.Exit(exit_code)
 
+
+def _stdin_is_piped() -> bool:
+    return not sys.stdin.isatty()
+
+
+def _single_turn_exit_code(result: TurnResult, *, as_json: bool, session_id: str) -> int:
+    if as_json:
+        typer.echo(json.dumps(result.events, indent=2))
+    else:
+        typer.echo("")
+    if result.http_error is not None:
+        _render_turn_error(result)
+        return 1
+    if result.cancelled:
+        _render_turn_error(result)
+        return 130
+    if result.transport_error is not None or result.error is not None:
+        if not as_json or _turn_outcome(result) is _TurnOutcome.UNKNOWN:
+            _render_turn_error(result, session_id=session_id)
+        return 1
+    if not as_json and not result.answer:
+        typer.echo("(no answer)")
+    return 0
+
+
+def _without_one_trailing_newline(text: str) -> str:
+    for ending in ("\r\n", "\n"):
+        if text.endswith(ending):
+            return text[: -len(ending)]
+    return text
+
+
+def _send_piped(session_id: str, *, owned: bool) -> None:
+    result: TurnResult | None = None
+    try:
+        text = _without_one_trailing_newline(sys.stdin.read())
+        if text.strip():
+            result = _send_turn(session_id, text, live_render=True)
+            exit_code = _single_turn_exit_code(result, as_json=False, session_id=session_id)
+        else:
+            typer.echo("Nothing to send: stdin was empty.", err=True)
+            exit_code = 2
+    finally:
+        if owned and (result is None or _turn_outcome(result) is not _TurnOutcome.UNKNOWN):
+            _best_effort_delete_session(session_id)
     if exit_code:
         raise typer.Exit(exit_code)
 
@@ -2143,9 +2305,10 @@ def _render_sessions_table(rows: list[dict]) -> None:
             ]
         )
         agent = row.get("agent_label") or "Default agent"
+        link = conversation_link(row.get("url"), row.get("id"))
         typer.echo(
             f"{flags}  {row.get('id', ''):20s} {row.get('title') or '(untitled)':40.40s} "
-            f"{agent:20.20s} msgs={row.get('message_count', 0)}"
+            f"{agent:20.20s} msgs={row.get('message_count', 0)}" + (f"  {link}" if link else "")
         )
 
 
@@ -2468,6 +2631,7 @@ _TOOL_LABELS: dict[str, str] = {
     "Write": "Writing a file",
     "Edit": "Editing a file",
     "Glob": "Listing files",
+    "remember": "Proposing a note",
     "Grep": "Searching files",
     # Both names of the SDK's subagent-dispatch tool: `Task` is what the engine
     # puts in the SDK's tool list, `Agent` what the model emits when it calls it.
@@ -2476,11 +2640,26 @@ _TOOL_LABELS: dict[str, str] = {
     "WebSearch": "Searching the web",
     "WebFetch": "Fetching a page",
     "TodoWrite": "Planning steps",
+    "EnterPlanMode": "Entering plan mode",
+    "ExitPlanMode": "Presenting a plan",
+    "graph_search": "Searched the knowledge graph",
+    "graph_neighbors": "Walked related nodes",
+    "graph_edges": "Listed relationships",
+    "graph_claims": "Read the evidence",
+    # TRANSCRIPT COMPATIBILITY -- not missed migration sites. The `fact_*`
+    # names the 2026-09-22 vocabulary alignment retired, kept deliberately: a
+    # transcript REPLAYED FROM HISTORY carries whichever name was recorded at
+    # the time, which outlives the one-release alias window. Twin of chat.js's
+    # `_TOOL_LABELS`; a drift guard pins the two equal.
     "fact_search": "Searched the knowledge graph",
-    "fact_neighbors": "Walked related facts",
+    "fact_neighbors": "Walked related nodes",
     "fact_edges": "Listed relationships",
     "fact_claims": "Read the evidence",
     "delegate_to_agent": "Delegating to another agent",
+    "wallet_discover": "Search paid services (x402 catalog)",
+    "wallet_paid_fetch": "Buy with company wallet",
+    "paid_fetch": "Buy with company wallet",
+    "wallet_status": "Check my spending budget",
 }
 
 # Twin of chat.js's `_BASH_COMMAND_LABELS` — order matters, first prefix
@@ -2541,6 +2720,52 @@ def _format_tool_call(tc: dict) -> tuple[str, str, str] | None:
 _TRANSCRIPT_ROLE_LABELS = {"user": "You", "assistant": "Agnes"}
 
 
+def _code_fence(body: str) -> str:
+    longest = max((len(run) for run in re.findall(r"`+", body)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def _transcript_fenced(lang: str, body: str) -> list[str]:
+    fence = _code_fence(body)
+    return [f"{fence}{lang}", body, fence]
+
+
+def _transcript_tool_part(part: dict) -> list[str]:
+    tool = str(part.get("tool") or "tool")
+    args = part.get("args")
+    args_text = args if isinstance(args, str) else json.dumps(args, indent=2, ensure_ascii=False)
+    label = _tool_label(tool, args if isinstance(args, dict) else {})
+    out = [f"**tool: {html.escape(label, quote=False)} ({html.escape(tool, quote=False)})**", ""]
+    out += [*_transcript_fenced("json", args_text), ""]
+    if part.get("args_truncated"):
+        out += [f"… truncated ({part.get('args_original_chars')} chars)", ""]
+    if "result" in part:
+        result = part.get("result")
+        result_text = result if isinstance(result, str) else json.dumps(result, indent=2, ensure_ascii=False)
+        out += ["Error:" if part.get("is_error") else "Result:", "", *_transcript_fenced("", result_text), ""]
+        if part.get("result_truncated"):
+            out += [f"… truncated ({part.get('original_chars')} chars)", ""]
+    return out
+
+
+def _transcript_parts_lines(msg: dict) -> list[str]:
+    from src.transcript_parts import bound_parts, synthesize_parts
+
+    parts = synthesize_parts(content=msg.get("content"), parts=msg.get("parts"), tool_calls=msg.get("tool_calls"))
+    bounded, omitted = bound_parts(parts)
+    out: list[str] = []
+    for part in bounded:
+        if part.get("type") == "tool":
+            out += _transcript_tool_part(part)
+            continue
+        out += [_strip_next_actions((part.get("text") or "").strip()), ""]
+        if part.get("truncated"):
+            out += [f"… truncated ({part.get('original_chars')} chars)", ""]
+    if omitted:
+        out += [f"… {omitted} more parts not shown", ""]
+    return out
+
+
 #: The web's own fallback for a session with no title (`app/web/router.py`,
 #: `chat.js`'s `wireCopyTranscript`) — `chat_transcript` uses the same
 #: string so a title-less conversation's export reads identically either
@@ -2590,6 +2815,10 @@ def render_transcript(
         content = _strip_next_actions((msg.get("content") or "").strip())
         out.append(f"## {who} · {msg.get('created_at', '')}")
         out.append("")
+        parts = msg.get("parts")
+        if isinstance(parts, list) and parts:
+            out += _transcript_parts_lines(msg)
+            continue
         out.append(content)
         out.append("")
         for tc in msg.get("tool_calls") or []:

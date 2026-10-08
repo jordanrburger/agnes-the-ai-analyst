@@ -34,18 +34,40 @@ check "health ($HEALTH)" "true"
 # 1b. Unauthenticated DB-touching probe — exercises the system-DB path before
 # any token is acquired. /api/health does NOT open system.duckdb (deliberate, so
 # the LB probe stays cheap), so it can return 200 while every authed request
-# 500s on permission/IO errors. /auth/email/request opens the users table to
-# look up the email, which catches the foundryai-development class of
-# regression (host-mounted /data root-owned, USER agnes can't open the DB).
-# Accept anything in 200-499 — including 4xx for "email auth disabled" — but
-# fail loudly on 5xx.
-DB_PROBE=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$HOST/auth/email/request" \
+# 500s on permission/IO errors. POST /auth/email/send-link looks the address up
+# in the users table, which catches the class of regression where a host-mounted
+# /data is root-owned and USER agnes can't open the DB.
+# 200 is the only pass: the handler ran and looked the address up. Everything
+# else fails. 5xx is the failure this probe exists for, and 405 is what the web
+# catch-all answers a POST to a path with no route, so a route that has gone
+# missing must not read as a pass.
+#
+# The magic-link door is opt-in (auth.providers), and a router-level gate answers
+# 404 BEFORE the handler runs when it is not offered — the default, and what the
+# CI stack is. That is "not exercised", not a pass, so it prints SKIP; the
+# bootstrap below is what proves the users table opens on such an instance.
+# (This probe used to POST /auth/email/request, which is not a route: the web
+# catch-all answered 405 and the check passed without ever touching the DB.)
+DB_PROBE=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$HOST/auth/email/send-link" \
   -H "Content-Type: application/json" \
   -d '{"email":"smoke-probe@test.local"}' 2>/dev/null || echo "000")
 case "$DB_PROBE" in
-    5*|000) check "db-touching probe (HTTP $DB_PROBE — expected non-5xx)" "false" ;;
-    *)      check "db-touching probe (HTTP $DB_PROBE)" "true" ;;
+    200)    check "db-touching probe (HTTP 200)" "true" ;;
+    404)    echo "  SKIP db-touching probe (HTTP 404 — magic-link door not offered, handler never ran; bootstrap below opens the users table)" ;; # smoke-allow-404: gate answers before the handler
+    *)      check "db-touching probe (HTTP $DB_PROBE — expected 200, or 404 with the magic-link door off; 405 means the route is gone)" "false" ;; # smoke-allow-404: message text only
 esac
+
+# 1c. The HTML chrome renders, unauthenticated. /api/health answers from a
+# path that renders no template, so it stayed 200 while every page — /login
+# included — answered 500 because a file the chrome reads was baked under
+# /app/config, which deployments bind-mount away. /login is the first page
+# every user sees and needs no token, so it is checked before bootstrap.
+LOGIN_HTTP=$(curl -s -o /tmp/smoke_login.html -w "%{http_code}" "$HOST/login" 2>/dev/null || echo "000")
+if [ "$LOGIN_HTTP" = "200" ] && grep -qi "<html" /tmp/smoke_login.html; then
+    check "/login renders (HTTP $LOGIN_HTTP)" "true"
+else
+    check "/login renders (HTTP $LOGIN_HTTP — expected 200 HTML)" "false"
+fi
 
 # 2. Health detailed has version fields (requires auth, checked after bootstrap)
 
@@ -160,11 +182,15 @@ else
     check "post-sync health ($HEALTH2)" "true"
 fi
 
-# 7. Catalog endpoint (authenticated)
+# 7. Catalog endpoint (authenticated). The route is /api/catalog/tables: the
+# catalog router has no bare /api/catalog, which the web catch-all answers 404.
+# This check used to request that and accept 404, so it could not fail on a
+# missing catalog route. Any signed-in caller gets 200 (an empty list on a fresh
+# instance included), so 200 is the only pass.
 if [ -n "$TOKEN" ]; then
-    CATALOG_HTTP=$(curl -s -o /tmp/smoke_catalog.json -w "%{http_code}" "$HOST/api/catalog" \
+    CATALOG_HTTP=$(curl -s -o /tmp/smoke_catalog.json -w "%{http_code}" "$HOST/api/catalog/tables" \
       -H "Authorization: Bearer $TOKEN" 2>/dev/null || echo "000")
-    if [[ "$CATALOG_HTTP" =~ ^(200|404)$ ]]; then
+    if [ "$CATALOG_HTTP" = "200" ]; then
         check "catalog endpoint (HTTP $CATALOG_HTTP)" "true"
     else
         check "catalog endpoint (HTTP $CATALOG_HTTP)" "false"
@@ -190,12 +216,16 @@ else
     echo "  SKIP admin registry (no token)"
 fi
 
-# 9. Marketplace.zip endpoint (with PAT auth if available)
+# 9. Marketplace feed (with PAT auth if available). The route is /marketplace.zip;
+# there is no /api/marketplace.zip (the web catch-all answers it 404, which this
+# check used to accept). Any valid bearer gets 200 — a fresh instance still serves
+# the built-in bundle — and 304 needs an If-None-Match this request never sends,
+# so 200 is the only pass.
 MARKETPLACE_PAT="${AGNES_PAT:-${SMOKE_PAT:-}}"
 if [ -n "$MARKETPLACE_PAT" ]; then
-    MARKET_HTTP=$(curl -s -o /tmp/smoke_marketplace.zip -w "%{http_code}" "$HOST/api/marketplace.zip" \
+    MARKET_HTTP=$(curl -s -o /tmp/smoke_marketplace.zip -w "%{http_code}" "$HOST/marketplace.zip" \
       -H "Authorization: Bearer $MARKETPLACE_PAT" 2>/dev/null || echo "000")
-    if [[ "$MARKET_HTTP" =~ ^(200|304|404)$ ]]; then
+    if [ "$MARKET_HTTP" = "200" ]; then
         check "marketplace.zip (HTTP $MARKET_HTTP)" "true"
     else
         check "marketplace.zip (HTTP $MARKET_HTTP)" "false"
@@ -204,11 +234,13 @@ else
     echo "  SKIP marketplace.zip (no PAT — set AGNES_PAT or SMOKE_PAT to test)"
 fi
 
-# 10. Metrics endpoint (authenticated)
+# 10. Metrics endpoint (authenticated). GET /api/metrics answers 200 for any
+# signed-in caller (an empty list included); its handler has no 404 path, so a
+# 404 here means the route is gone, which the old (200|404) read as a pass.
 if [ -n "$TOKEN" ]; then
     METRICS_HTTP=$(curl -s -o /tmp/smoke_metrics.json -w "%{http_code}" "$HOST/api/metrics" \
       -H "Authorization: Bearer $TOKEN" 2>/dev/null || echo "000")
-    if [[ "$METRICS_HTTP" =~ ^(200|404)$ ]]; then
+    if [ "$METRICS_HTTP" = "200" ]; then
         check "metrics endpoint (HTTP $METRICS_HTTP)" "true"
     else
         check "metrics endpoint (HTTP $METRICS_HTTP)" "false"
@@ -259,6 +291,18 @@ if [ -n "$TOKEN" ]; then
         echo "  WARN /home body empty (renderer crash?)"
     fi
     check "/home renders" "$HOME_OK"
+
+    # An admin page: the admin chrome and its settings panel are a render
+    # path /login and /home do not exercise. The marker is the page shell's
+    # own attribute, so an error body served with 200 still fails.
+    ADMIN_HTTP=$(curl -s -o /tmp/smoke_admin.html -w "%{http_code}" "$HOST/admin/server-config" \
+      -H "Authorization: Bearer $TOKEN" -H "Accept: text/html" \
+      -b "access_token=$TOKEN" 2>/dev/null || echo "000")
+    if [ "$ADMIN_HTTP" = "200" ] && grep -qF 'data-page="server-config"' /tmp/smoke_admin.html; then
+        check "/admin/server-config renders (HTTP $ADMIN_HTTP)" "true"
+    else
+        check "/admin/server-config renders (HTTP $ADMIN_HTTP — expected 200 with the page shell)" "false"
+    fi
 
     # Where the connector roll-call moved: `agnes onboard` step 6 reads
     # this endpoint to tell the operator what the instance offers, so a

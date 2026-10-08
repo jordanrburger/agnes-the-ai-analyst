@@ -1251,6 +1251,14 @@
     background: var(--ds-primary); border-color: var(--ds-primary);
   }
   .ax-pk-r__nm { font-size: 13px; font-weight: 600; min-width: 0; color: var(--ds-text-primary); }
+  /* A row the group already reaches through Everyone: shown so the reader
+     learns WHY it is not offered, never tickable. The box is drawn empty and
+     dimmed rather than removed, so the row keeps the list's grid and the eye
+     reads "not a choice here" instead of "a different kind of row". */
+  .ax-pk-r--inherited { cursor: default; }
+  .ax-pk-r--inherited:hover { background: none; }
+  .ax-pk-r--inherited .ax-pk-r__nm { color: var(--ds-text-secondary); font-weight: 500; }
+  .ax-pk-r__box--off { border-style: dashed; background: var(--ds-surface-dim); }
 
   .ax-picker .ds-drawer__foot {
     display: flex; align-items: center; gap: 10px;
@@ -2483,10 +2491,11 @@
      prevent. It is its own block now: tinted, bounded, and standing apart
      from the band below with air on both sides. The tint is mixed against
      the surface rather than hard-coded, so it follows every theme its rule
-     already follows. */
+     already follows. 3%, not 4%: under the paper primary (#0369a1) a 4% tint
+     puts the muted description and reach lines at 4.49:1, just under AA. */
   .ax-gs--scope {
     margin: 0 0 4px;
-    background: color-mix(in srgb, var(--ds-primary) 4%, var(--ds-surface));
+    background: color-mix(in srgb, var(--ds-primary) 3%, var(--ds-surface));
     border: 1px solid color-mix(in srgb, var(--ds-primary) 18%, var(--ds-surface));
     border-left-width: 0;
     border-radius: var(--ds-radius-btn, 6px);

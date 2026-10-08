@@ -1,4 +1,4 @@
-from src.data_apps.spec import SLUG_RE, build_config_json, build_container_spec
+from src.data_apps.spec import NETWORK, SLUG_RE, build_config_json, build_container_spec
 
 APP = {
     "id": "app_abc",
@@ -57,7 +57,12 @@ def test_config_json_draft_uses_pinned_branch():
 
     row = {"repo_mode": "internal", "is_draft": True, "draft_branch": "init", "slug": "d--init"}
     cfg = build_config_json(
-        row, secrets={}, clone_url="http://app:8000/data-apps.git/d", clone_token="PAT", service_token="SERVICE", viewer_secret="VIEWER"
+        row,
+        secrets={},
+        clone_url="http://app:8000/data-apps.git/d",
+        clone_token="PAT",
+        service_token="SERVICE",
+        viewer_secret="VIEWER",
     )
     assert cfg["dataApp"]["git"]["branch"] == "init"
     assert cfg["dataApp"]["git"]["repository"].endswith("/data-apps.git/d")
@@ -69,7 +74,12 @@ def test_config_json_prod_still_agnes_live():
 
     row = {"repo_mode": "internal", "slug": "d"}
     cfg = build_config_json(
-        row, secrets={}, clone_url="http://x/data-apps.git/d", clone_token="PAT", service_token="SERVICE", viewer_secret="VIEWER"
+        row,
+        secrets={},
+        clone_url="http://x/data-apps.git/d",
+        clone_token="PAT",
+        service_token="SERVICE",
+        viewer_secret="VIEWER",
     )
     assert cfg["dataApp"]["git"]["branch"] == "agnes-live"
 
@@ -79,7 +89,9 @@ def test_container_spec_defaults_and_overrides():
     assert spec["name"] == "agnes-dataapp-sales"
     assert spec["image"] == DEFAULTS["runtime_image"]
     assert spec["mem_limit"] == "1g"
-    assert spec["network"] == "agnes-apps"
+    # The no-route-out bridge, not the one shared with `apps-runner` and every
+    # other app's container (AGN-001 / TEAG-138).
+    assert spec["network"] == NETWORK
     assert spec["labels"] == {"agnes.data-app": "app_abc"}
     assert spec["cache_volume"] == "agnes-dataapp-cache-sales"
     assert spec["env"]["AGNES_URL"] == "http://app:8000"
@@ -152,7 +164,9 @@ def test_config_json_external_repo():
         "cpu_limit": "",
         "env": "{}",
     }
-    cfg = build_config_json(app_external, secrets={}, clone_url="", clone_token="", service_token="SERVICE", viewer_secret="VIEWER")
+    cfg = build_config_json(
+        app_external, secrets={}, clone_url="", clone_token="", service_token="SERVICE", viewer_secret="VIEWER"
+    )
     git = cfg["dataApp"]["git"]
     assert git["repository"] == "https://github.com/user/repo.git"
     assert git["branch"] == "feature-x"
@@ -189,7 +203,12 @@ def test_config_json_embeds_percent_encoded_token():
 
     row = {"repo_mode": "internal", "slug": "s"}
     cfg = build_config_json(
-        row, secrets={}, clone_url="http://app:8000/data-apps.git/s", clone_token="a/b@c:d", service_token="SERVICE", viewer_secret="VIEWER"
+        row,
+        secrets={},
+        clone_url="http://app:8000/data-apps.git/s",
+        clone_token="a/b@c:d",
+        service_token="SERVICE",
+        viewer_secret="VIEWER",
     )
     assert cfg["dataApp"]["git"]["repository"] == "http://agnes:a%2Fb%40c%3Ad@app:8000/data-apps.git/s"
     assert cfg["dataApp"]["git"]["#password"] == "a/b@c:d"  # raw token still in the field
@@ -214,7 +233,9 @@ def test_config_json_external_repo_repository_untouched():
     from src.data_apps.spec import build_config_json
 
     row = {"repo_mode": "external", "repo_url": "https://github.com/org/repo", "repo_branch": "main", "slug": "s"}
-    cfg = build_config_json(row, secrets={}, clone_url="ignored", clone_token="PAT", service_token="SERVICE", viewer_secret="VIEWER")
+    cfg = build_config_json(
+        row, secrets={}, clone_url="ignored", clone_token="PAT", service_token="SERVICE", viewer_secret="VIEWER"
+    )
     # External repos keep their own URL + branch; no token embedding, no username field.
     assert cfg["dataApp"]["git"] == {"repository": "https://github.com/org/repo", "branch": "main"}
 
@@ -258,7 +279,9 @@ def test_viewer_secret_is_required_not_defaulted():
     from src.data_apps.spec import build_config_json
 
     with pytest.raises(TypeError):
-        build_config_json({"repo_mode": "internal", "slug": "s"}, secrets={}, clone_url="x", clone_token="c", service_token="s")  # type: ignore[call-arg]
+        build_config_json(
+            {"repo_mode": "internal", "slug": "s"}, secrets={}, clone_url="x", clone_token="c", service_token="s"
+        )  # type: ignore[call-arg]
 
 
 def test_container_spec_carries_slug_and_data_identity_env():

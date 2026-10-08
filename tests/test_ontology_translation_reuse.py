@@ -1,7 +1,7 @@
 """``app/api/ontology.py`` reuses ``scripts/ontology/import_ontology.py``'s
 ``translate_ontology`` server-side, unmodified -- no fork, no reimplementation.
 
-Fact-graph-over-Collections §13.2 "Ontology builder" / §11 economics. These
+Node-graph-over-Collections §13.2 "Ontology builder" / §11 economics. These
 are pure-function tests: no app, no server, no database.
 """
 

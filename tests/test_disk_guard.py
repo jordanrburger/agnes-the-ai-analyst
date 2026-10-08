@@ -9,7 +9,7 @@ green run deletes its own basetemp at session end; failed runs keep theirs
 for debugging).
 
 The guard is deliberately advisory above a very low floor: CI shards the
-suite eight ways (``--splits 8``) and needs far less headroom than a single
+suite across many jobs (12 main, 16 db_pg) and needs far less headroom than a single
 local run, so a threshold tuned for local use must never abort a CI shard.
 """
 

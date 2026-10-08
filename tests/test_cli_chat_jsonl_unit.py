@@ -762,7 +762,7 @@ class TestHistoryAndUpload:
         h.run_pool()
         assert seen == {
             "path": "/api/chat/uploads",
-            "data": {"kind": "data", "register_as_table": "true", "table_name": "t"},
+            "data": {"kind": "data", "chat_id": "s1", "register_as_table": "true", "table_name": "t"},
             "filename": "d.csv",
         }
         assert h.records()[-1]["result"] == {"ok": True, "table": "t"}

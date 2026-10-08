@@ -24,6 +24,7 @@
         apiManifest = component "Manifest builder" "Per-user table list, md5 per table, optional signed URL — what agnes pull reads." "Python"
         apiRepoFactory = component "Repositories factory" "*_repo() dispatches on the configured backend; callsites never instantiate a repository class." "Python"
         apiAudit = component "Audit log" "Every action string cataloged in src/audit_events.py; every route declares its audit posture." "Python"
+        apiArtifacts = component "Artifacts API + reader host" "Main-origin /api/artifacts plus a second, host-routed router serving /p/{share_id} on artifacts.host under a sandboxed CSP." "FastAPI"
     }
 
     gateway = container "role: gateway" "Chat and agent sessions: spawns a sandbox per conversation, pumps the turn, streams frames back, and brokers every call out." "Python, FastAPI, Uvicorn" {
@@ -50,6 +51,9 @@
         wkFacts = component "Fact extraction" "Each document read once behind the untrusted-data fence; quotes verbatim-checked with one corrective retry." "Python, LLM"
         wkMirror = component "Distribution mirror" "Uploads changed parquet to the object store; never moves or rewrites the extracts tree." "Python"
         wkMaintenance = component "DuckLake maintenance" "merge_adjacent_files, expire_snapshots, cleanup_old_files, catalog VACUUM — mutually exclusive with a rebuild." "Python"
+        wkArtifactsGc = component "Artifacts GC" "Drains the blob-deletion outbox, expires reserved uploads past their grace period, and reconciles the bucket against metadata." "Python"
+        wkArtifactsRefresh = component "Artifacts live-data refresh" "artifacts-refresh: runs a shared-mode artifact's queries.json under its backing service account and stores one fenced snapshot per query." "Python"
+        wkArtifactsWebhook = component "Artifacts webhook delivery" "artifact-webhook-deliver: HMAC-SHA256-signed artifact.changed notifications, same SSRF-hardened transport as agent webhooks." "Python"
     }
 
     scheduler = container "Scheduler" "Holds no state of its own. Calls REST on offset cadences with a shared secret." "Python" {

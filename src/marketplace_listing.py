@@ -11,19 +11,19 @@ existing call sites in the API layer keep working unchanged.
 """
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import List
 
-_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---", re.DOTALL)
+from src.store_guardrails._frontmatter import match_frontmatter
 
 
 def _parse_frontmatter(text: str) -> dict:
-    m = _FRONTMATTER_RE.match(text)
+    m = match_frontmatter(text)
     if not m:
         return {}
+    body_start, body_end, _match_end = m
     out: dict = {}
-    for line in m.group(1).splitlines():
+    for line in text[body_start:body_end].splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         if ":" in line:

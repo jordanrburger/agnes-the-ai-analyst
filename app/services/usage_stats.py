@@ -41,10 +41,12 @@ must keep rendering.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+import os
+from pathlib import Path
+from datetime import datetime, timedelta, timezone, time
 from typing import Any, Dict, List, Optional
 
-from src.llm_pricing import cost_usd
+from src.llm_pricing import cost_usd, known_model
 from src.repositories import usage_repo, usage_turns_repo
 
 # Imported from the error module rather than re-exported through
@@ -108,6 +110,19 @@ def price(model: Optional[str], tokens: Dict[str, int]) -> float:
     )
 
 
+UNPRICED_LABEL = "unknown (no price table)"
+
+
+def has_price_table(model: Optional[str]) -> bool:
+    if not model or model == "(unknown)" or known_model(model):
+        return True
+    return model.strip().lower().removeprefix("anthropic.").startswith("claude")
+
+
+def price_or_none(model: Optional[str], tokens: Dict[str, int]) -> Optional[float]:
+    return price(model, tokens) if has_price_table(model) else None
+
+
 def _as_utc(value: Any) -> Optional[datetime]:
     """A timestamp column as an aware UTC datetime, or ``None`` when it cannot
     be placed in time. A naive value is read as UTC — that is what both
@@ -146,6 +161,20 @@ def sessions_for_user(user_id: str) -> List[Dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
+def period_start(period_days: int) -> datetime:
+    """The UTC instant a ``period_days`` window opens: 00:00 on the first of
+    the ``period_days`` calendar days that end today. THE window boundary for
+    every ``since_days`` read in this module and for every panel on
+    ``/me/activity`` — the strip, its chart, the audit reads, the leaderboard,
+    the detail views' ``?days=`` and the token totals/series/top sessions —
+    so one ``days`` value describes one span everywhere (Devin Review on
+    #2756: a rolling ``now - days`` cutoff here beside a midnight boundary
+    there let a first-day session be charted but not priced)."""
+    today = datetime.now(timezone.utc).date()
+    first_day = today - timedelta(days=max(period_days, 1) - 1)
+    return datetime.combine(first_day, time.min, tzinfo=timezone.utc)
+
+
 def _summary_by_model(user_id: str, since_days: Optional[int]) -> tuple[List[Dict[str, Any]], Dict[str, int]]:
     """Per-``primary_model`` token sums for one user, and their total.
 
@@ -173,7 +202,7 @@ def _summary_by_model(user_id: str, since_days: Optional[int]) -> tuple[List[Dic
                 "grain": "session",
             }
     else:
-        cutoff = datetime.now(timezone.utc) - timedelta(days=since_days)
+        cutoff = period_start(since_days)
         for row in repo.list_sessions_for_user_self(user_id):
             started = _as_utc(row.get("started_at"))
             # A session that cannot be placed in time cannot be placed in a
@@ -203,7 +232,9 @@ def _turns_by_model(
     """Per-model token sums from ``usage_turns``, or ``None`` when the backend
     has no such table (DuckDB app-state, frozen under A3)."""
     try:
-        result = usage_turns_repo().totals_for_user(user_id, since_days)
+        result = usage_turns_repo().totals_for_user(
+            user_id, since_days, since=None if since_days is None else period_start(since_days)
+        )
     except RequiresPostgresBackend:
         return None
     except Exception:  # pragma: no cover - telemetry must never break a read
@@ -240,7 +271,7 @@ def _session_totals(user_id: str, since_days: Optional[int]) -> Dict[str, Any]:
         return totals_out
     totals = _zero()
     sessions = 0
-    for day in repo.tokens_daily_series(user_id, since_days):
+    for day in repo.tokens_daily_series(user_id, since_days, since=period_start(since_days)):
         _add(totals, _tokens(day))
         sessions += int(day.get("sessions") or 0)
     out: Dict[str, Any] = dict(totals)
@@ -264,10 +295,6 @@ def token_totals(user_id: Optional[str], since_days: Optional[int] = None) -> Di
                        "sessions": int | None, "turns": int | None,
                        "grain": "session" | "turn", "cost_usd": …}, …],
          "tokens_source": "summaries" | "turns" | "unavailable"}
-
-    ``cost_usd`` is ``None`` only when nothing could be priced — an
-    instance-wide read on a backend without ``usage_turns``. It is never a
-    zero standing in for "unknown".
 
     ``sessions`` is meaningful only for a user-scoped read; an instance-wide
     read counts turns, not sessions, and reports ``0`` for it.
@@ -324,7 +351,8 @@ def _assemble(rows: List[Dict[str, Any]], totals: Dict[str, int], *, sessions: i
                 **row,
                 **tokens,
                 "total": sum(tokens.values()),
-                "cost_usd": price(row.get("model"), tokens),
+                "cost_usd": price_or_none(row.get("model"), tokens),
+                "cost_label": None if has_price_table(row.get("model")) else UNPRICED_LABEL,
             }
         )
     counts = {key: int(totals[key]) for key in TOKEN_KEYS}
@@ -334,25 +362,70 @@ def _assemble(rows: List[Dict[str, Any]], totals: Dict[str, int], *, sessions: i
         "sessions": sessions,
         # Summing the per-model costs (rather than pricing the totals once)
         # is what keeps a rendered cost column adding up to the figure above it.
-        "cost_usd": round(sum(r["cost_usd"] for r in priced), _COST_PLACES),
+        "cost_usd": round(sum(r["cost_usd"] or 0.0 for r in priced), _COST_PLACES),
+        "cost_complete": all(r["cost_usd"] is not None for r in priced),
         "by_model": priced,
         "tokens_source": source,
     }
 
 
 def daily_token_series(user_id: str, days: int) -> List[Dict[str, Any]]:
-    """Per-day token totals for the caller's chart."""
-    return usage_repo().tokens_daily_series(user_id, days)
+    """Per-day token totals for the caller's chart, over the same
+    calendar-day window (``period_start``) as every other ``days`` read."""
+    return usage_repo().tokens_daily_series(user_id, days, since=period_start(days))
 
 
-def top_token_sessions(user_id: str, limit: int = 10) -> List[Dict[str, Any]]:
+def session_upload_dirs(user_id: str, email_local: str) -> List[Path]:
+    """Both ingestion layouts (#640): the legacy collector writes under the
+    email LOCAL-PART, the upload API under ``users.id``. ``SESSION_DATA_DIR``
+    / ``AGNES_SESSION_DATA_DIR`` override the base, whose default matches the
+    upload API's write location."""
+    base = Path(os.environ.get("SESSION_DATA_DIR") or os.environ.get("AGNES_SESSION_DATA_DIR") or "/data/user_sessions")
+    return [base / name for name in dict.fromkeys([email_local, user_id]) if name]
+
+
+def pending_session_files(user_id: str, email_local: str, processed_basenames: set) -> List[Dict[str, Any]]:
+    """Uploaded ``.jsonl`` sessions the usage processor has not indexed yet,
+    newest first, deduplicated by basename against ``processed_basenames``
+    (the ``session_file`` basenames already in ``usage_session_summary``).
+
+    ``started_at`` is the file's mtime as an AWARE UTC datetime — a naive
+    local-time value, read back as UTC by a period filter, shifted the
+    instant by the server's offset and let a pending session land in the
+    wrong period (review of #2756). This is the one scanner both the
+    self-service Sessions view and the Activity center's strip use, so they
+    cannot disagree on what is pending.
+    """
+    seen: set = set()
+    out: List[Dict[str, Any]] = []
+    for user_dir in session_upload_dirs(user_id, email_local):
+        if not user_dir.is_dir():
+            continue
+        for p in sorted(user_dir.glob("*.jsonl"), key=lambda x: x.stat().st_mtime, reverse=True):
+            if p.name in processed_basenames or p.name in seen:
+                continue
+            seen.add(p.name)
+            out.append(
+                {
+                    "session_file": p.name,
+                    "session_id": p.stem,
+                    "started_at": datetime.fromtimestamp(p.stat().st_mtime, timezone.utc),
+                }
+            )
+    return out
+
+
+def top_token_sessions(user_id: str, limit: int = 10, since_days: Optional[int] = None) -> List[Dict[str, Any]]:
     """The caller's heaviest sessions, priced. Cost here is per SESSION, so it
     uses the summary's ``primary_model`` — a single session's turns are not
-    broken out on this surface."""
-    rows = usage_repo().tokens_top_sessions(user_id, limit)
+    broken out on this surface. ``since_days`` narrows to the same rolling
+    window ``token_totals`` and ``daily_token_series`` use; ``None`` is all
+    time."""
+    since = None if since_days is None else period_start(since_days)
+    rows = usage_repo().tokens_top_sessions(user_id, limit, since=since)
     out: List[Dict[str, Any]] = []
     for row in rows:
-        out.append({**row, "cost_usd": price(row.get("primary_model"), _tokens(row))})
+        out.append({**row, "cost_usd": price_or_none(row.get("primary_model"), _tokens(row))})
     return out
 
 
@@ -478,10 +551,10 @@ def costs_for_users(user_ids: List[str], since: datetime) -> Dict[str, float]:
             turn_groups = turns.get(uid, {})
             if _reconciles(turn_groups, summary_groups):
                 groups = turn_groups
-        out[uid] = round(
-            sum(price(model, tokens) for model, tokens in groups.items()),
-            _COST_PLACES,
-        )
+        prices = [price_or_none(model, tokens) for model, tokens in groups.items()]
+        if any(p is None for p in prices):
+            continue
+        out[uid] = round(sum(prices), _COST_PLACES)
     return out
 
 
@@ -490,7 +563,8 @@ def cost_usd_for_user(user_id: Optional[str], since_days: Optional[int] = None) 
     numbers they compute themselves. Never raises: a dashboard must not 500
     because pricing or telemetry is unavailable."""
     try:
-        return token_totals(user_id, since_days)["cost_usd"]
+        totals = token_totals(user_id, since_days)
+        return totals["cost_usd"] if totals.get("cost_complete", True) else None
     except Exception:  # pragma: no cover - defensive
         logger.exception("cost computation failed for user_id=%s", user_id)
         return None

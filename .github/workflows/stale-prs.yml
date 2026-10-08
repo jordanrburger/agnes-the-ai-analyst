@@ -1,0 +1,49 @@
+name: Stale PRs
+
+# Labels a PR `stale` after 14 days without activity and closes it 7 days
+# later unless someone touches it. Drafts included: an abandoned draft is the
+# most common way a branch outlives its purpose. Label a PR `pinned` to keep
+# it open indefinitely. Issues are out of scope (issue economy in CLAUDE.md).
+# Closing does not delete the branch — the weekly branch sweep does that.
+
+on:
+  schedule:
+    - cron: '30 2 * * *'  # daily 02:30 UTC
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry-run only — log what would be labelled/closed'
+        type: boolean
+        default: true
+
+permissions:
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: stale-prs
+  cancel-in-progress: false
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          days-before-issue-stale: -1
+          days-before-issue-close: -1
+          days-before-pr-stale: 14
+          days-before-pr-close: 7
+          stale-pr-label: stale
+          exempt-pr-labels: pinned,release-cut
+          remove-pr-stale-when-updated: true
+          delete-branch: false
+          operations-per-run: 200
+          debug-only: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          stale-pr-message: >-
+            This PR has had no activity for 14 days. It will be closed in 7 days
+            unless it is updated or labelled `pinned`.
+          close-pr-message: >-
+            Closed after 21 days without activity. Reopen it if the work is still
+            relevant; the branch is kept for 7 more days before the weekly sweep
+            deletes it (restorable from this page).

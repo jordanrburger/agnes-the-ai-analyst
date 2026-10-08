@@ -40,7 +40,7 @@ _VALIDATION_STUB_CONTEXT = {
     "tables": [{"name": "orders", "description": "Sample orders", "query_mode": "local", "source_type": "keboola"}],
     "metrics": {"count": 3, "categories": ["revenue", "growth"]},
     "semantic_layer": {"has_models": True},
-    "facts": {"enabled": True},
+    "graph": {"enabled": True},
     "collections": {
         "entries": [
             {
@@ -85,6 +85,7 @@ _VALIDATION_STUB_CONTEXT = {
     # Whether the surface being rendered actually ships the `agnes` binary.
     # True here because a validation render stands in for the laptop document.
     "has_cli": True,
+    "data_overview": {"shipped": False},
     "chat_icons": list(CHAT_INLINE_ICON_NAMES),
 }
 

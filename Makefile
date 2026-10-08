@@ -57,10 +57,26 @@ lint:
 	@ruff check . 2>/dev/null || echo "ruff not installed: pip install ruff"
 
 update-openapi-snapshot:
+	@# The SPA's API types are generated FROM the snapshot and CI's web job
+	@# asserts the committed copy is current, so refreshing one without the
+	@# other lands on `main` already drifted — and the red then appears on the
+	@# next unrelated PR, in the merge queue. This target updates both, which
+	@# is why it refuses to start without the tool that does the second half:
+	@# refreshing the snapshot and reporting success would leave exactly the
+	@# drift the pairing exists to prevent.
+	@command -v pnpm >/dev/null 2>&1 || { \
+		echo "pnpm not found. It generates web/src/api/schema.d.ts from the snapshot; without it"; \
+		echo "this target would refresh the snapshot alone and CI's web job would fail on the"; \
+		echo "stale types. Install pnpm (corepack enable), or run the two steps by hand:"; \
+		echo "  TESTING=1 $(PYTHON) scripts/generate_openapi.py > tests/snapshots/openapi.json"; \
+		echo "  pnpm --dir web gen:api   # on a machine that has it, before committing"; \
+		exit 1; \
+	}
 	@# Generate to a temp file first: the shell truncates a `>` target BEFORE
 	@# running the command, so a generator that fails (a missing dep, an import
 	@# error) left the committed snapshot empty — and the freshness test then
 	@# reports the whole API as removed instead of the real problem.
 	TESTING=1 $(PYTHON) scripts/generate_openapi.py > tests/snapshots/openapi.json.tmp
 	mv tests/snapshots/openapi.json.tmp tests/snapshots/openapi.json
-	@echo "Snapshot updated. Review diff and commit."
+	pnpm --dir web install --frozen-lockfile --silent && pnpm --dir web gen:api
+	@echo "Snapshot and SPA API types updated. Review diff and commit BOTH."

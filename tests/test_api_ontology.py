@@ -19,7 +19,7 @@ import pytest
 
 @pytest.fixture
 def ontology_client(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     return seeded_app
 
 

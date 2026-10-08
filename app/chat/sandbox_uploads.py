@@ -59,6 +59,12 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
+import threading
+from collections import OrderedDict
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeout
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -149,7 +155,9 @@ class UploadEntry:
         return (self.size, self.mtime_ns, self.inode)
 
 
-def list_uploads(uploads_dir: Path | None) -> list[UploadEntry]:
+def list_uploads(
+    uploads_dir: Path | None, *, visible_names: Collection[str] | Mapping[str, Path] | None = None
+) -> list[UploadEntry]:
     """Every deliverable file in ``uploads_dir``, newest first.
 
     Top-level regular files only. A symlink is skipped whatever it points at
@@ -161,28 +169,33 @@ def list_uploads(uploads_dir: Path | None) -> list[UploadEntry]:
     channel may carry, what the user just attached is what they are asking
     about. Ties break on name so the result is deterministic for a given
     directory state — the tarball's byte-stability promise depends on it.
+
+    ``visible_names`` is the per-chat scoping gate (TEAG-212): a user has ONE
+    flat uploads directory shared by every chat, and without this every file
+    in it would be delivered into every chat's sandbox, including a running
+    one unrelated to where the file was attached. ``None`` means "no scoping
+    known" (e.g. the PG-only visibility table is unavailable on a DuckDB
+    backend) and degrades to "list nothing" — never to "list everything" —
+    because failing OPEN here is exactly the leak this parameter exists to
+    close. Pass the empty frozenset explicitly for "this chat has no visible
+    uploads", which reads identically for this function but lets a caller
+    that computed the set at all still be told apart from one that could not.
     """
-    if uploads_dir is None:
-        return []
-    try:
-        children = sorted(uploads_dir.iterdir())
-    except (OSError, ValueError):
-        # No uploads dir is the common case (a workspace nobody has attached
-        # to), not an error; an unreadable one must degrade to "no uploads"
-        # rather than fail a turn.
+    if uploads_dir is None or not visible_names:
         return []
     entries: list[UploadEntry] = []
-    for child in children:
-        if child.name in _DERIVED_NAMES:
+    for name in sorted(visible_names):
+        if name in _DERIVED_NAMES or name != Path(name).name or name in (".", ".."):
             continue
+        child = visible_names[name] if isinstance(visible_names, Mapping) else uploads_dir / name
         try:
             if child.is_symlink() or not child.is_file():
                 continue
             stat = child.stat()
-        except OSError:
+        except (OSError, ValueError):
             continue
         entries.append(
-            UploadEntry(name=child.name, path=child, size=stat.st_size, mtime_ns=stat.st_mtime_ns, inode=stat.st_ino)
+            UploadEntry(name=name, path=child, size=stat.st_size, mtime_ns=stat.st_mtime_ns, inode=stat.st_ino)
         )
     entries.sort(key=lambda e: (-e.mtime_ns, e.name))
     return entries
@@ -210,7 +223,10 @@ def within_budget(entries: list[UploadEntry], budget_bytes: int) -> tuple[list[U
 
 
 def selected_archive_uploads(
-    uploads_dir: Path | None, *, budget_bytes: int = MAX_ARCHIVE_UPLOAD_BYTES
+    uploads_dir: Path | None,
+    *,
+    budget_bytes: int = MAX_ARCHIVE_UPLOAD_BYTES,
+    visible_names: frozenset[str] | None = None,
 ) -> list[UploadEntry]:
     """The uploads the workspace tarball may carry, under the archive budget.
 
@@ -218,8 +234,10 @@ def selected_archive_uploads(
     counted, so the caller passes the smaller of this module's ceiling and the
     engine's remaining extracted allowance. Uploads are the only member set
     here that a user grows without bound, so they are the ones that yield.
+
+    ``visible_names`` — see :func:`list_uploads`: the per-chat scoping gate.
     """
-    entries = list_uploads(uploads_dir)
+    entries = list_uploads(uploads_dir, visible_names=visible_names)
     fits, dropped = within_budget(entries, budget_bytes)
     if dropped:
         logger.warning(
@@ -237,9 +255,9 @@ def archive_arcname(entry: UploadEntry) -> str:
     return f"uploads/{entry.name}"
 
 
-def archive_members(uploads_dir: Path | None) -> dict[str, Path]:
+def archive_members(uploads_dir: Path | None, *, visible_names: frozenset[str] | None = None) -> dict[str, Path]:
     """``{arcname: path}`` for the workspace tarball, under the archive budget."""
-    return {archive_arcname(e): e.path for e in selected_archive_uploads(uploads_dir)}
+    return {archive_arcname(e): e.path for e in selected_archive_uploads(uploads_dir, visible_names=visible_names)}
 
 
 def _archive_record_key(chat_id: str) -> str:
@@ -286,6 +304,17 @@ def record_archive_uploads(chat_id: str, entries: list[UploadEntry]) -> None:
         logger.debug("kai workspace: could not record the archive's uploads for %s", chat_id, exc_info=True)
 
 
+def clear_archive_uploads(chat_id: str) -> None:
+    if not chat_id:
+        return
+    try:
+        from app.coordination.factory import coordination
+
+        coordination().kv_delete(_archive_record_key(chat_id))
+    except Exception:
+        logger.debug("kai workspace: could not clear the archive record for %s", chat_id, exc_info=True)
+
+
 def archive_uploads(chat_id: str) -> dict[str, tuple[int, int, int]] | None:
     """What the last workspace tarball served to ``chat_id`` carried, or
     ``None`` when this deployment has no record of one.
@@ -312,6 +341,86 @@ def archive_uploads(chat_id: str) -> dict[str, tuple[int, int, int]] | None:
         return None
 
 
+def visible_upload_paths(user_email: str, chat_id: str) -> dict[str, Path]:
+    """Display name -> storage path of ``user_email``'s uploads visible in
+    ``chat_id`` (TEAG-212).
+
+    The one place delivery decides "which files may this chat see, and where
+    their bytes are" — every caller in this module, ``app/api/kai.py``, the
+    docker session sync and the session-files API goes through it rather than
+    re-resolving ``chat_uploads_repo()`` itself, so a future backend or caching
+    change can never leave one delivery path scoped and another wide open.
+
+    Two uploads sharing a display name can both be visible in one chat (an
+    attached file and the chat's own upload of the same name); the newest
+    whose bytes are still on disk wins, since the sandbox path
+    ``uploads/<name>`` can name only one.
+
+    Fails CLOSED: the PG-only visibility table is unavailable on a DuckDB
+    app-state backend (``RequiresPostgresBackend``) or any other repository
+    error, and both degrade to an empty mapping — no uploads delivered —
+    rather than falling back to "show everything", which is the exact leak
+    this function exists to close.
+    """
+    if not user_email or not chat_id:
+        return {}
+    try:
+        from app.chat.workdir import contained_upload_path
+        from src.repositories import chat_uploads_repo
+
+        paths: dict[str, Path] = {}
+        for row in chat_uploads_repo().visible_uploads(user_email, chat_id):
+            name = str(row["filename"])
+            if name in paths:
+                continue
+            path = contained_upload_path(user_email, row)
+            if path is not None and path.is_file():
+                paths[name] = path
+        return paths
+    except Exception:
+        logger.warning(
+            "sandbox_uploads: could not resolve upload visibility for %s/%s; delivering none",
+            user_email,
+            chat_id,
+            exc_info=True,
+        )
+        return {}
+
+
+def visible_upload_names(user_email: str, chat_id: str) -> frozenset[str]:
+    return frozenset(visible_upload_paths(user_email, chat_id))
+
+
+_REFERENCED_UPLOAD_RE = re.compile(r"(?<![\w/])uploads/([A-Za-z0-9][A-Za-z0-9._\-]{0,199})")
+
+
+def referenced_upload_names(texts: Iterable[str]) -> list[str]:
+    seen: list[str] = []
+    for text in texts:
+        for match in _REFERENCED_UPLOAD_RE.finditer(text or ""):
+            if match.group(1) not in seen:
+                seen.append(match.group(1))
+    return seen
+
+
+def rescope_referenced_uploads(owner_email: str, texts: Iterable[str], chat_id: str, *, source_chat_id: str) -> int:
+    names = referenced_upload_names(texts)
+    if not names:
+        return 0
+    from src.repositories import chat_uploads_repo
+
+    repo = chat_uploads_repo()
+    visible: dict[str, dict] = {}
+    for row in repo.visible_uploads(owner_email, source_chat_id) or ():
+        visible.setdefault(str(row["filename"]), row)
+    attached = 0
+    for name in names:
+        row = visible.get(name)
+        if row is not None and repo.attach(owner_email=owner_email, upload_id=str(row["id"]), chat_id=chat_id):
+            attached += 1
+    return attached
+
+
 def turn_upload_budget(text: str) -> int:
     """Raw attachment bytes this turn may carry, given the message it carries.
 
@@ -334,6 +443,8 @@ def pending_turn_uploads(
     delivered: dict[str, tuple[int, int, int]],
     *,
     budget_bytes: int = MAX_TURN_UPLOAD_BYTES,
+    visible_names: frozenset[str] | None = None,
+    priority_names: frozenset[str] = frozenset(),
 ) -> tuple[list[UploadEntry], list[UploadEntry]]:
     """``(ship_now, too_big)`` for one turn, given what this sandbox already has.
 
@@ -348,11 +459,23 @@ def pending_turn_uploads(
     announced as needing a new conversation: the caller turns ``too_big`` into
     :func:`undeliverable_note`, and that note would be a lie about a file
     arriving two turns from now.
+
+    ``visible_names`` — see :func:`list_uploads`: the per-chat scoping gate.
     """
-    fresh = [e for e in list_uploads(uploads_dir) if delivered.get(e.name) != e.stamp]
+    fresh = [e for e in list_uploads(uploads_dir, visible_names=visible_names) if delivered.get(e.name) != e.stamp]
+    fresh.sort(key=lambda e: e.name not in priority_names)
     too_big = [e for e in fresh if e.size > MAX_TURN_UPLOAD_BYTES]
     ship, _deferred = within_budget([e for e in fresh if e.size <= MAX_TURN_UPLOAD_BYTES], budget_bytes)
     return ship, too_big
+
+
+def _data_part(name: str, raw: bytes) -> dict[str, str]:
+    return {
+        "type": "file",
+        "filename": name,
+        "mediaType": "application/octet-stream",
+        "url": "data:application/octet-stream;base64," + base64.b64encode(raw).decode("ascii"),
+    }
 
 
 def file_part(entry: UploadEntry) -> dict[str, str]:
@@ -368,12 +491,141 @@ def file_part(entry: UploadEntry) -> dict[str, str]:
     takes it. Nothing is lost by it: the agent's Read tool renders an image or
     a PDF from disk.
     """
-    return {
-        "type": "file",
-        "filename": entry.name,
-        "mediaType": "application/octet-stream",
-        "url": "data:application/octet-stream;base64," + base64.b64encode(entry.path.read_bytes()).decode("ascii"),
-    }
+    return _data_part(entry.name, entry.path.read_bytes())
+
+
+TEXT_SIDECAR_EXTENSIONS = frozenset({".pdf", ".docx", ".pptx"})
+
+_MIN_SIDECAR_BYTES = 1024
+
+EXTRACTION_TIMEOUT_S = 120
+
+_NOTE_ALLOWANCE_BYTES = 16 * 1024
+
+_MAX_SIDECARS_PER_TURN = 8
+
+_MAX_NAMES_IN_NOTE = 5
+
+_EXTRACTION_WORKERS = 2
+
+_FINISHED_EXTRACTIONS_KEPT = 8
+
+_extraction_pool = ThreadPoolExecutor(max_workers=_EXTRACTION_WORKERS, thread_name_prefix="sidecar-extract")
+_extractions: OrderedDict[tuple[str, int, int], Future] = OrderedDict()
+_extractions_lock = threading.Lock()
+
+
+@dataclass(frozen=True)
+class TextSidecar:
+    source: UploadEntry
+    name: str
+    text: str
+    truncated: bool
+
+
+@dataclass(frozen=True)
+class SidecarPlan:
+    sidecars: list[TextSidecar]
+    deferred: list[UploadEntry]
+    failed: list[UploadEntry]
+
+
+def has_text_sidecar_extension(filename: str) -> bool:
+    return Path(filename).suffix.lower() in TEXT_SIDECAR_EXTENSIONS
+
+
+def sidecar_name(entry: UploadEntry) -> str:
+    return f"{entry.name}.txt"
+
+
+def _extraction_future(path: Path) -> Future:
+    from src.ingest.text_extract import extract_text
+
+    try:
+        stat = path.stat()
+        key = (str(path), stat.st_size, stat.st_mtime_ns)
+    except OSError:
+        key = (str(path), 0, 0)
+    with _extractions_lock:
+        future = _extractions.get(key)
+        if future is None:
+            future = _extraction_pool.submit(extract_text, str(path))
+            _extractions[key] = future
+            finished = [k for k, f in _extractions.items() if f.done()]
+            for k in finished[: max(0, len(finished) - _FINISHED_EXTRACTIONS_KEPT)]:
+                del _extractions[k]
+        return future
+
+
+def _document_text(path: Path) -> str | None:
+    future = _extraction_future(path)
+    try:
+        return future.result(timeout=EXTRACTION_TIMEOUT_S).full_text.strip()
+    except FuturesTimeout:
+        if not future.running():
+            logger.info("sandbox_uploads: text extraction of %s is still queued; retrying later", path.name)
+            return None
+        logger.warning(
+            "sandbox_uploads: text extraction of %s exceeded %ss; delivering none", path.name, EXTRACTION_TIMEOUT_S
+        )
+        return ""
+    except Exception:
+        logger.info("sandbox_uploads: no text could be extracted from %s", path.name, exc_info=True)
+        return ""
+
+
+def text_sidecars(
+    too_big: list[UploadEntry], budget_bytes: int, taken_names: Collection[str] = frozenset()
+) -> SidecarPlan:
+    sidecars: list[TextSidecar] = []
+    deferred: list[UploadEntry] = []
+    failed: list[UploadEntry] = []
+    remaining = budget_bytes - _NOTE_ALLOWANCE_BYTES
+    channel_has_room = MAX_TURN_UPLOAD_BYTES - _NOTE_ALLOWANCE_BYTES >= _MIN_SIDECAR_BYTES
+    for entry in too_big:
+        if (
+            not channel_has_room
+            or not has_text_sidecar_extension(entry.name)
+            or sidecar_name(entry) in taken_names
+            or (entry.path.parent / sidecar_name(entry)).exists()
+        ):
+            failed.append(entry)
+            continue
+        if remaining < _MIN_SIDECAR_BYTES or len(sidecars) >= _MAX_SIDECARS_PER_TURN:
+            deferred.append(entry)
+            continue
+        text = _document_text(entry.path)
+        if text is None:
+            deferred.append(entry)
+            continue
+        if not text:
+            failed.append(entry)
+            continue
+        encoded = text.encode("utf-8")
+        truncated = len(encoded) > remaining
+        if truncated:
+            text = encoded[:remaining].decode("utf-8", "ignore")
+        sidecars.append(TextSidecar(source=entry, name=sidecar_name(entry), text=text, truncated=truncated))
+        remaining -= len(text.encode("utf-8"))
+    return SidecarPlan(sidecars=sidecars, deferred=deferred, failed=failed)
+
+
+def sidecar_part(sidecar: TextSidecar) -> dict[str, str]:
+    return _data_part(sidecar.name, sidecar.text.encode("utf-8"))
+
+
+def sidecar_note(sidecars: list[TextSidecar]) -> str:
+    lines = []
+    for sidecar in sidecars:
+        line = (
+            f"{sidecar.source.name} is too large to attach to a running session, so its extracted text "
+            f"was delivered as uploads/{sidecar.name} instead. Images, charts and layout are not included; "
+            "say so if they matter to the answer."
+        )
+        if sidecar.truncated:
+            line += " The text was cut at the size limit, so the end of the document is missing."
+        lines.append(line)
+    return "[Agnes: " + " ".join(lines) + "]"
 
 
 def undeliverable_note(names: list[str]) -> str:
@@ -385,7 +637,10 @@ def undeliverable_note(names: list[str]) -> str:
     own attachments when it says so. Told plainly, it can say what actually
     happened and what the user can do about it.
     """
-    listed = ", ".join(names)
+    shown = names[:_MAX_NAMES_IN_NOTE]
+    listed = ", ".join(shown)
+    if len(names) > len(shown):
+        listed += f" and {len(names) - len(shown)} more"
     return (
         f"[Agnes: {listed} could not be delivered to this session's sandbox — "
         "too large to send mid-conversation. Do not claim to have read it. "

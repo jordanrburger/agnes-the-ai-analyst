@@ -17,6 +17,7 @@ from src.mcp_tooling import (
     MCPOutputTooLarge,
     compact_graph_result,
     compact_listing,
+    compact_nested_lists,
     compact_search_results,
     ensure_output_size,
     ensure_query_output_size,
@@ -86,9 +87,9 @@ class TestEnsureOutputSize:
 class TestProgressiveTool:
     def _mcp(self):
         pytest.importorskip("mcp", reason="mcp package not installed")
-        from mcp.server.fastmcp import FastMCP
+        from mcp.server.mcpserver import MCPServer
 
-        return FastMCP("tooling-test")
+        return MCPServer("tooling-test")
 
     def test_wire_description_is_first_paragraph_plus_pointer(self):
         mcp = self._mcp()
@@ -266,7 +267,7 @@ class TestSearchBudget:
         fails here rather than silently letting oversized results through."""
         from datetime import date, datetime
 
-        from mcp.server.fastmcp.utilities.func_metadata import _convert_to_content
+        from mcp.server.mcpserver.utilities.func_metadata import _convert_to_content
 
         payload = _incident_payload(2)
         # Types where json.dumps(default=str) and pydantic_core.to_json disagree.
@@ -598,6 +599,74 @@ class TestCompactListing:
         with pytest.raises(TypeError):
             compact_listing({"widgets": []}, "x", list_field="widgets")  # type: ignore[call-arg]
 
+    def test_an_envelope_list_is_cut_before_any_item_is_dropped(self):
+        tags = [f"tag-{i:05d}-with-a-long-enough-name" for i in range(1_000)]
+        widgets = [_widget(i, 50) for i in range(5)]
+        payload = {"meta": {"tags": tags, "owner": "o"}, "widgets": widgets}
+        out = compact_listing(payload, "widget_list", list_field="widgets", budget=4_000, next_step="n/a")
+        assert wire_size(out) <= 4_000
+        assert out["widgets"] == widgets
+        kept = out["meta"]["tags"]
+        assert 0 < len(kept) < len(tags)
+        assert kept == tags[: len(kept)]
+        assert out["meta"]["owner"] == "o"
+        assert out["truncated_lists"] == {"meta.tags": {"kept": len(kept), "total": len(tags)}}
+        assert f"meta.tags ({len(kept)} of {len(tags)})" in out["truncated_note"]
+        assert payload["meta"]["tags"] is tags and len(tags) == 1_000
+
+    def test_an_envelope_list_keeps_whole_when_it_fits_its_share(self):
+        payload = {"meta": {"tags": ["a", "b"]}, "widgets": [_widget(i) for i in range(10)]}
+        out = compact_listing(
+            payload, "widget_list", list_field="widgets", text_fields=("note",), budget=6_000, next_step="n/a"
+        )
+        assert out["meta"]["tags"] == ["a", "b"]
+        assert "truncated_lists" not in out
+
+
+class TestCompactNestedLists:
+    def test_fitting_payload_returned_untouched(self):
+        payload = {"items": [{"id": 1, "source": {"paths": ["a"]}}]}
+        assert compact_nested_lists(payload, "x", walk=("items",), budget=1_000, next_step="n/a") is payload
+
+    def test_lists_inside_walked_items_are_cut_and_items_are_kept(self):
+        paths = [f"folder/{i:05d}/with/a/long/enough/name" for i in range(1_000)]
+        payload = {"items": [{"id": i, "source": {"paths": paths}} for i in range(3)]}
+        out = compact_nested_lists(payload, "x", walk=("items",), budget=3_000, next_step="narrow it.")
+        assert wire_size(out) <= 3_000
+        assert [i["id"] for i in out["items"]] == [0, 1, 2]
+        assert out["truncated"] is True
+        assert set(out["truncated_lists"]) == {f"items[{i}].source.paths" for i in range(3)}
+        assert out["truncated_note"].endswith("narrow it.")
+
+    def test_only_the_named_lists_are_cut(self):
+        paths = [f"folder/{i:05d}/with/a/long/enough/name" for i in range(1_000)]
+        connections = [{"id": f"c{i}", "name": f"conn {i}"} for i in range(3)]
+        payload = {"items": [{"id": i, "source": {"paths": paths, "connections": connections}} for i in range(3)]}
+        out = compact_nested_lists(payload, "x", walk=("items",), trim=("paths",), budget=3_000, next_step="n/a")
+        assert wire_size(out) <= 3_000
+        assert all(i["source"]["connections"] == connections for i in out["items"])
+        assert set(out["truncated_lists"]) == {f"items[{i}].source.paths" for i in range(3)}
+
+    def test_per_list_disclosure_collapses_to_a_summary_when_it_alone_overflows(self):
+        paths = [f"folder/{i:03d}" for i in range(300)]
+        payload = {"items": [{"id": i, "name": f"collection {i}", "source": {"paths": paths}} for i in range(80)]}
+        bare = {"items": [{"id": i, "name": f"collection {i}", "source": {"paths": []}} for i in range(80)]}
+        budget = wire_size(bare) + 1_000
+        out = compact_nested_lists(payload, "x", walk=("items",), trim=("paths",), budget=budget, next_step="n/a")
+        assert wire_size(out) <= budget
+        assert [i["id"] for i in out["items"]] == list(range(80))
+        assert out["truncated_lists"] == {"summary": {"lists": 80, "kept": 0, "total": 80 * 300}}
+        assert "80 list(s)" in out["truncated_note"]
+
+    def test_raises_when_even_emptied_lists_do_not_fit(self):
+        payload = {"items": [{"id": i, "name": "n" * 200, "source": {"paths": ["a"] * 50}} for i in range(50)]}
+        with pytest.raises(MCPOutputTooLarge, match="even with every list emptied"):
+            compact_nested_lists(payload, "x", walk=("items",), budget=2_000, next_step="n/a")
+
+    def test_zero_budget_disables(self):
+        payload = {"items": [{"source": {"paths": ["a"] * 1_000}}]}
+        assert compact_nested_lists(payload, "x", walk=("items",), budget=0, next_step="n/a") is payload
+
     def test_envelope_fields_are_capped_alongside_the_list(self):
         payload = {"widgets": [_widget(0, 50)], "query": "q" * 8_000}
         out = compact_listing(
@@ -751,7 +820,7 @@ class TestPaginateTextResponse:
         assert wire_size(out) <= 2_000
 
 
-# ── fact-graph compaction (fact_edges, fact_neighbors) ────────────────────────
+# ── fact-graph compaction (graph_edges, graph_neighbors) ────────────────────────
 
 
 def _edge(i: int, quote_len: int = 0) -> dict:
@@ -775,13 +844,13 @@ def _graph_payload(n: int, *, quote_len: int = 0) -> dict:
 class TestCompactGraphResult:
     def test_small_graph_returned_untouched(self):
         payload = _graph_payload(1)
-        out = compact_graph_result(payload, "fact_edges", budget=20_000, next_step="n/a")
+        out = compact_graph_result(payload, "graph_edges", budget=20_000, next_step="n/a")
         assert out is payload
 
     def test_shortens_claim_quotes_before_dropping_edges(self):
         payload = _graph_payload(20, quote_len=1_500)
         assert wire_size(payload) > 20_000
-        out = compact_graph_result(payload, "fact_edges", budget=20_000, next_step="lower `limit`.")
+        out = compact_graph_result(payload, "graph_edges", budget=20_000, next_step="lower `limit`.")
         assert wire_size(out) <= 20_000
         assert len(out["edges"]) == 20  # kept every edge, only shortened the quotes
         assert any(e["claims"][0]["quote"].endswith("…") for e in out["edges"])
@@ -791,7 +860,7 @@ class TestCompactGraphResult:
 
     def test_drops_edges_from_the_tail_and_prunes_unreferenced_nodes(self):
         payload = _graph_payload(200)
-        out = compact_graph_result(payload, "fact_edges", budget=3_000, next_step="lower `limit`.")
+        out = compact_graph_result(payload, "graph_edges", budget=3_000, next_step="lower `limit`.")
         kept_edges = out["edges"]
         assert 0 < len(kept_edges) < 200
         # Ranked/discovery order preserved, cut from the tail.
@@ -804,29 +873,29 @@ class TestCompactGraphResult:
 
     def test_never_replaces_the_existing_truncated_dict_with_a_bare_bool(self):
         payload = _graph_payload(200)
-        out = compact_graph_result(payload, "fact_neighbors", budget=3_000, next_step="n/a")
+        out = compact_graph_result(payload, "graph_neighbors", budget=3_000, next_step="n/a")
         assert isinstance(out["truncated"], dict)
         assert out["truncated"]["result"] is False
         assert out["truncated"]["output"] is True
 
     def test_zero_budget_disables(self):
         payload = _graph_payload(50)
-        assert compact_graph_result(payload, "fact_edges", budget=0, next_step="n/a") is payload
+        assert compact_graph_result(payload, "graph_edges", budget=0, next_step="n/a") is payload
 
     def test_never_raises_even_when_nothing_fits(self):
         payload = _graph_payload(50)
-        out = compact_graph_result(payload, "fact_edges", budget=10, next_step="n/a")
+        out = compact_graph_result(payload, "graph_edges", budget=10, next_step="n/a")
         assert isinstance(out, dict)
         assert out["truncated"]["output"] is True
 
     def test_input_payload_is_never_mutated(self):
         payload = _graph_payload(20, quote_len=1_500)
         snapshot = json.dumps(payload, sort_keys=True)
-        compact_graph_result(payload, "fact_edges", budget=3_000, next_step="n/a")
+        compact_graph_result(payload, "graph_edges", budget=3_000, next_step="n/a")
         assert json.dumps(payload, sort_keys=True) == snapshot
 
     def test_required_root_with_no_edges_survives_compaction(self):
-        """`fact_neighbors` always seeds `nodes` with the queried root, even
+        """`graph_neighbors` always seeds `nodes` with the queried root, even
         when it has no visible edges. Deriving kept nodes purely from
         surviving edge endpoints drops it — the caller asked about that
         exact fact and gets back an empty graph. The root must be kept
@@ -842,7 +911,7 @@ class TestCompactGraphResult:
         payload = {"nodes": [root], "edges": [], "truncated": {"depth": False, "fanout": False, "result": False}}
         assert wire_size(payload) > 3_000
         out = compact_graph_result(
-            payload, "fact_neighbors", budget=3_000, next_step="n/a", required_node_ids={"root1"}
+            payload, "graph_neighbors", budget=3_000, next_step="n/a", required_node_ids={"root1"}
         )
         assert [n["id"] for n in out["nodes"]] == ["root1"]
 
@@ -852,7 +921,7 @@ class TestCompactGraphResult:
         payload = _graph_payload(20, quote_len=1_500)
         root_id = payload["edges"][0]["src"]
         out = compact_graph_result(
-            payload, "fact_neighbors", budget=20_000, next_step="n/a", required_node_ids={root_id}
+            payload, "graph_neighbors", budget=20_000, next_step="n/a", required_node_ids={root_id}
         )
         assert root_id in {n["id"] for n in out["nodes"]}
 
@@ -861,7 +930,80 @@ class TestCompactGraphResult:
         invent a node out of thin air."""
         payload = _graph_payload(20, quote_len=1_500)
         out = compact_graph_result(
-            payload, "fact_neighbors", budget=3_000, next_step="n/a", required_node_ids={"does-not-exist"}
+            payload, "graph_neighbors", budget=3_000, next_step="n/a", required_node_ids={"does-not-exist"}
         )
         assert "does-not-exist" not in {n["id"] for n in out["nodes"]}
         assert wire_size(out) <= 3_000
+
+
+class TestSurfaceToolFailureReasons:
+    @staticmethod
+    def _failure_text(mcp, tool: str, arguments: dict) -> tuple[bool, str]:
+        import asyncio
+
+        from mcp.client import Client
+
+        async def run():
+            async with Client(mcp) as client:
+                result = await client.call_tool(tool, arguments)
+                return bool(result.is_error), " ".join(getattr(b, "text", "") for b in result.content)
+
+        return asyncio.run(run())
+
+    def test_the_reason_a_tool_raised_reaches_the_caller(self):
+        from mcp.server.mcpserver import MCPServer
+
+        from src.mcp_tooling import surface_tool_failure_reasons
+
+        mcp = MCPServer("t")
+        surface_tool_failure_reasons(mcp)
+
+        @mcp.tool()
+        def refuses(term_id: str) -> str:
+            raise ValueError(f"term_id {term_id!r} must be a glossary term id")
+
+        is_error, text = self._failure_text(mcp, "refuses", {"term_id": ".."})
+        assert is_error is True
+        assert text == "Error executing tool refuses: term_id '..' must be a glossary term id"
+
+    def test_an_unwrapped_server_would_hide_it(self):
+        from mcp.server.mcpserver import MCPServer
+
+        mcp = MCPServer("t")
+
+        @mcp.tool()
+        def refuses() -> str:
+            raise ValueError("the remedy")
+
+        is_error, text = self._failure_text(mcp, "refuses", {})
+        assert is_error is True
+        assert "the remedy" not in text
+
+    @pytest.mark.parametrize("module", ["app.api.mcp_http", "cli.mcp.server"])
+    def test_every_agnes_server_surfaces_the_reason(self, module):
+        import importlib
+
+        server = importlib.import_module(module).mcp
+        is_error, text = self._failure_text(server, "tool_docs", {"tool_name": "no_such_tool"})
+        assert is_error is True
+        assert "Unknown tool 'no_such_tool'" in text
+
+    def test_the_streamable_server_surfaces_the_reason(self):
+        import asyncio
+        from unittest.mock import patch
+
+        from mcp.server.mcpserver.exceptions import ToolError
+
+        from app.api import mcp_streamable
+
+        built: list = []
+        real = mcp_streamable.MCPServer
+
+        def _capture(*args, **kwargs):
+            built.append(real(*args, **kwargs))
+            return built[-1]
+
+        with patch.object(mcp_streamable, "MCPServer", _capture):
+            mcp_streamable._make_streamable_app()
+        with pytest.raises(ToolError, match="Unknown tool 'no_such_tool'"):
+            asyncio.run(built[0].call_tool("tool_docs", {"tool_name": "no_such_tool"}))

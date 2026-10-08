@@ -14,26 +14,49 @@ Both backend paths reuse ``_session_data_dir`` + the filename regex from
 
 from __future__ import annotations
 
+import json
 import logging
+from collections.abc import Collection, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 
 from app.api.admin_user_sessions import _SESSION_FILE_RE, _session_data_dir
 from app.auth.access import require_admin
 from services.session_pipeline.lib import parse_jsonl_text
+from services.session_processors.usage import turn_surface
+from services.session_processors.usage_lib import iter_message_usage
 from src.audit_helpers import log_safe
 from src.llm_pricing import cost_usd, resolve_price_key
+from src.models.session_annotations import MAX_NOTE_LENGTH, MAX_TAG_LENGTH, MAX_TAGS, RATINGS, REVIEW_STATES
+from src.models.session_saved_views import MAX_VIEW_NAME_LENGTH, MAX_VIEWS_PER_USER
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
+    client_sessions_repo,
+    session_annotations_repo,
     session_facets_repo,
+    session_saved_views_repo,
     usage_repo,
+    usage_turns_repo,
     users_repo,
 )
+from src.repositories.client_sessions_pg import identity_of
+from src.repositories.session_annotations_pg import AnnotationVersionMismatch, canonical_tags
+from src.repositories.session_saved_views_pg import SavedViewLimitReached
+from src.session_listing import (
+    MAX_SEARCH_TERM_LENGTH,
+    MIN_SEARCH_TERM_LENGTH,
+    SESSION_SORT_DIRECTIONS,
+    SESSION_SORT_KEYS,
+    SESSION_SOURCE_PATTERN,
+    SESSION_SOURCES,
+)
 from src.session_search import scan as scan_transcripts
+from src.session_search import snippet_for
+from src.session_telemetry.legacy_turns import legacy_turns
 
 if TYPE_CHECKING:
     from app.chat.session_export import ChatTranscriptFreshness
@@ -59,17 +82,6 @@ _TOKEN_KINDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_cre
 #: Honesty marker on every cost this module reports, in the spirit of
 #: `chat-cost`'s `cache_accounting` / `priced_as`.
 #:
-#: A summary row pools the whole transcript's tokens into four counters and
-#: keeps ONE `primary_model` — the model that wrote the most assistant
-#: messages (`services/session_processors/usage_lib.py::compute_summary`).
-#: So a session that switched models mid-run is charged entirely at its
-#: primary model's rates: exact for the overwhelmingly common single-model
-#: session, an approximation for a mixed one, and the summary carries
-#: nothing that would let this layer tell the two apart. Pricing each
-#: (session, model) pair exactly needs the per-turn `usage_turns` rows,
-#: which exist only on the Postgres app-state backend — tracked as a
-#: follow-up on #2649 rather than smuggled in behind an unmarked number.
-#:
 #: `default_rate` is the OTHER case: the session's model is missing or not in
 #: the price table, so `cost_usd` charged it at `DEFAULT_PRICE`. That
 #: fallback is a spend-CAP guardrail — "a guardrail that must guess should
@@ -80,6 +92,7 @@ _TOKEN_KINDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_cre
 #: the row and the window say which one they are.
 _COST_BASIS = "primary_model"
 _COST_BASIS_DEFAULT = "default_rate"
+_COST_BASIS_PER_MODEL = "per_model"
 
 #: The second honesty marker, and the reason every figure here is a FLOOR.
 #:
@@ -117,6 +130,33 @@ def _cost_of(model: str | None, counts: dict[str, int]) -> float:
     )
 
 
+def _split_pricing(split: list[dict]) -> tuple[float, str, str | None, list[dict]]:
+    models = []
+    keys: list[str] = []
+    guessed = False
+    total = 0.0
+    for part in split:
+        counts = _token_counts(part)
+        key = resolve_price_key(part.get("model"))
+        guessed = guessed or key is None
+        if key and key not in keys:
+            keys.append(key)
+        raw = _cost_of(part.get("model"), counts)
+        total += raw
+        models.append(
+            {
+                "model": part.get("model"),
+                "priced_as": key,
+                "total_tokens": sum(counts.values()),
+                "cost_usd": round(raw, 6),
+            }
+        )
+    cost = round(total, 6)
+    if guessed:
+        return cost, _COST_BASIS_DEFAULT, None, models
+    return cost, _COST_BASIS_PER_MODEL, " + ".join(keys), models
+
+
 def _tokens_and_cost(row: dict) -> tuple[int | None, float | None]:
     """``(total tokens, USD)`` for one summary row — or ``(None, None)``.
 
@@ -137,6 +177,14 @@ def _tokens_and_cost(row: dict) -> tuple[int | None, float | None]:
     if total == 0:
         return None, None
     return total, round(_cost_of(row.get("primary_model"), counts), 6)
+
+
+def _window_cost_basis(measured: int, default_priced: int, per_model_sessions: int) -> str:
+    if default_priced:
+        return _COST_BASIS_DEFAULT if default_priced == measured else "mixed"
+    if measured and per_model_sessions == measured:
+        return _COST_BASIS_PER_MODEL
+    return _COST_BASIS
 
 
 def _trend_unit(since_minutes: int) -> str:
@@ -182,6 +230,7 @@ def _trend_points(
     since: datetime | None = None,
     until: datetime | None = None,
     unit: str = "day",
+    priced: list[dict] | None = None,
 ) -> list[dict]:
     """Per-model bucket rows -> one point per bucket, cost priced per model.
 
@@ -217,15 +266,26 @@ def _trend_points(
             "cost_usd": 0.0,
         }
 
-    for g in groups:
+    def _key(g: dict) -> str:
         bucket = g.get("bucket")
-        key = bucket.isoformat() if hasattr(bucket, "isoformat") else str(bucket)
+        return bucket.isoformat() if hasattr(bucket, "isoformat") else str(bucket)
+
+    for g in groups:
+        key = _key(g)
         point = by_bucket.setdefault(key, _blank(key))
-        counts = _token_counts(g)
         point["sessions"] += int(g.get("sessions") or 0)
         point["measured_sessions"] += int(g.get("measured_sessions") or 0)
         point["tool_calls"] += int(g.get("tool_calls") or 0)
         point["tool_errors"] += int(g.get("tool_errors") or 0)
+        if priced is None:
+            counts = _token_counts(g)
+            point["tokens"] += sum(counts.values())
+            point["cost_usd"] += _cost_of(g.get("model"), counts)
+
+    for g in priced or []:
+        key = _key(g)
+        point = by_bucket.setdefault(key, _blank(key))
+        counts = _token_counts(g)
         point["tokens"] += sum(counts.values())
         point["cost_usd"] += _cost_of(g.get("model"), counts)
 
@@ -304,6 +364,103 @@ def _outcome_availability(store: Any | None, *, read_failed: bool = False) -> di
     }
 
 
+def _iso(value: Any) -> Any:
+    return value.isoformat() if isinstance(value, datetime) else value
+
+
+def _annotation_store() -> Any | None:
+    """The annotations repo, or ``None`` where it cannot be read.
+
+    `session_annotations` is Postgres-only (A3), and the sessions browser is
+    not a PG-only feature: on the frozen DuckDB backend the listing still
+    answers, with the annotation column declared unavailable — the same
+    degradation the Outcome column makes, for the same reason.
+    """
+    try:
+        return session_annotations_repo()
+    except RequiresPostgresBackend:
+        return None
+
+
+def _attach_annotations(store: Any | None, out: list[dict]) -> bool:
+    """Join each row's human annotation on in ONE read; True if that failed.
+
+    Returned rather than swallowed for the same reason the verdict read's
+    failure is: an absent annotation and an unreadable store look identical
+    on the row, and only one of them means "nobody has said anything".
+    """
+    found: dict = {}
+    read_failed = False
+    if store is not None and out:
+        keys = [d.get("session_file") for d in out if d.get("session_file")]
+        try:
+            found = store.get_many(keys)
+        except Exception:
+            read_failed = True
+            logger.exception("sessions: reading session annotations failed; serving rows without them")
+    for d in out:
+        annotation = found.get(d.get("session_file") or "")
+        if annotation:
+            # `updated_at` rides the row: an annotation without its signature
+            # is a rumour (see src/models/session_annotations.py).
+            annotation = {**annotation, "updated_at": _iso(annotation.get("updated_at"))}
+        d["annotation"] = annotation or None
+    return read_failed
+
+
+def _annotation_availability(store: Any | None, *, read_failed: bool = False) -> dict:
+    available = store is not None and not read_failed
+    reason = None
+    if store is None:
+        reason = "requires_postgres"
+    elif read_failed:
+        reason = "read_failed"
+    return {"available": available, "reason": reason}
+
+
+def _annotation_filter_terms(store: Any | None, *, tag: str | None, review: str | None, rating: str | None) -> dict:
+    """The annotation filters, as terms the sessions query applies itself.
+
+    Nothing is pre-resolved: `session_annotations` lives in the same database
+    as the listing wherever it exists, so these become a JOIN inside the one
+    statement that already carries the window and every other filter — the
+    lesson the verdict filter learned the hard way (see `_sessions_where` in
+    `src/repositories/usage_pg.py`).
+    """
+    # Validate the input BEFORE asking whether this backend can serve it.
+    # A malformed filter is malformed on every backend; checking the store
+    # first made the same bad request answer 422 on Postgres and a typed 501
+    # on DuckDB, which tells the caller their instance lacks a feature when
+    # what they actually sent was nonsense.
+    #
+    # Normalized through the SAME helper the writes use: tags are stored
+    # lowercased and trimmed, so `--tag Billing` matched nothing at all —
+    # an exact filter against a normalized column has to normalize too.
+    # Server-side rather than in each client, so the page, the CLI and any
+    # other caller inherit it from one definition.
+    if tag:
+        normalized = canonical_tags([tag])
+        if not normalized:
+            # A caller asked to filter by something that means nothing. Left
+            # alone this filters on whitespace and returns an empty list that
+            # looks like an answer.
+            raise HTTPException(status_code=422, detail="tag must contain at least one non-whitespace character")
+        tag = normalized[0]
+        # Bounded HERE, on the normalized value, because that is what a write
+        # bounds. Enforcing the cap on the raw query string instead made a
+        # stored 40-character tag unfilterable the moment somebody put a
+        # space around it — the read refusing what the write had accepted.
+        if len(tag) > MAX_TAG_LENGTH:
+            raise HTTPException(
+                status_code=422, detail=f"tag must be at most {MAX_TAG_LENGTH} characters once normalized"
+            )
+    if not tag and not review and not rating:
+        return {}
+    if store is None:
+        raise RequiresPostgresBackend("session annotation filters")
+    return {"tag": tag, "review": review, "rating": rating}
+
+
 def _outcome_filter_terms(store: Any | None, *, outcome: str | None, category: str | None) -> dict:
     """The verdict filter, as terms the sessions query applies itself.
 
@@ -326,15 +483,58 @@ def _outcome_filter_terms(store: Any | None, *, outcome: str | None, category: s
     return {"outcome": outcome, "facet_category": category}
 
 
-def _decorate_rows(rows: list[dict]) -> list[dict]:
+def _row_provenance(rows: list[dict]) -> tuple[dict[str, dict], dict[str, dict]]:
+    files = [
+        d["session_file"]
+        for d in rows
+        if d.get("session_file")
+        and not (
+            d.get("session_id") is not None and d["session_file"].rsplit("/", 1)[-1] == f"chat-{d['session_id']}.jsonl"
+        )
+    ]
+    stored = [d["session_file"] for d in rows if d.get("origin") and d.get("session_file")]
+    try:
+        turns = usage_turns_repo().session_facts(files) if files else {}
+    except RequiresPostgresBackend:
+        turns = {}
+    try:
+        owners = client_sessions_repo().owners_by_legacy_key(stored) if stored else {}
+    except RequiresPostgresBackend:
+        owners = {}
+    return turns, owners
+
+
+def _provenance(d: dict, turns: dict[str, dict], owners: dict[str, dict]) -> dict:
+    session_file = d.get("session_file") or ""
+    session_id = d.get("session_id")
+    facts = turns.get(session_file)
+    if session_id is not None and session_file.rsplit("/", 1)[-1] == f"chat-{session_id}.jsonl":
+        return {"source": "chat", "client": "chat", "identity": "verified", "subagent_tokens": None}
+    if d.get("origin"):
+        owner = owners.get(session_file) or {}
+        return {
+            "source": d["origin"],
+            "client": owner.get("client"),
+            "identity": identity_of(owner.get("owner_source"), owner.get("owner_user_id")),
+            "subagent_tokens": (facts or {}).get("subagent_tokens", 0),
+        }
+    client = None if facts is None else ("codex" if facts["codex"] else "claude_code")
+    return {"source": "upload", "client": client, "identity": "verified", "subagent_tokens": None}
+
+
+def _decorate_rows(rows: list[dict], repo: Any) -> list[dict]:
     """The listing's row shape, derived once for every endpoint that serves it.
 
     `/list` and `/search` hand the same rows to the same renderer, so the
     derivations — timestamps, the on-disk directory, tokens, the price basis
     — live here instead of in each endpoint.
     """
+    splits = repo.sessions_model_split([d["session_file"] for d in rows if d.get("session_file")])
+    turn_facts, owners = _row_provenance(rows)
     out = []
     for d in rows:
+        d.setdefault("origin", None)
+        d.update(_provenance(d, turn_facts, owners))
         for k in ("started_at", "ended_at"):
             v = d.get(k)
             if isinstance(v, datetime):
@@ -360,6 +560,9 @@ def _decorate_rows(rows: list[dict]) -> list[dict]:
         model = d.get("primary_model")
         d["cost_basis"] = _cost_basis_of(model)
         d["priced_as"] = resolve_price_key(model)
+        split = splits.get(sf)
+        if split and d["total_tokens"] is not None:
+            d["cost_usd"], d["cost_basis"], d["priced_as"], d["cost_models"] = _split_pricing(split)
         d["cache_accounting"] = _CACHE_ACCOUNTING
         out.append(d)
     return out
@@ -402,10 +605,11 @@ def list_sessions(
     q: str | None = None,
     source: str | None = Query(
         default=None,
-        pattern="^(chat|cli)$",
-        description="Surface the session came from: `chat` (an exported web-chat "
-        "conversation) or `cli` (a Claude Code session pushed from a laptop). "
-        "Omit for both.",
+        pattern=SESSION_SOURCE_PATTERN,
+        description="Where the session came from: `chat` (an exported web-chat conversation), "
+        "`cli` (every coding-agent session: uploaded or received over telemetry), "
+        "`upload` (an uploaded transcript) or `telemetry` (received over OpenTelemetry). "
+        "Omit for all.",
     ),
     outcome: str | None = Query(
         default=None,
@@ -416,6 +620,23 @@ def list_sessions(
     category: str | None = Query(
         default=None,
         description="Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+    ),
+    tag: str | None = Query(
+        default=None,
+        description="Only sessions a reviewer tagged with this tag. Normalized the way a write "
+        f"normalizes it (trimmed, whitespace collapsed, lowercased) and then bounded at "
+        f"{MAX_TAG_LENGTH} characters. Postgres-only.",
+    ),
+    review: str | None = Query(
+        default=None,
+        pattern="^(needs_review|reviewed|unreviewed)$",
+        description="The review queue: `needs_review` (flagged for a look), `reviewed` (somebody "
+        "signed off) or `unreviewed` (nobody has said either way). Postgres-only.",
+    ),
+    rating: str | None = Query(
+        default=None,
+        pattern="^(good|bad)$",
+        description="A reviewer's own thumb, as distinct from the pipeline's success verdict. Postgres-only.",
     ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     sort: str = Query(default="started_at:desc"),
@@ -437,6 +658,8 @@ def list_sessions(
     }
     store = _outcome_store()
     filters.update(_outcome_filter_terms(store, outcome=outcome, category=category))
+    annotations = _annotation_store()
+    filters.update(_annotation_filter_terms(annotations, tag=tag, review=review, rating=rating))
     sort_col, _, sort_dir = sort.partition(":")
     direction = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
 
@@ -449,12 +672,14 @@ def list_sessions(
         limit=limit,
         offset=offset,
     )
-    out = _decorate_rows(rows)
+    out = _decorate_rows(rows, repo)
     verdict_read_failed = _attach_verdicts(store, out)
+    annotation_read_failed = _attach_annotations(annotations, out)
 
     return {
         "rows": out,
         "outcomes": _outcome_availability(store, read_failed=verdict_read_failed),
+        "annotations": _annotation_availability(annotations, read_failed=annotation_read_failed),
         "total": int(total or 0),
         "limit": limit,
         "offset": offset,
@@ -471,6 +696,41 @@ def list_sessions(
 #: the candidate set, so a 90-day window does not build a 40 000-row list in
 #: memory before the scanner can decline to read it.
 _SEARCH_CANDIDATE_CAP = 500
+
+
+_STORED_ROLE = {
+    "prompt": "user",
+    "tool_result": "user",
+    "response": "assistant",
+    "thinking": "assistant",
+    "tool_call": "assistant",
+}
+
+
+def _stored_session_turns(session_dir: str, session_file: str) -> list[dict] | None:
+    try:
+        store = client_sessions_repo()
+    except RequiresPostgresBackend:
+        return None
+    session = store.find_by_legacy_key(f"{session_dir}/{session_file}")
+    if session is None:
+        return None
+    return legacy_turns(
+        store.events(session["id"]), client_session_id=session["client_session_id"], client=session["client"]
+    )
+
+
+def _search_stored(keys: list[str], q: str) -> dict[str, tuple[str, str | None]] | None:
+    if not keys:
+        return {}
+    try:
+        found = client_sessions_repo().search_content(keys, q)
+    except RequiresPostgresBackend:
+        return None
+    except Exception:
+        logger.warning("session search: the session store could not be searched", exc_info=True)
+        return None
+    return {key: (snippet_for(text, q), _STORED_ROLE.get(kind)) for key, (kind, text) in found.items()}
 
 
 def _search_path(session_file: str) -> Path | None:
@@ -518,8 +778,8 @@ def _match_in_verdict(verdict: dict | None, folded: str) -> str | None:
 @router.get("/search")
 def search_sessions(
     q: str = Query(
-        min_length=2,
-        max_length=200,
+        min_length=MIN_SEARCH_TERM_LENGTH,
+        max_length=MAX_SEARCH_TERM_LENGTH,
         description="Text to look for. Matches the session id and filename, the "
         "analysis pipeline's own task label/summary, and — for as many of the "
         "window's transcripts as the read budget allows — the conversation itself.",
@@ -528,7 +788,7 @@ def search_sessions(
     username: str | None = None,
     model: str | None = None,
     only_errors: bool = False,
-    source: str | None = Query(default=None, pattern="^(chat|cli)$"),
+    source: str | None = Query(default=None, pattern=SESSION_SOURCE_PATTERN),
     outcome: str | None = Query(
         default=None,
         pattern="^(succeeded|failed|unknown)$",
@@ -537,6 +797,21 @@ def search_sessions(
     category: str | None = Query(
         default=None,
         description="Filter by the analyzed task category before searching. Postgres-only.",
+    ),
+    tag: str | None = Query(
+        default=None,
+        description="Only sessions a reviewer tagged with this tag. Normalized then bounded, "
+        "exactly as a write normalizes it. Postgres-only.",
+    ),
+    review: str | None = Query(
+        default=None,
+        pattern="^(needs_review|reviewed|unreviewed)$",
+        description="The review queue: `needs_review`, `reviewed` or `unreviewed`. Postgres-only.",
+    ),
+    rating: str | None = Query(
+        default=None,
+        pattern="^(good|bad)$",
+        description="A reviewer's own thumb. Postgres-only.",
     ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     sort: str = Query(default="started_at:desc"),
@@ -570,6 +845,8 @@ def search_sessions(
     }
     store = _outcome_store()
     filters.update(_outcome_filter_terms(store, outcome=outcome, category=category))
+    annotations = _annotation_store()
+    filters.update(_annotation_filter_terms(annotations, tag=tag, review=review, rating=rating))
     sort_col, _, sort_dir = sort.partition(":")
     direction = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
 
@@ -582,14 +859,17 @@ def search_sessions(
             direction=direction,
             limit=_SEARCH_CANDIDATE_CAP,
             offset=0,
-        )
+        ),
+        repo,
     )
     verdict_read_failed = _attach_verdicts(store, rows)
+    annotation_read_failed = _attach_annotations(annotations, rows)
 
     folded = q.casefold()
     matched: list[dict] = []
     to_scan: list[tuple[str, Path]] = []
     by_key: dict[str, dict] = {}
+    stored: dict[str, dict] = {}
     unresolved = 0
     for d in rows:
         name_hay = f"{d.get('session_id') or ''} {d.get('session_file') or ''}".casefold()
@@ -603,6 +883,9 @@ def search_sessions(
             d["match"] = "summary"
             d["snippet"] = summary_hit
             matched.append(d)
+            continue
+        if d.get("origin") and d.get("session_file"):
+            stored[str(d["session_file"])] = d
             continue
         path = _search_path(d.get("session_file") or "")
         if path is None:
@@ -624,6 +907,14 @@ def search_sessions(
         d["snippet"] = hit.snippet
         d["match_role"] = hit.role
         matched.append(d)
+    stored_hits = _search_stored(list(stored), q)
+    stored_searched = 0 if stored_hits is None else len(stored)
+    for key, (snippet, role) in (stored_hits or {}).items():
+        d = stored[key]
+        d["match"] = "transcript"
+        d["snippet"] = snippet
+        d["match_role"] = role
+        matched.append(d)
 
     # Back into the listing's own order: the scan hands its hits back in the
     # order it read them, and a result set that reorders itself by HOW a row
@@ -638,7 +929,7 @@ def search_sessions(
         params={
             "chars": len(q),
             "candidates": int(candidates or 0),
-            "scanned": report.scanned_files,
+            "scanned": report.scanned_files + stored_searched,
             "matched": len(matched),
         },
     )
@@ -651,19 +942,22 @@ def search_sessions(
     # search that read 5 of 42 transcripts and reported "searched them all"
     # would turn 37 unanswered questions into a confident "not there".
     over_cap = (candidates or 0) > considered
-    unsearched = max(0, (candidates or 0) - considered) + max(
-        0, len(to_scan) - report.scanned_files - report.unreadable
+    unsearched = (
+        max(0, (candidates or 0) - considered)
+        + max(0, len(to_scan) - report.scanned_files - report.unreadable)
+        + (len(stored) - stored_searched)
     )
     return {
         "rows": matched[:limit],
         "outcomes": _outcome_availability(store, read_failed=verdict_read_failed),
+        "annotations": _annotation_availability(annotations, read_failed=annotation_read_failed),
         "search": {
             "q": q,
             # How many sessions the filters selected, how many this request
             # looked at at all, and how many transcripts it actually read.
             "candidates": int(candidates or 0),
             "considered": considered,
-            "scanned": report.scanned_files,
+            "scanned": report.scanned_files + stored_searched,
             "scanned_bytes": report.scanned_bytes,
             # Files that would not open PLUS rows whose stored path could not
             # be resolved at all: one number, because they answer the reader's
@@ -701,7 +995,7 @@ def kpis(
     model: str | None = None,
     only_errors: bool = False,
     q: str | None = None,
-    source: str | None = Query(default=None, pattern="^(chat|cli)$"),
+    source: str | None = Query(default=None, pattern=SESSION_SOURCE_PATTERN),
     outcome: str | None = Query(
         default=None,
         pattern="^(succeeded|failed|unknown)$",
@@ -711,6 +1005,18 @@ def kpis(
     category: str | None = Query(
         default=None,
         description="Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+    ),
+    tag: str | None = Query(
+        default=None,
+        description="Reviewer tag. Normalized then bounded, exactly as a write normalizes it. Postgres-only.",
+    ),
+    review: str | None = Query(
+        default=None,
+        pattern="^(needs_review|reviewed|unreviewed)$",
+        description="The review queue: `needs_review`, `reviewed` or `unreviewed`. Postgres-only.",
+    ),
+    rating: str | None = Query(
+        default=None, pattern="^(good|bad)$", description="A reviewer's own thumb. Postgres-only."
     ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     _user: dict = Depends(require_admin),
@@ -736,6 +1042,7 @@ def kpis(
         "anchor": anchor,
     }
     filters.update(_outcome_filter_terms(_outcome_store(), outcome=outcome, category=category))
+    filters.update(_annotation_filter_terms(_annotation_store(), tag=tag, review=review, rating=rating))
     repo = usage_repo()
     k = repo.sessions_kpis(filters)
     tool_calls_total = k["tool_calls_total"]
@@ -747,7 +1054,9 @@ def kpis(
     # charge a window of mixed models at whichever one won.
     by_model = repo.sessions_token_totals_by_model(filters)
     tokens_total = sum(sum(_token_counts(g).values()) for g in by_model)
-    cost_total = sum(_cost_of(g.get("model"), _token_counts(g)) for g in by_model)
+    trend_unit = _trend_unit(since_minutes)
+    priced = repo.sessions_priced_token_groups(filters, unit=trend_unit)
+    cost_total = sum(_cost_of(g.get("model"), _token_counts(g)) for g in priced)
 
     # How many SESSIONS in the window carry usage at all. The rows already
     # price a session with no counters to `None`; summing the same sessions
@@ -759,20 +1068,18 @@ def kpis(
     # `_CACHE_ACCOUNTING` for the half this table cannot answer.
     measured = sum(int(g.get("measured_sessions") or 0) for g in by_model)
     sessions_seen = sum(int(g.get("sessions") or 0) for g in by_model)
-    # How much of this total is a guess at the guardrail tier. Counted over
-    # MEASURED sessions only: an unmeasured one contributes no cost, so
-    # counting it here would inflate the caveat instead of sizing it.
-    default_priced = sum(
-        int(g.get("measured_sessions") or 0) for g in by_model if not resolve_price_key(g.get("model"))
+    unpriced_models = sorted(
+        {g.get("model") for g in priced if g.get("measured_sessions") and not resolve_price_key(g.get("model"))},
+        key=lambda m: (m is not None, m or ""),
     )
-    # The window's basis is the honest summary of its groups': a window that
-    # priced even one session at the guardrail rate is `mixed`, and one where
-    # nothing resolved is `default_rate`. Reporting a constant `primary_model`
-    # here — as this did — said every token was charged at a session's own
-    # model while `default_priced_sessions` said otherwise two lines down.
-    window_basis = (
-        _COST_BASIS if not default_priced else (_COST_BASIS_DEFAULT if default_priced == measured else "mixed")
+    basis_counts = (
+        repo.sessions_cost_basis_counts(filters, unpriced_models)
+        if unpriced_models or any(g.get("basis") == _COST_BASIS_PER_MODEL for g in priced)
+        else {"per_model_sessions": 0, "default_priced_sessions": 0}
     )
+    default_priced = basis_counts["default_priced_sessions"]
+    per_model_sessions = basis_counts["per_model_sessions"]
+    window_basis = _window_cost_basis(measured, default_priced, per_model_sessions)
     unmeasured = max(sessions_seen - measured, 0)
     coverage = "complete" if not unmeasured else ("partial" if measured else "none")
 
@@ -781,9 +1088,9 @@ def kpis(
     # them in one render, and two round trips for one view is a slower page
     # and a second chance for the halves to disagree about the window. Same
     # reasoning as `/api/admin/session-analysis/summary`.
-    trend_unit = _trend_unit(since_minutes)
     trend = _trend_points(
         repo.sessions_bucketed_series(filters, unit=trend_unit),
+        priced=priced,
         # The window the caller asked for, so a quiet period is drawn as a
         # quiet period rather than skipped — the same closed interval the
         # four reads above share.
@@ -811,6 +1118,7 @@ def kpis(
         "unmeasured_sessions": unmeasured,
         "cost_basis": window_basis,
         "default_priced_sessions": default_priced,
+        "per_model_sessions": per_model_sessions,
         "cache_accounting": _CACHE_ACCOUNTING,
         "duration_seconds": percentiles,
         "trend": {"bucket": trend_unit, "points": trend},
@@ -828,7 +1136,502 @@ def facets(
     anchor (arrival by default), so a value can never be missing from a
     dropdown while its sessions are in the table below it."""
     since = _window_since(since_minutes)
-    return usage_repo().sessions_facets(since, anchor=anchor)
+    facets = usage_repo().sessions_facets(since, anchor=anchor)
+    # Tags come from the data, not a fixed vocabulary: one somebody invented
+    # yesterday should be offered, one nobody uses should not. Deliberately
+    # NOT windowed — a tag is a standing label on a session, and hiding it
+    # because its sessions fell out of the window would make the filter
+    # blink in and out as the operator changes the window.
+    store = _annotation_store()
+    facets["tags"] = []
+    # An empty vocabulary and an unreadable one look identical on the wire,
+    # and they are different answers: "nobody has tagged anything" invites
+    # tagging something, while "we could not read the tags" means the
+    # filter below it is not to be trusted. The page rebuilds its dropdown
+    # from this list, so without the marker a blip would also wipe the
+    # options it already had.
+    facets["tags_read_failed"] = False
+    if store is not None:
+        try:
+            facets["tags"] = store.known_tags()
+        except Exception:
+            logger.exception("sessions facets: reading the tag vocabulary failed")
+            facets["tags_read_failed"] = True
+    return facets
+
+
+# ---------------------------------------------------------------------------
+# PUT/DELETE /api/admin/sessions/{username}/{session_file}/annotation
+# ---------------------------------------------------------------------------
+
+
+def _annotation_for_response(row: dict | None) -> dict | None:
+    if not row:
+        return None
+    return {**row, "updated_at": _iso(row.get("updated_at")), "created_at": _iso(row.get("created_at"))}
+
+
+def _parse_version(expected: str) -> datetime | None:
+    """The caller's claimed version as a datetime, or None if unparseable.
+
+    Only parses. Whether it is still the stored version is decided by the
+    write itself — a comparison made here would be a read-then-write, and
+    two callers can both pass one before either commits.
+    """
+    try:
+        wanted = datetime.fromisoformat(str(expected))
+    except (TypeError, ValueError):
+        return None
+    return wanted.replace(tzinfo=UTC) if wanted.tzinfo is None else wanted
+
+
+def _annotation_key(username: str, session_file: str, *, store: Any | None = None) -> str:
+    """`<dir>/<file>.jsonl` — the listing's own key — from two URL segments.
+
+    The `{username}` segment is whatever the caller had: the on-disk
+    DIRECTORY (what the page sends), or the display e-mail (what an operator
+    copies out of `agnes admin sessions list`, and what the transcript and
+    download routes already accept). The listing's key is always the
+    directory, so concatenating the segment verbatim filed an e-mail-keyed
+    annotation that could never join to a row — stored, acknowledged, and
+    invisible forever.
+
+    It resolves through the same `_resolve_dir_candidates` mapping the
+    transcript route uses, then picks, in order:
+
+    1. a candidate that ALREADY has an annotation, so re-annotating one
+       session by another spelling updates that row instead of forking a
+       second one;
+    2. a candidate whose transcript is on disk — the ordinary case;
+    3. the segment as typed, because an annotation may outlive the file a
+       retention prune removed, and requiring the transcript to still exist
+       would deny a note to exactly the sessions somebody most wants to
+       leave one on.
+
+    Validated, not trusted: every candidate passes the same allowlists the
+    transcript viewer applies before it can become part of a key. `.` and
+    `..` clear the character allowlist (dots are legal in a directory name)
+    and mean something else entirely; nothing here touches the filesystem to
+    BUILD the key, so the `resolve()`/`relative_to()` guard the transcript
+    viewer relies on has no equivalent — the explicit check below is it.
+    """
+    if not _SESSION_FILE_RE.match(session_file):
+        raise HTTPException(status_code=400, detail="invalid session_file")
+
+    candidates = [
+        name for name in _resolve_dir_candidates(username) if _USERNAME_RE.match(name) and name.strip(".") != ""
+    ]
+    if not candidates:
+        raise HTTPException(status_code=400, detail="invalid session directory")
+
+    if store is not None and len(candidates) > 1:
+        for name in candidates:
+            try:
+                if store.get(f"{name}/{session_file}"):
+                    return f"{name}/{session_file}"
+            except Exception:
+                logger.exception("annotation key: reading an existing annotation failed")
+                break
+
+    for name in candidates:
+        if (_session_data_dir() / name / session_file).is_file():
+            return f"{name}/{session_file}"
+
+    return f"{candidates[0]}/{session_file}"
+
+
+@router.put("/{username}/{session_file}/annotation")
+def put_annotation(
+    username: str,
+    session_file: str,
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(require_admin),
+):
+    """Set what a human thinks of this session. Partial by design.
+
+    Only the fields present in the body are written: rating a session must
+    not silently drop the tags somebody else put there. `null` is a value —
+    it CLEARS that field — which is why "absent" and "null" cannot mean the
+    same thing here.
+
+    `session_annotations` is Postgres-only (A3); on the frozen DuckDB
+    backend this answers the typed `501` rather than pretending to store
+    something.
+    """
+    store = session_annotations_repo()  # raises RequiresPostgresBackend -> 501
+    key = _annotation_key(username, session_file, store=store)
+
+    # Optimistic concurrency, opt-in: a caller that read the row first may
+    # say which version it edited, and a write onto a NEWER one is refused
+    # rather than applied.
+    #
+    # Partial writes already keep two reviewers editing DIFFERENT fields out
+    # of each other's way. What they cannot help with is the same field
+    # twice — and "the reviewer's note is gone, check the audit log" is a
+    # poor answer for the one surface on this page whose entire content is
+    # somebody's considered opinion. A client that did not read first sends
+    # nothing and keeps last-write-wins, which is the right default for a
+    # one-shot `agnes admin sessions annotate`.
+    # Two shapes, because "expect this version" cannot express "expect
+    # nothing". Without the second, the FIRST write races unchecked: two
+    # reviewers open an unannotated session, both have no version to
+    # assert, and the later save silently replaces the earlier one — which
+    # is precisely the case the dialog hits most often, since most sessions
+    # have no annotation yet.
+    # The assertion travels WITH the write. Checking first and writing
+    # second leaves a window in which two saves both read the same version,
+    # both decide they are safe, and the second silently overwrites the
+    # first — the loss the assertion exists to prevent. Both conditions are
+    # evaluated by the statement itself (see `AnnotationVersionMismatch`).
+    #
+    # Two shapes, because "expect this version" cannot express "expect
+    # nothing". Without the second, the FIRST write races unchecked, which
+    # is the common case rather than the exotic one: most sessions have no
+    # annotation yet.
+    # PRESENCE, not truthiness. A caller that sent the field made an
+    # assertion, and `""` or `null` is a MALFORMED assertion rather than an
+    # absent one. Reading it as `if expected_raw` collapsed the two, so a
+    # client that serialized its version wrong got an unconditional write
+    # answered `200` — precisely the overwrite the assertion exists to
+    # prevent, and silent.
+    # BOTH assertions follow that rule, not just the version. `bool(...)`
+    # turned a malformed `expect_absent` — `null`, `0`, `""`, `[]` — into
+    # `False`, which is indistinguishable from not asserting anything. Two
+    # reviewers open an unannotated session, A saves, B's client sends
+    # `"expect_absent": null`, and B replaces A's note with a `200`.
+    if "expect_absent" in body and not isinstance(body["expect_absent"], bool):
+        raise HTTPException(status_code=422, detail="expect_absent must be true or false")
+    expect_absent = body.get("expect_absent") is True
+    asserted_version = "expected_updated_at" in body
+    expected_at: datetime | None = None
+    if asserted_version and expect_absent:
+        # Two different claims about the same row. Preferring one silently
+        # discards the other, which is the same failure in a new costume.
+        raise HTTPException(
+            status_code=422,
+            detail="send expect_absent or expected_updated_at, not both — they assert different things",
+        )
+    if asserted_version:
+        expected_at = _parse_version(body["expected_updated_at"])
+        if expected_at is None:
+            raise HTTPException(status_code=422, detail="expected_updated_at must be an ISO 8601 timestamp")
+
+    fields: dict[str, Any] = {}
+    if "tags" in body:
+        tags = body["tags"]
+        if tags is not None and not isinstance(tags, list):
+            raise HTTPException(status_code=422, detail="tags must be a list of strings")
+        tags = tags or []
+        if any(not isinstance(t, str) for t in tags):
+            raise HTTPException(status_code=422, detail="tags must be a list of strings")
+        if len(tags) > MAX_TAGS:
+            raise HTTPException(status_code=422, detail=f"at most {MAX_TAGS} tags")
+        # Normalize FIRST, then judge the result. Trimming, lowercasing and
+        # de-duplicating are lossless — the caller meant the same tag either
+        # way — but lowercasing is not length-preserving in Unicode (`İ`
+        # becomes two code points), so validating the raw string let a tag
+        # pass the check and still be truncated in storage. Checking the
+        # normalized value is what makes "reject or honor" true rather than
+        # nearly true; the repository's own normalization is idempotent, so
+        # what is stored is exactly what was validated here.
+        normalized = canonical_tags(tags)
+        for t in normalized:
+            if len(t) > MAX_TAG_LENGTH:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"tag exceeds {MAX_TAG_LENGTH} characters once normalized: {t[:50]}",
+                )
+        fields["tags"] = normalized
+    if "note" in body:
+        note = body["note"]
+        if note is not None and not isinstance(note, str):
+            raise HTTPException(status_code=422, detail="note must be a string")
+        if isinstance(note, str) and len(note) > MAX_NOTE_LENGTH:
+            raise HTTPException(status_code=422, detail=f"note exceeds {MAX_NOTE_LENGTH} characters")
+        fields["note"] = note
+    if "review_state" in body:
+        state = body["review_state"]
+        if state not in (None, "", *REVIEW_STATES):
+            raise HTTPException(status_code=422, detail=f"review_state must be one of {REVIEW_STATES}")
+        fields["review_state"] = state
+    if "rating" in body:
+        rating = body["rating"]
+        if rating not in (None, "", *RATINGS):
+            raise HTTPException(status_code=422, detail=f"rating must be one of {RATINGS}")
+        fields["rating"] = rating
+    if not fields:
+        raise HTTPException(status_code=422, detail="nothing to set: send tags, note, review_state or rating")
+
+    try:
+        saved = store.upsert(
+            key,
+            actor_id=user.get("id"),
+            actor_email=user.get("email"),
+            expected_updated_at=expected_at,
+            expect_absent=expect_absent,
+            **fields,
+        )
+    except AnnotationVersionMismatch:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "annotation_changed",
+                "message": "Somebody else changed this annotation while you had it open.",
+                "current": _annotation_for_response(store.get(key)),
+            },
+        ) from None
+    log_safe(
+        user_id=user.get("id"),
+        action="admin.session_annotated",
+        resource=f"sessions/{key}",
+        params={"fields": sorted(fields), "review_state": saved.get("review_state"), "rating": saved.get("rating")},
+    )
+    return {**saved, "updated_at": _iso(saved.get("updated_at")), "created_at": _iso(saved.get("created_at"))}
+
+
+@router.delete("/{username}/{session_file}/annotation", status_code=204)
+def delete_annotation(
+    username: str,
+    session_file: str,
+    expected_updated_at: str | None = Query(
+        default=None,
+        description="Only delete if this is still the stored version — the DELETE half of the "
+        "same contract `PUT` offers. Omit to delete unconditionally.",
+    ),
+    user: dict = Depends(require_admin),
+) -> Response:
+    """Remove the annotation entirely — not the same as clearing its fields.
+
+    A row with every field empty still says "somebody looked at this and
+    decided nothing"; deleting it says nobody has been here.
+
+    Takes the same optional version assertion the write does, for the same
+    reason: a dialog opened before somebody else wrote should not be able
+    to delete what they wrote. A caller that asserts nothing still deletes
+    unconditionally — `agnes admin sessions annotate --remove` is a
+    deliberate act, not a stale form.
+    """
+    store = session_annotations_repo()
+    key = _annotation_key(username, session_file, store=store)
+    # Same presence-not-truthiness rule as the write above: `?expected_updated_at=`
+    # is a malformed assertion, and reading it as falsy turned it into an
+    # unconditional delete.
+    expected_at: datetime | None = None
+    if expected_updated_at is not None:
+        expected_at = _parse_version(expected_updated_at)
+        if expected_at is None:
+            raise HTTPException(status_code=422, detail="expected_updated_at must be an ISO 8601 timestamp")
+    try:
+        # Same contract as the write, and for the same reason: the predicate
+        # rides inside the DELETE rather than in a read before it.
+        removed = store.delete(key, expected_updated_at=expected_at)
+    except AnnotationVersionMismatch:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "annotation_changed",
+                "message": "Somebody else changed this annotation while you had it open.",
+                "current": _annotation_for_response(store.get(key)),
+            },
+        ) from None
+    log_safe(
+        user_id=user.get("id"),
+        action="admin.session_annotation_cleared",
+        resource=f"sessions/{key}",
+        # Whether there was anything to remove belongs in the audit row, not
+        # in a body: a DELETE answers 204 here (tests/test_api_design_rules.py),
+        # and "already gone" is success either way.
+        params={"existed": removed},
+    )
+    return Response(status_code=204)
+
+
+# ---------------------------------------------------------------------------
+# Saved views — a named filter set, per user
+# ---------------------------------------------------------------------------
+#
+# Its own table rather than a scope inside the audit page's
+# `user_observability_views`: that table has one `UNIQUE (user_id, name)`
+# namespace, so encoding the page in the name makes an audit view somebody
+# already called `sessions:Failed` and a sessions view called `Failed` the
+# same row — and the second save replaces the first. See
+# ``src/models/session_saved_views.py``.
+
+
+#: The filter keys a saved view may carry — the page's own state, minus
+#: `offset`. An allowlist rather than "store whatever arrives": a view holding
+#: a key nothing applies is invisible until somebody notices the results do
+#: not match the name, which is precisely the failure saved views exist to
+#: remove. `tests/test_admin_sessions_saved_view_page.py` pins this list
+#: against the page's `VIEW_KEYS` and against the query the page actually
+#: sends, so a filter cannot be advertised here and dropped there.
+SAVED_VIEW_KEYS: tuple[str, ...] = (
+    "window",
+    "anchor",
+    "username",
+    "model",
+    "source",
+    "outcome",
+    "review",
+    "tag",
+    "rating",
+    "only_errors",
+    "q",
+    "sort",
+)
+
+
+#: What each saved key may hold. Mirrors `/list`'s own `Query(pattern=...)`
+#: validation, and `tests/test_admin_sessions_saved_view_page.py` asserts the
+#: two stay in step. Validated on the way IN rather than on the way out: an
+#: unvalidated value reaches the list request unchanged, `/list` answers 422,
+#: and every loader on the page swallows that — so a single bad view leaves
+#: the page on "Loading…" with nothing saying why. The same reasoning the
+#: page's own URL whitelist already uses for a hand-edited link.
+_SAVED_VIEW_ENUMS: dict[str, tuple[str, ...]] = {
+    "anchor": ("started", "uploaded"),
+    "source": SESSION_SOURCES,
+    "outcome": ("succeeded", "failed", "unknown"),
+    "review": ("needs_review", "reviewed", "unreviewed"),
+    "rating": RATINGS,
+}
+
+
+def _validate_view_query(query: dict) -> None:
+    """Refuse a filter set the page could not apply. Raises 422."""
+    unknown = sorted(k for k in query if k not in SAVED_VIEW_KEYS)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unsupported filter(s) in query: {', '.join(unknown)}",
+        )
+    for key, allowed in _SAVED_VIEW_ENUMS.items():
+        if key in query and query[key] not in allowed:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{key} must be one of: {', '.join(allowed)}",
+            )
+    if "window" in query:
+        window = query["window"]
+        if not isinstance(window, int) or isinstance(window, bool) or not (1 <= window <= 525600):
+            raise HTTPException(status_code=422, detail="window must be a number of minutes between 1 and 525600")
+    if "only_errors" in query and not isinstance(query["only_errors"], bool):
+        raise HTTPException(status_code=422, detail="only_errors must be true or false")
+    for key in ("username", "model", "tag", "q"):
+        if key in query and not isinstance(query[key], str):
+            raise HTTPException(status_code=422, detail=f"{key} must be a string")
+    if "tag" in query and len(query["tag"]) > MAX_TAG_LENGTH:
+        raise HTTPException(status_code=422, detail=f"tag must be at most {MAX_TAG_LENGTH} characters")
+    if "q" in query:
+        # `/search` bounds the term at both ends. A view carrying something
+        # outside that stores cleanly and then 422s the moment anybody
+        # applies it — the same read-refuses-what-the-write-accepted shape
+        # the tag filter had, in a different place.
+        term = query["q"]
+        if not isinstance(term, str):
+            raise HTTPException(status_code=422, detail="q must be a string")
+        if not (MIN_SEARCH_TERM_LENGTH <= len(term) <= MAX_SEARCH_TERM_LENGTH):
+            raise HTTPException(
+                status_code=422,
+                detail=f"q must be between {MIN_SEARCH_TERM_LENGTH} and "
+                f"{MAX_SEARCH_TERM_LENGTH} characters, the range /search accepts",
+            )
+    if "sort" in query:
+        sort = query["sort"]
+        column, _, direction = str(sort).partition(":")
+        # A sort the repository does not know silently falls back to
+        # `started_at`, so an unchecked one gives a view a name it does not
+        # keep rather than an error anybody would see.
+        if column not in SESSION_SORT_KEYS or direction not in SESSION_SORT_DIRECTIONS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"sort must be one of {', '.join(sorted(SESSION_SORT_KEYS))} with :asc or :desc",
+            )
+
+
+def _view_for_response(row: dict) -> dict:
+    return {
+        "id": row.get("id"),
+        "name": row.get("name"),
+        "query": row.get("query") or {},
+        "created_at": row.get("created_at"),
+        "updated_at": row.get("updated_at"),
+    }
+
+
+@router.get("/views")
+def list_views(user: dict = Depends(require_admin)):
+    """This caller's saved filter sets, by name.
+
+    `session_saved_views` is Postgres-only (A3), so a DuckDB-backed instance
+    answers the typed `501` and the page hides the control — the same way it
+    hides the annotation filters it cannot serve.
+    """
+    store = session_saved_views_repo()  # raises RequiresPostgresBackend -> 501
+    return {"views": [_view_for_response(v) for v in store.list_for_user(user.get("id") or "")]}
+
+
+@router.post("/views")
+def save_view(
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(require_admin),
+):
+    """Save the current filter set under a name, replacing one of the same name.
+
+    Saving over a name is deliberate: the operator who types a name they
+    already used means "make this the view I meant", and a second `Failed`
+    the dropdown cannot tell apart would be worse than an overwrite.
+    """
+    store = session_saved_views_repo()
+    # Type first, then content: every other field here is type-checked, and
+    # `.strip()` on a truthy non-string raises — a malformed body answered
+    # 500 where it should answer 422.
+    raw_name = body.get("name")
+    if raw_name is not None and not isinstance(raw_name, str):
+        raise HTTPException(status_code=422, detail="name must be a string")
+    name = (raw_name or "").strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="name is required")
+    if len(name) > MAX_VIEW_NAME_LENGTH:
+        raise HTTPException(status_code=422, detail=f"name must be at most {MAX_VIEW_NAME_LENGTH} characters")
+    query = body.get("query")
+    if query is None:
+        query = {}
+    if not isinstance(query, dict):
+        raise HTTPException(status_code=422, detail="query must be an object")
+    # Only keys the page can actually apply, holding only values it can
+    # apply them with. A view carrying `offset` or an invented key would
+    # silently do nothing on load, which is the failure mode saved views
+    # exist to remove.
+    _validate_view_query(query)
+    try:
+        saved = store.upsert(user.get("id") or "", name, query, limit=MAX_VIEWS_PER_USER)
+    except SavedViewLimitReached:
+        raise HTTPException(
+            status_code=409,
+            detail=f"you already have {MAX_VIEWS_PER_USER} saved views; delete one before adding another",
+        ) from None
+    log_safe(
+        user_id=user.get("id"),
+        action="admin.session_view_saved",
+        resource=f"session_views/{saved.get('id')}",
+        params={"name": name, "filters": sorted(query)},
+    )
+    return _view_for_response(saved)
+
+
+@router.delete("/views/{view_id}", status_code=204)
+def delete_view(view_id: str, user: dict = Depends(require_admin)) -> Response:
+    """Drop one of this caller's saved views."""
+    store = session_saved_views_repo()
+    removed = store.delete(user.get("id") or "", view_id)
+    log_safe(
+        user_id=user.get("id"),
+        action="admin.session_view_deleted",
+        resource=f"session_views/{view_id}",
+        params={"existed": removed},
+    )
+    return Response(status_code=204)
 
 
 # ---------------------------------------------------------------------------
@@ -964,6 +1767,163 @@ def _flatten_text_content(content: Any) -> str:
     return ""
 
 
+def _str_or_none(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _usage_block(usage: Any) -> dict | None:
+    """Map a raw ``message.usage`` onto the viewer's four token kinds, or None
+    when it is absent or malformed (same field mapping as
+    ``_sum_usage_from_turns``)."""
+    if not isinstance(usage, dict) or not usage:
+        return None
+    out = {}
+    for src_key, out_key in (
+        ("input_tokens", "input"),
+        ("output_tokens", "output"),
+        ("cache_read_input_tokens", "cache_read"),
+        ("cache_creation_input_tokens", "cache_creation"),
+    ):
+        v = usage.get(src_key)
+        out[out_key] = v if isinstance(v, int) and not isinstance(v, bool) else 0
+    return out
+
+
+def _line_meta(turn: dict) -> dict:
+    """Per-line metadata copied onto every event emitted from ``turn``.
+    Only well-typed values are copied; anything else is omitted."""
+    meta: dict[str, Any] = {}
+    parent = _str_or_none(turn.get("parentUuid"))
+    if parent:
+        meta["parent_uuid"] = parent
+    if isinstance(turn.get("isSidechain"), bool):
+        meta["is_sidechain"] = turn["isSidechain"]
+    if turn.get("isMeta") is True:
+        meta["is_meta"] = True
+    if turn.get("type") == "assistant":
+        msg = turn.get("message") or {}
+        if isinstance(msg, dict):
+            for src, dst in (("model", "model"), ("id", "message_id"), ("stop_reason", "stop_reason")):
+                v = _str_or_none(msg.get(src))
+                if v:
+                    meta[dst] = v
+    return meta
+
+
+def _session_meta(turns: list[dict]) -> dict:
+    """Session-level facts for the viewer header: the FIRST line carrying each
+    field wins; ``models`` lists distinct assistant models in first-use order.
+    Absent fields are omitted rather than null-filled."""
+    meta: dict[str, Any] = {}
+    models: list[str] = []
+    for turn in turns:
+        if not isinstance(turn, dict):
+            continue
+        for src, dst in (
+            ("sessionId", "session_id"),
+            ("cwd", "cwd"),
+            ("gitBranch", "git_branch"),
+            ("version", "cli_version"),
+        ):
+            if dst not in meta:
+                v = _str_or_none(turn.get(src))
+                if v:
+                    meta[dst] = v
+        if turn.get("type") == "assistant":
+            msg = turn.get("message") or {}
+            model = _str_or_none(msg.get("model")) if isinstance(msg, dict) else None
+            if model and model not in models:
+                models.append(model)
+    if models:
+        meta["models"] = models
+    return meta
+
+
+def _is_turn_start_line(turn: dict) -> bool:
+    """A real user message opens a turn: tool-result echoes and injected
+    ``isMeta`` lines (slash-command caveats) do not. MIRRORED by
+    ``isTurnStart`` in static/js/session_transcript_model.js — the two must
+    agree, and tests/test_session_transcript_model.py asserts they do."""
+    if turn.get("type") != "user" or turn.get("isMeta") is True:
+        return False
+    msg = turn.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    if isinstance(content, str):
+        return bool(content)
+    if isinstance(content, list):
+        return any(isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str) for b in content)
+    return False
+
+
+def _turn_costs(turns: list[dict], recorded_elsewhere: Collection[str] = ()) -> list[dict]:
+    """USD cost per turn, priced by ``src.llm_pricing`` so the browser never
+    carries its own price table. Usage counts once per ``message.id`` (see
+    ``_render_transcript``). ``cost_usd`` is None when the turn has no usage
+    or uses a model the price table does not know — an unknown model would
+    otherwise be priced at the default tier and read as a measurement."""
+    from src.llm_pricing import cost_usd, resolve_price_key
+
+    out: list[dict] = []
+    current: dict | None = None
+    seen: set[str] = set()
+    for turn in turns:
+        if not isinstance(turn, dict):
+            continue
+        if _is_turn_start_line(turn):
+            current = {"turn_key": _str_or_none(turn.get("uuid")), "by_model": {}, "priceable": True}
+            out.append(current)
+            continue
+        if turn.get("type") != "assistant":
+            continue
+        if current is None:
+            current = {"turn_key": "_start", "by_model": {}, "priceable": True}
+            out.append(current)
+        msg = turn.get("message") or {}
+        if not isinstance(msg, dict):
+            continue
+        usage = _usage_block(msg.get("usage"))
+        if usage is None:
+            continue
+        # A usage block of all zeros carries no cost; Claude Code writes one on
+        # every `<synthetic>` API-error / interrupt message, whose model the
+        # price table rightly does not know — it must not void the turn.
+        if not any(usage.values()):
+            continue
+        mid = _str_or_none(msg.get("id")) or f"line:{id(turn)}"
+        if mid in seen:
+            continue
+        seen.add(mid)
+        if _str_or_none(turn.get("uuid")) in recorded_elsewhere:
+            continue
+        model = _str_or_none(msg.get("model"))
+        if resolve_price_key(model) is None:
+            current["priceable"] = False
+        agg = current["by_model"].setdefault(model, {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0})
+        for k in agg:
+            agg[k] += usage[k]
+    result = []
+    for t in out:
+        if t["turn_key"] is None:
+            continue
+        cost = None
+        if t["by_model"] and t["priceable"]:
+            cost = round(
+                sum(
+                    cost_usd(
+                        model=m,
+                        input_tokens=u["input"],
+                        output_tokens=u["output"],
+                        cache_read_tokens=u["cache_read"],
+                        cache_creation_tokens=u["cache_creation"],
+                    )
+                    for m, u in t["by_model"].items()
+                ),
+                6,
+            )
+        result.append({"turn_key": t["turn_key"], "cost_usd": cost})
+    return result
+
+
 def _render_transcript(turns: list[dict]) -> list[dict]:
     """Flatten a Claude Code session jsonl into a chronological list of
     render-ready event dicts. Each event carries enough context for the UI
@@ -980,6 +1940,12 @@ def _render_transcript(turns: list[dict]) -> list[dict]:
     answers (resolved via ``tool_use_id``) — the raw block only has the id,
     and a result card labeled ``toolu_01Xq…`` gives an operator no way to
     tie the output back to its input.
+
+    Each event also carries its line's metadata (``parent_uuid``,
+    ``is_sidechain``, ``is_meta``, and for assistant lines ``model`` /
+    ``message_id`` / ``stop_reason``); ``usage`` rides once per message id;
+    ``tool_result`` events carry ``duration_ms`` from
+    ``toolUseResult.durationMs`` when numeric.
     """
     # First pass: tool_use_id → tool name, so result events can be labeled.
     tool_names: dict[str, str] = {}
@@ -994,6 +1960,7 @@ def _render_transcript(turns: list[dict]) -> list[dict]:
                 tool_names[block["id"]] = block.get("name") or ""
 
     events: list[dict] = []
+    usage_seen: set[str] = set()
     for turn in turns:
         ttype = turn.get("type")
         if ttype not in ("user", "assistant"):
@@ -1003,55 +1970,56 @@ def _render_transcript(turns: list[dict]) -> list[dict]:
         msg = turn.get("message", {}) or {}
         role = msg.get("role") or ttype
         content = msg.get("content")
+        meta = _line_meta(turn)
 
+        # Usage belongs to the MESSAGE, not the line: Claude Code writes one
+        # assistant message across several lines that repeat the same id and
+        # the same usage. Attach it to the first event of the first line of
+        # each message id (per line when there is no id), so a client-side sum
+        # never double-counts. `id(turn)` is unique for this call's lifetime,
+        # during which every turn stays alive.
+        usage = _usage_block(msg.get("usage")) if ttype == "assistant" else None
+        usage_key = meta.get("message_id") or f"line:{id(turn)}"
+        if usage is not None and usage_key in usage_seen:
+            usage = None
+
+        duration_ms = None
+        tur = turn.get("toolUseResult")
+        if isinstance(tur, dict):
+            d = tur.get("durationMs")
+            if isinstance(d, (int, float)) and not isinstance(d, bool):
+                duration_ms = d
+
+        line_events: list[dict] = []
         if isinstance(content, str):
-            events.append(
-                {
-                    "kind": "text",
-                    "role": role,
-                    "text": content,
-                    "ts": ts,
-                    "uuid": uuid,
-                }
-            )
-            continue
-        if not isinstance(content, list):
-            continue
-        for block in content:
-            if not isinstance(block, dict):
-                continue
-            btype = block.get("type")
-            if btype == "text":
-                # Same unvalidated input as _flatten_text_content above. This
-                # branch never raised, it just passed a non-string straight
-                # into an event field the API documents as text (the UI then
-                # renders it by coercion). Drop the block instead.
-                text = block.get("text")
-                if not isinstance(text, str):
+            line_events.append({"kind": "text", "role": role, "text": content, "ts": ts, "uuid": uuid})
+        elif isinstance(content, list):
+            for block in content:
+                if not isinstance(block, dict):
                     continue
-                events.append(
-                    {
-                        "kind": "text",
-                        "role": role,
-                        "text": text,
-                        "ts": ts,
-                        "uuid": uuid,
-                    }
-                )
-            elif btype == "tool_use":
-                events.append(
-                    {
-                        "kind": "tool_use",
-                        "tool_name": block.get("name"),
-                        "input": block.get("input"),
-                        "tool_use_id": block.get("id"),
-                        "ts": ts,
-                        "uuid": uuid,
-                    }
-                )
-            elif btype == "tool_result":
-                events.append(
-                    {
+                btype = block.get("type")
+                if btype == "text":
+                    # Same unvalidated input as _flatten_text_content above. This
+                    # branch never raised, it just passed a non-string straight
+                    # into an event field the API documents as text (the UI then
+                    # renders it by coercion). Drop the block instead.
+                    text = block.get("text")
+                    if not isinstance(text, str):
+                        continue
+                    line_events.append({"kind": "text", "role": role, "text": text, "ts": ts, "uuid": uuid})
+                elif btype == "tool_use":
+                    line_events.append(
+                        {
+                            "kind": "tool_use",
+                            "tool_name": block.get("name"),
+                            "input": block.get("input"),
+                            "tool_use_id": block.get("id"),
+                            "ts": ts,
+                            "uuid": uuid,
+                        }
+                    )
+                elif btype == "tool_result":
+                    ev = {
                         "kind": "tool_result",
                         "tool_use_id": block.get("tool_use_id"),
                         "tool_name": tool_names.get(block.get("tool_use_id") or "") or None,
@@ -1060,7 +2028,19 @@ def _render_transcript(turns: list[dict]) -> list[dict]:
                         "ts": ts,
                         "uuid": uuid,
                     }
-                )
+                    if duration_ms is not None:
+                        ev["duration_ms"] = duration_ms
+                    line_events.append(ev)
+        for i, ev in enumerate(line_events):
+            ev.update(meta)
+            if i == 0 and usage is not None:
+                ev["usage"] = usage
+        # Mark the message counted only once its usage has actually landed on
+        # an event: with extended thinking the FIRST line of a message holds
+        # only a thinking block, emits nothing, and must not use the usage up.
+        if usage is not None and line_events:
+            usage_seen.add(usage_key)
+        events.extend(line_events)
     return events
 
 
@@ -1097,7 +2077,26 @@ def download(
     same way as ``/transcript``. Audit-logged."""
     from fastapi.responses import StreamingResponse
 
-    session_dir, path = _resolve_session_target(username, session_file)
+    try:
+        session_dir, path = _resolve_session_target(username, session_file)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+        stored_turns = _stored_session_turns(username, session_file)
+        if stored_turns is None:
+            raise
+        payload = "".join(json.dumps(t, ensure_ascii=False) + "\n" for t in stored_turns).encode("utf-8")
+        log_safe(
+            user_id=user.get("id"),
+            action="session_download",
+            resource=f"{username}/{session_file}",
+            params={"bytes": len(payload)},
+        )
+        return Response(
+            content=payload,
+            media_type="application/x-ndjson",
+            headers={"Content-Disposition": f'attachment; filename="{session_file}"'},
+        )
 
     def _iter():
         with path.open("rb") as fh:
@@ -1129,7 +2128,41 @@ def download(
     )
 
 
-def _sum_usage_from_turns(turns: list[dict]) -> dict | None:
+def _turns_recorded_under_another_session(turns: list[dict], session_key: str, owner_id: str | None) -> set[str]:
+    if not owner_id:
+        return set()
+    turn_uuids = [usage.turn_uuid for usage in iter_message_usage(turns) if usage.turn_uuid]
+    try:
+        return usage_turns_repo().turns_recorded_elsewhere(
+            session_key, turn_uuids, user_id=owner_id, surface=turn_surface(turns)
+        )
+    except RequiresPostgresBackend:
+        return set()
+
+
+def _holds_merged_telemetry(session_key: str) -> bool:
+    try:
+        return client_sessions_repo().find_by_legacy_key(session_key) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
+def _merged_tokens(session_key: str, summary: Mapping[str, Any], from_file: dict | None) -> dict | None:
+    if not summary or not _holds_merged_telemetry(session_key):
+        return from_file
+    merged = {
+        "input": summary.get("input_tokens") or 0,
+        "output": summary.get("output_tokens") or 0,
+        "cache_read": summary.get("cache_read_tokens") or 0,
+        "cache_creation": summary.get("cache_creation_tokens") or 0,
+    }
+    merged["total"] = sum(merged.values())
+    if from_file is not None and from_file["total"] >= merged["total"]:
+        return from_file
+    return merged
+
+
+def _sum_usage_from_turns(turns: list[dict], recorded_elsewhere: Collection[str] = ()) -> dict | None:
     """Sum ``message.usage`` across assistant turns (TCRD-222).
 
     Same field mapping the UsageProcessor uses (``usage_lib``), computed
@@ -1144,22 +2177,17 @@ def _sum_usage_from_turns(turns: list[dict]) -> dict | None:
     """
     totals = {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0}
     saw_usage = False
-    for t in turns:
-        if t.get("type") != "assistant":
-            continue
-        usage = (t.get("message", {}) or {}).get("usage") or {}
-        if not isinstance(usage, dict) or not usage:
-            continue
+    for message_usage in iter_message_usage(turns):
         saw_usage = True
-        for src_key, out_key in (
+        if message_usage.turn_uuid in recorded_elsewhere:
+            continue
+        for column, out_key in (
             ("input_tokens", "input"),
             ("output_tokens", "output"),
-            ("cache_read_input_tokens", "cache_read"),
-            ("cache_creation_input_tokens", "cache_creation"),
+            ("cache_read_tokens", "cache_read"),
+            ("cache_creation_tokens", "cache_creation"),
         ):
-            v = usage.get(src_key, 0)
-            if isinstance(v, int):
-                totals[out_key] += v
+            totals[out_key] += message_usage.counts[column]
     if not saw_usage:
         return None
     totals["total"] = sum(totals.values())
@@ -1208,6 +2236,14 @@ def _chat_transcript_not_found_detail(freshness: ChatTranscriptFreshness) -> dic
                 "This instance has `sessions.include_chat` turned off, so chat "
                 "sessions are never materialized into a browsable transcript. "
                 "An admin can turn it on in instance.yaml."
+            ),
+        }
+    if freshness.retention_expired:
+        return {
+            "error": "chat_transcript_expired",
+            "hint": (
+                "This session's last message is older than `retention.session_transcripts_days`, "
+                "so its transcript is no longer kept in the session store."
             ),
         }
     if not freshness.message_count:
@@ -1344,6 +2380,15 @@ def _chat_transcript_freshness_note(freshness: ChatTranscriptFreshness | None, *
                 "off. Newer messages are not in it."
             ),
         }
+    if freshness.retention_expired:
+        return {
+            "verified": False,
+            "reason": "chat_transcript_expired",
+            "hint": (
+                "This session's last message is older than `retention.session_transcripts_days`. "
+                "The file is no longer refreshed and the next retention sweep removes it."
+            ),
+        }
     return {
         "verified": False,
         "reason": "export_not_written",
@@ -1378,45 +2423,38 @@ def transcript(
         except Exception:
             logger.warning("on-demand chat transcript refresh failed for %s", chat_id, exc_info=True)
 
+    stored_turns: list[dict] | None = None
     try:
         session_dir, path = _resolve_session_target(username, session_file)
     except HTTPException as exc:
-        if exc.status_code == 404 and chat_freshness is not None:
-            # 404 says "this does not exist". When the session store never
-            # answered we cannot say that, so a lookup failure goes out as a
-            # retryable 503 instead — the caller should come back, not go
-            # hunting for a typo in a correct id.
-            status = 503 if chat_freshness.lookup_failed else 404
-            raise HTTPException(
-                status_code=status,
-                detail=_chat_transcript_not_found_detail(chat_freshness),
-            ) from exc
-        raise
-    # Read the transcript ONCE and reason about those exact bytes. The
-    # freshness verdict above was made about one GENERATION of this file, and
-    # a file can be replaced between that check and this read -- an ordinary
-    # re-export by the sweep, or the narrow generation race
-    # `session_export._already_covered` leaves open. Opening the file a
-    # second time here would repeat a verdict about content nothing ever
-    # checked, which is exactly the "partial record reading as the whole
-    # one" this endpoint exists to end.
-    raw = path.read_text(encoding="utf-8")
-    turns = parse_jsonl_text(raw, source=path)
-
-    # A file resolved and we hold its content. Whether it is the CURRENT one
-    # is a separate question, and one we can only have answered for a
-    # chat-shaped filename: a legacy CLI-collector file is not ours to
-    # refresh, so we make no claim about it.
-    freshness_note = _chat_transcript_freshness_note(chat_freshness, served=raw) if chat_id is not None else None
+        if exc.status_code == 404 and chat_id is None:
+            stored_turns = _stored_session_turns(username, session_file)
+        if stored_turns is None:
+            if exc.status_code == 404 and chat_freshness is not None:
+                status = 503 if chat_freshness.lookup_failed else 404
+                raise HTTPException(
+                    status_code=status,
+                    detail=_chat_transcript_not_found_detail(chat_freshness),
+                ) from exc
+            raise
+        session_dir = username
+    if stored_turns is None:
+        raw = path.read_text(encoding="utf-8")
+        turns = parse_jsonl_text(raw, source=path)
+        freshness_note = _chat_transcript_freshness_note(chat_freshness, served=raw) if chat_id is not None else None
+    else:
+        turns = stored_turns
+        freshness_note = None
 
     events = _render_transcript(turns)
-    tokens = _sum_usage_from_turns(turns)
     counts = _count_tools_from_events(events)
+    session_meta = _session_meta(turns)
 
     # Summary rows are keyed on `<on-disk dir>/<file>`, so look them up with
     # the RESOLVED directory — a caller who passed the display e-mail would
     # otherwise get a transcript with a silently empty header.
-    summary_data = usage_repo().get_session_summary(f"{session_dir}/{session_file}")
+    session_key = f"{session_dir}/{session_file}"
+    summary_data = usage_repo().get_session_summary(session_key)
     summary: dict[str, Any] = {}
     if summary_data:
         summary = summary_data
@@ -1424,6 +2462,13 @@ def transcript(
             v = summary.get(k)
             if isinstance(v, datetime):
                 summary[k] = v.isoformat()
+    recorded_elsewhere = _turns_recorded_under_another_session(turns, session_key, summary.get("user_id"))
+    tokens = (
+        _sum_usage_from_turns(turns, recorded_elsewhere)
+        if stored_turns is not None
+        else _merged_tokens(session_key, summary, _sum_usage_from_turns(turns, recorded_elsewhere))
+    )
+    turn_costs = _turn_costs(turns, recorded_elsewhere)
 
     # Audit: looking at someone else's transcript is a privacy-sensitive
     # operation; record actor + target + bytes scanned for traceability.
@@ -1447,6 +2492,8 @@ def transcript(
         "tokens": tokens,
         "counts": counts,
         "events": events,
+        "session_meta": session_meta,
+        "turn_costs": turn_costs,
     }
     if freshness_note is not None:
         body["freshness"] = freshness_note

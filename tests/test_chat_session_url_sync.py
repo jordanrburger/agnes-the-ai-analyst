@@ -81,7 +81,7 @@ def test_load_and_render_history_reaching_turns_goes_through_mark_started():
     js = _chat_js()
     body = _slice(
         js,
-        "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
+        "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
         "/** A deep-link restore that could not be completed",
     )
     assert "_markConversationStarted();" in body
@@ -110,13 +110,13 @@ def test_open_session_writes_the_url_from_session_has_turns():
     # waiting on the network).
     reset_idx = body.index("if (_switchingSession) _sessionHasTurns = false;")
     sync_idx = body.index(sync_call)
-    fetch_idx = body.index("await loadAndRenderHistory(chatId);")
+    fetch_idx = body.index("await loadAndRenderHistory(chatId, { switching: _switchingSession });")
     assert reset_idx < sync_idx < fetch_idx
 
 
 def test_delete_session_clears_the_url_when_deleting_the_open_conversation():
     js = _chat_js()
-    body = _slice(js, "async function deleteSession(chatId) {", "function markActiveSidebar(chatId) {")
+    body = _slice(js, "async function archiveSession(chatId) {", "function markActiveSidebar(chatId) {")
     assert "currentChatId === chatId" in body
     reset = body[body.index("currentChatId === chatId") :]
     assert "currentChatId = null;" in reset
@@ -143,7 +143,7 @@ def test_both_new_chat_gestures_share_the_recovery():
     the silent-failure path this function exists to close."""
     js = _chat_js()
     assert js.count("startNewChatFromGesture()") >= 2, "the keyboard shortcut no longer shares the recovery"
-    shortcut = _slice(js, 'if (e.key === "n" || e.key === "N")', 'else if (e.key === "/")')
+    shortcut = _slice(js, "const armed = _shortcutArmed;", "\n});\n")
     assert "startNewChatFromGesture()" in shortcut
     assert "newChat()" not in shortcut, "the shortcut calls newChat() bare again — rejections vanish"
 

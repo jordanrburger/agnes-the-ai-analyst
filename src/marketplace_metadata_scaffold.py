@@ -59,9 +59,9 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from src.marketplace_metadata import (
     MARKETPLACE_METADATA_REL,
@@ -83,8 +83,6 @@ PLUGIN_JSON_REL = Path(".claude-plugin") / "plugin.json"
 # the set the report iterates over.)
 _OWNED_STATUSES = frozenset({"generated", "regenerated", "unchanged"})
 
-_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---", re.DOTALL)
-
 
 class ScaffoldError(Exception):
     """Raised for unrecoverable input problems (missing / malformed
@@ -102,7 +100,61 @@ class ScaffoldError(Exception):
 # --------------------------------------------------------------------------- #
 
 
-def _parse_frontmatter(text: str) -> Dict[str, str]:
+def _match_frontmatter(text: str) -> tuple[int, int, int] | None:
+    """``(body_start, body_end, match_end)`` for a leading ``---`` frontmatter
+    block, or ``None``.
+
+    Linear-time replacement for the old ``^---\\s*\\n(.*?)\\n---`` (DOTALL)
+    pattern, which is quadratic on a run of whitespace after the opener with
+    no closing ``---``: ``\\s*`` immediately followed by a literal ``\\n``
+    overlaps on every ``\\n`` INSIDE the run (the run is itself ``\\s``), so
+    the engine retries the lazy body from every position in it before giving
+    up. This module's ``_enumerate_skills`` / ``_enumerate_agents`` feed it
+    ``.read_text()`` straight off disk with no size cap, over a curated
+    marketplace repo's ``SKILL.md`` / agent frontmatter — content this
+    module's own docstring notes is explicitly third-party-contributable,
+    not necessarily authored by the curator running the scaffolder.
+
+    Byte-for-byte mirrors
+    :func:`src.store_guardrails._frontmatter.match_frontmatter` (see that
+    function's docstring for the derivation, checked against the old
+    pattern's own backtracking order). Vendored as a local copy rather than
+    imported: importing a submodule of ``store_guardrails`` still runs
+    ``store_guardrails/__init__.py`` first (Python always imports a parent
+    package before a submodule), which pulls in the LLM-review ``runner``
+    chain — measured at ~350 modules / ~0.13s here versus ~73 modules /
+    ~0.03s for this module alone — that this module's own docstring says it
+    deliberately stays free of. If that import ever stops being a concern,
+    this can be deleted in favor of importing the shared helper directly;
+    until then, keep it in sync with the shared implementation by hand (both
+    are covered by byte-for-byte differential tests against the same old
+    regex, so a drift between them would fail loudly in CI).
+    """
+    if not text.startswith("---"):
+        return None
+    n = len(text)
+    i = 3
+    while i < n and text[i].isspace():
+        i += 1
+    end_of_run = i
+    if end_of_run == 3:
+        return None  # no whitespace at all after the opener -> no `\n` to match
+    last_occurrence = text.rfind("\n---")
+    if last_occurrence == -1:
+        return None
+    opener = None
+    for j in range(end_of_run - 1, 2, -1):
+        if text[j] == "\n" and j < last_occurrence:
+            opener = j
+            break
+    if opener is None:
+        return None
+    body_start = opener + 1
+    closer = text.find("\n---", body_start)
+    return (body_start, closer, closer + 4)
+
+
+def _parse_frontmatter(text: str) -> dict[str, str]:
     """Parse a leading ``--- ... ---`` YAML-ish block into a flat dict.
 
     Mirrors :func:`src.marketplace_listing._parse_frontmatter` (skip blank and
@@ -110,11 +162,12 @@ def _parse_frontmatter(text: str) -> Dict[str, str]:
     surrounding quotes). Kept local so the scaffolder doesn't have to import
     the heavier ``store_guardrails`` package just for this.
     """
-    m = _FRONTMATTER_RE.match(text)
+    m = _match_frontmatter(text)
     if not m:
         return {}
-    out: Dict[str, str] = {}
-    for line in m.group(1).splitlines():
+    body_start, body_end, _match_end = m
+    out: dict[str, str] = {}
+    for line in text[body_start:body_end].splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         if ":" in line:
@@ -151,7 +204,7 @@ def _field_hash(value: Any) -> str:
 
 
 def _utcnow_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 # --------------------------------------------------------------------------- #
@@ -164,10 +217,10 @@ class _Inner:
     """One skill or agent: its resolved name + parsed frontmatter."""
 
     name: str
-    frontmatter: Dict[str, str]
+    frontmatter: dict[str, str]
 
 
-def _enumerate_skills(plugin_root: Path) -> List[_Inner]:
+def _enumerate_skills(plugin_root: Path) -> list[_Inner]:
     """Walk ``<plugin_root>/skills/*/SKILL.md``.
 
     Name resolution (frontmatter ``name``, fallback directory name) and sort
@@ -175,7 +228,7 @@ def _enumerate_skills(plugin_root: Path) -> List[_Inner]:
     metadata keys line up with what Agnes resolves at request time. A parity
     test pins this.
     """
-    out: List[_Inner] = []
+    out: list[_Inner] = []
     d = plugin_root / "skills"
     if not d.is_dir():
         return out
@@ -196,10 +249,10 @@ def _enumerate_skills(plugin_root: Path) -> List[_Inner]:
     return out
 
 
-def _enumerate_agents(plugin_root: Path) -> List[_Inner]:
+def _enumerate_agents(plugin_root: Path) -> list[_Inner]:
     """Walk ``<plugin_root>/agents/*.md``; resolution mirrors
     :func:`src.marketplace_listing.list_inner_agents`."""
-    out: List[_Inner] = []
+    out: list[_Inner] = []
     d = plugin_root / "agents"
     if not d.is_dir():
         return out
@@ -217,7 +270,7 @@ def _enumerate_agents(plugin_root: Path) -> List[_Inner]:
     return out
 
 
-def _read_manifest(marketplace_root: Path) -> Dict[str, Any]:
+def _read_manifest(marketplace_root: Path) -> dict[str, Any]:
     path = marketplace_root / PLUGIN_MANIFEST_REL
     if not path.is_file():
         raise ScaffoldError(f"no marketplace manifest at {path}")
@@ -234,9 +287,9 @@ def _read_manifest(marketplace_root: Path) -> Dict[str, Any]:
 
 def _read_plugin_json(
     plugin_root: Path,
-    name: Optional[str] = None,
-    report: Optional["ScaffoldReport"] = None,
-) -> Dict[str, Any]:
+    name: str | None = None,
+    report: ScaffoldReport | None = None,
+) -> dict[str, Any]:
     p = plugin_root / PLUGIN_JSON_REL
     if not p.is_file():
         # A missing plugin.json is normal — plugin-level fields then fall back
@@ -247,22 +300,21 @@ def _read_plugin_json(
     except (OSError, ValueError) as e:
         if report is not None:
             report.warnings.append(
-                f"plugin {name!r}: cannot read {PLUGIN_JSON_REL} ({e}) — "
-                "plugin-level fields fall back to the manifest"
+                f"plugin {name!r}: cannot read {PLUGIN_JSON_REL} ({e}) — plugin-level fields fall back to the manifest"
             )
         return {}
     if not isinstance(data, dict):
         if report is not None:
-            report.warnings.append(
-                f"plugin {name!r}: {PLUGIN_JSON_REL} is not a JSON object — ignored"
-            )
+            report.warnings.append(f"plugin {name!r}: {PLUGIN_JSON_REL} is not a JSON object — ignored")
         return {}
     return data
 
 
 def _resolve_plugin_root(
-    marketplace_root: Path, entry: Dict[str, Any], report: "ScaffoldReport",
-) -> Optional[Path]:
+    marketplace_root: Path,
+    entry: dict[str, Any],
+    report: ScaffoldReport,
+) -> Path | None:
     """Resolve a manifest ``plugins[].source`` to a local directory.
 
     Returns ``None`` (with a warning) for remote/URL sources or paths that
@@ -276,9 +328,7 @@ def _resolve_plugin_root(
         return marketplace_root
     s = source.strip()
     if "://" in s:
-        report.warnings.append(
-            f"plugin {name!r}: remote source {s!r} — skills/agents not enumerated"
-        )
+        report.warnings.append(f"plugin {name!r}: remote source {s!r} — skills/agents not enumerated")
         return None
     rel = PurePosixPath(s.removeprefix("./"))
     if rel.is_absolute() or ".." in rel.parts:
@@ -302,9 +352,11 @@ def _resolve_plugin_root(
 
 
 def _derive_plugin(
-    name: str, plugin_json: Dict[str, Any], manifest_entry: Dict[str, Any],
-) -> Dict[str, str]:
-    out: Dict[str, str] = {"display_name": humanize(name)}
+    name: str,
+    plugin_json: dict[str, Any],
+    manifest_entry: dict[str, Any],
+) -> dict[str, str]:
+    out: dict[str, str] = {"display_name": humanize(name)}
     desc = plugin_json.get("description")
     if not isinstance(desc, str) or not desc.strip():
         desc = manifest_entry.get("description")
@@ -314,8 +366,8 @@ def _derive_plugin(
     return out
 
 
-def _derive_skill(plugin_name: str, inner: _Inner) -> Dict[str, str]:
-    out: Dict[str, str] = {"display_name": humanize(inner.name)}
+def _derive_skill(plugin_name: str, inner: _Inner) -> dict[str, str]:
+    out: dict[str, str] = {"display_name": humanize(inner.name)}
     invocation = f"/{plugin_name}:{inner.name}"
     arg = (inner.frontmatter.get("argument-hint") or "").strip()
     if arg:
@@ -327,8 +379,8 @@ def _derive_skill(plugin_name: str, inner: _Inner) -> Dict[str, str]:
     return out
 
 
-def _derive_agent(plugin_name: str, inner: _Inner) -> Dict[str, str]:
-    out: Dict[str, str] = {"display_name": humanize(inner.name)}
+def _derive_agent(plugin_name: str, inner: _Inner) -> dict[str, str]:
+    out: dict[str, str] = {"display_name": humanize(inner.name)}
     out["invocation"] = f"@{plugin_name}:{inner.name}"
     desc = (inner.frontmatter.get("description") or "").strip()
     if desc:
@@ -342,10 +394,10 @@ def _derive_agent(plugin_name: str, inner: _Inner) -> Dict[str, str]:
 
 
 def _merge_field(
-    section: Dict[str, Any],
+    section: dict[str, Any],
     field_name: str,
     derived: Any,
-    prior_hash: Optional[str],
+    prior_hash: str | None,
 ) -> str:
     """Apply the 3-way merge for one field in-place on ``section``.
 
@@ -369,27 +421,25 @@ def _merge_field(
     return "kept-edited"
 
 
-def _prior_hashes(doc: Dict[str, Any]) -> Dict[str, Dict[str, str]]:
+def _prior_hashes(doc: dict[str, Any]) -> dict[str, dict[str, str]]:
     gen = doc.get("_generated") if isinstance(doc, dict) else None
     if not isinstance(gen, dict):
         return {}
     fields = gen.get("fields")
     if not isinstance(fields, dict):
         return {}
-    out: Dict[str, Dict[str, str]] = {}
+    out: dict[str, dict[str, str]] = {}
     for section_key, field_map in fields.items():
         if not isinstance(section_key, str) or not isinstance(field_map, dict):
             continue
-        out[section_key] = {
-            fk: fv for fk, fv in field_map.items()
-            if isinstance(fk, str) and isinstance(fv, str)
-        }
+        out[section_key] = {fk: fv for fk, fv in field_map.items() if isinstance(fk, str) and isinstance(fv, str)}
     return out
 
 
 def _build_generated_block(
-    fields: Dict[str, Dict[str, str]], generated_at: Optional[str],
-) -> Dict[str, Any]:
+    fields: dict[str, dict[str, str]],
+    generated_at: str | None,
+) -> dict[str, Any]:
     return {
         "by": GENERATOR_TAG,
         "schema": SCHEMA_VERSION,
@@ -400,10 +450,7 @@ def _build_generated_block(
             "Edit a field by hand and the scaffolder stops managing it. "
             "Ignored by the runtime parser."
         ),
-        "fields": {
-            key: {fk: fields[key][fk] for fk in sorted(fields[key])}
-            for key in sorted(fields)
-        },
+        "fields": {key: {fk: fields[key][fk] for fk in sorted(fields[key])} for key in sorted(fields)},
     }
 
 
@@ -414,25 +461,22 @@ def _build_generated_block(
 
 @dataclass
 class ScaffoldReport:
-    plugins: List[str] = field(default_factory=list)
-    skills: List[str] = field(default_factory=list)
-    agents: List[str] = field(default_factory=list)
-    actions: List[Tuple[str, str, str]] = field(default_factory=list)
-    orphans: List[str] = field(default_factory=list)
-    warnings: List[str] = field(default_factory=list)
+    plugins: list[str] = field(default_factory=list)
+    skills: list[str] = field(default_factory=list)
+    agents: list[str] = field(default_factory=list)
+    actions: list[tuple[str, str, str]] = field(default_factory=list)
+    orphans: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
-    def status_counts(self) -> Dict[str, int]:
-        counts: Dict[str, int] = {}
+    def status_counts(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
         for _section, _field, status in self.actions:
             counts[status] = counts.get(status, 0) + 1
         return counts
 
     def wrote_changes(self) -> bool:
         """True when the merge wrote, refreshed, or removed a machine value."""
-        return any(
-            status in ("generated", "regenerated", "removed")
-            for _section, _field, status in self.actions
-        )
+        return any(status in ("generated", "regenerated", "removed") for _section, _field, status in self.actions)
 
 
 # --------------------------------------------------------------------------- #
@@ -441,10 +485,10 @@ class ScaffoldReport:
 
 
 def _apply_section(
-    section: Dict[str, Any],
-    derived: Dict[str, Any],
-    prior: Dict[str, str],
-    new_gen: Dict[str, Dict[str, str]],
+    section: dict[str, Any],
+    derived: dict[str, Any],
+    prior: dict[str, str],
+    new_gen: dict[str, dict[str, str]],
     section_key: str,
     report: ScaffoldReport,
 ) -> None:
@@ -452,9 +496,7 @@ def _apply_section(
         status = _merge_field(section, field_name, derived_value, prior.get(field_name))
         report.actions.append((section_key, field_name, status))
         if status in _OWNED_STATUSES:
-            new_gen.setdefault(section_key, {})[field_name] = _field_hash(
-                section[field_name]
-            )
+            new_gen.setdefault(section_key, {})[field_name] = _field_hash(section[field_name])
     # Fields we generated last run but no longer derive (the upstream source
     # text was removed). Clean them up so a stale value can't linger and then,
     # provenance lost, get mistaken for human content on the next run.
@@ -471,9 +513,9 @@ def _apply_section(
 def scaffold_metadata(
     marketplace_root: Path,
     *,
-    existing: Optional[Dict[str, Any]] = None,
-    generated_at: Optional[str] = None,
-) -> Tuple[Dict[str, Any], ScaffoldReport]:
+    existing: dict[str, Any] | None = None,
+    generated_at: str | None = None,
+) -> tuple[dict[str, Any], ScaffoldReport]:
     """Build / refresh the marketplace-metadata document for a cloned repo.
 
     ``marketplace_root`` is a checkout containing ``.claude-plugin/
@@ -493,7 +535,7 @@ def scaffold_metadata(
 
     if existing is None:
         existing = read_marketplace_metadata(marketplace_root)
-    doc: Dict[str, Any] = copy.deepcopy(existing) if existing else {}
+    doc: dict[str, Any] = copy.deepcopy(existing) if existing else {}
     prior = _prior_hashes(doc)
 
     out_plugins = doc.get("plugins")
@@ -501,8 +543,8 @@ def scaffold_metadata(
         out_plugins = {}
 
     report = ScaffoldReport()
-    new_gen: Dict[str, Dict[str, str]] = {}
-    discovered: List[str] = []
+    new_gen: dict[str, dict[str, str]] = {}
+    discovered: list[str] = []
 
     for entry in plugin_entries:
         if not isinstance(entry, dict):
@@ -514,9 +556,7 @@ def scaffold_metadata(
         discovered.append(pname)
 
         plugin_root = _resolve_plugin_root(marketplace_root, entry, report)
-        plugin_json = (
-            _read_plugin_json(plugin_root, pname, report) if plugin_root else {}
-        )
+        plugin_json = _read_plugin_json(plugin_root, pname, report) if plugin_root else {}
 
         section = out_plugins.get(pname)
         if not isinstance(section, dict):
@@ -524,18 +564,34 @@ def scaffold_metadata(
 
         pkey = f"plugins/{pname}"
         _apply_section(
-            section, _derive_plugin(pname, plugin_json, entry),
-            prior.get(pkey, {}), new_gen, pkey, report,
+            section,
+            _derive_plugin(pname, plugin_json, entry),
+            prior.get(pkey, {}),
+            new_gen,
+            pkey,
+            report,
         )
 
         if plugin_root is not None:
             _merge_inner(
-                section, "skills", _enumerate_skills(plugin_root),
-                pname, _derive_skill, prior, new_gen, report,
+                section,
+                "skills",
+                _enumerate_skills(plugin_root),
+                pname,
+                _derive_skill,
+                prior,
+                new_gen,
+                report,
             )
             _merge_inner(
-                section, "agents", _enumerate_agents(plugin_root),
-                pname, _derive_agent, prior, new_gen, report,
+                section,
+                "agents",
+                _enumerate_agents(plugin_root),
+                pname,
+                _derive_agent,
+                prior,
+                new_gen,
+                report,
             )
 
         out_plugins[pname] = section
@@ -553,13 +609,13 @@ def scaffold_metadata(
 
 
 def _merge_inner(
-    plugin_section: Dict[str, Any],
+    plugin_section: dict[str, Any],
     kind: str,
-    inners: List[_Inner],
+    inners: list[_Inner],
     plugin_name: str,
     derive,
-    prior: Dict[str, Dict[str, str]],
-    new_gen: Dict[str, Dict[str, str]],
+    prior: dict[str, dict[str, str]],
+    new_gen: dict[str, dict[str, str]],
     report: ScaffoldReport,
 ) -> None:
     existing_map = plugin_section.get(kind)
@@ -572,15 +628,19 @@ def _merge_inner(
         for inner_name in existing_map:
             report.orphans.append(f"plugins/{plugin_name}/{kind}/{inner_name}")
         return
-    out_map: Dict[str, Any] = {}
+    out_map: dict[str, Any] = {}
     for inner in inners:
         inner_section = existing_map.get(inner.name)
         if not isinstance(inner_section, dict):
             inner_section = {}
         ikey = f"plugins/{plugin_name}/{kind}/{inner.name}"
         _apply_section(
-            inner_section, derive(plugin_name, inner),
-            prior.get(ikey, {}), new_gen, ikey, report,
+            inner_section,
+            derive(plugin_name, inner),
+            prior.get(ikey, {}),
+            new_gen,
+            ikey,
+            report,
         )
         out_map[inner.name] = inner_section
         (report.skills if kind == "skills" else report.agents).append(ikey)
@@ -597,13 +657,13 @@ def _merge_inner(
 # --------------------------------------------------------------------------- #
 
 
-def render_document(doc: Dict[str, Any]) -> str:
+def render_document(doc: dict[str, Any]) -> str:
     """Serialise to the on-disk JSON form (2-space indent, trailing newline,
     insertion order preserved so diffs are readable)."""
     return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
 
 
-def comparable_view(doc: Dict[str, Any]) -> str:
+def comparable_view(doc: dict[str, Any]) -> str:
     """Canonical view of the parts that matter for ``--check`` — ``plugins``
     plus the ``_generated.fields`` provenance, excluding the volatile
     ``_generated.at`` timestamp so a no-op re-run compares equal."""
@@ -619,12 +679,12 @@ def comparable_view(doc: Dict[str, Any]) -> str:
 
 __all__ = [
     "GENERATOR_TAG",
-    "SCHEMA_VERSION",
     "MARKETPLACE_METADATA_REL",
+    "SCHEMA_VERSION",
     "ScaffoldError",
     "ScaffoldReport",
-    "humanize",
-    "scaffold_metadata",
-    "render_document",
     "comparable_view",
+    "humanize",
+    "render_document",
+    "scaffold_metadata",
 ]

@@ -41,6 +41,20 @@
   ];
 
   var mount = null, draft = null, groups = null, groupsErr = false;
+  var backTarget = (function () {
+    var fallback = { href: '/library', label: 'Library' };
+    var ref = document.referrer;
+    if (!ref) return fallback;
+    try {
+      var url = new URL(ref);
+      if (url.origin !== window.location.origin) return fallback;
+      if (url.pathname === window.location.pathname) return fallback;
+      if (url.pathname === '/library') return fallback;
+      return { href: url.pathname + url.search, label: 'Back' };
+    } catch (e) {
+      return fallback;
+    }
+  })();
   var conv = [], convBusy = false, convErr = null, convDraft = '';
   /* STARTERS. This builder used to show the model's follow-up suggestions
      instead — "It needs a bearer token", against a source already half
@@ -138,6 +152,25 @@
 
   /* ── Server calls ──────────────────────────────────────────────────── */
 
+  var CHECK_REASONS = [
+    [/\b401\b|unauthori[sz]ed/i, 'The server rejected the credentials (401 Unauthorized).'],
+    [/\b403\b|forbidden/i, 'The server refused access (403 Forbidden).'],
+    [/\b404\b|not found/i, 'The server has nothing at that address (404 Not Found). Check the URL.'],
+    [/nodename nor servname|name or service not known|getaddrinfo|temporary failure in name resolution/i,
+      'That host name does not resolve. Check the URL for typos.'],
+    [/ConnectError|connection refused|ConnectTimeout|timed out/i,
+      'Could not reach the server. Check the URL and that the server is running.'],
+  ];
+
+  function checkFailure(raw) {
+    if (!raw) return 'Could not reach the server.';
+    var detail = String(raw).replace(/^introspect_failed:\s*/, '');
+    for (var i = 0; i < CHECK_REASONS.length; i++) {
+      if (CHECK_REASONS[i][0].test(detail)) return CHECK_REASONS[i][1] + ' (' + detail + ')';
+    }
+    return detail;
+  }
+
   function readJson(r) {
     return r.json().catch(function () { return {}; }).then(function (j) {
       if (!r.ok) {
@@ -181,6 +214,23 @@
     return p;
   }
 
+  function signsInPerUser() {
+    return draft.auth_method === 'oauth';
+  }
+
+  function sourceScope() {
+    return signsInPerUser() ? 'per_user' : draft.scope;
+  }
+
+  function chooseSegment(key, value) {
+    var previous = draft[key];
+    draft[key] = value;
+    if (key === 'auth_method') draft.auth_decided = true;
+    if ((key === 'transport' || key === 'auth_method') && draft[key] !== previous) {
+      draft.introspected = false; draft.tools = [];
+    }
+  }
+
   /* A stable host, so a landed turn or a keystroke can repaint the progress
      line alone — re-rendering the panel would rebuild the form under whatever
      field has focus. */
@@ -208,7 +258,7 @@
       { key: 'endpoint', label: 'where it lives', known: endpoint },
       { key: 'auth', label: 'how it authenticates', known: auth },
       { key: 'name', label: 'a name', known: !!(draft.name || '').trim() },
-      { key: 'tools', label: 'which tools to expose', known: !!draft.introspected },
+      { key: 'tools', label: 'which tools to expose', known: !!draft.introspected || signsInPerUser() },
     ];
   }
 
@@ -303,15 +353,50 @@
      so a source that lists no apps never sees it. */
   var appsPanel = null;
 
+  /* The registry id a lister is read through, or '' when it has no row that a
+     read can go through.
+
+     A tool THIS builder registers carries `<source>__<name>` — `registerTool`
+     supplies it. Editing a source registered another way is different: the id
+     is whatever its registrar chose (the `agnes admin mcp` CLI writes
+     `<source>.<exposed name>`, the API mints one when none is given), so an
+     edit reads it off the row `openEdit` loaded. Rebuilding it from the name
+     answered `mcp_tool_not_found` for every such source, on a button labelled
+     "Read the app list".
+
+     '' is also the answer for a tool that has no row YET — one the edit is only
+     adding, or one switched on in Tools after Register, since the Tools section
+     stays editable and `draft.enabled` no longer says what Save registered —
+     and for a row that is disabled, which the materialize step skips (the read
+     would report an upstream with no apps). */
+  function listerToolId(name) {
+    if (editing) {
+      var row = editing.tools.filter(function (t) { return t.name === name; })[0];
+      return row && row.enabled ? row.tool_id : '';
+    }
+    return savedId && registeredNames[name] ? builderToolId(savedId, name) : '';
+  }
+
+  /* The registry id THIS builder gives a tool it registers. Defined once because
+     `registerTool` sends it and a create page's apps section reads through it. */
+  function builderToolId(sourceId, name) { return sourceId + '__' + name; }
+
   function listerTools() {
-    // Turned off in the Tools section means no tool row is registered, so
-    // there is nothing to materialize and nothing to catalogue.
+    // A tool switched off in the Tools section is the admin's choice not to
+    // use it, so it is not offered as the lister either.
     var on = (draft.tools || []).filter(function (t) {
       return draft.enabled[t.name] !== false;
     });
     // Ranked best-first, and a tool that writes is not in the list at all —
     // the panel owns that judgement so both hosts make the same one (#2154).
-    return window.LinkedAppsPanel.listerCandidates(on);
+    var found = window.LinkedAppsPanel.listerCandidates(on);
+    /* Once the source exists, only a lister with a row to read through is
+       offered; offering the section for one that has none would fail on the
+       first click. Before Register nothing is registered and the section shows
+       its "register first" prompt instead. */
+    return (editing || savedId)
+      ? found.filter(function (c) { return listerToolId(c.name); })
+      : found;
   }
   function hasLister() { return DATA_APPS_ENABLED && listerTools().length > 0; }
 
@@ -329,27 +414,39 @@
         },
       });
     }
-    // The lister's registry id is the one `registerTool` sent when it created
-    // the row (the builder supplies it rather than letting the server mint a
-    // uuid), so it is known here without a round trip.
-    var listers = listerTools();
-    var lister = listers[0];
-    if (savedId && lister && appsPanel.sourceId() !== savedId) {
-      appsPanel.setSource(savedId, savedId + '__' + lister.name,
-        listers.map(function (c) {
-          return { name: c.name, tool_id: savedId + '__' + c.name };
-        }));
+    /* Known here without a round trip: the id `registerTool` sent for a tool
+       this builder created, the loaded row's own id for an edit. Stated on
+       every call rather than once, because the Tools toggles and a fresh
+       connection check change which listers are eligible after the panel was
+       pointed — and a lister the admin switched off must not stay the one that
+       Read goes through. The panel keeps its tool, and what it read, while the
+       tool is still offered. */
+    if (savedId) {
+      appsPanel.sync(savedId, listerTools().map(function (c) {
+        return { name: c.name, tool_id: listerToolId(c.name) };
+      }));
     }
     return appsPanel;
   }
 
   /* ── Check connection ──────────────────────────────────────────────── */
 
+  var secretRev = 0;
+
   function checkConnection() {
     if (checking) return;
     checking = true; checkErr = null;
     render();
-    postJson(SOURCES_API + '/preview-introspect', connectionPayload())
+    // The connection this probe goes over — what the switches below are decided
+    // against. Whitespace is not part of it (fixing a trailing space in the URL is
+    // not a different server), and it holds only fields the draft already persists,
+    // never the secret value.
+    var probedOver = JSON.stringify(connectionPayload(), function (k, v) {
+      return typeof v === 'string' ? v.trim() : v;
+    }) + '|secret-rev:' + secretRev;
+    var probeBody = connectionPayload();
+    if (draft.secret_value && draft.secret_value.trim()) probeBody.secret_value = draft.secret_value;
+    postJson(SOURCES_API + '/preview-introspect', probeBody)
       .then(function (body) {
         var tools = (body && body.tools) || [];
         draft.tools = tools.map(function (t) {
@@ -387,8 +484,40 @@
            an absent annotation. Off is where an unmarked tool belongs; being
            CALLED a write is a separate claim, and `toolMark` below does not
            make it. */
+        var before = draft.enabled || {};
         draft.enabled = {};
         draft.tools.forEach(function (t) { draft.enabled[t.name] = t.read_only === true; });
+        /* A re-probe says what the server offers, not what anyone decided, so a
+           tool keeps the switch it had. Rebuilding it from the probe turned every
+           registered tool Off on a server that sends no read-only hints and Save
+           then disabled them, and on any page it reverted the admin's own Off to
+           On before Register granted it. Two things decide whether a switch is
+           still theirs to keep:
+
+             * the tool is one the source already has a row for (an edit page) — the
+               switch is about that row, whichever connection is being probed;
+             * the connection is the one the switch was decided against. Another
+               server's tool of the same name was never marked read-only by THIS
+               one, so it starts from the default above instead.
+
+           Only a tool that is new gets the default. */
+        var same = draft.probedKey === probedOver;
+        var rowFor = function (name) {
+          return editing && editing.tools.filter(function (r) { return r.name === name; })[0];
+        };
+        var shown = {};
+        draft.tools.forEach(function (t) {
+          shown[t.name] = true;
+          var row = rowFor(t.name);
+          if (before[t.name] !== undefined && (same || row)) draft.enabled[t.name] = before[t.name];
+        });
+        // The choice about a tool this probe did not list is not forgotten: it is
+        // still there if a later probe lists the tool again. Nothing reads it while
+        // the tool is not in `draft.tools`.
+        Object.keys(before).forEach(function (name) {
+          if (!shown[name] && (same || rowFor(name))) draft.enabled[name] = before[name];
+        });
+        draft.probedKey = probedOver;
         draft.introspected = true;
         // Nothing to call it yet? The host is the honest first guess, and the
         // admin is standing right here to correct it.
@@ -398,7 +527,7 @@
           draft.name = toIdentifier(String(draft.url).replace(/^https?:\/\//, '').split('/')[0]);
         }
       })
-      .catch(function (e) { checkErr = e.message || 'Could not reach the server.'; })
+      .catch(function (e) { checkErr = checkFailure(e.message); })
       .then(function () { checking = false; render(); });
   }
 
@@ -421,6 +550,11 @@
      retry above unreachable even once the row was correct. */
 
   var savedId = null;
+  /* The tool names that have a registry row because Save POSTed them on this
+     page, recorded one by one as each registration succeeds. On a create page
+     they are the only listers the apps section can read through once the source
+     exists. */
+  var registeredNames = {};
   /* True once the row exists. The builder used to leave the page the instant
      it did; it now stays when there are apps to catalogue, because that work
      needs the registered source and used to be a second builder. */
@@ -453,6 +587,49 @@
       });
   }
 
+  function sourcePath(sourceId) {
+    return SOURCES_API + '/' + encodeURIComponent(sourceId);
+  }
+
+  function setMemberAccess(sourceId, allowWrites) {
+    return postJson(sourcePath(sourceId) + '/member-access', {
+      group_ids: draft.groups.map(function (g) { return g.id; }),
+      allow_writes: !!allowWrites,
+    }, 'PUT');
+  }
+
+  function saveMemberAccess(sourceId) {
+    var held = editing.memberAccess;
+    var have = held.group_ids.slice().sort().join('\n');
+    var want = draft.groups.map(function (g) { return g.id; }).sort().join('\n');
+    if (held.enabled && have === want) return Promise.resolve(null);
+    return setMemberAccess(sourceId, held.allow_writes);
+  }
+
+  function clientStillHeld() {
+    return !!editing.hasOAuthClient && editing.url === draft.url.trim();
+  }
+
+  function needsSignIn() {
+    return signsInPerUser() && !draft.introspected;
+  }
+
+  function signInUrl(sourceId) {
+    return '/api/mcp/sources/' + encodeURIComponent(sourceId) + '/oauth/authorize?origin=admin';
+  }
+
+  function readyForSignIn(sourceId, hasClient) {
+    if (!needsSignIn()) return Promise.resolve(false);
+    if (hasClient) return Promise.resolve(true);
+    return postJson(sourcePath(sourceId) + '/oauth/register', {})
+      .then(function () { return true; })
+      .catch(function () { return false; });
+  }
+
+  function leaveTo(sourceId, signIn) {
+    window.location.href = signIn ? signInUrl(sourceId) : '/admin/mcp-sources/' + encodeURIComponent(sourceId);
+  }
+
   /* Register one introspected tool so agents can actually call it.
 
      A source with no `tool_registry` rows exposes NOTHING: the MCP server
@@ -472,7 +649,7 @@
      not ask for; the source's own page still offers it. */
   function registerTool(sourceId, tool) {
     return postJson(TOOLS_API, {
-      tool_id: sourceId + '__' + tool.name,
+      tool_id: builderToolId(sourceId, tool.name),
       source_id: sourceId,
       original_name: tool.name,
       exposed_name: tool.name,
@@ -508,9 +685,13 @@
     wanted.forEach(function (t) { wantedNames[t.name] = true; });
     var haveNames = {};
     editing.tools.forEach(function (t) { haveNames[t.name] = t.tool_id; });
+    // What the admin can see. A registered tool that a re-check no longer lists
+    // is not on screen, so nothing was decided about it and Save leaves it alone.
+    var shownNames = {};
+    (draft.tools || []).forEach(function (t) { shownNames[t.name] = true; });
 
     postJson(SOURCES_API + '/' + encodeURIComponent(id), {
-      name: draft.name.trim(), scope: draft.scope,
+      name: draft.name.trim(), scope: sourceScope(),
       transport: draft.transport,
       url: draft.transport === 'stdio' ? null : draft.url.trim(),
       command: draft.transport === 'stdio' ? draft.command.trim() : null,
@@ -539,7 +720,7 @@
            the description and the input schema, with no confirmation and no
            undo, for someone doing the cautious thing. Disabling takes the
            tool out of the callable set just as completely. */
-        var off = editing.tools.filter(function (t) { return t.enabled && !wantedNames[t.name]; });
+        var off = editing.tools.filter(function (t) { return t.enabled && shownNames[t.name] && !wantedNames[t.name]; });
         var on = editing.tools.filter(function (t) { return !t.enabled && wantedNames[t.name]; });
         if (!off.length && !on.length) return null;
         return Promise.all(off.map(function (t) {
@@ -551,6 +732,7 @@
         })));
       })
       .then(function () {
+        if (signsInPerUser() && draft.groups.length) return saveMemberAccess(id);
         var have = {};
         editing.groups.forEach(function (g) { have[g.id] = true; });
         var add = draft.groups.filter(function (g) { return !have[g.id]; });
@@ -569,8 +751,11 @@
         }));
       })
       .then(function () {
-        window.location.href = '/admin/mcp-sources/' + encodeURIComponent(id);
+        if (draft.groups.length || !editing.memberAccess.enabled) return null;
+        return api(sourcePath(id) + '/member-access', { method: 'DELETE' });
       })
+      .then(function () { return readyForSignIn(id, clientStillHeld()); })
+      .then(function (signIn) { leaveTo(id, signIn); })
       .catch(function (e) {
         saveErr = (e && e.message) || 'Could not save the changes.';
         saving = false;
@@ -587,6 +772,7 @@
      different registration than the one it performs. */
   function registerLabel() {
     var tools = enabledTools();
+    if (needsSignIn()) return 'Register and sign in';
     if (!draft.groups.length || !tools.length) return 'Register source';
     /* Declared writes and unmarked tools are counted apart, because they are
        different facts and the button used to merge them into one. A server
@@ -608,7 +794,7 @@
     if (editing) return saveEdit();
     saving = true; saveErr = null;
     render();
-    var body = Object.assign({ name: draft.name.trim(), enabled: true, scope: draft.scope },
+    var body = Object.assign({ name: draft.name.trim(), enabled: true, scope: sourceScope() },
                              connectionPayload());
     var step = savedId
       ? Promise.resolve({ id: savedId })
@@ -626,21 +812,31 @@
         // tools has been given nothing.
         var wanted = enabledTools();
         if (!wanted.length) return null;
+        /* Every registration is waited for before a failure is reported. Promise.all
+           rejects on the first one, and the others keep running: a success that
+           landed after the failure repaint would not be drawn until something else
+           repainted, leaving a lister that has a row hidden. So each outcome is
+           captured, and the first failure is thrown once they have all settled. */
         return Promise.all(wanted.map(function (t) {
-          return registerTool(savedId, t);
-        })).catch(function (e) {
-          throw new Error('Registered, but adding the tools failed: ' + e.message);
+          return registerTool(savedId, t)
+            .then(function () { registeredNames[t.name] = true; return null; })
+            .catch(function (e) { return e || new Error('unknown error'); });
+        })).then(function (outcomes) {
+          var failure = outcomes.filter(Boolean)[0];
+          if (failure) throw new Error('Registered, but adding the tools failed: ' + failure.message);
         });
       })
       .then(function () {
         if (!draft.groups.length) return null;
-        return Promise.all(draft.groups.map(function (g) {
-          return grantGroup(savedId, g);
-        })).catch(function (e) {
+        var granting = signsInPerUser()
+          ? setMemberAccess(savedId, false)
+          : Promise.all(draft.groups.map(function (g) { return grantGroup(savedId, g); }));
+        return granting.catch(function (e) {
           throw new Error('Registered, but granting access failed: ' + e.message);
         });
       })
-      .then(function () {
+      .then(function () { return readyForSignIn(savedId, false); })
+      .then(function (signIn) {
         /* Clear the draft on the same tick it commits, BEFORE the redirect.
            Persisting without this meant the next "+ Add → Connect an MCP
            source" resumed a source that was already registered — endpoint and
@@ -659,7 +855,7 @@
           if (host && host.scrollIntoView) host.scrollIntoView({ block: 'center' });
           return;
         }
-        window.location.href = '/admin/mcp-sources/' + encodeURIComponent(savedId);
+        leaveTo(savedId, signIn);
       })
       .catch(function (e) {
         saveErr = (e.message || 'Could not register the source.') +
@@ -670,7 +866,9 @@
   }
 
   function done() {
-    if (saving) return;
+    // Not while the apps panel is reading or saving a mapping: its rows are the
+    // previous read's and a save can re-key them. `publish()` refuses too.
+    if (saving || panel().state().busy) return;
     var leave = function () {
       window.location.href = '/admin/mcp-sources/' + encodeURIComponent(savedId);
     };
@@ -709,6 +907,7 @@
 
   function canSave() {
     if (!nameOk(draft.name)) return false;
+    if (signsInPerUser()) return draft.transport !== 'stdio' && !!draft.url.trim();
     if (!draft.introspected) return false;   // a source with no tools exposes nothing
     return draft.transport === 'stdio' ? !!draft.command.trim() : !!draft.url.trim();
   }
@@ -722,6 +921,9 @@
       return 'The name becomes a database identifier: letters, digits and underscores only, ' +
         'starting with a letter. Try "' + (toIdentifier(draft.name) || 'acme_crm') + '".';
     }
+    if (signsInPerUser() && draft.transport === 'stdio') {
+      return 'OAuth sign-in needs an HTTP or SSE endpoint — a stdio server cannot redirect a browser.';
+    }
     if (draft.transport === 'stdio') {
       if (!draft.command.trim()) return 'Add the command to run first.';
     } else if (!draft.url.trim()) {
@@ -729,7 +931,7 @@
     }
     /* Registering before checking produced a source with no tools: enabled,
        granted, and unable to answer anything. */
-    if (!draft.introspected) {
+    if (!draft.introspected && !signsInPerUser()) {
       return 'Check the connection first — until Agnes has read the tool list there is nothing to register.';
     }
     return '';
@@ -872,7 +1074,8 @@
         'The variable name is what the source stores and what you will see afterwards.</div>';
     } else if (draft.auth_method === 'oauth') {
       body += '<div class="ag-note">Each analyst connects their own account in the browser. ' +
-        'Register the OAuth client on the source page after saving.</div>';
+        'Saving registers the OAuth client and takes you to the sign-in page. A server that does not ' +
+        'register clients on its own is set up by hand on the source page.</div>';
     } else {
       body += '<div class="ag-note">Nothing is sent with the connection. Fine for a server ' +
         'that is already reachable only from inside your network.</div>';
@@ -932,6 +1135,14 @@
   }
 
   function toolsBody() {
+    if (signsInPerUser() && !draft.introspected) {
+      return '<div class="ag-slot">' +
+          '<p class="ag-slot-head">Listed after you sign in.</p>' +
+          '<p class="ag-slot-body">This server answers only to a signed-in account, so Agnes cannot read ' +
+          'its tools before you sign in. Saving takes you to its sign-in page; when you come back, Agnes ' +
+          'lists its tools and gives them to the groups below.</p>' +
+        '</div>';
+    }
     var check = '<button type="button" class="ag-addrow" data-mcp-check' +
       (checking ? ' disabled' : '') + '>' +
       (checking ? 'Connecting…' : (draft.introspected ? 'Check again' : '+ Check connection')) + '</button>';
@@ -994,6 +1205,11 @@
   }
 
   function accessBody() {
+    var later = needsSignIn()
+      ? '<p class="ag-slot-body">These groups get the source\'s tools as soon as they are listed after ' +
+        'sign-in, and can connect their own accounts from My connections. Tools that change data are ' +
+        'allowed per tool on the source page.</p>'
+      : '';
     var rows = draft.groups.length
       ? '<div class="ag-rows">' + draft.groups.map(function (g) {
           return '<div class="ag-row">' +
@@ -1008,11 +1224,11 @@
           '<p class="ag-slot-body">Until you grant a group, this source is registered and unreachable — ' +
           'which is the safe state to save in if you are not sure.</p>' +
         '</div>';
-    return rows + partialRows() + '<button type="button" class="ag-addrow" data-mcp-openpick>+ Add groups</button>';
+    return later + rows + partialRows() + '<button type="button" class="ag-addrow" data-mcp-openpick>+ Add groups</button>';
   }
 
   function toolSummary() {
-    if (!draft.introspected) return 'not checked';
+    if (!draft.introspected) return signsInPerUser() ? 'after sign-in' : 'not checked';
     return enabledTools().length + ' of ' + draft.tools.length;
   }
 
@@ -1145,25 +1361,26 @@
       : window.BuilderShell.engineNotice(convEngine);
     return notice +
       window.BuilderShell.conversation({
-        id: 'mcp-conv', rows: llmUnavailable && !conv.length ? [] : rows, busy: convBusy,
+        // Replies as markdown, the author's own rows as typed.
+        id: 'mcp-conv', rows: window.BuilderShell.replies(llmUnavailable && !conv.length ? [] : rows), busy: convBusy,
         busyText: conv.length ? 'Thinking…' : 'Getting started…',
         about: aboutHtml(),
         err: llmUnavailable ? null : convErr,
       }) +
       (convPatchNote && !convBusy ? '<p class="sk-patch-note">' + esc(convPatchNote) + '</p>' : '') +
       window.BuilderShell.composer({
-        kind: 'create', value: convDraft, busy: convBusy,
-        // readOnly, not disabled: a disabled textarea is unselectable in
-        // Chrome, so a restored message would be visible and uncopyable.
-        readOnly: llmUnavailable,
+        kind: 'create', value: convDraft,
+        /* `busy` while a turn runs — Send becomes Stop (every builder routes
+           through BuilderShell.turn, so every one of them can be got out
+           of). `readonly`, not `locked`, with no model: a disabled textarea
+           is unselectable in Chrome, so a restored message would be visible
+           and uncopyable. */
+        state: convBusy ? 'busy' : (llmUnavailable ? 'readonly' : 'idle'),
         placeholder: llmUnavailable
           ? 'No AI is configured here — fill the configuration on the right by hand.'
           : (editing ? 'Tell me what should change…' : 'Tell me what you are connecting…'),
         chips: (convBusy || llmUnavailable || !startersApply()) ? [] : STARTERS,
         prefillChips: true,
-        /* While a turn runs, Send becomes Stop. Every builder routes through
-           BuilderShell.turn, so every one of them can be got out of. */
-        stoppable: true,
       });
   }
 
@@ -1174,7 +1391,7 @@
     window.BuilderShell.keepCfgScroll('mcp-steps', function () {
     mount.innerHTML =
       window.BuilderShell.head({
-        backLabel: 'Library',
+        backLabel: backTarget.label,
         title: editing ? (draft.name || 'MCP source') : (draft.name || 'New MCP source'),
         titleHtml: editing
           ? '<h2 id="mcp-title">' + esc(draft.name || 'MCP source') +
@@ -1186,10 +1403,10 @@
           ? '<a class="cc-btn" href="/admin/mcp-sources/' + esc(editing.id) + '">Cancel</a>' +
             '<button type="button" class="cc-btn cc-btn--primary" id="mcp-save"' +
             (canSave() && !saving ? '' : ' disabled title="' + esc(saveBlocker() || 'Saving…') + '"') + '>' +
-            (saving ? 'Saving…' : 'Save changes') + '</button>'
+            (saving ? 'Saving…' : (needsSignIn() ? 'Save and sign in' : 'Save changes')) + '</button>'
           : registered
           ? '<button type="button" class="cc-btn cc-btn--primary" id="mcp-done"' +
-            (saving ? ' disabled' : '') + '>' + (saving ? 'Sharing…' : 'Done') + '</button>'
+            (saving || panel().state().busy ? ' disabled' : '') + '>' + (saving ? 'Sharing…' : 'Done') + '</button>'
           : '<button type="button" class="cc-btn cc-btn--primary" id="mcp-save"' +
             (canSave() && !saving ? '' : ' disabled title="' + esc(saveBlocker() || 'Saving…') + '"') + '>' +
             (saving ? 'Registering…' : esc(registerLabel())) + '</button>',
@@ -1224,13 +1441,7 @@
         return;
       }
       if (t.hasAttribute('data-mcp-seg')) {
-        var key = t.getAttribute('data-mcp-seg');
-        draft[key] = t.getAttribute('data-mcp-val');
-        // Choosing an auth method IS the decision, including choosing none —
-        // which is why it is recorded rather than inferred from a blank field.
-        if (key === 'auth_method') draft.auth_decided = true;
-        // The tool list belongs to the connection it came from.
-        if (key === 'transport') { draft.introspected = false; draft.tools = []; }
+        chooseSegment(t.getAttribute('data-mcp-seg'), t.getAttribute('data-mcp-val'));
         render();
       }
       else if (t.hasAttribute('data-mcp-check')) { checkConnection(); }
@@ -1263,7 +1474,7 @@
         /* Pre-fills, never sends — same as every other builder. */
         convDraft = BuilderShell.prefillComposer(mount, 'create', t.getAttribute('data-ag-chip'));
       }
-      else if (t.hasAttribute('data-ag-back')) { window.location.href = '/library'; }
+      else if (t.hasAttribute('data-ag-back')) { window.location.href = backTarget.href; }
       else if (panel().handle(t)) { /* the apps panel owns its own targets */ }
       else if (t.id === 'mcp-save') { save(); }
       else if (t.id === 'mcp-done') { done(); }
@@ -1280,6 +1491,7 @@
       }
       var f = el.getAttribute && el.getAttribute('data-mcp-field');
       if (f) {
+        if (f === 'secret_value') secretRev += 1;
         draft[f] = f === 'args' ? el.value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean)
                                 : el.value;
         // Typed values change what Save would do, not what the panel looks
@@ -1314,18 +1526,41 @@
     });
   }
 
+  function loadMemberAccess(src) {
+    var none = { enabled: false, group_ids: [], allow_writes: false };
+    if (String(src.auth_method || '') !== 'oauth') return Promise.resolve(none);
+    return api(sourcePath(src.id) + '/member-access')
+      .then(function (a) {
+        return {
+          enabled: !!(a && a.enabled),
+          group_ids: ((a && a.group_ids) || []).map(String),
+          allow_writes: !!(a && a.allow_writes),
+        };
+      })
+      .catch(function () { return none; });
+  }
+
   /* Open a source that already exists. What the server has becomes both the
      panel's starting state AND `editing`, the baseline save diffs against. */
   function openEdit(id) {
     // Groups first: a grant is stored as an id, and a chip reading
     // "f3a1c2…" is not access an admin can check at a glance.
     return loadGroups()
-      .then(function () { return api(SOURCES_API + '/' + encodeURIComponent(id)); })
+      .then(function () { return api(sourcePath(id)); })
       .then(function (src) {
+        return loadMemberAccess(src).then(function (access) { return [src, access]; });
+      })
+      .then(function (loaded) {
+        var src = loaded[0];
+        var access = loaded[1];
         var byId = {};
         (groups || []).forEach(function (g) { byId[g.id] = g.name; });
-        var granted = (src.grants || []).map(function (gid) {
-          return { id: String(gid), name: byId[String(gid)] || String(gid) };
+        var grantIds = (src.grants || []).map(String);
+        access.group_ids.forEach(function (gid) {
+          if (grantIds.indexOf(gid) < 0) grantIds.push(gid);
+        });
+        var granted = grantIds.map(function (gid) {
+          return { id: gid, name: byId[gid] || gid };
         });
         draft = newDraft();
         draft.name = String(src.name || '');
@@ -1377,6 +1612,8 @@
           groups: granted,
           url: String(src.url || ''),
           partialGroups: (src.partial_grants || []).map(String),
+          memberAccess: access,
+          hasOAuthClient: !!src.oauth_client,
         };
         savedId = editing.id;
         render();

@@ -21,9 +21,10 @@ Authorization:
     same RBAC gate `require_resource_access(ResourceType.DATA_APP, "{slug}")`
     would apply — owner of the app, Admin, or a group grant on
     `(data_app, <slug>)`.
-  - **push** (git-receive-pack): owner or Admin only. A resource grant is
-    read access, not write access — granted analysts can pull the app's
-    source but not push to it.
+  - **push** (git-receive-pack): owner or Admin, AND holding the
+    `data_app_authoring` capability. A `(data_app, <slug>)` grant is read
+    access, not write access — granted analysts can pull the app's source but
+    not push to it.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 
-from app.auth.access import can_access, is_user_admin
+from app.auth.access import can_access, has_resource_access, is_user_admin
 from app.auth.jwt import verify_token
 from app.auth.pat_resolver import DATA_APP_GIT_SCOPE_PREFIX, resolve_token_to_user
 from app.instance_config import feature_enabled
@@ -99,6 +100,13 @@ def _is_push_request(request: Request, path: str) -> bool:
     (`.../git-receive-pack`)."""
     service = request.query_params.get("service") or ""
     return "git-receive-pack" in service or path.endswith("git-receive-pack")
+
+
+def _can_author(user: dict) -> bool:
+    """The authoring capability. One definition, in ``app.auth.access`` — this
+    router used to carry its own copy, and a second copy of an authorization
+    rule diverges eventually."""
+    return has_resource_access(user, ResourceType.DATA_APP_AUTHORING, "data_app_authoring")
 
 
 async def _data_apps_git(slug: str, path: str, request: Request):
@@ -169,7 +177,14 @@ async def _data_apps_git(slug: str, path: str, request: Request):
             # are unaffected. (agnes-reviewer-rbac on this PR.)
             if payload.get("git_write") is False:
                 return user, app_row, False
-            allowed = is_owner or admin
+            # Ownership alone is no longer enough: pushing code is authoring,
+            # and authoring is a grantable capability that an operator can
+            # withdraw. Checking it HERE — rather than only on the routes that
+            # mint the credential — is what makes a withdrawal take effect on
+            # the next push instead of whenever the 24-hour credential the
+            # owner already holds happens to expire. `can_access` short-circuits
+            # for admins, so an admin still pushes.
+            allowed = (is_owner or admin) and _can_author(user)
         else:
             allowed = is_owner or admin or can_access(user["id"], ResourceType.DATA_APP.value, slug)
         return user, app_row, allowed

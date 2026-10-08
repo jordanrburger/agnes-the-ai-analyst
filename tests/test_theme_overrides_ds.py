@@ -113,6 +113,78 @@ class TestThemeCssOverridesMapping:
         assert overrides["--error"] == "#cc3300"
         assert overrides["--ds-accent-danger-ink"] == "#cc3300"
 
+    @pytest.mark.parametrize(
+        ("primary", "ink"),
+        [
+            ("#143366", "#ffffff"),  # dark operator fill keeps white, in every theme
+            ("#0073D1", "#ffffff"),  # white already clears AA
+            ("#ffd000", "#0c1224"),  # white misses AA, the dark label clears it
+            ("rgb(20, 51, 102)", "#ffffff"),  # not plain hex: the historical white
+        ],
+    )
+    def test_operator_primary_carries_its_own_label(self, monkeypatch, primary, ink):
+        """The dark themes set a dark `--ds-primary-ink` for their lightened
+        green; an operator `theme.primary` replaces that fill in every theme,
+        so its label must follow the operator's fill, not the theme's."""
+        import app.instance_config as ic
+
+        monkeypatch.setattr(ic, "_instance_config", {"theme": {"primary": primary}})
+        assert get_theme_css_overrides()["--ds-primary-ink"] == ink
+
+    @pytest.mark.parametrize(
+        ("primary", "ink", "away"),
+        [
+            ("#ffd000", "#0c1224", "#ffffff"),  # dark label: hover lightens
+            ("#143366", "#ffffff", "#000000"),  # white label: hover darkens
+        ],
+    )
+    def test_operator_primary_without_hover_gets_a_button_hover_of_its_own(
+        self, monkeypatch, primary, ink, away
+    ):
+        """The stock hover is the theme's own green or blue, which need not
+        carry the operator's label. The derived hover is button-only:
+        `--ds-primary-dark` also colours links, so it is not touched."""
+        import app.instance_config as ic
+
+        monkeypatch.setattr(ic, "_instance_config", {"theme": {"primary": primary}})
+        overrides = get_theme_css_overrides()
+        assert overrides["--ds-primary-ink"] == ink
+        assert overrides["--ds-primary-hover"] == f"color-mix(in srgb, {primary} 90%, {away})"
+        assert "--ds-primary-dark" not in overrides
+        assert "--primary-dark" not in overrides
+
+    def test_readable_operator_hover_is_kept(self, monkeypatch):
+        import app.instance_config as ic
+
+        monkeypatch.setattr(
+            ic, "_instance_config", {"theme": {"primary": "#143366", "primary_dark": "#0f1e2d"}}
+        )
+        overrides = get_theme_css_overrides()
+        assert overrides["--ds-primary-dark"] == "#0f1e2d"
+        assert "--ds-primary-hover" not in overrides
+
+    def test_unreadable_operator_hover_is_replaced_on_the_button_only(self, monkeypatch):
+        """The label follows the resting fill; a `primary_dark` that label
+        cannot read on is replaced for the button, and kept for its other
+        consumers (links, text)."""
+        import app.instance_config as ic
+
+        monkeypatch.setattr(
+            ic, "_instance_config", {"theme": {"primary": "#ffd000", "primary_dark": "#1a1a1a"}}
+        )
+        overrides = get_theme_css_overrides()
+        assert overrides["--ds-primary-ink"] == "#0c1224"
+        assert overrides["--ds-primary-dark"] == "#1a1a1a"
+        assert overrides["--ds-primary-hover"] == "color-mix(in srgb, #ffd000 90%, #ffffff)"
+
+    def test_unmeasurable_operator_hover_is_left_as_written(self, monkeypatch):
+        import app.instance_config as ic
+
+        monkeypatch.setattr(
+            ic, "_instance_config", {"theme": {"primary": "#ffd000", "primary_dark": "rgb(0, 0, 0)"}}
+        )
+        assert "--ds-primary-hover" not in get_theme_css_overrides()
+
     def test_legacy_only_keys_have_no_ds_counterpart(self, monkeypatch):
         """`radius` and `font_primary` stay legacy-only — no single clean
         `--ds-*` token exists for either (see `THEME_CSS_VAR_MAP`)."""

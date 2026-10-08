@@ -16,10 +16,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 
-from src.db import _ensure_schema
 from tests.chat_fakes import FakeHandle, FakeWS
 
 from app.chat.config import ChatConfig
@@ -29,6 +27,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture(autouse=True)
@@ -57,8 +56,7 @@ def _make_workdir_mgr(tmp_path: Path, repo: ChatRepository) -> WorkdirManager:
 
 
 def _make_manager(tmp_path: Path) -> ChatManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()

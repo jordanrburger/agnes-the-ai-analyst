@@ -38,19 +38,6 @@ Cowork bundle settings.json points to:
     {server_url}/api/mcp/sse
 
 with header  Authorization: Bearer <PAT>  set by Claude Code.
-
-Tools available: the 29 foundation tools registered by
-``app/api/mcp/foundation_tools.py`` — server_info, catalog, collections_list,
-collection_get, collections_search, knowledge_search, collections_reingest,
-schema, describe, query, skills, chat_skills, stack_browse, stack_subscribe,
-stack_unsubscribe, store_rate, store_status, store_publish_markdown,
-documentation_api, list_contributed_skills, contribute_skill,
-delete_contributed_skill, admin_config_surface, admin_source_connections_list,
-admin_knowledge_digests_list, admin_knowledge_digest_get,
-admin_knowledge_digest_create, admin_knowledge_digest_update,
-admin_knowledge_digest_delete.
-(query_local and pull require a local analyst filesystem — not available
- in the server context.)
 """
 
 from __future__ import annotations
@@ -59,12 +46,13 @@ import contextvars
 import logging
 import os
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.api.mcp.foundation_tools import SERVER_INSTRUCTIONS, register_foundation_tools
+from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
 from app.auth.session_principal import PRINCIPAL_TYPES
+from src.mcp_tooling import surface_tool_failure_reasons
 
 logger = logging.getLogger(__name__)
 
@@ -91,13 +79,8 @@ _current_user_id: contextvars.ContextVar[str] = contextvars.ContextVar("_mcp_use
 # multiple pods can point this at the in-cluster service URL.
 _BASE = os.environ.get("AGNES_MCP_INTERNAL_URL", "http://localhost:8000").rstrip("/")
 
-mcp = FastMCP(
-    "Agnes",
-    instructions=SERVER_INSTRUCTIONS,
-    # DNS rebinding protection is redundant — _AuthMiddleware validates PAT
-    # before any request reaches FastMCP, so the protection is already in place.
-    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
-)
+mcp = MCPServer("Agnes", instructions=SERVER_INSTRUCTIONS)
+surface_tool_failure_reasons(mcp)
 
 
 def _headers() -> dict[str, str]:
@@ -110,7 +93,7 @@ def _headers() -> dict[str, str]:
 # ── tools ──────────────────────────────────────────────────────────────────────
 
 
-_FOUNDATION_TOOL_NAMES = register_foundation_tools(mcp, base_url=_BASE, headers_fn=_headers)
+_FOUNDATION_TOOL_NAMES = register_foundation_tools(mcp, base_url=_BASE, headers_fn=_headers, transport="mcp_sse")
 
 # Back-compat: bind each registered tool function onto this module's globals.
 # Existing unit tests call e.g. ``mcp_http.catalog(...)`` directly to exercise
@@ -393,4 +376,9 @@ def _register_dynamic_tools() -> None:
 def make_sse_app() -> ASGIApp:
     """Return the Agnes SSE MCP app wrapped with PAT authentication."""
     _register_dynamic_tools()
-    return _AuthMiddleware(mcp.sse_app())
+    return _AuthMiddleware(
+        mcp.sse_app(
+            transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+            max_request_body_size=MCP_MAX_REQUEST_BODY_SIZE,
+        )
+    )

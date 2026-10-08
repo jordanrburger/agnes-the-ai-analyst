@@ -1,4 +1,4 @@
-"""CLI: `agnes admin usage next-actions` — request shape and rendering, mocked client."""
+"""CLI: `agnes admin telemetry next-actions` — request shape and rendering, mocked client."""
 
 from __future__ import annotations
 
@@ -7,9 +7,9 @@ import re
 from unittest.mock import MagicMock
 
 import pytest
-from typer.testing import CliRunner
 
 import cli.commands.admin_usage as mod
+from tests._cli import CliRunner
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 

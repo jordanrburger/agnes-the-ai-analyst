@@ -66,17 +66,20 @@ def _selected_modes(html: str) -> list[str]:
 
 class TestStepTwoStillRegistersMaterialized:
     """#2572 asked for `remote` (live) here so a first connection copies
-    nothing to the server by default. It is NOT in this change, and that is
-    load-bearing rather than an oversight: the wizard always registers with a
-    `connection_id`, and a Keboola `remote` row on a named connection has no
-    working query path — the `kbc` `_remote_attach` alias is hard-coded to
-    the instance-wide `KEBOOLA_STORAGE_TOKEN` (first-writer-wins, owned by
-    the global stack) and the wizard's unscoped finish sync selects
-    `list_local()`, which excludes `remote` rows from the extractor. Flipping
-    the default would register tables that never become queryable.
+    nothing to the server by default. It is NOT in this change.
 
-    These pin the current default so the flip cannot land as a one-line edit
-    without the backend work that makes it true.
+    #2624 removed the backend blocker this docstring used to cite — a
+    Keboola `remote` row on a named connection now gets its own
+    `_remote_attach` alias and credential resolution (`connectors.keboola.
+    remote_attach`), and the bare sync sweep now folds `remote` rows into
+    its `table_configs` too, so the row does become queryable without an
+    explicit per-table trigger. The default stays `materialized` here
+    anyway: flipping it is a separate, deliberate UX decision (out of
+    scope for #2624) about what a first-run wizard should copy to the
+    server by default, not a decision this backend fix makes on its own.
+
+    These pin the current default so the flip cannot land as a one-line
+    edit without a decision to make it.
     """
 
     def test_both_call_sites_start_a_row_on_materialized(self):

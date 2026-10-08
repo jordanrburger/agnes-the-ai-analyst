@@ -29,7 +29,10 @@ git clone https://github.com/keboola/agnes-the-ai-analyst.git
 ```
 
 Outputs:
-- `agnes-deploy@<project>.iam.gserviceaccount.com` (Terraform SA with scoped roles)
+- `agnes-deploy@<project>.iam.gserviceaccount.com` (Terraform SA with scoped roles — includes
+  `roles/storage.hmacKeyAdmin`, which `artifacts_enabled = true` needs to create the Artifacts
+  HMAC key unless `artifacts_store_backend = "gcs"`; `roles/storage.admin` does not cover it. A project bootstrapped before that role was
+  added needs a one-off grant — see [Artifacts → Enabling](artifacts.md#terraform-on-gcp))
 - `gs://agnes-<project>-tfstate` (versioned, uniform bucket-level access)
 - `./agnes-deploy-<project>-key.json` (SA JSON key — store in `~/.agnes-keys/` or password manager, **not git**)
 
@@ -233,8 +236,8 @@ Two things this deliberately does *not* do: it never embeds the analyst's token
 in the prompt text (the token is written to `~/.agnes/token` in step 2 and read
 via `--token-file`), and it does not set up data-source connectors. Connectors
 are conversational and come later — an analyst asks Claude Code to "set up Jira"
-in the workspace, or lists what is available with `agnes connectors list` /
-`agnes connectors show <slug>`.
+in the workspace, or lists what is available with `agnes tools list` /
+`agnes tools show <slug>`.
 
 To verify the path end-to-end yourself, run it once on your own machine against
 the fresh instance: the run should end with `agnes diagnose` healthy, and — on a
