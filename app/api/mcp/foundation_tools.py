@@ -6031,14 +6031,17 @@ def register_foundation_tools(
     async def remember(
         content: str, origin: str = "stated", reason: str = "", replaces: str = "", scope: str = "personal"
     ) -> dict:
-        """Propose a note to remember about this user in later conversations.
+        """Remember a note about this user in later conversations.
 
         Use it for a standing preference about how this person wants answers
         (units, language, level of detail, preferred breakdowns) or for what
-        they work on (their brands, markets, products, team). The user sees
-        the proposal under your answer and decides; nothing is saved until
-        they do, so say in your answer that you proposed it. At most one
-        proposal per answer.
+        they work on (their brands, markets, products, team). What happens to
+        the note depends on the user's notebook setting, and the result's
+        ``status`` says which: ``pending`` means the user sees a proposal
+        under your answer and decides, and nothing is saved until they do;
+        ``active`` means the note is already saved and applies from their
+        next conversation, with no approval step. Tell the user what
+        ``status`` says, never the other one. At most one note per answer.
 
         Never for a fact about the data or a result, a one-off instruction
         for this task, anything secret or about another person, or anything a
@@ -6061,7 +6064,8 @@ def register_foundation_tools(
                 everyone and is not available yet.
 
         Returns ``{"ok": true, "id", "status", "replaces", "agent_id",
-        "flags"}`` (``flags`` lists the parts of the note that read as an
+        "flags", "message"}`` (``message`` states the outcome in a sentence;
+        ``flags`` lists the parts of the note that read as an
         order to the assistant rather than a fact about the user; it is empty
         for an ordinary note and never blocks the save) or
         ``{"ok": false, "code"}``. It works only inside a chat conversation
