@@ -16,11 +16,18 @@ class HeadAsGetMiddleware:
             await self.app(scope, receive, send)
             return
 
+        async def send_as_head(message: Message) -> None:
+            scope["method"] = "HEAD"
+            try:
+                await send(message)
+            finally:
+                scope["method"] = "GET"
+
         async def send_headers_only(message: Message) -> None:
             if message["type"] in ("http.response.body", "http.response.pathsend"):
-                await send({"type": "http.response.body", "body": b"", "more_body": False})
+                await send_as_head({"type": "http.response.body", "body": b"", "more_body": False})
                 raise _HeadAnswered()
-            await send(message)
+            await send_as_head(message)
 
         scope["method"] = "GET"
         try:
