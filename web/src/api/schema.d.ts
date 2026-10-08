@@ -20303,7 +20303,9 @@ export interface paths {
          *     Only your own items. Page with ``before=<next_cursor>``; ``next_cursor``
          *     is null on the last page. Each item says why you got it (``reason``)
          *     and, when there is one, where to act (``url``). ``resolved_at`` is set
-         *     once the work behind the item was handled, by you or someone else; a
+         *     once the work behind the item was handled, by you or someone else
+         *     (``resolution`` then reads "... by you" and ``resolved_by_you`` is true
+         *     when it was you); a
          *     handled item no longer counts as unread, ``unread=true`` leaves it out,
          *     and it sorts by when it was handled.
          *     ``needs_you`` is true while the item asks you to do something that is not
@@ -20346,6 +20348,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/notifications/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Inbox Seen
+         * @description Record that you have just looked at your Inbox.
+         *
+         *     Only the "new" badge on the bell moves: items stay unread and keep
+         *     waiting on you. An item that comes back after being handled counts as
+         *     new again.
+         */
+        post: operations["mark_inbox_seen_api_notifications_seen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/notifications/unread-count": {
         parameters: {
             query?: never;
@@ -20359,7 +20385,7 @@ export interface paths {
          *
          *     ``count`` is every unread, unhandled notification. ``needs_you`` is how
          *     many items still wait on you, read or not, and ``needs_you_new`` how many
-         *     of those changed since you last looked. ``updates_unread`` counts unread
+         *     of those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread
          *     items that ask nothing of you.
          */
         get: operations["unread_count_api_notifications_unread_count_get"];
@@ -38661,6 +38687,11 @@ export interface components {
             resolution?: string | null;
             /** Resolved At */
             resolved_at?: string | null;
+            /**
+             * Resolved By You
+             * @default false
+             */
+            resolved_by_you: boolean;
             /** Target Id */
             target_id?: string | null;
             /** Target Type */
@@ -82926,6 +82957,49 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MarkedAllRead"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_inbox_seen_api_notifications_seen_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

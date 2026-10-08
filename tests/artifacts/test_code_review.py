@@ -537,7 +537,7 @@ def test_an_admin_revoke_tells_the_owner_and_closes_the_older_hold(env, monkeypa
     svc, _jobs, notes = env
     resolved: list[tuple] = []
     monkeypatch.setattr(
-        "app.notifications.resolve_notifications", lambda key, outcome=None: resolved.append((key, outcome))
+        "app.notifications.resolve_notifications", lambda key, outcome=None, *, by_user_id=None: resolved.append((key, outcome))
     )
     _model(monkeypatch, _FakeModel({"verdict": "reject", "findings": []}))
     pub = _viewer_artifact(svc, SAFE)
