@@ -195,6 +195,22 @@ STATE_CASES = [
     ),
     (
         {
+            "devin_verdict": DevinVerdict("security", "f" * 40, _at(2)),
+            "approved_at": _at(25),
+            "review_decision": "REVIEW_REQUIRED",
+        },
+        30,
+        State.DEVIN_SECURITY_VERDICT,
+        Verdict.ESCALATE,
+    ),
+    (
+        {"checks": (Check("test", "IN_PROGRESS", _at(1), None), Check("docker-build", "IN_PROGRESS", _at(59), None))},
+        62,
+        State.CI_PENDING,
+        Verdict.ESCALATE,
+    ),
+    (
+        {
             "devin_verdict": DevinVerdict("issues", "f" * 40, _at(2)),
             "threads": (dataclasses.replace(_devin_thread(), review_commit="f" * 40),),
             "review_decision": "REVIEW_REQUIRED",
@@ -322,3 +338,21 @@ def test_parse_reads_the_latest_devin_verdict_and_the_approval_after_it():
     assert signals.devin_verdict is not None and signals.devin_verdict.kind == "issues"
     assert signals.approved_at is not None and signals.approved_at > signals.devin_verdict.at
     assert signals.unanswered_devin_verdict is None
+
+
+def test_a_merged_pr_with_more_than_a_page_of_threads_is_still_done(monkeypatch):
+    raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
+    raw.update(state="MERGED", closedAt="2026-10-08T12:00:00Z")
+    raw["reviewThreads"]["pageInfo"]["hasNextPage"] = True
+    _fake_gh(monkeypatch, {"graphql": {"data": {"repository": {"pullRequest": raw}}}})
+    assert classify(collect("o/r", 3643), now=datetime(2026, 10, 8, 13, 0, tzinfo=UTC)).state == State.MERGED
+
+
+def test_a_retry_hidden_behind_a_full_page_of_newer_comments_refuses_to_classify():
+    raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
+    raw["comments"] = {
+        "pageInfo": {"hasPreviousPage": True},
+        "nodes": [{"body": "a comment", "createdAt": "2026-10-08T11:00:00Z"}],
+    }
+    with pytest.raises(SignalsUnavailable):
+        parse_signals(raw, pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC), bridge_last_run_at=None)

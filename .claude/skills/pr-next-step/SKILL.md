@@ -25,7 +25,8 @@ It reads every signal below with `gh`, picks the first matching rule, and
 prints `WAIT (until HH:MM UTC)`, `ACT`, `ESCALATE` or `DONE` with the next
 step. Do what it says. When it says WAIT, check again at the deadline it
 printed, not sooner in a loop; when the deadline passes, the same command
-returns ESCALATE. It never answers WAIT from data it could not read: a failed
+returns that state's overdue verdict: ESCALATE, except `devin-not-started`,
+which turns ACT (ask Devin once) and then escalates as `devin-retried`. It never answers WAIT from data it could not read: a failed
 `gh` call, an unknown PR number, more than 100 threads or checks, or an open
 PR's head whose push it cannot find is `ESCALATE [signals-unavailable]` (exit
 code 2). A merged or closed PR is answered from the PR alone, so a deleted
@@ -56,9 +57,9 @@ could wait for.
 | `devin-findings-open` | ACT | an unresolved thread opened by Devin whose last comment is Devin's | Fix the finding and push, or reply why no change is needed. **Never resolve a Devin thread yourself.** |
 | `devin-reply-unanswered` | ESCALATE | an unresolved Devin thread whose last comment is not Devin's | Devin never answers a reply. Ask a teammate on the PR to read your reply and resolve the thread if they agree. |
 | `devin-thread-self-resolved` | ESCALATE | a Devin thread resolved by the PR author (or by an unknown account) | A thread you resolved yourself is not a review. Ask a teammate to read it and confirm; do not arm auto-merge until they have. |
-| `devin-security-verdict` | ESCALATE | Devin's latest verdict says `Devin Review: N security issue`, and no approval came after it | The bridge never approves on a security verdict, and resolving threads does not clear it. Ask a teammate to review the fix and approve. |
-| `devin-verdict-unthreaded` | ESCALATE | Devin's latest verdict lists issues, no Devin thread comes from a review at that commit, and no approval came after it | The findings are not where the thread rules can see them. Read the review, fix and push, or ask a teammate to review and approve. |
-| `ci-pending` | WAIT 60 min | required `test` or `docker-build` not finished | Wait. `test` takes 6–29 min; shards time out at 45. The 60 min count from the newest start of a pending required check, so a re-run gets its own hour. After that: escalate (a run parked in `queued` or `action_required` needs a maintainer). |
+| `devin-security-verdict` | ESCALATE | Devin's latest verdict says `Devin Review: N security issue`, and no current approval came after it | The bridge never approves on a security verdict, and resolving threads does not clear it. Ask a teammate to review the fix and approve. |
+| `devin-verdict-unthreaded` | ESCALATE | Devin's latest verdict lists issues, no Devin thread comes from a review at that commit, and no current approval came after it | The findings are not where the thread rules can see them. Read the review, fix and push, or ask a teammate to review and approve. |
+| `ci-pending` | WAIT 60 min | required `test` or `docker-build` not finished | Wait. `test` takes 6–29 min; shards time out at 45. The 60 min count from each pending required check's own start (from the push before it starts), so a re-run gets its own hour and a stalled check is not hidden by one that started later. After that: escalate (a run parked in `queued` or `action_required` needs a maintainer). |
 | `bridge-stalled` | ESCALATE | not approved and the bridge's newest scheduled run is over 30 min old | The bridge is a 10-minute cron; it has stopped. Tell the human you work for. |
 | `awaiting-approval` | WAIT 30 min | Devin done, its threads settled, not yet approved | The bridge approves on its next poll (seen: 8–19 min). After 30 min: read its log for your PR (below), then escalate. |
 | `auto-merge-off` | ACT | approved, Devin done, required checks green, auto-merge not armed | `gh pr merge <N> --merge --auto`. |

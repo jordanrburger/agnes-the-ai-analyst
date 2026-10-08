@@ -159,10 +159,9 @@ class Signals:
         return tuple(name for name in REQUIRED_CHECKS if name not in done)
 
     @property
-    def ci_running_since(self) -> datetime:
-        pending = set(self.required_pending)
-        stamps = [c.started_at for c in self.checks if c.name in pending and c.started_at]
-        return max([self.pushed_at, *stamps])
+    def ci_deadline(self) -> datetime:
+        started = {c.name: c.started_at for c in self.checks if c.started_at}
+        return min((started.get(name) or self.pushed_at) + CI_TIMEOUT for name in self.required_pending)
 
     @property
     def devin_retried_at(self) -> datetime | None:
@@ -174,7 +173,7 @@ class Signals:
         verdict = self.devin_verdict
         if verdict is None or verdict.kind == "clean":
             return None
-        if self.approved_at is not None and self.approved_at > verdict.at:
+        if self.review_decision == "APPROVED" and self.approved_at is not None and self.approved_at > verdict.at:
             return None
         return verdict
 
@@ -389,8 +388,8 @@ RULES: tuple[Rule, ...] = (
         Verdict.WAIT,
         lambda s, now: bool(s.required_pending),
         "Required checks not finished: {pending}. Wait.",
-        deadline=lambda s: s.ci_running_since + CI_TIMEOUT,
-        escalation="Required checks {pending} unfinished 60 minutes after they started. Look at gh pr checks {n}; a run "
+        deadline=lambda s: s.ci_deadline,
+        escalation="A required check of {pending} is unfinished 60 minutes after it started. Look at gh pr checks {n}; a run "
         "stuck in queued or action_required needs a maintainer. " + TELL + "'CI is stuck on PR #{n}.'",
     ),
     Rule(
@@ -495,7 +494,7 @@ query($owner: String!, $name: String!, $number: Int!) {
         }
       }
       reviews(last: 100) { nodes { author { login } state body submittedAt commit { oid } } }
-      comments(last: 50) { nodes { body createdAt } }
+      comments(last: 100) { pageInfo { hasPreviousPage } nodes { body createdAt } }
       timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
         nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } }
       }
@@ -576,9 +575,14 @@ def parse_signals(pr: dict, *, pushed_at: datetime, bridge_last_run_at: datetime
     last_removal = Removal(removals[-1]["reason"], _ts_required(removals[-1]["createdAt"])) if removals else None
     reviews = pr["reviews"]["nodes"]
     approvals = [_ts_required(r["submittedAt"]) for r in reviews if r["state"] == "APPROVED" and r.get("submittedAt")]
+    comments = pr["comments"]
+    if comments["pageInfo"]["hasPreviousPage"] and (
+        not comments["nodes"] or _ts_required(comments["nodes"][0]["createdAt"]) >= pushed_at
+    ):
+        raise SignalsUnavailable("more than 100 comments since the last push; look for '/devin review' by hand")
     retries = [
         _ts_required(c["createdAt"])
-        for c in pr["comments"]["nodes"]
+        for c in comments["nodes"]
         if (c.get("body") or "").strip().startswith(DEVIN_RETRY_COMMAND)
     ]
     threads = tuple(
@@ -611,6 +615,26 @@ def parse_signals(pr: dict, *, pushed_at: datetime, bridge_last_run_at: datetime
         devin_verdict=_devin_verdict(reviews),
         devin_retry_at=max(retries, default=None),
         approved_at=max(approvals, default=None),
+    )
+
+
+def terminal_signals(pr: dict) -> Signals:
+    return Signals(
+        number=pr["number"],
+        state=pr["state"],
+        is_draft=pr["isDraft"],
+        author=_login(pr["author"]) or "",
+        head_sha=pr["headRefOid"],
+        pushed_at=_ts_required(pr["closedAt"]),
+        mergeable=pr["mergeable"],
+        review_decision=pr.get("reviewDecision"),
+        auto_merge_since=None,
+        queued_since=None,
+        last_removal=None,
+        checks=(),
+        devin_status=None,
+        threads=(),
+        bridge_last_run_at=None,
     )
 
 
@@ -648,7 +672,7 @@ def collect(repo: str, number: int) -> Signals:
     if pr is None:
         raise SignalsUnavailable(f"no pull request #{number} in {repo}")
     if pr["state"] != "OPEN":
-        return parse_signals(pr, pushed_at=_ts_required(pr["closedAt"]), bridge_last_run_at=None)
+        return terminal_signals(pr)
     activity = json.loads(_gh("api", f"repos/{repo}/activity?ref=refs/heads/{pr['headRefName']}&per_page=30"))
     pushed_at = pushed_at_of(activity, pr["headRefOid"])
     runs = json.loads(

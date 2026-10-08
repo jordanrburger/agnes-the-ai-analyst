@@ -776,6 +776,9 @@
   ]
  },
  "comments": {
+  "pageInfo": {
+   "hasPreviousPage": false
+  },
   "nodes": [
    {
     "body": "/devin review",
