@@ -357,6 +357,39 @@ def test_list_rows_carry_the_shared_sharing_badge(web_client, owner_headers, fak
     assert "js/components/share_dialog.js" in text
 
 
+def _stub_covers(monkeypatch):
+    import sys
+    import types
+
+    def cover_fields(row):
+        return {"cover_source": "author", "cover_url": f"/api/artifacts/{row['id']}/cover?h=abc"}
+
+    monkeypatch.setitem(sys.modules, "src.artifacts.covers", types.SimpleNamespace(cover_fields=cover_fields))
+
+
+def test_list_page_offers_a_list_tiles_toggle(web_client, owner_headers, fake_service, monkeypatch):
+    _stub_covers(monkeypatch)
+    _make_pub(fake_service, "Toggle doc")
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert 'aria-label="Layout"' in text
+    assert 'data-art-layout-btn="list"' in text and 'data-art-layout-btn="tiles"' in text
+    assert 'aria-pressed="true"' in text
+    assert "agnes.artifacts.layout" in text
+
+
+def test_list_page_renders_a_cover_tile_per_row(web_client, owner_headers, fake_service, monkeypatch):
+    _stub_covers(monkeypatch)
+    pub = _make_pub(fake_service, "Tile doc")
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert 'class="art-tiles"' in text
+    assert f'src="/api/artifacts/{pub["id"]}/cover?h=abc"' in text
+    assert 'alt="Tile doc"' in text
+    assert 'loading="lazy"' in text
+    assert 'class="art-tile__title"' in text
+    assert 'data-cover-source="author"' in text
+    assert 'class="data-table-wrap art-rows-wrap"' in text
+
+
 def test_new_artifact_dialog_uses_design_system_components(web_client, owner_headers):
     """The three things the PO named: a raw file input, an unstyled mode
     toggle, and native selects."""
