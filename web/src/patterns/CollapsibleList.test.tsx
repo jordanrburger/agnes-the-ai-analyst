@@ -94,4 +94,18 @@ describe('CollapsibleList', () => {
     await user.click(screen.getByRole('button', { name: 'Errors' }))
     expect(within(list()).getByText('0')).toBeVisible()
   })
+
+  it('renders an item whose detail is false or empty as plain text', () => {
+    render(
+      <CollapsibleList
+        label="Releases"
+        items={[
+          { id: 'a', summary: 'Status', detail: false },
+          { id: 'b', summary: 'Notes', detail: '' },
+        ]}
+      />,
+    )
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(within(list()).getAllByRole('listitem')).toHaveLength(2)
+  })
 })
