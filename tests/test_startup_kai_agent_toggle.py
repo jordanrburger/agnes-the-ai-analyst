@@ -871,11 +871,34 @@ def test_rendered_engine_boot_writes_the_vault_e2b_key_before_the_pull():
     assert export < sync < pull
     assert 'KAI_SANDBOX_BACKEND="e2b"' in rendered[export:sync]
     fallback = rendered.index(
-        'printf \'%s\\n\' "# BEGIN agnes-vault-e2b-key" "E2B_API_KEY=not-configured" '
+        'printf \'\\n%s\\n\' "# BEGIN agnes-vault-e2b-key" "E2B_API_KEY=not-configured" '
         '"# END agnes-vault-e2b-key" >> "$KAI_DIR/.env"'
     )
     assert sync < fallback < pull
     assert '|| { echo "WARN: could not write the kai-agent E2B key from the vault"' in rendered[sync:fallback]
+
+
+def test_the_placeholder_fallback_keeps_an_env_file_without_a_trailing_newline_intact(tmp_path):
+    rendered = _render_engine(kai_sandbox_backend="e2b")
+    start = rendered.index("printf '\\n%s\\n' \"# BEGIN agnes-vault-e2b-key\"")
+    line = rendered[start : rendered.index("\n", start)].split(" >> ", 1)[0]
+    env_file = tmp_path / ".env"
+    env_file.write_text("A=1\nSANDBOX_BACKEND_DEFAULT=e2b")
+    proc = subprocess.run(
+        [shutil.which("bash"), "-c", f'KAI_DIR="{tmp_path}"; {line} >> "$KAI_DIR/.env"'],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert env_file.read_text().splitlines() == [
+        "A=1",
+        "SANDBOX_BACKEND_DEFAULT=e2b",
+        "",
+        "# BEGIN agnes-vault-e2b-key",
+        "E2B_API_KEY=not-configured",
+        "# END agnes-vault-e2b-key",
+    ]
 
 
 def test_rendered_engine_boot_records_the_sandbox_backend_in_the_app_env():

@@ -1407,7 +1407,10 @@ the old team lose it. Without a key, the boot writes the placeholder
 sandbox turn fails until a key is entered and applied. The boot writes the same
 placeholder when it cannot read the vault or the image has no sync helper; if
 E2B sandbox turns fail after a reboot while Server config shows the key as set,
-run the apply command again. The
+run the apply command again. The vault key requires the Postgres app-state
+backend (the module's `postgres_image`): on a DuckDB-backed instance the
+in-container CLI cannot open the database while the app holds it, so `apply` and
+the boot read fail and the engine runs with the placeholder. The
 `kai_agent_e2b_key_secret`
 module input is retired; a non-empty value fails the plan.
 
