@@ -145,11 +145,11 @@ default off) gives DuckDB a local view.
 
 ### Remote table support (`_remote_attach`)
 
-Moved to [`.claude/rules/remote-table-support.md`](.claude/rules/remote-table-support.md); Claude Code loads it when you touch `src/remote_attach*.py`, `src/sync_state_key.py`, `src/remote_engines.py`, `src/orchestrator.py`, `src/remote_extension_prewarm.py`, `src/repositories/table_registry*.py`, `connectors/*/extract_init.py`, `connectors/bigquery/extractor.py`, `src/db.py`, `src/orchestrator_security.py`, `src/ducklake_session.py`, `connectors/*/attach.py`, `connectors/*/remote_attach.py`.
+Moved to [`.claude/rules/remote-table-support.md`](.claude/rules/remote-table-support.md); Claude Code loads it when you touch `src/remote_attach*.py`, `src/sync_state_key.py`, `src/remote_engines.py`, `src/orchestrator.py`, `src/remote_extension_prewarm.py`, `src/repositories/table_registry*.py`, `connectors/*/extract_init.py`, `connectors/bigquery/extractor.py`, `src/db.py`, `src/orchestrator_security.py`, `src/ducklake_session.py`, `connectors/*/attach.py`, `connectors/*/remote_attach.py`, `connectors/keboola/extractor.py`.
 
 ### Semantic layer (Apache Ossie documents)
 
-Moved to [`.claude/rules/semantic-layer.md`](.claude/rules/semantic-layer.md); Claude Code loads it when you touch `src/semantic/**`, `src/semantic_validation.py`, `app/api/semantic*.py`, `connectors/*/semantic*.py`.
+Moved to [`.claude/rules/semantic-layer.md`](.claude/rules/semantic-layer.md); Claude Code loads it when you touch `src/semantic/**`, `src/semantic_validation.py`, `app/api/semantic*.py`, `connectors/*/semantic*.py`, `src/repositories/semantic_models*.py`, `src/repositories/semantic_sources*.py`, `services/scheduler/__main__.py`.
 
 ### Agent profiles & agent-as-API
 
@@ -203,7 +203,7 @@ same PR** (CONTRIBUTING.md sync-map). The pages live under `app/`, not
 
 ### Session analysis (conversation facet extraction)
 
-Moved to [`.claude/rules/session-facet-analysis.md`](.claude/rules/session-facet-analysis.md); Claude Code loads it when you touch `src/session_analysis/**`, `services/session_processors/**`, `app/worker/kinds_session_*.py`, `app/api/admin_session_analysis.py`, `services/scheduler/__main__.py`.
+Moved to [`.claude/rules/session-facet-analysis.md`](.claude/rules/session-facet-analysis.md); Claude Code loads it when you touch `src/session_analysis/**`, `services/session_processors/**`, `app/worker/kinds_session_*.py`, `app/api/admin_session_analysis.py`, `services/scheduler/__main__.py`, `src/repositories/session_facets*.py`, `src/repositories/session_topics*.py`.
 
 ## Configuration
 
@@ -565,7 +565,7 @@ HTML dashboard pages use the design-system **page shell** (#367/#482): `{% exten
 
 ### Hosted Data Apps
 
-Moved to [`.claude/rules/hosted-data-apps.md`](.claude/rules/hosted-data-apps.md); Claude Code loads it when you touch `services/apps_runner/**`, `src/data_apps/**`, `app/api/data_apps*.py`, `app/auth/data_app_viewer.py`, `src/repositories/data_apps*.py`, `cli/commands/data_apps.py`, `app/api/mcp/foundation_tools.py`.
+Moved to [`.claude/rules/hosted-data-apps.md`](.claude/rules/hosted-data-apps.md); Claude Code loads it when you touch `services/apps_runner/**`, `src/data_apps/**`, `app/api/data_apps*.py`, `app/auth/data_app_viewer.py`, `src/repositories/data_apps*.py`, `cli/commands/data_apps.py`, `app/api/mcp/foundation_tools.py`, `services/scheduler/__main__.py`.
 
 ### Artifacts
 
@@ -600,7 +600,7 @@ fails a repository call that bypasses the service.
 
 ### LLM cost accounting (`src/llm_pricing.py`)
 
-Moved to [`.claude/rules/llm-cost-accounting.md`](.claude/rules/llm-cost-accounting.md); Claude Code loads it when you touch `src/llm_pricing.py`, `src/observability/**`, `app/chat/**`, `src/chat_cost.py`, `app/services/usage_stats.py`, `app/api/admin_sessions.py`, `app/api/broker.py`.
+Moved to [`.claude/rules/llm-cost-accounting.md`](.claude/rules/llm-cost-accounting.md); Claude Code loads it when you touch `src/llm_pricing.py`, `src/observability/**`, `app/chat/**`, `src/chat_cost.py`, `app/services/usage_stats.py`, `app/api/admin_sessions.py`, `app/api/broker.py`, `app/api/admin_usage.py`, `app/api/broker_agent_policy.py`, `src/repositories/llm_calls*.py`.
 
 ### Config Loading
 1. `config/loader.py` loads `instance.yaml`.
