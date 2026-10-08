@@ -129,24 +129,31 @@ def _running_in_ci() -> bool:
     return os.environ.get("CI", "").strip().lower() in {"1", "true", "yes"}
 
 
-def _broad_local_run(config: pytest.Config) -> str | None:
-    lane = config.getoption("--lane")
-    if lane == "fast":
-        return "--lane fast keeps tens of thousands of tests"
-    if lane == "impacted":
-        files, reason = _impacted_files(config)
-        if files is None:
-            return f"--lane impacted cannot target this diff ({reason}) and would fall back to the fast lane"
-        return None
-    if config.getoption("--shard-files") is not None:
-        return None
+def _whole_suite_arg(config: pytest.Config) -> str | None:
     root = config.rootpath.resolve()
     whole_suite = {root, root / "tests", root / "connectors"}
     invoked_from = Path(config.invocation_params.dir)
     for arg in config.args:
         if (invoked_from / arg.split("::")[0]).resolve() in whole_suite:
-            return f"`{arg}` collects the whole suite"
+            return arg
     return None
+
+
+def _broad_local_run(config: pytest.Config) -> str | None:
+    if config.getoption("--shard-files") is not None or config.getoption("keyword"):
+        return None
+    arg = _whole_suite_arg(config)
+    if arg is None:
+        return None
+    lane = config.getoption("--lane")
+    if lane == "impacted":
+        files, reason = _impacted_files(config)
+        if files is None:
+            return f"--lane impacted cannot target this diff ({reason}) and would fall back to the fast lane"
+        return None
+    if lane == "fast":
+        return "--lane fast keeps tens of thousands of tests"
+    return f"`{arg}` collects the whole suite"
 
 
 def pytest_configure(config: pytest.Config) -> None:

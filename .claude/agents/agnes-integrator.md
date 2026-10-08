@@ -34,9 +34,8 @@ commit per task), passed by the parent.
    Do NOT force a resolution you are unsure about.
 5. **Verify.** After integration, run `.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`
    once for the integrated diff. Report the result and the lane line it printed;
-   if the diff is too broad to target, report that stop instead of overriding it. The full suite runs in CI on the push — reach for
-   it locally only if integration touched a merge magnet (`src/db.py`,
-   `tests/conftest.py`, `app/main.py`).
+   if the diff is too broad to target, report that stop instead of overriding it.
+   CI runs the full suite for such a diff, merge magnets included.
 
 ## Output
 

@@ -329,6 +329,7 @@ class _InvocationConfig(_LaneConfig):
         super().__init__(lane, root)
         self.options["--broad-local"] = broad_local
         self.options["collectonly"] = collect_only
+        self.options["keyword"] = ""
         self.args = args
         self.invocation_params = pytest.Config.InvocationParams(args=args, plugins=None, dir=root)
 
@@ -379,6 +380,24 @@ class TestBroadLocalRunIsRefused:
         monkeypatch.setenv("CI", "true")
         root_conftest.pytest_configure(_InvocationConfig("fast", root, ["tests/"]))
 
+    @pytest.mark.parametrize("lane", ["fast", "full"])
+    def test_a_keyword_filter_is_allowed(self, root, lane):
+        config = _InvocationConfig(lane, root, ["tests/"])
+        config.options["keyword"] = "slack"
+        root_conftest.pytest_configure(config)
+
+    @pytest.mark.parametrize("lane", ["fast", "impacted"])
+    def test_a_lane_over_named_files_is_allowed(self, root, monkeypatch, lane):
+        monkeypatch.setattr(root_conftest, "_impacted_files", lambda config: (None, "too broad"))
+        root_conftest.pytest_configure(_InvocationConfig(lane, root, ["tests/test_x.py", "tests/db_pg"]))
+
+    @pytest.mark.parametrize("lane", ["fast", "impacted"])
+    def test_a_lane_over_a_shard_list_is_allowed(self, root, monkeypatch, lane):
+        monkeypatch.setattr(root_conftest, "_impacted_files", lambda config: (None, "too broad"))
+        config = _InvocationConfig(lane, root, ["tests/", "connectors/"])
+        config.options["--shard-files"] = "shard.txt"
+        root_conftest.pytest_configure(config)
+
     def test_a_shard_list_is_allowed(self, root):
         config = _InvocationConfig("full", root, ["tests/", "connectors/"])
         config.options["--shard-files"] = "shard.txt"
@@ -387,6 +406,7 @@ class TestBroadLocalRunIsRefused:
 
 _AGENT_INSTRUCTION_FILES = [
     REPO_ROOT / "CLAUDE.md",
+    REPO_ROOT / "README.md",
     REPO_ROOT / "CONTRIBUTING.md",
     REPO_ROOT / "REVIEW.md",
     *sorted((REPO_ROOT / ".claude").rglob("*.md")),
