@@ -4183,7 +4183,7 @@ function formatToolCall(tc) {
   // Both the verb and the raw id: the DOM keeps the id in a tooltip, but the
   // markdown export has no tooltip — the copied record must still name which
   // tool actually ran, or the one artifact handed to a debugger goes vague.
-  return { label: _toolLabel(tc.tool, tc.args), tool: tc.tool, argsJson: JSON.stringify(tc.args ?? {}, null, 2) };
+  return { label: _toolLabel(tc.tool, tc.args), tool: tc.tool, argsJson: JSON.stringify(_maskSecretHeaders(tc.args ?? {}), null, 2) };
 }
 
 /** Markdown transcript of one conversation. ``title`` must be captured by the
@@ -9912,6 +9912,55 @@ const _TOOL_RESULT_PREVIEW_ROWS = 5;
 const _TOOL_RESULT_TEXT_PREVIEW_CHARS = 280;
 const _TOOL_JSON_PREVIEW_CHARS = 4000;
 
+const _HEADER_CONTAINER_RE = /headers$/i;
+const _SENSITIVE_HEADER_RE = /(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature)($|[-_])/i;
+const _MASKED_HEADER_VALUE = "••••••••";
+
+function _maskHeaderMap(headers) {
+  let out = headers;
+  for (const [name, value] of Object.entries(headers)) {
+    if (!_SENSITIVE_HEADER_RE.test(name) || value == null || value === "") continue;
+    if (out === headers) out = { ...headers };
+    out[name] = _MASKED_HEADER_VALUE;
+  }
+  return out;
+}
+
+function _maskSecretHeaders(value) {
+  if (typeof value === "string") {
+    const head = value.trimStart()[0];
+    if (head !== "{" && head !== "[") return value;
+    let parsed;
+    try {
+      parsed = JSON.parse(value);
+    } catch (_e) {
+      return value;
+    }
+    const masked = _maskSecretHeaders(parsed);
+    return masked === parsed ? value : JSON.stringify(masked, null, 2);
+  }
+  if (Array.isArray(value)) {
+    let out = value;
+    value.forEach((item, i) => {
+      const next = _maskSecretHeaders(item);
+      if (next === item) return;
+      if (out === value) out = value.slice();
+      out[i] = next;
+    });
+    return out;
+  }
+  if (!value || typeof value !== "object") return value;
+  let out = value;
+  for (const [key, item] of Object.entries(value)) {
+    const isHeaderMap = _HEADER_CONTAINER_RE.test(key) && item && typeof item === "object" && !Array.isArray(item);
+    const next = isHeaderMap ? _maskHeaderMap(item) : _maskSecretHeaders(item);
+    if (next === item) continue;
+    if (out === value) out = { ...value };
+    out[key] = next;
+  }
+  return out;
+}
+
 /** A labeled, syntax-highlighted JSON block for a card body. `language-json`
  *  pins hljs's detection — auto-detect misreads short payloads — and the
  *  shared enhanceCodeBlocks pass adds the dark chrome + copy button.
@@ -9997,6 +10046,7 @@ const _ARG_LANGUAGES = { command: ["Command", "bash"], sql: ["SQL", "sql"] };
  *  was passed is dropped from the record; a call with no language arg is
  *  entirely unchanged. Still one click total either way — no nested toggle. */
 function _argsPanels(args) {
+  args = _maskSecretHeaders(args);
   const panels = [];
   const rest = { ...args };
   for (const [key, [label, language]] of Object.entries(_ARG_LANGUAGES)) {
@@ -10213,7 +10263,7 @@ function renderApprovalRequest(frame) {
       // pretty-printed. Anything unparsable — a shell command from the
       // native runner, a truncated payload — renders verbatim.
       const parsed = JSON.parse(cmdText);
-      if (parsed && typeof parsed === "object") cmdText = JSON.stringify(parsed, null, 2);
+      if (parsed && typeof parsed === "object") cmdText = JSON.stringify(_maskSecretHeaders(parsed), null, 2);
     } catch {
       /* not JSON — keep as-is */
     }
@@ -11431,6 +11481,7 @@ const _CONSOLE_TABLE_RE = /[\u2500-\u257F]/;
  */
 function _renderToolResultPreview(result, toolName, isError) {
   if (result == null || result === "") return null;
+  result = _maskSecretHeaders(result);
 
   if (_isClaimsTool(toolName)) {
     const preview = _renderFactClaimsPreview(_asToolResultObject(result));
