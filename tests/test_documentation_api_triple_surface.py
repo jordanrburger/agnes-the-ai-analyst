@@ -336,6 +336,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/agents/{slug}/runs/{run_id}/transcript": ("agent run show", "agent_run_transcript"),
     # External outcomes (autonomous-coding-agents design §G).
     "/api/v1/agents/{slug}/runs/{run_id}/outcome": ("agent run outcome", "agent_run_report_outcome"),
+    "/api/v1/agent-runs/{run_id}/cancel": ("agent run cancel", "agent_run_cancel"),
     "/api/v1/agent-runs/attention": ("agent runs", "agent_attention"),
     # Owner-wide schedule listing (agent activity view). `agnes agent schedule
     # list` with no slug is the CLI half — the command-UX standard's

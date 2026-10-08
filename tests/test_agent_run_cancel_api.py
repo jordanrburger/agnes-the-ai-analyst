@@ -1,0 +1,71 @@
+from __future__ import annotations
+
+import pytest
+
+from app.api import agent_runtime
+
+
+@pytest.mark.parametrize(
+    ("run", "caller", "admin", "basis"),
+    [
+        ({"owner_user_id": "o", "triggered_by_user_id": "s"}, "s", False, "starter"),
+        ({"owner_user_id": "o", "triggered_by_user_id": None}, "o", False, "owner"),
+        ({"owner_user_id": "o", "triggered_by_user_id": "o"}, "o", False, "starter"),
+        ({"owner_user_id": "o", "triggered_by_user_id": "s"}, "o", False, None),
+        ({"owner_user_id": "o", "triggered_by_user_id": "s"}, "x", False, None),
+        ({"owner_user_id": "o", "triggered_by_user_id": "s"}, "x", True, "admin"),
+    ],
+)
+def test_only_the_starter_the_owner_on_their_own_authority_or_an_admin_may_cancel(run, caller, admin, basis):
+    assert agent_runtime._cancel_basis(run, caller, admin) == basis
+
+
+class _Wallet:
+    def __init__(self, rows):
+        self.rows = rows
+        self.asked: list[tuple] = []
+
+    def turn_exposure(self, session_id, turn_id):
+        self.asked.append((session_id, turn_id))
+        return self.rows
+
+
+_ROWS = [
+    {"state": "settled", "funding_user_id": "f", "count": 2, "amount_atomic": 1_500_000},
+    {"state": "signed", "funding_user_id": "f", "count": 1, "amount_atomic": 250_000},
+    {"state": "reserved", "funding_user_id": "f", "count": 1, "amount_atomic": 100_000},
+    {"state": "released", "funding_user_id": "f", "count": 3, "amount_atomic": 300_000},
+    {"state": "refused", "funding_user_id": "f", "count": 1, "amount_atomic": 0},
+]
+_RUN = {"session_id": "chat_1", "turn_id": "turn_1"}
+
+
+def test_the_funding_user_sees_amounts_split_into_paid_exposure_reserved_and_refused(monkeypatch):
+    wallet = _Wallet(_ROWS)
+    monkeypatch.setattr(agent_runtime, "wallet_repo", lambda: wallet)
+    payments = agent_runtime._run_payments(_RUN, "f", False)
+    assert wallet.asked == [("chat_1", "turn_1")]
+    assert payments["amounts_visible"] is True
+    assert payments["paid"]["count"] == 2 and payments["paid"]["amount_usd"] is not None
+    assert payments["remaining_exposure"]["count"] == 1
+    assert payments["reserved"]["count"] == 1
+    assert payments["refused"] == 4
+
+
+def test_anyone_but_the_funding_user_or_an_admin_sees_counts_only(monkeypatch):
+    monkeypatch.setattr(agent_runtime, "wallet_repo", lambda: _Wallet(_ROWS))
+    starter = agent_runtime._run_payments(_RUN, "someone_else", False)
+    assert starter["amounts_visible"] is False
+    assert all(starter[k]["amount_usd"] is None for k in ("paid", "remaining_exposure", "reserved"))
+    assert starter["paid"]["count"] == 2
+    admin = agent_runtime._run_payments(_RUN, "someone_else", True)
+    assert admin["amounts_visible"] is True
+    assert admin["paid"]["amount_usd"] == agent_runtime.atomic_to_usd(1_500_000)
+
+
+def test_a_run_that_never_reached_a_turn_bought_nothing(monkeypatch):
+    wallet = _Wallet(_ROWS)
+    monkeypatch.setattr(agent_runtime, "wallet_repo", lambda: wallet)
+    payments = agent_runtime._run_payments({"session_id": None, "turn_id": None}, "x", False)
+    assert wallet.asked == []
+    assert payments["paid"]["count"] == 0 and payments["refused"] == 0
