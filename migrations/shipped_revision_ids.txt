@@ -294,3 +294,4 @@
 0226_notifications_resolved_by
 0227_notification_inbox_seen
 0228_rewrite_inbox_row_wording
+0229_resolve_stuck_requests
