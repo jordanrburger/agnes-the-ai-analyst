@@ -1,6 +1,6 @@
 import { Button, Label, Popover, Select, Switch, Tooltip, type SelectItem } from '@keboola/design'
 import { CheckCheck, SlidersHorizontal, Trash2 } from '@keboola/design/icons'
-import { useId, useState, type CSSProperties, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   defaultInboxDisplay,
   groupingsFor,
@@ -15,7 +15,7 @@ import type { InboxTab } from './inboxSearch'
 
 const ORDERING_ITEMS: SelectItem[] = ORDERINGS.map((o) => ({ value: o.value, label: o.label }))
 
-export const COMPACT_WIDTH = 380
+const HEADER_GAP = 8
 
 const VISUALLY_HIDDEN: CSSProperties = {
   position: 'absolute',
@@ -243,8 +243,32 @@ export function InboxToolbar({
 }: InboxToolbarProps) {
   const [row, setRow] = useState<HTMLElement | null>(null)
   const rowWidth = useElementWidth(row)
+  const titleEl = useRef<HTMLHeadingElement>(null)
+  const tabsEl = useRef<HTMLDivElement>(null)
+  const actionsEl = useRef<HTMLDivElement>(null)
+  const titleWidth = useRef(0)
+  const [hideTitle, setHideTitle] = useState(false)
+  useLayoutEffect(() => {
+    if (phone || !row || rowWidth === 0 || !tabsEl.current || !actionsEl.current) {
+      setHideTitle(false)
+      return
+    }
+    if (titleWidth.current === 0 && titleEl.current && !hideTitle)
+      titleWidth.current = titleEl.current.getBoundingClientRect().width
+    const style = getComputedStyle(row)
+    const inner =
+      rowWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
+    const needed =
+      titleWidth.current +
+      HEADER_GAP +
+      tabsEl.current.getBoundingClientRect().width +
+      HEADER_GAP +
+      actionsEl.current.getBoundingClientRect().width
+    setHideTitle(needed > inner)
+  }, [phone, row, rowWidth, hideTitle, tab, needsYouCount, updatesCount, showDeleteRead])
   const tabs = (
     <div
+      ref={tabsEl}
       role="tablist"
       aria-label="Inbox sections"
       style={{ display: 'flex', gap: 2, flex: '0 0 auto', whiteSpace: 'nowrap' }}
@@ -265,34 +289,37 @@ export function InboxToolbar({
       />
     </div>
   )
-  const compact = rowWidth > 0 && rowWidth < COMPACT_WIDTH
   return (
     <div style={{ borderBottom: '1px solid var(--ds-border)' }}>
       <div
         ref={setRow}
+        data-inbox-header
         style={{
           display: 'flex',
           alignItems: 'center',
           gap: 8,
           height: phone ? 52 : 48,
-          padding: '0 12px 0 18px',
+          padding: '0 18px',
           boxSizing: 'border-box',
         }}
       >
         <h1
+          ref={titleEl}
           className="tw:m-0"
           style={{
             fontSize: 15,
             fontWeight: 600,
             color: 'var(--ds-text-primary)',
             flex: '0 0 auto',
-            ...(compact && !phone ? VISUALLY_HIDDEN : {}),
+            ...(hideTitle && !phone ? VISUALLY_HIDDEN : {}),
           }}
         >
           Inbox
         </h1>
         {!phone && tabs}
         <div
+          ref={actionsEl}
+          data-header-actions
           style={{
             marginLeft: 'auto',
             display: 'flex',
