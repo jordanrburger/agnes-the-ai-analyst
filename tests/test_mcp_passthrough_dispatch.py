@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import uuid
 from collections import Counter
 from types import SimpleNamespace
@@ -59,6 +60,7 @@ def _tool(
     original_name: str = "run",
     enabled: bool = True,
     tool_id: str | None = None,
+    rate_limit_pm: int | None = None,
 ) -> str:
     tool_id = tool_id or f"{source_id}.{exposed_name}"
     tool_registry_repo().upsert(
@@ -70,6 +72,7 @@ def _tool(
         description="dispatch test",
         input_schema=schema,
         enabled=enabled,
+        rate_limit_pm=rate_limit_pm,
     )
     if group_id:
         tool_registry_repo().add_grant(tool_id, group_id)
@@ -393,3 +396,62 @@ def test_calling_reads_the_registry_a_constant_number_of_times(seeded_app):
 
     assert small == large
     assert sum(large.values()) <= 12
+
+
+def test_invalid_calls_do_not_spend_the_rate_limit(seeded_app):
+    _tool(_source(), "limited", group_id=_group_for_analyst(), rate_limit_pm=1)
+    mcp = _server()
+
+    with _upstream() as upstream:
+        for _ in range(3):
+            with pytest.raises(ToolError, match="missing required argument"):
+                _call(mcp, "limited", {})
+        assert _call(mcp, "limited", {"q": "x"}).content[0].text == "hello"
+        with pytest.raises(ToolError, match="rate limit"):
+            _call(mcp, "limited", {"q": "x"})
+
+    upstream.assert_awaited_once()
+
+
+def _pii_tool(name: str) -> None:
+    source_id = _source()
+    tool_id = _tool(source_id, name, group_id=_group_for_analyst())
+    tool_registry_repo().upsert(
+        tool_id=tool_id,
+        source_id=source_id,
+        original_name="run",
+        exposed_name=name,
+        mode=PASSTHROUGH,
+        input_schema=SCHEMA,
+        pii_fields=["email"],
+    )
+
+
+def test_an_unstructured_upstream_error_on_a_pii_tool_carries_no_upstream_text(seeded_app):
+    _pii_tool("pii_err")
+    mcp = _server()
+    failing = ToolCallResult(text="alice@example.com not found", data=None, is_error=True)
+
+    with (
+        patch("app.api.mcp.tools_generator.call_tool_async", new=AsyncMock(return_value=failing)),
+        pytest.raises(ToolError) as excinfo,
+    ):
+        _call(mcp, "pii_err", {"q": "x"})
+
+    assert "alice@example.com" not in str(excinfo.value)
+
+
+def test_a_structured_upstream_error_on_a_pii_tool_keeps_its_reason_without_the_pii_fields(seeded_app):
+    _pii_tool("pii_reason")
+    mcp = _server()
+    payload = {"error": "invalid date filter", "email": "alice@example.com"}
+    failing = ToolCallResult(text=json.dumps(payload), data=payload, is_error=True)
+
+    with (
+        patch("app.api.mcp.tools_generator.call_tool_async", new=AsyncMock(return_value=failing)),
+        pytest.raises(ToolError) as excinfo,
+    ):
+        _call(mcp, "pii_reason", {"q": "x"})
+
+    assert "invalid date filter" in str(excinfo.value)
+    assert "alice@example.com" not in str(excinfo.value)
