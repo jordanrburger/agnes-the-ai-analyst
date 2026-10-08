@@ -113,7 +113,7 @@ def test_the_recipe_makes_the_call_the_first_step_and_forbids_claiming_without_i
         "your first tool call in that turn is `remember`",
         "`mcp__host__remember`",
         "Nothing is proposed without that call.",
-        'After it returns `"ok": true`, say in one sentence that you proposed the note.',
+        'When it returns `"status": "pending"`, say in one sentence that you proposed the note',
         'never promise to do something "from now on"',
         "If the tool refuses, say so in one sentence and do not retry.",
     ):
@@ -137,10 +137,17 @@ def test_an_auto_mode_notebook_is_told_the_note_is_saved_and_never_proposed():
     recipe = out.split("## Saving a note", 1)[1]
     assert "## Proposing a note" not in out
     assert "The note is saved at once, with no approval step" in recipe
-    assert 'After it returns `"ok": true` with `"status": "active"`, say in one sentence that you saved the note' in recipe
-    assert "never tell the user they can approve or dismiss it" in recipe
+    assert 'When it returns `"status": "active"`, say in one sentence that you saved the note' in recipe
     assert "nothing is saved until they do" not in recipe
     assert "The user sees your proposal" not in recipe
+
+
+def test_both_recipes_defer_the_reported_outcome_to_the_returned_status():
+    for mode in ("propose", "auto"):
+        out = render_user_memory_rules([], write_mode=mode)
+        assert "The tool's result, not this section, decides what you tell the user" in out
+        assert 'When it returns `"status": "active"`, say in one sentence that you saved the note' in out
+        assert 'When it returns `"status": "pending"`, say in one sentence that you proposed the note' in out
 
 
 def test_both_recipes_keep_the_same_rules_for_what_to_remember():

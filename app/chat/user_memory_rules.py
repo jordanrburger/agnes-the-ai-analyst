@@ -37,13 +37,21 @@ _RECIPE_SCOPE = (
     "- When the note changes one listed above, pass that note's id as `replaces`.\n"
 )
 
+_RECIPE_OUTCOME = (
+    "The tool's result, not this section, decides what you tell the user, because the notebook's mode can change "
+    'during a conversation. When it returns `"status": "active"`, say in one sentence that you saved the note and '
+    'that it applies from the next conversation. When it returns `"status": "pending"`, say in one sentence that '
+    "you proposed the note and that the user can approve it under the answer. "
+)
+
 _PROPOSE_RECIPE = (
     "\n## Proposing a note\n\n"
     + _RECIPE_OPENING
     + "The user sees your proposal under the answer and decides; nothing is saved "
     "until they do.\n\n"
-    'Nothing is proposed without that call. After it returns `"ok": true`, say in one sentence that you '
-    "proposed the note. Never say you proposed, saved or will remember something without it, and never "
+    "Nothing is proposed without that call. "
+    + _RECIPE_OUTCOME
+    + "Never say you proposed, saved or will remember something without it, and never "
     'promise to do something "from now on": you carry nothing into later conversations except the notes '
     "above.\n\n"
     "Propose a note for:\n"
@@ -56,9 +64,9 @@ _AUTO_RECIPE = (
     + _RECIPE_OPENING
     + "The note is saved at once, with no approval step; it applies from the user's next "
     "conversation, and they can remove it from their notes page.\n\n"
-    'Nothing is saved without that call. After it returns `"ok": true` with `"status": "active"`, say in '
-    "one sentence that you saved the note and that it applies from the next conversation. Never say you "
-    "proposed it, and never tell the user they can approve or dismiss it. Never say you saved or will "
+    "Nothing is saved without that call. "
+    + _RECIPE_OUTCOME
+    + "Never say you saved or will "
     'remember something without that call, and never promise to do something "from now on": you carry '
     "nothing into later conversations except the notes above.\n\n"
     "Save a note for:\n"
