@@ -258,7 +258,7 @@ class _DeadRunner:
 
 @pytest.fixture
 def fake_runner(monkeypatch):
-    from app.api import data_apps_api
+    import app.api.data_apps as data_apps_api
 
     runner = _FakeRunner()
     monkeypatch.setattr(data_apps_api, "_runner", lambda: runner)
@@ -267,7 +267,7 @@ def fake_runner(monkeypatch):
 
 @pytest.fixture
 def dead_runner(monkeypatch):
-    from app.api import data_apps_api
+    import app.api.data_apps as data_apps_api
 
     runner = _DeadRunner()
     monkeypatch.setattr(data_apps_api, "_runner", lambda: runner)
@@ -720,7 +720,7 @@ class TestDeploy:
         assert row["state"] == "error"
 
     def test_runner_error_sets_error(self, client_as_user, monkeypatch, seeded_repo_with_commit):
-        from app.api import data_apps_api
+        import app.api.data_apps as data_apps_api
 
         class _ErrRunner:
             def up(self, slug, spec, config_json):
@@ -741,7 +741,7 @@ class TestDeploy:
         answered 400 `image_not_found` — which the app reported as
         `runner_unavailable`, sending the investigation at a healthy sidecar.
         The runner's own code must reach the caller."""
-        from app.api import data_apps_api
+        import app.api.data_apps as data_apps_api
 
         class _ImageMissingRunner:
             def up(self, slug, spec, config_json):
@@ -763,7 +763,7 @@ class TestDeploy:
     ):
         """`GET /logs` collapsed both failure modes too, so the one button an
         operator presses next reported the sidecar as down whatever happened."""
-        from app.api import data_apps_api
+        import app.api.data_apps as data_apps_api
 
         class _NoContainerRunner:
             def logs(self, slug, tail=200):
@@ -794,7 +794,7 @@ class TestDeploy:
             conn.close()
         assert old_token_id
 
-        from app.api import data_apps_api
+        import app.api.data_apps as data_apps_api
 
         monkeypatch.setattr(data_apps_api, "_runner", lambda: _DeadRunner())
         r2 = client_as_user.post("/api/data-apps/sapp/deploy", json={})
@@ -1245,7 +1245,7 @@ class TestOpLeaseSerialization:
         release the lease early and both returned 200.)"""
         import threading
 
-        from app.api import data_apps_api
+        import app.api.data_apps as data_apps_api
 
         inside = {"current": 0, "peak": 0}
         lock = threading.Lock()
@@ -1767,7 +1767,7 @@ class TestReap:
         healthy app — `require_op_lease` gives up after a few 100 ms retries
         with 409 `operation_in_progress`. A live container must therefore be
         judged without the lease ever being taken."""
-        from app.api import data_apps_api
+        import app.api.data_apps as data_apps_api
 
         real = data_apps_api.try_acquire_op_lease
         taken: list[str] = []
@@ -2386,7 +2386,7 @@ class TestOpLeaseCoversTheUpTimeout:
 
     def test_acquired_lease_uses_the_derived_ttl(self, api_env, monkeypatch):
         """Not just computed — actually handed to ``lease_acquire``."""
-        from app.api import data_apps_api
+        import app.api.data_apps as data_apps_api
 
         seen: list[float] = []
 
@@ -2565,7 +2565,7 @@ class TestAuthoringCapabilityGate:
 class TestDeployWaitsForReadiness:
     @pytest.fixture
     def fast_wait(self, monkeypatch):
-        from app.api import data_apps_api
+        import app.api.data_apps as data_apps_api
 
         monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
         monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.05)
@@ -2584,7 +2584,7 @@ class TestDeployWaitsForReadiness:
     def test_becomes_ready_partway_through_the_wait(
         self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
     ):
-        from app.api import data_apps_api
+        import app.api.data_apps as data_apps_api
 
         monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
         monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 5.0)
@@ -2633,7 +2633,7 @@ class TestDeployWaitsForReadiness:
     def test_wait_of_zero_does_not_poll_and_reports_deploying(
         self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
     ):
-        from app.api import data_apps_api
+        import app.api.data_apps as data_apps_api
 
         monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.0)
         r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
@@ -2655,7 +2655,7 @@ class TestDeployWaitsForReadiness:
     def test_a_restart_blip_is_not_a_dead_container(
         self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
     ):
-        from app.api import data_apps_api
+        import app.api.data_apps as data_apps_api
 
         monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
         monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 5.0)
@@ -2668,7 +2668,7 @@ class TestDeployWaitsForReadiness:
     def test_dead_for_longer_than_the_grace_fails_the_deploy(
         self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
     ):
-        from app.api import data_apps_api
+        import app.api.data_apps as data_apps_api
 
         monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.005)
         monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 5.0)
@@ -2681,7 +2681,7 @@ class TestDeployWaitsForReadiness:
     def test_a_wait_shorter_than_the_grace_still_catches_a_dead_container(
         self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
     ):
-        from app.api import data_apps_api
+        import app.api.data_apps as data_apps_api
 
         monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
         monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.2)
@@ -2693,7 +2693,7 @@ class TestDeployWaitsForReadiness:
     def test_row_is_deploying_while_the_wait_runs(
         self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
     ):
-        from app.api import data_apps_api
+        import app.api.data_apps as data_apps_api
 
         monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
         monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 5.0)
@@ -2708,7 +2708,7 @@ class TestDeployWaitsForReadiness:
         assert seen[0] == "deploying"
 
     def test_op_lease_outlives_the_longest_wait(self):
-        from app.api import data_apps_api
+        import app.api.data_apps as data_apps_api
         from src.data_apps.runner_client import up_timeout
 
         assert data_apps_api.op_lease_ttl_s() >= up_timeout() + data_apps_api._DEPLOY_WAIT_MAX_S
@@ -2718,7 +2718,7 @@ class TestDeployWaitsForReadiness:
         assert "status" not in fake_runner.on_loop()
 
     def test_configured_wait_is_clamped(self, monkeypatch):
-        from app.api import data_apps_api
+        import app.api.data_apps as data_apps_api
 
         for raw, want in [
             (None, 30.0),
@@ -2750,7 +2750,7 @@ class TestStateLabel:
         ],
     )
     def test_mapping(self, state, label):
-        from app.api import data_apps_api
+        import app.api.data_apps as data_apps_api
 
         assert data_apps_api.state_label(state) == label
 
@@ -2762,7 +2762,7 @@ class TestStateLabel:
     def test_slow_deploy_reads_deploying_then_running(
         self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
     ):
-        from app.api import data_apps_api
+        import app.api.data_apps as data_apps_api
 
         monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
         monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.05)
