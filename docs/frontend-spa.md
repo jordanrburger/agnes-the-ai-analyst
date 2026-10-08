@@ -462,8 +462,11 @@ untrusted-Markdown guarantees above are identical, and there is still one
 sanitiser. It takes `source`, and optionally `layout` and `toc` (off by
 default); it draws no header, nav or footer. Inside a section card its first
 and last blocks lose their outer margin so the text lines up with the card
-header. Headings keep their levels and ids, so two blocks on one page that
-share a heading text share its id; give each block distinct headings, or none.
+header. Headings render exactly as in `ProseView`: a Markdown `#` becomes an
+`h2` (the page title is the only `h1`), `##`–`###` keep their level and
+`####`–`######` become `h4`. Ids come from the heading text, so two blocks on
+one page that share a heading text share its id; give each block distinct
+headings, or none.
 
 ## Spacing and frames
 
