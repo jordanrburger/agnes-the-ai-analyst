@@ -5239,6 +5239,18 @@ class ChatManager:
             # are preferred; see _audit_tool_call_finished).
             arrived = time.perf_counter()
             live.last_activity = datetime.now(UTC)
+            if frame.get("type") == "continue_attachment_delivery":
+                text = str(frame.get("text") or "")
+                if text:
+                    try:
+                        await self._deliver_local_user_message(live, text, sender_email=live.user_email)
+                    except Exception:
+                        logger.warning(
+                            "kai engine: could not queue a chunked-delivery continuation for %s",
+                            live.chat_id,
+                            exc_info=True,
+                        )
+                continue
             if frame.get("type") in ("approval_request", "question_request"):
                 # Stamped BEFORE the fan-out so every sink sees the same
                 # envelope (frame_seq contract) and a push-only sink can tell

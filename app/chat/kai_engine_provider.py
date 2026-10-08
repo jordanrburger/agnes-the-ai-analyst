@@ -362,10 +362,6 @@ class _StdinFrames:
 
 @dataclass
 class _AttachmentPlan:
-    """What :meth:`KaiEngineHandle._attachment_parts` computed for one turn,
-    to be applied by the caller only once the engine has ACCEPTED the turn —
-    see that method's docstring for why nothing here is recorded earlier."""
-
     parts: list[dict]
     text: str
     delivered: list
@@ -1093,25 +1089,6 @@ class KaiEngineHandle:
         if task is not None and task is not asyncio.current_task() and not task.done():
             task.cancel()
 
-    def _maybe_queue_delivery_continuation(self, progress: dict[str, dict]) -> None:
-        """Keep a chunked document moving without waiting on the user.
-
-        A turn whose sidecar plan left a cursor behind (``progress``
-        non-empty) means at least one oversized document still has text
-        this chat has not seen yet. Rather than park it until the user
-        happens to send another message, queue one synthetic turn that
-        carries no user text — the normal attachment pipeline re-reads the
-        cursor fresh on that turn and ships the next chunk, exactly as it
-        would for a real message. Skipped when a continuation is already
-        queued (the previous turn's own queue-up still pending) or the user
-        just cancelled — a stop must not resurrect the delivery it stopped.
-        """
-        if not progress or self._stop_requested:
-            return
-        if any(queued_text == _CONTINUE_DELIVERY_TEXT for queued_text, _ in self._pending_msgs):
-            return
-        self._pending_msgs.append((_CONTINUE_DELIVERY_TEXT, None))
-
     def _start_turn(self, text: str, turn_id: str | None = None) -> None:
         if turn_id is not None and turn_id in self._dropped_turn_ids:
             # Cancelled while queued: never sent to the engine, but answered
@@ -1354,15 +1331,10 @@ class KaiEngineHandle:
         once per turn — the scan is over the whole directory, not over this
         message's attachments.
 
-        A document too big even as one text sidecar is not truncated and
-        abandoned: it is chunked across turns (``sandbox_uploads.
-        text_sidecars``' numbered parts), tracked per chat via
-        ``load_sidecar_progress``/``save_sidecar_progress`` so it survives a
-        respawned handle. Every list on the returned plan is applied by the
-        caller rather than here: the engine has not seen this turn yet, and
-        one that dies on the POST delivered nothing, so a refusal must leave
-        every one of them — delivered marks, undeliverable marks, and the
-        chunk cursor alike — exactly where this turn found them.
+        Every list on the returned plan is applied by the caller rather than
+        here: the engine has not seen this turn yet, and one that dies on
+        the POST delivered nothing, so a refusal must leave every one of
+        them exactly where this turn found them.
 
         Never raises: an unreadable uploads directory costs the turn its
         attachments, never the turn.
@@ -1537,7 +1509,6 @@ class KaiEngineHandle:
                     sandbox_uploads.save_sidecar_progress(self._chat_id, plan.progress)
                     for note in plan.progress_notes:
                         self.stdout.feed_frame({"type": "attachment_progress", "message": note})
-                    self._maybe_queue_delivery_continuation(plan.progress)
 
                     # SSE record assembly: consecutive `data:` lines belong to ONE
                     # record, dispatched at the blank line (the CLI's SSE consumer
@@ -1728,6 +1699,8 @@ class KaiEngineHandle:
             # manager).
             self.stdout.feed_frame({"type": "assistant_message", "content": content})
         self.stdout.feed_frame({"type": "done"})
+        if not self._stop_requested and sandbox_uploads.load_sidecar_progress(self._chat_id):
+            self.stdout.feed_frame({"type": "continue_attachment_delivery", "text": _CONTINUE_DELIVERY_TEXT})
 
     # --- SSE → frame translation ------------------------------------------
 

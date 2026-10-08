@@ -4574,11 +4574,13 @@ def test_a_document_whose_text_cannot_be_read_is_still_reported_undeliverable(tm
     asyncio.run(_run())
 
 
-def test_a_chunked_document_keeps_arriving_without_a_new_user_message(tmp_path, monkeypatch):
-    """TEAG-280 round 2: a document whose extracted text does not fit one
-    turn's budget is not cut and abandoned — it is split into numbered parts
-    the handle keeps sending on its own, turn after turn, until the whole
-    text has reached the sandbox, with a progress frame the client can show."""
+def test_a_finished_turn_asks_for_a_continuation_while_a_document_is_still_chunking(tmp_path, monkeypatch):
+    """TEAG-280 round 2. Devin review on this feature: the handle driving its
+    OWN follow-up turn (bypassing ChatManager's ``turns_undone`` bookkeeping)
+    could close a different, real, concurrently-queued turn. The handle now
+    only ASKS — a ``continue_attachment_delivery`` frame fed right after
+    ``done`` — and ChatManager is what turns that into a real, tracked turn
+    (see tests/test_chat_manager.py for that half)."""
     from app.chat import sandbox_uploads
 
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
@@ -4602,21 +4604,20 @@ def test_a_chunked_document_keeps_arriving_without_a_new_user_message(tmp_path, 
         await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
 
         progress_messages: list[str] = []
-        done_count = 0
-
-        async def _read() -> None:
-            nonlocal done_count
-            while done_count < 3:
-                frame = json.loads(await handle.stdout.readline())
-                if frame.get("type") == "attachment_progress":
-                    progress_messages.append(frame["message"])
-                if frame.get("type") == "done":
-                    done_count += 1
-
-        await asyncio.wait_for(_read(), 5)
+        continuations = 0
+        for _ in range(5):
+            frames = await _drain_until_done(handle)
+            progress_messages += [f["message"] for f in frames if f.get("type") == "attachment_progress"]
+            trailing = await _read_trailing(handle)
+            continuation = next((f for f in trailing if f.get("type") == "continue_attachment_delivery"), None)
+            if continuation is None:
+                break
+            continuations += 1
+            await _send(handle, {"type": "user_msg", "text": continuation["text"]})
         await handle.kill()
 
         assert len(engine.chat_requests) == 3
+        assert continuations == 2
         names = [[p["filename"] for p in _file_parts(r["body"])] for r in engine.chat_requests]
         assert names == [["cim.pdf.part1.txt"], ["cim.pdf.part2.txt"], ["cim.pdf.part3.txt"]]
         delivered = b"".join(
@@ -4628,7 +4629,69 @@ def test_a_chunked_document_keeps_arriving_without_a_new_user_message(tmp_path, 
     asyncio.run(_run())
 
 
-def test_a_chunked_delivery_stops_queueing_once_the_cap_is_hit(tmp_path, monkeypatch):
+def test_no_continuation_is_asked_for_once_the_document_is_fully_delivered(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "EBITDA margin 31%")
+
+    async def _run():
+        engine = FakeEngine()
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
+        await _drain_until_done(handle)
+        trailing = await _read_trailing(handle)
+        await handle.kill()
+
+        assert not [f for f in trailing if f.get("type") == "continue_attachment_delivery"]
+
+    asyncio.run(_run())
+
+
+def test_a_cancelled_turn_does_not_ask_for_a_continuation(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * 5000)
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [{"pre": [], "gate": gate, "post": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
+        await _send(handle, {"type": "cancel"})
+        gate.set()
+        await _drain_until_done(handle)
+        trailing = await _read_trailing(handle)
+        await handle.kill()
+
+        assert not [f for f in trailing if f.get("type") == "continue_attachment_delivery"]
+
+    asyncio.run(_run())
+
+
+def test_a_chunked_delivery_stops_asking_once_the_cap_is_hit(tmp_path, monkeypatch):
     from app.chat import sandbox_uploads
 
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
@@ -4652,8 +4715,12 @@ def test_a_chunked_delivery_stops_queueing_once_the_cap_is_hit(tmp_path, monkeyp
         )
         await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
         await _drain_until_done(handle)
+        trailing = await _read_trailing(handle)
+        (continuation,) = [f for f in trailing if f.get("type") == "continue_attachment_delivery"]
+        await _send(handle, {"type": "user_msg", "text": continuation["text"]})
         await _drain_until_done(handle)
-        await asyncio.sleep(0.1)
+        trailing = await _read_trailing(handle)
+        assert not [f for f in trailing if f.get("type") == "continue_attachment_delivery"]
         await _send(handle, {"type": "user_msg", "text": "anything else?"})
         await _drain_until_done(handle)
         await handle.kill()

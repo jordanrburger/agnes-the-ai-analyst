@@ -558,15 +558,6 @@ def _sidecar_progress_key(chat_id: str) -> str:
 
 
 def load_sidecar_progress(chat_id: str) -> dict[str, dict]:
-    """In-flight chunked-delivery cursors for ``chat_id``: name -> {stamp,
-    offset, part}, for every oversized document :func:`text_sidecars` has
-    started delivering but not yet finished.
-
-    ``None``/missing is "nothing pending", same degrade-to-empty rule as
-    :func:`archive_uploads` — a coordination outage costs one restarted
-    delivery (see :func:`text_sidecars`'s stale-stamp handling), never a
-    crash.
-    """
     if not chat_id:
         return {}
     try:
@@ -586,11 +577,6 @@ def load_sidecar_progress(chat_id: str) -> dict[str, dict]:
 
 
 def save_sidecar_progress(chat_id: str, progress: dict[str, dict]) -> None:
-    """Persist (or clear) ``chat_id``'s chunked-delivery cursors.
-
-    Best-effort, like :func:`record_archive_uploads`: a coordination outage
-    costs this chat one restarted delivery next turn, never a failed one.
-    """
     if not chat_id:
         return
     try:
@@ -640,33 +626,22 @@ def _document_text(path: Path) -> str | None:
         return ""
 
 
+def _utf8_safe_prefix(data: bytes) -> bytes:
+    for cut in range(len(data), max(len(data) - 3, 0) - 1, -1):
+        try:
+            data[:cut].decode("utf-8")
+            return data[:cut]
+        except UnicodeDecodeError:
+            continue
+    return b""
+
+
 def text_sidecars(
     too_big: list[UploadEntry],
     budget_bytes: int,
     taken_names: Collection[str] = frozenset(),
     progress: Mapping[str, dict] | None = None,
 ) -> SidecarPlan:
-    """Plan this turn's text-sidecar deliveries for every oversized document.
-
-    A document whose extracted text does not fit THIS turn's room is not cut
-    and abandoned: it is split into numbered parts (``<name>.partN.txt``)
-    delivered one per turn, resumed from ``progress`` — the cursor
-    :func:`load_sidecar_progress` reads back for this chat — so the whole
-    text eventually arrives rather than losing everything past the first
-    turn's budget. A document whose text fits in one call keeps the plain
-    ``<name>.txt`` name, unchanged from before chunking existed.
-
-    ``progress[entry.name]`` is trusted only while its ``stamp`` still
-    matches the entry on disk; a stamp mismatch (the file was replaced
-    mid-delivery) restarts that document's chunking from the beginning,
-    the same "the newer bytes win" rule :func:`record_archive_uploads` applies.
-
-    ``SidecarPlan.progress_updates`` maps each entry whose chunking state
-    changed to its new cursor, or ``None`` when delivery just completed —
-    the caller merges this into the stored progress and persists it only
-    once the turn carrying these sidecars is actually accepted by the
-    engine, mirroring how :class:`UploadEntry` stamps are marked delivered.
-    """
     sidecars: list[TextSidecar] = []
     deferred: list[UploadEntry] = []
     failed: list[UploadEntry] = []
@@ -679,12 +654,7 @@ def text_sidecars(
         resuming = isinstance(state, dict) and tuple(state.get("stamp") or ()) == entry.stamp
         offset = int(state["offset"]) if resuming else 0
         part = int(state["part"]) if resuming else 0
-        if (
-            not channel_has_room
-            or not has_text_sidecar_extension(entry.name)
-            or (not resuming and sidecar_name(entry) in taken_names)
-            or (not resuming and (entry.path.parent / sidecar_name(entry)).exists())
-        ):
+        if not channel_has_room or not has_text_sidecar_extension(entry.name):
             failed.append(entry)
             continue
         if remaining < _MIN_SIDECAR_BYTES or len(sidecars) >= _MAX_SIDECARS_PER_TURN:
@@ -701,18 +671,22 @@ def text_sidecars(
         total_bytes = len(encoded)
         if offset >= total_bytes:
             offset, part = 0, 0
-        chunk_bytes = encoded[offset : offset + remaining]
+        chunk_bytes = _utf8_safe_prefix(encoded[offset : offset + remaining])
         new_offset = offset + len(chunk_bytes)
         part += 1
         capped = new_offset < total_bytes and part >= _MAX_SIDECAR_PARTS
         has_more = new_offset < total_bytes and not capped
-        chunk_text = chunk_bytes.decode("utf-8", "ignore")
         name = sidecar_name(entry) if part == 1 and not has_more else _sidecar_part_name(entry, part)
+        if name in taken_names or (entry.path.parent / name).exists():
+            failed.append(entry)
+            if resuming:
+                progress_updates[entry.name] = None
+            continue
         sidecars.append(
             TextSidecar(
                 source=entry,
                 name=name,
-                text=chunk_text,
+                text=chunk_bytes.decode("utf-8"),
                 truncated=has_more or capped,
                 part=part,
                 has_more=has_more,
@@ -721,7 +695,7 @@ def text_sidecars(
                 capped=capped,
             )
         )
-        remaining -= len(chunk_text.encode("utf-8"))
+        remaining -= len(chunk_bytes)
         progress_updates[entry.name] = (
             {"stamp": list(entry.stamp), "offset": new_offset, "part": part} if has_more else None
         )

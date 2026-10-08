@@ -623,6 +623,65 @@ def test_a_large_document_is_delivered_in_numbered_parts_across_calls(uploads, m
     assert entry.name not in progress
 
 
+def test_utf8_safe_prefix_never_splits_a_character():
+    from app.chat.sandbox_uploads import _utf8_safe_prefix
+
+    text = "a" * 10 + "žž" + "b" * 10
+    encoded = text.encode("utf-8")
+
+    for cut in range(len(encoded) + 1):
+        prefix = _utf8_safe_prefix(encoded[:cut])
+        prefix.decode("utf-8")
+        assert len(prefix) <= cut
+
+
+def test_a_multibyte_character_straddling_a_chunk_boundary_is_not_corrupted(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    full_text = "a" * 2047 + "žž" + "b" * 2047
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+    entry = _entry(uploads, "cim.pdf", 5000)
+    full_bytes = full_text.encode("utf-8")
+
+    progress: dict = {}
+    delivered = b""
+    for _ in range(10):
+        plan = text_sidecars([entry], _room(2048), progress=progress)
+        (sidecar,) = plan.sidecars
+        delivered += sidecar.text.encode("utf-8")
+        update = plan.progress_updates.get(entry.name)
+        if update is None:
+            break
+        progress[entry.name] = update
+
+    assert delivered == full_bytes
+    assert delivered.decode("utf-8") == full_text
+
+
+def test_a_sidecar_that_would_collide_with_a_real_upload_fails_instead_of_overwriting_it(
+    uploads, monkeypatch, fresh_extractions
+):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * 5000)
+    entry = _entry(uploads, "cim.pdf", 5000)
+    _write(uploads, "cim.pdf.part2.txt", b"someone else's real upload")
+
+    plan = text_sidecars([entry], _room(2048))
+    (first,) = plan.sidecars
+    assert first.name == "cim.pdf.part1.txt" and first.has_more is True
+
+    progress = {entry.name: plan.progress_updates[entry.name]}
+    second_plan = text_sidecars([entry], _room(2048), progress=progress)
+
+    assert second_plan.sidecars == []
+    assert second_plan.failed == [entry]
+    assert second_plan.progress_updates[entry.name] is None
+    assert (uploads / "cim.pdf.part2.txt").read_bytes() == b"someone else's real upload"
+
+
 def test_a_single_chunk_delivery_reports_no_pending_progress(uploads, monkeypatch, fresh_extractions):
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars
