@@ -177,6 +177,7 @@ class TestRegistration:
             "support-sync",
             "session-topics-assign",
             "session-topics-fit",
+            "chat-upload-pdf-convert",
         }
 
 
