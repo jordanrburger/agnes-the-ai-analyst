@@ -209,6 +209,10 @@ _Avoid_: Extraction run, run
 One slice of a Crawl that covers one drive or folder, run in parallel with its siblings; a single remainder Shard covers everything the others do not.
 _Avoid_: Split, child run, parallel crawl
 
+**Folder Reindex**:
+An update of one folder of a Collection fed by a Scope, asked for by any reader of the Collection and run apart from the Connection's Crawl: new and changed Documents in the folder and its subfolders are indexed, and Documents whose files are gone are removed. Not a re-ingest, which processes one Document again from the content Agnes already stores.
+_Avoid_: Resync, refresh, re-crawl, folder sync
+
 ## Store
 
 **Store**:
@@ -236,6 +240,10 @@ _Avoid_: Publication, page, report (as the name of the thing); artifact (for an 
 **Access request**:
 A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
 _Avoid_: Permission request, share request, invite (the owner's side of sharing)
+
+**Cover image**:
+The picture that stands for an Artifact in link previews on other services and in Library tiles. It is an author cover an Editor uploaded, else one extracted from the head version's own document, else a card Agnes generates from the title and summary, and it is shown at 1200 by 630 pixels. Only a public link without a password shows a preview.
+_Avoid_: Thumbnail (that is the live preview of the page, not an image), preview image (alone), banner
 
 **Artifact Object Store**:
 Where an instance keeps the files of every Artifact: an S3-compatible bucket, a Google Cloud Storage bucket or a directory on the server's disk. Its access keys, when it needs any, are its object store credentials: an admin sets them and Agnes never shows them again.
@@ -289,6 +297,10 @@ _Avoid_: Beta, experiment, feature flag (a UI preview is one page, and the ratin
 A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
 _Avoid_: Tag, ping
 
+**Instruction Artifact**:
+An Artifact an agent follows as its instructions, in chat and in Voice Calls, always at its latest version; a call keeps the version it started with. Its Editors can therefore change how the agent behaves, and a person may use the agent only if they can read the Artifact themselves. When the agent can no longer read it, the agent refuses to work rather than fall back to older instructions.
+_Avoid_: Prompt artifact, bound document, system prompt (as the name of the Artifact)
+
 ## Memory
 
 What Agnes keeps between conversations, in two separate stores. Corporate Memory is the organization's shared knowledge, reviewed before any agent is given it. A Memory Notebook holds what one agent keeps for the person it works for. Nothing crosses between them on its own: a Memory Note never becomes organizational knowledge without going through Corporate Memory's review, and organizational knowledge is never stored as a note. Where the two disagree on a definition, metric or business rule, the organization's knowledge wins; a note only shapes how answers are presented and what a person focuses on.
@@ -298,7 +310,7 @@ The organization's shared knowledge about how to read its data — rules, caveat
 _Avoid_: Knowledge base (alone), shared memory, memory (alone)
 
 **Memory Signal**:
-A sign, found by session analysis in a conversation, that knowledge about the organization was taught, corrected, discovered after a long search, or found missing — stored with a verbatim quote as evidence. Input to Corporate Memory, never delivered to agents on its own.
+A sign, found by session analysis in a conversation, that a person taught or corrected knowledge about the organization, that what is written down about its data is wrong, out of date or silent, or that knowledge the conversation needed is missing — stored with a verbatim quote as evidence wherever one exists. Input to Corporate Memory, never delivered to agents on its own.
 _Avoid_: Signal (alone), lesson, insight
 
 **Memory Notebook**:
@@ -390,6 +402,10 @@ _Avoid_: Registry, directory
 **Settlement**:
 The on-chain transfer that completes a Wallet Purchase, proven by its receipt.
 _Avoid_: Confirmation
+
+**Payment Window**:
+How long a Merchant can collect a payment the Agent Wallet signed: the Merchant's own timeout, up to the instance's ceiling, fixed when the payment is signed. Cancelling or revoking does not shorten it for a payment the Merchant already holds.
+_Avoid_: Validity, expiry, timeout (that is how long the wallet waits for the Merchant's answer)
 
 **Payment State**:
 Where a Wallet Purchase's money stands: reserved, signed, settled or released. Released returns the reservation and is not a refund.
@@ -543,6 +559,10 @@ _Avoid_: personal source, user-scoped connection
 An admin's standing rule on one MCP Source: these groups get every tool it offers, including tools found later when one of them connects their account. Write tools are included only when the admin allows them. Members of those groups can connect to the source before any of its tools are known.
 _Avoid_: Auto-grant, enablement, source policy
 
+**Last Check**:
+What the most recent real call to an MCP Source observed: whether it got through, when, and the last error, kept after a later success. It is a record of the last call, never a continuous health signal, so it is always shown with its age. A failure of one person's or one agent's own credential does not count against the source.
+_Avoid_: health, uptime, connected status
+
 **MCP Catalog**:
 The curated list of well-known MCP servers an admin can connect from, each with its endpoint and sign-in method already filled in. It lists servers; connecting one creates an MCP Source.
 _Avoid_: Marketplace, directory, registry, store
@@ -554,6 +574,26 @@ The conversations a person has with Agnes on the web, in Slack or Telegram, and 
 **Chat Sandbox**:
 The isolated container an agent works in during one chat: its shell, its files and its tools. A sandbox the chat is not using is paused and kept so the next message resumes it; a paused one still holds its memory, so after a while it is stopped, which releases the memory and keeps its files, and the next message starts it again. The number kept on one host is limited, and the one paused longest is removed first.
 _Avoid_: VM, workspace (the workspace is the template a sandbox starts from), container (as the user-facing name)
+
+**Paused Turn**:
+A chat turn the engine stopped partway because it was using an unusually large amount of AI in one go. It is a safety stop, not a limit anyone sets, and it says nothing about a budget. The next message, usually "continue", resumes it; background tasks it had started are stopped and do not resume.
+_Avoid_: Spend limit, budget exhausted, cancelled turn
+
+**Run Transcript**:
+The record of what one agent run said and did: its messages in order, each tool call with the result it got, and the purchases it made. Only the person the run ran as, the agent's owner when the run ran as the owner, and admins may read it; credential-like header values in it are hidden.
+_Avoid_: Run log, run history (that is the list of runs), conversation export (that is a whole chat)
+
+## Voice
+
+Spoken conversations with an agent, from the browser or by phone.
+
+**Voice Call**:
+One spoken conversation between one person and one agent, started from the browser or by dialling the agent's phone number. It belongs to the caller alone: only they see it while it runs, and afterwards its transcript and summary become one of their chats. The agent speaks with its usual instructions but has no data tools.
+_Avoid_: Phone session, voice chat, meeting, call (alone, in an area where it could mean an API or tool call)
+
+**Phone Enrolment**:
+How a person proves a phone number is theirs: Agnes calls the number and reads a short code that the person types back. Only a number that passed Phone Enrolment can reach an agent, and a call from it runs as that person.
+_Avoid_: Pairing, phone login, PIN (a call needs nothing typed)
 
 ## Agent Triggers
 

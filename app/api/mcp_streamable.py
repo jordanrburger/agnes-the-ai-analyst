@@ -32,13 +32,6 @@ so OAuth issuance, expiry and RFC 7009 revocation are unaffected. It accepts
 ``typ="pat"`` and nothing else; that function documents why the line is drawn
 there (a session JWT, including an OAuth token this server itself minted, must
 not ride in on it).
-
-Tools
------
-Registers the same 24 foundation tools as the SSE server (mcp_http.py) via
-the shared ``app.api.mcp.foundation_tools.register_foundation_tools`` — the
-single source of truth for tool definitions, so the two transports cannot
-drift out of parity again.
 """
 
 from __future__ import annotations

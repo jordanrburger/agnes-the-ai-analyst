@@ -3347,8 +3347,29 @@ async def agents_page(
         agent_attention_by_agent=attention_by_agent(user["id"]) if get_agent_profiles_enabled() else {},
         daily_spend_limit=_daily_spend_limit(request, user.get("email") or ""),
         wallet_spending=_wallet_spending(user["id"]),
+        voice_state=_voice_page_state(),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _voice_page_state() -> dict[str, bool]:
+    from src.voice.config import VoiceNotConfigured, require_voice_ready, voice_config
+
+    try:
+        available = bool(voice_config().enabled)
+    except Exception:
+        logger.warning("agents page: voice configuration read failed", exc_info=True)
+        return {"available": False, "ready": False}
+    if not available:
+        return {"available": False, "ready": False}
+    try:
+        require_voice_ready()
+    except VoiceNotConfigured:
+        return {"available": True, "ready": False}
+    except Exception:
+        logger.warning("agents page: voice readiness check failed", exc_info=True)
+        return {"available": True, "ready": False}
+    return {"available": True, "ready": True}
 
 
 def _wallet_spending(user_id: str) -> dict[str, Any] | None:
@@ -5253,12 +5274,15 @@ def library_detail(
         "facts_page": facts_page_clamped,
     }
 
+    from app.api.collection_folder_reindex import folder_reindex_panel
+
     ctx = _build_context(
         request,
         user=user,
         conn=conn,
         is_admin=is_admin,
         collection=col,
+        folder_reindex=folder_reindex_panel(col["id"], q_norm),
         files=files,
         files_total=files_total,
         files_total_all=files_total_all,
@@ -6293,7 +6317,7 @@ async def corporate_memory_admin(
             }
 
     # Duplicate-candidate badge count (issue #62) — unresolved relations only.
-    duplicates_count = repo.count_relations(relation_type="likely_duplicate", resolved=False)
+    duplicates_count = repo.count_relations(relation_type="likely_duplicate", resolved=False, open_items_only=True)
 
     # Mandate-form audience picker needs RBAC user_groups, not the
     # `corporate_memory.groups` YAML section — those are unrelated.
@@ -6993,22 +7017,6 @@ async def store_new(
         guardrails_llm_ready=_guardrails_enabled and get_guardrails_llm_provider_ready(),
     )
     return templates.TemplateResponse(request, "store_upload.html", ctx)
-
-
-@router.get("/store/examples", response_class=HTMLResponse)
-async def store_examples(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Examples of well-formed flea-market submissions.
-
-    Linked from the content-guardrail rejection banner so a submitter
-    whose bundle failed review can see what 'good' looks like
-    side-by-side with the rule that bit them.
-    """
-    ctx = _build_context(request, user=user, guardrail=_guardrail_thresholds())
-    return templates.TemplateResponse(request, "store_examples.html", ctx)
 
 
 @router.get("/marketplace/flea/{entity_id}/edit", response_class=HTMLResponse)
@@ -10205,12 +10213,21 @@ async def admin_mcp_source_detail_page(
         connect_error = "no public URL is configured for this server — set one at /admin/server-config, then reconnect"
     else:
         connect_error = CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else ""
+    from src import mcp_source_health
+    from src.repositories import mcp_sources_repo
+
+    health = mcp_source_health.health_fields([source_id])[source_id]
+    row = mcp_sources_repo().get(source_id) or {}
+    created_at = row.get("created_at")
     ctx = _build_context(
         request,
         user=user,
         source_id=source_id,
         connect_error=connect_error,
         just_connected=just_connected,
+        last_check=health["last_check"],
+        created_by=health["created_by"],
+        created_at=created_at.isoformat() if hasattr(created_at, "isoformat") else created_at,
     )
     return templates.TemplateResponse(request, "admin_mcp_source_detail.html", ctx)
 
@@ -10758,21 +10775,11 @@ async def profile_page(
     # plus a display_name that shortens raw Workspace emails for
     # google_sync rows (`grp_acme_legal@workspace.example.com` → `Legal`). The
     # Jinja template just renders these without env lookups.
-    from app.api.access import _derive_origin
+    from app.api.access import _derive_origin, google_group_display_name
 
-    prefix = os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip().lower()
     for m in memberships:
         m["origin"] = _derive_origin(m)
-        if m["origin"] == "google_sync" and m["name"] and m["name"] not in ("Admin", "Everyone"):
-            local = m["name"].split("@", 1)[0]
-            if prefix and local.lower().startswith(prefix):
-                local = local[len(prefix) :]
-            local = local.lstrip("_- \t")
-            if not local:
-                local = m["name"].split("@", 1)[0]
-            m["display_name"] = local[:1].upper() + local[1:]
-        else:
-            m["display_name"] = m["name"]
+        m["display_name"] = google_group_display_name(m["name"], m["origin"])
 
     # Session-diagnostics context (formerly the /me/debug page). The
     # troubleshooting section renders the caller's OWN decoded JWT +
@@ -10808,10 +10815,18 @@ async def profile_page(
     except Exception:
         external_identity = None
 
+    try:
+        from src.voice.config import voice_config
+
+        voice_enabled = voice_config().enabled
+    except Exception:
+        voice_enabled = False
+
     ctx = _build_context(
         request,
         user=user,
         memberships=memberships,
+        voice_enabled=voice_enabled,
         is_admin=is_user_admin(user["id"], conn),
         # Subject-scoped, not the bare no-argument form (task-13 brief parked
         # item, aligning with `app.auth_context.build_auth_context`'s own
@@ -13817,7 +13832,10 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         offset=offset,
         owner=owner,
     )
+    from src.artifacts.covers import cover_fields
+
     for row in rows:
+        row.update(cover_fields(row))
         escaped = snippet_html(row.get("search_snippet"))
         row["search_snippet"] = Markup(escaped) if escaped else None
         if q and q.strip():

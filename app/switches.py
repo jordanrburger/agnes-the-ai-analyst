@@ -515,7 +515,9 @@ SWITCHES: tuple[Switch, ...] = (
             "The rebuilt corporate memory. Session analysis records what users teach, "
             "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
             "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
-            "Postgres-only."
+            "Postgres-only. While on, the legacy corporate memory pipeline (the CLAUDE.local.md "
+            "collector, the transcript verification detector, next-action mining and memory "
+            "mining) does not run and its `corporate_memory` settings are hidden."
         ),
     ),
     Switch(
@@ -1034,6 +1036,24 @@ SWITCHES: tuple[Switch, ...] = (
             "Before an Agent Wallet purchase is signed, a model compares the purchase "
             "with the Spending Mandate's task and refuses a mismatch. On by default; "
             "turn off only where the extra model call is unwanted."
+        ),
+    ),
+    Switch(
+        name="voice_calls",
+        config_keys=("voice", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Voice calls to agents: users call an agent from its card on /agents or by "
+            "dialling the agent's phone number, and a speech-to-speech model answers with "
+            "the agent's instructions. Needs the Gemini API key (and the Twilio credentials "
+            "for phone calls) in the voice secrets. Also gates instructions from an artifact: "
+            "binding an agent to an artifact as its instructions. Postgres-only. Experimental - "
+            "off by default."
         ),
     ),
     Switch(

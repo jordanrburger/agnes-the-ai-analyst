@@ -119,6 +119,10 @@ task — not how to query data.
 Then test it in Preview with the questions real users will ask, including
 one it should refuse.
 
+Instructions can also come from an artifact, so the people who edit that
+document shape how the agent behaves; on instances with voice calls, people
+can also call an agent. See [Calling an agent](/documentation/voice-calls).
+
 ## Using an agent
 
 - **In chat:** choose the agent in the agent picker when you start a new
@@ -200,6 +204,14 @@ prints it before the answer, and the agent itself is told at the start of a
 conversation, so it says so in its first reply instead of promising a step it
 cannot take.
 
+**Runs of a shared agent.** Everyone who may use a shared agent sees its
+list of runs, but what a run was asked and answered is shown only to the
+person who started it, to the owner, and to admins. For a run someone else
+started you see that it happened, its status and when it ran — not its
+question, answer, errors or cost. As the owner you see every run in that list;
+the full record of what a run did (below) you see only for runs that ran as
+you.
+
 A token you gave the agent itself for a connection is the agent's own and
 works for everyone, whatever you choose. From the command line:
 `agnes agent sign-ins <agent> --mine <connection>`, `--only-me <connection>`
@@ -249,10 +261,27 @@ agnes agent memory archive <slug> <memory-id>
 agnes agent schedule list [<slug>]        # every schedule you own when no slug is given
 agnes agent schedule edit <slug> <name> --prompt "…"
 agnes agent schedule run <slug> <name>    # Run now
-agnes agent runs <slug>                   # recent runs and their status
+agnes agent runs <slug>                   # recent runs, their status and a link to each conversation
+agnes agent run show <slug> <run-id>      # one run: status, prompt, summary
+agnes agent run show <slug> <run-id> --transcript   # what the run said and did, with purchases
 agnes agent ask <slug> "…" --background   # start a long run, print job and run ids, exit
 agnes agent job <job-id> --wait           # fetch a background run's answer
 ```
+
+**Reading what a run did.** `agnes agent run show <slug> <run-id>
+--transcript` prints the run's messages in order, every tool it called with the
+result it got, and the purchases it made (amount, merchant, state and any
+refusal reason); add `--json` for the raw record. You can read it for a run you
+started yourself, for a run of your own agent that ran as you (one you started,
+or a schedule or webhook run), and as an admin for any run. A run someone else
+started on your agent ran with their access, so it is theirs to read, not
+yours. Values of request and response headers that look like credentials —
+sign-in tokens, cookies, API keys, payment signatures — are hidden; nothing
+else is, so a secret written into an argument or a result stays visible. Very
+long texts and results are shortened and say how long they were. For a run
+recorded before this existed, the transcript may say it cannot tell which
+messages belonged to the run, and then shows none. The MCP tool is
+`agent_run_transcript`.
 
 For an agent shared with you, use its id (shown in `agnes agent list`) instead
 of the slug: a slug is only unique among its owner's agents. If a slug matches
@@ -330,6 +359,12 @@ once.
 
 If {{ brand }} cannot record the run, the call answers `503` with
 `run_record_unavailable` and nothing runs; retry it.
+
+If the agent's conversation is deleted while the call is waiting, the call
+answers `409` with `session_purged` and whatever the agent had answered so far
+as `partial_answer`. A background job ends `failed` with the same code. A
+partial answer is not a finished one, and the deleted conversation is not
+resumed.
 
 **Limits a script runs into.** Every run opens a conversation, and conversations
 are limited per person, across every surface — see

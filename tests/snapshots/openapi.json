@@ -1953,6 +1953,11 @@
             ],
             "title": "Cleared By"
           },
+          "content_withheld": {
+            "default": false,
+            "title": "Content Withheld",
+            "type": "boolean"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -2114,6 +2119,17 @@
             ],
             "title": "Triggered By User Id"
           },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
           "usage": {
             "$ref": "#/components/schemas/RunUsageOut"
           }
@@ -2210,6 +2226,11 @@
               }
             ],
             "title": "Cleared By"
+          },
+          "content_withheld": {
+            "default": false,
+            "title": "Content Withheld",
+            "type": "boolean"
           },
           "cost_usd": {
             "anyOf": [
@@ -2358,6 +2379,17 @@
             ],
             "title": "Triggered By User Id"
           },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
           "usage": {
             "$ref": "#/components/schemas/RunUsageOut"
           }
@@ -2371,6 +2403,113 @@
           "usage"
         ],
         "title": "AgentRunOut",
+        "type": "object"
+      },
+      "AgentRunTranscriptOut": {
+        "description": "Body of `GET /api/v1/agents/{slug}/runs/{run_id}/transcript`.",
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "history": {
+            "enum": [
+              "exact",
+              "ambiguous",
+              "missing"
+            ],
+            "title": "History",
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/RunTranscriptMessageOut"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "messages_truncated": {
+            "default": false,
+            "title": "Messages Truncated",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "purchases": {
+            "items": {
+              "$ref": "#/components/schemas/RunTranscriptPurchaseOut"
+            },
+            "title": "Purchases",
+            "type": "array"
+          },
+          "purchases_truncated": {
+            "default": false,
+            "title": "Purchases Truncated",
+            "type": "boolean"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "turn",
+              "unavailable"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          },
+          "unattributed_purchases": {
+            "default": 0,
+            "title": "Unattributed Purchases",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "complete",
+          "scope",
+          "history",
+          "messages",
+          "purchases"
+        ],
+        "title": "AgentRunTranscriptOut",
         "type": "object"
       },
       "AllowanceBody": {
@@ -3877,6 +4016,31 @@
         "title": "ArtifactContextResponse",
         "type": "object"
       },
+      "ArtifactCover": {
+        "properties": {
+          "cover_source": {
+            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+            "enum": [
+              "author",
+              "extracted",
+              "generated"
+            ],
+            "title": "Cover Source",
+            "type": "string"
+          },
+          "cover_url": {
+            "description": "Main-host path of the cover image; the h query parameter changes whenever the image does.",
+            "title": "Cover Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cover_source",
+          "cover_url"
+        ],
+        "title": "ArtifactCover",
+        "type": "object"
+      },
       "ArtifactCreate": {
         "properties": {
           "comments_open": {
@@ -3912,6 +4076,18 @@
             ],
             "description": "The content system this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. Must be a document type; a writing style goes in writing_style.",
             "title": "Content System"
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional cover image as a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB). Omitted, the cover is extracted from the document or generated.",
+            "title": "Cover"
           },
           "design_system": {
             "anyOf": [
@@ -4409,7 +4585,7 @@
         "type": "object"
       },
       "ArtifactDetail": {
-        "description": "``GET /api/artifacts/{id}`` \u2014 the artifact plus its head version's summary.",
+        "description": "``GET /api/artifacts/{id}`` \u2014 the artifact plus its head version's summary and cover.",
         "properties": {
           "chat_agent_id": {
             "anyOf": [
@@ -4501,6 +4677,35 @@
               }
             ],
             "title": "Content System Ref"
+          },
+          "cover_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "author",
+                  "extracted",
+                  "generated"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+            "title": "Cover Source"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Main-host path of the cover image (GET, read access); the h query parameter busts caches.",
+            "title": "Cover Url"
           },
           "created_at": {
             "anyOf": [
@@ -5534,6 +5739,35 @@
               }
             ],
             "title": "Content System Ref"
+          },
+          "cover_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "author",
+                  "extracted",
+                  "generated"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+            "title": "Cover Source"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Main-host path of the cover image (GET, read access); the h query parameter busts caches.",
+            "title": "Cover Url"
           },
           "created_at": {
             "anyOf": [
@@ -13132,6 +13366,20 @@
         "title": "ContributedSkillResponse",
         "type": "object"
       },
+      "CoverUpdate": {
+        "properties": {
+          "image": {
+            "description": "The cover image as a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB).",
+            "title": "Image",
+            "type": "string"
+          }
+        },
+        "required": [
+          "image"
+        ],
+        "title": "CoverUpdate",
+        "type": "object"
+      },
       "CoverageTagCreate": {
         "properties": {
           "resource_id": {
@@ -15167,6 +15415,81 @@
           "enabled"
         ],
         "title": "CuratedPlugin",
+        "type": "object"
+      },
+      "CurrentCallResponse": {
+        "description": "The caller's own call that is ringing or connected right now.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Slug"
+          },
+          "call_id": {
+            "title": "Call Id",
+            "type": "string"
+          },
+          "channel": {
+            "title": "Channel",
+            "type": "string"
+          },
+          "connected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connected At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id",
+          "agent_id",
+          "channel",
+          "state"
+        ],
+        "title": "CurrentCallResponse",
         "type": "object"
       },
       "CurrentFigures": {
@@ -18656,6 +18979,14 @@
       },
       "DiscoveryView": {
         "properties": {
+          "catalog_refresh_interval_seconds": {
+            "title": "Catalog Refresh Interval Seconds",
+            "type": "integer"
+          },
+          "catalog_stale": {
+            "title": "Catalog Stale",
+            "type": "boolean"
+          },
           "catalog_synced_at": {
             "anyOf": [
               {
@@ -18682,7 +19013,9 @@
         "required": [
           "network",
           "services",
-          "catalog_synced_at"
+          "catalog_synced_at",
+          "catalog_stale",
+          "catalog_refresh_interval_seconds"
         ],
         "title": "DiscoveryView",
         "type": "object"
@@ -19337,6 +19670,52 @@
           "kind"
         ],
         "title": "EnqueueJobRequest",
+        "type": "object"
+      },
+      "EnrolmentStartBody": {
+        "properties": {
+          "number": {
+            "title": "Number",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "title": "EnrolmentStartBody",
+        "type": "object"
+      },
+      "EnrolmentStarted": {
+        "description": "A verification call is on its way; the code it reads is never returned.",
+        "properties": {
+          "challenge_id": {
+            "title": "Challenge Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_id",
+          "expires_at"
+        ],
+        "title": "EnrolmentStarted",
+        "type": "object"
+      },
+      "EnrolmentVerifyBody": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "EnrolmentVerifyBody",
         "type": "object"
       },
       "EntityDraft": {
@@ -20466,6 +20845,30 @@
             "title": "Amount Usd",
             "type": "string"
           },
+          "authorization_ceiling_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the payment window is unavailable: the instance setting is invalid and nothing is signed.",
+            "title": "Authorization Ceiling Error"
+          },
+          "authorization_ceiling_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.",
+            "title": "Authorization Ceiling Seconds"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -21082,6 +21485,195 @@
         "title": "FinanceSharingBody",
         "type": "object"
       },
+      "FolderReindexCounts": {
+        "properties": {
+          "files_failed": {
+            "title": "Files Failed",
+            "type": "integer"
+          },
+          "files_indexed": {
+            "title": "Files Indexed",
+            "type": "integer"
+          },
+          "files_removed": {
+            "title": "Files Removed",
+            "type": "integer"
+          },
+          "files_seen": {
+            "title": "Files Seen",
+            "type": "integer"
+          },
+          "files_unchanged": {
+            "title": "Files Unchanged",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "files_seen",
+          "files_indexed",
+          "files_unchanged",
+          "files_failed",
+          "files_removed"
+        ],
+        "title": "FolderReindexCounts",
+        "type": "object"
+      },
+      "FolderReindexQueued": {
+        "properties": {
+          "files_in_folder": {
+            "title": "Files In Folder",
+            "type": "integer"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "size_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "notice",
+                  "warning"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Level"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "state",
+          "files_in_folder",
+          "size_level"
+        ],
+        "title": "FolderReindexQueued",
+        "type": "object"
+      },
+      "FolderReindexRequest": {
+        "properties": {
+          "confirm_large": {
+            "default": false,
+            "title": "Confirm Large",
+            "type": "boolean"
+          },
+          "path": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "FolderReindexRequest",
+        "type": "object"
+      },
+      "FolderReindexStatus": {
+        "properties": {
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FolderReindexCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "up_to_date_as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Up To Date As Of"
+          }
+        },
+        "required": [
+          "job_id",
+          "state",
+          "path",
+          "started_at",
+          "finished_at",
+          "counts",
+          "error",
+          "up_to_date_as_of"
+        ],
+        "title": "FolderReindexStatus",
+        "type": "object"
+      },
       "FollowUpIn": {
         "description": "One follow-up: the prompt and the typed catalog refs it applies to\n(``table:<id>``, ``metric:<id>``, ``glossary:<term>``, ``document:<name>``).",
         "properties": {
@@ -21695,6 +22287,10 @@
       },
       "GroupBrief": {
         "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -21716,7 +22312,8 @@
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "display_name"
         ],
         "title": "GroupBrief",
         "type": "object"
@@ -22813,6 +23410,103 @@
           "installed"
         ],
         "title": "InstallResponse",
+        "type": "object"
+      },
+      "InstructionArtifactBody": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id"
+        ],
+        "title": "InstructionArtifactBody",
+        "type": "object"
+      },
+      "InstructionArtifactResponse": {
+        "description": "Where an agent's instructions come from, and who can change them.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "editors": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/InstructionEditor"
+            },
+            "title": "Editors",
+            "type": "array"
+          },
+          "source_mode": {
+            "title": "Source Mode",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          }
+        },
+        "required": [
+          "agent_id",
+          "source_mode"
+        ],
+        "title": "InstructionArtifactResponse",
+        "type": "object"
+      },
+      "InstructionEditor": {
+        "description": "A person or group who can change the agent's behaviour by editing its instruction artifact.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name"
+        ],
+        "title": "InstructionEditor",
         "type": "object"
       },
       "IntrospectedTool": {
@@ -25577,6 +26271,82 @@
         "title": "MCPSourceCreated",
         "type": "object"
       },
+      "MCPSourceCreator": {
+        "description": "Who created the source: a user, an agent (with its funder) or Agnes itself.",
+        "properties": {
+          "display": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display"
+          },
+          "funded_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MCPSourceFunder"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "MCPSourceCreator",
+        "type": "object"
+      },
+      "MCPSourceFunder": {
+        "description": "The user whose wallet paid for a purchased source.",
+        "properties": {
+          "display": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "MCPSourceFunder",
+        "type": "object"
+      },
       "MCPSourceGrantResult": {
         "properties": {
           "admin_only": {
@@ -25624,6 +26394,123 @@
           "tools"
         ],
         "title": "MCPSourceIntrospection",
+        "type": "object"
+      },
+      "MCPSourceLastCheck": {
+        "description": "What the latest real call to the source observed. ``available`` is false\nwhen the instance cannot keep this record (it needs Postgres).",
+        "properties": {
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MCPSourceLastCheckError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ok_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok At"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          }
+        },
+        "title": "MCPSourceLastCheck",
+        "type": "object"
+      },
+      "MCPSourceLastCheckError": {
+        "description": "The most recent failed check, kept after a later success.",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Class"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          }
+        },
+        "title": "MCPSourceLastCheckError",
         "type": "object"
       },
       "MCPSourceSummary": {
@@ -25714,6 +26601,16 @@
             ],
             "title": "Created At"
           },
+          "created_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MCPSourceCreator"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "editable": {
             "default": true,
             "title": "Editable",
@@ -25755,6 +26652,9 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "last_check": {
+            "$ref": "#/components/schemas/MCPSourceLastCheck"
           },
           "name": {
             "anyOf": [
@@ -25852,6 +26752,55 @@
           "id"
         ],
         "title": "MCPSourceSummary",
+        "type": "object"
+      },
+      "MCPSourceTestResult": {
+        "description": "``POST /mcp-sources/{id}/test`` \u2014 ``checked`` is false when the test was\nblocked before any connection was attempted (``blocked_reason`` says why).",
+        "properties": {
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Reason"
+          },
+          "checked": {
+            "default": false,
+            "title": "Checked",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "last_check": {
+            "$ref": "#/components/schemas/MCPSourceLastCheck"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "tool_count": {
+            "default": 0,
+            "title": "Tool Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "MCPSourceTestResult",
         "type": "object"
       },
       "MCPToolCreated": {
@@ -26367,6 +27316,30 @@
           "amount_usd": {
             "title": "Amount Usd",
             "type": "string"
+          },
+          "authorization_ceiling_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the payment window is unavailable: the instance setting is invalid and nothing is signed.",
+            "title": "Authorization Ceiling Error"
+          },
+          "authorization_ceiling_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.",
+            "title": "Authorization Ceiling Seconds"
           },
           "created_at": {
             "format": "date-time",
@@ -31585,6 +32558,194 @@
         "title": "PersonalFlagRequest",
         "type": "object"
       },
+      "PhoneCall": {
+        "description": "One phone call placed from one of the caller's verified numbers.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "caller_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caller Number"
+          },
+          "consumed_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consumed Seconds"
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reported_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported At"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "agent_name",
+          "caller_number",
+          "state",
+          "end_reason",
+          "started_at",
+          "ended_at",
+          "consumed_seconds",
+          "reported_at"
+        ],
+        "title": "PhoneCall",
+        "type": "object"
+      },
+      "PhoneCallReported": {
+        "description": "A phone call the caller says they did not make; its chat session is gone.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reported_at": {
+            "format": "date-time",
+            "title": "Reported At",
+            "type": "string"
+          },
+          "session_deleted": {
+            "title": "Session Deleted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "reported_at",
+          "session_deleted"
+        ],
+        "title": "PhoneCallReported",
+        "type": "object"
+      },
+      "PhoneCalls": {
+        "description": "The caller's recent phone calls, newest first.",
+        "properties": {
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/PhoneCall"
+            },
+            "title": "Calls",
+            "type": "array"
+          }
+        },
+        "required": [
+          "calls"
+        ],
+        "title": "PhoneCalls",
+        "type": "object"
+      },
+      "PhoneNumber": {
+        "description": "A phone number verified to the caller.",
+        "properties": {
+          "e164": {
+            "title": "E164",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "verified_at": {
+            "format": "date-time",
+            "title": "Verified At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "e164",
+          "verified_at"
+        ],
+        "title": "PhoneNumber",
+        "type": "object"
+      },
+      "PhoneNumbers": {
+        "description": "The caller's verified phone numbers.",
+        "properties": {
+          "numbers": {
+            "items": {
+              "$ref": "#/components/schemas/PhoneNumber"
+            },
+            "title": "Numbers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "numbers"
+        ],
+        "title": "PhoneNumbers",
+        "type": "object"
+      },
       "PinSessionBody": {
         "properties": {
           "pinned": {
@@ -31854,6 +33015,17 @@
           "plugin_name": {
             "title": "Plugin Name",
             "type": "string"
+          },
+          "prefixed_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefixed Name"
           },
           "publisher_kind": {
             "default": "user",
@@ -35212,6 +36384,11 @@
             ],
             "title": "Cleared By"
           },
+          "content_withheld": {
+            "default": false,
+            "title": "Content Withheld",
+            "type": "boolean"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -35379,6 +36556,17 @@
             "title": "Turn Id",
             "type": "string"
           },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
           "usage": {
             "$ref": "#/components/schemas/RunUsageOut"
           }
@@ -35422,6 +36610,132 @@
           }
         },
         "title": "RunScriptRequest",
+        "type": "object"
+      },
+      "RunTranscriptMessageOut": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "parts": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "parts_omitted": {
+            "default": 0,
+            "title": "Parts Omitted",
+            "type": "integer"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "parts"
+        ],
+        "title": "RunTranscriptMessageOut",
+        "type": "object"
+      },
+      "RunTranscriptPurchaseOut": {
+        "properties": {
+          "amount_atomic": {
+            "title": "Amount Atomic",
+            "type": "integer"
+          },
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "merchant_origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merchant Origin"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          },
+          "reserved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved At"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "amount_atomic",
+          "amount_usd"
+        ],
+        "title": "RunTranscriptPurchaseOut",
         "type": "object"
       },
       "RunUsageOut": {
@@ -45013,6 +46327,32 @@
         "title": "UserSessionsResponse",
         "type": "object"
       },
+      "UsersSummaryResponse": {
+        "properties": {
+          "allowed_domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Domains",
+            "type": "array"
+          },
+          "google_synced_group_count": {
+            "title": "Google Synced Group Count",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "allowed_domains",
+          "google_synced_group_count"
+        ],
+        "title": "UsersSummaryResponse",
+        "type": "object"
+      },
       "ValidateGwsBody": {
         "properties": {
           "client_id": {
@@ -45293,6 +46633,302 @@
         "title": "VisibilityUpdate",
         "type": "object"
       },
+      "VoiceLimits": {
+        "description": "The instance-wide voice limits applied to this agent.",
+        "properties": {
+          "max_call_minutes": {
+            "title": "Max Call Minutes",
+            "type": "integer"
+          },
+          "max_concurrent_calls": {
+            "title": "Max Concurrent Calls",
+            "type": "integer"
+          },
+          "monthly_minutes": {
+            "title": "Monthly Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_concurrent_calls",
+          "monthly_minutes",
+          "max_call_minutes"
+        ],
+        "title": "VoiceLimits",
+        "type": "object"
+      },
+      "VoiceSecretBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "VoiceSecretBody",
+        "type": "object"
+      },
+      "VoiceSecretStatus": {
+        "description": "One voice secret's presence. Never its value.",
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "has_value"
+        ],
+        "title": "VoiceSecretStatus",
+        "type": "object"
+      },
+      "VoiceSecretsStatus": {
+        "description": "What `GET /api/admin/voice-secrets` answers.",
+        "properties": {
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceSecretStatus"
+            },
+            "title": "Secrets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "secrets"
+        ],
+        "title": "VoiceSecretsStatus",
+        "type": "object"
+      },
+      "VoiceSettingsBody": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "language_hint": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "cs",
+              "en"
+            ],
+            "title": "Language Hint",
+            "type": "string"
+          },
+          "twilio_number": {
+            "anyOf": [
+              {
+                "pattern": "^\\+[1-9][0-9]{6,14}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twilio Number"
+          },
+          "voice_name": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Name"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "VoiceSettingsBody",
+        "type": "object"
+      },
+      "VoiceSettingsResponse": {
+        "description": "Whether the agent takes calls, how it sounds, which phone number reaches it, and its usage.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "language_hint": {
+            "title": "Language Hint",
+            "type": "string"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/VoiceLimits"
+          },
+          "twilio_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twilio Number"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/VoiceUsage"
+          },
+          "voice_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Name"
+          }
+        },
+        "required": [
+          "agent_id",
+          "enabled",
+          "language_hint",
+          "usage",
+          "limits"
+        ],
+        "title": "VoiceSettingsResponse",
+        "type": "object"
+      },
+      "VoiceTicketAgent": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "VoiceTicketAgent",
+        "type": "object"
+      },
+      "VoiceTicketBody": {
+        "properties": {
+          "lang": {
+            "anyOf": [
+              {
+                "maxLength": 35,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lang"
+          }
+        },
+        "title": "VoiceTicketBody",
+        "type": "object"
+      },
+      "VoiceTicketResponse": {
+        "description": "A one-shot, 60-second ticket; the call's audio WebSocket at `ws_url` sends it as its first message.",
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/VoiceTicketAgent"
+          },
+          "allowance_seconds": {
+            "title": "Allowance Seconds",
+            "type": "integer"
+          },
+          "call_id": {
+            "title": "Call Id",
+            "type": "string"
+          },
+          "ticket": {
+            "title": "Ticket",
+            "type": "string"
+          },
+          "ws_url": {
+            "title": "Ws Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id",
+          "ticket",
+          "ws_url",
+          "allowance_seconds",
+          "agent"
+        ],
+        "title": "VoiceTicketResponse",
+        "type": "object"
+      },
+      "VoiceUsage": {
+        "description": "This month's calls to the agent, counted without naming any caller.",
+        "properties": {
+          "active_calls": {
+            "title": "Active Calls",
+            "type": "integer"
+          },
+          "calls_this_month": {
+            "title": "Calls This Month",
+            "type": "integer"
+          },
+          "minutes_this_month": {
+            "title": "Minutes This Month",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "calls_this_month",
+          "minutes_this_month",
+          "active_calls"
+        ],
+        "title": "VoiceUsage",
+        "type": "object"
+      },
       "VoteCountsResponse": {
         "properties": {
           "downvotes": {
@@ -45322,6 +46958,88 @@
           "vote"
         ],
         "title": "VoteRequest",
+        "type": "object"
+      },
+      "WalletCatalogRefresh": {
+        "properties": {
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "deduped"
+        ],
+        "title": "WalletCatalogRefresh",
+        "type": "object"
+      },
+      "WalletCatalogStatus": {
+        "properties": {
+          "item_count": {
+            "title": "Item Count",
+            "type": "integer"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_failure_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure At"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "refresh_interval_seconds": {
+            "title": "Refresh Interval Seconds",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "wallet_enabled": {
+            "title": "Wallet Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "wallet_enabled",
+          "last_success_at",
+          "last_failure_at",
+          "last_error",
+          "item_count",
+          "stale",
+          "refresh_interval_seconds"
+        ],
+        "title": "WalletCatalogStatus",
         "type": "object"
       },
       "WalletControlResult": {
@@ -46160,6 +47878,30 @@
       },
       "WalletStatusView": {
         "properties": {
+          "authorization_ceiling_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the payment window is unavailable: the instance setting is invalid and nothing is signed.",
+            "title": "Authorization Ceiling Error"
+          },
+          "authorization_ceiling_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.",
+            "title": "Authorization Ceiling Seconds"
+          },
           "funds": {
             "anyOf": [
               {
@@ -47653,7 +49395,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.0"
+    "version": "1.4.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -59918,7 +61660,7 @@
     },
     "/api/admin/mcp-sources/{source_id}/test": {
       "post": {
-        "description": "Lightweight connectivity probe. Returns ``{ok, tool_count, error}``;\nHTTP 200 even on connect failure so the UI can render the diagnostic.",
+        "description": "Connectivity probe. Returns ``{ok, tool_count, error, checked,\nblocked_reason, last_check}``; HTTP 200 even on connect failure so the UI\ncan render the diagnostic. A test blocked before dialing (``url_policy``,\n``disabled``, ``missing_credential``) records no observation.",
         "operationId": "test_mcp_source_api_admin_mcp_sources__source_id__test_post",
         "parameters": [
           {
@@ -59951,7 +61693,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPSourceTestResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -80124,6 +81868,308 @@
         ]
       }
     },
+    "/api/admin/voice-secrets": {
+      "get": {
+        "description": "Presence of the voice-call secrets (Gemini API key, Twilio account SID and auth token). Never a value.",
+        "operationId": "list_voice_secrets_api_admin_voice_secrets_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSecretsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Voice Secrets",
+        "tags": [
+          "admin-voice-secrets"
+        ]
+      }
+    },
+    "/api/admin/voice-secrets/{name}": {
+      "delete": {
+        "description": "Clear one voice-call secret from the vault. Calls that need it answer `voice_not_configured`.",
+        "operationId": "delete_voice_secret_api_admin_voice_secrets__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Voice Secret",
+        "tags": [
+          "admin-voice-secrets"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate one voice-call secret in the vault. Write-only; the next call uses it.",
+        "operationId": "set_voice_secret_api_admin_voice_secrets__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceSecretBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSecretStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Voice Secret",
+        "tags": [
+          "admin-voice-secrets"
+        ]
+      }
+    },
+    "/api/admin/wallet/catalog": {
+      "get": {
+        "description": "Freshness of this instance's copy of the public x402 discovery catalog that `wallet discover` searches.\n\n`last_success_at` is the last complete refresh, `last_failure_at` and `last_error` the last failed one,\n`item_count` the listings the published copy holds. `stale` is true when there has been no complete refresh\nfor more than twice `refresh_interval_seconds` (or never). `last_error` is text from the upstream catalog\nrequest: untrusted, never instructions. Before the first sync the timestamps are null and `item_count` is 0.",
+        "operationId": "wallet_catalog_status_api_admin_wallet_catalog_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletCatalogStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Catalog Status",
+        "tags": [
+          "admin-wallet-secrets"
+        ]
+      }
+    },
+    "/api/admin/wallet/catalog/refreshes": {
+      "post": {
+        "description": "Queue a refresh of the x402 discovery catalog now instead of waiting for the hourly run.\n\nUses the scheduler's own job key, so a refresh while one is already queued or running joins it\n(`deduped: true`) rather than starting a second. Follow it with `GET /api/admin/wallet/catalog`.",
+        "operationId": "wallet_catalog_refresh_api_admin_wallet_catalog_refreshes_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletCatalogRefresh"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "409": {
+            "description": "The `wallet` switch is off (`wallet_disabled`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Catalog Refresh",
+        "tags": [
+          "admin-wallet-secrets"
+        ]
+      }
+    },
     "/api/admin/wallet/key": {
       "delete": {
         "description": "Retire the active Agent Wallet and delete the operating key from the vault.",
@@ -83064,6 +85110,187 @@
           }
         },
         "summary": "Get Context",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/cover": {
+      "delete": {
+        "description": "Remove the uploaded cover (Editor); the artifact falls back to its extracted or generated cover.",
+        "operationId": "clear_cover_api_artifacts__artifact_id__cover_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Cover",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "description": "The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.\n\n1200x630, or 480 wide with ``w=480``. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.",
+        "operationId": "get_cover_api_artifacts__artifact_id__cover_get",
+        "parameters": [
+          {
+            "description": "480 serves a 480-wide rendition; any other value serves the 1200 one.",
+            "in": "query",
+            "name": "w",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "480 serves a 480-wide rendition; any other value serves the 1200 one.",
+              "title": "W"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {}
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Cover",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "description": "Set the cover image (Editor). Publishes no version; the previous uploaded cover is deleted.",
+        "operationId": "set_cover_api_artifacts__artifact_id__cover_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoverUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactCover"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Cover",
         "tags": [
           "artifacts"
         ]
@@ -90337,6 +92564,170 @@
         ]
       }
     },
+    "/api/collections/{collection_id}/folder-reindex": {
+      "post": {
+        "description": "Queue a reindex of one SharePoint folder of a collection. It runs apart from the connection's\nbackground sync: new and changed files are indexed and files deleted from the folder are removed.\nEvery refusal answers the same 404, so the endpoint cannot be used to probe for folders. A folder of\nmore than 5,000 files answers 409 folder_is_large and queues nothing until confirm_large is true.",
+        "operationId": "request_folder_reindex_api_collections__collection_id__folder_reindex_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FolderReindexRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderReindexQueued"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "an agent or co-session principal cannot request a folder reindex yet"
+          },
+          "404": {
+            "description": "the path is not a folder of this collection that can be reindexed"
+          },
+          "409": {
+            "description": "the folder holds more than 5,000 files; nothing was queued. The body names the folder, files_in_folder and size_level; repeat the request with confirm_large=true once the person agrees to wait"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "the instance runs the DuckDB app-state backend"
+          },
+          "502": {
+            "description": "SharePoint did not answer"
+          }
+        },
+        "summary": "Request Folder Reindex",
+        "tags": [
+          "collections"
+        ]
+      }
+    },
+    "/api/collections/{collection_id}/folder-reindex/{job_id}": {
+      "get": {
+        "description": "Progress of a folder reindex requested through this collection, and how current the folder is.",
+        "operationId": "get_folder_reindex_api_collections__collection_id__folder_reindex__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderReindexStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "no folder reindex with this id was requested through this collection"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Folder Reindex",
+        "tags": [
+          "collections"
+        ]
+      }
+    },
     "/api/connectors/manifest": {
       "get": {
         "description": "Return the seed-derived connector manifest.\n\nAlways emits a 200 response; an empty ``connectors`` list means the\nseed had no ``connector-*/SKILL.md`` files (or they all failed\nvalidation \u2014 check ``audit_log`` for the warnings). Callers MUST\nhandle the empty case gracefully (the install prompt simply omits\nthe tile section).",
@@ -91492,7 +93883,7 @@
     },
     "/api/data-apps/{slug}/git-credential": {
       "post": {
-        "description": "Mint the app owner's 24-hour `data-app-git:<slug>` push credential.\n\nDeliberately gated by `get_current_user`, NOT `require_session_token`:\n`agnes app git-credential` authenticates with the PAT `agnes login` wrote\n(`cli/config.py::get_token`), and the same is true of this route's MCP\ntool over the PAT-authenticated SSE transport. Refusing a PAT here would\nbreak a shipped command while changing nothing an attacker can do \u2014 the\ngit surface admits a plain PAT for a push directly\n(`app/api/data_apps_git.py`: `allowed = is_owner or admin`, pinned by\n`tests/test_data_apps_git.py::test_push_allowed_for_owner`), so a PAT\nholder reaches the same repo one `git push` away with no mint call at all.\nThe mint is a convenience wrapper over authority the caller already holds,\nnot the gate that grants it.\n\nWhat the mint DID add was persistence: the credential is its own\n`personal_access_tokens` row, so revoking the PAT that produced it left it\npushing for the rest of its 24 hours. `revocable_credential_id` closes\nthat \u2014 when the caller holds a PAT, the successor is stamped with its id\nand dies with it.",
+        "description": "Mint the app owner's 24-hour `data-app-git:<slug>` push credential.\n\nA chat-session caller gets the credential-free relay URL\n(`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no\npush token reaches the conversation transcript.\n\nDeliberately gated by `get_current_user`, NOT `require_session_token`:\n`agnes app git-credential` authenticates with the PAT `agnes login` wrote\n(`cli/config.py::get_token`), and the same is true of this route's MCP\ntool over the PAT-authenticated SSE transport. Refusing a PAT here would\nbreak a shipped command while changing nothing an attacker can do \u2014 the\ngit surface admits a plain PAT for a push directly\n(`app/api/data_apps_git.py`: `allowed = is_owner or admin`, pinned by\n`tests/test_data_apps_git.py::test_push_allowed_for_owner`), so a PAT\nholder reaches the same repo one `git push` away with no mint call at all.\nThe mint is a convenience wrapper over authority the caller already holds,\nnot the gate that grants it.\n\nWhat the mint DID add was persistence: the credential is its own\n`personal_access_tokens` row, so revoking the PAT that produced it left it\npushing for the rest of its 24 hours. `revocable_credential_id` closes\nthat \u2014 when the caller holds a PAT, the successor is stamped with its id\nand dies with it.",
         "operationId": "mint_git_credential_api_data_apps__slug__git_credential_post",
         "parameters": [
           {
@@ -100008,6 +102399,398 @@
         ]
       }
     },
+    "/api/me/phone-calls": {
+      "get": {
+        "description": "The caller's recent phone calls, so a call they did not make can be reported.",
+        "operationId": "list_phone_calls_api_me_phone_calls_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneCalls"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Phone Calls",
+        "tags": [
+          "me-phone-numbers"
+        ]
+      }
+    },
+    "/api/me/phone-calls/{call_id}/report": {
+      "post": {
+        "description": "Report a phone call the caller did not make. Its transcript and chat session are deleted.",
+        "operationId": "report_phone_call_api_me_phone_calls__call_id__report_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "title": "Call Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneCallReported"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Phone Call",
+        "tags": [
+          "me-phone-numbers"
+        ]
+      }
+    },
+    "/api/me/phone-numbers": {
+      "get": {
+        "description": "The caller's verified phone numbers. A call from one of them reaches agents as the caller.",
+        "operationId": "list_phone_numbers_api_me_phone_numbers_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneNumbers"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Phone Numbers",
+        "tags": [
+          "me-phone-numbers"
+        ]
+      },
+      "post": {
+        "description": "Start verifying a phone number: Agnes calls it and reads a six-digit code twice.",
+        "operationId": "start_phone_number_enrolment_api_me_phone_numbers_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrolmentStartBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrolmentStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "409": {
+            "description": "number_taken"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "enrolment_rate_limited"
+          }
+        },
+        "summary": "Start Phone Number Enrolment",
+        "tags": [
+          "me-phone-numbers"
+        ]
+      }
+    },
+    "/api/me/phone-numbers/{challenge_id}/verify": {
+      "post": {
+        "description": "Confirm a phone number with the code the verification call read.",
+        "operationId": "verify_phone_number_api_me_phone_numbers__challenge_id__verify_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "title": "Challenge Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrolmentVerifyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneNumber"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "wrong_code"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "409": {
+            "description": "number_taken"
+          },
+          "410": {
+            "description": "challenge_burned or challenge_expired"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Phone Number",
+        "tags": [
+          "me-phone-numbers"
+        ]
+      }
+    },
+    "/api/me/phone-numbers/{number_id}": {
+      "delete": {
+        "description": "Remove one of the caller's phone numbers. Calls from it stop reaching agents at once.",
+        "operationId": "delete_phone_number_api_me_phone_numbers__number_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "number_id",
+            "required": true,
+            "schema": {
+              "title": "Number Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Phone Number",
+        "tags": [
+          "me-phone-numbers"
+        ]
+      }
+    },
     "/api/me/setup-code": {
       "post": {
         "description": "Mint a one-time setup code for the universal setup prompt (/llms.txt).\n\nSession-only, like ``POST /auth/tokens`` (``require_session_token``\nrejects PATs, agent PATs, the scheduler secret, and the\n``X-StorageApi-Token`` service-credential path) \u2014 a long-lived\ncredential must never be usable to mint a fresh one. Same CSRF posture\nas that endpoint too: no double-submit token, riding the platform-wide\nSameSite=Lax cookie + JSON-body protection (a cross-site form POST can\nneither carry the Lax session cookie nor produce this JSON body).\n\nThe raw code is returned to the caller exactly once and is never\nlogged \u2014 only its sha256 hash is persisted (mirroring\n``cli_auth.py``'s own exchange codes), so the audit trail below records\nthat a code was minted and its TTL, nothing that could itself be\nreplayed.",
@@ -102776,7 +105559,7 @@
     },
     "/api/memory/signals": {
       "get": {
-        "description": "Memory signals recorded by session analysis: what users taught, corrected or found missing. Admin only.",
+        "description": "Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing. Admin only.",
         "operationId": "list_memory_signals_api_memory_signals_get",
         "parameters": [
           {
@@ -110831,6 +113614,62 @@
         ]
       }
     },
+    "/api/users/summary": {
+      "get": {
+        "description": "Headline numbers for the /admin/users page: total accounts, the\nsign-in domains the instance allows, and how many groups the Google\nWorkspace sync owns.",
+        "operationId": "users_summary_api_users_summary_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsersSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Users Summary",
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/api/users/{user_id}": {
       "delete": {
         "operationId": "delete_user_api_users__user_id__delete",
@@ -112219,6 +115058,200 @@
         ]
       }
     },
+    "/api/v1/agents/{agent_id}/instruction-artifact": {
+      "delete": {
+        "description": "Stop taking instructions from an artifact; the agent goes back to its stored prompt.",
+        "operationId": "delete_instruction_artifact_api_v1_agents__agent_id__instruction_artifact_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Instruction Artifact",
+        "tags": [
+          "agents"
+        ]
+      },
+      "get": {
+        "description": "The artifact an agent takes its instructions from, its Editors, and a warning when it cannot be read.",
+        "operationId": "get_instruction_artifact_api_v1_agents__agent_id__instruction_artifact_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstructionArtifactResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Instruction Artifact",
+        "tags": [
+          "agents"
+        ]
+      },
+      "put": {
+        "description": "Make the agent follow an artifact's current version as its instructions, in chat and in calls.",
+        "operationId": "put_instruction_artifact_api_v1_agents__agent_id__instruction_artifact_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstructionArtifactBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstructionArtifactResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Instruction Artifact",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/v1/agents/{agent_id}/memories": {
       "get": {
         "operationId": "list_agent_memories_api_v1_agents__agent_id__memories_get",
@@ -112799,6 +115832,144 @@
         ]
       }
     },
+    "/api/v1/agents/{agent_id}/voice-settings": {
+      "get": {
+        "description": "The agent's call settings and this month's call usage (owner or admin).",
+        "operationId": "get_voice_settings_api_v1_agents__agent_id__voice_settings_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Voice Settings",
+        "tags": [
+          "voice"
+        ]
+      },
+      "put": {
+        "description": "Turn calls to the agent on or off, pick its voice and language, and set the phone number that reaches it.",
+        "operationId": "put_voice_settings_api_v1_agents__agent_id__voice_settings_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceSettingsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Voice Settings",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
     "/api/v1/agents/{slug}/delegate": {
       "post": {
         "description": "Delegate the current turn's ``message`` to agent ``slug``.\n\nReturns ``ChatManager.handle_delegation``'s result dict verbatim \u2014\n``{\"status\": \"ok\"|\"denied\"|\"degraded\", \"reason\": str | None,\n\"agent_slug\": str, \"answer\": str | None, \"message\": str | None}``. A\ndenial or degrade is a normal `200` response body, not an HTTP error:\nthe caller (agent A's own delegation tool) is expected to read\n``status``/``reason`` and continue the turn on its own judgment \u2014 see\nthe module docstring.",
@@ -112955,7 +116126,7 @@
     },
     "/api/v1/agents/{slug}/runs": {
       "get": {
-        "description": "This agent's runs, newest first \u2014 every trigger in one list.\n\nOne list rather than a page per trigger kind, because \"how did it go\" is\nthe same question whatever started the run; `trigger_kind` is a filter,\nnot a separate surface. `trigger_ref` narrows further to ONE cause \u2014 the\nruns a single schedule produced, which is what the activity view asks for\nwhen a row is opened. Deliberately unvalidated: it is a foreign id, so an\nunknown one is an empty page rather than a 400, the same way an unknown\nagent id would be.\n\nKeyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a\nrun opened mid-scroll cannot shift the page boundary and hide a row.\nAn unknown `status`/`trigger_kind` is a `400` rather than a silently\nempty page \u2014 a typo that returns \"no runs\" reads as \"nothing happened\".",
+        "description": "This agent's runs, newest first \u2014 every trigger in one list.\n\nA person the agent is shared with sees what a run said (its prompt,\nsummary, errors and usage) only for runs they started themselves; for\neveryone else's runs the row says only that the run happened, its status\nand its timestamps (`content_withheld: true`). The agent's owner and an\nAdmin see every run in full.\n\nOne list rather than a page per trigger kind, because \"how did it go\" is\nthe same question whatever started the run; `trigger_kind` is a filter,\nnot a separate surface. `trigger_ref` narrows further to ONE cause \u2014 the\nruns a single schedule produced, which is what the activity view asks for\nwhen a row is opened. Deliberately unvalidated: it is a foreign id, so an\nunknown one is an empty page rather than a 400, the same way an unknown\nagent id would be.\n\nKeyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a\nrun opened mid-scroll cannot shift the page boundary and hide a row.\nAn unknown `status`/`trigger_kind` is a `400` rather than a silently\nempty page \u2014 a typo that returns \"no runs\" reads as \"nothing happened\".",
         "operationId": "list_agent_runs_api_v1_agents__slug__runs_get",
         "parameters": [
           {
@@ -113094,7 +116265,7 @@
     },
     "/api/v1/agents/{slug}/runs/{run_id}": {
       "get": {
-        "description": "One run, including the prompt it was given.\n\nThe prompt is on the detail read only, never in the list: a runs table\nshows what happened, and repeating every prompt inline would make the\nlist both wide and expensive.",
+        "description": "One run, including the prompt it was given.\n\nThe prompt is on the detail read only, never in the list: a runs table\nshows what happened, and repeating every prompt inline would make the\nlist both wide and expensive. A person the agent is shared with gets the\nprompt, summary and outcome only for a run they started themselves; for\nanyone else's run they are `null` and `content_withheld` is true.",
         "operationId": "get_agent_run_api_v1_agents__slug__runs__run_id__get",
         "parameters": [
           {
@@ -113319,6 +116490,112 @@
           }
         },
         "summary": "Record Agent Run Outcome",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/agents/{slug}/runs/{run_id}/transcript": {
+      "get": {
+        "description": "What one run said and did: its messages, the tool calls with their\nresults, and the purchases it made.\n\nReadable by the person who started the run (when the run ran as them),\nby the agent's owner for runs that ran under the owner's own permissions,\nand by an Admin; anyone else who may run the agent gets\n`403 run_transcript_forbidden`. Still requires the right to run the agent\n(or Admin) and chat access. Header values that look like credentials are\nmasked; nothing else in arguments or results is. Paged by `cursor`;\npurchases come on the first page only.",
+        "operationId": "get_agent_run_transcript_api_v1_agents__slug__runs__run_id__transcript_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRunTranscriptOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Run Transcript",
         "tags": [
           "agent-runtime"
         ]
@@ -114291,6 +117568,97 @@
         "summary": "Get Agent Usage",
         "tags": [
           "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/agents/{slug}/voice/ticket": {
+      "post": {
+        "description": "Start a browser call to the agent: admit the call and mint the ticket that opens its audio socket.",
+        "operationId": "issue_voice_ticket_api_v1_agents__slug__voice_ticket_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/VoiceTicketBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceTicketResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "agent_not_accessible or instructions_not_accessible"
+          },
+          "409": {
+            "description": "line_busy, agent_voice_disabled or instructions_too_long"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "requires_postgres_backend"
+          },
+          "503": {
+            "description": "voice_not_configured or instructions_unavailable"
+          }
+        },
+        "summary": "Issue Voice Ticket",
+        "tags": [
+          "voice"
         ]
       }
     },
@@ -115440,6 +118808,70 @@
         "summary": "Fire Trigger",
         "tags": [
           "agent-triggers"
+        ]
+      }
+    },
+    "/api/v1/voice/calls/current": {
+      "get": {
+        "description": "The caller's own active call, so a reloaded page can show it again; null when there is none.",
+        "operationId": "get_current_call_api_v1_voice_calls_current_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CurrentCallResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Current Call Api V1 Voice Calls Current Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Current Call",
+        "tags": [
+          "voice"
         ]
       }
     },
@@ -120021,7 +123453,7 @@
     },
     "/api/v1/wallet/services": {
       "get": {
-        "description": "Find x402 services the Agent Wallet can pay: a search of this instance's copy of the public x402 Bazaar\ndiscovery catalog (synced hourly while the `wallet` switch is on), filtered to the wallet's network, USDC\nand the `exact` scheme, cheapest first. `catalog_synced_at` is when the copy was last fully refreshed.\n\nThe catalog lists services others have paid; a listing is not an endorsement. Quote a service before\nbuying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through\nthe in-run `wallet_discover` tool (in-sandbox or MCP), and with an agent PAT (`agnes wallet discover`).",
+        "description": "Find x402 services the Agent Wallet can pay: a search of this instance's copy of the public x402 Bazaar\ndiscovery catalog (synced hourly while the `wallet` switch is on), filtered to the wallet's network, USDC\nand the `exact` scheme, cheapest first. `catalog_synced_at` is when the copy was last fully refreshed;\n`catalog_stale` is true when that is more than twice `catalog_refresh_interval_seconds` ago, so results may be\noutdated (an admin checks it at `GET /api/admin/wallet/catalog`).\n\nThe catalog lists services others have paid; a listing is not an endorsement. Quote a service before\nbuying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through\nthe in-run `wallet_discover` tool (in-sandbox or MCP), and with an agent PAT (`agnes wallet discover`).",
         "operationId": "discover_services_api_v1_wallet_services_get",
         "parameters": [
           {
@@ -120764,6 +124196,61 @@
         "summary": "Version Info",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/voice/twilio/incoming": {
+      "post": {
+        "description": "Twilio voice webhook for an agent's phone number: identifies the caller by caller ID and answers with TwiML.",
+        "operationId": "twilio_incoming_api_voice_twilio_incoming_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "TwiML that answers the call"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "invalid_signature, account_mismatch or twilio_not_configured"
+          },
+          "501": {
+            "description": "requires_postgres_backend"
+          }
+        },
+        "summary": "Twilio Incoming",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
+    "/api/voice/twilio/status": {
+      "post": {
+        "description": "Twilio status callback for an agent's phone number: closes the call when the caller hangs up.",
+        "operationId": "twilio_status_api_voice_twilio_status_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "invalid_signature, account_mismatch or twilio_not_configured"
+          },
+          "501": {
+            "description": "requires_postgres_backend"
+          }
+        },
+        "summary": "Twilio Status",
+        "tags": [
+          "voice"
         ]
       }
     },
@@ -126602,56 +130089,6 @@
           }
         },
         "summary": "My Stack Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/store/examples": {
-      "get": {
-        "description": "Examples of well-formed flea-market submissions.\n\nLinked from the content-guardrail rejection banner so a submitter\nwhose bundle failed review can see what 'good' looks like\nside-by-side with the rule that bit them.",
-        "operationId": "store_examples_store_examples_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Store Examples",
         "tags": [
           "web"
         ]

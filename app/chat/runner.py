@@ -289,6 +289,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_job_get",
         "agent_list",
         "agent_run_get",
+        "agent_run_transcript",
         "agent_runs",
         "agent_schedules",
         "agent_usage",

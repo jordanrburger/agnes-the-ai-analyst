@@ -129,10 +129,11 @@ from app.chat import runner, sandbox_uploads
 from app.chat.provider import _coerce_to_bytes, _StreamReaderAdapter
 from app.chat.tool_approvals import KAI_HOST_MCP_SERVER
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
+from src.agent_runs import COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED, COMPLETION_UNVERIFIED
 
 logger = logging.getLogger(__name__)
 
-ACTIVITY_KINDS: tuple[str, ...] = ("starting", "thinking", "tool_input")
+ACTIVITY_KINDS: tuple[str, ...] = ("starting", "thinking", "tool_input", "compacting")
 
 #: ``sandbox_id`` namespace persisted via ``set_sandbox_ref`` — carries the
 #: chat id so ``resume()`` (which may receive an empty env on legacy paths)
@@ -172,6 +173,15 @@ _RUN_BUDGET_MESSAGE = (
     "This run reached its run budget, so the agent was stopped. "
     "The agent's owner can raise the run budget in the agent's execution settings."
 )
+_PAUSED_REASON_TURN_BUDGET = "turn-budget"
+TURN_PAUSED_KIND = "turn_paused"
+TURN_PAUSED_MESSAGE = (
+    "This answer was paused to prevent runaway spend: it was using an unusually large amount of AI in one go. "
+    "Any background tasks it had started were stopped. "
+    'Send "continue" to pick up where it left off.'
+)
+_COMPACTION_STARTED = "*Compacting conversation...*"
+_COMPACTION_FINISHED = "*Conversation compacted.*"
 
 
 def _refusal_names(body: Any) -> set[str]:
@@ -409,6 +419,8 @@ class _TurnState:
         #: does not degrade into a silently empty answer (the same reason
         #: the CLI's SSE consumer keeps a drop counter).
         self.dropped_events = 0
+        self.engine_ended = False
+        self.paused_for_spend = False
 
     def text(self) -> str:
         # Blank line between parts — the same block join the runner applies
@@ -699,9 +711,9 @@ class KaiEngineHandle:
             if get_task is not None and not get_task.done():
                 get_task.cancel()
 
-    def _emit_fail_reason(self) -> None:
+    def _emit_fail_reason(self, completion: str = COMPLETION_UNVERIFIED) -> None:
         self.stdout.feed_frame({"type": "error", "kind": "engine_session_unusable", "message": self._fail_reason})
-        self.stdout.feed_frame({"type": "done"})
+        self.stdout.feed_frame({"type": "done", "completion": completion})
 
     def _dispatch(self, frame: dict) -> None:
         kind = frame.get("type")
@@ -710,7 +722,7 @@ class KaiEngineHandle:
                 # Dead handle: answer every attempt with the reason — the
                 # boot-time copy can predate the client's WS seat, so this is
                 # the delivery that reliably reaches a human.
-                self._emit_fail_reason()
+                self._emit_fail_reason(COMPLETION_NOT_SUBMITTED)
                 return
             text = str(frame.get("text", ""))
             turn_id = frame.get("turn_id")
@@ -1100,7 +1112,7 @@ class KaiEngineHandle:
             # with its own `done` so the manager's in-order count of
             # outstanding turns stays exact.
             self._dropped_turn_ids.discard(turn_id)
-            self.stdout.feed_frame({"type": "done"})
+            self.stdout.feed_frame({"type": "done", "completion": COMPLETION_NOT_SUBMITTED})
             return
         self._stop_requested = False
         self._running_turn_id = turn_id
@@ -1436,7 +1448,7 @@ class KaiEngineHandle:
                 # and cancel written back-to-back): the engine-side stop found
                 # nothing to stop, so starting the turn now would run a whole
                 # answer the user already cancelled.
-                self._finish_turn(state)
+                self._finish_turn(state, completion=COMPLETION_NOT_SUBMITTED)
                 return
             self.stdout.feed_frame({"type": "activity", "kind": "starting"})
             # One retry, for one cause. A 409 says the engine is holding a
@@ -1497,7 +1509,7 @@ class KaiEngineHandle:
                         # for — so re-read the flag rather than trusting the
                         # one checked before the await (Devin Review on #2022).
                         if self._stop_requested:
-                            self._finish_turn(state)
+                            self._finish_turn(state, completion=COMPLETION_NOT_SUBMITTED)
                             return
                         continue
                     if resp.status_code >= 400:
@@ -1576,7 +1588,7 @@ class KaiEngineHandle:
             await self._stop_within_budget("failed-turn")
             self._emit_turn_failure(state, f"engine turn failed: {exc}")
             return
-        self._finish_turn(state)
+        self._finish_turn(state, completion=COMPLETION_EXECUTOR_END if state.engine_ended else COMPLETION_UNVERIFIED)
 
     async def _forget_stale_run_budget_refusal(self) -> None:
         from app.api.broker_agent_policy import consume_run_budget_refusal
@@ -1608,10 +1620,11 @@ class KaiEngineHandle:
         *,
         kind: str = "engine_error",
         retry_after_seconds: int | None = None,
+        completion: str = COMPLETION_UNVERIFIED,
     ) -> None:
         frame = {"type": "error", "kind": kind, "message": message, "retry_after_seconds": retry_after_seconds}
         self.stdout.feed_frame({key: value for key, value in frame.items() if value is not None})
-        self._finish_turn(state)
+        self._finish_turn(state, completion=completion)
 
     async def _emit_engine_refusal(self, state: _TurnState, resp: httpx.Response) -> None:
         try:
@@ -1623,14 +1636,20 @@ class KaiEngineHandle:
             from app.api.broker_agent_policy import consume_run_budget_refusal
 
             await asyncio.to_thread(consume_run_budget_refusal, self._chat_id)
-            self._emit_turn_failure(state, _RUN_BUDGET_MESSAGE, kind=_RUN_BUDGET_REFUSAL)
+            self._emit_turn_failure(
+                state, _RUN_BUDGET_MESSAGE, kind=_RUN_BUDGET_REFUSAL, completion=COMPLETION_NOT_SUBMITTED
+            )
         elif _RATE_LIMIT_REFUSAL in names:
             retry_after = _retry_after_seconds(resp, body)
             self._emit_turn_failure(
-                state, _rate_limited_message(retry_after), kind="rate_limited", retry_after_seconds=retry_after
+                state,
+                _rate_limited_message(retry_after),
+                kind="rate_limited",
+                retry_after_seconds=retry_after,
+                completion=COMPLETION_NOT_SUBMITTED,
             )
         else:
-            self._emit_turn_failure(state, self._engine_error_message(resp))
+            self._emit_turn_failure(state, self._engine_error_message(resp), completion=COMPLETION_NOT_SUBMITTED)
 
     async def _emit_engine_error(self, text: str) -> None:
         if self._stop_requested:
@@ -1642,7 +1661,7 @@ class KaiEngineHandle:
         else:
             self.stdout.feed_frame({"type": "error", "kind": "engine_error", "message": text})
 
-    def _finish_turn(self, state: _TurnState) -> None:
+    def _finish_turn(self, state: _TurnState, completion: str = COMPLETION_UNVERIFIED) -> None:
         self._turn_state = None
         if state.dropped_events:
             # Loud, not fatal: a drifted event contract must not degrade into
@@ -1692,7 +1711,16 @@ class KaiEngineHandle:
                 expiry.cancel()
         state.question_expiries.clear()
         content = state.text()
-        if content or state.tool_names:
+        if state.paused_for_spend:
+            self.stdout.feed_frame(
+                {
+                    "type": "assistant_message",
+                    "content": content,
+                    "interrupted_reason": TURN_PAUSED_KIND,
+                    "interrupted_message": TURN_PAUSED_MESSAGE,
+                }
+            )
+        elif content or state.tool_names:
             # tokens/model deliberately absent: the engine does not surface
             # usage on this stream. The manager hydrates both at persist from
             # the broker-observed turn counters (ChatManager._hydrate_frame_usage
@@ -1710,8 +1738,12 @@ class KaiEngineHandle:
             # drains only on an `assistant_message` frame reaching the
             # manager).
             self.stdout.feed_frame({"type": "assistant_message", "content": content})
-        self.stdout.feed_frame({"type": "done"})
-        if self._should_continue_sidecar_delivery():
+        if state.paused_for_spend:
+            self.stdout.feed_frame(
+                {"type": "error", "kind": TURN_PAUSED_KIND, "message": TURN_PAUSED_MESSAGE, "resumable": True}
+            )
+        self.stdout.feed_frame({"type": "done", "completion": completion})
+        if not state.paused_for_spend and self._should_continue_sidecar_delivery():
             self.stdout.feed_frame({"type": "continue_attachment_delivery", "text": _CONTINUE_DELIVERY_TEXT})
 
     def _should_continue_sidecar_delivery(self) -> bool:
@@ -1733,13 +1765,23 @@ class KaiEngineHandle:
 
     def _translate(self, state: _TurnState, event: dict) -> None:
         etype = str(event.get("type", ""))
+        if etype == "finish":
+            state.engine_ended = True
         if etype == "start":
             self.stdout.feed_frame({"type": "activity", "kind": "thinking"})
         elif etype == "text-delta":
             delta = str(event.get("delta", ""))
-            if delta:
+            if delta.strip() == _COMPACTION_STARTED:
+                self.stdout.feed_frame({"type": "activity", "kind": "compacting"})
+            elif delta.strip() == _COMPACTION_FINISHED:
+                self.stdout.feed_frame({"type": "activity", "kind": "thinking"})
+            elif delta:
                 state.parts.setdefault(str(event.get("id", "")), []).append(delta)
                 self.stdout.feed_frame({"type": "token", "text": delta})
+        elif etype == "message-metadata":
+            metadata = event.get("messageMetadata")
+            if isinstance(metadata, dict) and metadata.get("pausedReason") == _PAUSED_REASON_TURN_BUDGET:
+                state.paused_for_spend = True
         elif etype == "tool-input-start":
             tool_name = str(event.get("toolName", "") or "")
             if tool_name:
@@ -2204,4 +2246,13 @@ class KaiEngineProvider:
     async def destroy(self, *, sandbox_id: str) -> None:
         # No provider-side resource outlives a handle; the engine reaps its
         # own sandboxes.
+        return None
+
+    verifies_termination = False
+
+    done_provenance = True
+
+    done_completion_default = None
+
+    async def verify_terminated(self, *, sandbox_id: str) -> bool | None:
         return None

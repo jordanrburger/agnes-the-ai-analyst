@@ -2040,6 +2040,10 @@ function _artifactStarterChipsShown() {
   return !!box && !box.hidden;
 }
 
+function _composerFocusRaisesKeyboard() {
+  return !!(window.matchMedia && window.matchMedia("(hover: none) and (pointer: coarse)").matches);
+}
+
 /** Pre-fill — never send — the composer of the conversation `sessionId`
  *  opened by `/chat?artifact=`, and focus it. A GET never sends a message on
  *  the reader's behalf; the reader decides. A composer already holding text
@@ -2083,7 +2087,7 @@ function _prefillArtifactStarter(artifactRef, commentId, sessionId, inputGenAtSt
   _setComposerText(ta, ARTIFACT_STARTER_PROMPT);
   _starterPrefillGen = commentId ? null : _composerInputGen;
   autosizeComposer();
-  ta.focus();
+  if (!_composerFocusRaisesKeyboard()) ta.focus();
   if (!commentId) return;
   const untouched = _composerInputGen;
   loadFoldCommentPrefill(artifactRef, commentId).then((fold) => {
@@ -2095,7 +2099,7 @@ function _prefillArtifactStarter(artifactRef, commentId, sessionId, inputGenAtSt
     if (ta.value.trim() !== ARTIFACT_STARTER_PROMPT) return;
     _setComposerText(ta, fold.text);
     autosizeComposer();
-    ta.focus();
+    if (!_composerFocusRaisesKeyboard()) ta.focus();
     _setFoldCommentNote(sessionId, fold.label, fold.text);
   });
 }
@@ -4202,6 +4206,103 @@ function formatToolCall(tc) {
   return { label: _toolLabel(tc.tool, tc.args), tool: tc.tool, argsJson: JSON.stringify(_maskSecretHeaders(tc.args ?? {}), null, 2) };
 }
 
+const _TRANSCRIPT_TOOL_TEXT_MAX_CHARS = 8000;
+const _TRANSCRIPT_TEXT_PART_MAX_CHARS = 32000;
+const _TRANSCRIPT_MAX_PARTS = 200;
+
+function _transcriptCodeFence(body) {
+  const runs = body.match(/`+/g) || [];
+  const longest = runs.reduce((n, run) => Math.max(n, run.length), 0);
+  return "`".repeat(Math.max(3, longest + 1));
+}
+
+function _transcriptFenced(lang, body) {
+  const fence = _transcriptCodeFence(body);
+  return [`${fence}${lang}`, body, fence];
+}
+
+function _transcriptEscapeHtml(text) {
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function _transcriptBoundedText(value) {
+  const masked = _maskSecretHeaders(value);
+  const text = typeof masked === "string" ? masked : JSON.stringify(masked ?? null, null, 2);
+  if (text.length <= _TRANSCRIPT_TOOL_TEXT_MAX_CHARS) return { text, note: null };
+  return { text: text.slice(0, _TRANSCRIPT_TOOL_TEXT_MAX_CHARS), note: `… truncated (${text.length} chars)` };
+}
+
+function _transcriptToolPart(part) {
+  const tool = typeof part.tool === "string" ? part.tool : "tool";
+  const args = _transcriptBoundedText(part.args ?? {});
+  const label = _toolLabel(tool, part.args);
+  const out = [`**tool: ${_transcriptEscapeHtml(label)} (${_transcriptEscapeHtml(tool)})**`, "", ..._transcriptFenced("json", args.text), ""];
+  if (args.note) out.push(args.note, "");
+  if (Object.prototype.hasOwnProperty.call(part, "result")) {
+    const result = _transcriptBoundedText(part.result);
+    out.push(part.is_error ? "Error:" : "Result:", "", ..._transcriptFenced("", result.text), "");
+    if (result.note) out.push(result.note, "");
+  }
+  return out;
+}
+
+function _transcriptCompact(text) {
+  return text.replace(/\s+/g, "");
+}
+
+function _transcriptAfterCompactPrefix(text, length) {
+  let seen = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (seen === length) return text.slice(i);
+    if (!/\s/.test(text[i])) seen += 1;
+  }
+  return "";
+}
+
+const _TRANSCRIPT_INTERRUPTION_NOTICES = {
+  turn_paused: 'This answer was paused to prevent runaway spend: it was using an unusually large amount of AI in one go. Any background tasks it had started were stopped. Send "continue" to pick up where it left off.',
+};
+
+function _transcriptFixedNotice(m) {
+  const marker = (m.tool_calls || []).find((tc) => tc && tc.interrupted);
+  const fixed = marker ? _TRANSCRIPT_INTERRUPTION_NOTICES[String(marker.reason || "")] || "" : "";
+  return !fixed || _transcriptCompact(m.content || "").includes(_transcriptCompact(fixed)) ? "" : fixed;
+}
+
+function _transcriptInterruptionNotice(m, parts) {
+  const marker = (m.tool_calls || []).find((tc) => tc && tc.interrupted);
+  if (!marker) return "";
+  const fixed = _TRANSCRIPT_INTERRUPTION_NOTICES[String(marker.reason || "")] || "";
+  const written = _transcriptCompact(parts.filter((p) => p.type === "text" && typeof p.text === "string").map((p) => p.text).join(""));
+  let text = (m.content || "").trim();
+  let compact = _transcriptCompact(text);
+  if (written && compact.startsWith(written)) {
+    text = _transcriptAfterCompactPrefix(text, written.length).trim();
+    compact = _transcriptCompact(text);
+  }
+  return !compact || written.includes(compact) ? fixed : text;
+}
+
+function _transcriptPartsLines(m) {
+  const stored = m.parts.filter((p) => p && typeof p === "object");
+  const notice = _transcriptInterruptionNotice(m, stored);
+  const kept = stored.slice(0, _TRANSCRIPT_MAX_PARTS - (notice ? 1 : 0));
+  const parts = notice ? [...kept, { type: "text", text: notice }] : kept;
+  const omitted = stored.length - kept.length;
+  const out = [];
+  for (const part of parts) {
+    if (part.type === "tool") {
+      out.push(..._transcriptToolPart(part));
+      continue;
+    }
+    const text = typeof part.text === "string" ? part.text : "";
+    out.push(stripNextActionsFence(text.slice(0, _TRANSCRIPT_TEXT_PART_MAX_CHARS).trim()), "");
+    if (text.length > _TRANSCRIPT_TEXT_PART_MAX_CHARS) out.push(`… truncated (${text.length} chars)`, "");
+  }
+  if (omitted > 0) out.push(`… ${omitted} more parts not shown`, "");
+  return out;
+}
+
 /** Markdown transcript of one conversation. ``title`` must be captured by the
  *  caller BEFORE the first await — reading it here (off the live DOM, after
  *  the fetch below) let a conversation switch mid-export repaint
@@ -4216,6 +4317,10 @@ async function fetchTranscriptMarkdown(chatId, title) {
   const out = [`# ${title}`, "", `Session: \`${chatId}\``, `Exported: ${new Date().toISOString()}`, ""];
   for (const m of msgs) {
     const who = m.role === "user" ? "You" : m.role === "assistant" ? _brandName() : m.role;
+    if (Array.isArray(m.parts) && m.parts.length) {
+      out.push(`## ${who} · ${m.created_at}`, "", ..._transcriptPartsLines(m));
+      continue;
+    }
     out.push(`## ${who} · ${m.created_at}`, "", stripNextActionsFence((m.content || "").trim()), "");
     for (const tc of m.tool_calls || []) {
       const call = formatToolCall(tc);
@@ -4224,6 +4329,8 @@ async function fetchTranscriptMarkdown(chatId, title) {
       // the point of carrying tool calls at all is that they stay readable.
       out.push(`<details><summary>tool: ${call.label} (${call.tool})</summary>`, "", "```json", call.argsJson, "```", "", "</details>", "");
     }
+    const notice = _transcriptFixedNotice(m);
+    if (notice) out.push(notice, "");
   }
   return out.join("\n");
 }
@@ -7476,7 +7583,7 @@ function handleFrame(frame) {
       // second one on top of it is the one thing that must not happen here.
       // An older server sends no flag at all, which reads as false and
       // leaves the sentence that tells them to type it.
-      const canResume = /human_input_timeout/i.test(String(frame.kind || "")) && frame.resumable === true;
+      const canResume = /human_input_timeout|turn_paused/i.test(String(frame.kind || "")) && frame.resumable === true;
       if (frame.kind === "companion_access" && _boundDiscussMeta() && window.ArtifactDock) {
         _renderArtifactChatClosed(frame.reason);
         setTurnInFlight(false);
@@ -8107,7 +8214,7 @@ function renderMessage(m) {
     tailArticle = article;
     nodes.push(article);
   } else if (!parts) {
-    pushTextBubble(m.content);
+    pushTextBubble(_interruptedReason(m) === "human_input_timeout" ? "" : m.content);
     for (const tc of (m.tool_calls && m.tool_calls.length ? m.tool_calls : [])) {
       // A row can carry no `tool` name at all — the cancelled/interrupted
       // markers manager.py stores in place of a real call. Rendering those
@@ -8210,6 +8317,8 @@ function renderMessage(m) {
     // literal "Agnes".
     note.textContent = _interruptedReason(m) === "human_input_timeout"
       ? chatErrorCopy(m.content, "human_input_timeout")
+      : _interruptedReason(m) === "turn_paused"
+      ? chatErrorCopy("", "turn_paused")
       : (m.content || "").trim()
         ? "This answer was interrupted before it finished."
         : `This answer was interrupted before ${_brandName()} wrote anything — ask again to retry.`;
@@ -8685,7 +8794,7 @@ function syncJumpToLatest() {
       syncJumpToLatest();
       // The floor is where new content lands; hand focus to the composer so a
       // reader who came back to reply does not have to reach for it.
-      $("chat-input")?.focus();
+      if (!_composerFocusRaisesKeyboard()) $("chat-input")?.focus();
     });
   }
 })();
@@ -9309,6 +9418,7 @@ const _ACTIVITY_LABELS = {
   starting: () => "Getting the agent ready…",
   thinking: () => "Thinking…",
   tool_input: (tool) => `${_toolLabel(tool, null)}…`,
+  compacting: () => "Compacting the conversation…",
 };
 
 function noteActivityHint(frame) {
@@ -9944,8 +10054,27 @@ const _TOOL_RESULT_TEXT_PREVIEW_CHARS = 280;
 const _TOOL_JSON_PREVIEW_CHARS = 4000;
 
 const _HEADER_CONTAINER_RE = /headers$/i;
-const _SENSITIVE_HEADER_RE = /(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature)($|[-_])/i;
+const _SENSITIVE_HEADER_RE = /(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature|payment)($|[-_])/i;
 const _MASKED_HEADER_VALUE = "••••••••";
+const _HEADER_LINE_RE = /^([ \t]*)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)$/;
+const _CREDENTIAL_HEADER_RE = /^(?:(proxy-)?authorization|(set-)?cookie|(x[-_])?api[-_]?key|x-payment(-response)?|payment-signature|token|secret|password|passwd)$/i;
+const _CREDENTIAL_SUFFIX_RE = /^.+[-_](token|secret|key|password|signature)$/i;
+
+function _maskHeaderLine(line) {
+  const ending = line.endsWith("\r") ? "\r" : "";
+  const body = ending ? line.slice(0, -1) : line;
+  const match = _HEADER_LINE_RE.exec(body);
+  if (!match || !match[4].trim()) return line;
+  const name = match[2];
+  if (!_CREDENTIAL_HEADER_RE.test(name) && !_CREDENTIAL_SUFFIX_RE.test(name)) return line;
+  return `${match[1]}${match[2]}${match[3]}${_MASKED_HEADER_VALUE}${ending}`;
+}
+
+function _maskHeaderLines(text) {
+  const lines = text.split("\n");
+  const masked = lines.map(_maskHeaderLine);
+  return masked.every((line, i) => line === lines[i]) ? text : masked.join("\n");
+}
 
 function _maskHeaderMap(headers) {
   let out = headers;
@@ -9960,12 +10089,12 @@ function _maskHeaderMap(headers) {
 function _maskSecretHeaders(value) {
   if (typeof value === "string") {
     const head = value.trimStart()[0];
-    if (head !== "{" && head !== "[") return value;
+    if (head !== "{" && head !== "[") return _maskHeaderLines(value);
     let parsed;
     try {
       parsed = JSON.parse(value);
     } catch (_e) {
-      return value;
+      return _maskHeaderLines(value);
     }
     const masked = _maskSecretHeaders(parsed);
     return masked === parsed ? value : JSON.stringify(masked, null, 2);
@@ -17002,7 +17131,7 @@ if (_recoveredDraftAttachments.length) {
   const _composer = $("chat-input");
   if (_seededQ && _composer && !_composer.value) {
     fillComposer(_seededQ);
-  } else if (_composer && $("rdb-actions")) {
+  } else if (_composer && $("rdb-actions") && !_composerFocusRaisesKeyboard()) {
     // Dashboard empty state — the Agnes input is the page's main affordance.
     _composer.focus();
   }

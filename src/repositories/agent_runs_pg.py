@@ -27,7 +27,9 @@ Two shapes worth knowing before editing:
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+import logging
+from collections.abc import Callable, Iterable, Mapping
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -35,6 +37,9 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.agent_runs import ATTENTION_STATUSES, ATTENTION_TRIGGER_KINDS, SUPERSEDED_BY, TERMINAL_STATUSES
+from src.repositories.jobs_pg import decode_job_row
+
+logger = logging.getLogger(__name__)
 
 _COLS = (
     "id, agent_id, owner_user_id, trigger_kind, trigger_ref, triggered_by_user_id, "
@@ -42,7 +47,8 @@ _COLS = (
     "acknowledged_at, acknowledged_by, error_code, error_message, "
     "tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation, cost_usd, "
     "started_at, finished_at, duration_ms, turn_id, dispatched_at, "
-    "cancel_requested_at, cancel_requested_by, cancel_signalled_at, cancel_signal_attempts, cancel_confirmed_at"
+    "cancel_requested_at, cancel_requested_by, cancel_signalled_at, cancel_signal_attempts, cancel_confirmed_at, "
+    "completion_verified_at"
 )
 
 SESSION_PURGE_CANCELLER = "system:session_purge"
@@ -62,6 +68,33 @@ _TERMINAL_SQL = ", ".join(f"'{s}'" for s in sorted(TERMINAL_STATUSES))
 RUN_CANCELLED = "run_cancelled"
 RUN_RECORD_MISSING = "run_record_missing"
 RUN_DISPATCH_REFUSED = "run_dispatch_refused"
+
+CANCEL_MISSING = "missing"
+CANCEL_FINISHED = "finished"
+CANCEL_ALREADY_CANCELLED = "already_cancelled"
+CANCEL_REQUESTED = "requested"
+CANCEL_STOPPED = "stopped"
+
+LEGACY_STALE_LEASE = "stale_lease"
+LEGACY_REQUEUED = "requeued"
+LEGACY_FINALIZED = "finalized"
+LEGACY_FINALIZED_CANCELLED = "finalized_cancelled"
+
+LEGACY_AGENT_JOB_KIND = "agent_response"
+CHAT_TRIGGER_KIND = "chat"
+
+CANCEL_RETRY_BASE_S = 30
+CANCEL_RETRY_MAX_S = 600
+_CANCEL_LOCK_ATTEMPTS = 3
+_CANCELLED_RUN_FIELDS = (
+    "summary",
+    "session_id",
+    "tokens_input",
+    "tokens_output",
+    "tokens_cache_read",
+    "tokens_cache_creation",
+    "cost_usd",
+)
 
 
 class RunDispatchRefused(RuntimeError):
@@ -177,16 +210,17 @@ def open_run_on(
     job_id: str | None = None,
     session_id: str | None = None,
     started_at: datetime | None = None,
+    turn_id: str | None = None,
 ) -> None:
     conn.execute(
         sa.text(
             """
             INSERT INTO agent_runs
               (id, agent_id, owner_user_id, trigger_kind, trigger_ref,
-               triggered_by_user_id, prompt, job_id, session_id, status, started_at)
+               triggered_by_user_id, prompt, job_id, session_id, status, started_at, turn_id)
             VALUES
               (:id, :agent_id, :owner_user_id, :trigger_kind, :trigger_ref,
-               :triggered_by_user_id, :prompt, :job_id, :session_id, :status, :started_at)
+               :triggered_by_user_id, :prompt, :job_id, :session_id, :status, :started_at, :turn_id)
             """
         ),
         {
@@ -201,6 +235,7 @@ def open_run_on(
             "session_id": session_id,
             "status": status,
             "started_at": started_at or datetime.now(UTC),
+            "turn_id": turn_id,
         },
     )
 
@@ -223,7 +258,52 @@ def close_run_on(
     tokens_cache_creation: int | None = None,
     cost_usd: float | None = None,
     finished_at: datetime | None = None,
+    completion_verified: bool = False,
 ) -> bool:
+    return (
+        close_run_row_on(
+            conn,
+            id,
+            status,
+            summary=summary,
+            session_id=session_id,
+            outcome=outcome,
+            attention_reason=attention_reason,
+            attention_tool=attention_tool,
+            error_code=error_code,
+            error_message=error_message,
+            tokens_input=tokens_input,
+            tokens_output=tokens_output,
+            tokens_cache_read=tokens_cache_read,
+            tokens_cache_creation=tokens_cache_creation,
+            cost_usd=cost_usd,
+            finished_at=finished_at,
+            completion_verified=completion_verified,
+        )
+        is not None
+    )
+
+
+def close_run_row_on(
+    conn: Any,
+    id: str,
+    status: str,
+    *,
+    summary: str | None = None,
+    session_id: str | None = None,
+    outcome: Any = None,
+    attention_reason: str | None = None,
+    attention_tool: str | None = None,
+    error_code: str | None = None,
+    error_message: str | None = None,
+    tokens_input: int | None = None,
+    tokens_output: int | None = None,
+    tokens_cache_read: int | None = None,
+    tokens_cache_creation: int | None = None,
+    cost_usd: float | None = None,
+    finished_at: datetime | None = None,
+    completion_verified: bool = False,
+) -> Any:
     done = datetime.now(UTC) if finished_at is None else finished_at
     terminal = _TERMINAL_SQL
     res = conn.execute(
@@ -262,7 +342,15 @@ def close_run_on(
               cost_usd = COALESCE(:cost_usd, cost_usd),
               finished_at = :finished_at,
               duration_ms = CAST(
-                  EXTRACT(EPOCH FROM (:finished_at - started_at)) * 1000 AS BIGINT)
+                  EXTRACT(EPOCH FROM (:finished_at - started_at)) * 1000 AS BIGINT),
+              completion_verified_at = CASE
+                WHEN CAST(:verified AS BOOLEAN) THEN :finished_at ELSE completion_verified_at
+              END,
+              cancel_confirmed_at = CASE
+                WHEN CAST(:verified AS BOOLEAN) AND cancel_requested_at IS NOT NULL
+                THEN COALESCE(cancel_confirmed_at, :finished_at)
+                ELSE cancel_confirmed_at
+              END
             WHERE id = :id AND status NOT IN ({terminal})
             RETURNING trigger_kind, trigger_ref, started_at, status
             """
@@ -283,12 +371,250 @@ def close_run_on(
             "tokens_cache_creation": tokens_cache_creation,
             "cost_usd": cost_usd,
             "finished_at": done,
+            "verified": bool(completion_verified),
         },
     )
     closed = res.first()
     if closed is not None and closed.status == "succeeded":
         _supersede_attention(conn, closed.trigger_kind, closed.trigger_ref, closed.started_at, done)
-    return closed is not None
+    return closed
+
+
+def close_run_with_fallback_on(conn: Any, run_id: str, status: str, fields: Mapping[str, Any]) -> Any:
+    savepoint = conn.begin_nested()
+    try:
+        closed = close_run_row_on(conn, run_id, status, **fields)
+        savepoint.commit()
+        return closed
+    except sa.exc.DBAPIError:
+        savepoint.rollback()
+        if fields.get("outcome") is None:
+            raise
+        return close_run_row_on(conn, run_id, status, **{**fields, "outcome": None})
+
+
+def lock_run_on(conn: Any, run_id: str) -> dict[str, Any] | None:
+    row = (
+        conn.execute(sa.text(f"SELECT {_COLS} FROM agent_runs WHERE id = :id FOR UPDATE"), {"id": run_id})
+        .mappings()
+        .first()
+    )
+    return dict(row) if row is not None else None
+
+
+def lock_run_for_job_on(conn: Any, job_id: str) -> dict[str, Any] | None:
+    row = (
+        conn.execute(
+            sa.text(
+                f"SELECT {_COLS} FROM agent_runs WHERE job_id = :j ORDER BY started_at DESC, id DESC LIMIT 1 FOR UPDATE"
+            ),
+            {"j": job_id},
+        )
+        .mappings()
+        .first()
+    )
+    return dict(row) if row is not None else None
+
+
+def lock_job_on(conn: Any, job_id: str) -> dict[str, Any] | None:
+    row = conn.execute(sa.text("SELECT * FROM jobs WHERE id = :id FOR UPDATE"), {"id": job_id}).mappings().first()
+    return decode_job_row(dict(row)) if row is not None else None
+
+
+def set_cancel_flag_on(conn: Any, run_id: str, by: str, now: datetime) -> None:
+    conn.execute(
+        sa.text(
+            "UPDATE agent_runs SET cancel_requested_by = CASE WHEN cancel_requested_at IS NULL THEN :by "
+            "ELSE cancel_requested_by END, cancel_requested_at = COALESCE(cancel_requested_at, :now) "
+            "WHERE id = :id"
+        ),
+        {"now": now, "by": by, "id": run_id},
+    )
+
+
+def confirm_cancel_on(conn: Any, run_id: str, now: datetime) -> bool:
+    res = conn.execute(
+        sa.text(
+            "UPDATE agent_runs SET cancel_confirmed_at = :now "
+            "WHERE id = :id AND cancel_requested_at IS NOT NULL AND cancel_confirmed_at IS NULL"
+        ),
+        {"now": now, "id": run_id},
+    )
+    return bool(res.rowcount)
+
+
+def partial_answer_on(conn: Any, session_id: str | None, turn_id: str | None, *, first: Any = None) -> Any:
+    from app.chat.agent_outcome import first_answer
+
+    if first_answer(first) is not None:
+        return first
+    if not (session_id and turn_id):
+        return None
+    outcome = conn.execute(
+        sa.text("SELECT answer FROM agent_turn_outcomes WHERE chat_id = :c AND turn_id = :t"),
+        {"c": session_id, "t": turn_id},
+    ).scalar()
+    if first_answer(outcome) is not None:
+        return outcome
+    content = conn.execute(
+        sa.text(
+            "SELECT content FROM chat_messages WHERE session_id = :c AND turn_id = :t AND role = 'assistant' "
+            "ORDER BY created_at DESC, id DESC LIMIT 1"
+        ),
+        {"c": session_id, "t": turn_id},
+    ).scalar()
+    return first_answer(content)
+
+
+def cancelled_terms_for_run_on(
+    conn: Any,
+    run: Mapping[str, Any],
+    *,
+    answer: Any = None,
+    usage: dict | None = None,
+    previous_error: str | None = None,
+    previous_result: Any = None,
+    session_id: str | None = None,
+) -> tuple[str, dict, str]:
+    from app.chat.agent_outcome import cancel_code_for, cancelled_terms
+
+    code = cancel_code_for(run.get("cancel_requested_by"))
+    sid = run.get("session_id") or session_id
+    partial = partial_answer_on(conn, sid, run.get("turn_id"), first=answer)
+    error, result = cancelled_terms(
+        session_id=sid,
+        usage=usage,
+        answer=partial,
+        previous_error=previous_error,
+        previous_result=previous_result,
+        code=code,
+    )
+    return error, result, code
+
+
+def cancelled_run_fields(code: str, fields: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    from app.chat.agent_outcome import cancel_message
+
+    kept = {k: v for k, v in (fields or {}).items() if k in _CANCELLED_RUN_FIELDS}
+    kept["error_message"] = cancel_message(code)
+    return kept
+
+
+def fail_job_cancelled_on(conn: Any, job: Mapping[str, Any], error: str, result: dict, now: datetime) -> None:
+    payload = dict(job.get("payload_json") or {})
+    payload["result"] = result
+    conn.execute(
+        sa.text(
+            """UPDATE jobs
+               SET status = 'failed', finished_at = :now, lease_expires_at = NULL, lease_token = NULL,
+                   error = :error, payload_json = :payload_json
+               WHERE id = :id"""
+        ),
+        {"now": now, "error": error, "payload_json": json.dumps(payload, default=str), "id": job["id"]},
+    )
+
+
+def insert_job_deliveries_on(conn: Any, job_id: str, deliveries: Iterable[Mapping[str, Any]], now: datetime) -> None:
+    from src.repositories.agent_job_protocol_pg import _insert_deliveries
+
+    _insert_deliveries(conn, job_id, deliveries, now)
+
+
+def cancel_preamble_on(conn: Any, run: Mapping[str, Any], user_id: str, now: datetime) -> str | None:
+    if run["cancel_requested_at"] is not None:
+        return CANCEL_ALREADY_CANCELLED if run["cancel_confirmed_at"] is not None else CANCEL_REQUESTED
+    if run["status"] in TERMINAL_STATUSES:
+        if run["completion_verified_at"] is not None:
+            return CANCEL_FINISHED
+        set_cancel_flag_on(conn, run["id"], user_id, now)
+        return CANCEL_REQUESTED
+    if run["status"] == "needs_input":
+        from app.chat.agent_outcome import cancel_code_for
+
+        set_cancel_flag_on(conn, run["id"], user_id, now)
+        close_run_row_on(
+            conn, run["id"], "cancelled", **cancelled_run_fields(cancel_code_for(user_id)), finished_at=now
+        )
+        if run["dispatched_at"] is None:
+            confirm_cancel_on(conn, run["id"], now)
+            return CANCEL_STOPPED
+        return CANCEL_REQUESTED
+    return None
+
+
+def cancel_view_on(conn: Any, run_id: str, state: str) -> dict[str, Any]:
+    row = conn.execute(sa.text(f"SELECT {_COLS} FROM agent_runs WHERE id = :id"), {"id": run_id}).mappings().first()
+    if row is None:
+        return {"state": CANCEL_MISSING, "run_id": run_id}
+    return {
+        "state": state,
+        "run_id": run_id,
+        "status": row["status"],
+        "session_id": row["session_id"],
+        "turn_id": row["turn_id"],
+        "job_id": row["job_id"],
+        "dispatched": row["dispatched_at"] is not None,
+        "completion_verified": row["completion_verified_at"] is not None,
+        "confirmed": row["cancel_confirmed_at"] is not None,
+    }
+
+
+def close_reaped_runs(
+    conn: Any,
+    rows: list[dict[str, Any]],
+    *,
+    run_terms_for: Callable[[dict[str, Any]], tuple[str, dict[str, Any]] | None] | None = None,
+    deliveries_for: Callable[[dict[str, Any], str], Iterable[Mapping[str, Any]]] | None = None,
+) -> None:
+    now = datetime.now(UTC)
+    for row in rows:
+        if row.get("kind") != LEGACY_AGENT_JOB_KIND:
+            continue
+        savepoint = conn.begin_nested()
+        try:
+            _close_reaped_run(conn, row, now, run_terms_for, deliveries_for)
+            savepoint.commit()
+        except Exception:
+            logger.exception("reaped agent job %s: closing its run in the reap transaction failed", row.get("id"))
+            savepoint.rollback()
+            for key in ("cancel_won", "run_status"):
+                row.pop(key, None)
+            row["run_close_failed"] = True
+
+
+def _close_reaped_run(
+    conn: Any,
+    row: dict[str, Any],
+    now: datetime,
+    run_terms_for: Callable[[dict[str, Any]], tuple[str, dict[str, Any]] | None] | None,
+    deliveries_for: Callable[[dict[str, Any], str], Iterable[Mapping[str, Any]]] | None,
+) -> None:
+    run = lock_run_for_job_on(conn, row["id"])
+    if run is None or run["status"] in TERMINAL_STATUSES:
+        return
+    if run["cancel_requested_at"] is not None:
+        payload = dict(row.get("payload_json") or {})
+        error, result, code = cancelled_terms_for_run_on(
+            conn, run, previous_error=row.get("error"), previous_result=payload.get("result")
+        )
+        fail_job_cancelled_on(conn, row, error, result, now)
+        closed = close_run_with_fallback_on(
+            conn, run["id"], "cancelled", {**cancelled_run_fields(code), "finished_at": now}
+        )
+        if deliveries_for is not None:
+            insert_job_deliveries_on(conn, row["id"], deliveries_for(row, "failed"), now)
+        payload["result"] = result
+        row["payload_json"] = payload
+        row["error"] = error
+        row["cancel_won"] = True
+        row["run_status"] = closed.status if closed is not None else None
+        return
+    terms = run_terms_for(row) if run_terms_for is not None else None
+    if terms is None:
+        terms = ("failed", {"error_code": "job_failed", "error_message": row.get("error")})
+    run_status, fields = terms
+    closed = close_run_with_fallback_on(conn, run["id"], run_status, {**fields, "finished_at": now})
+    row["run_status"] = closed.status if closed is not None else None
 
 
 def bind_dispatch_on(conn: Any, run_id: str, session_id: str, turn_id: str, *, job_id: str | None = None) -> str:
@@ -352,6 +678,7 @@ class AgentRunsPgRepository:
         job_id: str | None = None,
         session_id: str | None = None,
         started_at: datetime | None = None,
+        turn_id: str | None = None,
     ) -> None:
         """Record that something decided to run this agent."""
         with self._engine.begin() as conn:
@@ -368,6 +695,7 @@ class AgentRunsPgRepository:
                 job_id=job_id,
                 session_id=session_id,
                 started_at=started_at,
+                turn_id=turn_id,
             )
 
     def attach_job(self, id: str, job_id: str) -> bool:
@@ -436,6 +764,7 @@ class AgentRunsPgRepository:
         tokens_cache_creation: int | None = None,
         cost_usd: float | None = None,
         finished_at: datetime | None = None,
+        completion_verified: bool = False,
     ) -> bool:
         """Record how the run ended.
 
@@ -473,6 +802,7 @@ class AgentRunsPgRepository:
                 tokens_cache_creation=tokens_cache_creation,
                 cost_usd=cost_usd,
                 finished_at=finished_at,
+                completion_verified=completion_verified,
             )
 
     def close_by_job_id(self, job_id: str, status: str, **kwargs: Any) -> bool:
@@ -620,6 +950,267 @@ class AgentRunsPgRepository:
                 sa.text("UPDATE agent_runs SET acknowledged_by = NULL WHERE acknowledged_by = :u"), {"u": user_id}
             )
         return int(deleted.rowcount or 0) + int(scrubbed.rowcount or 0)
+
+    def request_cancel(
+        self,
+        run_id: str,
+        user_id: str,
+        *,
+        deliveries_for: Callable[[dict[str, Any], str], Iterable[Mapping[str, Any]]] | None = None,
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC)
+        with self._engine.begin() as conn:
+            for _ in range(_CANCEL_LOCK_ATTEMPTS):
+                savepoint = conn.begin_nested()
+                found = conn.execute(sa.text("SELECT job_id FROM agent_runs WHERE id = :id"), {"id": run_id}).first()
+                if found is None:
+                    savepoint.commit()
+                    return {"state": CANCEL_MISSING, "run_id": run_id}
+                job = lock_job_on(conn, found[0]) if found[0] else None
+                run = lock_run_on(conn, run_id)
+                if run is None:
+                    savepoint.commit()
+                    return {"state": CANCEL_MISSING, "run_id": run_id}
+                if run["job_id"] != found[0]:
+                    savepoint.rollback()
+                    continue
+                state = self._decide_legacy_cancel(conn, run, job, user_id, now, deliveries_for)
+                savepoint.commit()
+                return cancel_view_on(conn, run_id, state)
+        raise RuntimeError(f"agent run {run_id}: its job changed while locking")
+
+    @staticmethod
+    def _decide_legacy_cancel(
+        conn: Any,
+        run: dict[str, Any],
+        job: dict[str, Any] | None,
+        user_id: str,
+        now: datetime,
+        deliveries_for: Callable[[dict[str, Any], str], Iterable[Mapping[str, Any]]] | None,
+    ) -> str:
+        state = cancel_preamble_on(conn, run, user_id, now)
+        if state is not None:
+            return state
+        set_cancel_flag_on(conn, run["id"], user_id, now)
+        if job is None:
+            if run["dispatched_at"] is not None:
+                return CANCEL_REQUESTED
+            from app.chat.agent_outcome import cancel_code_for
+
+            close_run_row_on(
+                conn, run["id"], "cancelled", **cancelled_run_fields(cancel_code_for(user_id)), finished_at=now
+            )
+            confirm_cancel_on(conn, run["id"], now)
+            return CANCEL_STOPPED
+        payload = job.get("payload_json") or {}
+        undispatched = (
+            job["kind"] == LEGACY_AGENT_JOB_KIND
+            and job["status"] == "queued"
+            and payload.get("mode", "fresh") != "continue"
+            and run["dispatched_at"] is None
+        )
+        if not undispatched:
+            return CANCEL_REQUESTED
+        flagged = {**run, "cancel_requested_by": user_id}
+        error, result, code = cancelled_terms_for_run_on(
+            conn, flagged, previous_error=job.get("error"), previous_result=payload.get("result")
+        )
+        fail_job_cancelled_on(conn, job, error, result, now)
+        close_run_row_on(conn, run["id"], "cancelled", **cancelled_run_fields(code), finished_at=now)
+        if deliveries_for is not None:
+            insert_job_deliveries_on(conn, job["id"], deliveries_for(job, "failed"), now)
+        confirm_cancel_on(conn, run["id"], now)
+        return CANCEL_STOPPED
+
+    def finalize_legacy_agent_job(
+        self,
+        job_id: str,
+        lease_token: str,
+        status: str,
+        *,
+        result: dict | None = None,
+        error: str | None = None,
+        retry_in_seconds: int | None = None,
+        run_terms: tuple[str, dict[str, Any]] | None = None,
+        completion_verified: bool = False,
+        answer: Any = None,
+        deliveries_for: Callable[[dict[str, Any], str], Iterable[Mapping[str, Any]]] | None = None,
+    ) -> dict[str, Any]:
+        if status not in ("done", "failed"):
+            raise ValueError(f"legacy agent job finalize: unknown status {status!r}")
+        now = datetime.now(UTC)
+        with self._engine.begin() as conn:
+            job = lock_job_on(conn, job_id)
+            if job is None or job["status"] != "running" or job.get("lease_token") != lease_token:
+                return {"outcome": LEGACY_STALE_LEASE}
+            run = lock_run_for_job_on(conn, job_id)
+            open_run = run is not None and run["status"] not in TERMINAL_STATUSES
+            flagged = open_run and run is not None and run["cancel_requested_at"] is not None
+            if (
+                not flagged
+                and status == "failed"
+                and retry_in_seconds is not None
+                and int(job["attempts"]) < int(job["max_attempts"])
+            ):
+                conn.execute(
+                    sa.text(
+                        """UPDATE jobs
+                           SET status = 'queued', run_after = :run_after, lease_expires_at = NULL,
+                               leased_by = NULL, lease_token = NULL, error = :error
+                           WHERE id = :id"""
+                    ),
+                    {"run_after": now + timedelta(seconds=retry_in_seconds), "error": error, "id": job_id},
+                )
+                return {"outcome": LEGACY_REQUEUED}
+            if flagged and run is not None:
+                payload = job.get("payload_json") or {}
+                given = result if isinstance(result, dict) else {}
+                from app.chat.agent_outcome import first_answer
+
+                cancel_error, cancel_result, code = cancelled_terms_for_run_on(
+                    conn,
+                    run,
+                    answer=first_answer(given.get("answer"), answer),
+                    usage=given.get("usage"),
+                    previous_error=error,
+                    previous_result=result if result is not None else payload.get("result"),
+                    session_id=given.get("session_id") or given.get("chat_id"),
+                )
+                fail_job_cancelled_on(conn, job, cancel_error, cancel_result, now)
+                fields = cancelled_run_fields(code, run_terms[1] if run_terms is not None else None)
+                close_run_with_fallback_on(
+                    conn,
+                    run["id"],
+                    "cancelled",
+                    {**fields, "finished_at": now, "completion_verified": completion_verified},
+                )
+                if deliveries_for is not None:
+                    insert_job_deliveries_on(conn, job_id, deliveries_for(job, "failed"), now)
+                return {"outcome": LEGACY_FINALIZED_CANCELLED, "run_status": "cancelled", "error": cancel_error}
+            if status == "done":
+                payload = dict(job.get("payload_json") or {})
+                if result is not None:
+                    payload["result"] = dict(result)
+                conn.execute(
+                    sa.text(
+                        """UPDATE jobs
+                           SET status = 'done', finished_at = :now, lease_expires_at = NULL,
+                               payload_json = :payload_json
+                           WHERE id = :id"""
+                    ),
+                    {"now": now, "payload_json": json.dumps(payload, default=str), "id": job_id},
+                )
+            else:
+                conn.execute(
+                    sa.text(
+                        """UPDATE jobs
+                           SET status = 'failed', finished_at = :now, lease_expires_at = NULL, error = :error
+                           WHERE id = :id"""
+                    ),
+                    {"now": now, "error": error, "id": job_id},
+                )
+            run_status = None
+            if open_run and run is not None and run_terms is not None:
+                closed = close_run_with_fallback_on(
+                    conn,
+                    run["id"],
+                    run_terms[0],
+                    {**run_terms[1], "finished_at": now, "completion_verified": completion_verified},
+                )
+                run_status = closed.status if closed is not None else None
+            return {"outcome": LEGACY_FINALIZED, "run_status": run_status}
+
+    def confirm_cancel(self, run_id: str) -> bool:
+        with self._engine.begin() as conn:
+            return confirm_cancel_on(conn, run_id, datetime.now(UTC))
+
+    def confirm_cancels_for_session(self, session_id: str) -> int:
+        if not session_id:
+            return 0
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text(
+                    "UPDATE agent_runs SET cancel_confirmed_at = :now WHERE session_id = :s "
+                    "AND trigger_kind <> :chat AND cancel_requested_at IS NOT NULL AND cancel_confirmed_at IS NULL"
+                ),
+                {"now": datetime.now(UTC), "s": session_id, "chat": CHAT_TRIGGER_KIND},
+            )
+        return int(res.rowcount or 0)
+
+    def cancel_requested(self, run_id: str) -> bool:
+        with self._engine.connect() as conn:
+            flagged = conn.execute(
+                sa.text("SELECT cancel_requested_at IS NOT NULL FROM agent_runs WHERE id = :id"), {"id": run_id}
+            ).scalar()
+        return bool(flagged)
+
+    def cancelled_run_for_turn(self, session_id: str, turn_id: str) -> str | None:
+        if not (session_id and turn_id):
+            return None
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.text(
+                    "SELECT id FROM agent_runs WHERE session_id = :s AND turn_id = :t "
+                    "AND cancel_requested_at IS NOT NULL ORDER BY started_at DESC, id DESC LIMIT 1"
+                ),
+                {"s": session_id, "t": turn_id},
+            ).scalar()
+        return str(found) if found is not None else None
+
+    def cancelled_run_for_session(self, session_id: str) -> str | None:
+        if not session_id:
+            return None
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.text(
+                    "SELECT id FROM agent_runs WHERE session_id = :s AND trigger_kind <> :chat "
+                    "AND cancel_requested_at IS NOT NULL AND cancel_confirmed_at IS NULL "
+                    "ORDER BY started_at DESC, id DESC LIMIT 1"
+                ),
+                {"s": session_id, "chat": CHAT_TRIGGER_KIND},
+            ).scalar()
+        return str(found) if found is not None else None
+
+    def claim_unconfirmed_cancels(self, limit: int, *, now: datetime | None = None) -> list[dict[str, Any]]:
+        at = now or datetime.now(UTC)
+        with self._engine.begin() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """WITH due AS MATERIALIZED (
+                               SELECT id FROM agent_runs
+                               WHERE cancel_requested_at IS NOT NULL AND cancel_confirmed_at IS NULL
+                                 AND cancel_requested_by IS DISTINCT FROM :purge
+                                 AND trigger_kind <> :chat
+                                 AND (cancel_signalled_at IS NULL
+                                      OR cancel_signalled_at + make_interval(
+                                           secs => LEAST(:base * power(2, GREATEST(cancel_signal_attempts - 1, 0)), :cap)) <= :now)
+                               ORDER BY cancel_signalled_at NULLS FIRST, id
+                               LIMIT :limit
+                               FOR UPDATE SKIP LOCKED
+                           )
+                           UPDATE agent_runs r
+                           SET cancel_signalled_at = :now, cancel_signal_attempts = r.cancel_signal_attempts + 1,
+                               cancel_confirmed_at = CASE WHEN r.dispatched_at IS NULL THEN :now
+                                                          ELSE r.cancel_confirmed_at END
+                           FROM due
+                           WHERE r.id = due.id
+                           RETURNING r.id AS run_id, r.session_id, r.turn_id, r.job_id, r.dispatched_at,
+                                     r.cancel_signal_attempts - 1 AS attempts"""
+                    ),
+                    {
+                        "purge": SESSION_PURGE_CANCELLER,
+                        "chat": CHAT_TRIGGER_KIND,
+                        "base": CANCEL_RETRY_BASE_S,
+                        "cap": CANCEL_RETRY_MAX_S,
+                        "now": at,
+                        "limit": max(1, int(limit)),
+                    },
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows if r["dispatched_at"] is not None]
 
     # ── read ────────────────────────────────────────────────────────────
     def get(self, id: str) -> dict[str, Any] | None:

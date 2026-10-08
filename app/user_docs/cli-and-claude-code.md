@@ -138,6 +138,11 @@ profile:
 curl -fsSL {{ server_url }}/cli/install.sh | AGNES_PROFILE=acme bash
 ```
 
+The installer never re-points a profile that already belongs to another
+server. If the profile it would write to points elsewhere, it leaves that
+configuration as it is and prints the command to install into a second
+profile instead. A configuration it cannot read is also left untouched.
+
 `agnes profile remove acme` signs the profile out on its server and deletes its
 CLI state; the workspace folder stays on disk.
 

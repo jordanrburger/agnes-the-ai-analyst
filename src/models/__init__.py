@@ -119,6 +119,7 @@ from src.models.mcp import (
     ToolRegistry,
 )
 from src.models.mcp_source_member_access import MCPSourceMemberAccess
+from src.models.mcp_source_status import MCPSourceStatus
 from src.models.memory_detection_runs import MemoryDetectionRun
 from src.models.memory_signals import MemorySignal, MemorySignalCapture
 from src.models.misc import (
@@ -181,6 +182,14 @@ from src.models.telemetry import (
     UserObservabilityView,
 )
 from src.models.user_journey import UserJourneyState
+from src.models.voice import (
+    AgentInstructionArtifact,
+    AgentVoiceSettings,
+    PhoneEnrolmentChallenge,
+    UserPhoneNumber,
+    VoiceCall,
+    VoiceCallTranscriptChunk,
+)
 from src.models.vault import SystemSecret
 from src.models.wallet import (
     Merchant,
@@ -316,6 +325,7 @@ __all__ = [
     "MCPSecret",
     "MCPSource",
     "MCPSourceMemberAccess",
+    "MCPSourceStatus",
     "MCPSourceOAuthClient",
     "MCPUserOAuthToken",
     "MCPUserSecret",
@@ -397,4 +407,10 @@ __all__ = [
     "VerificationEvidence",
     "ViewOwnership",
     "WebJourneySample",
+    "AgentInstructionArtifact",
+    "AgentVoiceSettings",
+    "PhoneEnrolmentChallenge",
+    "UserPhoneNumber",
+    "VoiceCall",
+    "VoiceCallTranscriptChunk",
 ]
