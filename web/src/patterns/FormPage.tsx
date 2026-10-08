@@ -775,6 +775,7 @@ function useDirtySections() {
 export interface FormSections {
   body: (section: FormSection) => ReactNode
   guard: ReactNode
+  onDirtyChange: (id: string, dirty: boolean) => void
 }
 
 export function useFormSections(): FormSections {
@@ -784,6 +785,7 @@ export function useFormSections(): FormSections {
       <SectionForm key={section.id} section={section} onDirtyChange={onDirtyChange} />
     ),
     guard: <LeaveGuard dirty={dirty} />,
+    onDirtyChange,
   }
 }
 

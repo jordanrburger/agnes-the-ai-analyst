@@ -136,4 +136,14 @@ describe('EditableRows', () => {
     expect(await screen.findByText('Server said no')).toBeTruthy()
     expect(schedule).toHaveValue('@daily')
   })
+
+  it('reports dirty while a row is edited and clean after a save', async () => {
+    const onDirtyChange = vi.fn()
+    const { user } = renderRows({ onDirtyChange })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+    await user.type(screen.getByRole('textbox', { name: 'Schedule for list_orders' }), '@daily')
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    await user.click(screen.getByRole('button', { name: 'Save selected tools' }))
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+  })
 })

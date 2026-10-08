@@ -34,6 +34,7 @@ export const Route = createFileRoute('/admin/mcp-sources_/$source_id')({
     connected: text(raw.connected),
     connect_error: text(raw.connect_error),
   }),
+  remountDeps: ({ params }) => params.source_id,
   component: McpSourceDetailRoute,
 })
 
@@ -66,7 +67,10 @@ function McpSourceDetailRoute() {
   const form = useFormSections()
 
   const [confirm, setConfirm] = useState<Confirm | null>(null)
-  const [proposals, setProposals] = useState<MCPToolProposal[] | null>(null)
+  const [discovery, setDiscovery] = useState<{
+    proposals: MCPToolProposal[] | null
+    generation: number
+  }>({ proposals: null, generation: 0 })
   const [manual, setManual] = useState({ open: false, generation: 0, values: EMPTY_MANUAL })
   const [busyToolId, setBusyToolId] = useState<string | null>(null)
 
@@ -76,7 +80,8 @@ function McpSourceDetailRoute() {
   const query = useQuery({
     queryKey: [...queryKey, connect],
     queryFn: () => client.get(source_id, connect),
-    placeholderData: (previous) => previous,
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === source_id ? previous : undefined,
   })
   const perUser = query.data?.scope === 'per_user'
   const my = useQuery({
@@ -161,7 +166,7 @@ function McpSourceDetailRoute() {
 
   const introspect = useMutation({
     mutationFn: () => client.classify(source_id),
-    onSuccess: setProposals,
+    onSuccess: (proposals) => setDiscovery((d) => ({ proposals, generation: d.generation + 1 })),
     onError: (e) => toast(`Introspect failed: ${errorMessage(e, 'unknown error')}`, 'error'),
   })
 
@@ -190,9 +195,12 @@ function McpSourceDetailRoute() {
   const saveTools = async (entries: EditableRowEntry<MCPToolProposal>[]) => {
     const registered = query.data?.tools ?? []
     const outcome: SaveOutcome = { saved: 0, createdMutating: 0, tightened: 0, failures: [] }
-    for (const { row, values } of entries) {
+    const selections = entries.flatMap(({ row, values }) => {
       const selection = toSelection(row, values)
-      if (!selection) continue
+      return selection ? [{ row, selection }] : []
+    })
+    if (!selections.length) throw new Error('Choose a mode other than skip for at least one tool.')
+    for (const { row, selection } of selections) {
       const request = toolRequest(source_id, selection, registered)
       try {
         if (request.kind === 'update') {
@@ -210,8 +218,9 @@ function McpSourceDetailRoute() {
       }
     }
     const { ok, message } = saveSummary(outcome)
-    toast(message, ok ? 'success' : 'error')
     await refresh()
+    if (!ok) throw new Error(message)
+    toast(message, 'success')
   }
 
   const confirmBusy = clearSecret.isPending || disconnect.isPending || removeTool.isPending
@@ -291,10 +300,12 @@ function McpSourceDetailRoute() {
             onDisconnect: () => setConfirm({ kind: 'disconnect' }),
           },
           discover: {
-            proposals,
+            proposals: discovery.proposals,
+            generation: discovery.generation,
             introspecting: introspect.isPending,
             onIntrospect: () => introspect.mutate(),
             onSave: saveTools,
+            onDirtyChange: (dirty) => form.onDirtyChange('discover-tools', dirty),
           },
           tools: {
             onMaterialize: (tool) => void materialize(tool),

@@ -77,6 +77,14 @@ const SOURCE = {
   updated_at: '2026-10-01T08:00:00Z',
 }
 
+const PROPOSAL = {
+  name: 'list_issues',
+  suggested_mode: 'passthrough',
+  description: 'List issues',
+  input_schema: { type: 'object' },
+  read_only: true,
+}
+
 function mount(overrides: Record<string, Handler> = {}, entry: string = PAGE) {
   handlers.set('GET /api/admin/mcp-sources/s1', () => json(SOURCE))
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
@@ -151,6 +159,36 @@ describe('McpSourceDetailRoute', () => {
       }),
     )
     expect(await screen.findByText('Saved 1 tool(s).')).toBeInTheDocument()
+  })
+
+  it('keeps the selections when a tool fails to save', async () => {
+    mount({
+      'POST /api/admin/mcp-sources/s1/classify': () => json({ proposals: [PROPOSAL] }),
+      'POST /api/admin/mcp-tools': () => json({ detail: 'exposed name taken' }, 409),
+    })
+    await screen.findByRole('heading', { name: 'Linear' })
+    await userEvent.click(screen.getByRole('button', { name: 'Introspect now' }))
+    const name = await screen.findByRole('textbox', { name: 'Exposed name for list_issues' })
+    await userEvent.clear(name)
+    await userEvent.type(name, 'issues')
+    await userEvent.click(screen.getByRole('button', { name: 'Save selected tools' }))
+    expect(await screen.findByText(/1 tool failed: list_issues/)).toBeInTheDocument()
+    expect(name).toHaveValue('issues')
+  })
+
+  it('refuses to save when every tool is skipped', async () => {
+    mount({
+      'POST /api/admin/mcp-sources/s1/classify': () => json({ proposals: [PROPOSAL] }),
+    })
+    await screen.findByRole('heading', { name: 'Linear' })
+    await userEvent.click(screen.getByRole('button', { name: 'Introspect now' }))
+    await screen.findByText('list_issues')
+    await userEvent.click(screen.getByRole('radio', { name: 'skip' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save selected tools' }))
+    expect(
+      await screen.findByText('Choose a mode other than skip for at least one tool.'),
+    ).toBeInTheDocument()
+    expect(calls.some((c) => c.path === '/api/admin/mcp-tools')).toBe(false)
   })
 
   it('announces a failed OAuth connect resolved by the server', async () => {

@@ -1,5 +1,5 @@
 import { Alert, Button, Table, TextInput, ToggleGroup } from '@keboola/design'
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import './patterns.css'
 
 export type RowValues = Readonly<Record<string, string>>
@@ -40,6 +40,7 @@ export interface EditableRowsProps<R> {
   busyLabel?: string
   empty?: ReactNode
   onSubmit: (entries: EditableRowEntry<R>[]) => Promise<unknown>
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 type CellErrors = Record<string, Record<string, string>>
@@ -85,12 +86,22 @@ export function EditableRows<R>({
   busyLabel,
   empty,
   onSubmit,
+  onDirtyChange,
 }: EditableRowsProps<R>) {
   const idPrefix = useId()
   const [edits, setEdits] = useState<Readonly<Record<string, RowValues>>>({})
   const [errors, setErrors] = useState<CellErrors | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const reportDirty = useRef(onDirtyChange)
+  useEffect(() => {
+    reportDirty.current = onDirtyChange
+  })
+  const dirty = Object.keys(edits).length > 0
+  useEffect(() => {
+    reportDirty.current?.(dirty)
+  }, [dirty])
+  useEffect(() => () => reportDirty.current?.(false), [])
   if (rows.length === 0) return <>{empty}</>
   const entries = rows.map((row) => ({ row, values: edits[rowKey(row)] ?? initial(row) }))
   const shown = errors && errorsOf(columns, entries, rowKey)
