@@ -12,13 +12,18 @@ primary action — e.g. an admin table like knowledge digests; a card that opens
 `IndexCardLink` plus `onRowActivate`, never a hand-styled `<a>`), `DetailPage`
 (a single record's fields plus its related-record tables) and `FormPage` (a
 settings or edit page that is not a modal over a list: declarative sections
-of text, number, multiline, toggle, select, secret and read-only fields,
-each saved on its own, server field errors mapped onto their fields, a leave
+of text, number, multiline, toggle, select, secret, file and read-only
+fields, each saved on its own, server field errors mapped onto their fields, a leave
 warning while any section is dirty, and a danger zone confirmed through
 `ConfirmAction`). A `secret` field is write-only: it starts empty, shows
 whether a value is stored (`set` / `unset`), is sent only when typed and is
 cleared after a save; `pinned` renders it read-only because an environment
-variable outranks it. A section can carry header `badges`, an `intro` above
+variable outranks it. A `file` field takes one file within `accept` and
+`maxSize`, names the `current` one and sends the `File` only when chosen.
+Text and multiline fields take `maxLength` (a live "N / max" counter) and a
+`pattern` with its message; any field can take `visibleWhen` (a hidden field
+is neither validated nor sent), and `help` or a read-only `value` can be a
+function of the current form values. A section can carry header `badges`, an `intro` above
 its fields and a `test` action ("Test connection") whose result is announced
 next to the buttons. Import
 `FormPage` from `patterns/FormPage`, not the `patterns` barrel — the barrel

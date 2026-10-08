@@ -154,6 +154,87 @@ function PackageSettingsPage({
   )
 }
 
+const saveSource = fn((_values: FormValues) => Promise.resolve())
+
+function SourceSettingsPage() {
+  return (
+    <FormPage<PackageSettings>
+      query={loaded(PACKAGE_SETTINGS)}
+      header={() => ({ eyebrow: 'MCP source', title: 'Edit source' })}
+      sections={(): FormSection[] => [
+        {
+          id: 'source',
+          title: 'Source',
+          description: 'How Agnes reaches the server.',
+          fields: [
+            {
+              kind: 'text',
+              name: 'slug',
+              label: 'Slug',
+              required: true,
+              maxLength: 64,
+              pattern: {
+                regex: '^[a-z][a-z0-9-]{0,63}$',
+                message: 'Start with a letter; use lowercase letters, digits and dashes.',
+              },
+              help: (values) => `Tools appear as mcp__${String(values.slug ?? '')}__<tool>.`,
+            },
+            { kind: 'multiline', name: 'summary', label: 'Summary', maxLength: 280, minRows: 3 },
+            {
+              kind: 'select',
+              name: 'transport',
+              label: 'Transport',
+              options: [
+                { value: 'stdio', label: 'Local process (stdio)' },
+                { value: 'http', label: 'Streamable HTTP' },
+                { value: 'sse', label: 'Server-sent events' },
+              ],
+            },
+            {
+              kind: 'text',
+              name: 'command',
+              label: 'Command',
+              visibleWhen: (values) => values.transport === 'stdio',
+            },
+            {
+              kind: 'text',
+              name: 'args',
+              label: 'Arguments',
+              visibleWhen: (values) => values.transport === 'stdio',
+            },
+            {
+              kind: 'text',
+              name: 'url',
+              label: 'URL',
+              placeholder: 'https://mcp.example.com',
+              visibleWhen: (values) => values.transport === 'http' || values.transport === 'sse',
+            },
+            {
+              kind: 'file',
+              name: 'icon',
+              label: 'Icon',
+              accept: { 'image/png': ['.png'], 'image/svg+xml': ['.svg'] },
+              maxSize: 512 * 1024,
+              current: 'warehouse.png',
+            },
+          ],
+          values: {
+            slug: 'warehouse',
+            summary: 'Read-only access to the analytics warehouse.',
+            transport: 'stdio',
+            command: 'npx',
+            args: '-y @example/warehouse-mcp',
+            url: '',
+          },
+          onSubmit: saveSource,
+        },
+      ]}
+      loading={<StateView state="loading" message="Loading source…" />}
+      failed={<StateView state="failed" message="Could not load the source." />}
+    />
+  )
+}
+
 const meta = {
   title: 'Archetypes/FormPage',
   component: PackageSettingsPage,
@@ -247,5 +328,49 @@ export const ConnectionTested: Story = {
     )
     await userEvent.click(warehouse.getByRole('button', { name: 'Test connection' }))
     await expect(await warehouse.findByRole('status')).toHaveTextContent('Connected in 412 ms')
+  },
+}
+
+export const FieldBehaviours: Story = {
+  render: () => <SourceSettingsPage />,
+  play: async ({ canvasElement }) => {
+    const source = within(within(canvasElement).getByRole('form', { name: 'Source' }))
+    const slug = source.getByRole('textbox', { name: /^Slug/ })
+    await userEvent.type(slug, '-eu')
+    await expect(source.getByText('12 / 64')).toBeVisible()
+    await expect(source.getByText('Tools appear as mcp__warehouse-eu__<tool>.')).toBeVisible()
+    await userEvent.click(source.getByRole('combobox', { name: /Transport/ }))
+    await userEvent.click(
+      await within(canvasElement.ownerDocument.body).findByRole('option', {
+        name: 'Streamable HTTP',
+      }),
+    )
+    const afterSelect = userEvent.setup({ pointerEventsCheck: 0 })
+    const url = await source.findByLabelText(/^URL/)
+    await expect(source.queryByLabelText(/^Command/)).toBeNull()
+    await afterSelect.type(url, 'https://mcp.example.com')
+    await afterSelect.click(source.getByRole('button', { name: 'Save', hidden: true }))
+    await waitFor(() =>
+      expect(saveSource).toHaveBeenCalledWith({
+        slug: 'warehouse-eu',
+        summary: 'Read-only access to the analytics warehouse.',
+        transport: 'http',
+        url: 'https://mcp.example.com',
+      }),
+    )
+  },
+}
+
+export const FieldLimitExceeded: Story = {
+  render: () => <SourceSettingsPage />,
+  play: async ({ canvasElement }) => {
+    const source = within(within(canvasElement).getByRole('form', { name: 'Source' }))
+    const slug = source.getByRole('textbox', { name: /^Slug/ })
+    await userEvent.clear(slug)
+    await userEvent.type(slug, 'Warehouse')
+    await userEvent.tab()
+    await expect(
+      await source.findByText('Start with a letter; use lowercase letters, digits and dashes.'),
+    ).toBeVisible()
   },
 }

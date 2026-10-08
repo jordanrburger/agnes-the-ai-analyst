@@ -644,6 +644,29 @@ tr.is-expired,
   font-size: 12px;
 }
 
+.form-page__field-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.form-page__counter {
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.form-page__counter--over {
+  color: var(--ds-accent-danger-ink);
+  font-weight: 600;
+}
+
+.form-page__file-current {
+  margin: 0;
+  color: var(--ds-text-muted);
+  font-size: 13px;
+}
+
 .form-page__danger-row {
   display: flex;
   align-items: center;

@@ -79,9 +79,13 @@ PR rather than letting it land ungated.
    chunks instead of the shared `patterns-*.js` chunk every flipped page loads
    (see *Bundle budget* below). `FormPage`
    covers text, number, multiline, toggle, select, write-only secret
-   (stored / not stored, or pinned read-only by an environment variable) and
-   read-only fields, per-section badges and intro, and a "Test connection"
-   action; `/admin/datasource-credentials` is the reference consumer.
+   (stored / not stored, or pinned read-only by an environment variable),
+   single-file upload (accepted types, size cap, current file) and read-only
+   fields; a length limit with a live counter and a format pattern on text
+   fields, `visibleWhen` to show a field only for some values of another,
+   help and read-only values computed from the current form values,
+   per-section badges and intro, and a "Test connection" action;
+   `/admin/datasource-credentials` is the reference consumer.
    Page-specific parts (columns, forms, API calls) live under
    `web/src/features/<page>/`. The archetype guard
    (`web/src/patterns/archetype-guard.test.ts`) fails a route whose root is
