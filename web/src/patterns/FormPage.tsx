@@ -614,7 +614,7 @@ function TestAction({ test, form }: { test: SectionTest; form: SectionForm }) {
   )
 }
 
-function Section({
+function SectionForm({
   section,
   onDirtyChange,
 }: {
@@ -624,12 +624,7 @@ function Section({
   const form = useSectionForm(section)
   const formId = `${section.id}-form`
   return (
-    <SectionCard
-      id={section.id}
-      title={section.title}
-      badges={section.badges}
-      meta={section.description}
-    >
+    <>
       {section.intro}
       <form.Subscribe selector={(state) => !state.isDefaultValue}>
         {(dirty) => <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />}
@@ -662,6 +657,25 @@ function Section({
           </div>
         </form.FormBody>
       </form.AppForm>
+    </>
+  )
+}
+
+function Section({
+  section,
+  onDirtyChange,
+}: {
+  section: FormSection
+  onDirtyChange: (id: string, dirty: boolean) => void
+}) {
+  return (
+    <SectionCard
+      id={section.id}
+      title={section.title}
+      badges={section.badges}
+      meta={section.description}
+    >
+      <SectionForm section={section} onDirtyChange={onDirtyChange} />
     </SectionCard>
   )
 }
@@ -744,6 +758,41 @@ function LeaveGuard({ dirty }: { dirty: boolean }) {
   )
 }
 
+function useDirtySections() {
+  const [dirtySections, setDirtySections] = useState<ReadonlySet<string>>(() => new Set())
+  const onDirtyChange = useCallback((id: string, dirty: boolean) => {
+    setDirtySections((prev) => {
+      if (prev.has(id) === dirty) return prev
+      const next = new Set(prev)
+      if (dirty) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }, [])
+  return { dirty: dirtySections.size > 0, onDirtyChange }
+}
+
+export interface FormSections {
+  body: (section: FormSection, recordKey: string) => ReactNode
+  guard: ReactNode
+  onDirtyChange: (id: string, dirty: boolean) => void
+}
+
+export function useFormSections(): FormSections {
+  const { dirty, onDirtyChange } = useDirtySections()
+  return {
+    body: (section, recordKey) => (
+      <SectionForm
+        key={`${recordKey}:${section.id}`}
+        section={section}
+        onDirtyChange={onDirtyChange}
+      />
+    ),
+    guard: <LeaveGuard dirty={dirty} />,
+    onDirtyChange,
+  }
+}
+
 export function FormPage<T>({
   query,
   header,
@@ -754,7 +803,7 @@ export function FormPage<T>({
   failed,
   children,
 }: FormPageProps<T>) {
-  const [dirtySections, setDirtySections] = useState<ReadonlySet<string>>(() => new Set())
+  const { dirty, onDirtyChange } = useDirtySections()
   const [generations, setGenerations] = useState<Readonly<Record<string, number>>>({})
   const resetSections = useCallback((action: DangerAction) => {
     const ids = action.resetSections ?? []
@@ -762,15 +811,6 @@ export function FormPage<T>({
     setGenerations((prev) => {
       const next = { ...prev }
       for (const id of ids) next[id] = (next[id] ?? 0) + 1
-      return next
-    })
-  }, [])
-  const onDirtyChange = useCallback((id: string, dirty: boolean) => {
-    setDirtySections((prev) => {
-      if (prev.has(id) === dirty) return prev
-      const next = new Set(prev)
-      if (dirty) next.add(id)
-      else next.delete(id)
       return next
     })
   }, [])
@@ -792,7 +832,7 @@ export function FormPage<T>({
         ))}
         {dangerActions.length > 0 && <DangerZone actions={dangerActions} onDone={resetSections} />}
       </div>
-      <LeaveGuard dirty={dirtySections.size > 0} />
+      <LeaveGuard dirty={dirty} />
       {children}
     </>
   )

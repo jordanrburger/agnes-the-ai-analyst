@@ -294,4 +294,5 @@
 0226_run_completion_verified
 0227_artifact_covers
 0228_memory_items_and_proposals
-0229_ingest_runs_corpus_gin
+0229_agent_run_end_facts
+0230_ingest_runs_corpus_gin
