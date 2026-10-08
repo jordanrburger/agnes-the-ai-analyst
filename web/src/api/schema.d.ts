@@ -29869,6 +29869,13 @@ export interface components {
             asks_owner: boolean;
             /** Attention Reason */
             attention_reason?: string | null;
+            /**
+             * Can Cancel
+             * @default false
+             */
+            can_cancel: boolean;
+            /** Cancel Status */
+            cancel_status?: ("requested" | "stopped") | null;
             /** Cleared By */
             cleared_by?: ("person" | "later_success") | null;
             /** Compactions */
@@ -29990,6 +29997,13 @@ export interface components {
             asks_owner: boolean;
             /** Attention Reason */
             attention_reason?: string | null;
+            /**
+             * Can Cancel
+             * @default false
+             */
+            can_cancel: boolean;
+            /** Cancel Status */
+            cancel_status?: ("requested" | "stopped") | null;
             /** Cleared By */
             cleared_by?: ("person" | "later_success") | null;
             /** Compactions */
@@ -41906,6 +41920,13 @@ export interface components {
             asks_owner: boolean;
             /** Attention Reason */
             attention_reason?: string | null;
+            /**
+             * Can Cancel
+             * @default false
+             */
+            can_cancel: boolean;
+            /** Cancel Status */
+            cancel_status?: ("requested" | "stopped") | null;
             /** Cleared By */
             cleared_by?: ("person" | "later_success") | null;
             /** Compactions */

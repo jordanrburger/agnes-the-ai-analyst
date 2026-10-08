@@ -44,6 +44,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import dataclasses
 import hashlib
 import json
 import logging
@@ -1398,7 +1399,54 @@ async def _conversation_links(user: Any, rows: list[dict[str, Any]]) -> Conversa
     )
 
 
-def _serialize_run(row: dict[str, Any], links: ConversationLinks | None = None) -> dict[str, Any]:
+_WEB_CANCELLABLE_STATUSES = frozenset({"queued", "running"})
+
+
+@dataclasses.dataclass(frozen=True)
+class RunViewer:
+    user_id: str
+    is_admin: bool
+    cancel_enabled: bool
+    agent_credential: bool = False
+    principals: dict[str, str | None] = dataclasses.field(default_factory=dict)
+
+
+def run_viewer(user: dict[str, Any], is_admin: bool, request: Request | None = None) -> RunViewer:
+    from app.switches import switch_value
+
+    agent_credential = isinstance(user, PRINCIPAL_TYPES) or agent_id_from_request(request) is not None
+    return RunViewer(
+        user_id=user["id"],
+        is_admin=is_admin,
+        cancel_enabled=bool(switch_value(AGENT_RUN_CANCEL_SWITCH)),
+        agent_credential=agent_credential,
+    )
+
+
+def run_cancel_status(row: dict[str, Any]) -> str | None:
+    if row.get("cancel_requested_at") is None:
+        return None
+    return "stopped" if row.get("cancel_confirmed_at") is not None else "requested"
+
+
+def run_can_cancel(row: dict[str, Any], viewer: RunViewer | None) -> bool:
+    if viewer is None or not viewer.cancel_enabled or viewer.agent_credential:
+        return False
+    if row.get("trigger_kind") == "chat" or row.get("cancel_requested_at") is not None:
+        return False
+    if row.get("status") not in _WEB_CANCELLABLE_STATUSES:
+        return False
+    if viewer.is_admin:
+        return True
+    principal_id = None
+    if row.get("session_id"):
+        principal_id = run_provenance(row, {"owner_user_id": row.get("owner_user_id")}, viewer.principals).principal_id
+    return _cancel_basis(row, viewer.user_id, False, principal_id) is not None
+
+
+def _serialize_run(
+    row: dict[str, Any], links: ConversationLinks | None = None, viewer: RunViewer | None = None
+) -> dict[str, Any]:
     """Public shape of one run.
 
     `needs_attention` is computed here rather than stored — see
@@ -1442,6 +1490,8 @@ def _serialize_run(row: dict[str, Any], links: ConversationLinks | None = None) 
         "end_reason": end_reason(row),
         "compactions": row.get("compactions"),
         "end_detail": public_end_detail(row.get("end_detail")),
+        "cancel_status": run_cancel_status(row),
+        "can_cancel": run_can_cancel(row, viewer),
         "content_withheld": False,
     }
 
@@ -1587,6 +1637,8 @@ class AgentRunOut(BaseModel):
     end_reason: EndReasonName | None = None
     compactions: int | None = None
     end_detail: AgentRunEndDetailOut | None = None
+    cancel_status: Literal["requested", "stopped"] | None = None
+    can_cancel: bool = False
     content_withheld: bool = False
 
 
@@ -1614,6 +1666,8 @@ async def list_agent_runs(
     trigger_ref: str | None = None,
     limit: int = 50,
     cursor: str | None = None,
+    *,
+    request: Request,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -1668,11 +1722,12 @@ async def list_agent_runs(
     links = await _conversation_links(principal.user, rows)
     sees_all = _caller_sees_all_runs(principal, conn)
     cache: dict[str, str | None] = {}
+    viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
     return {
         "data": [
-            _serialize_run(r, links)
+            _serialize_run(r, links, viewer)
             if sees_all or started_and_ran_as(r, principal.agent, principal.user["id"], cache)
-            else _withhold_content(_serialize_run(r, links))
+            else _withhold_content(_serialize_run(r, links, viewer))
             for r in rows
         ],
         "has_more": has_more,
@@ -1686,6 +1741,7 @@ async def list_agent_runs(
 async def get_agent_run(
     slug: str,
     run_id: str,
+    request: Request,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -1699,11 +1755,12 @@ async def get_agent_run(
     """
     row = _load_own_run(principal.agent, run_id)
     links = await _conversation_links(principal.user, [row])
+    viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
     if not _caller_sees_all_runs(principal, conn) and not started_and_ran_as(
         row, principal.agent, principal.user["id"], {}
     ):
-        return {**_withhold_content(_serialize_run(row, links)), "prompt": None, "outcome": None}
-    return {**_serialize_run(row, links), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
+        return {**_withhold_content(_serialize_run(row, links, viewer)), "prompt": None, "outcome": None}
+    return {**_serialize_run(row, links, viewer), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
 
 
 TRANSCRIPT_DEFAULT_PAGE_SIZE = 50
