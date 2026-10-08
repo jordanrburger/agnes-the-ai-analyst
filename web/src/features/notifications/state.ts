@@ -10,4 +10,17 @@ export function isUnread(item: NotificationItem): boolean {
 
 export interface CellState {
   isNew: (item: NotificationItem) => boolean
+  needsYouTab: boolean
+  phone: boolean
+}
+
+export type RowStatus = 'handled' | 'blocked' | 'expiring' | null
+
+export function rowStatus(item: NotificationItem): RowStatus {
+  if (isHandled(item)) return 'handled'
+  if (item.kind === 'admin_queue' && item.target_type === 'store_submissions') return 'blocked'
+  if (item.kind === 'agent_schedule_attention') return 'blocked'
+  if (item.kind === 'store_submission' && /\bwas blocked\b/i.test(item.title)) return 'blocked'
+  if (item.kind === 'artifact_expiry') return 'expiring'
+  return null
 }

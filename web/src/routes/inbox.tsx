@@ -22,6 +22,7 @@ function InboxRoute() {
     <InboxPage
       api={api}
       routes={bootstrap.routes}
+      isAdmin={bootstrap.user.is_admin}
       search={search}
       onSearch={onSearch}
       onLeave={onLeave}

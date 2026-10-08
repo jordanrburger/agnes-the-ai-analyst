@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import type { NotificationItem } from './api'
 import { activityAt, DAY_GROUPS, dayGroup } from './format'
-import { kindLabel } from './kinds'
+import { backlogQueue, isBacklog, isQueueItem, kindLabel, QUEUE_GROUP_LABELS } from './kinds'
 import type { InboxGroup } from './InboxList'
 
 export type InboxOrdering = 'newest' | 'oldest'
-export type InboxGrouping = 'none' | 'day' | 'type'
+export type InboxGrouping = 'sections' | 'none' | 'day' | 'type'
 
 export interface InboxDisplay {
   ordering: InboxOrdering
@@ -15,7 +15,7 @@ export interface InboxDisplay {
 
 export const DEFAULT_INBOX_DISPLAY: InboxDisplay = {
   ordering: 'newest',
-  grouping: 'none',
+  grouping: 'sections',
   unreadFirst: false,
 }
 
@@ -25,9 +25,10 @@ export const ORDERINGS: { value: InboxOrdering; label: string }[] = [
 ]
 
 export const GROUPINGS: { value: InboxGrouping; label: string }[] = [
-  { value: 'none', label: 'No grouping' },
+  { value: 'sections', label: 'Sections' },
   { value: 'day', label: 'Day' },
   { value: 'type', label: 'Type' },
+  { value: 'none', label: 'No grouping' },
 ]
 
 const STORAGE_KEY = 'agnes.inbox.display'
@@ -37,7 +38,7 @@ export function parseInboxDisplay(value: unknown): InboxDisplay {
   const raw = value as { ordering?: unknown; grouping?: unknown; unreadFirst?: unknown }
   return {
     ordering: ORDERINGS.find((o) => o.value === raw.ordering)?.value ?? 'newest',
-    grouping: GROUPINGS.find((g) => g.value === raw.grouping)?.value ?? 'none',
+    grouping: GROUPINGS.find((g) => g.value === raw.grouping)?.value ?? 'sections',
     unreadFirst: raw.unreadFirst === true,
   }
 }
@@ -90,14 +91,58 @@ function sortRows(
   })
 }
 
+export const FOR_YOU = 'For you'
+
+function sectionGroups(sorted: NotificationItem[], display: InboxDisplay): InboxGroup[] {
+  const backlogs = new Map<string, NotificationItem>()
+  sorted.filter(isBacklog).forEach((item) => {
+    const queue = backlogQueue(item)
+    if (queue && !backlogs.has(queue)) backlogs.set(queue, item)
+  })
+  const queued = sorted.filter(
+    (item) =>
+      isQueueItem(item) || (isBacklog(item) && backlogs.get(backlogQueue(item) ?? '') === item),
+  )
+  const others = sorted.filter((item) => !queued.includes(item))
+  const queues: string[] = []
+  queued.forEach((item) => {
+    const queue = isBacklog(item) ? backlogQueue(item) : item.target_type
+    if (queue && !queues.includes(queue)) queues.push(queue)
+  })
+  const newest = (queue: string) => {
+    const own = queued.filter((item) => !isBacklog(item) && item.target_type === queue)
+    const pool = own.length > 0 ? own : [backlogs.get(queue)].filter((item) => item !== undefined)
+    return pool.map(activityAt).sort().at(-1) ?? ''
+  }
+  const direction = display.ordering === 'oldest' ? 1 : -1
+  queues.sort((a, b) => newest(a).localeCompare(newest(b)) * direction)
+  const groups: InboxGroup[] = []
+  if (others.length > 0) groups.push({ key: 'for-you', label: FOR_YOU, rows: others })
+  queues.forEach((queue) =>
+    groups.push({
+      key: queue,
+      label: QUEUE_GROUP_LABELS[queue] ?? queue,
+      rows: queued.filter((item) => !isBacklog(item) && item.target_type === queue),
+      backlog: backlogs.get(queue),
+    }),
+  )
+  return groups
+}
+
 export function groupRows(
   rows: NotificationItem[],
   display: InboxDisplay,
   isNew: (item: NotificationItem) => boolean,
   now: Date,
+  options: { sections: boolean } = { sections: false },
 ): InboxGroup[] {
   const sorted = sortRows(rows, display, isNew)
   if (sorted.length === 0) return []
+  if (display.grouping === 'sections') {
+    return options.sections
+      ? sectionGroups(sorted, display)
+      : [{ key: 'all', label: null, rows: sorted }]
+  }
   if (display.grouping === 'day') {
     const days = display.ordering === 'oldest' ? [...DAY_GROUPS].reverse() : DAY_GROUPS
     return days
