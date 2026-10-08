@@ -544,7 +544,7 @@ gcloud secrets versions access latest --secret="<slug>-kai-e2b-key" --project="<
 ```
 
 3. Check that the server config panel shows "Set".
-4. Fleet PR A (Task 7) moves the module pin. Each instance reboots on the new module, and the boot reads the key from the vault.
+4. Fleet PR A (Task 7) moves the module pin and bumps `vm_revision` for every engine instance, so each VM is replaced in the same apply and boots the new script, which reads the key from the vault. A VM that keeps its old startup script (`ignore_changes` on `metadata_startup_script`) would fail its next boot at the Secret Manager read, because the module no longer grants that access. Schedule it outside working hours: about 5 minutes of app downtime per instance.
 5. Verify each instance over IAP:
    - `sudo grep -c '^E2B_API_KEY=e2b_' /opt/agnes/kai-agent/.env` prints `1`;
    - the engine log shows `backend: "e2b"`;
@@ -569,7 +569,7 @@ gcloud secrets versions access latest --secret="<slug>-kai-e2b-key" --project="<
 - `docs/runbooks/turn-on-the-engine.md`: §5a (336-424), the 5b-to-E2B move (513-526), the verification (695-708).
 - `.claude/skills/creating-a-fleet-instance/SKILL.md`: step 7 (around 116-148) and the "Common mistakes" table.
 
-- [ ] **Step 1: Pin move.** Follow `docs/runbooks/cut-a-release.md` §6. Keep the `kai_e2b` secret resources for now: rollback is a pin revert, which needs them.
+- [ ] **Step 1: Pin move.** Follow `docs/runbooks/cut-a-release.md` §6. In the same PR bump `vm_revision` in `instances/<slug>.tfvars` for every engine instance so each VM is replaced in the same apply (the startup script of an existing VM is never updated); schedule the merge outside working hours, about 5 minutes of app downtime per instance. Keep the `kai_e2b` secret resources for now: rollback is a pin revert, which needs them.
 
 - [ ] **Step 2: Rewrite runbook §5a "Put the real E2B key in".** Keep the existing E2B API procedure that creates the key `agnes-<slug>` (OAuth refresh in `~/.e2b/config.json`, `POST https://api.$domain/api-keys` with `X-Team-ID`, the `e2b_` prefix check). Replace its final `gcloud secrets versions add "$slug-kai-e2b-key" --data-file=-` and the version listing with a pipe into the VM. The key still never reaches the terminal:
 

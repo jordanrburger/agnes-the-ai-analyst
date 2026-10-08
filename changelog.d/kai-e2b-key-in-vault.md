@@ -14,3 +14,7 @@
 - **BREAKING** **The `kai_agent_e2b_key_secret` module input is retired.** Passing a non-empty value
   fails the plan; a per-instance value is ignored. This module version needs an Agnes image from the
   same release or later, which ships the sync helper and the `scripts.kai_e2b_key` CLI.
+  An existing VM keeps the startup script it was created with (`ignore_changes` on
+  `metadata_startup_script`), and this module version no longer grants the VM access to the Secret
+  Manager secret, so moving an instance to it must replace its engine VM in the same apply (bump
+  `vm_revision`); otherwise the old script fails reading the secret on the VM's next reboot.

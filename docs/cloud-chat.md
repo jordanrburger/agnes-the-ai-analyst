@@ -1412,7 +1412,10 @@ backend (the module's `postgres_image`): on a DuckDB-backed instance the
 in-container CLI cannot open the database while the app holds it, so `apply` and
 the boot read fail and the engine runs with the placeholder. The
 `kai_agent_e2b_key_secret`
-module input is retired; a non-empty value fails the plan.
+module input is retired; a non-empty value fails the plan. An existing VM keeps
+its startup script (`ignore_changes` on `metadata_startup_script`) and loses
+access to the Secret Manager secret on this module version, so moving an
+instance to it must replace the VM in the same apply (bump `vm_revision`).
 
 Why bother: no third-party cloud in the loop (single-tenant deployments), no
 per-call internet hop between engine and sandbox, and a container start
