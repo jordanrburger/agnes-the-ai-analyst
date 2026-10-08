@@ -572,7 +572,7 @@ describe('Inbox', () => {
       expect(more.closest('section')).toHaveAccessibleName('Store submissions')
       await userEvent.click(more)
       expect(
-        await screen.findByRole('region', { name: '3 store submissions were already waiting' }),
+        await screen.findByRole('region', { name: '3 older store submissions' }),
       ).toBeInTheDocument()
     })
 

@@ -14,7 +14,7 @@ import { isHandled, rowStatus, rowStatusLabel, type CellState, type RowStatus } 
 import { activityAt, cappedCount, relativeTime, shortTime } from './format'
 import type { InboxSearch } from './inboxSearch'
 import { KindTile } from './KindTile'
-import { isQueueKey, olderLabel, queueArea } from './kinds'
+import { backlogCount, isQueueKey, olderLabel, queueArea } from './kinds'
 import { readToggleLabel, type RowActions } from './rowActions'
 import { useRowGestures } from './useRowGestures'
 
@@ -306,11 +306,6 @@ function InboxRow({
       )}
     </div>
   )
-}
-
-export function backlogCount(item: NotificationItem): number | null {
-  const match = /^\d+/.exec(item.title)
-  return match ? Number(match[0]) : null
 }
 
 function groupTotal(group: InboxGroup): number {
