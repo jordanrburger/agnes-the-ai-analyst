@@ -121,6 +121,7 @@ class TestRegisterAllKinds:
         "session-facets",
         "client-session-projection",
         "next-action-mining",
+        "corporate-memory-import",
         "support-sync",
         "session-topics-assign",
         "session-topics-fit",
