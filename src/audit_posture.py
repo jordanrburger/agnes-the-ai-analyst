@@ -397,6 +397,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agent-runs/attention/acknowledge": "agent_run.acknowledge_bulk",
     "POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs": "agent_schedule.run_now",
     "POST /api/v1/agents/{slug}/runs/{run_id}/outcome": "agent.run_outcome.record",
+    "POST /api/v1/agent-runs/{run_id}/cancel": "agent_run.cancel",
     # -- app.api.agent_schedules -----------------------------------------------
     "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.delete",
     "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.update",
@@ -666,6 +667,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.memory --------------------------------------------------------
     "DELETE /api/memory/{item_id}/dismiss": "corporate_memory.undismiss",
     "PATCH /api/memory/admin/{item_id}": "corporate_memory.dynamic",
+    "PATCH /api/memory/proposals/{proposal_id}": "memory.proposal_decide",
     "POST /api/memory": "corporate_memory.create",
     "POST /api/memory/admin/approve": "corporate_memory.dynamic",
     "POST /api/memory/admin/batch": "corporate_memory.dynamic",
@@ -687,6 +689,7 @@ POSTURE: dict[str, str] = {
     "POST /api/memory/admin/revoke": "corporate_memory.dynamic",
     "POST /api/memory/items/{item_id}/mark-mandatory": "memory_item.set_required",
     "POST /api/memory/items/{item_id}/mark-unmandatory": "memory_item.set_required",
+    "POST /api/memory/items/{item_id}/retire": "memory.item_retire",
     "POST /api/memory/{item_id}/dismiss": "corporate_memory.dismiss",
     "POST /api/memory/{item_id}/personal": "corporate_memory.toggle_personal",
     "POST /api/memory/{item_id}/vote": "corporate_memory.vote",
@@ -933,6 +936,8 @@ POSTURE: dict[str, str] = {
     "PUT /api/artifacts/{artifact_id}/password": "artifact.password.set",
     "DELETE /api/artifacts/{artifact_id}/password": "artifact.password.clear",
     "POST /api/artifacts/{artifact_id}/rotate-link": "artifact.link.rotate",
+    "PUT /api/artifacts/{artifact_id}/cover": "artifact.cover.set",
+    "DELETE /api/artifacts/{artifact_id}/cover": "artifact.cover.clear",
     "DELETE /api/artifacts/{artifact_id}": "artifact.trash",
     "POST /api/artifacts/{artifact_id}/restore": "artifact.restore",
     "DELETE /api/artifacts/{artifact_id}/purge": "artifact.purge",
@@ -1066,6 +1071,9 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/observability/otlp-headers": "observability.otlp_headers.set",
     "DELETE /api/admin/observability/otlp-headers": "observability.otlp_headers.clear",
     "POST /api/admin/observability/otlp-test": "observability.otlp_test",
+    "PUT /api/admin/kai/e2b-key": "kai.e2b_key.set",
+    "DELETE /api/admin/kai/e2b-key": "kai.e2b_key.clear",
+    "PUT /api/admin/kai/e2b-domain": "instance_config.update",
 }
 
 
@@ -1419,6 +1427,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agent-schedules": "exempt:self",
     "GET /api/v1/agents/{slug}/runs": "exempt:self",
     "GET /api/v1/agents/{slug}/runs/{run_id}": "exempt:self",
+    "GET /api/v1/agents/{slug}/runs/{run_id}/transcript": "agent_run.transcript_view",
     "GET /api/v1/agents/{slug}/usage": "exempt:self",
     # Not noise like the admin worker-queue read below: a completed read
     # here hands back `result` -- the agent's actual answer, the owner's own
@@ -1749,6 +1758,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/tree": "exempt:ui_support",
     "GET /api/memory/{item_id}/provenance": "exempt:ui_support",
     "GET /api/memory/signals": "memory.signals_browse",
+    "GET /api/memory/proposals": "memory.proposals_browse",
+    "GET /api/memory/proposals/{proposal_id}": "memory.proposals_browse",
+    "GET /api/memory/items": "memory.items_browse",
+    "GET /api/memory/items/{item_id}": "memory.items_browse",
     # -- app.api.memory_domain_suggestions --
     "GET /api/admin/memory-domain-suggestions": "exempt:ui_support",
     "GET /api/admin/memory-domain-suggestions/count-pending": "exempt:ui_support",
@@ -1820,6 +1833,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/semantic-models/search": "exempt:ui_support",
     "GET /api/semantic-models/{slug}.yaml": "exempt:ui_support",
     "GET /api/semantic-models/{slug}/objects/{object_id:path}": "exempt:ui_support",
+    "GET /api/semantic-models/{slug}/overview": "exempt:ui_support",
     # -- app.api.settings --
     "GET /api/settings": "exempt:self",
     # -- app.api.share_requests_admin --
@@ -2158,6 +2172,7 @@ READ_POSTURE: dict[str, str] = {
     # Ask Agnes in Artifacts phase 1 (Task 2): main-origin content and
     # per-query data reads, the same action as every other artifact read.
     "GET /api/artifacts/{artifact_id}/content": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/cover": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/data/{name}": "artifact.read",
     "GET /api/admin/artifacts/usage": "artifact.usage",
     # The switch's state + the configured provider/model name (never a key).
@@ -2188,6 +2203,7 @@ READ_POSTURE: dict[str, str] = {
     # act of reading one version as the route above, so the same posture.
     "GET /_pub/p/{share_id}/v/{number}/embed": "exempt:noise",
     "GET /_pub/p/{share_id}/source": "exempt:noise",
+    "GET /_pub/p/{share_id}/cover.{ext}": "exempt:noise",
     "GET /_pub/p/{share_id}/review": "exempt:noise",
     "GET /_pub/p/{share_id}/respond": "exempt:noise",
     "GET /_pub/p/{share_id}/review/frame": "exempt:noise",
@@ -2269,6 +2285,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_otlp_headers --
     "GET /api/admin/observability/otlp-headers": "observability.otlp_headers.read",
     "GET /api/admin/observability/otlp-status": "observability.otlp_status.read",
+    "GET /api/admin/kai/e2b-key": "kai.e2b_key.read",
     "GET /api/admin/telemetry/ingest": "telemetry.ingest_status.read",
     "GET /api/admin/telemetry/identities": "telemetry.identities.read",
     "GET /{full_path:path}": "exempt:ui_support",
@@ -2298,6 +2315,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/activity/sync",
         "GET /api/admin/adoption/kpis",
         "GET /api/admin/adoption/users/{user_id}/kpis",
+        "GET /api/admin/kai/e2b-key",
         "GET /api/admin/reports/marketplace-digest",
         "GET /api/admin/sessions/{username}/{session_file}/download",
         "GET /api/admin/sessions/{username}/{session_file}/transcript",
@@ -2765,9 +2783,11 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # _AGENT_RUN_ACK_REASON).
     "agent_runs": "exempt:self",
     "agent_run_get": "exempt:self",
+    "agent_run_transcript": "agent_run.transcript_view",
     # Thin HTTP self-call onto POST /api/v1/agents/{slug}/runs/{run_id}/outcome,
     # which writes the same action itself.
     "agent_run_report_outcome": "agent.run_outcome.record",
+    "agent_run_cancel": "agent_run.cancel",
     "agent_attention": "exempt:self",
     "notifications_list": "exempt:self",
     "notification_mark_read": "notification.read",
@@ -2894,6 +2914,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_unshare": "artifact.share.update",
     "artifact_password": "artifact.password.set",
     "artifact_rotate_link": "artifact.link.rotate",
+    "artifact_set_cover": "artifact.cover.set",
+    "artifact_clear_cover": "artifact.cover.clear",
     "artifact_trash": "artifact.trash",
     "artifact_restore": "artifact.restore",
     "artifact_purge": "artifact.purge",

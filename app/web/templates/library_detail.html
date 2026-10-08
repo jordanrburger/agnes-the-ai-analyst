@@ -370,8 +370,11 @@
     {% endif %}
   </form>
 
+  {% if folder_link_refused %}
+  <p class="files-search__note" role="note">This SharePoint link is not a folder of this collection that you can reindex.</p>
+  {% endif %}
   {% if folder_reindex %}
-  <div class="folder-reindex" id="folder-reindex" data-collection-id="{{ collection.id }}" data-path="{{ folder_reindex.path }}">
+  <div class="folder-reindex" id="folder-reindex" data-collection-id="{{ collection.id }}" data-path="{{ folder_reindex.path }}"{% if folder_reindex.link %} data-link="{{ folder_reindex.link }}"{% endif %}>
     {{ ds.button("Reindex folder “" ~ folder_reindex.path ~ "”", variant="secondary", size="sm", attrs='type="button" id="folder-reindex-btn"') }}
     <span class="folder-reindex__status" id="folder-reindex-status" role="status" aria-live="polite">
       {%- if folder_reindex.up_to_date_as_of -%}
@@ -961,7 +964,10 @@
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: box.getAttribute("data-path"), confirm_large: confirmed })
+        body: JSON.stringify(Object.assign(
+          box.hasAttribute("data-link") ? { link: box.getAttribute("data-link") } : { path: box.getAttribute("data-path") },
+          { confirm_large: confirmed }
+        ))
       })
         .then(function (resp) {
           return resp.json().catch(function () { return {}; }).then(function (body) {

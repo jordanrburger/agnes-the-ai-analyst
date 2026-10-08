@@ -2839,3 +2839,83 @@ def test_the_api_and_the_worker_agree_on_every_job_error_prefix():
     assert runtime._EVALUATOR_UNAVAILABLE_ERROR_PREFIX == kinds.EVALUATOR_UNAVAILABLE_ERROR_PREFIX
     body = {"code": "evaluator_unavailable", "message": "m", "session_id": "s", "usage": {}, "raw_answer": "a"}
     assert runtime._serialize_error(kinds.EVALUATOR_UNAVAILABLE_ERROR_PREFIX + json.dumps(body)) == body
+
+
+class _CancellingAgentRunsRepo(_FakeAgentRunsRepo):
+    def __init__(self, cancelled_by="u_owner"):
+        super().__init__()
+        self.cancelled_by = cancelled_by
+
+    def get(self, run_id):
+        if not any(c["id"] == run_id for c in self.closed):
+            return {"id": run_id, "status": "running", "cancel_requested_at": None}
+        return {
+            "id": run_id,
+            "status": "cancelled",
+            "cancel_requested_at": "2026-10-08T00:00:00+00:00",
+            "cancel_requested_by": self.cancelled_by,
+        }
+
+
+def _refusing_run_one_shot(monkeypatch, outcome, calls):
+    import app.api.agent_runtime as runtime
+    from src.repositories.agent_runs_pg import RunDispatchRefused
+
+    async def _refused(manager, **kwargs):
+        calls.append(kwargs.get("run_id"))
+        raise RunDispatchRefused(outcome, kwargs.get("run_id"))
+
+    monkeypatch.setattr(runtime, "run_one_shot", _refused)
+    monkeypatch.setattr(runtime, "get_current_chat_manager", lambda: object())
+
+
+def test_a_sync_run_cancelled_before_its_prompt_was_sent_answers_a_stored_409(env, monkeypatch):
+    import app.api.agent_runtime as runtime
+
+    fake_repo = _CancellingAgentRunsRepo()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    calls: list = []
+    _refusing_run_one_shot(monkeypatch, "cancelled", calls)
+    headers = {**_auth(env["owner_token"]), "Idempotency-Key": "cancel-before-send"}
+
+    first = env["client"].post("/api/v1/agents/support-bot/responses", json={"input": "hi"}, headers=headers)
+    replay = env["client"].post("/api/v1/agents/support-bot/responses", json={"input": "hi"}, headers=headers)
+
+    assert first.status_code == 409, first.text
+    assert first.json()["code"] == "run_cancelled"
+    assert first.json()["partial_answer"] is None
+    assert replay.status_code == 409
+    assert replay.json() == first.json()
+    assert len(calls) == 1 and calls[0]
+    assert [(c["status"], c["error_code"]) for c in fake_repo.closed] == [("cancelled", "run_cancelled")]
+
+
+def test_any_other_refused_bind_is_still_a_503(env, monkeypatch):
+    import app.api.agent_runtime as runtime
+
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: _CancellingAgentRunsRepo())
+    _refusing_run_one_shot(monkeypatch, "conflict", [])
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses", json={"input": "hi"}, headers=_auth(env["owner_token"])
+    )
+
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"]["code"] == "run_dispatch_refused"
+
+
+def test_a_sync_turn_whose_session_was_purged_mid_turn_answers_409_with_the_partial_answer(env, monkeypatch):
+    import app.api.agent_runtime as runtime
+
+    fake_repo = _CancellingAgentRunsRepo(cancelled_by="system:session_purge")
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    _patch_run_one_shot(monkeypatch, answer="written so far")
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses", json={"input": "hi"}, headers=_auth(env["owner_token"])
+    )
+
+    assert r.status_code == 409, r.text
+    body = r.json()
+    assert (body["code"], body["partial_answer"], body["session_id"]) == ("session_purged", "written so far", "chat-1")
+    assert "answer" not in body

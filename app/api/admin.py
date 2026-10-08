@@ -3688,6 +3688,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "section is hidden from this page."
             ),
         },
+        "approval_policy": {
+            "kind": "select",
+            "options": ["review", "auto"],
+            "default": "review",
+            "hint": (
+                "Who applies a memory proposal. review (default): a person decides every one. "
+                "auto: a create or update proposal is applied without a person when enough "
+                "distinct users support it, its memory check passed, it names one domain and "
+                "nothing conflicts. Retirements and conflicts always wait for a person. Memory "
+                "checks are not built yet, so auto currently applies nothing."
+            ),
+        },
+        "min_distinct_users": {
+            "kind": "int",
+            "default": 2,
+            "hint": "Under auto: how many different users' conversations must support a proposal. Clamped 1-50.",
+        },
     },
     "wallet": {
         "enabled": {
@@ -4267,6 +4284,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "A sync call still answers in-line when the turn finishes in time. OFF keeps the "
                 "previous path. Takes effect for runs created after the change; runs already "
                 "started finish on the path they began on."
+            ),
+        },
+        "agent_run_cancel": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_run_cancel", False),
+            "hint": (
+                "Agent run cancel: the run's starter, the agent owner for runs under the owner's "
+                "permissions, and Admins can request a stop of an agent run from the API, the CLI "
+                "and MCP. OFF answers 409 feature_disabled. Turn on only once every gateway, API "
+                "process and worker runs a release with the cancellation core."
             ),
         },
         "stack_auto_membership": {

@@ -333,8 +333,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     # `agnes agent run` became a group (show | outcome) with §G; the bare
     # `agnes agent run <slug> <run_id>` spelling still routes to `show`.
     "/api/v1/agents/{slug}/runs/{run_id}": ("agent run show", "agent_run_get"),
+    "/api/v1/agents/{slug}/runs/{run_id}/transcript": ("agent run show", "agent_run_transcript"),
     # External outcomes (autonomous-coding-agents design §G).
     "/api/v1/agents/{slug}/runs/{run_id}/outcome": ("agent run outcome", "agent_run_report_outcome"),
+    "/api/v1/agent-runs/{run_id}/cancel": ("agent run cancel", "agent_run_cancel"),
     "/api/v1/agent-runs/attention": ("agent runs", "agent_attention"),
     # Owner-wide schedule listing (agent activity view). `agnes agent schedule
     # list` with no slug is the CLI half — the command-UX standard's
@@ -468,6 +470,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/visibility": ("artifact visibility", "artifact_settings"),
     "/api/artifacts/{artifact_id}/password": ("artifact password", "artifact_password"),
     "/api/artifacts/{artifact_id}/rotate-link": ("artifact rotate-link", "artifact_rotate_link"),
+    "/api/artifacts/{artifact_id}/cover": ("artifact cover set", "artifact_set_cover"),
     "/api/artifacts/{artifact_id}/restore": ("artifact restore", "artifact_restore"),
     "/api/artifacts/{artifact_id}/purge": ("artifact purge", "artifact_purge"),
     "/api/artifacts/{artifact_id}/versions/{number}": ("artifact delete-version", "artifact_version_delete"),
@@ -1193,7 +1196,7 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 _EXEMPT: dict[str, str] = {
     "/api/collections/{collection_id}/folder-reindex/{job_id}": (
         "progress of a folder reindex for the Library page and `agnes collections reindex-folder --job`; "
-        "an agent starts the reindex and hands the person back to the Library instead of polling it"
+        "an agent starts the reindex and does not poll it; the person who asked gets an inbox notification when it ends"
     ),
     "/api/otlp/v1/{signal}": "machine ingest endpoint for OpenTelemetry exporters; no CLI or MCP surface",
     "/api/ui-previews/{key}": "person-only UI experiment feedback",
@@ -2016,6 +2019,21 @@ _EXEMPT: dict[str, str] = {
         "(presence-only) is the 'operator security-posture diagnostics' standing "
         "exemption in CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning "
         "writes' one — same reasoning as `/api/admin/artifacts/usage-telemetry/headers`"
+    ),
+    "/api/admin/kai/e2b-key": (
+        "the Kai agent engine's E2B API key presence/set/clear — write-only vault "
+        "write; CLI-reachable via `agnes admin kai e2b-key status|set|clear`, "
+        "deliberately never MCP-exposed. GET (presence-only) is the "
+        "'operator security-posture diagnostics' standing exemption in "
+        "CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning writes' one "
+        "(same reasoning as `/api/admin/observability/otlp-headers`)"
+    ),
+    "/api/admin/kai/e2b-domain": (
+        "the Kai agent engine's E2B domain (`kai.e2b_domain` overlay leaf) set/clear — "
+        "a host-helper setting edited beside the E2B key in the same panel; "
+        "CLI-reachable via `agnes admin kai e2b-domain set`, deliberately never "
+        "MCP-exposed. PUT is the 'admin credential-provisioning "
+        "writes' exemption in CONTRIBUTING.md (same reasoning as `/api/admin/kai/e2b-key`)"
     ),
     "/api/admin/observability/otlp-test": (
         "one synthetic span sent to the configured OTLP trace collector now "
@@ -2877,6 +2895,14 @@ _EXEMPT: dict[str, str] = {
         "memory-signal review data for admins, CLI-reachable (agnes admin memory signals list) "
         "but deliberately not MCP-exposed: an agent never reads the pipeline that curates its own memory"
     ),
+    "/api/memory/proposals": (
+        "memory review queue for admins and domain curators, CLI-reachable (agnes admin memory proposals) "
+        "but deliberately not MCP-exposed: an agent never decides what goes into its own memory"
+    ),
+    "/api/memory/proposals/{proposal_id}": "same review queue as /api/memory/proposals; CLI only, never MCP",
+    "/api/memory/items": "memory item store for reviewers, CLI-reachable (agnes admin memory items); never MCP",
+    "/api/memory/items/{item_id}": "same item store as /api/memory/items; CLI only, never MCP",
+    "/api/memory/items/{item_id}/retire": "a reviewer retires an item; CLI only, never MCP",
     "/api/admin/sharepoint/connections/{connection_id}/extraction/config": (
         "read-only effective extraction configuration with per-leaf origins for the "
         "source card's config drawer — admin display primitive, no analyst CLI/MCP analogue"
@@ -3051,6 +3077,14 @@ _EXEMPT: dict[str, str] = {
         "/api/memory/bundle and /api/knowledge/digests/{digest_id}/content "
         "delivery channels — an agent's live read path is already "
         "`get_semantic_context`/`get_semantic_schema` (in _COHORT above)."
+    ),
+    "/api/semantic-models/{slug}/overview": (
+        "read model for the /semantic-layer/{slug} web page — the per-tab "
+        "object lists of a document the caller can already pull whole via "
+        "the grandfathered GET /api/semantic-models/{slug}.yaml "
+        "(`semantic-model export` / MCP `semantic_model_get`) or find via "
+        "`semantic-model search` / MCP `semantic_model_search`; no new "
+        "agent-reachable data, so no separate CLI/MCP surface"
     ),
     "/api/semantic-models/{slug}/objects/{object_id}": (
         "read model for the /semantic-layer/{slug}/{object_id} web page — "

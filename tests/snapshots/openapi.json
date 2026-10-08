@@ -1904,6 +1904,77 @@
         "title": "AgentResponseRequest",
         "type": "object"
       },
+      "AgentRunCancelOut": {
+        "description": "Body of `POST /api/v1/agent-runs/{run_id}/cancel`.",
+        "properties": {
+          "payments": {
+            "$ref": "#/components/schemas/AgentRunPaymentsOut"
+          },
+          "run": {
+            "$ref": "#/components/schemas/AgentRunCancelRunOut"
+          },
+          "state": {
+            "enum": [
+              "stopped",
+              "requested",
+              "already_cancelled"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "run",
+          "payments"
+        ],
+        "title": "AgentRunCancelOut",
+        "type": "object"
+      },
+      "AgentRunCancelRunOut": {
+        "properties": {
+          "completion_verified": {
+            "title": "Completion Verified",
+            "type": "boolean"
+          },
+          "confirmed": {
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "dispatched": {
+            "title": "Dispatched",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "dispatched",
+          "confirmed",
+          "completion_verified"
+        ],
+        "title": "AgentRunCancelRunOut",
+        "type": "object"
+      },
       "AgentRunDetailOut": {
         "description": "Body of `GET /api/v1/agents/{slug}/runs/{run_id}` \u2014 adds the prompt the\nrun was given and its recorded external outcome, neither shown on the list.",
         "properties": {
@@ -1953,6 +2024,22 @@
             ],
             "title": "Cleared By"
           },
+          "compactions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compactions"
+          },
+          "content_withheld": {
+            "default": false,
+            "title": "Content Withheld",
+            "type": "boolean"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -1974,6 +2061,43 @@
               }
             ],
             "title": "Duration Ms"
+          },
+          "end_detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRunEndDetailOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_started",
+                  "waiting_for_input",
+                  "cancelled",
+                  "timed_out",
+                  "budget_exhausted",
+                  "max_turns",
+                  "context_exhausted",
+                  "error",
+                  "output_truncated",
+                  "refused",
+                  "interrupted",
+                  "background_wait",
+                  "completed",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
           },
           "error_code": {
             "anyOf": [
@@ -2140,6 +2264,150 @@
         "title": "AgentRunDetailOut",
         "type": "object"
       },
+      "AgentRunEndDetailOut": {
+        "description": "What the engine reported when the turn ended. Only closed vocabularies and\ncounts; never message text, tool names or error strings.",
+        "properties": {
+          "api_error_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Error Status"
+          },
+          "background_tasks_pending": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background Tasks Pending"
+          },
+          "compactions_complete": {
+            "default": false,
+            "title": "Compactions Complete",
+            "type": "boolean"
+          },
+          "context_exhausted": {
+            "default": false,
+            "title": "Context Exhausted",
+            "type": "boolean"
+          },
+          "engine": {
+            "anyOf": [
+              {
+                "enum": [
+                  "claude-code",
+                  "kai-agent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine"
+          },
+          "is_error": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Error"
+          },
+          "local_cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Cause"
+          },
+          "num_turns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Num Turns"
+          },
+          "result_subtype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Subtype"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "terminal_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminal Reason"
+          }
+        },
+        "title": "AgentRunEndDetailOut",
+        "type": "object"
+      },
+      "AgentRunExposureOut": {
+        "properties": {
+          "amount_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Usd"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "AgentRunExposureOut",
+        "type": "object"
+      },
       "AgentRunListOut": {
         "description": "Body of `GET /api/v1/agents/{slug}/runs` \u2014 one page of this agent's runs.",
         "properties": {
@@ -2222,6 +2490,22 @@
             ],
             "title": "Cleared By"
           },
+          "compactions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compactions"
+          },
+          "content_withheld": {
+            "default": false,
+            "title": "Content Withheld",
+            "type": "boolean"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -2243,6 +2527,43 @@
               }
             ],
             "title": "Duration Ms"
+          },
+          "end_detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRunEndDetailOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_started",
+                  "waiting_for_input",
+                  "cancelled",
+                  "timed_out",
+                  "budget_exhausted",
+                  "max_turns",
+                  "context_exhausted",
+                  "error",
+                  "output_truncated",
+                  "refused",
+                  "interrupted",
+                  "background_wait",
+                  "completed",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
           },
           "error_code": {
             "anyOf": [
@@ -2393,6 +2714,143 @@
           "usage"
         ],
         "title": "AgentRunOut",
+        "type": "object"
+      },
+      "AgentRunPaymentsOut": {
+        "properties": {
+          "amounts_visible": {
+            "title": "Amounts Visible",
+            "type": "boolean"
+          },
+          "paid": {
+            "$ref": "#/components/schemas/AgentRunExposureOut"
+          },
+          "refused": {
+            "title": "Refused",
+            "type": "integer"
+          },
+          "remaining_exposure": {
+            "$ref": "#/components/schemas/AgentRunExposureOut"
+          },
+          "reserved": {
+            "$ref": "#/components/schemas/AgentRunExposureOut"
+          }
+        },
+        "required": [
+          "paid",
+          "remaining_exposure",
+          "reserved",
+          "refused",
+          "amounts_visible"
+        ],
+        "title": "AgentRunPaymentsOut",
+        "type": "object"
+      },
+      "AgentRunTranscriptOut": {
+        "description": "Body of `GET /api/v1/agents/{slug}/runs/{run_id}/transcript`.",
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "history": {
+            "enum": [
+              "exact",
+              "ambiguous",
+              "missing"
+            ],
+            "title": "History",
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/RunTranscriptMessageOut"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "messages_truncated": {
+            "default": false,
+            "title": "Messages Truncated",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "purchases": {
+            "items": {
+              "$ref": "#/components/schemas/RunTranscriptPurchaseOut"
+            },
+            "title": "Purchases",
+            "type": "array"
+          },
+          "purchases_truncated": {
+            "default": false,
+            "title": "Purchases Truncated",
+            "type": "boolean"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "turn",
+              "unavailable"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          },
+          "unattributed_purchases": {
+            "default": 0,
+            "title": "Unattributed Purchases",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "complete",
+          "scope",
+          "history",
+          "messages",
+          "purchases"
+        ],
+        "title": "AgentRunTranscriptOut",
         "type": "object"
       },
       "AllowanceBody": {
@@ -3899,6 +4357,31 @@
         "title": "ArtifactContextResponse",
         "type": "object"
       },
+      "ArtifactCover": {
+        "properties": {
+          "cover_source": {
+            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+            "enum": [
+              "author",
+              "extracted",
+              "generated"
+            ],
+            "title": "Cover Source",
+            "type": "string"
+          },
+          "cover_url": {
+            "description": "Main-host path of the cover image; the h query parameter changes whenever the image does.",
+            "title": "Cover Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cover_source",
+          "cover_url"
+        ],
+        "title": "ArtifactCover",
+        "type": "object"
+      },
       "ArtifactCreate": {
         "properties": {
           "comments_open": {
@@ -3934,6 +4417,18 @@
             ],
             "description": "The content system this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. Must be a document type; a writing style goes in writing_style.",
             "title": "Content System"
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional cover image as a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB). Omitted, the cover is extracted from the document or generated.",
+            "title": "Cover"
           },
           "design_system": {
             "anyOf": [
@@ -4431,7 +4926,7 @@
         "type": "object"
       },
       "ArtifactDetail": {
-        "description": "``GET /api/artifacts/{id}`` \u2014 the artifact plus its head version's summary.",
+        "description": "``GET /api/artifacts/{id}`` \u2014 the artifact plus its head version's summary and cover.",
         "properties": {
           "chat_agent_id": {
             "anyOf": [
@@ -4523,6 +5018,35 @@
               }
             ],
             "title": "Content System Ref"
+          },
+          "cover_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "author",
+                  "extracted",
+                  "generated"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+            "title": "Cover Source"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Main-host path of the cover image (GET, read access); the h query parameter busts caches.",
+            "title": "Cover Url"
           },
           "created_at": {
             "anyOf": [
@@ -5556,6 +6080,35 @@
               }
             ],
             "title": "Content System Ref"
+          },
+          "cover_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "author",
+                  "extracted",
+                  "generated"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+            "title": "Cover Source"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Main-host path of the cover image (GET, read access); the h query parameter busts caches.",
+            "title": "Cover Url"
           },
           "created_at": {
             "anyOf": [
@@ -13154,6 +13707,20 @@
         "title": "ContributedSkillResponse",
         "type": "object"
       },
+      "CoverUpdate": {
+        "properties": {
+          "image": {
+            "description": "The cover image as a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB).",
+            "title": "Image",
+            "type": "string"
+          }
+        },
+        "required": [
+          "image"
+        ],
+        "title": "CoverUpdate",
+        "type": "object"
+      },
       "CoverageTagCreate": {
         "properties": {
           "resource_id": {
@@ -19072,6 +19639,50 @@
         "title": "DryRunResponse",
         "type": "object"
       },
+      "E2bDomainBody": {
+        "properties": {
+          "domain": {
+            "title": "Domain",
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain"
+        ],
+        "title": "E2bDomainBody",
+        "type": "object"
+      },
+      "E2bKeyBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "E2bKeyBody",
+        "type": "object"
+      },
+      "E2bKeyStatus": {
+        "properties": {
+          "domain": {
+            "title": "Domain",
+            "type": "string"
+          },
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_value",
+          "domain"
+        ],
+        "title": "E2bKeyStatus",
+        "type": "object"
+      },
       "EditRequest": {
         "properties": {
           "content": {
@@ -21302,6 +21913,10 @@
             "title": "Job Id",
             "type": "string"
           },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
           "size_level": {
             "anyOf": [
               {
@@ -21331,6 +21946,7 @@
         "required": [
           "job_id",
           "state",
+          "path",
           "files_in_folder",
           "size_level"
         ],
@@ -21344,16 +21960,33 @@
             "title": "Confirm Large",
             "type": "boolean"
           },
+          "link": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
           "path": {
-            "maxLength": 2000,
-            "minLength": 1,
-            "title": "Path",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
           }
         },
-        "required": [
-          "path"
-        ],
         "title": "FolderReindexRequest",
         "type": "object"
       },
@@ -28210,6 +28843,29 @@
         "title": "MemoryCreateRequest",
         "type": "object"
       },
+      "MemoryDecisionOut": {
+        "properties": {
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryItemOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proposal": {
+            "$ref": "#/components/schemas/MemoryProposalOut"
+          }
+        },
+        "required": [
+          "proposal",
+          "item"
+        ],
+        "title": "MemoryDecisionOut",
+        "type": "object"
+      },
       "MemoryDomainDetailResponse": {
         "properties": {
           "color": {
@@ -28427,6 +29083,106 @@
         "title": "MemoryDomainItemSummary",
         "type": "object"
       },
+      "MemoryEvidenceOut": {
+        "properties": {
+          "conversation_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation End"
+          },
+          "evidence_kind": {
+            "title": "Evidence Kind",
+            "type": "string"
+          },
+          "evidence_quote": {
+            "title": "Evidence Quote",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "legacy_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legacy Item Id"
+          },
+          "signal_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Kind"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "thread_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread Id"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "id",
+          "evidence_kind",
+          "source",
+          "thread_id",
+          "user_id",
+          "signal_kind",
+          "statement",
+          "evidence_quote",
+          "conversation_end",
+          "legacy_item_id"
+        ],
+        "title": "MemoryEvidenceOut",
+        "type": "object"
+      },
       "MemoryItemContributor": {
         "properties": {
           "initials": {
@@ -28443,6 +29199,107 @@
           "initials"
         ],
         "title": "MemoryItemContributor",
+        "type": "object"
+      },
+      "MemoryItemDetailOut": {
+        "properties": {
+          "audience": {
+            "title": "Audience",
+            "type": "string"
+          },
+          "domain_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Domain Ids",
+            "type": "array"
+          },
+          "entities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entities",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "legacy_required": {
+            "title": "Legacy Required",
+            "type": "boolean"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "revisions": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryRevisionOut"
+            },
+            "title": "Revisions",
+            "type": "array"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "verification": {
+            "title": "Verification",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "revision",
+          "provenance",
+          "verification",
+          "legacy_required",
+          "title",
+          "statement",
+          "entities",
+          "audience",
+          "domain_ids",
+          "proposal_id",
+          "updated_at",
+          "revisions"
+        ],
+        "title": "MemoryItemDetailOut",
         "type": "object"
       },
       "MemoryItemFollowUp": {
@@ -28475,6 +29332,115 @@
           "text"
         ],
         "title": "MemoryItemFollowUp",
+        "type": "object"
+      },
+      "MemoryItemListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "MemoryItemListResponse",
+        "type": "object"
+      },
+      "MemoryItemOut": {
+        "properties": {
+          "audience": {
+            "title": "Audience",
+            "type": "string"
+          },
+          "domain_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Domain Ids",
+            "type": "array"
+          },
+          "entities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entities",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "legacy_required": {
+            "title": "Legacy Required",
+            "type": "boolean"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "verification": {
+            "title": "Verification",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "revision",
+          "provenance",
+          "verification",
+          "legacy_required",
+          "title",
+          "statement",
+          "entities",
+          "audience",
+          "domain_ids",
+          "proposal_id",
+          "updated_at"
+        ],
+        "title": "MemoryItemOut",
         "type": "object"
       },
       "MemoryListResponse": {
@@ -28638,6 +29604,511 @@
           "pending_review_count"
         ],
         "title": "MemoryOverviewResponse",
+        "type": "object"
+      },
+      "MemoryProposalDecisionIn": {
+        "additionalProperties": false,
+        "properties": {
+          "audience": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience"
+          },
+          "decision": {
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "domain_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Ids"
+          },
+          "entities": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entities"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "statement": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statement"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "MemoryProposalDecisionIn",
+        "type": "object"
+      },
+      "MemoryProposalListResponse": {
+        "properties": {
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryProposalSummaryOut"
+            },
+            "title": "Proposals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "proposals"
+        ],
+        "title": "MemoryProposalListResponse",
+        "type": "object"
+      },
+      "MemoryProposalOut": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "audience": {
+            "title": "Audience",
+            "type": "string"
+          },
+          "conflict_item_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Conflict Item Ids",
+            "type": "array"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "decision_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Note"
+          },
+          "directive_findings": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Directive Findings",
+            "type": "array"
+          },
+          "domain_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Domain Ids",
+            "type": "array"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryEvidenceOut"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "policy_decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Decision"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "support_distinct_users": {
+            "title": "Support Distinct Users",
+            "type": "integer"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          },
+          "target_kind": {
+            "title": "Target Kind",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "target_kind",
+          "action",
+          "target_id",
+          "status",
+          "subject",
+          "title",
+          "statement",
+          "audience",
+          "domain_ids",
+          "conflict_item_ids",
+          "support_distinct_users",
+          "directive_findings",
+          "policy_decision",
+          "decided_by",
+          "decided_at",
+          "decision_note",
+          "created_at",
+          "evidence"
+        ],
+        "title": "MemoryProposalOut",
+        "type": "object"
+      },
+      "MemoryProposalSummaryOut": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "audience": {
+            "title": "Audience",
+            "type": "string"
+          },
+          "conflict_item_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Conflict Item Ids",
+            "type": "array"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "decision_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Note"
+          },
+          "directive_findings": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Directive Findings",
+            "type": "array"
+          },
+          "domain_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Domain Ids",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "policy_decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Decision"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "support_distinct_users": {
+            "title": "Support Distinct Users",
+            "type": "integer"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          },
+          "target_kind": {
+            "title": "Target Kind",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "target_kind",
+          "action",
+          "target_id",
+          "status",
+          "subject",
+          "title",
+          "statement",
+          "audience",
+          "domain_ids",
+          "conflict_item_ids",
+          "support_distinct_users",
+          "directive_findings",
+          "policy_decision",
+          "decided_by",
+          "decided_at",
+          "decision_note",
+          "created_at"
+        ],
+        "title": "MemoryProposalSummaryOut",
+        "type": "object"
+      },
+      "MemoryRetireIn": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "title": "MemoryRetireIn",
+        "type": "object"
+      },
+      "MemoryRevisionOut": {
+        "properties": {
+          "audience": {
+            "title": "Audience",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "title",
+          "statement",
+          "audience",
+          "proposal_id",
+          "created_by",
+          "created_at"
+        ],
+        "title": "MemoryRevisionOut",
         "type": "object"
       },
       "MemoryRow": {
@@ -36158,6 +37629,22 @@
             ],
             "title": "Cleared By"
           },
+          "compactions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compactions"
+          },
+          "content_withheld": {
+            "default": false,
+            "title": "Content Withheld",
+            "type": "boolean"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -36179,6 +37666,43 @@
               }
             ],
             "title": "Duration Ms"
+          },
+          "end_detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRunEndDetailOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_started",
+                  "waiting_for_input",
+                  "cancelled",
+                  "timed_out",
+                  "budget_exhausted",
+                  "max_turns",
+                  "context_exhausted",
+                  "error",
+                  "output_truncated",
+                  "refused",
+                  "interrupted",
+                  "background_wait",
+                  "completed",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
           },
           "error_code": {
             "anyOf": [
@@ -36379,6 +37903,132 @@
           }
         },
         "title": "RunScriptRequest",
+        "type": "object"
+      },
+      "RunTranscriptMessageOut": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "parts": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "parts_omitted": {
+            "default": 0,
+            "title": "Parts Omitted",
+            "type": "integer"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "parts"
+        ],
+        "title": "RunTranscriptMessageOut",
+        "type": "object"
+      },
+      "RunTranscriptPurchaseOut": {
+        "properties": {
+          "amount_atomic": {
+            "title": "Amount Atomic",
+            "type": "integer"
+          },
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "merchant_origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merchant Origin"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          },
+          "reserved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved At"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "amount_atomic",
+          "amount_usd"
+        ],
+        "title": "RunTranscriptPurchaseOut",
         "type": "object"
       },
       "RunUsageOut": {
@@ -37349,6 +38999,187 @@
         "title": "SemanticModelDraft",
         "type": "object"
       },
+      "SemanticModelOverview": {
+        "properties": {
+          "active_tab": {
+            "enum": [
+              "datasets",
+              "metrics",
+              "constraints",
+              "relationships",
+              "glossary"
+            ],
+            "title": "Active Tab",
+            "type": "string"
+          },
+          "constraints": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticOverviewConstraint"
+            },
+            "title": "Constraints",
+            "type": "array"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/SemanticOverviewCounts"
+          },
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticOverviewDataset"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "detach_available": {
+            "title": "Detach Available",
+            "type": "boolean"
+          },
+          "detached_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detached At"
+          },
+          "glossary": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticOverviewGlossaryTerm"
+            },
+            "title": "Glossary",
+            "type": "array"
+          },
+          "is_imported": {
+            "title": "Is Imported",
+            "type": "boolean"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticOverviewMetric"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "q": {
+            "title": "Q",
+            "type": "string"
+          },
+          "relationships": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticOverviewRelationship"
+            },
+            "title": "Relationships",
+            "type": "array"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "source_changed_since_detach": {
+            "title": "Source Changed Since Detach",
+            "type": "boolean"
+          },
+          "source_label": {
+            "title": "Source Label",
+            "type": "string"
+          },
+          "source_missing_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Missing Since"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "sync_mode": {
+            "title": "Sync Mode",
+            "type": "string"
+          },
+          "validation_errors": {
+            "items": {},
+            "title": "Validation Errors",
+            "type": "array"
+          },
+          "warehouse_only_metric_count": {
+            "title": "Warehouse Only Metric Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slug",
+          "model_name",
+          "source_label",
+          "is_imported",
+          "sync_mode",
+          "source_changed_since_detach",
+          "validation_errors",
+          "detach_available",
+          "active_tab",
+          "q",
+          "counts",
+          "warehouse_only_metric_count",
+          "datasets",
+          "metrics",
+          "constraints",
+          "relationships",
+          "glossary"
+        ],
+        "title": "SemanticModelOverview",
+        "type": "object"
+      },
       "SemanticModelPackageIds": {
         "properties": {
           "package_ids": {
@@ -37588,6 +39419,245 @@
           "object_name"
         ],
         "title": "SemanticObjectDetail",
+        "type": "object"
+      },
+      "SemanticOverviewConstraint": {
+        "properties": {
+          "constraint_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Constraint Type"
+          },
+          "metrics": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "rule",
+          "severity",
+          "metrics"
+        ],
+        "title": "SemanticOverviewConstraint",
+        "type": "object"
+      },
+      "SemanticOverviewCounts": {
+        "properties": {
+          "constraints": {
+            "title": "Constraints",
+            "type": "integer"
+          },
+          "datasets": {
+            "title": "Datasets",
+            "type": "integer"
+          },
+          "glossary": {
+            "title": "Glossary",
+            "type": "integer"
+          },
+          "metrics": {
+            "title": "Metrics",
+            "type": "integer"
+          },
+          "relationships": {
+            "title": "Relationships",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "datasets",
+          "metrics",
+          "constraints",
+          "relationships",
+          "glossary"
+        ],
+        "title": "SemanticOverviewCounts",
+        "type": "object"
+      },
+      "SemanticOverviewDataset": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "field_count": {
+            "title": "Field Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "name",
+          "field_count"
+        ],
+        "title": "SemanticOverviewDataset",
+        "type": "object"
+      },
+      "SemanticOverviewGlossaryTerm": {
+        "properties": {
+          "definition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition"
+          },
+          "see_also": {
+            "items": {
+              "type": "string"
+            },
+            "title": "See Also",
+            "type": "array"
+          },
+          "term": {
+            "title": "Term",
+            "type": "string"
+          }
+        },
+        "required": [
+          "term",
+          "see_also"
+        ],
+        "title": "SemanticOverviewGlossaryTerm",
+        "type": "object"
+      },
+      "SemanticOverviewMetric": {
+        "properties": {
+          "dataset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "dialects": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dialects",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "dialects"
+        ],
+        "title": "SemanticOverviewMetric",
+        "type": "object"
+      },
+      "SemanticOverviewRelationship": {
+        "properties": {
+          "from_columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "From Columns",
+            "type": "array"
+          },
+          "from_linkable": {
+            "title": "From Linkable",
+            "type": "boolean"
+          },
+          "from_name": {
+            "title": "From Name",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "to_columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "To Columns",
+            "type": "array"
+          },
+          "to_linkable": {
+            "title": "To Linkable",
+            "type": "boolean"
+          },
+          "to_name": {
+            "title": "To Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "from_name",
+          "to_name",
+          "from_columns",
+          "to_columns",
+          "from_linkable",
+          "to_linkable"
+        ],
+        "title": "SemanticOverviewRelationship",
         "type": "object"
       },
       "SemanticQueryValidate": {
@@ -49038,7 +51108,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.4.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -59537,6 +61607,221 @@
         "summary": "Set Jira Secret",
         "tags": [
           "admin-jira-secrets"
+        ]
+      }
+    },
+    "/api/admin/kai/e2b-domain": {
+      "put": {
+        "operationId": "set_e2b_domain_api_admin_kai_e2b_domain_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/E2bDomainBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set E2B Domain",
+        "tags": [
+          "admin-kai"
+        ]
+      }
+    },
+    "/api/admin/kai/e2b-key": {
+      "delete": {
+        "operationId": "clear_e2b_key_api_admin_kai_e2b_key_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear E2B Key",
+        "tags": [
+          "admin-kai"
+        ]
+      },
+      "get": {
+        "operationId": "get_e2b_key_status_api_admin_kai_e2b_key_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/E2bKeyStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get E2B Key Status",
+        "tags": [
+          "admin-kai"
+        ]
+      },
+      "put": {
+        "operationId": "set_e2b_key_api_admin_kai_e2b_key_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/E2bKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set E2B Key",
+        "tags": [
+          "admin-kai"
         ]
       }
     },
@@ -84758,6 +87043,187 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/cover": {
+      "delete": {
+        "description": "Remove the uploaded cover (Editor); the artifact falls back to its extracted or generated cover.",
+        "operationId": "clear_cover_api_artifacts__artifact_id__cover_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Cover",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "description": "The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.\n\n1200x630, or 480 wide with ``w=480``. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.",
+        "operationId": "get_cover_api_artifacts__artifact_id__cover_get",
+        "parameters": [
+          {
+            "description": "480 serves a 480-wide rendition; any other value serves the 1200 one.",
+            "in": "query",
+            "name": "w",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "480 serves a 480-wide rendition; any other value serves the 1200 one.",
+              "title": "W"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {}
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Cover",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "description": "Set the cover image (Editor). Publishes no version; the previous uploaded cover is deleted.",
+        "operationId": "set_cover_api_artifacts__artifact_id__cover_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoverUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactCover"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Cover",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/data": {
       "get": {
         "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_artifact_level`` \u2014 has no single viewer identity for.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise).",
@@ -92082,7 +94548,7 @@
             "description": "Not authenticated"
           },
           "403": {
-            "description": "an agent or co-session principal cannot request a folder reindex yet"
+            "description": "a principal other than a user or an agent, such as a co-session, cannot request a folder reindex"
           },
           "404": {
             "description": "the path is not a folder of this collection that can be reindexed"
@@ -102038,7 +104504,7 @@
         ]
       },
       "post": {
-        "description": "Start verifying a phone number: Agnes calls it and reads a six-digit code twice.",
+        "description": "Start verifying a phone number: Agnes calls it and reads a six-digit code three times, slowly.",
         "operationId": "start_phone_number_enrolment_api_me_phone_numbers_post",
         "parameters": [
           {
@@ -104729,6 +107195,175 @@
         ]
       }
     },
+    "/api/memory/items": {
+      "get": {
+        "description": "Memory items in the store. Admins see all; a domain curator sees items in their domains.",
+        "operationId": "list_memory_items_api_memory_items_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "active",
+                    "retired"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Domain Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryItemListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Memory Items",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/items/{item_id}": {
+      "get": {
+        "description": "One memory item with its revision history. Admins, or a curator of one of its domains.\n\nAn admin sees every revision; a curator sees the revisions written while the item was in a domain they curate.",
+        "operationId": "get_memory_item_api_memory_items__item_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryItemDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Memory Item",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/items/{item_id}/mark-mandatory": {
       "post": {
         "description": "Promote an item to required (``is_required = TRUE``).\n\nv49: explicit path-segment variant of the legacy ``/admin/mandate`` query-\nparam endpoint, matching the spec's Section 6 mapping table. Same audit\npattern but no audience / reason fields \u2014 those stay on /admin/mandate.",
@@ -104850,6 +107485,81 @@
           }
         },
         "summary": "Mark Unmandatory",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/items/{item_id}/retire": {
+      "post": {
+        "description": "Retire a memory item so it is no longer delivered. Its history is kept.\n\nA curator retires only an item whose domains are all domains they curate.",
+        "operationId": "retire_memory_item_api_memory_items__item_id__retire_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryRetireIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryItemOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retire Memory Item",
         "tags": [
           "memory"
         ]
@@ -105016,6 +107726,234 @@
         "summary": "Memory Overview",
         "tags": [
           "stack-views"
+        ]
+      }
+    },
+    "/api/memory/proposals": {
+      "get": {
+        "description": "Memory proposals waiting for or past review. Admins see all; a domain curator sees proposals in their domains.",
+        "operationId": "list_memory_proposals_api_memory_proposals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "unverified",
+                    "verified",
+                    "rejected",
+                    "applied"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryProposalListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Memory Proposals",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/proposals/{proposal_id}": {
+      "get": {
+        "description": "One memory proposal with its evidence. Admins, or a curator of one of its domains.",
+        "operationId": "get_memory_proposal_api_memory_proposals__proposal_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Memory Proposal",
+        "tags": [
+          "memory"
+        ]
+      },
+      "patch": {
+        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.",
+        "operationId": "decide_memory_proposal_api_memory_proposals__proposal_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryProposalDecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Memory Proposal",
+        "tags": [
+          "memory"
         ]
       }
     },
@@ -107677,6 +110615,101 @@
           }
         },
         "summary": "Get Semantic Object",
+        "tags": [
+          "semantic-models"
+        ]
+      }
+    },
+    "/api/semantic-models/{slug}/overview": {
+      "get": {
+        "description": "One semantic model's browse view, the same computation the Jinja route renders, as JSON.\n\n``tab`` selects which object list ``q`` narrows (case-insensitive substring); counts\nalways cover the whole model. ``model_id`` pins the row when a slug resolves to several.",
+        "operationId": "get_semantic_model_overview_api_semantic_models__slug__overview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tab",
+            "required": false,
+            "schema": {
+              "default": "datasets",
+              "title": "Tab",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Model Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticModelOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Semantic Model Overview",
         "tags": [
           "semantic-models"
         ]
@@ -113735,6 +116768,81 @@
         ]
       }
     },
+    "/api/v1/agent-runs/{run_id}/cancel": {
+      "post": {
+        "description": "Request a stop of one agent run, by its id.\n\nAllowed for the person who started the run, the agent's owner for runs\nunder the owner's own permissions, and an Admin. Anyone else, and any\nagent credential, gets a uniform `404 run_not_found`. `200 stopped` means\nthe run was never handed to a runner and is closed; `202 requested` means\nit was dispatched and a stop was signalled, confirmed only on evidence (it\nmay stay `requested` on a provider that cannot verify termination);\n`200 already_cancelled` is a repeat after confirmation. A run that already\nfinished on its own verified end of turn answers `409 run_already_finished`;\na chat turn answers `409 run_is_chat_turn` (use Stop in the conversation).\n`payments` lists what the run's turn bought: `paid` (settled),\n`remaining_exposure` (signed, not yet settled), `reserved` and `refused`;\namounts are shown to the person who funded them and to an Admin, counts\nto everyone else. `409 feature_disabled` while the `agent_run_cancel`\nswitch is off; `501` on a DuckDB app-state instance.",
+        "operationId": "cancel_agent_run_api_v1_agent_runs__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRunCancelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRunCancelOut"
+                }
+              }
+            },
+            "description": "Stop requested, not yet confirmed"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Agent Run",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
     "/api/v1/agent-schedules": {
       "get": {
         "description": "Every schedule you own, across every agent \u2014 the activity view's read.\n\nNot `/api/v1/agents/schedules`, for the reason the module note above gives\nabout `/agents/attention`: `agents_admin` owns that prefix and declares\n`GET /{agent_id}`, so the path would resolve as `agent_id=\"schedules\"` and\n404. This sits beside `/agent-runs/attention`, which spans an owner's\nagents the same way.\n\nThe row shape, and why `last_dispatch_status` and `last_run` are two\nseparate fields rather than one, live in `app.services.agent_activity` \u2014\nthe `/agents/schedules` page server-renders from the same assembly, and the\ntwo must not be able to drift.",
@@ -115588,7 +118696,7 @@
     },
     "/api/v1/agents/{slug}/runs": {
       "get": {
-        "description": "This agent's runs, newest first \u2014 every trigger in one list.\n\nOne list rather than a page per trigger kind, because \"how did it go\" is\nthe same question whatever started the run; `trigger_kind` is a filter,\nnot a separate surface. `trigger_ref` narrows further to ONE cause \u2014 the\nruns a single schedule produced, which is what the activity view asks for\nwhen a row is opened. Deliberately unvalidated: it is a foreign id, so an\nunknown one is an empty page rather than a 400, the same way an unknown\nagent id would be.\n\nKeyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a\nrun opened mid-scroll cannot shift the page boundary and hide a row.\nAn unknown `status`/`trigger_kind` is a `400` rather than a silently\nempty page \u2014 a typo that returns \"no runs\" reads as \"nothing happened\".",
+        "description": "This agent's runs, newest first \u2014 every trigger in one list.\n\nA person the agent is shared with sees what a run said (its prompt,\nsummary, errors and usage) only for runs they started themselves; for\neveryone else's runs the row says only that the run happened, its status\nand its timestamps (`content_withheld: true`). The agent's owner and an\nAdmin see every run in full.\n\nOne list rather than a page per trigger kind, because \"how did it go\" is\nthe same question whatever started the run; `trigger_kind` is a filter,\nnot a separate surface. `trigger_ref` narrows further to ONE cause \u2014 the\nruns a single schedule produced, which is what the activity view asks for\nwhen a row is opened. Deliberately unvalidated: it is a foreign id, so an\nunknown one is an empty page rather than a 400, the same way an unknown\nagent id would be.\n\nKeyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a\nrun opened mid-scroll cannot shift the page boundary and hide a row.\nAn unknown `status`/`trigger_kind` is a `400` rather than a silently\nempty page \u2014 a typo that returns \"no runs\" reads as \"nothing happened\".",
         "operationId": "list_agent_runs_api_v1_agents__slug__runs_get",
         "parameters": [
           {
@@ -115727,7 +118835,7 @@
     },
     "/api/v1/agents/{slug}/runs/{run_id}": {
       "get": {
-        "description": "One run, including the prompt it was given.\n\nThe prompt is on the detail read only, never in the list: a runs table\nshows what happened, and repeating every prompt inline would make the\nlist both wide and expensive.",
+        "description": "One run, including the prompt it was given.\n\nThe prompt is on the detail read only, never in the list: a runs table\nshows what happened, and repeating every prompt inline would make the\nlist both wide and expensive. A person the agent is shared with gets the\nprompt, summary and outcome only for a run they started themselves; for\nanyone else's run they are `null` and `content_withheld` is true.",
         "operationId": "get_agent_run_api_v1_agents__slug__runs__run_id__get",
         "parameters": [
           {
@@ -115952,6 +119060,112 @@
           }
         },
         "summary": "Record Agent Run Outcome",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/agents/{slug}/runs/{run_id}/transcript": {
+      "get": {
+        "description": "What one run said and did: its messages, the tool calls with their\nresults, and the purchases it made.\n\nReadable by the person who started the run (when the run ran as them),\nby the agent's owner for runs that ran under the owner's own permissions,\nand by an Admin; anyone else who may run the agent gets\n`403 run_transcript_forbidden`. Still requires the right to run the agent\n(or Admin) and chat access. Header values that look like credentials are\nmasked; nothing else in arguments or results is. Paged by `cursor`;\npurchases come on the first page only.",
+        "operationId": "get_agent_run_transcript_api_v1_agents__slug__runs__run_id__transcript_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRunTranscriptOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Run Transcript",
         "tags": [
           "agent-runtime"
         ]

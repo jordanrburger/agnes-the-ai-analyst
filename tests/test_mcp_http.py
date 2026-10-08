@@ -661,6 +661,7 @@ class TestToolRegistration:
             # tests/test_documentation_api_triple_surface.py.
             "agent_runs",
             "agent_run_get",
+            "agent_run_transcript",
             "agent_attention",
             "notifications_list",
             "notification_mark_read",
@@ -670,6 +671,7 @@ class TestToolRegistration:
             # /api/v1/agents/{slug}/runs/{run_id}/outcome and
             # `agnes agent run outcome`.
             "agent_run_report_outcome",
+            "agent_run_cancel",
             "wallet_overview",
             "wallet_purchases",
             "wallet_purchase",
@@ -770,6 +772,8 @@ class TestToolRegistration:
             "artifact_facets",
             "artifact_tag",
             "artifact_set_summary",
+            "artifact_set_cover",
+            "artifact_clear_cover",
             "artifact_suggest_summary",
             "artifact_versions",
             "artifact_diff",

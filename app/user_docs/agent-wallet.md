@@ -366,15 +366,18 @@ opening figure.
 #### Mandate remaining
 
 What a Spending Mandate still allows in its window: the current UTC month for
-a monthly mandate, all time otherwise. It is not guaranteed spending power:
+a monthly mandate, all time otherwise, less any pending purchase from an
+earlier month. It is headroom, not guaranteed spending power:
 the person's allowance, the per-purchase caps, merchant limits and the
 wallet's available balance can stop a purchase first, and the page lists
 them next to the figure.
 
 #### Allowance used
 
-Settled and pending purchases counted against a person's Spending Allowance
-for the day and the month, UTC.
+Settled purchases of the current day and month (UTC), plus every pending
+purchase, whenever it was reserved, counted against a person's Spending
+Allowance. A purchase still unresolved from an earlier day or month keeps
+reducing the headroom until it settles or is released.
 
 ### Which date is used
 
@@ -382,7 +385,8 @@ Three dates are in play, and the page always says which one a figure uses.
 
 - **Purchase date** (reservation date): when the purchase was reserved. Spend
   per day, per month, per allowance and per mandate is counted by it, because
-  that is when the limits were checked.
+  that is when the limits were checked. Purchases still pending are the one
+  exception: they count against the limits whenever they were reserved.
 - **Chain date**: the time of the block that moved the money. Cash, the
   ledger and reconciliation are dated by it, so a payment that settles hours
   after the purchase lands on the day it left the wallet.
@@ -454,6 +458,11 @@ read; `freeze --reason ...`, `unfreeze`, `resume-scan --reason ...`, `allowance 
 Reads take `--json`; lists take `--limit`, `--cursor` and `--all`. A manager
 revokes someone else's mandate with `agnes admin wallet mandate revoke`; the
 `agnes wallet mandate revoke` command is for the person who made the mandate.
+
+To see what one agent run bought, and why it bought it, read the run's
+transcript: `agnes agent run show <agent> <run-id> --transcript` lists the
+purchases of that run beside the conversation that led to them (see
+[Agents](/documentation/agents)).
 
 ## Set up a Finance group
 
@@ -527,6 +536,12 @@ budget belongs to one agent and one task.
 - **In the agent builder.** Open [Agents](/agents), pick the agent and use its
   Spending section to set an amount, the task the money is for, an optional
   per-purchase ceiling and an expiry.
+- **For an agent shared with you.** When someone shares an agent with you, its
+  Spending section appears for you too. The budget you set there is your own:
+  it pays for your runs of that agent, comes out of your own spending allowance,
+  and you can edit or revoke it like any other. Agent tokens stay with the
+  agent's owner. Without a budget of your own, a purchase is refused with
+  `no_active_mandate`: create your own in Spending.
 - **From the CLI.** `agnes wallet mandate create --agent <agent-id> --amount 5
   --task "buy the report the analysis needs" --expires-in-days 7`. Add `--cap`
   for a per-purchase ceiling, `--period monthly` for a budget that renews, and

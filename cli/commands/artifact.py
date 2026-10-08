@@ -17,6 +17,7 @@ TOP level and ``detail`` is a plain string (``app/main.py``'s
 
 from __future__ import annotations
 
+import base64
 import html
 import json
 from pathlib import Path
@@ -152,6 +153,41 @@ def _print_publish_result(row: dict, *, as_json: bool) -> None:
         typer.echo(url)
 
 
+_COVER_SIGNATURES = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+)
+
+
+def _cover_mime(data: bytes) -> str | None:
+    for signature, mime in _COVER_SIGNATURES:
+        if data.startswith(signature):
+            return mime
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def _cover_data_url(path: Path) -> str:
+    data = path.read_bytes()
+    mime = _cover_mime(data)
+    if mime is None:
+        typer.echo("Cover image must be a PNG, JPEG, WebP or GIF file.", err=True)
+        raise typer.Exit(2)
+    return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
+
+
+def _print_cover_result(body: dict, *, as_json: bool) -> None:
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"cover_source={body.get('cover_source')}")
+    if body.get("cover_url"):
+        typer.echo(body["cover_url"])
+
+
 def _queries_body(queries: Path | None) -> list[dict] | None:
     """Read ``--queries FILE.json`` — ``{"schema": 1, "queries": [...]}`` per
     spec §2.2 — and return the list the REST body's ``queries`` field wants.
@@ -244,10 +280,15 @@ def create(
         None, "--summary-file", exists=True, dir_okay=False, help=_SUMMARY_FILE_HELP
     ),
     keywords: str | None = typer.Option(None, "--keywords", help=_KEYWORDS_HELP),
+    cover: Path | None = typer.Option(
+        None, "--cover", exists=True, dir_okay=False, help="Cover image (PNG, JPEG, WebP or GIF) for link previews"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Publish a new document. Prints the reader url on success."""
     body = _content_body(html, markdown, markdown_source)
+    if cover is not None:
+        body["cover"] = _cover_data_url(cover)
     if title is not None:
         body["title"] = title
     if visibility is not None:
@@ -797,6 +838,8 @@ def show(
     typer.echo(f"id={row.get('id')}")
     typer.echo(f"title={row.get('title')!r}")
     typer.echo(f"status={row.get('status')} visibility={row.get('visibility')} head_version={row.get('head_version')}")
+    if row.get("cover_source"):
+        typer.echo(f"cover={row.get('cover_source')}")
     if row.get("head_summary"):
         typer.echo(f"summary={row.get('head_summary')!r}")
     if row.get("head_keywords"):
@@ -1736,6 +1779,35 @@ def link_remove(artifact_id: str = _ARTIFACT_REF, target: str = _TARGET_REF):
     if resp.status_code != 204:
         _fail(resp, ref=artifact_id)
     typer.echo(f"Unlinked {target}")
+
+
+cover_app = typer.Typer(help="Set or clear an artifact's cover image", no_args_is_help=True)
+artifact_app.add_typer(cover_app, name="cover")
+
+
+@cover_app.command("set")
+def cover_set(
+    artifact_id: str = _ARTIFACT_REF,
+    image: Path = typer.Argument(..., exists=True, dir_okay=False, help="PNG, JPEG, WebP or GIF file"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Set ARTIFACT's cover image (Editor). It shows in link previews and library tiles."""
+    resp = api_put(f"{_BASE}/{artifact_id}/cover", json={"image": _cover_data_url(image)})
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    _print_cover_result(resp.json(), as_json=as_json)
+
+
+@cover_app.command("clear")
+def cover_clear(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
+    """Remove ARTIFACT's uploaded cover image; the extracted or generated one takes over."""
+    resp = api_delete(f"{_BASE}/{artifact_id}/cover")
+    if resp.status_code != 204:
+        _fail(resp, ref=artifact_id)
+    if as_json:
+        typer.echo(json.dumps({"cleared": True}))
+        return
+    typer.echo(f"{artifact_id} cover cleared")
 
 
 @artifact_app.command("visibility")

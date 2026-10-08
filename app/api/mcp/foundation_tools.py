@@ -864,6 +864,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # with GET /api/v1/agents/{slug}/runs + `agnes agent runs`.
     "agent_runs",
     "agent_run_get",
+    "agent_run_transcript",
     "agent_attention",
     "notifications_list",
     "notification_mark_read",
@@ -874,6 +875,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # with POST /api/v1/agents/{slug}/runs/{run_id}/outcome +
     # `agnes agent run outcome`. The retrospective loop's write.
     "agent_run_report_outcome",
+    "agent_run_cancel",
     # Hosted data apps (data-apps platform plan, Task 11) — triple-surface
     # with /api/data-apps* + `agnes app list/show/deploy/logs`.
     "data_apps_list",
@@ -962,6 +964,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_facets",
     "artifact_tag",
     "artifact_set_summary",
+    "artifact_set_cover",
+    "artifact_clear_cover",
     "artifact_suggest_summary",
     "artifact_versions",
     "artifact_diff",
@@ -1181,9 +1185,11 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_usage",
         "agent_runs",
         "agent_run_get",
+        "agent_run_transcript",
         "agent_attention",
         "agent_schedules",
         "agent_run_report_outcome",
+        "agent_run_cancel",
         "agent_job_get",
         "agent_job_files",
         "agent_job_file_download",
@@ -1397,6 +1403,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         memory_available = False
     if not memory_available:
         hidden |= CHAT_SESSION_TOOL_NAMES
+    try:
+        from app.switches import switch_value
+
+        run_cancel_on = bool(switch_value("agent_run_cancel"))
+    except Exception:  # noqa: BLE001
+        run_cancel_on = False
+    if not run_cancel_on:
+        hidden.add("agent_run_cancel")
     return frozenset(hidden)
 
 
@@ -2634,7 +2648,13 @@ def register_foundation_tools(
         from app.chat import runner as chat_runner
 
         params: dict[str, Any] = {"limit": max(1, min(200, int(limit)))}
-        for name, value in (("agent", agent), ("status", status), ("since", since), ("until", until), ("cursor", cursor)):
+        for name, value in (
+            ("agent", agent),
+            ("status", status),
+            ("since", since),
+            ("until", until),
+            ("cursor", cursor),
+        ):
             if value.strip():
                 params[name] = value.strip()
         status_code, data = await _wallet_call("GET", "/api/v1/wallet/my/purchases", params=params)
@@ -3266,15 +3286,18 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False)
-    async def collection_folder_reindex(collection_id: str, path: str, confirm_large: bool = False) -> dict:
+    async def collection_folder_reindex(
+        collection_id: str, path: str = "", link: str = "", confirm_large: bool = False
+    ) -> dict:
         """Reindex one SharePoint folder of a Collection now, apart from the connection's background sync.
 
         Use when a user says files they just added to (or deleted from) a
-        SharePoint folder are missing from a Collection. New and changed files
-        in the folder and all its subfolders are indexed, and files deleted
-        from it are removed. Pick the deepest folder that holds what the user
-        is missing: a smaller folder finishes sooner. Any reader of the
-        Collection may ask for it.
+        SharePoint folder are missing from a Collection, or pastes a link to
+        a SharePoint folder and asks to bring it up to date. New and changed
+        files in the folder and all its subfolders are indexed, and files
+        deleted from it are removed. Give exactly one of ``path`` or ``link``.
+        Pick the deepest folder that holds what the user is missing: a smaller
+        folder finishes sooner.
 
         A folder of more than 5,000 files is not started on the first call:
         the answer is ``{"error": "folder_is_large", "path", "files_in_folder",
@@ -3282,21 +3305,27 @@ def register_foundation_tools(
         holds and how long it may take (``size_level`` "notice": several
         minutes; "warning": hours, suggest a subfolder), and call again with
         ``confirm_large=true`` only after they agree. Otherwise the answer is
-        the queued job; the user sees the result in the Library. A 404
-        ``folder_not_reindexable`` means the path is not a folder this
-        Collection already shows.
+        the queued job; do not poll it, the user gets a notification in
+        Notifications when it finishes or fails. A 404
+        ``folder_not_reindexable`` means the folder is not part of this
+        Collection that the caller may reindex.
 
         Args:
             collection_id: Collection id from ``collections_list`` (``col_...``).
             path: Folder path inside the SharePoint library, as the Collection
-                shows it in file paths (e.g. ``Projects/Aurora``).
+                shows it in file paths (e.g. ``Projects/Aurora``). The
+                Collection must already show a file under it.
+            link: A SharePoint link to the folder exactly as the user pasted it
+                (the address-bar URL or a "Copy link" sharing link). Works for
+                a brand-new folder the Collection does not show yet.
             confirm_large: True only after the user agreed to reindex a folder
                 this tool reported as ``folder_is_large``.
         """
+        target = {"link": link} if link else {"path": path}
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/collections/{_path_segment(collection_id)}/folder-reindex",
-                json={"path": path, "confirm_large": confirm_large},
+                json={**target, "confirm_large": confirm_large},
                 headers=headers_fn(),
                 timeout=60,
             )
@@ -6002,14 +6031,17 @@ def register_foundation_tools(
     async def remember(
         content: str, origin: str = "stated", reason: str = "", replaces: str = "", scope: str = "personal"
     ) -> dict:
-        """Propose a note to remember about this user in later conversations.
+        """Remember a note about this user in later conversations.
 
         Use it for a standing preference about how this person wants answers
         (units, language, level of detail, preferred breakdowns) or for what
-        they work on (their brands, markets, products, team). The user sees
-        the proposal under your answer and decides; nothing is saved until
-        they do, so say in your answer that you proposed it. At most one
-        proposal per answer.
+        they work on (their brands, markets, products, team). What happens to
+        the note depends on the user's notebook setting, and the result's
+        ``status`` says which: ``pending`` means the user sees a proposal
+        under your answer and decides, and nothing is saved until they do;
+        ``active`` means the note is already saved and applies from their
+        next conversation, with no approval step. Tell the user what
+        ``status`` says, never the other one. At most one note per answer.
 
         Never for a fact about the data or a result, a one-off instruction
         for this task, anything secret or about another person, or anything a
@@ -6032,7 +6064,8 @@ def register_foundation_tools(
                 everyone and is not available yet.
 
         Returns ``{"ok": true, "id", "status", "replaces", "agent_id",
-        "flags"}`` (``flags`` lists the parts of the note that read as an
+        "flags", "message"}`` (``message`` states the outcome in a sentence;
+        ``flags`` lists the parts of the note that read as an
         order to the assistant rather than a fact about the user; it is empty
         for an ordinary note and never blocks the save) or
         ``{"ok": false, "code"}``. It works only inside a chat conversation
@@ -7241,6 +7274,13 @@ def register_foundation_tools(
         call nobody was there to approve (``status="needs_attention"``, the
         denied tool is in ``attention_reason``).
 
+        Every finished run also carries ``end_reason`` (why it ended:
+        completed, background_wait, context_exhausted, max_turns, error,
+        cancelled, unknown, ...) and ``compactions`` (how many times the
+        engine compacted its context; null only for runs recorded before
+        this was tracked). ``unknown`` means the engine gave no affirmative sign of a normal
+        ending, not that the run succeeded.
+
         Args:
             slug:         Agent slug (from ``agent_list``).
             status:       Optional filter — queued/running/succeeded/failed/
@@ -7276,7 +7316,14 @@ def register_foundation_tools(
 
         The prompt and structured outcome are on this detail read only; the
         ``agent_runs`` list deliberately omits them so a run history stays
-        cheap to scan.
+        cheap to scan. What the run actually said and did — its messages,
+        tool results and purchases — is ``agent_run_transcript``.
+
+        ``end_reason`` says why the run ended and ``compactions`` how many
+        context compactions it went through (null only for runs recorded
+        before this was tracked); ``end_detail`` holds the engine's closed-vocabulary
+        facts behind both (stop reason, turn count, pending background
+        tasks), never message text.
 
         Args:
             slug:   Agent slug (from ``agent_list``).
@@ -7288,6 +7335,42 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.get(
                 f"{base_url}/api/v1/agents/{_path_segment(slug)}/runs/{_path_segment(run_id)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_run_transcript(slug: str, run_id: str, cursor: str | None = None, limit: int | None = None) -> dict:
+        """One run's transcript — its messages, every tool call with its
+        result, and the purchases it made.
+
+        Readable by the person who started the run, by the agent's owner for
+        runs that ran under the owner's own permissions, and by an Admin
+        (403 ``run_transcript_forbidden`` otherwise). Header values that look
+        like credentials are masked; long values carry ``*_truncated``
+        markers. Purchases come on the first page only; pass ``next_cursor``
+        back as ``cursor`` for the next page of messages.
+
+        Args:
+            slug:   Agent slug (from ``agent_list``), or the agent id.
+            run_id: Run id (from ``agent_runs``).
+            cursor: ``next_cursor`` from a previous page.
+            limit:  Messages per page (default 50, max 200).
+
+        Mirrors ``GET /api/v1/agents/{slug}/runs/{run_id}/transcript`` and
+        ``agnes agent run show --transcript``.
+        """
+        params: dict[str, str | int] = {}
+        if cursor:
+            params["cursor"] = cursor
+        if limit is not None:
+            params["limit"] = limit
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/agents/{_path_segment(slug)}/runs/{_path_segment(run_id)}/transcript",
+                params=params,
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -7342,6 +7425,37 @@ def register_foundation_tools(
                 json=body,
                 headers=headers_fn(),
                 timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, idempotent=True)
+    async def agent_run_cancel(run_id: str) -> dict:
+        """Request a stop of one agent run, by its run id.
+
+        Allowed for the person who started the run, the agent's owner for runs
+        under the owner's own permissions, and an Admin; anyone else, and any
+        agent credential, gets ``404 run_not_found``. ``state`` is ``stopped``
+        (it never reached a runner and is closed), ``requested`` (it was
+        running; a stop was signalled and counts only once confirmed, and its
+        further purchases are refused at once) or ``already_cancelled``.
+        ``409 run_already_finished`` when it finished on its own first,
+        ``409 run_is_chat_turn`` for a chat turn, ``409 feature_disabled`` when
+        the ``agent_run_cancel`` switch is off. ``payments`` lists what the run
+        bought: paid, remaining exposure (signed, not settled), reserved,
+        refused.
+
+        Args:
+            run_id: Run id (from ``agent_runs``).
+
+        Mirrors ``POST /api/v1/agent-runs/{run_id}/cancel`` and
+        ``agnes agent run cancel``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/v1/agent-runs/{_path_segment(run_id)}/cancel",
+                headers=headers_fn(),
+                timeout=60,
             )
             _raise_for_status_with_detail(r)
             return r.json()
@@ -8572,7 +8686,7 @@ def register_foundation_tools(
 
         Returns ``{"id", "share_id", "title", "status", "visibility",
         "head_version", "comments_open", "comments_visible", "form_responses",
-        "reader_menu", "reader_menu_hidden", "url", "raw_url", "meta_url", "versions_url",
+        "cover_source", "cover_url", "reader_menu", "reader_menu_hidden", "url", "raw_url", "meta_url", "versions_url",
         "review_url", "head_summary", "head_keywords", ...}``. ``status`` is the DOCUMENT's ``"draft"`` /
         ``"final"`` / ``"trashed"`` — read it before calling
         ``artifact_update``/``artifact_comment``, both of which 409 once
@@ -10361,6 +10475,51 @@ def register_foundation_tools(
         """
         artifact_id = await _artifact_id(artifact_id)
         return await _artifact_call("delete", f"/api/artifacts/{_path_segment(artifact_id)}")
+
+    @tool(read_only=False, idempotent=True, title="Set Artifact Cover Image")
+    async def artifact_set_cover(artifact_id: str, image: str, mime: str | None = None) -> dict:
+        """Set an artifact's cover image — the picture shown in link previews and library tiles.
+
+        For Editors. Setting a cover publishes no new version. Without one,
+        Agnes uses an image found inside the document, else draws a card from
+        the title and summary.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            image:       The image as base64, or as a data URL
+                         (``data:image/png;base64,...``). PNG, JPEG, WebP or
+                         GIF, about 2 MB at most; it is scaled to 1200x630.
+            mime:        ``image/png``, ``image/jpeg``, ``image/webp`` or
+                         ``image/gif`` — only needed when ``image`` is bare
+                         base64 (default ``image/png``).
+
+        Returns ``{"cover_source", "cover_url"}`` (``cover_source`` is
+        ``"author"``). Mirrors ``PUT /api/artifacts/{id}/cover`` and
+        ``agnes artifact cover set``. 400 ``cover_image_invalid`` when the
+        image cannot be used, 413 ``cover_image_too_large``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        data_url = image.strip()
+        if not data_url.startswith("data:"):
+            data_url = f"data:{(mime or 'image/png').strip()};base64,{data_url}"
+        return await _artifact_call(
+            "put", f"/api/artifacts/{_path_segment(artifact_id)}/cover", json={"image": data_url}
+        )
+
+    @tool(read_only=False, destructive=True, idempotent=True, title="Remove Artifact Cover Image")
+    async def artifact_clear_cover(artifact_id: str) -> dict:
+        """Remove an artifact's uploaded cover image — Editors.
+
+        The cover found inside the document, or the generated card, takes over.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+
+        Returns ``{"ok": true}``. Mirrors
+        ``DELETE /api/artifacts/{id}/cover`` and ``agnes artifact cover clear``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("delete", f"/api/artifacts/{_path_segment(artifact_id)}/cover")
 
     @tool(read_only=False, idempotent=True, title="Remove Artifact from Trash (Restore)")
     async def artifact_restore(artifact_id: str) -> dict:

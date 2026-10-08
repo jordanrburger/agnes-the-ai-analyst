@@ -204,6 +204,14 @@ prints it before the answer, and the agent itself is told at the start of a
 conversation, so it says so in its first reply instead of promising a step it
 cannot take.
 
+**Runs of a shared agent.** Everyone who may use a shared agent sees its
+list of runs, but what a run was asked and answered is shown only to the
+person who started it, to the owner, and to admins. For a run someone else
+started you see that it happened, its status and when it ran — not its
+question, answer, errors or cost. As the owner you see every run in that list;
+the full record of what a run did (below) you see only for runs that ran as
+you.
+
 A token you gave the agent itself for a connection is the agent's own and
 works for everyone, whatever you choose. From the command line:
 `agnes agent sign-ins <agent> --mine <connection>`, `--only-me <connection>`
@@ -254,9 +262,26 @@ agnes agent schedule list [<slug>]        # every schedule you own when no slug 
 agnes agent schedule edit <slug> <name> --prompt "…"
 agnes agent schedule run <slug> <name>    # Run now
 agnes agent runs <slug>                   # recent runs, their status and a link to each conversation
+agnes agent run show <slug> <run-id>      # one run: status, prompt, summary
+agnes agent run show <slug> <run-id> --transcript   # what the run said and did, with purchases
 agnes agent ask <slug> "…" --background   # start a long run, print job and run ids, exit
 agnes agent job <job-id> --wait           # fetch a background run's answer
 ```
+
+**Reading what a run did.** `agnes agent run show <slug> <run-id>
+--transcript` prints the run's messages in order, every tool it called with the
+result it got, and the purchases it made (amount, merchant, state and any
+refusal reason); add `--json` for the raw record. You can read it for a run you
+started yourself, for a run of your own agent that ran as you (one you started,
+or a schedule or webhook run), and as an admin for any run. A run someone else
+started on your agent ran with their access, so it is theirs to read, not
+yours. Values of request and response headers that look like credentials —
+sign-in tokens, cookies, API keys, payment signatures — are hidden; nothing
+else is, so a secret written into an argument or a result stays visible. Very
+long texts and results are shortened and say how long they were. For a run
+recorded before this existed, the transcript may say it cannot tell which
+messages belonged to the run, and then shows none. The MCP tool is
+`agent_run_transcript`.
 
 For an agent shared with you, use its id (shown in `agnes agent list`) instead
 of the slug: a slug is only unique among its owner's agents. If a slug matches
@@ -296,6 +321,20 @@ runs out while its conversation is being opened, that conversation stays empty).
 recorded as failed with the code `start_deadline_passed` and the message says how long
 it waited. Run it again if you still need it.
 
+**Why a run ended.** `agnes agent run show <slug> <run-id>` has an `ended:` line and a
+`compactions:` line. `completed` means the engine finished its turn normally; it says
+nothing about whether the task succeeded, which the run's status and summary tell you.
+`background_wait` means the agent ended its turn while work it started in the background
+was still running, so the answer may be early. `context_exhausted` means the
+conversation outgrew the model's context: split the task into smaller runs.
+`max_turns`, `budget_exhausted` and `timed_out` mean a limit stopped the run. `unknown`
+means the engine gave no clear sign of a normal ending, for example the connection
+dropped; read the conversation before relying on the result. `compactions` counts how
+often the engine had to compress the conversation to keep going: `0` means none, a number
+marked `at least` means the run ended before the count was complete, and `unknown` means
+the run was recorded before this existed. A turn the engine paused because it was using
+an unusually large amount of AI shows `budget_exhausted`; continue it to resume.
+
 `list`, `show`, `ask` and `chat` work with your normal CLI login.
 Changing settings with `agnes agent update` needs a full-surface personal
 token loaded with `agnes auth import-token` (or an interactive sign-in). That
@@ -334,6 +373,24 @@ once.
 
 If {{ brand }} cannot record the run, the call answers `503` with
 `run_record_unavailable` and nothing runs; retry it.
+
+If the agent's conversation is deleted while the call is waiting, the call
+answers `409` with `session_purged` and whatever the agent had answered so far
+as `partial_answer`. A background job ends `failed` with the same code. A
+partial answer is not a finished one, and the deleted conversation is not
+resumed.
+
+**Stopping a run.** When your administrator has turned run cancelling on, you
+can stop a run you started, a run of your own agent that runs with your
+permissions, or (as an Admin) any run: `agnes agent run cancel <run_id>`, or
+`POST {{ server_url }}/api/v1/agent-runs/<run_id>/cancel`. A run that had not
+started yet stops at once (`stopped`). A run that was already working answers
+`requested`: the stop was sent, and the run counts as stopped only once that is
+confirmed. Its further purchases are refused straight away. On some engines a
+stop can stay `requested` for good, because the engine cannot confirm it.
+The answer also lists what the run bought: paid, signed but not yet settled,
+reserved, and refused. A caller waiting on the run gets `409` with
+`run_cancelled` and the answer so far.
 
 **Limits a script runs into.** Every run opens a conversation, and conversations
 are limited per person, across every surface — see

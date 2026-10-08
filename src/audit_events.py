@@ -1254,10 +1254,27 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A human marked an agent run's question or failure as seen.",
     ),
+    "agent_run.cancel": AuditEvent(
+        "agent_run.cancel",
+        "mutation",
+        "A person requested a stop of an agent run; the row records what the request found (stopped, "
+        "requested, already cancelled, finished) or that it was refused.",
+    ),
     "agent_schedule.run_now": AuditEvent(
         "agent_schedule.run_now",
         "mutation",
         "A person ran an agent schedule once, outside its cadence (Run now).",
+    ),
+    "agent_run.transcript_view": AuditEvent(
+        "agent_run.transcript_view",
+        "read",
+        "A person read an agent run's transcript: its messages, tool calls with their results, and purchases.",
+    ),
+    "agent_run.transcript_denied": AuditEvent(
+        "agent_run.transcript_denied",
+        "read",
+        "A person who may run an agent was refused one of its run transcripts: they neither started the run "
+        "as themselves nor own the agent the run ran as, and are not an Admin.",
     ),
     "agent_run.acknowledge_bulk": AuditEvent(
         "agent_run.acknowledge_bulk",
@@ -1751,6 +1768,26 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.signals_browse",
         "read",
         "An admin read memory signals: cross-user verbatim conversation quotes.",
+    ),
+    "memory.proposals_browse": AuditEvent(
+        "memory.proposals_browse",
+        "read",
+        "A reviewer read memory proposals, including cross-user conversation quotes as evidence.",
+    ),
+    "memory.items_browse": AuditEvent(
+        "memory.items_browse",
+        "read",
+        "A reviewer read the corporate memory item store.",
+    ),
+    "memory.proposal_decide": AuditEvent(
+        "memory.proposal_decide",
+        "mutation",
+        "A reviewer approved or rejected a memory proposal; an approval changed the item store.",
+    ),
+    "memory.item_retire": AuditEvent(
+        "memory.item_retire",
+        "mutation",
+        "A reviewer retired a memory item.",
     ),
     "sharepoint_connection.acl_snapshot_read": AuditEvent(
         "sharepoint_connection.acl_snapshot_read",
@@ -2314,6 +2351,12 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.link.rotate": AuditEvent(
         "artifact.link.rotate", "mutation", "An artifact's share_id was rotated, invalidating the old link."
     ),
+    "artifact.cover.set": AuditEvent(
+        "artifact.cover.set", "mutation", "An artifact's author cover image was set or replaced."
+    ),
+    "artifact.cover.clear": AuditEvent(
+        "artifact.cover.clear", "mutation", "An artifact's author cover image was removed."
+    ),
     "artifact.trash": AuditEvent("artifact.trash", "mutation", "An artifact was moved to trash."),
     "artifact.restore": AuditEvent("artifact.restore", "mutation", "A trashed artifact was restored."),
     "artifact.purge": AuditEvent(
@@ -2656,6 +2699,21 @@ CATALOG: dict[str, AuditEvent] = {
         "observability.otlp_status.read",
         "read",
         "An admin read the OTLP trace export status (collector host, header presence, content-export policy).",
+    ),
+    "kai.e2b_key.set": AuditEvent(
+        "kai.e2b_key.set",
+        "mutation",
+        "The Kai agent engine's E2B API key was set/rotated in the vault.",
+    ),
+    "kai.e2b_key.clear": AuditEvent(
+        "kai.e2b_key.clear",
+        "mutation",
+        "The Kai agent engine's E2B API key was cleared from the vault.",
+    ),
+    "kai.e2b_key.read": AuditEvent(
+        "kai.e2b_key.read",
+        "read",
+        "The Kai agent engine's E2B API key presence was read (never a value).",
     ),
     "group_source.read": AuditEvent("group_source.read", "read", "An admin read a group source's settings and health."),
     "group_source.config_update": AuditEvent(

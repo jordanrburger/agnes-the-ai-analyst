@@ -3222,7 +3222,12 @@
         return html;
       }
     } : null);
-    var voiceNo = autonomy ? 6 + AgentAutonomy.KEYS.length + (spendingRendered ? 1 : 0) : 6;
+    var sharedSpendingHtml = '';
+    if (spendingOn && !autonomy && !isNewAgent && cardOf(a).ownership.kind === 'shared') {
+      sharedSpendingHtml = AgentSpending.sectionHtml(a, 6, false);
+      spendingRendered = !!sharedSpendingHtml;
+    }
+    var voiceNo = (autonomy ? 6 + AgentAutonomy.KEYS.length + (spendingRendered ? 1 : 0) : 6) + (sharedSpendingHtml ? 1 : 0);
     var voice = AgentVoice.sectionsHtml(a, voiceNo, isNewAgent);
     return section('identity', 1, 'Identity', '', 'Who it is and how it behaves.',
         (a.name || 'Unnamed') + ' · ' + a.tone, identityBody(a)) +
@@ -3243,7 +3248,7 @@
          view-and-chat only and every one of those routes is owner-scoped, so
          the sections are not rendered at all there — Boundaries then takes
          the next number rather than leaving a gap. */
-      autonomy +
+      autonomy + sharedSpendingHtml +
       voice.html +
       boundariesSection(voiceNo + voice.count);
   }
