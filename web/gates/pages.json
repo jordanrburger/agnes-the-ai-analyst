@@ -704,6 +704,12 @@
       "seed": "table"
     },
     {
+      "path": "/semantic-layer/{slug}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "semantic-model"
+    },
+    {
       "path": "/semantic-layer/{slug}/{_splat:path}",
       "maxDiffRatio": 0.001,
       "masks": [],

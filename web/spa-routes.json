@@ -523,6 +523,16 @@
       "legacy": false
     },
     {
+      "path": "/semantic-layer/{slug}",
+      "spa": true,
+      "legacy": false,
+      "title": "Semantic model",
+      "chrome": "app",
+      "admin": false,
+      "entity": "semantic_model",
+      "sheet": true
+    },
+    {
       "path": "/semantic-layer/{slug}/$",
       "spa": true,
       "legacy": false,

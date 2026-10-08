@@ -112932,7 +112932,7 @@
     },
     "/api/semantic-models/{slug}/overview": {
       "get": {
-        "description": "One semantic model's browse view, the same computation the Jinja route renders, as JSON.\n\n``tab`` selects which object list ``q`` narrows (case-insensitive substring); counts\nalways cover the whole model. ``model_id`` pins the row when a slug resolves to several.",
+        "description": "One semantic model's browse view as JSON.\n\n``tab`` selects which object list ``q`` narrows (case-insensitive substring); counts\nalways cover the whole model. ``model_id`` pins the row when a slug resolves to several.",
         "operationId": "get_semantic_model_overview_api_semantic_models__slug__overview_get",
         "parameters": [
           {
@@ -135064,95 +135064,6 @@
           }
         },
         "summary": "Semantic Model Builder Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/semantic-layer/{slug}": {
-      "get": {
-        "description": "Level 2 \u2014 one model, one tab per object type (datasets default).\n\n``q`` is the cross-link prefilter carried from another tab (a metric\nrow links to its constraints with ``?tab=constraints&q=<metric name>``,\na dataset row links to its metrics with ``?tab=metrics&q=<dataset\nname>``) \u2014 a plain case-insensitive substring match scoped to whichever\ntab is active, not a new search endpoint.",
-        "operationId": "semantic_layer_detail_semantic_layer__slug__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "tab",
-            "required": false,
-            "schema": {
-              "default": "datasets",
-              "title": "Tab",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "q",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Q",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "model_id",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Model Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Semantic Layer Detail",
         "tags": [
           "web"
         ]
