@@ -28,6 +28,8 @@
   .adm-ag-col--who { width: 15%; }
   .adm-ag-col--tokens { width: 8%; }
   .adm-ag-col--act { width: 12%; }
+  .adm-ag-open { padding: 0; font: inherit; font-weight: 600; color: var(--ds-text-primary); background: none; border: 0; cursor: pointer; text-align: left; }
+  .adm-ag-open:hover { text-decoration: underline; }
   .adm-ag-name { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
   .adm-ag-glyph { flex: 0 0 26px; width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; background: var(--ds-kind-agent-soft); color: var(--ds-kind-agent); }
   .adm-ag-glyph svg { width: 16px; height: 16px; }
@@ -181,7 +183,7 @@
           <div class="adm-ag-name">
             <span class="adm-ag-glyph" aria-hidden="true">{{ kind_glyph('agent') }}</span>
             <span class="adm-ag-text">
-              <b>{{ r.name }}{% if r.is_default %}{% if r.name | lower != 'default' %}<span class="adm-ag-pill" title="Seeded with the owner's first web chat — it is the plain chat's identity and cannot be deleted">Default</span>{% endif %}{% elif r.status == 'ready' %}<span class="adm-ag-pill adm-ag-pill--ready">Ready</span>{% else %}<span class="adm-ag-pill">Draft</span>{% endif %}</b>
+              <b><button type="button" class="adm-ag-open" aria-label="Open “{{ r.name }}”" data-agent-href="/admin/agents#agent-{{ r.id }}">{{ r.name }}</button>{% if r.is_default %}{% if r.name | lower != 'default' %}<span class="adm-ag-pill" title="Seeded with the owner's first web chat — it is the plain chat's identity and cannot be deleted">Default</span>{% endif %}{% elif r.status == 'ready' %}<span class="adm-ag-pill adm-ag-pill--ready">Ready</span>{% else %}<span class="adm-ag-pill">Draft</span>{% endif %}</b>
               {% if r.role %}<span class="adm-ag-role" title="{{ r.role }}">{{ r.role }}</span>{% elif r.is_default %}<span class="adm-ag-role">The plain chat, as this person</span>{% else %}<span class="adm-ag-role adm-ag-muted">No role yet</span>{% endif %}
             </span>
           </div>
@@ -245,6 +247,10 @@
 
 <script src="{{ static_url('js/filter_toolbar.js') }}"></script>
 <script>
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('.adm-ag-open');
+    if (b) window.location.href = b.getAttribute('data-agent-href');
+  });
 (function () {
   'use strict';
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); };
