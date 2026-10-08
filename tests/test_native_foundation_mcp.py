@@ -714,6 +714,11 @@ def test_the_live_foundation_surface_refuses_admin_tools_to_an_admin_chat_user(l
         )
         assert called["result"]["isError"] is True
         assert "Admin access required" in json.dumps(called["result"])
+        called_gated_tool = _rpc_result(
+            _rpc(client, headers, "tools/call", {"name": "issue_queue_list", "arguments": {}}, rpc_id=4),
+        )
+        assert called_gated_tool["result"]["isError"] is True
+        assert "Admin access required" in json.dumps(called_gated_tool["result"])
 
 
 def test_an_admin_gate_that_cannot_be_resolved_reads_as_closed():
