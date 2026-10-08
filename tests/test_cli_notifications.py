@@ -53,7 +53,7 @@ def calls(monkeypatch):
             return _resp(409, {"detail": "This still needs you, so it cannot be deleted until it is handled."})
         if path == "/api/notifications":
             return _resp(200, {"deleted": 4})
-        return _resp(200, {"id": "n1", "deleted": True})
+        return httpx.Response(204, request=httpx.Request("DELETE", "http://x"))
 
     monkeypatch.setattr(mod, "api_delete", fake_delete)
     monkeypatch.setattr(mod, "api_get", fake_get)

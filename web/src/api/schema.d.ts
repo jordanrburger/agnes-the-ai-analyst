@@ -34320,13 +34320,6 @@ export interface components {
             /** Message */
             message: string;
         };
-        /** Deleted */
-        Deleted: {
-            /** Deleted */
-            deleted: boolean;
-            /** Id */
-            id: string;
-        };
         /** DeletedCount */
         DeletedCount: {
             /** Deleted */
@@ -83016,13 +83009,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["Deleted"];
-                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

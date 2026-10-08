@@ -148,9 +148,9 @@ def notifications_delete(
     if resp.status_code == 404:
         typer.echo(f"No notification '{notification_id}' in your inbox. See `agnes notifications list`.", err=True)
         raise typer.Exit(1)
-    if resp.status_code != 200:
+    if resp.status_code not in (200, 204):
         _fail(resp)
-    data = resp.json()
+    data = {"deleted": resp.json().get("deleted", 0)} if read else {"id": notification_id, "deleted": True}
     if json:
         typer.echo(json_lib.dumps(data, indent=2))
     elif read:
