@@ -261,7 +261,7 @@ def test_cli_domain_reads_a_valid_overlay(seeded_app, overlay_dir, capsys):
 
 @pytest.fixture
 def static_dir(tmp_path, monkeypatch):
-    import config.loader as loader
+    from config import loader
 
     directory = tmp_path / "static-config"
     directory.mkdir()
