@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -41,17 +40,26 @@ def test_collector_still_runs_without_v2(monkeypatch):
     assert collector.collect_all(dry_run=False)["skipped"] is True
 
 
-def test_verification_detector_skips_every_session_under_v2(tmp_path, monkeypatch):
+def test_verification_detector_neither_scans_nor_marks_sessions_under_v2(tmp_path, monkeypatch):
+    from services.session_pipeline import runner
     from services.session_processors import verification
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     _memory_v2(monkeypatch, True)
-    monkeypatch.setattr(verification, "knowledge_repo", _unreachable)
+    monkeypatch.setattr(runner, "session_processor_state_repo", _unreachable)
     extractor = MagicMock()
     processor = verification.VerificationProcessor(extractor)
-    result = processor.process_session(Path(tmp_path / "s.jsonl"), "alice", "alice/s.jsonl", None)
-    assert result.items_count == 0
+    stats = runner.run_processor(None, processor, session_data_dir=tmp_path / "sessions")
+    assert stats["disabled"] is True
+    assert stats["processed"] == 0
     extractor.extract_json.assert_not_called()
+
+
+def test_verification_detector_is_enabled_without_v2(monkeypatch):
+    from services.session_processors import verification
+
+    _memory_v2(monkeypatch, False)
+    assert verification.VerificationProcessor(MagicMock()).is_enabled() is True
 
 
 def test_verification_dry_run_reports_disabled_under_v2(tmp_path, monkeypatch):

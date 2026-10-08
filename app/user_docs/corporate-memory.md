@@ -55,7 +55,7 @@ There are several ways knowledge enters corporate memory. Which ones are active 
 - **From your personal notes**, if you use the CLI. See below.
 - **Memory mining**, if you opt in. See the next section.
 
-On an instance where your admin has turned on the new corporate memory, the last three don't run: knowledge from your conversations is picked up by session analysis instead, as proposals an admin reviews.
+On an instance where your admin has turned on the new corporate memory, the last three don't run. Instead, session analysis notes the moments in your conversations where you teach or correct the agent, and your admin can see them.
 
 By default, an automatically detected item doesn't reach other people's agents until an admin approves it. Your admin can choose a different policy for your instance. Admins also merge duplicates and resolve contradictions between items. If you add an item that is almost word for word an existing one but negates it or changes a number, it is kept as its own item and flagged as a possible contradiction for an admin to review, instead of being merged into the original.
 

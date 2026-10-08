@@ -88,6 +88,11 @@ class VerificationProcessor:
     def __init__(self, extractor: StructuredExtractor):
         self.extractor = extractor
 
+    def is_enabled(self) -> bool:
+        from app.instance_config import legacy_corporate_memory_enabled
+
+        return legacy_corporate_memory_enabled()
+
     def process_session(
         self,
         session_path: Path,
@@ -101,14 +106,10 @@ class VerificationProcessor:
         # contract as resolve_distribution_mode() / the collector's own
         # governance_config lookup, so a save in /admin/server-config takes
         # effect on the next scheduler tick, no restart required (#1957).
-        from app.instance_config import get_corporate_memory_config, legacy_corporate_memory_enabled
+        from app.instance_config import get_corporate_memory_config
 
         cm_config = get_corporate_memory_config() or {}
         session_transcripts_config = (cm_config.get("sources") or {}).get("session_transcripts") or {}
-
-        if not legacy_corporate_memory_enabled():
-            logger.info("corporate_memory_v2 is on; the legacy verification detector skips %s", session_key)
-            return ProcessorResult(items_count=0)
 
         if session_transcripts_config.get("enabled", True) is False:
             logger.info(
