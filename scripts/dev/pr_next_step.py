@@ -161,7 +161,9 @@ class Signals:
     @property
     def ci_deadline(self) -> datetime:
         started = {c.name: c.started_at for c in self.checks if c.started_at}
-        return min((started.get(name) or self.pushed_at) + CI_TIMEOUT for name in self.required_pending)
+        return min(
+            max(started.get(name) or self.pushed_at, self.pushed_at) + CI_TIMEOUT for name in self.required_pending
+        )
 
     @property
     def devin_retried_at(self) -> datetime | None:

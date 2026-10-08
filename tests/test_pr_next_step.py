@@ -148,6 +148,7 @@ def test_a_devin_success_from_before_the_last_push_does_not_count():
 
 
 STATE_CASES = [
+    ({"checks": (Check("test", "IN_PROGRESS", _at(-20), None),)}, 41, State.CI_PENDING, Verdict.WAIT),
     ({"state": "MERGED"}, 30, State.MERGED, Verdict.DONE),
     ({"state": "CLOSED"}, 30, State.CLOSED, Verdict.DONE),
     ({"is_draft": True}, 30, State.DRAFT, Verdict.ACT),
