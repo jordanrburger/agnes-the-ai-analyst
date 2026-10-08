@@ -225,7 +225,9 @@ def _not_reindexable(collection_id: str, reason: str) -> JSONResponse:
     status_code=202,
     response_model=FolderReindexQueued,
     responses={
-        403: {"description": "an agent or co-session principal cannot request a folder reindex yet"},
+        403: {
+            "description": "a principal other than a user or an agent, such as a co-session, cannot request a folder reindex"
+        },
         404: {"description": "the path is not a folder of this collection that can be reindexed"},
         409: {
             "description": "the folder holds more than 5,000 files; nothing was queued. The body names the "

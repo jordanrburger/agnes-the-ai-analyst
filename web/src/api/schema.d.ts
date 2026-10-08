@@ -73696,7 +73696,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description an agent or co-session principal cannot request a folder reindex yet */
+            /** @description a principal other than a user or an agent, such as a co-session, cannot request a folder reindex */
             403: {
                 headers: {
                     [name: string]: unknown;

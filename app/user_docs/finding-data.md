@@ -104,6 +104,7 @@ What to know:
 - A big folder takes longer. Above about 5,000 files the page asks you to confirm when you click **Reindex folder**, saying it may take several minutes, and above about 50,000 that it may take hours; reindexing a subfolder is faster.
 - New files are searchable as soon as the reindex finishes. Facts in the knowledge graph and changes to who may see a file follow with the regular background processing.
 - Collections whose file paths are hidden (anonymised sources) do not offer this button.
+- A folder that the collection gets only through a whole SharePoint site, rather than through a library or a folder chosen by the admin, does not offer this button yet.
 
 From a terminal, `agnes collections reindex-folder <collection> <folder or link> --wait` does the same and prints how many files were indexed, unchanged or removed; for a folder of more than about 5,000 files it stops and tells you how many there are, and `--yes` starts it anyway. The chat agent can start it for you too: paste the folder's SharePoint link into the chat and ask it to bring the folder up to date. It asks you first when the folder is that big.
 

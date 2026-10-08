@@ -90958,7 +90958,7 @@
             "description": "Not authenticated"
           },
           "403": {
-            "description": "an agent or co-session principal cannot request a folder reindex yet"
+            "description": "a principal other than a user or an agent, such as a co-session, cannot request a folder reindex"
           },
           "404": {
             "description": "the path is not a folder of this collection that can be reindexed"

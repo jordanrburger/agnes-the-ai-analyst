@@ -344,6 +344,7 @@ async def _shared_item(transport: crawler.GraphTransport, link: str) -> dict[str
 async def _resolve_link_in(
     collection_id: str,
     feeds: Sequence[FeedingScope],
+    all_feeds: Sequence[FeedingScope],
     transport: crawler.GraphTransport,
     host: str,
     link: str,
@@ -357,22 +358,22 @@ async def _resolve_link_in(
         return None
     drive_id = str((item.get("parentReference") or {}).get("driveId") or "")
     folder = drive_relative_path(item.get("parentReference") or {}, str(item.get("name") or ""))
-    same_drive = [feed for feed in feeds if scope_drive_id(feed) == drive_id]
+    same_drive = [feed for feed in all_feeds if scope_drive_id(feed) == drive_id]
     if not folder or not same_drive:
         return None
     owner = owning_scope(same_drive, folder)
     if owner is None:
         await _backfill_missing_rel_roots(same_drive)
         owner = owning_scope(same_drive, folder)
-    if (
-        isinstance(owner, FeedingScope)
-        and scope_kind(owner.scope_id) == "folder"
-        and await _refresh_rel_root(owner, transport)
-    ):
-        owner = owning_scope(same_drive, folder)
     if not isinstance(owner, FeedingScope):
         return owner or FolderRefusal(RefusalReason.AMBIGUOUS_SCOPE)
-    return await _authorize(collection_id, owner, transport, item, can_access)
+    owner_transport = graph_transport_for(owner.connection, crawler.CrawlStats())
+    if scope_kind(owner.scope_id) == "folder" and await _refresh_rel_root(owner, owner_transport):
+        owner = owning_scope(same_drive, folder)
+        if not isinstance(owner, FeedingScope):
+            return owner or FolderRefusal(RefusalReason.AMBIGUOUS_SCOPE)
+        owner_transport = graph_transport_for(owner.connection, crawler.CrawlStats())
+    return await _authorize(collection_id, owner, owner_transport, item, can_access)
 
 
 async def resolve_link(
@@ -398,8 +399,13 @@ async def resolve_link(
             )
             continue
         try:
-            found = await _resolve_link_in(collection_id, feeds, transport, host, link, can_access)
-        except (graph_client.SharePointGraphError, crawler.CrawlError, crawler.GraphGone) as exc:
+            found = await _resolve_link_in(collection_id, feeds, plain, transport, host, link, can_access)
+        except (
+            graph_client.SharePointGraphError,
+            SharePointSettingsError,
+            crawler.CrawlError,
+            crawler.GraphGone,
+        ) as exc:
             logger.warning("folder reindex: SharePoint failed for connection %s: %s", feeds[0].connection_id, exc)
             outage = outage or exc
             continue

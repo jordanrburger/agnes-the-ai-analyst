@@ -566,7 +566,10 @@ works while the connection's crawl is running, queued or hung.
 - **Which Scope.** The folder maps to the Scope whose stored `rel_root` holds
   it (the deeper one wins when two do), with no Graph call; one call then
   finds the folder's item id. A stale `rel_root` is refreshed from Graph and
-  the lookup retried once.
+  the lookup retried once. A pasted link picks the Scope the same way, among
+  every connection's Scopes on the link's drive, and runs through the
+  connection that owns it. A folder that only a site Scope feeds is not
+  offered: the site's drives are not enumerated yet (#3864).
 - **New items with their own permissions** are treated as the crawl treats
   them: the reindex applies the Scope's `excluded_subtrees` and does not probe
   new items itself. The planned probe waits on #3633 (Graph rejects the

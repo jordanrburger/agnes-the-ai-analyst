@@ -436,6 +436,32 @@ class TestResolveLink:
             "Projects/Fresh",
         )
 
+    def test_a_link_picks_the_deepest_scope_whichever_connection_is_listed_first(self, crawl_env, monkeypatch):
+        outer = _connection([_drive_scope(source_scope_id="01PRJ", drive_id=DRIVE, rel_root="Projects")])
+        inner = {
+            **_connection([_drive_scope(source_scope_id="01FIN", drive_id=DRIVE, rel_root="Projects/Finance")]),
+            "id": "conn2",
+        }
+        links = _link_handler(_folder_body("01Q1", "Q1", "/Projects/Finance"))
+        roots = {"01PRJ": _item_parent("01PRJ", "Projects", ""), "01FIN": _item_parent("01FIN", "Finance", "/Projects")}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            scope_id = request.url.path.rsplit("/", 1)[-1]
+            if "/items/" in request.url.path and scope_id in roots:
+                return httpx.Response(200, json=roots[scope_id])
+            return links(request)
+
+        _wire(monkeypatch, [outer, inner], handler)
+
+        resolved = asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
+
+        assert isinstance(resolved, ResolvedFolder)
+        assert (resolved.connection_id, resolved.scope_id, resolved.rel_path) == (
+            "conn2",
+            "01FIN",
+            "Projects/Finance/Q1",
+        )
+
     def test_one_failing_connection_does_not_stop_a_later_one_from_resolving_the_link(self, crawl_env, monkeypatch):
         other_drive = "b!drive2"
         first = _connection([_drive_scope()])
@@ -474,7 +500,7 @@ class TestResolveLink:
             if request.url.path.endswith("/items/01HR"):
                 return httpx.Response(200, json=_item_parent("01HR", "HR", ""))
             if request.url.path.startswith("/v1.0/shares/"):
-                return httpx.Response(200, json=_folder_body("01NEW", "Fresh", "/Projects"))
+                return httpx.Response(200, json=_folder_body("01NEW", "Fresh", "/Finance"))
             return httpx.Response(404, json={})
 
         _wire(monkeypatch, [first, second], handler)
