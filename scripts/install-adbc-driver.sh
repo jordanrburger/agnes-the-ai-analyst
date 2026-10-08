@@ -30,7 +30,7 @@ fi
 if ! "$PYTHON" -c "import adbc_driver_snowflake" 2>/dev/null; then
     echo "ERROR: adbc-driver-snowflake is not installed for $PYTHON." >&2
     echo "Install the pinned dependency set from uv.lock first, from the repo root:" >&2
-    echo "  INSTALL_PYTHON=$PYTHON scripts/ci/install-from-lock.sh server" >&2
+    printf '  INSTALL_PYTHON=%q scripts/ci/install-from-lock.sh server\n' "$PYTHON" >&2
     exit 1
 fi
 
