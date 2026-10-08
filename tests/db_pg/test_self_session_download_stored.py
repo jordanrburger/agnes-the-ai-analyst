@@ -60,3 +60,42 @@ def test_someone_elses_telemetry_session_is_not_found_even_for_an_admin(stored):
 def test_a_session_with_neither_a_file_nor_a_stored_copy_is_not_found(seeded_app_both):
     r = seeded_app_both["client"].get("/profile/sessions/nope.jsonl", headers=_h(seeded_app_both["analyst_token"]))
     assert r.status_code == 404
+
+
+def test_a_telemetry_id_with_dots_is_still_downloadable(stored):
+    from src import db_pg
+
+    dotted = "telemetry/..dotted.jsonl"
+    with db_pg.get_engine().begin() as conn:
+        conn.execute(
+            sa.text("update client_sessions set legacy_key = :new where legacy_key = :old"),
+            {"new": dotted, "old": stored["session_file"]},
+        )
+        conn.execute(
+            sa.text("update usage_session_summary set session_file = :new where session_file = :old"),
+            {"new": dotted, "old": stored["session_file"]},
+        )
+    listing = stored["client"].get("/api/me/stats/sessions", headers=_h(stored["analyst_token"])).json()
+    [row] = [x for x in listing["rows"] if x["session_file"] == dotted]
+    assert row["download_url"] == "/profile/sessions/..dotted.jsonl"
+    r = stored["client"].get(row["download_url"], headers=_h(stored["analyst_token"]))
+    assert r.status_code == 200, r.text
+    assert json.loads(r.text.splitlines()[0])["type"] == "user"
+
+
+def test_ownership_is_looked_up_only_for_the_page_returned(stored, monkeypatch):
+    from app.api import me_stats
+
+    seen: list[list[str]] = []
+    real = me_stats.owned_stored_keys
+
+    def recording(keys, user_id):
+        keys = list(keys)
+        seen.append(keys)
+        return real(keys, user_id)
+
+    monkeypatch.setattr(me_stats, "owned_stored_keys", recording)
+    r = stored["client"].get("/api/me/stats/sessions?offset=500", headers=_h(stored["analyst_token"]))
+    assert r.status_code == 200
+    assert r.json()["rows"] == []
+    assert seen == [[]]

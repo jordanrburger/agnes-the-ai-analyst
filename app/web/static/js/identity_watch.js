@@ -23,26 +23,24 @@
       .catch(function () { return null; });
   }
 
-  function show(el, change) {
+  function render(el, change) {
     var who = el.querySelector('[data-identity-watch-who]');
-    if (who) who.textContent = change.email || change.accountId;
-    el.hidden = false;
+    if (who) who.textContent = change ? change.email || change.accountId : '';
+    el.hidden = !change;
   }
 
   function check(force) {
     var el = banner();
     if (!el) return Promise.resolve(null);
-    if (found) return Promise.resolve(found);
     var now = Date.now();
-    if (!force && !dueForCheck(lastCheckedAt, now)) return Promise.resolve(null);
+    if (!force && !dueForCheck(lastCheckedAt, now)) return Promise.resolve(found);
     lastCheckedAt = now;
     return fetchIdentity().then(function (me) {
-      var change = changedIdentity(el.getAttribute('data-account-id'), me);
-      if (change) {
-        found = change;
-        show(el, change);
+      if (me) {
+        found = changedIdentity(el.getAttribute('data-account-id'), me);
+        render(el, found);
       }
-      return change;
+      return found;
     });
   }
 

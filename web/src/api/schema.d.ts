@@ -28138,7 +28138,8 @@ export interface paths {
          *     An uploaded session is served from `${DATA_DIR}/user_sessions/<current_user.id>/`.
          *     A session received over telemetry has no file and is rebuilt from its stored
          *     events, but only when the caller owns it. The filename is a single path
-         *     component ending in `.jsonl`. Anything else, including another person's
+         *     component ending in `.jsonl`; only a name without a leading `.` or a `..`
+         *     is looked up on disk. Anything else, including another person's
          *     session, answers 404, never 403, so the existence of other people's
          *     sessions does not leak.
          */

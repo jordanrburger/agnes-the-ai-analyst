@@ -188,3 +188,24 @@ def test_a_login_redirect_is_not_saved_as_the_session():
         with_page=True,
     )
     assert out == {"text": "Your sign-in has expired. Reload the page to sign in again.", "saved": 0}
+
+
+def test_the_bar_goes_away_when_the_original_account_is_back():
+    out = _run(
+        "replies['/api/me'] = { status: 200, body: { account_id: 'u2', email: 'u2@x' } };"
+        "out.first = await window.AgnesIdentityWatch.check(true);"
+        "replies['/api/me'] = { status: 200, body: { account_id: 'admin1', email: 'a@x' } };"
+        "out.second = await window.AgnesIdentityWatch.check(true);"
+        "out.hidden = banner.hidden; out.calls = calls.length;"
+    )
+    assert out == {"first": {"accountId": "u2", "email": "u2@x"}, "second": None, "hidden": True, "calls": 2}
+
+
+def test_a_failed_identity_read_keeps_what_was_last_known():
+    out = _run(
+        "replies['/api/me'] = { status: 200, body: { account_id: 'u2', email: 'u2@x' } };"
+        "await window.AgnesIdentityWatch.check(true);"
+        "replies['/api/me'] = { status: 503 };"
+        "out.r = await window.AgnesIdentityWatch.check(true); out.hidden = banner.hidden;"
+    )
+    assert out == {"r": {"accountId": "u2", "email": "u2@x"}, "hidden": False}
