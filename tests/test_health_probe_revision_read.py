@@ -148,3 +148,34 @@ def test_pg_revisions_emits_no_alembic_migration_log_noise(monkeypatch, caplog):
 
     noise = [r for r in caplog.records if r.name.startswith("alembic.runtime.migration")]
     assert not noise, f"health probe logged alembic migration noise: {[r.message for r in noise]}"
+
+
+def test_pg_revisions_builds_script_directory_once(monkeypatch):
+    import src.db_pg as db_pg
+    from alembic.script import ScriptDirectory
+
+    builds = []
+    original = ScriptDirectory.from_config
+
+    def counting(*args, **kwargs):
+        builds.append(1)
+        return original(*args, **kwargs)
+
+    reads = []
+
+    class _CountingEngine(_FakeEngine):
+        def connect(self):
+            reads.append(1)
+            return super().connect()
+
+    db_pg._script_directory.cache_clear()
+    monkeypatch.setattr(ScriptDirectory, "from_config", staticmethod(counting))
+    monkeypatch.setattr(db_pg, "get_engine", lambda: _CountingEngine("deadbeefcafe"))
+    try:
+        for _ in range(3):
+            db_pg._pg_revisions()
+    finally:
+        db_pg._script_directory.cache_clear()
+
+    assert len(builds) == 1
+    assert len(reads) == 3
