@@ -1072,56 +1072,82 @@ describe('Inbox status marks', () => {
 describe('Inbox header fit', () => {
   afterEach(() => vi.restoreAllMocks())
 
-  function listWidth(width: number) {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
-      width,
-      height: 48,
-      top: 0,
-      left: 0,
-      right: width,
-      bottom: 48,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
+  const box = (width: number) => ({
+    width,
+    height: 48,
+    top: 0,
+    left: 0,
+    right: width,
+    bottom: 48,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  })
+
+  function measure(rowWidth: number) {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.hasAttribute('data-inbox-header')) return box(rowWidth)
+      if (this.tagName === 'H1') return box(40)
+      if (this.getAttribute('role') === 'tablist') return box((this.textContent ?? '').length * 10)
+      if (this.hasAttribute('data-header-actions')) return box(118)
+      return box(0)
     })
   }
 
-  const mountUpdates = () =>
+  const mountUpdates = (updatesUnread = 2) =>
     mount([], [[item('m1', 'First', { read_at: read }), item('m2', 'Second')]], {
       at: `${PAGE}?tab=updates`,
+      updatesUnread,
     })
 
-  it('keeps the tabs and all four icon buttons, and hides only the title text, at 340px', async () => {
-    listWidth(340)
+  const titleHidden = () =>
+    screen.getByRole('heading', { level: 1, name: 'Inbox' }).style.clip === 'rect(0px)'
+
+  it('hides only the title text when the content needs more room than the box has', async () => {
+    measure(340)
     mountUpdates()
     await screen.findByText('First')
-    const title = screen.getByRole('heading', { level: 1, name: 'Inbox' })
-    expect(title.style.clip).toBe('rect(0px)')
-    expect(title).toBeInTheDocument()
+    expect(titleHidden()).toBe(true)
     const tablist = screen.getByRole('tablist')
     expect(tablist.style.whiteSpace).toBe('nowrap')
-    expect(tablist.style.flex).toContain('0 0 auto')
     expect(within(tablist).getAllByRole('tab')).toHaveLength(2)
-    const names = ['Mark all as read', 'Delete all read', 'Filter', 'Display']
-    names.forEach((name) =>
+    ;['Mark all as read', 'Delete all read', 'Filter', 'Display'].forEach((name) =>
       expect(screen.getByRole('button', { name: new RegExp(`^${name}`) })).toBeInTheDocument(),
     )
   })
 
+  it('keeps the title when the content exactly fits, inside the same padding on both sides', async () => {
+    measure(380)
+    mountUpdates()
+    await screen.findByText('First')
+    expect(titleHidden()).toBe(false)
+    const row = document.querySelector<HTMLElement>('[data-inbox-header]')!
+    expect(row.style.paddingLeft).toBe('18px')
+    expect(row.style.paddingRight).toBe('18px')
+  })
+
+  it('flips when a count change crosses the line', async () => {
+    measure(380)
+    mountUpdates(2)
+    await screen.findByText('First')
+    expect(titleHidden()).toBe(false)
+    handlers.set(`GET ${COUNT}`, () =>
+      json({ count: 0, needs_you: 0, needs_you_new: 0, updates_unread: 150 }),
+    )
+    document.dispatchEvent(new Event('visibilitychange'))
+    await waitFor(() => expect(tab(/Updates/).textContent).toContain('99+'))
+    await waitFor(() => expect(titleHidden()).toBe(true))
+  })
+
   it('draws the icon buttons 28px wide, 2px apart', async () => {
-    listWidth(340)
+    measure(500)
     mountUpdates()
     await screen.findByText('First')
     const markAll = screen.getByRole('button', { name: 'Mark all as read' })
     expect(markAll).toHaveStyle({ width: '28px', height: '28px' })
     expect(markAll.parentElement).toHaveStyle({ gap: '2px' })
-  })
-
-  it('shows the title at a comfortable width', async () => {
-    listWidth(500)
-    mountUpdates()
-    await screen.findByText('First')
-    expect(screen.getByRole('heading', { level: 1, name: 'Inbox' }).style.clip).toBe('')
   })
 })
 
