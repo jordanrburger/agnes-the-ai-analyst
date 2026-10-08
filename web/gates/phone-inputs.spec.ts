@@ -6,7 +6,7 @@ const manifest = loadManifest()
 const spaRoutes = loadSpaRoutes().filter((r) => r.spa)
 const PHONE = { width: 375, height: 812 }
 
-test.describe('phone: React page text fields are 16px so iOS does not zoom', () => {
+test.describe('phone: React page text fields, open or not, are 16px so iOS does not zoom', () => {
   test.use({ viewport: PHONE })
   for (const route of spaRoutes) {
     const entry = manifest.pages.find((p) => p.path === route.path)
@@ -23,7 +23,6 @@ test.describe('phone: React page text fields are 16px so iOS does not zoom', () 
             'input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file], [type=button], [type=submit], [type=reset], [type=image], [type=hidden]), textarea, select',
           ),
         ]
-          .filter((e) => e.checkVisibility())
           .map((e) => ({
             field: e.id || e.getAttribute('name') || e.getAttribute('aria-label') || e.tagName,
             size: getComputedStyle(e).fontSize,
