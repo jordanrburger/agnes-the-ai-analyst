@@ -191,6 +191,20 @@ class TestPhoneNumbersSmoke:
         assert responses["report"].status_code == 404
 
 
+class TestVoiceCurrentCallSmoke:
+    COVERED_ROUTES = {"GET /api/v1/voice/calls/current"}
+
+    def test_no_active_call(self, seeded_app_both):
+        c = seeded_app_both["client"]
+        r = c.get("/api/v1/voice/calls/current", headers=_admin_headers(seeded_app_both))
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert r.json() is None
+
+
 class TestSourceCredentialsSmoke:
     COVERED_ROUTES = {
         "GET /api/source-credentials",
@@ -4134,6 +4148,8 @@ class TestWalletFinanceR2:
 
 
 KNOWN_UNTESTED = {
+    "GET /api/v1/agents/{agent_id}/voice-settings",
+    "PUT /api/v1/agents/{agent_id}/voice-settings",
     "GET /api/v1/agents/{agent_id}/instruction-artifact",
     "PUT /api/v1/agents/{agent_id}/instruction-artifact",
     "DELETE /api/v1/agents/{agent_id}/instruction-artifact",

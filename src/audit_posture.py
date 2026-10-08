@@ -440,6 +440,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/v1/agents/{agent_id}/scope": "agent.scope_update",
     "PUT /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.bind_artifact",
     "DELETE /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.unbind_artifact",
+    "PUT /api/v1/agents/{agent_id}/voice-settings": "agent.voice_settings.update",
     "PUT /api/v1/agents/{agent_id}/tool-approvals": "agent.tool_approvals.update",
     "PUT /api/v1/agents/{agent_id}/execution-profile": "agent.execution_profile.update",
     # -- app.api.agent_credentials ---------------------------------------------
@@ -1775,6 +1776,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.prompts --
     "GET /api/admin/agents/{agent_id}/prompt-binding": "exempt:ui_support",
     "GET /api/v1/agents/{agent_id}/instruction-artifact": "exempt:ui_support",
+    "GET /api/v1/agents/{agent_id}/voice-settings": "exempt:ui_support",
+    "GET /api/v1/voice/calls/current": "voice.call.current_read",
     "GET /api/admin/agents/prompt-bindings": "exempt:ui_support",
     "GET /api/admin/prompts/iwt-files": "exempt:ui_support",
     "GET /api/admin/prompts/{kind}": "exempt:ui_support",
@@ -2555,6 +2558,8 @@ JOB_POSTURE: dict[str, str] = {
     "agent-job-deliveries": "job.run",
     "agent-job-sweep": "job.run",
     "agent_run": "job.run",
+    "voice-call-post": "job.run",
+    "voice-call-sweep": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,

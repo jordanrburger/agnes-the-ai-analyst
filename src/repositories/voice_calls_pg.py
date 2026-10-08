@@ -11,6 +11,7 @@ from sqlalchemy.engine import Engine
 
 MIN_ALLOWANCE_SECONDS = 120
 UNLEASED_GRACE_SECONDS = 120
+WARNING_LEAD_SECONDS = 120
 _ACTIVE = "state IN ('ringing', 'connected')"
 _TERMINAL_STATES = frozenset({"ended", "failed"})
 
@@ -113,6 +114,11 @@ class VoiceCallsPgRepository:
             if allowance < MIN_ALLOWANCE_SECONDS:
                 return Admission(False, "allowance_too_small", max(allowance, 0), None)
             artifact = artifact or {}
+            snapshot = {
+                **config_snapshot,
+                "allowance_seconds": allowance,
+                "warning_at_s": allowance - WARNING_LEAD_SECONDS if allowance >= 2 * WARNING_LEAD_SECONDS else None,
+            }
             row = conn.execute(
                 sa.text(
                     """INSERT INTO voice_calls
@@ -133,7 +139,7 @@ class VoiceCallsPgRepository:
                     "art_id": artifact.get("artifact_id"),
                     "art_version": artifact.get("artifact_version"),
                     "art_sha": artifact.get("artifact_sha256"),
-                    "snapshot": json.dumps(config_snapshot),
+                    "snapshot": json.dumps(snapshot),
                     "allowance": allowance,
                     "now": now,
                 },
@@ -350,6 +356,13 @@ class VoiceCallsPgRepository:
             conn.execute(
                 sa.text("UPDATE voice_calls SET post_end_done_at = COALESCE(post_end_done_at, :now) WHERE id = :id"),
                 {"id": call_id, "now": datetime.now(UTC)},
+            )
+
+    def set_chat_session_id(self, call_id: str, session_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE voice_calls SET chat_session_id = COALESCE(chat_session_id, :s) WHERE id = :id"),
+                {"id": call_id, "s": session_id},
             )
 
     def set_hangup_pending(self, call_id: str, pending: bool) -> None:

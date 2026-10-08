@@ -23,7 +23,7 @@ VOICE_PRICES: dict[str, VoicePrice] = {
 _KINDS = ("input_audio", "input_text", "output_audio", "output_text")
 
 
-def _price_for(model: str) -> VoicePrice:
+def price_for(model: str) -> VoicePrice:
     known = VOICE_PRICES.get(model)
     if known is not None:
         return known
@@ -31,5 +31,5 @@ def _price_for(model: str) -> VoicePrice:
 
 
 def estimate_cost_usd(model: str, tokens: dict[str, int]) -> float:
-    price = _price_for(model)
+    price = price_for(model)
     return sum(int(tokens.get(kind, 0)) * getattr(price, kind) for kind in _KINDS) / 1_000_000
