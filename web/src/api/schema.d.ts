@@ -28280,30 +28280,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/store/examples": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Store Examples
-         * @description Examples of well-formed flea-market submissions.
-         *
-         *     Linked from the content-guardrail rejection banner so a submitter
-         *     whose bundle failed review can see what 'good' looks like
-         *     side-by-side with the rule that bit them.
-         */
-        get: operations["store_examples_store_examples_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/store/new": {
         parameters: {
             query?: never;
@@ -97373,37 +97349,6 @@ export interface operations {
         };
     };
     my_stack_page_stack_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    store_examples_store_examples_get: {
         parameters: {
             query?: never;
             header?: {
