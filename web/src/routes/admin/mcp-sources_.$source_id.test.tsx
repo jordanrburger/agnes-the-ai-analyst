@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -174,6 +174,38 @@ describe('McpSourceDetailRoute', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save selected tools' }))
     expect(await screen.findByText(/1 tool failed: list_issues/)).toBeInTheDocument()
     expect(name).toHaveValue('issues')
+  })
+
+  it('asks before re-introspecting over unsaved selections', async () => {
+    mount({
+      'POST /api/admin/mcp-sources/s1/classify': () => json({ proposals: [PROPOSAL] }),
+    })
+    await screen.findByRole('heading', { name: 'Linear' })
+    await userEvent.click(screen.getByRole('button', { name: 'Introspect now' }))
+    const name = await screen.findByRole('textbox', { name: 'Exposed name for list_issues' })
+    await userEvent.clear(name)
+    await userEvent.type(name, 'issues')
+    const classifyCalls = () => calls.filter((c) => c.path.endsWith('/classify')).length
+    await userEvent.click(screen.getByRole('button', { name: 'Introspect now' }))
+    expect(await screen.findByText('Discard tool selections?')).toBeInTheDocument()
+    await userEvent.click(
+      within(screen.getByRole('dialog', { name: 'Discard tool selections?' })).getByRole('button', {
+        name: 'Cancel',
+      }),
+    )
+    expect(classifyCalls()).toBe(1)
+    expect(name).toHaveValue('issues')
+    await userEvent.click(screen.getByRole('button', { name: 'Introspect now' }))
+    await userEvent.click(
+      within(await screen.findByRole('dialog', { name: 'Discard tool selections?' })).getByRole(
+        'button',
+        { name: 'Introspect' },
+      ),
+    )
+    await waitFor(() => expect(classifyCalls()).toBe(2))
+    expect(
+      await screen.findByRole('textbox', { name: 'Exposed name for list_issues' }),
+    ).not.toHaveValue('issues')
   })
 
   it('refuses to save when every tool is skipped', async () => {

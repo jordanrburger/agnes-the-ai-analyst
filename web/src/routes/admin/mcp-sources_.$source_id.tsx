@@ -39,7 +39,10 @@ export const Route = createFileRoute('/admin/mcp-sources_/$source_id')({
 })
 
 type Confirm =
-  { kind: 'clear-secret' } | { kind: 'disconnect' } | { kind: 'delete'; tool: MCPToolSummary }
+  | { kind: 'clear-secret' }
+  | { kind: 'disconnect' }
+  | { kind: 'delete'; tool: MCPToolSummary }
+  | { kind: 'reintrospect' }
 
 const EMPTY_MANUAL: FormValues = {
   client_id: '',
@@ -67,10 +70,8 @@ function McpSourceDetailRoute() {
   const form = useFormSections()
 
   const [confirm, setConfirm] = useState<Confirm | null>(null)
-  const [discovery, setDiscovery] = useState<{
-    proposals: MCPToolProposal[] | null
-    generation: number
-  }>({ proposals: null, generation: 0 })
+  const [proposals, setProposals] = useState<MCPToolProposal[] | null>(null)
+  const [toolsDirty, setToolsDirty] = useState(false)
   const [manual, setManual] = useState({ open: false, generation: 0, values: EMPTY_MANUAL })
   const [busyToolId, setBusyToolId] = useState<string | null>(null)
 
@@ -166,8 +167,14 @@ function McpSourceDetailRoute() {
 
   const introspect = useMutation({
     mutationFn: () => client.classify(source_id),
-    onSuccess: (proposals) => setDiscovery((d) => ({ proposals, generation: d.generation + 1 })),
-    onError: (e) => toast(`Introspect failed: ${errorMessage(e, 'unknown error')}`, 'error'),
+    onSuccess: (next) => {
+      setConfirm(null)
+      setProposals(next)
+    },
+    onError: (e) => {
+      setConfirm(null)
+      toast(`Introspect failed: ${errorMessage(e, 'unknown error')}`, 'error')
+    },
   })
 
   const removeTool = useMutation({
@@ -220,11 +227,12 @@ function McpSourceDetailRoute() {
     const { ok, message } = saveSummary(outcome)
     await refresh()
     if (!ok) throw new Error(message)
-    setDiscovery((d) => ({ ...d, proposals: d.proposals && [...d.proposals] }))
+    setProposals((current) => current && [...current])
     toast(message, 'success')
   }
 
-  const confirmBusy = clearSecret.isPending || disconnect.isPending || removeTool.isPending
+  const confirmBusy =
+    clearSecret.isPending || disconnect.isPending || removeTool.isPending || introspect.isPending
 
   return (
     <DetailPage
@@ -301,12 +309,15 @@ function McpSourceDetailRoute() {
             onDisconnect: () => setConfirm({ kind: 'disconnect' }),
           },
           discover: {
-            proposals: discovery.proposals,
-            generation: discovery.generation,
+            proposals,
             introspecting: introspect.isPending,
-            onIntrospect: () => introspect.mutate(),
+            onIntrospect: () =>
+              toolsDirty ? setConfirm({ kind: 'reintrospect' }) : introspect.mutate(),
             onSave: saveTools,
-            onDirtyChange: (dirty) => form.onDirtyChange('discover-tools', dirty),
+            onDirtyChange: (dirty) => {
+              setToolsDirty(dirty)
+              form.onDirtyChange('discover-tools', dirty)
+            },
           },
           tools: {
             onMaterialize: (tool) => void materialize(tool),
@@ -328,7 +339,9 @@ function McpSourceDetailRoute() {
             ? 'Clear vault secret?'
             : confirm?.kind === 'disconnect'
               ? 'Disconnect?'
-              : 'Delete tool?'
+              : confirm?.kind === 'reintrospect'
+                ? 'Discard tool selections?'
+                : 'Delete tool?'
         }
         body={
           confirm?.kind === 'clear-secret'
@@ -337,16 +350,20 @@ function McpSourceDetailRoute() {
               ? query.data?.auth_method === 'oauth'
                 ? 'Disconnect your OAuth connection for this source?'
                 : 'Remove your personal token for this source?'
-              : confirm?.kind === 'delete'
-                ? `Delete "${confirm.tool.exposed_name}"? The tool will be removed from the registry.`
-                : ''
+              : confirm?.kind === 'reintrospect'
+                ? 'Introspecting again replaces the discovered tools and discards the selections you have not saved.'
+                : confirm?.kind === 'delete'
+                  ? `Delete "${confirm.tool.exposed_name}"? The tool will be removed from the registry.`
+                  : ''
         }
         confirmLabel={
           confirm?.kind === 'clear-secret'
             ? 'Clear'
             : confirm?.kind === 'disconnect'
               ? 'Disconnect'
-              : 'Delete'
+              : confirm?.kind === 'reintrospect'
+                ? 'Introspect'
+                : 'Delete'
         }
         busyLabel="Working…"
         busy={confirmBusy}
@@ -356,6 +373,7 @@ function McpSourceDetailRoute() {
           if (confirm?.kind === 'clear-secret') clearSecret.mutate()
           else if (confirm?.kind === 'disconnect') disconnect.mutate()
           else if (confirm?.kind === 'delete') removeTool.mutate(confirm.tool)
+          else if (confirm?.kind === 'reintrospect') introspect.mutate()
         }}
       />
       <ToastStack toasts={toasts} />

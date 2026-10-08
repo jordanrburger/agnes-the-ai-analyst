@@ -137,7 +137,6 @@ export interface SourceSectionsContext {
   }
   discover: {
     proposals: MCPToolProposal[] | null
-    generation: number
     introspecting: boolean
     onIntrospect: () => void
     onSave: (entries: EditableRowEntry<MCPToolProposal>[]) => Promise<unknown>
@@ -448,7 +447,6 @@ function discoverSection(source: MCPSourceDetail, ctx: SourceSectionsContext): D
       <>
         <Muted>{DISCOVER_DESCRIPTION}</Muted>
         <EditableRows
-          key={ctx.discover.generation}
           label="Discovered tools"
           rows={proposals}
           rowKey={(p) => p.name}
