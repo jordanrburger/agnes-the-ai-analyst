@@ -91,9 +91,9 @@ def test_attach_targets_an_open_proposal():
     assert (decision.action, decision.target_id) == ("attach", "prop_1")
 
 
-def test_resolve_conflict_keeps_only_shown_conflicting_items():
+def test_resolve_conflict_drops_only_the_target_from_its_own_conflicts():
     decision = parse_decision(
-        _reply(action="resolve_conflict", target_id="mem_1", conflict_item_ids=["mem_2", "mem_404", "mem_1"]),
+        _reply(action="resolve_conflict", target_id="mem_1", conflict_item_ids=["mem_2", "mem_1"]),
         SIGNAL,
         RANKED,
         KNOWN,
@@ -102,9 +102,21 @@ def test_resolve_conflict_keeps_only_shown_conflicting_items():
     assert decision.conflict_item_ids == ("mem_2",)
 
 
-def test_resolve_conflict_without_a_conflict_becomes_an_update():
-    decision = parse_decision(_reply(action="resolve_conflict", conflict_item_ids=[]), SIGNAL, RANKED, KNOWN)
-    assert decision.action == "update"
+@pytest.mark.parametrize("conflicts", [["mem_2", "mem_404"], ["mem_404"], ["prop_1"]])
+def test_resolve_conflict_naming_an_unshown_item_becomes_a_reviewable_create(conflicts):
+    decision = parse_decision(
+        _reply(action="resolve_conflict", target_id="mem_1", conflict_item_ids=conflicts), SIGNAL, RANKED, KNOWN
+    )
+    assert (decision.action, decision.target_id, decision.fallback) == ("create", None, True)
+    assert decision.conflict_item_ids == ()
+
+
+@pytest.mark.parametrize("conflicts", [[], ["mem_1"], ["[item mem_1]"]])
+def test_resolve_conflict_without_a_conflict_becomes_an_update(conflicts):
+    decision = parse_decision(
+        _reply(action="resolve_conflict", target_id="mem_1", conflict_item_ids=conflicts), SIGNAL, RANKED, KNOWN
+    )
+    assert (decision.action, decision.fallback) == ("update", False)
 
 
 def test_unknown_domains_are_dropped_and_an_update_inherits_the_targets():

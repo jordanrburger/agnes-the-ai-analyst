@@ -12,6 +12,7 @@ from src.corporate_memory.improvement_decision import (
     decide_signal,
     fallback_decision,
 )
+from src.corporate_memory.improvement_prompt import collapse
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates
 from src.corporate_memory.review import auto_apply_if_allowed
 from src.knowledge_directive_scan import scan_for_agent_directives
@@ -35,6 +36,11 @@ class _Stop(Exception):
 
 def normalise(text: str) -> str:
     return normalise_statement(text)
+
+
+def _entities(signal: dict) -> list[str]:
+    cleaned = (redact_contact_details(collapse(entity)) for entity in signal.get("entities") or [])
+    return [entity for entity in cleaned if entity]
 
 
 def _evidence(signal: dict) -> dict[str, Any]:
@@ -93,8 +99,9 @@ class _Run:
         payload = {
             "title": decision.title,
             "statement": decision.statement,
-            "entities": list(signal.get("entities") or []),
+            "entities": _entities(signal),
             "audience": "all",
+            "audience_hint": signal.get("audience_hint"),
             "domain_ids": list(decision.domain_ids),
             "conflict_item_ids": list(decision.conflict_item_ids),
             "reason": decision.reason,
@@ -156,14 +163,15 @@ class _Run:
         except (_Stop, *ACCOUNT_LEVEL_LLM_ERRORS):
             raise
         except Exception:
-            logger.exception("memory-improvement: conversation %s/%s failed; left for the next run", source, thread_id)
+            logger.exception("memory-improvement: conversation %s/%s failed; deferred", source, thread_id)
             self.stats["failed_conversations"] += 1
+            signals_repo.defer(source=source, thread_id=thread_id, prompt_version=SIGNALS_PROMPT_VERSION)
             return False
         consumed = signals_repo.mark_consumed(
             source=source,
             thread_id=thread_id,
             prompt_version=SIGNALS_PROMPT_VERSION,
-            conversation_end=conversation["conversation_end"],
+            updated_at=conversation["updated_at"],
         )
         self.stats["conversations"] += 1
         return consumed
@@ -191,6 +199,7 @@ class _Run:
                 if len(signals) > budget and budget < max_signals:
                     return
                 attempted.add((conversation["source"], conversation["thread_id"]))
+                decided_before = self.stats["signals"]
                 try:
                     consumed = self._conversation(signals_repo, conversation, signals)
                 except _Stop:
@@ -198,7 +207,7 @@ class _Run:
                     return
                 if not consumed:
                     left_unconsumed += 1
-                budget -= len(signals)
+                budget -= self.stats["signals"] - decided_before
                 if budget <= 0:
                     return
 

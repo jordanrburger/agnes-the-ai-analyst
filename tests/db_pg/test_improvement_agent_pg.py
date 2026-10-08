@@ -460,3 +460,96 @@ def test_a_provider_rejected_request_fails_only_its_conversation(store):
     assert [c["thread_id"] for c in _unconsumed(signals)] == ["c1"]
     [proposal] = proposals.list()
     assert proposals.get(proposal["id"])["evidence"][0]["thread_id"] == "c2"
+
+
+def test_failing_conversations_are_deferred_and_do_not_starve_a_later_one(store):
+    signals, proposals, _ = store
+    failing = [f"bad_{n}" for n in range(3)]
+    for n, thread in enumerate(failing):
+        _capture(signals, thread, [_signal(0, statement=f"Broken lesson number {n}.")])
+    _capture(signals, "healthy", [_signal(0, statement="The fiscal year starts in July.")])
+    before = {c["thread_id"]: c["updated_at"] for c in _unconsumed(signals)}
+    extractor = Scripted(*[RuntimeError("bad row") for _ in failing], _create("The fiscal year starts in July."))
+    stats = _run(extractor, max_signals=2)
+    assert extractor.calls == 4
+    assert (stats["failed_conversations"], stats["created"], stats["conversations"]) == (3, 1, 1)
+    after = {c["thread_id"]: c["updated_at"] for c in _unconsumed(signals)}
+    assert sorted(after) == failing
+    assert all(after[thread] > before[thread] for thread in failing)
+    [proposal] = proposals.list()
+    assert proposals.get(proposal["id"])["evidence"][0]["thread_id"] == "healthy"
+
+
+def test_a_same_end_recapture_of_a_consumed_conversation_sends_only_the_new_lesson(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0)])
+    assert _run(Scripted(_create()))["created"] == 1
+    assert _unconsumed(signals) == []
+    _capture(signals, "c1", [_signal(0), _signal(1, statement="The fiscal year starts in July.")])
+    extractor = Scripted(_create("The fiscal year starts in July."))
+    stats = _run(extractor)
+    assert extractor.calls == 1
+    assert (stats["created"], stats["skipped"]) == (1, 1)
+    assert len(proposals.list()) == 2
+    assert _unconsumed(signals) == []
+
+
+def test_a_team_lesson_keeps_its_audience_hint_in_the_proposal(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [{**_signal(0), "audience_hint": "team"}])
+    _run(Scripted(_create()))
+    [proposal] = proposals.list()
+    assert proposal["payload"]["audience_hint"] == "team"
+    assert proposal["payload"]["audience"] == "all"
+
+
+def test_contact_details_in_entities_are_masked_in_the_proposal(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [{**_signal(0), "entities": ["is_bench", "ops@example.com  list"]}])
+    _run(Scripted(_create()))
+    [proposal] = proposals.list()
+    entities = proposal["payload"]["entities"]
+    assert entities[0] == "is_bench"
+    assert "ops@example.com" not in entities[1] and "[email]" in entities[1]
+    assert "  " not in entities[1]
+
+
+def test_candidates_include_every_active_item_and_open_proposal_without_a_cap(store, monkeypatch):
+    from src.corporate_memory.retrieval import load_candidates
+    from src.repositories.improvement_proposals_pg import ImprovementProposalsPgRepository
+    from src.repositories.memory_items_pg import MemoryItemsPgRepository
+
+    _, proposals, items = store
+    for n in range(3):
+        items.create_item(
+            item_id=f"mem_{n}",
+            title=f"rule {n}",
+            statement=f"Rule number {n}.",
+            entities=[],
+            audience="all",
+            domain_ids=["md_finance"],
+            provenance="proposal",
+            proposal_id=None,
+            created_by=None,
+        )
+        proposals.create(
+            action="create",
+            subject=f"lesson {n}",
+            payload={"title": f"lesson {n}", "statement": f"Lesson number {n}.", "domain_ids": ["md_finance"]},
+        )
+    limits = []
+    list_items, list_proposals = MemoryItemsPgRepository.list_items, ImprovementProposalsPgRepository.list
+    monkeypatch.setattr(
+        MemoryItemsPgRepository, "list_items", lambda self, **kw: limits.append(kw["limit"]) or list_items(self, **kw)
+    )
+    monkeypatch.setattr(
+        ImprovementProposalsPgRepository,
+        "list",
+        lambda self, **kw: limits.append(kw["limit"]) or list_proposals(self, **kw),
+    )
+    candidates = load_candidates()
+    assert set(limits) == {None}
+    assert sorted(c.id for c in candidates if c.kind == "item") == ["mem_0", "mem_1", "mem_2"]
+    assert len([c for c in candidates if c.kind == "proposal"]) == 3
+    assert len(items.list_items(limit=None)) == 3 and len(items.list_items(limit=2)) == 2
+    assert len(proposals.list(limit=None)) == 3 and len(proposals.list(limit=2)) == 2

@@ -207,7 +207,7 @@ class ImprovementProposalsPgRepository:
         status: str | None = None,
         domain_ids: Sequence[str] | None = None,
         include_unassigned: bool = True,
-        limit: int = 50,
+        limit: int | None = 50,
     ) -> list[dict]:
         proposals = self._proposals
         stmt = self._memory().order_by(proposals.c.created_at.desc(), proposals.c.id).limit(limit)

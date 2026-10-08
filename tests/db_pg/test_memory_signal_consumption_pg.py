@@ -50,17 +50,26 @@ def _capture(repo, thread="c1", end=T0, rows=None):
     )
 
 
+def _pending(repo):
+    return repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10)
+
+
+def _consume(repo, conversation):
+    return repo.mark_consumed(
+        source=conversation["source"],
+        thread_id=conversation["thread_id"],
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        updated_at=conversation["updated_at"],
+    )
+
+
 def test_a_new_capture_is_unconsumed_until_marked(repo):
     _capture(repo)
-    pending = repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10)
+    pending = _pending(repo)
     assert [(p["source"], p["thread_id"]) for p in pending] == [("chat", "c1")]
-    assert (
-        repo.mark_consumed(
-            source="chat", thread_id="c1", prompt_version=SIGNALS_PROMPT_VERSION, conversation_end=T0
-        )
-        is True
-    )
-    assert repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10) == []
+    assert pending[0]["updated_at"] is not None
+    assert _consume(repo, pending[0]) is True
+    assert _pending(repo) == []
 
 
 def test_an_empty_capture_is_still_offered_once(repo):
@@ -73,7 +82,7 @@ def test_an_empty_capture_is_still_offered_once(repo):
 
 def test_a_newer_capture_makes_the_conversation_eligible_again(repo):
     _capture(repo)
-    repo.mark_consumed(source="chat", thread_id="c1", prompt_version=SIGNALS_PROMPT_VERSION, conversation_end=T0)
+    _consume(repo, _pending(repo)[0])
     _capture(repo, end=T0 + timedelta(minutes=5), rows=[_row(0), _row(1, "Fiscal year starts in July.")])
     pending = repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10)
     assert [p["thread_id"] for p in pending] == ["c1"]
@@ -82,14 +91,47 @@ def test_a_newer_capture_makes_the_conversation_eligible_again(repo):
 
 
 def test_marking_an_outdated_state_does_nothing(repo):
+    _capture(repo)
+    [read] = _pending(repo)
     _capture(repo, end=T0 + timedelta(minutes=5))
-    assert (
-        repo.mark_consumed(
-            source="chat", thread_id="c1", prompt_version=SIGNALS_PROMPT_VERSION, conversation_end=T0
-        )
-        is False
-    )
-    assert len(repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10)) == 1
+    assert _consume(repo, read) is False
+    assert len(_pending(repo)) == 1
+
+
+def test_a_same_end_recapture_of_a_consumed_conversation_is_offered_again(repo):
+    _capture(repo)
+    assert _consume(repo, _pending(repo)[0]) is True
+    _capture(repo, rows=[_row(0), _row(1, "Fiscal year starts in July.")])
+    [again] = _pending(repo)
+    assert again["thread_id"] == "c1"
+    assert _consume(repo, again) is True
+    assert _pending(repo) == []
+
+
+def test_a_same_end_recapture_between_read_and_mark_keeps_the_conversation_unconsumed(repo):
+    _capture(repo)
+    [read] = _pending(repo)
+    _capture(repo, rows=[_row(0), _row(1, "Fiscal year starts in July.")])
+    assert _consume(repo, read) is False
+    [still] = _pending(repo)
+    assert still["updated_at"] > read["updated_at"]
+
+
+def test_a_conversation_without_an_end_is_consumed_at_the_marking_time(repo):
+    _capture(repo, end=None)
+    assert _consume(repo, _pending(repo)[0]) is True
+    assert _pending(repo) == []
+
+
+def test_defer_moves_a_capture_to_the_back_of_the_queue(repo):
+    _capture(repo, thread="c1")
+    _capture(repo, thread="c2")
+    before = {p["thread_id"]: p["updated_at"] for p in _pending(repo)}
+    repo.defer(source="chat", thread_id="c1", prompt_version=SIGNALS_PROMPT_VERSION)
+    after = _pending(repo)
+    assert [p["thread_id"] for p in after] == ["c2", "c1"]
+    assert after[1]["updated_at"] > before["c1"]
+    assert after[0]["updated_at"] == before["c2"]
 
 
 def test_pending_captures_are_not_offered(repo):

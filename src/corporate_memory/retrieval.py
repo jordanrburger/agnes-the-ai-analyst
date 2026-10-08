@@ -121,10 +121,10 @@ def load_candidates() -> list[Candidate]:
 
     out = [
         Candidate("item", i["id"], i["title"], i["statement"], tuple(i["domain_ids"]))
-        for i in memory_items_repo().list_items(status="active", limit=5000)
+        for i in memory_items_repo().list_items(status="active", limit=None)
     ]
     for status in OPEN_STATUSES:
-        for proposal in improvement_proposals_repo().list(status=status, limit=1000):
+        for proposal in improvement_proposals_repo().list(status=status, limit=None):
             payload = proposal.get("payload") or {}
             out.append(
                 Candidate(

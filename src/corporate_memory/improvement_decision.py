@@ -83,7 +83,10 @@ def parse_decision(
         return fallback_decision(signal, "attach named a proposal that was not shown")
     if action in ("create", "no_change"):
         target = None
-    conflicts = tuple(dict.fromkeys(i for i in _ids(payload.get("conflict_item_ids")) if i in items and i != target))
+    named = [i for i in _ids(payload.get("conflict_item_ids")) if i and i != target]
+    if action == "resolve_conflict" and any(i not in items for i in named):
+        return fallback_decision(signal, "resolve_conflict named an item that was not shown")
+    conflicts = tuple(dict.fromkeys(i for i in named if i in items))
     if action == "resolve_conflict" and not conflicts:
         action = "update"
     if action != "resolve_conflict":

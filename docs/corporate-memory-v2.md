@@ -214,8 +214,16 @@ Everything the signal, the quotes, the existing statements and the domain
 descriptions say is passed to the model as data between delimiters, never as
 instructions. Any id the model returns that it was not shown is not trusted:
 the agent falls back to a reviewable `create` built from the signal's own
-statement. Title, statement and reason the model writes have contact details
-masked.
+statement; a `resolve_conflict` that names any conflicting item it was not
+shown falls back the same way rather than being narrowed. Title, statement and
+reason the model writes, and the entities copied from the signal, have contact
+details masked.
+
+The agent cannot choose a group, so every proposal it writes has `audience:
+all` and carries the signal's `audience_hint` in its payload. A lesson whose
+hint is `team` or `engagement` is never auto-applied, whatever the approval
+policy: the reviewer narrows its audience to the right `group:<id>` when
+approving it, or rejects it.
 
 An identical lesson already recorded in an open proposal is attached to it as
 evidence with no model call, so the same lesson taught by several people, in
@@ -226,12 +234,15 @@ the proposal it named has since been decided, the attach is refused and the
 lesson becomes its own reviewable proposal instead.
 
 Consumption is tracked per conversation (`memory_signal_captures.consumed_end`,
-migration `0230_memory_signal_consumption`). A newer capture of the same
-conversation makes it eligible again, and lessons already recorded as evidence
-from that conversation are skipped; statements are compared after collapsing
-whitespace and lowercasing. A run handles up to 200 signals; a conversation
-with no signals costs nothing, so a backlog of empty captures is drained in
-pages until the signal budget or the deadline is spent. A run that hits its
+migration `0230_memory_signal_consumption`). Any new capture of the same
+conversation makes it eligible again, even one with an unchanged end time, and
+lessons already recorded as evidence from that conversation are skipped;
+statements are compared after collapsing whitespace and lowercasing. A
+conversation is marked consumed only if it was not re-captured after the agent
+read it. A run handles up to 200 signals, counting only the signals that
+reached a model decision: a conversation with no signals, or whose signals were
+all skipped or failed, costs nothing, so a backlog of empty captures is drained
+in pages until the signal budget or the deadline is spent. A run that hits its
 deadline, a rate limit or a model timeout stops and leaves the current
 conversation unconsumed, so the next run picks it up and skips what was
 already recorded.
@@ -244,8 +255,9 @@ there once the configuration is fixed. A reply the model refused or that could n
 `create` built from the signal. A request the provider rejects, and any other
 failure inside one conversation, writes nothing for that lesson: it is
 logged, counted in the run's `failed_conversations`, and that conversation is
-left unconsumed for the next run while the run moves on to the next one, so a
-single bad conversation cannot hold up the queue.
+left unconsumed and moved to the back of the queue while the run moves on to
+the next one, so conversations that keep failing are retried on later runs
+without holding up the ones behind them.
 
 Nothing is applied by the agent. After each proposal it calls the same
 `auto_apply_if_allowed` check the review queue uses, but the policy applies
