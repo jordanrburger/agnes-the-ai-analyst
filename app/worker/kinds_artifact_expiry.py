@@ -431,4 +431,11 @@ def run_expiry_reminders(payload: dict) -> dict:
     svc = service()
     now = datetime.now(UTC)
     claimed = scan(svc.repo, svc, now=now)
-    return {"status": "ok", "claimed": claimed, **deliver_pending(svc.repo, svc, now=now)}
+    from src.artifacts.access_requests import reconcile_open_notices
+
+    return {
+        "status": "ok",
+        "claimed": claimed,
+        **deliver_pending(svc.repo, svc, now=now),
+        "access_notices_closed": reconcile_open_notices(),
+    }
