@@ -106,10 +106,12 @@ from src.agent_runs import (
     TRIGGER_KINDS,
     asks_owner,
     cleared_by,
+    end_reason,
     completion_verified,
     failure_attention_reason,
     fix_for,
     needs_attention,
+    public_end_detail,
     summarize_answer,
     unattended_denial_outcome,
     unattended_denied_tool,
@@ -1437,6 +1439,9 @@ def _serialize_run(row: dict[str, Any], links: ConversationLinks | None = None) 
         "cleared_by": cleared_by(row),
         # The one next step for a failed or waiting run (`src.agent_runs.fix_for`).
         "fix": fix_for(row),
+        "end_reason": end_reason(row),
+        "compactions": row.get("compactions"),
+        "end_detail": public_end_detail(row.get("end_detail")),
         "content_withheld": False,
     }
 
@@ -1453,6 +1458,9 @@ _WITHHELD_RUN_FIELDS = (
     "cleared_by",
     "fix",
     "url",
+    "end_reason",
+    "compactions",
+    "end_detail",
 )
 
 
@@ -1515,6 +1523,41 @@ class RunUsageOut(BaseModel):
     cache_creation: int | None = None
 
 
+EndReasonName = Literal[
+    "not_started",
+    "waiting_for_input",
+    "cancelled",
+    "timed_out",
+    "budget_exhausted",
+    "max_turns",
+    "context_exhausted",
+    "error",
+    "output_truncated",
+    "refused",
+    "interrupted",
+    "background_wait",
+    "completed",
+    "unknown",
+]
+
+
+class AgentRunEndDetailOut(BaseModel):
+    """What the engine reported when the turn ended. Only closed vocabularies and
+    counts; never message text, tool names or error strings."""
+
+    engine: Literal["claude-code", "kai-agent"] | None = None
+    local_cause: str | None = None
+    result_subtype: str | None = None
+    stop_reason: str | None = None
+    terminal_reason: str | None = None
+    num_turns: int | None = None
+    is_error: bool | None = None
+    api_error_status: int | None = None
+    context_exhausted: bool = False
+    background_tasks_pending: int | None = None
+    compactions_complete: bool = False
+
+
 class AgentRunOut(BaseModel):
     """Public shape of one run — mirrors :func:`_serialize_run`."""
 
@@ -1541,6 +1584,9 @@ class AgentRunOut(BaseModel):
     acknowledged_at: str | None = None
     cleared_by: Literal["person", "later_success"] | None = None
     fix: RunFixOut | None = None
+    end_reason: EndReasonName | None = None
+    compactions: int | None = None
+    end_detail: AgentRunEndDetailOut | None = None
     content_withheld: bool = False
 
 

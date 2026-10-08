@@ -2879,6 +2879,14 @@ _EXEMPT: dict[str, str] = {
         "memory-signal review data for admins, CLI-reachable (agnes admin memory signals list) "
         "but deliberately not MCP-exposed: an agent never reads the pipeline that curates its own memory"
     ),
+    "/api/memory/proposals": (
+        "memory review queue for admins and domain curators, CLI-reachable (agnes admin memory proposals) "
+        "but deliberately not MCP-exposed: an agent never decides what goes into its own memory"
+    ),
+    "/api/memory/proposals/{proposal_id}": "same review queue as /api/memory/proposals; CLI only, never MCP",
+    "/api/memory/items": "memory item store for reviewers, CLI-reachable (agnes admin memory items); never MCP",
+    "/api/memory/items/{item_id}": "same item store as /api/memory/items; CLI only, never MCP",
+    "/api/memory/items/{item_id}/retire": "a reviewer retires an item; CLI only, never MCP",
     "/api/admin/sharepoint/connections/{connection_id}/extraction/config": (
         "read-only effective extraction configuration with per-leaf origins for the "
         "source card's config drawer — admin display primitive, no analyst CLI/MCP analogue"
@@ -3053,6 +3061,14 @@ _EXEMPT: dict[str, str] = {
         "/api/memory/bundle and /api/knowledge/digests/{digest_id}/content "
         "delivery channels — an agent's live read path is already "
         "`get_semantic_context`/`get_semantic_schema` (in _COHORT above)."
+    ),
+    "/api/semantic-models/{slug}/overview": (
+        "read model for the /semantic-layer/{slug} web page — the per-tab "
+        "object lists of a document the caller can already pull whole via "
+        "the grandfathered GET /api/semantic-models/{slug}.yaml "
+        "(`semantic-model export` / MCP `semantic_model_get`) or find via "
+        "`semantic-model search` / MCP `semantic_model_search`; no new "
+        "agent-reachable data, so no separate CLI/MCP surface"
     ),
     "/api/semantic-models/{slug}/objects/{object_id}": (
         "read model for the /semantic-layer/{slug}/{object_id} web page — "

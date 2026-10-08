@@ -126,6 +126,61 @@ describe('EditableRows', () => {
     ])
   })
 
+  it('sends a disabled cell as empty, whatever it held before', async () => {
+    const { user, onSubmit } = renderRows()
+    await user.type(screen.getByRole('textbox', { name: 'Schedule for list_orders' }), '@daily')
+    const mode = screen.getByRole('radiogroup', { name: 'Mode for search_docs' })
+    await user.click(within(mode).getByRole('radio', { name: 'Skip' }))
+    await user.click(screen.getByRole('button', { name: 'Save selected tools' }))
+    expect(onSubmit).toHaveBeenCalledWith([
+      expect.objectContaining({
+        values: { mode: 'materialize', exposed: 'list_orders', schedule: '@daily' },
+      }),
+      expect.objectContaining({ values: { mode: 'skip', exposed: '', schedule: '' } }),
+    ])
+  })
+
+  it('submits every column and keeps values outside the columns', async () => {
+    const { user, onSubmit } = renderRows({
+      columns: [...COLUMNS.slice(0, 1), { id: 'alias', header: 'Alias', kind: 'text' }],
+      initial: (p) => ({ mode: p.suggested, sourceId: '42' }),
+    })
+    await user.click(screen.getByRole('button', { name: 'Save selected tools' }))
+    expect(onSubmit).toHaveBeenCalledWith([
+      expect.objectContaining({ values: { mode: 'materialize', alias: '', sourceId: '42' } }),
+      expect.objectContaining({ values: { mode: 'passthrough', alias: '', sourceId: '42' } }),
+    ])
+  })
+
+  it('keeps saved edits until new rows arrive, then starts from them', async () => {
+    const onDirtyChange = vi.fn()
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    const props: EditableRowsProps<Proposal> = {
+      label: 'Discovered tools',
+      rows: PROPOSALS,
+      rowKey: (p) => p.name,
+      rowLabel: (p) => p.name,
+      describe: { header: 'Tool', cell: (p) => <code>{p.name}</code> },
+      columns: COLUMNS,
+      initial: (p) => ({ mode: p.suggested, exposed: p.name, schedule: '' }),
+      submitLabel: 'Save selected tools',
+      onSubmit,
+      onDirtyChange,
+    }
+    const { rerender } = render(<EditableRows<Proposal> {...props} />)
+    const user = userEvent.setup()
+    await user.type(screen.getByRole('textbox', { name: 'Schedule for list_orders' }), '@daily')
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    await user.click(screen.getByRole('button', { name: 'Save selected tools' }))
+    expect(onSubmit).toHaveBeenCalled()
+    expect(screen.getByRole('textbox', { name: 'Schedule for list_orders' })).toHaveValue('@daily')
+    rerender(
+      <EditableRows<Proposal> {...props} rows={[{ name: 'list_orders', suggested: 'skip' }]} />,
+    )
+    expect(screen.getByRole('radio', { name: 'Skip', checked: true })).toBeTruthy()
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+  })
+
   it('shows a failed save and keeps the edits', async () => {
     const { user } = renderRows({
       onSubmit: vi.fn().mockRejectedValue(new Error('Server said no')),
@@ -135,15 +190,5 @@ describe('EditableRows', () => {
     await user.click(screen.getByRole('button', { name: 'Save selected tools' }))
     expect(await screen.findByText('Server said no')).toBeTruthy()
     expect(schedule).toHaveValue('@daily')
-  })
-
-  it('reports dirty while a row is edited and clean after a save', async () => {
-    const onDirtyChange = vi.fn()
-    const { user } = renderRows({ onDirtyChange })
-    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
-    await user.type(screen.getByRole('textbox', { name: 'Schedule for list_orders' }), '@daily')
-    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
-    await user.click(screen.getByRole('button', { name: 'Save selected tools' }))
-    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
   })
 })

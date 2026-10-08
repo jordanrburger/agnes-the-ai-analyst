@@ -531,7 +531,7 @@ Response (`200`):
   "blocked_by": "people_outside_group",
   "people_outside_group": 3,
   "non_people_inside_group": 0,
-  "withheld_types": ["memory_domain", "memory_item", "slack_channel", "table"],
+  "withheld_types": ["memory_domain", "memory_domain_curation", "memory_item", "slack_channel", "table"],
   "dry_run": false
 }
 ```
@@ -4995,6 +4995,7 @@ so comments and key order survive.
 - /api/semantic-models/search
 - /api/semantic-models/{slug}.yaml
 - /api/semantic-models/{slug}/objects/{object_id}
+- /api/semantic-models/{slug}/overview
 - /api/semantic-models/validate-query
 - /api/semantic-models/context
 - /api/semantic-models/schema
@@ -5039,7 +5040,9 @@ admin links it. `GET /api/semantic-models/{slug}/objects/{object_id}` is the
 same RBAC tier, scoped to one object inside the document (`object_id` is
 `"<type>:<name>"`, matching the `/semantic-layer/{slug}/{object_id}` web
 page it backs); `model_id` optionally pins the row when a slug resolves to
-more than one the caller can read.
+more than one the caller can read. `GET /api/semantic-models/{slug}/overview`
+is the same tier for the `/semantic-layer/{slug}` page: provenance and sync
+state, per-type counts and the object list of the active `tab` narrowed by `q`.
 
 The export response body is the stored document byte-for-byte, unchanged;
 provenance rides response HEADERS instead (issue #2153) — `ETag` is the
@@ -5710,10 +5713,13 @@ restricted principal cannot own an artifact).
 
 `POST …/folder-reindex` (Folder Reindex, #3622) queues a reindex of one
 SharePoint folder of the collection, apart from the connection's background
-sync. Body `{path, confirm_large}`: the folder's drive-relative path as the
-collection shows it in file paths, and `confirm_large` (default `false`). Any reader of the collection may call it; the caller must
+sync. Body `{path}` — the folder's drive-relative path as the collection shows
+it in file paths — or `{link}`, a SharePoint URL to the folder (address bar or
+"Copy link"); exactly one, plus `confirm_large` (default `false`). A `link` must be `https` on the host of a drive that
+feeds the collection, is resolved with Graph `/shares/{token}/driveItem`, and
+works for a folder the collection does not show yet. Any reader of the collection may call it; the caller must
 also be able to read every collection the folder's files are routed to. It
-answers `202 {job_id, state, files_in_folder, size_level}` — `size_level` is
+answers `202 {job_id, state, path, files_in_folder, size_level}` — `size_level` is
 `null`, `notice` (over 5,000 indexed files) or `warning` (over 50,000), and
 `files_in_folder` is capped at 50,001. A folder over 5,000 indexed files with
 `confirm_large` false queues nothing and answers `409 {"error":
@@ -5722,8 +5728,10 @@ person and repeats the request with `confirm_large: true`. Every refusal (a path
 does not show, an anonymised or ambiguous source, an excluded subtree, a
 folder routed to another collection, a destination the caller cannot read)
 is the same `404 {"error": "folder_not_reindexable"}`, so the endpoint cannot
-be used to probe for folders; the reason goes to the server log. `403` for an
-agent or co-session principal, `502 sharepoint_unavailable` when Graph does
+be used to probe for folders; the reason goes to the server log. An agent
+principal is authorized through its own effective scope for every destination
+collection, and the audit record names the agent; `403` for a co-session or
+data-app viewer principal, `502 sharepoint_unavailable` when Graph does
 not answer, `501` on the DuckDB app-state backend. A second request for the
 same folder while one is queued or running returns that job.
 `GET …/folder-reindex/{job_id}` reports `state` (`queued`/`running`/`done`/
@@ -6848,11 +6856,16 @@ page is `/me/profile`.
 - /api/memory/bundle
 - /api/memory/domains
 - /api/memory/domains/{slug}
+- /api/memory/items
+- /api/memory/items/{item_id}
 - /api/memory/items/{item_id}/mark-mandatory
 - /api/memory/items/{item_id}/mark-unmandatory
+- /api/memory/items/{item_id}/retire
 - /api/memory/my-contributions
 - /api/memory/my-votes
 - /api/memory/overview
+- /api/memory/proposals
+- /api/memory/proposals/{proposal_id}
 - /api/memory/signals
 - /api/memory/stats
 - /api/memory/tree
@@ -6878,6 +6891,43 @@ default 50) and `kind` (one of `user_taught`, `user_corrected`,
 Response: `{signals: [...], counts: {kind: n}}`, both limited to signals from
 the current signals prompt version. Postgres-only: the typed
 `501` on the DuckDB app-state backend.
+
+`GET /api/memory/proposals` (`status`, `limit`), `GET /api/memory/proposals/{proposal_id}`
+and `PATCH /api/memory/proposals/{proposal_id}` are the rebuilt memory's review
+queue, for an admin or a holder of a `memory_domain_curation` grant. A curator
+sees the proposals that touch a domain they curate. A curator rejects only a
+proposal whose domains are all domains they curate, and approves only when they
+also curate every domain an edit sets, every current domain of the item an
+`update` or `retire` changes, and every current domain of each item a
+`resolve_conflict` retires; a proposal or item with no domain is the admins'. A
+reject ignores edits. PATCH takes `{"decision": "approve" | "reject", "note"?,
+"title"?, "statement"?, "entities"?, "audience"?, "domain_ids"?}` and returns
+`{proposal, item}`; an approval applies the proposal in one transaction, and a
+decided proposal answers `409 proposal_not_open`. An unknown body field is a
+`422`, and `entities` and `domain_ids` take at most 50 entries. Errors are
+`{"detail": {"error": <code>}}`; a caller with no curation gets
+`403 not_a_curator`, and an admin who paused their admin elevation and holds no
+curation grant gets `403 admin_elevation_paused` (re-enable elevation, or a
+curation grant gives them curator scope while paused).
+
+All six routes need a person's own credential: a browser session or the
+person's own personal access token. A credential acting for someone — a web-chat
+runner or brokered chat token, an MCP-OAuth connector token, an agent or
+co-session token, an agent PAT, a delegated PAT, a service account, the
+scheduler's identity, or the `X-StorageApi-Token` header — gets `403` with a
+plain-string `detail` naming the person-credential requirement, even when its
+owner is an admin, so an agent never decides what goes into its own memory.
+
+`GET /api/memory/items` (`status`, `domain_id`, `limit`),
+`GET /api/memory/items/{item_id}` (with its `revisions`) and
+`POST /api/memory/items/{item_id}/retire` (`{"note"?}`, an unknown field is a
+`422`) are the rebuilt memory's item store, under the same rules: a curator
+reads the items that touch their domains, sees only the revisions written while
+the item was in a domain they curate, and retires only one whose domains they
+all curate. A retired
+item answers `409 target_not_active` on a second retire, and an unknown one
+`404 item_not_found`. All six routes are
+Postgres-only: the typed `501` on the DuckDB app-state backend.
 
 ### `/api/metrics` — Metric catalog (user-facing)
 
@@ -7981,6 +8031,8 @@ One `agent_runs` row per agent execution, whatever triggered it (wave 1 of `docs
 `GET /api/v1/agents/{slug}/runs/{run_id}` — the same shape plus `prompt` and `outcome`. Those two are on the detail read only: repeating every prompt inline would make a run history both wide and expensive. `outcome` is the run's schema-validated structured answer when the run asked for one (`response_format` on the direct call, or on its schedule) and `null` otherwise. `404 {"code": "run_not_found"}` for an unknown id or one belonging to a different agent — 404 not 403, the same not-leaking-existence posture `GET /api/v1/jobs/{job_id}` documents. A caller the agent is shared with gets `prompt`, `summary` and `outcome` only for a run they started themselves; for anyone else's run those are `null` and `content_withheld` is `true` (same rule as the list).
 
 `GET /api/v1/agents/{slug}/runs/{run_id}/transcript?cursor=&limit=` — what one run said and did. `200 {run_id, status, session_id, turn_id, complete, scope, history, messages, messages_truncated, next_cursor, purchases, purchases_truncated, unattributed_purchases}`. **Who may read it** is decided from what the run record proves, never from who may run the agent: the person who started the run, when its session ran as them; the agent's owner, for a run that ran as the owner (one the owner started, or a schedule or webhook run on the owner's session); or an Admin. Anyone else is `403 {code: "run_transcript_forbidden"}`, and so is every non-Admin when the record cannot prove it (the session was deleted, a person-started run has no starter recorded, or the starter is not who the session ran as). The route still requires the right to run the agent or Admin (an Admin with no run grant addresses the agent by id; a bare slug of someone else's agent is `404 agent_not_found`), chat access (`403 chat_access_denied`), and an agent PAT for this agent (`403 agent_pat_wrong_agent`). Under view-as, a private conversation is `403` too. **`scope`** says what the messages and purchases cover: `turn` — the run's own turn (`turn_id`), which every run started since this change records, chat turns included; `unavailable` — an older run with no turn recorded, where nothing can be attributed to this run with certainty (its session may hold later turns no run row covers), so `messages` and `purchases` are empty. `history` is `exact`, `ambiguous` (`unavailable` scope, or the record cannot prove who the run ran as) or `missing` (the session is gone). `complete` is true once the run's status is final; it says nothing about whether the history is whole. **Messages** are `{id, role, created_at, parts, parts_omitted}`; `parts` is the ordered list of `{type: "text", text, truncated?, original_chars?}` and `{type: "tool", tool_use_id, tool, state, is_error?, approval?, args, args_truncated?, args_original_chars?, result?, result_truncated?, original_chars?}`. A message stored before parts existed comes back as its text followed by its tool calls with no result (`state: "input-available"`). Header values under a key ending in `headers` whose name looks like a credential (`authorization`, `cookie`, `token`, `secret`, `api key`, `password`, `signature`, `payment`) are replaced with `••••••••`, including inside a JSON string, and so is the value of a plain-text `Name: value` header line with such a name (a raw HTTP response, say); nothing else in arguments or results is masked. A turn that was interrupted keeps its interruption notice as a final text part. Limits: text 32,000 characters per part, tool arguments and results 8,000 characters each once serialised (cut to a string with the marker), JSON nested deeper than 20 levels replaced by `"[truncated: depth]"`, 200 parts per message (`parts_omitted`), and about 1,000,000 characters of messages per page — a page that reaches it stops early with `messages_truncated: true` and a `next_cursor` at the next message. `limit` is 1–200 messages (default 50; over 200 is `400 invalid_query`); pass `next_cursor` back as `cursor` (a cursor from another run or another turn is `400 invalid_cursor`). **Purchases** come on the first page only: `{id, state, amount_atomic, amount_usd, network, merchant_origin, reserved_at, resolved_at, refusal}` — never the URL, headers or bodies — at most 200 (`purchases_truncated`); in `turn` scope a purchase recorded without a turn is not listed and is counted in `unattributed_purchases`. Postgres app-state only (typed `501` on DuckDB). Audited as `agent_run.transcript_view` (agent, run, session, `basis` `starter`/`owner`/`admin`, `scope`) and a refusal as `agent_run.transcript_denied`. CLI `agnes agent run show <slug> <run_id> --transcript`, MCP `agent_run_transcript`.
+
+**Why a run ended.** Every run row, list and detail, also carries `end_reason`, `compactions` and `end_detail`. `end_reason` is derived on every read, never stored, and is `null` while the run is `queued` or `running`; otherwise one of `not_started` (`start_deadline_passed`), `waiting_for_input`, `cancelled`, `timed_out` (`wait_exhausted`), `budget_exhausted`, `max_turns`, `context_exhausted`, `error`, `output_truncated`, `refused`, `interrupted`, `background_wait` (the turn ended cleanly while background tasks the agent started were still running), `completed` or `unknown`. First match wins and server-side causes and failures outrank engine signals. `completed` needs affirmative terminal evidence from the engine (a result or finish event with a recognised normal stop); a premature end of stream, a missing terminal event or an unrecognised stop reason is `unknown`, and `completed` says the engine's turn terminated normally, not that the task succeeded. `compactions` is the number of context compactions the engine reported: `null` only for runs recorded before this existed or on a DuckDB-backed instance, `0` for a run whose final record counted none; the kai-agent engine's count comes from the `compacting` activity transitions of its stream. `end_detail` holds only closed vocabularies and counts: `engine`, `local_cause` (`human_input_timeout|cancel_requested|run_budget_exhausted|turn_crashed|turn_spend_fuse`; a turn paused by the engine's spend fuse is `budget_exhausted`), `result_subtype`, `stop_reason`, `terminal_reason`, `num_turns`, `is_error`, `api_error_status`, `context_exhausted`, `background_tasks_pending` (`null` when the engine does not track them) and `compactions_complete` (false when the run ended without a final count, so `compactions` is a lower bound). It never carries message text, tool names or engine error strings, and a session purge clears it (`compactions` stays, like the token columns). Recorded for chat turns on the non-API surfaces, `POST /agents/{slug}/responses` and worker runs on Postgres; the multi-turn session API and a DuckDB-backed instance record nothing and leave the fields `null`.
 
 `POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge` — `200` (the updated run). Marks that a human has seen this run's question or failure. Deliberately does NOT change `status`: acknowledging is about the reader, not about rewriting what the run did, so a failed run stays failed and simply stops asking. Idempotent — a second call is not a second event.
 

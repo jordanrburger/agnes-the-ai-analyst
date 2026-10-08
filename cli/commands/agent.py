@@ -726,6 +726,25 @@ def _fmt_duration(ms) -> str:
     return f"{seconds:.0f}s" if seconds < 60 else f"{int(seconds // 60)}m {int(seconds % 60):02d}s"
 
 
+def _fmt_end_reason(body: dict) -> str:
+    detail = body.get("end_detail") or {}
+    parts = []
+    if detail.get("stop_reason"):
+        parts.append(f"stop {detail['stop_reason']}")
+    if detail.get("num_turns") is not None:
+        parts.append(f"{detail['num_turns']} turns")
+    return f"{body['end_reason']} ({', '.join(parts)})" if parts else str(body["end_reason"])
+
+
+def _fmt_compactions(body: dict) -> str:
+    count = body.get("compactions")
+    if count is None:
+        return "unknown"
+    if (body.get("end_detail") or {}).get("compactions_complete") is False and body.get("end_reason"):
+        return f"at least {count}"
+    return str(count)
+
+
 def _print_run_row(row: dict) -> None:
     """One run as a single scannable line, attention first.
 
@@ -890,6 +909,9 @@ def agent_run_show(
     typer.echo(f"started:     {body.get('started_at')}")
     typer.echo(f"finished:    {body.get('finished_at') or '(still running)'}")
     typer.echo(f"took:        {_fmt_duration(body.get('duration_ms'))}")
+    if body.get("end_reason"):
+        typer.echo(f"ended:       {_fmt_end_reason(body)}")
+    typer.echo(f"compactions: {_fmt_compactions(body)}")
     if body.get("content_withheld"):
         typer.echo("cost:        withheld")
         typer.echo("tokens:      withheld")

@@ -220,6 +220,7 @@ function McpSourceDetailRoute() {
     const { ok, message } = saveSummary(outcome)
     await refresh()
     if (!ok) throw new Error(message)
+    setDiscovery((d) => ({ ...d, proposals: d.proposals && [...d.proposals] }))
     toast(message, 'success')
   }
 
@@ -251,7 +252,7 @@ function McpSourceDetailRoute() {
       notes={(d) => <StatusNotes source={d} />}
       sections={(d) =>
         mainSections(d, {
-          form: form.body,
+          form: (section) => form.body(section, source_id),
           onSetSecret: async (values) => {
             const value = str(values, 'value')
             if (!value) throw new Error('Enter a secret value first')

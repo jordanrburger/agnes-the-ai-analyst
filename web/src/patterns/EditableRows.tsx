@@ -66,6 +66,30 @@ function errorsOf<R>(
   return errors
 }
 
+function submitted<R>(columns: EditableColumn[], entries: EditableRowEntry<R>[]) {
+  return entries.map(({ row, values }) => ({
+    row,
+    values: {
+      ...values,
+      ...Object.fromEntries(
+        columns.map((column) => [
+          column.id,
+          isEnabled(column, values) ? (values[column.id] ?? '') : '',
+        ]),
+      ),
+    },
+  }))
+}
+
+function useReportDirty(dirty: boolean, onDirtyChange: ((dirty: boolean) => void) | undefined) {
+  const report = useRef(onDirtyChange)
+  report.current = onDirtyChange
+  useEffect(() => {
+    report.current?.(dirty)
+  }, [dirty])
+  useEffect(() => () => report.current?.(false), [])
+}
+
 function errorCount(errors: CellErrors): number {
   return Object.values(errors).reduce((sum, row) => sum + Object.keys(row).length, 0)
 }
@@ -93,17 +117,20 @@ export function EditableRows<R>({
   const [errors, setErrors] = useState<CellErrors | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const reportDirty = useRef(onDirtyChange)
-  useEffect(() => {
-    reportDirty.current = onDirtyChange
-  })
-  const dirty = Object.keys(edits).length > 0
-  useEffect(() => {
-    reportDirty.current?.(dirty)
-  }, [dirty])
-  useEffect(() => () => reportDirty.current?.(false), [])
-  if (rows.length === 0) return <>{empty}</>
+  const [shownRows, setShownRows] = useState(rows)
+  if (shownRows !== rows) {
+    setShownRows(rows)
+    setEdits({})
+    setErrors(null)
+    setSubmitError(null)
+  }
   const entries = rows.map((row) => ({ row, values: edits[rowKey(row)] ?? initial(row) }))
+  const dirty = entries.some(({ row, values }) => {
+    const start = initial(row)
+    return columns.some((column) => (values[column.id] ?? '') !== (start[column.id] ?? ''))
+  })
+  useReportDirty(dirty, onDirtyChange)
+  if (rows.length === 0) return <>{empty}</>
   const shown = errors && errorsOf(columns, entries, rowKey)
   const setCell = (row: R, values: RowValues, column: string, value: string) => {
     setEdits((prev) => ({ ...prev, [rowKey(row)]: { ...values, [column]: value } }))
@@ -116,8 +143,7 @@ export function EditableRows<R>({
     if (errorCount(found) > 0) return
     setBusy(true)
     try {
-      await onSubmit(entries)
-      setEdits({})
+      await onSubmit(submitted(columns, entries))
       setErrors(null)
     } catch (error) {
       setSubmitError(message(error))

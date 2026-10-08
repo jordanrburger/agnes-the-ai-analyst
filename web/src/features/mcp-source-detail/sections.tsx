@@ -424,8 +424,10 @@ function ProposalCell({
   )
 }
 
+const NO_PROPOSALS: MCPToolProposal[] = []
+
 function discoverSection(source: MCPSourceDetail, ctx: SourceSectionsContext): DetailSection {
-  const proposals = ctx.discover.proposals ?? []
+  const proposals = ctx.discover.proposals ?? NO_PROPOSALS
   const registered = source.tools
   return {
     id: 'discover-tools',

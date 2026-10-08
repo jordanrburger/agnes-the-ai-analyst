@@ -6,9 +6,9 @@ import {
   Outlet,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/errors'
 import { DetailPage } from './DetailPage'
@@ -712,7 +712,13 @@ describe('FormPage — file field', () => {
   })
 })
 
-function DetailWithForm({ onSubmit }: { onSubmit: FormSection['onSubmit'] }) {
+function DetailWithForm({
+  onSubmit,
+  record = 'acme',
+}: {
+  onSubmit: FormSection['onSubmit']
+  record?: string
+}) {
   const forms = useFormSections()
   const general = section(onSubmit)
   return (
@@ -724,7 +730,7 @@ function DetailWithForm({ onSubmit }: { onSubmit: FormSection['onSubmit'] }) {
           id: general.id,
           title: general.title,
           meta: general.description,
-          body: forms.body(general),
+          body: forms.body(general, record),
         },
         { id: 'about', title: 'About', body: <p>Read-only facts</p> },
       ]}
@@ -747,6 +753,23 @@ describe('useFormSections — a form inside another archetype', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ ...SETTINGS, enabled: true }))
     await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
     expect(await screen.findByText('Somewhere else')).toBeInTheDocument()
+  })
+
+  it('starts the form over when the detail page shows another record', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    let setRecord: (record: string) => void = () => undefined
+    function Switching() {
+      const [record, set] = useState('acme')
+      setRecord = set
+      return <DetailWithForm onSubmit={onSubmit} record={record} />
+    }
+    renderRoute(() => <Switching />)
+    const toggle = await screen.findByRole('switch', { name: /Enabled/ })
+    await user.click(toggle)
+    expect(toggle).toBeChecked()
+    act(() => setRecord('globex'))
+    expect(await screen.findByRole('switch', { name: /Enabled/ })).not.toBeChecked()
   })
 
   it('asks before leaving while the section form has unsaved changes', async () => {
