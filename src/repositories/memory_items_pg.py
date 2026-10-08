@@ -103,6 +103,7 @@ class MemoryItemsPgRepository:
                 statement=statement,
                 entities=list(entities or []),
                 audience=audience,
+                domain_ids=domains,
                 proposal_id=proposal_id,
                 created_by=created_by,
             )
@@ -140,6 +141,7 @@ class MemoryItemsPgRepository:
                 statement=statement,
                 entities=list(entities or []),
                 audience=audience,
+                domain_ids=domains,
                 proposal_id=proposal_id,
                 created_by=created_by,
             )
@@ -233,7 +235,7 @@ class MemoryItemsPgRepository:
             rows = conn.execute(
                 sa.select(revisions).where(revisions.c.item_id == item_id).order_by(revisions.c.revision)
             )
-            return [dict(r._mapping) for r in rows]
+            return [{**r._mapping, "domain_ids": list(r.domain_ids or [])} for r in rows]
 
     def list_items(self, *, status: str | None = None, domain_id: str | None = None, limit: int = 50) -> list[dict]:
         stmt = self._select_current().order_by(self._items.c.updated_at.desc(), self._items.c.id).limit(limit)

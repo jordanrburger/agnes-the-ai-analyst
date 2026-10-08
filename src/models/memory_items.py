@@ -15,6 +15,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -50,6 +51,7 @@ class MemoryItemRevision(Base):
     statement: Mapped[str] = mapped_column(Text, nullable=False)
     entities: Mapped[list | None] = mapped_column(JSON, nullable=True)
     audience: Mapped[str] = mapped_column(String, nullable=False, server_default="all")
+    domain_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     proposal_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_by: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

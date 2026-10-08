@@ -273,3 +273,41 @@ def test_edits_to_the_legacy_source_after_import_are_not_copied(store, pg_engine
     _set(pg_engine_with_schema, "km_edited", content="The fiscal year starts in January.")
     assert import_legacy_items() == _result(skipped_existing=1)
     assert items.get("km_edited")["statement"] == "The fiscal year starts in July."
+
+
+def test_a_batch_smaller_than_the_store_imports_everything_with_its_domains(store):
+    from src.corporate_memory.legacy_import import import_legacy_items
+    from src.repositories import memory_domains_repo
+
+    knowledge, items = store
+    memory_domains_repo().ensure_seed(domain_id="md_sales", slug="sales", name="Sales")
+    for n in range(5):
+        _legacy(knowledge, f"km_batch_{n}", domain="finance" if n % 2 else "sales")
+    _legacy(knowledge, "km_batch_personal", personal=True)
+    _legacy(knowledge, "km_batch_pending", status="pending")
+    assert import_legacy_items(batch_size=2) == _result(imported=5, skipped_personal=1)
+    for n in range(5):
+        assert items.get(f"km_batch_{n}")["domain_ids"] == ["md_finance" if n % 2 else "md_sales"]
+    assert [r["domain_ids"] for r in items.list_revisions("km_batch_1")] == [["md_finance"]]
+    assert import_legacy_items(batch_size=2) == _result(skipped_existing=5, skipped_personal=1)
+
+
+def test_reconciliation_across_chunk_boundaries_retires_only_items_no_longer_approved(store, pg_engine_with_schema):
+    import sqlalchemy as sa
+
+    from src.corporate_memory.legacy_import import import_legacy_items
+
+    knowledge, items = store
+    ids = [f"km_chunk_{n}" for n in range(7)]
+    for item_id in ids:
+        _legacy(knowledge, item_id)
+    import_legacy_items(batch_size=3)
+    _set(pg_engine_with_schema, "km_chunk_0", status="rejected")
+    _set(pg_engine_with_schema, "km_chunk_3", is_personal=True)
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(sa.text("DELETE FROM knowledge_item_domains WHERE item_id = 'km_chunk_6'"))
+        conn.execute(sa.text("DELETE FROM knowledge_items WHERE id = 'km_chunk_6'"))
+    result = import_legacy_items(batch_size=3)
+    assert result == _result(skipped_existing=4, skipped_personal=1, retired_out_of_sync=3)
+    statuses = {item_id: items.get(item_id)["status"] for item_id in ids}
+    assert {k for k, v in statuses.items() if v == "retired"} == {"km_chunk_0", "km_chunk_3", "km_chunk_6"}

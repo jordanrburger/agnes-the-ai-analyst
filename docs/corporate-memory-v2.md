@@ -34,7 +34,9 @@ cuts over to the new store — nothing here replaces it yet.
   one step.
 - **Item browsing and retirement** (`GET /api/memory/items`, `agnes admin
   memory items ...`). Retiring an item keeps its history; it is simply no
-  longer active.
+  longer active. Each revision records the domains it was written under, and
+  a curator sees the revisions written while the item was in a domain they
+  curate; an admin sees every revision.
 - **An hourly legacy import job** (`corporate-memory-import`, Postgres-only,
   only scheduled while `corporate_memory_v2.enabled` is on) that copies approved, non-personal
   legacy knowledge items into `memory_items`, keeping their ids. Pending,

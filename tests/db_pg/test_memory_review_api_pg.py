@@ -563,3 +563,65 @@ def test_a_proposal_carries_its_target_kind_and_another_kind_is_not_found(api, p
     decided = c.patch(f"/api/memory/proposals/{proposal['id']}", json={"decision": "approve"}, headers=api["admin"])
     assert decided.status_code == 404
     assert decided.json()["detail"]["error"] == "proposal_not_found"
+
+
+def test_a_curator_sees_only_the_revisions_written_in_a_domain_they_curate(api):
+    from src.repositories import resource_grants_repo
+
+    item_id = api["approve"](("md_data",))
+    update = api["propose"](("md_finance",), action="update", target_id=item_id)
+    c = api["client"]
+    moved = c.patch(f"/api/memory/proposals/{update['id']}", json={"decision": "approve"}, headers=api["admin"])
+    assert moved.status_code == 200, moved.text
+    curator_view = c.get(f"/api/memory/items/{item_id}", headers=api["curator"])
+    assert curator_view.status_code == 200, curator_view.text
+    assert [r["revision"] for r in curator_view.json()["revisions"]] == [2]
+    admin_view = c.get(f"/api/memory/items/{item_id}", headers=api["admin"]).json()
+    assert [r["revision"] for r in admin_view["revisions"]] == [1, 2]
+    resource_grants_repo().create(api["curators_group"], "memory_domain_curation", "md_data", assigned_by="admin1")
+    both = c.get(f"/api/memory/items/{item_id}", headers=api["curator"]).json()
+    assert [r["revision"] for r in both["revisions"]] == [1, 2]
+
+
+def test_a_revision_without_recorded_domains_is_shown_only_to_an_admin(api):
+    from src.repositories import memory_items_repo
+
+    item_id = "mem_unassigned"
+    memory_items_repo().create_item(
+        item_id=item_id,
+        title="t",
+        statement="s",
+        entities=[],
+        audience="all",
+        domain_ids=[],
+        provenance="proposal",
+        proposal_id=None,
+        created_by="admin1",
+    )
+    memory_items_repo().add_revision(
+        item_id,
+        title="t",
+        statement="s2",
+        entities=[],
+        audience="all",
+        domain_ids=["md_finance"],
+        proposal_id=None,
+        created_by="admin1",
+    )
+    assert _revisions_seen(api, item_id, "curator") == [2]
+    assert _revisions_seen(api, item_id, "admin") == [1, 2]
+
+
+def _revisions_seen(api, item_id, who):
+    response = api["client"].get(f"/api/memory/items/{item_id}", headers=api[who])
+    assert response.status_code == 200, response.text
+    return [r["revision"] for r in response.json()["revisions"]]
+
+
+def test_a_misspelled_retire_field_is_rejected_and_the_item_stays_active(api):
+    from src.repositories import memory_items_repo
+
+    item_id = api["approve"](("md_finance",))
+    response = api["client"].post(f"/api/memory/items/{item_id}/retire", json={"notes": "x"}, headers=api["admin"])
+    assert response.status_code == 422, response.text
+    assert memory_items_repo().get(item_id)["status"] == "active"

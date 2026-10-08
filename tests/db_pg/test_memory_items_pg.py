@@ -61,6 +61,7 @@ def test_a_revision_replaces_the_current_statement_and_keeps_history(repos):
     assert updated["domain_ids"] == ["md_data"]
     assert [r["revision"] for r in repos.list_revisions("mem_1")] == [1, 2]
     assert repos.list_revisions("mem_1")[0]["statement"].startswith("Bench means")
+    assert [r["domain_ids"] for r in repos.list_revisions("mem_1")] == [["md_finance"], ["md_data"]]
 
 
 def test_a_retired_item_takes_no_revision_and_cannot_be_retired_twice(repos):

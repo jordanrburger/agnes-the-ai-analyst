@@ -115,6 +115,8 @@ class MemoryProposalDecisionIn(BaseModel):
 
 
 class MemoryRetireIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     note: str | None = Field(None, max_length=2000)
 
 
@@ -306,11 +308,14 @@ def list_memory_items(
 
 @router.get("/items/{item_id}", response_model=MemoryItemDetailOut)
 def get_memory_item(item_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> MemoryItemDetailOut:
-    """One memory item with its revision history. Admins, or a curator of one of its domains."""
+    """One memory item with its revision history. Admins, or a curator of one of its domains.
+
+    An admin sees every revision; a curator sees the revisions written while the item was in a domain they curate.
+    """
     row = _item_or_404(item_id)
     if not reviewer.sees(row["domain_ids"]):
         raise _forbidden()
-    revisions = memory_items_repo().list_revisions(item_id)
+    revisions = [r for r in memory_items_repo().list_revisions(item_id) if reviewer.sees(r["domain_ids"])]
     return MemoryItemDetailOut.model_validate(
         {**_item(row).model_dump(), "revisions": [_revision(r) for r in revisions]}
     )

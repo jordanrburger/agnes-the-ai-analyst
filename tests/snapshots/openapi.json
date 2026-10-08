@@ -29622,6 +29622,7 @@
         "type": "object"
       },
       "MemoryRetireIn": {
+        "additionalProperties": false,
         "properties": {
           "note": {
             "anyOf": [
@@ -106210,7 +106211,7 @@
     },
     "/api/memory/items/{item_id}": {
       "get": {
-        "description": "One memory item with its revision history. Admins, or a curator of one of its domains.",
+        "description": "One memory item with its revision history. Admins, or a curator of one of its domains.\n\nAn admin sees every revision; a curator sees the revisions written while the item was in a domain they curate.",
         "operationId": "get_memory_item_api_memory_items__item_id__get",
         "parameters": [
           {

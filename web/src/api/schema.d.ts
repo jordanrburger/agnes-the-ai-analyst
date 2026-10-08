@@ -20136,6 +20136,8 @@ export interface paths {
         /**
          * Get Memory Item
          * @description One memory item with its revision history. Admins, or a curator of one of its domains.
+         *
+         *     An admin sees every revision; a curator sees the revisions written while the item was in a domain they curate.
          */
         get: operations["get_memory_item_api_memory_items__item_id__get"];
         put?: never;

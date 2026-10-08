@@ -52,6 +52,7 @@ def upgrade() -> None:
         sa.Column("statement", sa.Text(), nullable=False),
         sa.Column("entities", sa.JSON(), nullable=True),
         sa.Column("audience", sa.String(), server_default="all", nullable=False),
+        sa.Column("domain_ids", postgresql.JSONB(), server_default=sa.text("'[]'::jsonb"), nullable=False),
         sa.Column("proposal_id", sa.String(), nullable=True),
         sa.Column("created_by", sa.String(), nullable=True),
         _timestamp("created_at"),

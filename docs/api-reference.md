@@ -6912,9 +6912,11 @@ owner is an admin, so an agent never decides what goes into its own memory.
 
 `GET /api/memory/items` (`status`, `domain_id`, `limit`),
 `GET /api/memory/items/{item_id}` (with its `revisions`) and
-`POST /api/memory/items/{item_id}/retire` (`{"note"?}`) are the rebuilt
-memory's item store, under the same rules: a curator reads the items that touch
-their domains and retires only one whose domains they all curate. A retired
+`POST /api/memory/items/{item_id}/retire` (`{"note"?}`, an unknown field is a
+`422`) are the rebuilt memory's item store, under the same rules: a curator
+reads the items that touch their domains, sees only the revisions written while
+the item was in a domain they curate, and retires only one whose domains they
+all curate. A retired
 item answers `409 target_not_active` on a second retire, and an unknown one
 `404 item_not_found`. All six routes are
 Postgres-only: the typed `501` on the DuckDB app-state backend.
