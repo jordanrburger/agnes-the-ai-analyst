@@ -22044,6 +22044,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/store/guardrails": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Guardrail Thresholds
+         * @description The content guardrail's length and word-count floors a submission must clear.
+         */
+        get: operations["guardrail_thresholds_api_store_guardrails_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/store/import-bundle": {
         parameters: {
             query?: never;
@@ -35576,6 +35596,17 @@ export interface components {
              * @default custom
              */
             origin: string;
+        };
+        /** GuardrailThresholds */
+        GuardrailThresholds: {
+            /** Min Body Chars */
+            min_body_chars: number;
+            /** Min Command Description Chars */
+            min_command_description_chars: number;
+            /** Min Description Chars */
+            min_description_chars: number;
+            /** Min Distinct Words */
+            min_distinct_words: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -85843,6 +85874,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StoreEntityResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    guardrail_thresholds_api_store_guardrails_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardrailThresholds"];
                 };
             };
             /** @description Not authenticated */

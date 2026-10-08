@@ -21842,6 +21842,34 @@
         "title": "GroupResponse",
         "type": "object"
       },
+      "GuardrailThresholds": {
+        "properties": {
+          "min_body_chars": {
+            "title": "Min Body Chars",
+            "type": "integer"
+          },
+          "min_command_description_chars": {
+            "title": "Min Command Description Chars",
+            "type": "integer"
+          },
+          "min_description_chars": {
+            "title": "Min Description Chars",
+            "type": "integer"
+          },
+          "min_distinct_words": {
+            "title": "Min Distinct Words",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "min_description_chars",
+          "min_command_description_chars",
+          "min_distinct_words",
+          "min_body_chars"
+        ],
+        "title": "GuardrailThresholds",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -108398,6 +108426,62 @@
           }
         },
         "summary": "Restore Version",
+        "tags": [
+          "store"
+        ]
+      }
+    },
+    "/api/store/guardrails": {
+      "get": {
+        "description": "The content guardrail's length and word-count floors a submission must clear.",
+        "operationId": "guardrail_thresholds_api_store_guardrails_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuardrailThresholds"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Guardrail Thresholds",
         "tags": [
           "store"
         ]
