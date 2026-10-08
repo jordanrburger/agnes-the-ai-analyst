@@ -2163,6 +2163,12 @@ tr.is-expired,
 
 .fbar-group__caret {
   flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--ds-text-muted);
+  transition: transform 0.15s ease;
+}
+
 .collapsible-list {
   display: flex;
   flex-direction: column;
@@ -2250,6 +2256,8 @@ tr.is-expired,
 
 .fbar-group.is-collapsed > tr:not(.fbar-grouprow) {
   display: none;
+}
+
 .collapsible-list__toggle[data-state='open'] .collapsible-list__chevron {
   transform: rotate(90deg);
 }
