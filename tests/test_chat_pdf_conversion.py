@@ -333,13 +333,37 @@ class TestSourceChecks:
             "invalid_archive",
         )
 
+    @pytest.mark.parametrize("name", ["scan.doc", "scan.ppt", "scan.rtf", "scan.odt", "scan.odp"])
+    def test_random_bytes_in_a_legacy_format_are_refused(self, tmp_path, name):
+        path = tmp_path / name
+        path.write_bytes(bytes(range(256)) * 16)
+
+        assert pdf_conversion.check_source(path, name, pdf_conversion.settings()) == ("refused", "invalid_format")
+
+    @pytest.mark.parametrize(
+        "name,payload",
+        [
+            ("a.doc", bytes.fromhex("d0cf11e0a1b11ae1") + b"x" * 64),
+            ("a.doc", b"{\\rtf1 hello}"),
+            ("a.doc", b"<html><body>hi</body></html>"),
+            ("a.ppt", bytes.fromhex("d0cf11e0a1b11ae1") + b"x" * 64),
+            ("a.rtf", b"\xef\xbb\xbf{\\rtf1 hello}"),
+            ("a.odt", b"PK\x03\x04" + b"x" * 64),
+        ],
+    )
+    def test_a_recognised_legacy_header_passes(self, tmp_path, name, payload):
+        path = tmp_path / name
+        path.write_bytes(payload)
+
+        assert pdf_conversion.check_source(path, name, pdf_conversion.settings()) is None
+
     def test_a_clean_document_passes(self, objects_dir):
         entry = _docx(objects_dir)
 
         assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) is None
 
     def test_a_legacy_binary_is_not_markup_checked(self, objects_dir):
-        entry = _entry(objects_dir, "old.doc", b"binary")
+        entry = _entry(objects_dir, "old.doc", bytes.fromhex("d0cf11e0a1b11ae1") + b"binary")
 
         assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) is None
 

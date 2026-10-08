@@ -32,6 +32,16 @@ STATUS_FAILED = "failed"
 STATUS_REFUSED = "refused"
 STATUS_UNAVAILABLE = "unavailable"
 
+_OLE_SIGNATURE = bytes.fromhex("d0cf11e0a1b11ae1")
+_ZIP_SIGNATURE = b"PK\x03\x04"
+_HEADER_CHECKED = {
+    ".doc": (_OLE_SIGNATURE, _ZIP_SIGNATURE, b"{\\rtf", b"<"),
+    ".ppt": (_OLE_SIGNATURE, _ZIP_SIGNATURE),
+    ".rtf": (b"{\\rtf",),
+    ".odt": (_ZIP_SIGNATURE,),
+    ".odp": (_ZIP_SIGNATURE,),
+}
+
 _UPLOAD_ID_RE = re.compile(r"^cup_[0-9a-f]{16}$")
 
 
@@ -88,6 +98,18 @@ def soffice_available() -> bool:
     return shutil.which("soffice") is not None
 
 
+def _has_expected_header(path: Path, filename: str) -> bool:
+    expected = _HEADER_CHECKED.get(Path(filename).suffix.lower())
+    if expected is None:
+        return True
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(16).lstrip(b"\xef\xbb\xbf \t\r\n")
+    except OSError:
+        return False
+    return head.startswith(expected)
+
+
 def check_source(path: Path, filename: str, cfg: PdfConversionSettings) -> tuple[str, str] | None:
     try:
         size = path.stat().st_size
@@ -95,6 +117,8 @@ def check_source(path: Path, filename: str, cfg: PdfConversionSettings) -> tuple
         return STATUS_FAILED, "source_missing"
     if size > cfg.max_input_bytes:
         return STATUS_REFUSED, "input_too_large"
+    if not _has_expected_header(path, filename):
+        return STATUS_REFUSED, "invalid_format"
     try:
         refuse_oversized_office_markup(path, filename)
     except ConversionError as exc:
