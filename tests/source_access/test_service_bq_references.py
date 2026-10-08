@@ -1249,6 +1249,46 @@ def test_query_refuses_an_unreadable_statement_for_an_analyst(vendor_master, ana
     _no_service_bigquery(vendor_master)
 
 
+def test_query_runs_a_bigquery_dialect_cte_named_like_a_table_outside_the_stack(
+    vendor_master, analyst_with_svc, monkeypatch
+):
+    from src.rbac import table_not_in_stack_message
+
+    fake_service_dry_run(monkeypatch, referenced=[SVC_REF])
+
+    r = vendor_master.client.post(
+        "/api/query",
+        json={"sql": "WITH vendor_master AS (SELECT * EXCEPT (id) FROM svc) SELECT * FROM vendor_master"},
+        headers=_auth(analyst_with_svc),
+    )
+
+    assert r.json().get("detail") != table_not_in_stack_message("vendor_master"), r.text
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "WITH RECURSIVE vendor_master AS (SELECT * EXCEPT (id) FROM svc) SELECT * FROM vendor_master",
+        "SELECT 'with vendor_master as (' AS s, * EXCEPT (id) FROM vendor_master",
+        "SELECT * EXCEPT (id) FROM vendor_master -- , vendor_master AS (\n",
+    ],
+    ids=["recursive", "cte-text-in-a-string", "cte-text-in-a-comment"],
+)
+def test_query_refuses_a_bigquery_dialect_table_a_cte_name_does_not_define(
+    vendor_master, analyst_with_svc, monkeypatch, sql
+):
+    from src.rbac import table_not_in_stack_message
+
+    seen = fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "ops", "vendor_src")])
+
+    r = vendor_master.client.post("/api/query", json={"sql": sql}, headers=_auth(analyst_with_svc))
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == table_not_in_stack_message("vendor_master")
+    assert seen == []
+    _no_service_bigquery(vendor_master)
+
+
 @pytest.mark.parametrize(
     "message",
     [
@@ -1273,23 +1313,48 @@ def test_a_dry_run_forbidden_to_read_a_table_names_the_service_account(message, 
     assert any(message in rec.getMessage() for rec in caplog.records)
 
 
-def test_a_dry_run_forbidden_to_create_a_job_names_the_billing_project_permission():
+@pytest.mark.parametrize(
+    "message",
+    [
+        "403 Access Denied: Project bill: User does not have bigquery.jobs.create permission in project bill.",
+        "403 Permission denied while creating a job in project bill",
+    ],
+)
+def test_a_dry_run_forbidden_to_create_a_job_names_the_billing_project_permission(message):
     from connectors.bigquery.access import BqAccessError
-    from src.source_access.bq_references import (
-        SERVICE_ACCOUNT_FORBIDDEN_HINT,
-        SERVICE_ACCOUNT_JOB_FORBIDDEN_HINT,
-        _dry_run_refusal,
-    )
+    from src.source_access.bq_references import SERVICE_ACCOUNT_JOB_FORBIDDEN_HINT, _dry_run_refusal
 
-    refusal = _dry_run_refusal(
-        None,
-        BqAccessError(
-            "bq_forbidden", "403 Access Denied: Project bill: User does not have bigquery.jobs.create permission"
-        ),
-    )
+    refusal = _dry_run_refusal(None, BqAccessError("bq_forbidden", message))
 
     detail = refusal.to_detail()
     assert refusal.status_code == 403
     assert detail["hint"] == SERVICE_ACCOUNT_JOB_FORBIDDEN_HINT
-    assert detail["hint"] != SERVICE_ACCOUNT_FORBIDDEN_HINT
     assert "bigquery_error" not in detail
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "403 Access Denied: Routine p:ops.fn: Permission bigquery.routines.get denied",
+        "403 Permission bigquery.rowAccessPolicies.getFilteredData denied on table p:ops.t",
+    ],
+)
+def test_any_other_forbidden_dry_run_points_the_admin_at_the_server_log(message, caplog):
+    from connectors.bigquery.access import BqAccessError
+    from src.source_access.bq_references import (
+        SERVICE_ACCOUNT_FORBIDDEN_HINT,
+        SERVICE_ACCOUNT_JOB_FORBIDDEN_HINT,
+        SERVICE_ACCOUNT_REFUSED_HINT,
+        _dry_run_refusal,
+    )
+
+    with caplog.at_level("WARNING", logger="src.source_access.bq_references"):
+        refusal = _dry_run_refusal(None, BqAccessError("bq_forbidden", message))
+
+    detail = refusal.to_detail()
+    assert refusal.status_code == 403
+    assert detail["hint"] == SERVICE_ACCOUNT_REFUSED_HINT
+    assert detail["hint"] not in (SERVICE_ACCOUNT_FORBIDDEN_HINT, SERVICE_ACCOUNT_JOB_FORBIDDEN_HINT)
+    assert "bigquery_error" not in detail
+    assert "p:ops" not in str(detail)
+    assert any(message in rec.getMessage() for rec in caplog.records)

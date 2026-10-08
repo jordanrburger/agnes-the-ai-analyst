@@ -617,7 +617,21 @@ def _bigquery_dialect_unqualified_names(sql_lower: str, duckdb_refusal) -> set[s
         raise refusal_to_http(duckdb_refusal) from exc
     if not names:
         raise refusal_to_http(duckdb_refusal)
-    return {parts[0].lower() for parts in names if len(parts) == 1}
+    unqualified = {parts[0].lower() for parts in names if len(parts) == 1}
+    return unqualified - _googlesql_cte_names(sql_lower)
+
+
+_GOOGLESQL_RECURSIVE = re.compile(r"\bwith\s+recursive\b", re.IGNORECASE)
+_GOOGLESQL_CTE = re.compile(r"(?:\bwith\b|,)\s*(`?)([a-z_][a-z0-9_]*)\1\s+as\s*\(", re.IGNORECASE)
+
+
+def _googlesql_cte_names(sql: str) -> set[str]:
+    from src.sql_masking import mask_engine_sql
+
+    masked = mask_engine_sql(sql, dialect="bigquery", mask_identifiers=False)
+    if _GOOGLESQL_RECURSIVE.search(masked):
+        return set()
+    return {m.group(2).lower() for m in _GOOGLESQL_CTE.finditer(masked)}
 
 
 def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references) -> None:

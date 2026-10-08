@@ -44,6 +44,16 @@ SERVICE_ACCOUNT_JOB_FORBIDDEN_HINT = (
     "admin has to grant the service account permission to run jobs there (bigquery.jobs.create)."
 )
 
+SERVICE_ACCOUNT_REFUSED_HINT = (
+    "BigQuery refused Agnes's service account for this statement. An admin can find BigQuery's reason in the "
+    "Agnes server log."
+)
+
+_JOB_CREATE_DENIED = re.compile(
+    r"bigquery\.jobs\.create\b|\bcreat\w*\s+(a\s+)?(query\s+)?jobs?\b",
+    re.IGNORECASE,
+)
+
 _TABLE_READ_DENIED = re.compile(
     r"access denied:\s*(table|dataset|view)\b"
     r"|permission to query table"
@@ -664,6 +674,14 @@ def classify_statement(
     return verdict
 
 
+def _forbidden_hint(message: str) -> str:
+    if _TABLE_READ_DENIED.search(message):
+        return SERVICE_ACCOUNT_FORBIDDEN_HINT
+    if _JOB_CREATE_DENIED.search(message):
+        return SERVICE_ACCOUNT_JOB_FORBIDDEN_HINT
+    return SERVICE_ACCOUNT_REFUSED_HINT
+
+
 def _dry_run_refusal(user: Any, exc: Exception) -> SourceAccessRefusal:
     from app.auth.session_binding import acting_user_id
     from connectors.bigquery.access import BqAccessError
@@ -679,11 +697,8 @@ def _dry_run_refusal(user: Any, exc: Exception) -> SourceAccessRefusal:
         )
     if isinstance(exc, BqAccessError) and exc.kind == "bq_forbidden":
         logger.warning("service BigQuery dry run forbidden: %s", str(exc.message)[:1000])
-        table_read = bool(_TABLE_READ_DENIED.search(str(exc.message)))
         return SourceAccessRefusal(
-            "passthrough_path_unsupported",
-            hint=SERVICE_ACCOUNT_FORBIDDEN_HINT if table_read else SERVICE_ACCOUNT_JOB_FORBIDDEN_HINT,
-            user_id=acting_user_id(user),
+            "passthrough_path_unsupported", hint=_forbidden_hint(str(exc.message)), user_id=acting_user_id(user)
         )
     return SourceAccessRefusal("passthrough_path_unsupported", hint=DRY_RUN_FAILED_HINT, user_id=acting_user_id(user))
 

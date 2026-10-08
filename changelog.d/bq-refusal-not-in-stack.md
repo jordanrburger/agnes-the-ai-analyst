@@ -11,5 +11,6 @@
 - **A dry run BigQuery forbids now says why.** When Agnes's service account may not read a
   table a statement references, the refusal says so and tells an admin to grant the account
   access or switch the table to read as each person. When it may not run the check in its
-  billing project, the refusal names that permission instead. BigQuery's own message is logged
-  on the server and not returned to the caller.
+  billing project, the refusal names that permission instead; any other refusal says BigQuery
+  refused the service account and that an admin finds the reason in the server log. BigQuery's
+  own message is logged on the server and not returned to the caller.
