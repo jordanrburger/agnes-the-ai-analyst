@@ -96,6 +96,10 @@
          Populated by chat.js (_syncAgentIdentity) from the agent bound at
          session creation; textContent, because the name is user-authored. #}
       <span id="chat-thread-agent" class="cloud-chat-thread-agent" hidden></span>
+      {# Second line for an agent someone else built: whose it is, which of the
+         reader's groups gave access, and a way to see how it is set up. Filled
+         by chat.js (_paintSharedAgentLine); empty and hidden for own agents. #}
+      <span id="chat-thread-agent-meta" class="cloud-chat-shared-line" hidden></span>
       <span id="chat-thread-memory" class="cloud-chat-thread-memory" hidden>{{ ds.icon('notebook') }}Memory off</span>
       {# "Files" — the way OUT for files the agent generated in the session
          workspace (#1611): a skill renders a .docx/.pptx into the sandbox and
