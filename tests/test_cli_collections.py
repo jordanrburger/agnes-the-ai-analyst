@@ -956,6 +956,18 @@ def test_reindex_folder_stops_on_a_large_folder_until_yes_is_given():
     assert [payload["confirm_large"] for payload in posts] == [False, True]
 
 
+def test_reindex_folder_large_folder_answer_stays_json_with_json():
+    from cli.v2_client import V2ClientError
+
+    large = {"error": "folder_is_large", "path": "Projects", "files_in_folder": 12_000, "size_level": "notice"}
+
+    with patch("cli.commands.collections.api_post_json", side_effect=V2ClientError(status_code=409, body=large)):
+        r = runner.invoke(collections_app, ["reindex-folder", "col_1", "Projects", "--json"])
+
+    assert r.exit_code == 1
+    assert json.loads(r.stdout) == large
+
+
 def test_reindex_folder_wait_that_runs_out_of_time_exits_nonzero(monkeypatch):
     monkeypatch.setattr("cli.commands.collections._REINDEX_POLL_S", 0)
     monkeypatch.setattr("cli.commands.collections._REINDEX_WAIT_S", 0)

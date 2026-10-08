@@ -619,6 +619,9 @@ def reindex_folder(
     except V2ClientError as exc:
         body = exc.body if isinstance(exc.body, dict) else {}
         if exc.status_code == 409 and body.get("error") == "folder_is_large":
+            if as_json:
+                typer.echo(json_lib.dumps(body, indent=2))
+                raise typer.Exit(1) from None
             typer.echo(
                 f"{body['path']} holds about {body['files_in_folder']:,} files. "
                 f"{_REINDEX_SIZE_NOTES[body['size_level']]} Nothing was started; add --yes to start it anyway.",
