@@ -26,7 +26,9 @@ from src.voice.prompt import (
     warning_turn,
 )
 from src.voice.provider import (
+    END_CALL_TOOL,
     AudioOut,
+    FunctionCall,
     GoAway,
     InputTranscript,
     Interrupted,
@@ -36,6 +38,7 @@ from src.voice.provider import (
     ProviderSession,
     ProviderSessionConfig,
     ResumptionHandle,
+    ToolCall,
     TurnComplete,
     Usage,
     VoiceProvider,
@@ -99,19 +102,6 @@ class _Prepared:
     connect_timeout_s: float
 
 
-def _person_name(agent_id: str) -> str | None:
-    from src.repositories import agents_repo, users_repo
-
-    try:
-        agent = agents_repo().get_by_id(agent_id) or {}
-        owner = users_repo().get_by_id(agent.get("owner_user_id")) if agent.get("owner_user_id") else None
-    except Exception:
-        logger.warning("voice session: could not load the owner of agent %s", agent_id, exc_info=True)
-        return None
-    name = (owner or {}).get("name")
-    return str(name) if name else None
-
-
 class VoiceSession:
     GOODBYE_TIMEOUT_S = 10.0
     PLAYBACK_DRAIN_S = 5.0
@@ -149,6 +139,7 @@ class VoiceSession:
         self._last_connect_at = 0.0
         self._connected_at: float | None = None
         self._ended = False
+        self._saying_goodbye = False
         self._writes: set[asyncio.Future[None]] = set()
 
     @property
@@ -257,7 +248,6 @@ class VoiceSession:
         instruction = compose_voice_instruction(
             resolved_text=str(self._snapshot.get("instruction_text") or ""),
             agent_name=agent_name,
-            person_name=_person_name(str(self.call.get("agent_id"))),
             language=self.language,
         )
         config = voice_config()
@@ -350,6 +340,30 @@ class VoiceSession:
         elif isinstance(event, Usage):
             for key, value in event.tokens.items():
                 self._usage[key] = self._usage.get(key, 0) + int(value)
+        elif isinstance(event, ToolCall):
+            await self._on_tool_call(event)
+
+    async def _on_tool_call(self, event: ToolCall) -> None:
+        hang_up = False
+        for call in event.calls:
+            if call.name == END_CALL_TOOL:
+                hang_up = True
+                await self._answer_tool(call, {"result": "ok"})
+            else:
+                await self._answer_tool(call, {"error": "unknown_function"})
+        if hang_up:
+            await self.transport.end_turn()
+            await self._wait_played(self.PLAYBACK_DRAIN_S)
+            self.stop("ended", "allowance_exhausted" if self._saying_goodbye else "agent_hangup")
+
+    async def _answer_tool(self, call: FunctionCall, response: dict) -> None:
+        session = self._session
+        if session is None:
+            return
+        try:
+            await session.send_tool_response(call, response)
+        except Exception:
+            logger.warning("voice call %s: tool response not delivered", self.call_id, exc_info=True)
 
     async def _resume(self) -> bool:
         if self._handle is None or self._prepared is None:
@@ -455,6 +469,7 @@ class VoiceSession:
             logger.warning("voice call %s: text turn not delivered", self.call_id, exc_info=True)
 
     async def _goodbye(self) -> None:
+        self._saying_goodbye = True
         self._turn_completed.clear()
         await self._text_turn(goodbye_turn(self.language))
         with contextlib.suppress(TimeoutError):

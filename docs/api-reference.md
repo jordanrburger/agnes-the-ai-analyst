@@ -7739,8 +7739,11 @@ process, or draining). Closing the socket ends the call (`client_disconnected`).
 `GET /api/v1/voice/calls/current` — the caller's own ringing or connected call
 → `200 {call_id, agent_id, agent_slug, agent_name, channel, state, started_at,
 connected_at}` or `200 null`, so a reloaded page restores a phone call's
-presence. Live updates arrive as `{"type": "voice_call", ...}` frames on
-`/api/chat/status/stream`.
+presence. Live updates arrive as `{"type": "voice_call", call_id, agent_id,
+agent_slug, channel, state, connected_at, end_reason, chat_session_id, at}`
+frames on `/api/chat/status/stream`; a terminal frame carries the call's
+transcript conversation in `chat_session_id` when one was written. An agent
+that hangs up after its goodbye ends the call `ended` / `agent_hangup`.
 
 `POST /api/voice/twilio/incoming` — Twilio's voice webhook for an agent's
 number. Authenticated by `X-Twilio-Signature` over the instance's public URL

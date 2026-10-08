@@ -54,6 +54,8 @@
   var tick = null;
   var hideTimer = null;
   var pollTimer = null;
+  var restoring = false;
+  var pendingEnd = null;
 
   function readConfig() {
     if (config) return config;
@@ -100,18 +102,21 @@
     who.appendChild(name);
     who.appendChild(line);
     var acts = node('div', 'vc-acts');
-    var mute = button('cc-btn vc-mute', 'Mute', toggleMute);
+    var mute = button('vc-btn vc-mute', 'Mute', toggleMute);
     mute.setAttribute('aria-pressed', 'false');
-    var hang = button('cc-btn vc-hangup', 'Hang up', hangup);
-    var close = button('cc-btn vc-close', 'Close', dismiss);
+    var hang = button('vc-btn vc-hangup', 'Hang up', hangup);
+    var transcript = node('a', 'vc-btn vc-transcript', 'Open transcript');
+    transcript.hidden = true;
+    var close = button('vc-btn vc-close', 'Close', dismiss);
     acts.appendChild(mute);
     acts.appendChild(hang);
+    acts.appendChild(transcript);
     acts.appendChild(close);
     root.appendChild(dot);
     root.appendChild(who);
     root.appendChild(acts);
     document.body.appendChild(root);
-    ui = { root: root, name: name, status: status, timer: timer, mute: mute, hang: hang, close: close };
+    ui = { root: root, name: name, status: status, timer: timer, mute: mute, hang: hang, transcript: transcript, close: close };
     return ui;
   }
 
@@ -157,6 +162,9 @@
     u.mute.textContent = mine && view.muted ? 'Unmute' : 'Mute';
     u.mute.setAttribute('aria-pressed', mine && view.muted ? 'true' : 'false');
     u.hang.hidden = !live;
+    var transcriptId = view.phase === 'ended' ? view.transcriptId : null;
+    u.transcript.hidden = !transcriptId;
+    if (transcriptId) u.transcript.href = '/chat?session=' + encodeURIComponent(transcriptId);
     u.close.hidden = view.phase !== 'ended';
   }
 
@@ -178,6 +186,8 @@
 
   function scheduleHide() {
     clearHide();
+    var view = current();
+    if (view && view.transcriptId) return;
     hideTimer = window.setTimeout(dismiss, ENDED_HIDE_MS);
   }
 
@@ -577,9 +587,23 @@
     });
   }
 
+  function attachTranscript(frame) {
+    if (!frame.chat_session_id || !TERMINAL[frame.state]) return;
+    var view = current();
+    if (!view || view.callId !== frame.call_id) return;
+    view.transcriptId = frame.chat_session_id;
+    if (view.phase === 'ended') { clearHide(); update(); }
+  }
+
   function onPresence(ev) {
     var frame = (ev && ev.detail) || {};
     if (!frame.call_id) return;
+    var view = current();
+    if (restoring && TERMINAL[frame.state] && frame.channel !== 'browser' && (!view || view.callId !== frame.call_id)) {
+      pendingEnd = frame;
+      return;
+    }
+    attachTranscript(frame);
     if (frame.channel === 'browser') {
       if (C && C.callId === frame.call_id && TERMINAL[frame.state]) finish(C, endText(frame.state, frame.end_reason));
       return;
@@ -600,9 +624,31 @@
     });
   }
 
+  function applyPendingEnd() {
+    var frame = pendingEnd;
+    pendingEnd = null;
+    if (!frame) return;
+    var view = current();
+    if (view && view.callId === frame.call_id) { onPresence({ detail: frame }); return; }
+    if (view || !frame.chat_session_id) return;
+    presence = {
+      callId: frame.call_id,
+      channel: 'phone',
+      name: frame.agent_slug || 'Agent',
+      phase: 'ended',
+      endText: endText(frame.state, frame.end_reason),
+      transcriptId: frame.chat_session_id
+    };
+    update();
+  }
+
   function restore() {
+    restoring = true;
+    pendingEnd = null;
     return fetchCurrent().then(function (call) {
+      restoring = false;
       if (call) showPresence(call);
+      applyPendingEnd();
     });
   }
 
