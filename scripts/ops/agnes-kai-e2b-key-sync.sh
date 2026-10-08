@@ -72,8 +72,7 @@ write_block() {
 build_template() {
     [ "$KAI_SANDBOX_BACKEND" = "e2b" ] && [ -n "$KEY" ] || return 0
     say "building the E2B sandbox template (takes a few minutes)"
-    dc "$@" run --rm --no-deps -T -w /app/apps/kai-agent kai-agent npm run e2b:build:prod >/dev/null 2>&1 \
-        || say "WARN: the E2B sandbox template build failed; a sandbox turn answers 404 template not found until it succeeds"
+    dc "$@" run --rm --no-deps -T -w /app/apps/kai-agent kai-agent npm run e2b:build:prod >/dev/null 2>&1
 }
 
 KEY=""
@@ -100,7 +99,10 @@ case "$MODE" in
             exit 1
         fi
         write_block
-        build_template "$@"
+        if ! build_template "$@"; then
+            say "the E2B sandbox template build failed; the engine was not recreated — fix the cause and run apply again"
+            exit 1
+        fi
         dc "$@" up -d --no-deps --force-recreate kai-agent >/dev/null 2>&1 || { say "kai-agent failed to recreate"; exit 1; }
         if [ -n "$KEY" ]; then say "applied: the engine runs with the vault's E2B key"; else say "applied: no E2B key; the engine runs with a placeholder and E2B sandbox turns fail until a key is entered"; fi
         ;;

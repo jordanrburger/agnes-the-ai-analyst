@@ -1398,7 +1398,11 @@ engine image is pulled, so the template build above runs against it. After
 entering or changing the key, the operator applies it with
 `sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply` (or reboots the
 VM): it rebuilds the template when the backend is `e2b` and recreates only the
-engine container. The recreate interrupts the turns in flight: Docker stops the
+engine container. When that template build fails, `apply` exits 1 with
+`the E2B sandbox template build failed; the engine was not recreated — fix the
+cause and run apply again` and leaves the running engine untouched; the env
+file already holds the new key and domain, so a reboot would start the engine
+with them. The recreate interrupts the turns in flight: Docker stops the
 engine after 10 s, so a long turn ends without the engine's restart notice.
 The same panel holds the **E2B domain** (`kai.e2b_domain` in the writable
 instance config overlay, not the vault): the boot and `apply` write it as

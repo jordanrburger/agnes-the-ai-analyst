@@ -19,6 +19,9 @@ case "$*" in
     printf '%s' "$FAKE_KEY"
     exit "${FAKE_GET_RC:-0}"
     ;;
+  *"run "*"e2b:build:prod"*)
+    exit "${FAKE_BUILD_RC:-0}"
+    ;;
 esac
 exit "${FAKE_DC_RC:-0}"
 """
@@ -90,6 +93,20 @@ def test_apply_with_key_writes_block_builds_then_recreates(host):
     assert r.stdout == ""
     assert "e2b_abc" not in r.stderr
     assert "fake cli diagnostics" in r.stderr
+
+
+def test_apply_build_failure_skips_the_recreate_and_fails(host):
+    r = host("apply", key="e2b_buildfails1", FAKE_BUILD_RC="1")
+    assert r.returncode == 1
+    assert (
+        "agnes-kai-e2b-key-sync: the E2B sandbox template build failed; the engine was not recreated "
+        "— fix the cause and run apply again"
+    ) in r.stderr
+    assert "applied" not in r.stderr
+    assert "buildfails1" not in r.stderr + r.stdout
+    assert any("e2b:build:prod" in c for c in host.calls())
+    assert not any(" up " in f" {c} " for c in host.calls())
+    assert "E2B_API_KEY=e2b_buildfails1" in host.env_file.read_text()
 
 
 def test_apply_read_error_changes_nothing(host):
