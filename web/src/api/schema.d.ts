@@ -17174,6 +17174,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Linked Upload
+         * @description Download a reporter's file through the signed link its comment carried to support.
+         *
+         *     **No login, on purpose.** A file over the support transport's attachment
+         *     cap (3.5 MB) cannot cross as an attachment, so the copy of the comment
+         *     sent to the support tracker carries a link to it instead, and the person
+         *     who follows that link works in the tracker with no account on this
+         *     instance. A file mirrored into the tracker stays there indefinitely; a
+         *     link that expires 30 days after the comment was sent is less exposure
+         *     over time. The trade is that whoever holds a copied URL can download the
+         *     file until it expires. These guards bound that:
+         *
+         *     * the path carries an HMAC-SHA256 signature over this report, this upload
+         *       and the expiry, under a key derived only for these links from the
+         *       server's signing secret, compared in constant time and checked BEFORE
+         *       anything is read from the database;
+         *     * a bad signature, an expired link, a deleted upload and a missing file
+         *       all answer the same 404, so the route is no oracle for which ids exist;
+         *     * the file is always a download: ``Content-Disposition: attachment``,
+         *       ``application/octet-stream``, ``nosniff`` and a sandboxing CSP, so an
+         *       uploaded HTML or SVG never renders in this instance's origin;
+         *       ``Cache-Control: private, no-store``;
+         *     * no session is read or written, and every download is audit-logged with
+         *       the upload id (never the bytes).
+         */
+        get: operations["download_linked_upload_api_issue_file_links__issue_id___upload_id___expires___signature__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issues": {
         parameters: {
             query?: never;
@@ -36144,6 +36186,8 @@ export interface components {
              * Format: date-time
              */
             last_activity_at: string;
+            /** Max Upload Bytes */
+            max_upload_bytes: number;
             /**
              * Next Attempt At
              * Format: date-time
@@ -76365,6 +76409,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_linked_upload_api_issue_file_links__issue_id___upload_id___expires___signature__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+                upload_id: string;
+                expires: string;
+                signature: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
             };
             /** @description Validation Error */
             422: {

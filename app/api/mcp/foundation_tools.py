@@ -1192,18 +1192,6 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
-#: Every ``admin_*`` foundation tool — derived from the canonical list rather
-#: than written out again, so a NEW admin tool is hidden from non-admins the
-#: day it lands instead of leaking until someone remembers a second constant.
-#: Deriving from ``FOUNDATION_TOOL_NAMES`` (not from the live ``tools/list``
-#: by prefix) is also what keeps a passthrough tool an admin happens to expose
-#: as ``admin_something`` out of the hide-set: it is not a foundation tool, and
-#: its visibility is the passthrough grant filter's business.
-#:
-#: Scope note: this is the ``admin_*`` PREFIX family, not every admin-gated
-#: foundation tool. Some admin-gated tools deliberately branch on the caller's
-#: authority rather than refusing (``apply_semantic_model`` queues a non-admin's
-#: change for moderation), so "admin-gated" is not by itself a reason to hide.
 #: The `fact_*` tool names the 2026-09-22 vocabulary alignment retired, mapped
 #: to what replaced them. They stay REGISTERED — an LLM in a long-lived agent
 #: sandbox, a stored agent instruction, or a third-party MCP client may still
@@ -1225,7 +1213,40 @@ RETIRED_TOOL_NAMES: frozenset[str] = frozenset(RETIRED_TOOL_ALIASES)
 _RESERVED_TOOL_NAMES: frozenset[str] = frozenset(FOUNDATION_TOOL_NAMES) | RETIRED_TOOL_NAMES
 
 
-ADMIN_TOOL_NAMES: frozenset[str] = frozenset(n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_"))
+ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "activity",
+        "content_system_import_examples",
+        "contribute_skill",
+        "delete_contributed_skill",
+        "list_contributed_skills",
+        "design_system_import_examples",
+        "issue_queue_list",
+        "issue_resolve",
+        "issue_unlink_external",
+        "semantic_model_coverage",
+        "semantic_layer_health",
+        "semantic_model_coverage_tag",
+        "semantic_model_coverage_untag",
+        "mute_semantic_check",
+        "semantic_mutes_list",
+        "unmute_semantic_check",
+        "semantic_feedback_list",
+        "semantic_feedback_resolve",
+        "semantic_model_detach",
+        "semantic_model_reattach",
+        "semantic_model_link_package",
+        "semantic_model_unlink_package",
+        "semantic_source_list",
+        "semantic_source_add",
+        "semantic_source_remove",
+        "semantic_source_sync",
+    }
+)
+
+ADMIN_TOOL_NAMES: frozenset[str] = frozenset(
+    {n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_")} | ADMIN_GATED_TOOL_NAMES
+)
 
 CHAT_SESSION_TOOL_NAMES: frozenset[str] = frozenset({"remember"})
 
@@ -8931,7 +8952,7 @@ def register_foundation_tools(
         ``/export/markdown``), discuss it, then send ONE document comment —
         Markdown, up to 200 KB, and it may carry the complete suggested
         text. The author folds comments into a new version and marks them
-        addressed. Refused (409) once the artifact is ``status == "final"``.
+        addressed. Refused once the artifact is in the trash.
 
         Without ``quote`` this is a DOCUMENT comment. With ``quote`` it is a
         PASSAGE comment anchored W3C-``TextQuoteSelector`` style: ``quote``
@@ -10331,7 +10352,7 @@ def register_foundation_tools(
         """Reply to an existing comment thread (passage or document).
 
         Read the thread first (``artifact_comments``). Refused once the
-        artifact is ``status == "final"``.
+        artifact is in the trash.
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.
@@ -10860,10 +10881,14 @@ def register_foundation_tools(
     @tool(read_only=True)
     async def tool_docs(tool_name: str) -> dict:
         """Return the full reference documentation (docstring) for one registered MCP tool — arguments, return shape, and usage tips beyond the short description shown in the tool list."""
+        from app.api.mcp.tools_generator import current_admin_hidden_tool_names
+
+        hidden_names = current_admin_hidden_tool_names()
         doc = TOOL_DOCS.get(tool_name)
-        if doc is None:
-            known = ", ".join(sorted(TOOL_DOCS))
-            raise ValueError(f"Unknown tool {tool_name!r}. Valid tool names: {known}")
+        if doc is None or tool_name in hidden_names:
+            known = ", ".join(sorted(set(TOOL_DOCS) - hidden_names))
+            requested_name = "" if tool_name in hidden_names else f" {tool_name!r}"
+            raise ValueError(f"Unknown tool{requested_name}. Valid tool names: {known}")
         return {"tool": tool_name, "docs": doc}
 
     for _old_name, _new_name in RETIRED_TOOL_ALIASES.items():

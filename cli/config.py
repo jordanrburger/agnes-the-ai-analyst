@@ -51,9 +51,12 @@ def _config_dir() -> Path:
     return profile_config_dir(active_profile(), create=True)
 
 
+DEFAULT_SERVER_URL = "http://localhost:8000"
+
+
 def get_server_url() -> str:
     config = load_config()
-    return os.environ.get("AGNES_SERVER", config.get("server", "http://localhost:8000"))
+    return os.environ.get("AGNES_SERVER", config.get("server", DEFAULT_SERVER_URL))
 
 
 def resolve_server_url(explicit: Optional[str] = None) -> Optional[str]:

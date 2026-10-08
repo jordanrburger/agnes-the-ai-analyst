@@ -3259,6 +3259,7 @@ class TestIssueReportsSmoke:
         "POST /api/issues/{issue_id}/comments/{comment_id}/uploads",
         "GET /api/issues/{issue_id}/uploads/{upload_id}",
         "DELETE /api/issues/{issue_id}/uploads/{upload_id}",
+        "GET /api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}",
         "GET /api/admin/issues",
         "POST /api/admin/issues/{issue_id}/resolve",
         "POST /api/admin/issues/{issue_id}/unlink-external",
@@ -3271,6 +3272,11 @@ class TestIssueReportsSmoke:
             json={"title": title, "body": "smoke", "kind": "bug", "page_url": "/chat"},
             headers=_analyst_headers(s),
         )
+
+    def test_an_unsigned_file_link_is_404_on_either_backend(self, seeded_app_both):
+        r = seeded_app_both["client"].get(f"/api/issue-file-links/iss_x/u1/9999999999/{'0' * 64}")
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["error"] == "issue_not_found"
 
     def test_report_and_mine(self, seeded_app_both):
         s = seeded_app_both
