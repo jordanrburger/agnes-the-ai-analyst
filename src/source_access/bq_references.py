@@ -34,6 +34,11 @@ DRY_RUN_FAILED_HINT = (
     "BigQuery tables read as each person. Fix the statement and retry."
 )
 
+SERVICE_ACCOUNT_FORBIDDEN_HINT = (
+    "Agnes's service account is not allowed to read a table this statement references in BigQuery. An admin has to "
+    "grant the service account read access to that table, or switch the table to read as each person (passthrough)."
+)
+
 INFORMATION_SCHEMA_HINT = (
     "BigQuery's INFORMATION_SCHEMA views and dataset metadata tables (__TABLES__, __TABLES_SUMMARY__) show other "
     "people's statements and metadata, so Agnes does not read them under the service identity while some BigQuery "
@@ -657,6 +662,13 @@ def _dry_run_refusal(user: Any, exc: Exception) -> SourceAccessRefusal:
             "passthrough_path_unsupported",
             hint=DRY_RUN_FAILED_HINT,
             status_code=400,
+            user_id=acting_user_id(user),
+            bigquery_error=str(exc.message)[:1000],
+        )
+    if isinstance(exc, BqAccessError) and exc.kind == "bq_forbidden":
+        return SourceAccessRefusal(
+            "passthrough_path_unsupported",
+            hint=SERVICE_ACCOUNT_FORBIDDEN_HINT,
             user_id=acting_user_id(user),
             bigquery_error=str(exc.message)[:1000],
         )
