@@ -206,11 +206,18 @@ def _authorize_call(
 
 
 def _redacted_error_body(result: Any, pii_fields: List[str]) -> str:
-    if result.data is None:
-        return ""
+    import json
+
     from app.api.mcp_policy import redact_response
 
-    redacted, _ = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
+    scrubbed = result.error_text if result.error_text is not None else result.text
+    try:
+        data = json.loads(scrubbed)
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(data, (dict, list)):
+        return ""
+    redacted, _ = redact_response(text=scrubbed, data=data, pii_fields=pii_fields)
     return redacted
 
 
