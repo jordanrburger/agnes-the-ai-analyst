@@ -1,5 +1,5 @@
 import { Alert, Button, Table, TextInput, ToggleGroup } from '@keboola/design'
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import './patterns.css'
 
 export type RowValues = Readonly<Record<string, string>>
@@ -40,6 +40,7 @@ export interface EditableRowsProps<R> {
   busyLabel?: string
   empty?: ReactNode
   onSubmit: (entries: EditableRowEntry<R>[]) => Promise<unknown>
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 type CellErrors = Record<string, Record<string, string>>
@@ -65,6 +66,27 @@ function errorsOf<R>(
   return errors
 }
 
+function submitted<R>(columns: EditableColumn[], entries: EditableRowEntry<R>[]) {
+  return entries.map(({ row, values }) => ({
+    row,
+    values: Object.fromEntries(
+      columns.map((column) => [
+        column.id,
+        isEnabled(column, values) ? (values[column.id] ?? '') : '',
+      ]),
+    ),
+  }))
+}
+
+function useReportDirty(dirty: boolean, onDirtyChange: ((dirty: boolean) => void) | undefined) {
+  const report = useRef(onDirtyChange)
+  report.current = onDirtyChange
+  useEffect(() => {
+    report.current?.(dirty)
+  }, [dirty])
+  useEffect(() => () => report.current?.(false), [])
+}
+
 function errorCount(errors: CellErrors): number {
   return Object.values(errors).reduce((sum, row) => sum + Object.keys(row).length, 0)
 }
@@ -85,14 +107,27 @@ export function EditableRows<R>({
   busyLabel,
   empty,
   onSubmit,
+  onDirtyChange,
 }: EditableRowsProps<R>) {
   const idPrefix = useId()
   const [edits, setEdits] = useState<Readonly<Record<string, RowValues>>>({})
   const [errors, setErrors] = useState<CellErrors | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  if (rows.length === 0) return <>{empty}</>
+  const [shownRows, setShownRows] = useState(rows)
+  if (shownRows !== rows) {
+    setShownRows(rows)
+    setEdits({})
+    setErrors(null)
+    setSubmitError(null)
+  }
   const entries = rows.map((row) => ({ row, values: edits[rowKey(row)] ?? initial(row) }))
+  const dirty = entries.some(({ row, values }) => {
+    const start = initial(row)
+    return columns.some((column) => (values[column.id] ?? '') !== (start[column.id] ?? ''))
+  })
+  useReportDirty(dirty, onDirtyChange)
+  if (rows.length === 0) return <>{empty}</>
   const shown = errors && errorsOf(columns, entries, rowKey)
   const setCell = (row: R, values: RowValues, column: string, value: string) => {
     setEdits((prev) => ({ ...prev, [rowKey(row)]: { ...values, [column]: value } }))
@@ -105,8 +140,7 @@ export function EditableRows<R>({
     if (errorCount(found) > 0) return
     setBusy(true)
     try {
-      await onSubmit(entries)
-      setEdits({})
+      await onSubmit(submitted(columns, entries))
       setErrors(null)
     } catch (error) {
       setSubmitError(message(error))

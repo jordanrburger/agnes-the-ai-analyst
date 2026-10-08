@@ -101,14 +101,17 @@ function McpSourcePage({ query, onSaveSecret, onSaveTools }: McpSourcePageProps)
           id: 'secret',
           title: 'Vault secret',
           meta: 'Sent as the bearer token on every call to this source.',
-          body: forms.body({
-            id: 'secret',
-            title: 'Vault secret',
-            fields: [{ kind: 'secret', name: 'secret', label: 'Secret', state: 'set' }],
-            values: { secret: null },
-            submitLabel: 'Set or rotate',
-            onSubmit: onSaveSecret,
-          }),
+          body: forms.body(
+            {
+              id: 'secret',
+              title: 'Vault secret',
+              fields: [{ kind: 'secret', name: 'secret', label: 'Secret', state: 'set' }],
+              values: { secret: null },
+              submitLabel: 'Set or rotate',
+              onSubmit: onSaveSecret,
+            },
+            source.name,
+          ),
         },
         {
           id: 'discover',
@@ -139,6 +142,7 @@ function McpSourcePage({ query, onSaveSecret, onSaveTools }: McpSourcePageProps)
               busyLabel="Saving…"
               empty={<StateView state="empty" message="The server offers no tools." />}
               onSubmit={onSaveTools}
+              onDirtyChange={(dirty) => forms.onDirtyChange('discover', dirty)}
             />
           ),
         },

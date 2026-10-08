@@ -462,13 +462,19 @@ A detail page whose record carries a short form (rotate a secret, enter an
 OAuth client) and a table edited row by row (the tools an MCP server offers,
 each with a mode, an exposed name and a schedule) composes both inside
 `DetailPage` sections. `useFormSections()` from `patterns/FormPage` returns
-`body(section)`, the same form a `FormPage` section renders, without its card,
-and `guard`, the one leave warning for every form it rendered; pass `guard` as
-the archetype's children. `EditableRows` from the barrel takes `rows`,
+`body(section, recordKey)`, the same form a `FormPage` section renders, without
+its card and keyed by the record so a route reused for another record starts
+over, `guard`, the one leave warning for every form it rendered, and
+`onDirtyChange(id, dirty)` for another editor on the page; pass `guard` as the
+archetype's children. `EditableRows` from the barrel takes `rows`,
 `rowKey`, `rowLabel` (named in every cell's accessible label), a `describe`
 column, `columns` of kind `choice` (a DS `ToggleGroup`) or `text` (a DS
 `TextInput`), `initial(row)` and `onSubmit(entries)`. A cell whose
-`enabledWhen` is false is disabled, blank and never validated. A text column's
+`enabledWhen` is false is disabled, blank, never validated and sent as an
+empty string. Edits live until `rows` changes, so a successful save keeps them
+on screen until the refetched rows arrive, and another record's rows start
+clean; pass the query's array, not one rebuilt on every render. Its
+`onDirtyChange` joins the table to the page's leave warning. A text column's
 `validate(value, values, all)` sees every row, so a duplicate name across rows
 is caught before saving; the first Save shows each error under its cell and a
 count above the button, and later edits re-validate live. A rejected
