@@ -9,7 +9,7 @@ requires: notifications
 Your [Inbox](/inbox) holds your notifications in two tabs:
 
 - **Needs you** is work waiting on you: someone asked for access to an artifact you own, a scheduled agent failed or is asking you something, an artifact you own is about to expire, live data on your artifact is held for review, and, if you are an admin, the admin queues. An item stays here until the work is done, even after you have read it.
-- **Updates** is everything that asks nothing of you: mentions, shares, support replies to problems you reported, store verdicts, Agent Wallet notices and work that has already been handled. A handled item sits at the time it was handled.
+- **Updates** is everything that asks nothing of you: mentions, shares, support replies to problems you reported, a SharePoint folder reindex you started that finished or failed, store verdicts, Agent Wallet notices and work that has already been handled. A handled item sits at the time it was handled.
 
 Each tab shows its count: how many things need you, and how many updates you have not read. Both tabs are one list, newest first.
 
@@ -113,7 +113,7 @@ To stop the Corporate Memory notification, turn off `notify_on_new_items` in the
 
 ## What you get, and for how long
 
-Your Inbox keeps notifications for 90 days. You see only your own; nobody else, including admins, can read your notifications. Sync completions are not kept here.
+Your Inbox keeps notifications for 90 days. You see only your own; nobody else, including admins, can read your notifications. The background sync's own runs are not kept here; a folder reindex you started yourself is, when it finishes or fails.
 
 You still get the same messages by email, Telegram or Slack where your instance sends them. The Inbox is the copy that stays in {{ brand }}, so nothing is lost when you are offline or have no chat linked.
 
