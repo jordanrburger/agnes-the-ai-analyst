@@ -279,8 +279,10 @@ closes the existing one, whatever happens. If the agent is still working on an e
 message in that conversation, the command says so and exits without sending.
 
 **When an agent cannot be found.** If `agnes chat <slug>` or `agnes agent ask <slug>`
-answers `agent_not_found`, the agent may not exist, or you may not have access to it or
-to chat. If you expected it to be available, ask your admin to check your access.
+answers `agent_not_found`, the agent may not exist, or you may not have access to it.
+If it answers `chat_access_denied`, your account cannot use chat, so no agent can be
+started for you. In either case, if you expected it to work, ask your admin to check
+your access.
 
 **Runs that wait too long are not started.** A background run, a scheduled run or a
 triggered run waits in a queue until the server has room for it. If it is still waiting

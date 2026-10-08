@@ -110,16 +110,22 @@ def test_ui_hscroll_config_has_defaults_and_env_overrides(config) -> None:
         config(AGNES_RC_UI_HSCROLL_OFFENDERS="1.5")
 
 
+def _no_browser(reason: str) -> None:
+    if os.environ.get("AGNES_REQUIRE_BROWSER"):
+        pytest.fail(f"{reason} (AGNES_REQUIRE_BROWSER is set)")
+    pytest.skip(reason)
+
+
 @pytest.fixture(scope="module")
 def chromium():
     if not PLAYWRIGHT_AVAILABLE:
-        pytest.skip("playwright not installed")
+        _no_browser("playwright not installed")
     pw = sync_playwright().start()
     try:
         launched = pw.chromium.launch(executable_path=os.environ.get("AGNES_E2E_UI_CHROMIUM") or None)
     except PlaywrightError as exc:
         pw.stop()
-        pytest.skip(f"chromium not available: {exc}")
+        _no_browser(f"chromium not available: {exc}")
     yield launched
     launched.close()
     pw.stop()

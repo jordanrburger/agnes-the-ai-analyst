@@ -98,24 +98,20 @@ def test_the_agent_wallet_skill_is_gated_on_the_wallet_switch(monkeypatch):
     assert not skill_disabled_on_this_instance("agent-wallet")
 
 
-def test_the_scaffold_path_is_absolute_and_says_where_it_is_not():
-    """Watched live: "sibling of this skill's session workspace" was read as a
-    path relative to the skill directory. The agent ran `ls` against
-    `.claude/skills/agnes-data-apps-extras/scaffolds/` three times, then `find`
-    (refused by the egress/enumeration hook) and `Read` (EISDIR), and never
-    tried `/work/scaffolds/` — where the scaffolds actually are, symlinked in
-    by WORKSPACE_LINK_ENTRIES. The run stalled there.
+def test_the_scaffold_ships_inside_the_skill_directory_and_no_path_is_provider_specific():
+    plugin = Path("src/_builtin_marketplace/plugins/data-app-builder")
+    skill_dir = plugin / "skills" / "agnes-data-apps-extras"
+    assert (skill_dir / "scaffolds" / "nodejs-dashboard" / "package.json").is_file()
+    assert "scaffolds/nodejs-dashboard/" in (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    for path in [skill_dir / "SKILL.md", *sorted((skill_dir / "references").glob("*.md"))]:
+        assert "/work/" not in path.read_text(encoding="utf-8"), path
+    assert not Path("app/initial_workspace_default/scaffolds").exists()
+    assert not Path("app/initial_workspace_default/.claude/skills/agnes-data-apps-extras").exists()
 
-    A relative path in a skill is read relative to whatever the reader thinks
-    "here" is. This one is absolute, and says out loud where it is NOT.
-    """
-    skill = Path("app/initial_workspace_default/.claude/skills/agnes-data-apps-extras/SKILL.md")
-    body = skill.read_text(encoding="utf-8")
-    assert "/work/scaffolds/nodejs-dashboard/" in body, "the scaffold path must be absolute"
-    assert "not** inside this skill" in body, "say where it is not — that is the misread that happened"
-    # And the thing it points at has to exist, or the absolute path is just a
-    # more confident way to be wrong.
-    assert Path("app/initial_workspace_default/scaffolds/nodejs-dashboard").is_dir()
+
+def test_the_data_app_create_description_names_no_provider_specific_path():
+    for path in ("app/api/mcp/foundation_tools.py", "cli/mcp/server.py"):
+        assert "/work/scaffolds" not in Path(path).read_text(encoding="utf-8"), path
 
 
 def test_scaffolds_are_linked_into_the_session_workspace():

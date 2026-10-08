@@ -46,44 +46,53 @@ commit yet (created, never seeded), complete step 2 before step 3 —
 `data_app_create_draft` refuses a repo without `main`
 (`parent_has_no_main`). Otherwise, if it has no open draft, start at step 3.
 
-## 0b. Cloning the repo: use the relay, not the credential URL
+## 0b. Cloning the repo: relay when there is one, credential otherwise
 
-From a chat sandbox, clone and push through the **relay**:
+Check `echo "$AGNES_SERVER_BASE"`.
+
+**Set** (container sandbox): clone and push through the relay. No credential
+goes in the URL; the relay attaches one server-side.
 
     git clone "$AGNES_SERVER_BASE/data-apps.git/<slug>" app-repo
 
-where `$AGNES_SERVER_BASE` is the loopback origin the `agnes` CLI already
-talks to (`http://127.0.0.1:<port>`) — the host part of `AGNES_SERVER`,
-without its `/agnes-api` path. No credential goes in that URL and none is
-needed: the relay attaches one server-side, which is the whole reason it
-exists.
-
-The relay's **port changes every time the runner starts**, so a URL recorded
-in `.git/config` goes stale the moment a paused sandbox resumes — the clone
-worked, and the next `git push` fails to connect. Re-point the remote from
-the environment before pushing, rather than trusting what the clone wrote:
+The relay's port changes every time the runner starts, so before pushing
+re-point the remote from the environment instead of trusting what the clone
+recorded:
 
     git -C app-repo remote set-url origin "$AGNES_SERVER_BASE/data-apps.git/<slug>"
 
-`$AGNES_SERVER_BASE` is re-exported by every runner start, so it is always
-the live one.
+In that sandbox do **not** use the URL from `data_app_git_credential(slug)`: it
+points at the deployment's public host, which the egress allowlist blocks.
 
-Do **not** use the URL from `data_app_git_credential(slug)` here. That one
-carries an embedded token and points at the deployment's public host, which
-a sandbox cannot reach — its egress allowlist admits loopback, Anthropic and
-GitHub, nothing else. It is for an analyst laptop or an MCP client, not for
-you. Reaching for it inside the sandbox is what a run does right before it
-stalls, having tried the hostname, then the IP, then the sandbox bypass.
+**Empty** (engine sandbox, no relay): call `data_app_git_credential(slug)` and
+clone and push with the URL it returns. That URL embeds a token, so never
+print it, paste it into a reply, or write it to a file in the repo; use it
+only as the argument of the `git` command.
+
+## 0c. Keboola tool steps in `dataapp-development` map to `data_app_*`
+
+`dataapp-development` is written for the Keboola platform. In Agnes do the same
+steps with these tools and never call a Keboola tool:
+
+| Keboola step | Agnes tool |
+|---|---|
+| `modify_python_js_data_app` with an empty id (create) | `data_app_create` |
+| `modify_python_js_data_app` with `parent_configuration_id` (draft) | `data_app_create_draft` |
+| `create_python_js_data_app_git_credential` | `data_app_git_credential` (section 0b) |
+| `deploy_data_app` | `data_app_deploy` (`mode="dev"` for a draft) |
+| app logs | `data_app_logs` |
+| delete a draft | `data_app_delete_draft` |
+
+Where the general skill says to create a second app, create a draft instead.
 
 ## 1. Scaffold-first, custom-code-second
 
-Never start from a blank repo. `cp -R` the baked scaffold at
-**`/work/scaffolds/nodejs-dashboard/`** — an absolute path, at the session
-workspace root. It is **not** inside this skill's own directory: watched
-live, "sibling of this skill's session workspace" was read as a path
-relative to the skill, and three `ls`/`cp` attempts against
-`.claude/skills/agnes-data-apps-extras/scaffolds/` all failed with "No such
-file or directory" before the run stalled. Copy it into the app's managed
+Never start from a blank repo. `cp -R` the baked scaffold, which lives in
+this skill's own directory at **`scaffolds/nodejs-dashboard/`** — the
+directory that holds this `SKILL.md`, whose location the harness reports
+when the skill loads. Resolve it from there rather than from a guessed
+absolute path: the skill lands in a different place in each sandbox.
+Copy it into the app's managed
 repo **before** writing a single line of real code,
 then immediately call `data_app_deploy(draft_slug, mode="dev")`. This boots
 the container and warms `npm install` while you write the real

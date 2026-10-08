@@ -4368,8 +4368,6 @@ KNOWN_UNTESTED = {
     # covered by tests/test_skill_contribution.py and
     # tests/test_admin_contributed_skills_api.py; not duplicated in this smoke sweep.
     "GET /admin/contribute-skill",
-    "POST /admin/contribute-skill",
-    "POST /admin/contribute-skill/{name}/delete",
     "GET /api/admin/contributed-skills",
     "POST /api/admin/contributed-skills",
     "DELETE /api/admin/contributed-skills/{name}",
@@ -4722,7 +4720,6 @@ KNOWN_UNTESTED = {
     # Unified My Stack page (rail-layout IA, #896) — rendering covered by
     # tests/test_ui_layout_theme.py::TestRailOptIn.
     "GET /stack",
-    "GET /store/examples",
     "GET /store/new",
     "GET /webhooks/jira/health",
     # Auth flows — web form endpoints

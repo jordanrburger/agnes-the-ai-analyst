@@ -1,12 +1,10 @@
 """Shared foundation-tool registry for Agnes MCP servers.
 
 The SSE MCP server (``app/api/mcp_http.py``) and the Streamable-HTTP MCP
-server (``app/api/mcp_streamable.py``) each expose the same 24 server-side
+server (``app/api/mcp_streamable.py``) each expose the same server-side
 tools — catalog/schema/query, Collections, knowledge search, skills, stack
 subscription, store, and admin surfaces — but authenticate callers through
-different mechanisms (PAT context var vs. OAuth access token). Historically
-each transport hand-duplicated the ``@mcp.tool()`` definitions, and the
-duplicates drifted: the streamable transport silently lost 18 of 24 tools.
+different mechanisms (PAT context var vs. OAuth access token).
 
 This module is the single source of truth. ``register_foundation_tools``
 registers every tool onto a caller-supplied ``FastMCP`` instance, parameterized
@@ -7515,7 +7513,7 @@ def register_foundation_tools(
 
         The app is created empty. Seed it before deploying: clone the repo with
         `data_app_git_credential`, copy the baked scaffold from
-        `/work/scaffolds/nodejs-dashboard/`, push to `main`, then
+        `scaffolds/nodejs-dashboard/` inside the `agnes-data-apps-extras` skill directory, push to `main`, then
         `data_app_create_draft` and `data_app_deploy(draft_slug, mode="dev")`
         — every dev deploy needs a draft, the very first included
         (`dev_requires_draft` otherwise). A prod deploy of a brand-new app
