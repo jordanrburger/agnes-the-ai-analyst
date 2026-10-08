@@ -3740,7 +3740,7 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
 # still carry none of it.
 # ---------------------------------------------------------------------------
 
-_SEMANTIC_LAYER_TABS = ("datasets", "metrics", "constraints", "relationships", "glossary")
+from app.services.semantic_model_overview import SEMANTIC_LAYER_TABS as _SEMANTIC_LAYER_TABS  # noqa: E402
 
 
 def _semantic_layer_tab_label(tab: str) -> str:
@@ -4406,102 +4406,18 @@ async def semantic_layer_detail(
     name>``) — a plain case-insensitive substring match scoped to whichever
     tab is active, not a new search endpoint.
     """
-    from app.web.semantic_layer_view import (
-        agnes_extension_payload,
-        is_imported,
-        model_constraints,
-        model_glossary,
-        model_of,
-        object_counts,
-        source_label,
-        warehouse_only_metric_count,
+    from app.services.semantic_model_overview import (
+        SemanticModelNotFound,
+        compute_overview_view,
+        overview_header_context,
     )
-    from src.repositories import use_pg
 
-    row = _readable_model_for_link(slug, model_id, user, conn)
-    if row is None:
+    try:
+        view = compute_overview_view(slug, tab=tab, q=q, model_id=model_id, user=user, conn=conn)
+    except SemanticModelNotFound:
         raise HTTPException(status_code=404, detail=f"Semantic model '{slug}' not found")
 
-    active_tab = tab if tab in _SEMANTIC_LAYER_TABS else "datasets"
-    model = model_of(row)
-
-    datasets = [d for d in model.get("datasets") or [] if isinstance(d, dict)]
-    metrics = [m for m in model.get("metrics") or [] if isinstance(m, dict)]
-    constraints = model_constraints(model)
-    relationships = [r for r in model.get("relationships") or [] if isinstance(r, dict)]
-    glossary = model_glossary(model)
-
-    needle = q.strip().lower()
-    if needle:
-        if active_tab == "datasets":
-            datasets = [d for d in datasets if needle in str(d.get("name") or "").lower()]
-        elif active_tab == "metrics":
-            # A metric's Agnes payload binds it to a dataset by that dataset's
-            # source id, not its friendly name (the Keboola metastore adapter
-            # stores the raw tableId there — connectors/keboola/semantic_ossie.py).
-            # The per-dataset cross-link and the search box both pass the
-            # friendly `name`, so resolve name → source: a needle that names a
-            # dataset also matches every metric bound to that dataset's source.
-            # Read the binding through the view's `agnes_extension_payload`,
-            # which casefolds the vendor tag like the query validator, the
-            # projector and the rest of this browse module — so any casing of
-            # the `agnes`/`AGNES` tag resolves (Devin #1398).
-            def _metric_dataset(m: dict) -> str:
-                return str(agnes_extension_payload(m).get("dataset") or "").lower()
-
-            _needle_dataset_sources = {
-                str(d.get("source") or "").lower()
-                for d in datasets
-                if needle in str(d.get("name") or "").lower() or needle in str(d.get("source") or "").lower()
-            }
-            _needle_dataset_sources.discard("")
-            metrics = [
-                m
-                for m in metrics
-                if needle in str(m.get("name") or "").lower()
-                or needle in _metric_dataset(m)
-                or _metric_dataset(m) in _needle_dataset_sources
-            ]
-        elif active_tab == "constraints":
-            # Match the constraint's own name (the first, linked column) as well
-            # as the metrics it applies to. `metrics` rides the opaque Agnes
-            # custom_extensions payload the Ossie schema does not validate, so a
-            # non-string element must be coerced, not `" ".join`ed into a 500.
-            constraints = [
-                c
-                for c in constraints
-                if needle in str(c.get("name") or "").lower()
-                or needle in " ".join(str(m) for m in (c.get("metrics") or [])).lower()
-            ]
-        elif active_tab == "relationships":
-            relationships = [
-                r
-                for r in relationships
-                if needle in str(r.get("name") or "").lower()
-                or needle in str(r.get("from") or "").lower()
-                or needle in str(r.get("to") or "").lower()
-            ]
-        elif active_tab == "glossary":
-            glossary = [g for g in glossary if needle in str(g.get("term") or "").lower()]
-
-    # A relationship's from/to name a dataset, but the Ossie schema validates
-    # only that they are strings — and `model_of` may aggregate models whose
-    # relationships reference a dataset declared in a sibling. So resolve each
-    # side against the document's dataset names (case-insensitively, matching
-    # find_object) and let the template link only the resolvable ones; an
-    # undeclared side renders as plain text instead of a link that 404s, the
-    # same guard the object-detail page already applies (Devin #1398).
-    _dataset_names_cf = {
-        str(d.get("name") or "").casefold() for d in (model.get("datasets") or []) if isinstance(d, dict)
-    }
-    relationships = [
-        {
-            **r,
-            "from_linkable": str(r.get("from") or "").casefold() in _dataset_names_cf,
-            "to_linkable": str(r.get("to") or "").casefold() in _dataset_names_cf,
-        }
-        for r in relationships
-    ]
+    active_tab = view.active_tab
 
     #: The validated session id behind `chat_return`, for the in-page links
     #: below — `_chat_return` builds the href, this is the id it accepted.
@@ -4534,52 +4450,15 @@ async def semantic_layer_detail(
         request,
         user=user,
         slug=slug,
-        model_name=row.get("name") or model.get("name") or slug,
-        model_description=row.get("description") or model.get("description"),
-        source=row.get("source"),
-        source_label=source_label(row.get("source")),
-        is_imported=is_imported(row.get("source")),
-        # F3: detach/re-attach toolbar. `.get()` — these columns don't exist
-        # on a DuckDB-backed instance (A3 ratchet), so every row reads back
-        # as "synced" there, which is the correct fail-quiet UI state (the
-        # detach/reattach endpoints themselves 501 on that backend).
-        sync_mode=row.get("sync_mode") or "synced",
-        detached_at=row.get("detached_at"),
-        source_missing_since=row.get("source_missing_since"),
-        # NULL source_content_hash means no sync has run since detach yet —
-        # "unknown", not "changed" (a bare `!=` would misreport that).
-        source_changed_since_detach=row.get("source_content_hash") is not None
-        and row.get("source_content_hash") != row.get("detach_base_hash"),
-        status=row.get("status"),
-        validation_errors=row.get("validation_errors") or [],
-        pg_backend=use_pg(),
+        **overview_header_context(view, slug),
         active_tab=active_tab,
         tabs=tabs,
         q=q,
-        datasets=datasets,
-        metrics=metrics,
-        constraints=constraints,
-        relationships=relationships,
-        glossary=glossary,
-        counts=object_counts(model),
-        warehouse_only_metric_count=warehouse_only_metric_count(model),
-        # The ACTUAL resolved row's id (never the raw `model_id` query
-        # param — an empty pin resolves through `_readable_model_by_slug`
-        # instead, and this must still name that row). Detach/reattach POST
-        # a `model_ref` that `_resolve_model` (app/api/semantic_models.py)
-        # accepts as either an id or a slug; a slug-only request on a
-        # duplicate-slug model can mutate the newest same-slug row instead
-        # of the one on screen (Devin Review on #2467). Passing the id here
-        # closes that for the toolbar.
-        resolved_model_id=row.get("id"),
-        # The RAW query param, for every other in-page link (object rows,
-        # cross-links, the filter form, the filter chip's clear link). Devin
-        # review on #2534 closed the broader "every cross-link on this page
-        # loses the pin" finding this comment used to defer: additive only
-        # — a page reached without a pin keeps building plain links, since
-        # there is nothing to preserve — never invented from
-        # `resolved_model_id`, which is always set and would otherwise pin
-        # EVERY link even where the slug already identifies one row.
+        datasets=view.datasets,
+        metrics=view.metrics,
+        constraints=view.constraints,
+        relationships=view.relationships,
+        glossary=view.glossary,
         model_id=model_id,
     )
     # F3: the detach/re-attach toolbar buttons POST via fetch(). Their
@@ -5134,6 +5013,11 @@ def library_detail(
 
     cf_repo = corpus_files_repo()
     q_norm = (q or "").strip() or None
+    from app.api.collection_folder_reindex import folder_link_target, folder_reindex_panel
+
+    folder_link = folder_link_target(col["id"], q_norm, user)
+    if folder_link is not None and folder_link.path is not None:
+        q_norm = folder_link.path
     status_norm = (status or "").strip() or None
 
     # The collection's TRUE size, ignoring `q`/`status` — this is what drives
@@ -5274,15 +5158,14 @@ def library_detail(
         "facts_page": facts_page_clamped,
     }
 
-    from app.api.collection_folder_reindex import folder_reindex_panel
-
     ctx = _build_context(
         request,
         user=user,
         conn=conn,
         is_admin=is_admin,
         collection=col,
-        folder_reindex=folder_reindex_panel(col["id"], q_norm),
+        folder_reindex=folder_reindex_panel(col["id"], q_norm, folder_link),
+        folder_link_refused=folder_link is not None and folder_link.path is None,
         files=files,
         files_total=files_total,
         files_total_all=files_total_all,

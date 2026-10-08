@@ -21274,6 +21274,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/semantic-models/{slug}/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Semantic Model Overview
+         * @description One semantic model's browse view, the same computation the Jinja route renders, as JSON.
+         *
+         *     ``tab`` selects which object list ``q`` narrows (case-insensitive substring); counts
+         *     always cover the whole model. ``model_id`` pins the row when a slug resolves to several.
+         */
+        get: operations["get_semantic_model_overview_api_semantic_models__slug__overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings": {
         parameters: {
             query?: never;
@@ -35857,6 +35880,8 @@ export interface components {
             files_in_folder: number;
             /** Job Id */
             job_id: string;
+            /** Path */
+            path: string;
             /** Size Level */
             size_level: ("notice" | "warning") | null;
             /**
@@ -35872,8 +35897,10 @@ export interface components {
              * @default false
              */
             confirm_large: boolean;
+            /** Link */
+            link?: string | null;
             /** Path */
-            path: string;
+            path?: string | null;
         };
         /** FolderReindexStatus */
         FolderReindexStatus: {
@@ -41987,6 +42014,57 @@ export interface components {
              */
             name: string;
         };
+        /** SemanticModelOverview */
+        SemanticModelOverview: {
+            /**
+             * Active Tab
+             * @enum {string}
+             */
+            active_tab: "datasets" | "metrics" | "constraints" | "relationships" | "glossary";
+            /** Constraints */
+            constraints: components["schemas"]["SemanticOverviewConstraint"][];
+            counts: components["schemas"]["SemanticOverviewCounts"];
+            /** Datasets */
+            datasets: components["schemas"]["SemanticOverviewDataset"][];
+            /** Description */
+            description?: string | null;
+            /** Detach Available */
+            detach_available: boolean;
+            /** Detached At */
+            detached_at?: string | null;
+            /** Glossary */
+            glossary: components["schemas"]["SemanticOverviewGlossaryTerm"][];
+            /** Is Imported */
+            is_imported: boolean;
+            /** Metrics */
+            metrics: components["schemas"]["SemanticOverviewMetric"][];
+            /** Model Id */
+            model_id?: string | null;
+            /** Model Name */
+            model_name: string;
+            /** Q */
+            q: string;
+            /** Relationships */
+            relationships: components["schemas"]["SemanticOverviewRelationship"][];
+            /** Slug */
+            slug: string;
+            /** Source */
+            source?: string | null;
+            /** Source Changed Since Detach */
+            source_changed_since_detach: boolean;
+            /** Source Label */
+            source_label: string;
+            /** Source Missing Since */
+            source_missing_since?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Sync Mode */
+            sync_mode: string;
+            /** Validation Errors */
+            validation_errors: unknown[];
+            /** Warehouse Only Metric Count */
+            warehouse_only_metric_count: number;
+        };
         /** SemanticModelPackageIds */
         SemanticModelPackageIds: {
             /** Package Ids */
@@ -42047,6 +42125,80 @@ export interface components {
             source_ref?: string | null;
             /** Sync Mode */
             sync_mode: string;
+        };
+        /** SemanticOverviewConstraint */
+        SemanticOverviewConstraint: {
+            /** Constraint Type */
+            constraint_type?: string | null;
+            /** Metrics */
+            metrics: string[];
+            /** Name */
+            name: string;
+            /** Rule */
+            rule: string;
+            /** Severity */
+            severity: string;
+        };
+        /** SemanticOverviewCounts */
+        SemanticOverviewCounts: {
+            /** Constraints */
+            constraints: number;
+            /** Datasets */
+            datasets: number;
+            /** Glossary */
+            glossary: number;
+            /** Metrics */
+            metrics: number;
+            /** Relationships */
+            relationships: number;
+        };
+        /** SemanticOverviewDataset */
+        SemanticOverviewDataset: {
+            /** Description */
+            description?: string | null;
+            /** Field Count */
+            field_count: number;
+            /** Name */
+            name: string;
+            /** Source */
+            source?: string | null;
+        };
+        /** SemanticOverviewGlossaryTerm */
+        SemanticOverviewGlossaryTerm: {
+            /** Definition */
+            definition?: string | null;
+            /** See Also */
+            see_also: string[];
+            /** Term */
+            term: string;
+        };
+        /** SemanticOverviewMetric */
+        SemanticOverviewMetric: {
+            /** Dataset */
+            dataset?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Dialects */
+            dialects: string[];
+            /** Name */
+            name: string;
+        };
+        /** SemanticOverviewRelationship */
+        SemanticOverviewRelationship: {
+            /** From Columns */
+            from_columns: string[];
+            /** From Linkable */
+            from_linkable: boolean;
+            /** From Name */
+            from_name: string;
+            /** Name */
+            name: string;
+            /** To Columns */
+            to_columns: string[];
+            /** To Linkable */
+            to_linkable: boolean;
+            /** To Name */
+            to_name: string;
         };
         /** SemanticQueryValidate */
         SemanticQueryValidate: {
@@ -75161,7 +75313,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description an agent or co-session principal cannot request a folder reindex yet */
+            /** @description a principal other than a user or an agent, such as a co-session, cannot request a folder reindex */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -86057,6 +86209,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SemanticObjectDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_semantic_model_overview_api_semantic_models__slug__overview_get: {
+        parameters: {
+            query?: {
+                tab?: string;
+                q?: string;
+                model_id?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SemanticModelOverview"];
                 };
             };
             /** @description Not authenticated */

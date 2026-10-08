@@ -592,7 +592,9 @@ def _reindex_status_line(status: dict) -> str:
 @collections_app.command("reindex-folder")
 def reindex_folder(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
-    path: str = typer.Argument("", help="Folder path inside the SharePoint library, e.g. Projects/Aurora"),
+    path: str = typer.Argument(
+        "", help="Folder path inside the SharePoint library (e.g. Projects/Aurora), or a SharePoint link to the folder"
+    ),
     job: str = typer.Option("", "--job", help="Show (or --wait for) an earlier reindex instead of starting one"),
     wait: bool = typer.Option(False, "--wait", help="Wait until the reindex has finished"),
     yes: bool = typer.Option(False, "--yes", help="Start even when the folder holds more than 5,000 files"),
@@ -605,10 +607,11 @@ def reindex_folder(
         raise typer.Exit(2)
     try:
         if not job:
-            queued = api_post_json(base, {"path": path, "confirm_large": yes})
+            target = {"link": path} if path.startswith("https://") else {"path": path}
+            queued = api_post_json(base, {**target, "confirm_large": yes})
             job = queued["job_id"]
             if not as_json:
-                typer.echo(f"reindex queued: {job}  about {queued['files_in_folder']:,} file(s) in {path}")
+                typer.echo(f"reindex queued: {job}  about {queued['files_in_folder']:,} file(s) in {queued['path']}")
                 if queued.get("size_level"):
                     typer.echo(_REINDEX_SIZE_NOTES[queued["size_level"]])
         status = api_get_json(f"{base}/{encode_segment(job)}")

@@ -21528,6 +21528,10 @@
             "title": "Job Id",
             "type": "string"
           },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
           "size_level": {
             "anyOf": [
               {
@@ -21557,6 +21561,7 @@
         "required": [
           "job_id",
           "state",
+          "path",
           "files_in_folder",
           "size_level"
         ],
@@ -21570,16 +21575,33 @@
             "title": "Confirm Large",
             "type": "boolean"
           },
+          "link": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
           "path": {
-            "maxLength": 2000,
-            "minLength": 1,
-            "title": "Path",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
           }
         },
-        "required": [
-          "path"
-        ],
         "title": "FolderReindexRequest",
         "type": "object"
       },
@@ -38544,6 +38566,187 @@
         "title": "SemanticModelDraft",
         "type": "object"
       },
+      "SemanticModelOverview": {
+        "properties": {
+          "active_tab": {
+            "enum": [
+              "datasets",
+              "metrics",
+              "constraints",
+              "relationships",
+              "glossary"
+            ],
+            "title": "Active Tab",
+            "type": "string"
+          },
+          "constraints": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticOverviewConstraint"
+            },
+            "title": "Constraints",
+            "type": "array"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/SemanticOverviewCounts"
+          },
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticOverviewDataset"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "detach_available": {
+            "title": "Detach Available",
+            "type": "boolean"
+          },
+          "detached_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detached At"
+          },
+          "glossary": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticOverviewGlossaryTerm"
+            },
+            "title": "Glossary",
+            "type": "array"
+          },
+          "is_imported": {
+            "title": "Is Imported",
+            "type": "boolean"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticOverviewMetric"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "q": {
+            "title": "Q",
+            "type": "string"
+          },
+          "relationships": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticOverviewRelationship"
+            },
+            "title": "Relationships",
+            "type": "array"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "source_changed_since_detach": {
+            "title": "Source Changed Since Detach",
+            "type": "boolean"
+          },
+          "source_label": {
+            "title": "Source Label",
+            "type": "string"
+          },
+          "source_missing_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Missing Since"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "sync_mode": {
+            "title": "Sync Mode",
+            "type": "string"
+          },
+          "validation_errors": {
+            "items": {},
+            "title": "Validation Errors",
+            "type": "array"
+          },
+          "warehouse_only_metric_count": {
+            "title": "Warehouse Only Metric Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slug",
+          "model_name",
+          "source_label",
+          "is_imported",
+          "sync_mode",
+          "source_changed_since_detach",
+          "validation_errors",
+          "detach_available",
+          "active_tab",
+          "q",
+          "counts",
+          "warehouse_only_metric_count",
+          "datasets",
+          "metrics",
+          "constraints",
+          "relationships",
+          "glossary"
+        ],
+        "title": "SemanticModelOverview",
+        "type": "object"
+      },
       "SemanticModelPackageIds": {
         "properties": {
           "package_ids": {
@@ -38783,6 +38986,245 @@
           "object_name"
         ],
         "title": "SemanticObjectDetail",
+        "type": "object"
+      },
+      "SemanticOverviewConstraint": {
+        "properties": {
+          "constraint_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Constraint Type"
+          },
+          "metrics": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "rule",
+          "severity",
+          "metrics"
+        ],
+        "title": "SemanticOverviewConstraint",
+        "type": "object"
+      },
+      "SemanticOverviewCounts": {
+        "properties": {
+          "constraints": {
+            "title": "Constraints",
+            "type": "integer"
+          },
+          "datasets": {
+            "title": "Datasets",
+            "type": "integer"
+          },
+          "glossary": {
+            "title": "Glossary",
+            "type": "integer"
+          },
+          "metrics": {
+            "title": "Metrics",
+            "type": "integer"
+          },
+          "relationships": {
+            "title": "Relationships",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "datasets",
+          "metrics",
+          "constraints",
+          "relationships",
+          "glossary"
+        ],
+        "title": "SemanticOverviewCounts",
+        "type": "object"
+      },
+      "SemanticOverviewDataset": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "field_count": {
+            "title": "Field Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "name",
+          "field_count"
+        ],
+        "title": "SemanticOverviewDataset",
+        "type": "object"
+      },
+      "SemanticOverviewGlossaryTerm": {
+        "properties": {
+          "definition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition"
+          },
+          "see_also": {
+            "items": {
+              "type": "string"
+            },
+            "title": "See Also",
+            "type": "array"
+          },
+          "term": {
+            "title": "Term",
+            "type": "string"
+          }
+        },
+        "required": [
+          "term",
+          "see_also"
+        ],
+        "title": "SemanticOverviewGlossaryTerm",
+        "type": "object"
+      },
+      "SemanticOverviewMetric": {
+        "properties": {
+          "dataset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "dialects": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dialects",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "dialects"
+        ],
+        "title": "SemanticOverviewMetric",
+        "type": "object"
+      },
+      "SemanticOverviewRelationship": {
+        "properties": {
+          "from_columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "From Columns",
+            "type": "array"
+          },
+          "from_linkable": {
+            "title": "From Linkable",
+            "type": "boolean"
+          },
+          "from_name": {
+            "title": "From Name",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "to_columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "To Columns",
+            "type": "array"
+          },
+          "to_linkable": {
+            "title": "To Linkable",
+            "type": "boolean"
+          },
+          "to_name": {
+            "title": "To Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "from_name",
+          "to_name",
+          "from_columns",
+          "to_columns",
+          "from_linkable",
+          "to_linkable"
+        ],
+        "title": "SemanticOverviewRelationship",
         "type": "object"
       },
       "SemanticQueryValidate": {
@@ -50233,7 +50675,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.4.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -93458,7 +93900,7 @@
             "description": "Not authenticated"
           },
           "403": {
-            "description": "an agent or co-session principal cannot request a folder reindex yet"
+            "description": "a principal other than a user or an agent, such as a co-session, cannot request a folder reindex"
           },
           "404": {
             "description": "the path is not a folder of this collection that can be reindexed"
@@ -109525,6 +109967,101 @@
           }
         },
         "summary": "Get Semantic Object",
+        "tags": [
+          "semantic-models"
+        ]
+      }
+    },
+    "/api/semantic-models/{slug}/overview": {
+      "get": {
+        "description": "One semantic model's browse view, the same computation the Jinja route renders, as JSON.\n\n``tab`` selects which object list ``q`` narrows (case-insensitive substring); counts\nalways cover the whole model. ``model_id`` pins the row when a slug resolves to several.",
+        "operationId": "get_semantic_model_overview_api_semantic_models__slug__overview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tab",
+            "required": false,
+            "schema": {
+              "default": "datasets",
+              "title": "Tab",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Model Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticModelOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Semantic Model Overview",
         "tags": [
           "semantic-models"
         ]
