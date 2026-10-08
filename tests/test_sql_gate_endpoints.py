@@ -159,7 +159,9 @@ def test_cte_named_like_an_ungranted_view_is_refused_by_the_extra_layer(analyst_
     with caplog.at_level(logging.WARNING):
         response = analyst_client.post("/api/query", json={"sql": CTE_NAMED_LIKE_SECRET})
     assert response.status_code == 403, response.text
-    assert any("layer=view_names" in r.getMessage() for r in caplog.records if "sql_gate_disagreement" in r.getMessage())
+    assert any(
+        "layer=view_names" in r.getMessage() for r in caplog.records if "sql_gate_disagreement" in r.getMessage()
+    )
 
 
 def test_cte_named_like_an_ungranted_view_passes_the_gate_alone(analyst_client, monkeypatch):
@@ -533,3 +535,67 @@ def test_256_kib_statement_inspects_within_budget():
     start = time.perf_counter()
     assert not isinstance(parse_sql(sql, max_bytes=256 * 1024), Refusal)
     assert time.perf_counter() - start < 10.0
+
+
+def test_hybrid_over_inspection_limit_is_413(admin_client, monkeypatch):
+    monkeypatch.setattr("src.sql_length.max_inspected_sql_bytes", lambda: 64)
+    response = admin_client.post(
+        "/api/query/hybrid", json={"sql": "SELECT " + ", ".join(["1"] * 40), "register_bq": {}}
+    )
+    assert response.status_code == 413, response.text
+    assert "query.max_inspected_sql_bytes" in response.json()["detail"]
+
+
+def test_hybrid_missing_snapshot_is_503(admin_client, monkeypatch):
+    from src import db
+
+    monkeypatch.setattr(db, "snapshot_local_views", lambda conn: None)
+    response = admin_client.post(
+        "/api/query/hybrid", json={"sql": "SELECT count(*) FROM granted_view", "register_bq": {}}
+    )
+    assert response.status_code == 503, response.text
+    assert "catalog_gate_unavailable" in response.json()["detail"]
+
+
+def test_hybrid_other_gate_refusals_stay_400(admin_client):
+    response = admin_client.post("/api/query/hybrid", json={"sql": "SELECT getenv('HOME')", "register_bq": {}})
+    assert response.status_code == 400, response.text
+
+
+@pytest.fixture
+def internal_without_analytics(gated_app, monkeypatch):
+    import duckdb
+
+    from connectors.internal.registry import ensure_internal_package_seeded, ensure_internal_tables_registered
+    from src.db import get_system_db
+    from tests.test_internal_tables_stack_gated import ANALYST_ID, _grant_usage_package
+
+    ensure_internal_package_seeded(newly_registered=ensure_internal_tables_registered())
+    conn = get_system_db()
+    try:
+        _grant_usage_package(conn, ANALYST_ID)
+    finally:
+        conn.close()
+
+    def _unavailable():
+        raise duckdb.IOException("analytics database cannot be opened")
+
+    monkeypatch.setattr("app.api.query.get_analytics_db_readonly", _unavailable)
+    return _Client(gated_app["client"], gated_app["analyst_token"])
+
+
+def test_internal_query_answers_while_analytics_cannot_open(internal_without_analytics):
+    response = internal_without_analytics.post("/api/query", json={"sql": "SELECT COUNT(*) FROM agnes_sessions"})
+    assert response.status_code == 200, response.text
+
+
+def test_internal_query_mixing_a_master_view_is_refused_while_analytics_cannot_open(internal_without_analytics):
+    response = internal_without_analytics.post(
+        "/api/query", json={"sql": "SELECT COUNT(*) FROM agnes_sessions, granted_view"}
+    )
+    assert response.status_code == 403, response.text
+
+
+def test_a_query_without_internal_refs_still_fails_while_analytics_cannot_open(internal_without_analytics):
+    with pytest.raises(Exception, match="analytics database cannot be opened"):
+        internal_without_analytics.post("/api/query", json={"sql": "SELECT count(*) FROM granted_view"})

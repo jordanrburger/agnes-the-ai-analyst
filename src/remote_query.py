@@ -681,10 +681,18 @@ class RemoteQueryEngine:
             view = CatalogView.from_connection(self._conn, extra_default_names=list(self._registered))
         except CatalogSnapshotUnavailable:
             refusal = catalog_unavailable_refusal()
-            raise RemoteQueryError(refusal.message, error_type=refusal.code, details={"error": refusal.code}) from None
+            raise RemoteQueryError(
+                refusal.message,
+                error_type=refusal.code,
+                details={"error": refusal.code, "status": refusal.status},
+            ) from None
         result = check_sql(sql, view=view, principal=principal)
         if isinstance(result, Refusal):
-            raise RemoteQueryError(result.message, error_type="query_error", details={"error": result.code})
+            raise RemoteQueryError(
+                result.message,
+                error_type="query_error",
+                details={"error": result.code, "status": result.status},
+            )
 
     def _get_bq_client(self):
         """Lazy-resolve BqAccess on first use. Many tests construct RemoteQueryEngine

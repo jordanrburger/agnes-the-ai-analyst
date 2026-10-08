@@ -6830,8 +6830,10 @@ BigQuery or the Databricks warehouse is not inspected by this check; the
 BigQuery and Databricks guards above apply to it.
 
 `POST /api/query/hybrid` (admin-only) applies the same check to its statement:
-literal file paths, functions off the allowlist and unparseable SQL are all
-refused `400`.
+literal file paths, functions off the allowlist and unparseable SQL are
+refused `400`, a statement over the inspection limit `413`
+(`sql_too_long_to_inspect`), and an unreadable catalog inventory `503`
+(`catalog_gate_unavailable`).
 
 A statement that runs on BigQuery is refused `400` with
 `detail.reason: "bq_sql_read_differently"` when BigQuery would read one of its

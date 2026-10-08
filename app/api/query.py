@@ -53,7 +53,7 @@ from src.access_policy import (
     row_scope_payload,
 )
 from src.access_policy_udf import POLICY_UDF_NAMES
-from src.audit_helpers import client_kind_from_user
+from src.audit_helpers import client_kind_from_user, log_safe
 from src.db import discard_local_views_snapshot, get_analytics_db_readonly, local_view_names
 from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.googlesql_lexer import googlesql_hidden_spans
@@ -1805,17 +1805,14 @@ def _audit_query_http_error(user, sql: str | None, exc: HTTPException, t0: float
     }
     if delegated:
         _err_params["credential"] = "delegated"
-    try:
-        audit_repo().log(
-            user_id=_identity_for_audit(user)[0],
-            action=action,
-            resource=_resource,
-            params=_err_params,
-            result=f"error.{exc.status_code}",
-            client_kind=client_kind_from_user(user),
-        )
-    except Exception:
-        logger.exception("audit_log write failed for query (error path); continuing")
+    log_safe(
+        user_id=_identity_for_audit(user)[0],
+        action=action,
+        resource=_resource,
+        params=_err_params,
+        result=f"error.{exc.status_code}",
+        client_kind=client_kind_from_user(user),
+    )
 
 
 def _refuse_internal_tables_with_source_paths(sql: str) -> None:
@@ -1918,6 +1915,23 @@ def _catalog_request_prelude(sql: str, *, max_rows: int, user, conn, timeout_s, 
     return request, sql_lower, None
 
 
+def _run_internal_query_without_analytics(sql: str, *, max_rows: int, user, conn, timeout_s, allowed, _t0: float):
+    from src.sql_gate import catalog_unavailable_refusal, refusal_to_http
+
+    try:
+        _refuse_internal_tables_with_source_paths(sql)
+        local_gate = _internal_only_sql_gate(sql, user=user, sys_conn=conn, allowed=allowed)
+    except HTTPException as exc:
+        _audit_query_http_error(user, sql, exc, _t0, action="query.local", delegated=False)
+        raise
+    _request, _sql_lower, internal_result = _catalog_request_prelude(
+        sql, max_rows=max_rows, user=user, conn=conn, timeout_s=timeout_s, local_gate=local_gate, _t0=_t0
+    )
+    if internal_result is None:
+        raise refusal_to_http(catalog_unavailable_refusal())
+    return internal_result
+
+
 def run_catalog_query(
     sql: str,
     *,
@@ -1949,7 +1963,14 @@ def run_catalog_query(
     _assert_sql_within_length_cap(sql)
     _t0 = time.monotonic()
     allowed = get_accessible_tables(user, conn)
-    analytics = get_analytics_db_readonly()
+    try:
+        analytics = get_analytics_db_readonly()
+    except Exception:
+        if not find_internal_refs(sql):
+            raise
+        return _run_internal_query_without_analytics(
+            sql, max_rows=max_rows, user=user, conn=conn, timeout_s=timeout_s, allowed=allowed, _t0=_t0
+        )
     try:
         bq_routing = _plan_bq_routing(sql, conn)
         try:
@@ -3633,7 +3654,7 @@ def _plan_bq_routing(sql: str, conn) -> _BqRouting:
         return _BqRouting((sql, False, None, None), exc, databricks=databricks)
 
 
-def _sql_gate_verdict(sql: str, *, analytics, user, sys_conn, allowed):
+def _sql_gate_verdict(sql: str, *, analytics, user, sys_conn, allowed, view=None):
     from connectors.internal.access import internal_table_ids
     from src.sql_gate import (
         CatalogSnapshotUnavailable,
@@ -3645,11 +3666,12 @@ def _sql_gate_verdict(sql: str, *, analytics, user, sys_conn, allowed):
     )
 
     principal, registry_rows = _gate_principal(user, sys_conn, allowed)
-    extra = [view_name_for_registry_row(r) for r in registry_rows if r.get("name") or r.get("id")]
-    try:
-        view = CatalogView.from_connection(analytics, extra_default_names=[*extra, *internal_table_ids()])
-    except CatalogSnapshotUnavailable:
-        return refusal_to_http(catalog_unavailable_refusal())
+    if view is None:
+        extra = [view_name_for_registry_row(r) for r in registry_rows if r.get("name") or r.get("id")]
+        try:
+            view = CatalogView.from_connection(analytics, extra_default_names=[*extra, *internal_table_ids()])
+        except CatalogSnapshotUnavailable:
+            return refusal_to_http(catalog_unavailable_refusal())
     result = check_sql(sql, view=view, principal=principal)
     if isinstance(result, Refusal):
         return refusal_to_http(result)
@@ -3670,6 +3692,16 @@ class _LocalGate:
         if isinstance(self.verdict, HTTPException) and self.skipped:
             return _bigquery_name_reading(sql_lower)
         return _relation_names_test(self.enforce())
+
+
+def _internal_only_sql_gate(sql: str, *, user, sys_conn, allowed) -> _LocalGate:
+    from connectors.internal.access import internal_table_ids
+    from src.sql_gate import CatalogView
+
+    view = CatalogView.of_default_names(internal_table_ids())
+    gate = _LocalGate(_sql_gate_verdict(sql, analytics=None, user=user, sys_conn=sys_conn, allowed=allowed, view=view))
+    gate.enforce()
+    return gate
 
 
 def _run_sql_gate(sql: str, *, analytics, user, sys_conn, allowed, routing: _BqRouting) -> _LocalGate:

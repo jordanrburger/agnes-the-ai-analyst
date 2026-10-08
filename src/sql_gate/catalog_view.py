@@ -92,6 +92,17 @@ class CatalogView:
         temp_names = frozenset({"_agnes_local_views"})
         return cls(default_catalog, frozenset(schemas), frozenset(relations), catalogs, temp_names)
 
+    @classmethod
+    def of_default_names(cls, names: Iterable[str], *, default_catalog: str = "analytics") -> CatalogView:
+        relations = frozenset((default_catalog, "main", name.lower()) for name in names if name)
+        return cls(
+            default_catalog,
+            frozenset({"main"}),
+            relations,
+            {default_catalog: "default"},
+            frozenset({"_agnes_local_views"}),
+        )
+
 
 @dataclass(frozen=True)
 class ResolvedRelation:

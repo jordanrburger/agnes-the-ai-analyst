@@ -592,6 +592,7 @@ def test_http_error_audit_carries_the_delegated_credential(passthrough):
 
     audit = _AuditRecorder()
     passthrough.monkeypatch.setattr("app.api.query.audit_repo", lambda: audit)
+    passthrough.monkeypatch.setattr("app.api.query.log_safe", lambda **kw: audit.log(**kw))
     passthrough.runner.exc = BadRequest(
         "Query exceeded limit for bytes billed",
         errors=[{"reason": "bytesBilledLimitExceeded", "message": "Query exceeded limit for bytes billed"}],
@@ -609,6 +610,7 @@ def test_bigquery_failure_audit_is_remote_and_delegated(passthrough):
 
     audit = _AuditRecorder()
     passthrough.monkeypatch.setattr("app.api.query.audit_repo", lambda: audit)
+    passthrough.monkeypatch.setattr("app.api.query.log_safe", lambda **kw: audit.log(**kw))
     passthrough.runner.exc = BadRequest("Syntax error: Unexpected token at [1:42]")
     r = passthrough.client.post("/api/query", json={"sql": "SELECT * FROM ue"}, headers=_auth(passthrough.token))
 
