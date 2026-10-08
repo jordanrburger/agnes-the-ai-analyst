@@ -68,6 +68,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
+from collections.abc import Callable
 from typing import Any, Dict, List, Optional, Sequence
 
 import sqlalchemy as sa
@@ -699,7 +700,11 @@ class JobsPgRepository:
             ).first()
         return mutated is not None
 
-    def reap_exhausted(self, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+    def reap_exhausted(
+        self,
+        now: Optional[datetime] = None,
+        on_reaped: Optional[Callable[[Any, List[Dict[str, Any]]], None]] = None,
+    ) -> List[Dict[str, Any]]:
         """Finalize stuck ``'running'`` jobs whose lease has expired AND
         which have already exhausted their attempts. Mirrors
         ``JobsRepository.reap_exhausted`` — see that module's docstring for
@@ -738,4 +743,7 @@ class JobsPgRepository:
                 .mappings()
                 .all()
             )
-        return [self._decode(dict(r)) for r in rows]
+            reaped = [self._decode(dict(r)) for r in rows]
+            if on_reaped is not None and reaped:
+                on_reaped(conn, reaped)
+        return reaped

@@ -67,6 +67,10 @@ The import is a one-way, insert-once copy, not a sync:
   or no longer exists. The count is reported as `retired_out_of_sync`. An
   item a proposal has revised, an item from any other provenance, and an
   item already retired are never touched.
+  An imported item the import retired because its legacy source was
+  revoked, rejected, made personal or deleted stays retired even if the
+  legacy item is approved again later: the import only inserts ids it has
+  not seen.
 - **Edits are not copied.** A change to a legacy item's title, content,
   audience or domains after it was imported does not reach the imported
   item. Closing that gap — a final reconciliation, or freezing edits to the

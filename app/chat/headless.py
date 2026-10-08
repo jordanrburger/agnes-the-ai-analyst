@@ -37,12 +37,15 @@ from typing import Any, Optional
 
 from app.chat import routing
 from app.chat.types import Surface
+from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS
+from src.repositories.agent_runs_pg import RunDispatchRefused
 from src.wallet.mandates import MandateSpec
 
 logger = logging.getLogger(__name__)
 
 _MANDATE_GRACE_S = 3600
 _OBSERVE_POLL_S = 3.0
+_TURN_RESULT_FRAMES = frozenset({"assistant_message", "error", "done"})
 
 
 def _unattended_fields(live: Any) -> dict[str, Any]:
@@ -73,10 +76,14 @@ class HeadlessSink:
     matches how a live WS client would render sequential frames.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, expected_turn_id: str | None = None) -> None:
         self.frames: list[dict] = []
         self.done_event = asyncio.Event()
         self.answer: str = ""
+        self.expected_turn_id = expected_turn_id
+        self.turn_done = False
+        self.completion: str | None = None
+        self.done_turn_id: str | None = None
         #: The last ``error`` frame's ``{kind, message}`` — an engine failure,
         #: a crashed runner, a budget cap. A turn can end with ``done`` after
         #: one and no answer at all; without this the caller could not tell
@@ -85,6 +92,12 @@ class HeadlessSink:
 
     async def send_json(self, frame: dict) -> None:
         self.frames.append(frame)
+        if (
+            self.expected_turn_id is not None
+            and frame.get("type") in _TURN_RESULT_FRAMES
+            and frame.get("turn_id") not in (None, self.expected_turn_id)
+        ):
+            return
         if frame.get("type") == "assistant_message":
             content = frame.get("content")
             if content:
@@ -93,7 +106,15 @@ class HeadlessSink:
             kind = str(frame.get("kind") or "error")
             self.error = {"kind": kind, "message": str(frame.get("message") or kind)}
         if frame.get("type") == "done":
+            self.turn_done = True
+            self.completion = frame.get("completion")
+            self.done_turn_id = frame.get("turn_id")
             self.done_event.set()
+
+    def verified_completion(self) -> str:
+        if self.expected_turn_id is None or not self.turn_done or self.done_turn_id != self.expected_turn_id:
+            return COMPLETION_UNVERIFIED
+        return self.completion if self.completion in COMPLETIONS else COMPLETION_UNVERIFIED
 
     async def close(self) -> None:
         # Mirrors a live WS's disconnect: unblock any waiter rather than
@@ -250,6 +271,7 @@ async def run_one_shot(
     mandate_id: str | None = None,
     start_guard: Callable[[str | None], None] | None = None,
     bind_run: Callable[[str, str], str] | None = None,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     """Create a FRESH session, send ``prompt``, and wait up to
     ``timeout_s`` seconds for the turn to complete.
@@ -300,10 +322,20 @@ async def run_one_shot(
     if bind_run is not None:
         turn_id = str(uuid.uuid4())
         await _bind_run_or_kill(manager, chat_id, turn_id, bind_run)
-    sink = HeadlessSink()
+    sink = HeadlessSink(expected_turn_id=turn_id)
     await manager.attach(chat_id, sink, is_primary=True)
     turn_kwargs = {"turn_id": turn_id} if turn_id is not None else {}
-    await manager.send_user_message(chat_id, prompt, sender_email=user_email, **turn_kwargs)
+    expect_run = getattr(manager, "expect_run", None)
+    if turn_id is not None and run_id and expect_run is not None:
+        expect_run(chat_id, turn_id, run_id)
+    try:
+        await manager.send_user_message(chat_id, prompt, sender_email=user_email, **turn_kwargs)
+    except RunDispatchRefused:
+        try:
+            await manager.detach_sink(chat_id, sink)
+        except Exception:
+            logger.exception("headless: detach after a refused delivery failed for %s", chat_id)
+        raise
     timed_out = await _wait_for_sink(
         manager,
         chat_id,
@@ -313,18 +345,21 @@ async def run_one_shot(
         owner_user_id=owner_user_id,
     )
     live = next((entry for entry in manager.list_live() if entry.chat_id == chat_id), None)
+    turn_ended = sink.turn_done if turn_id is not None else any(frame.get("type") == "done" for frame in sink.frames)
     return {
         "chat_id": chat_id,
         "answer": sink.answer,
         "timed_out": timed_out,
-        "turn_ended": any(frame.get("type") == "done" for frame in sink.frames),
+        "turn_ended": turn_ended,
         "error": sink.error,
+        "turn_id": turn_id,
+        "completion": sink.verified_completion(),
         **_unattended_fields(live),
     }
 
 
 async def _bind_run_or_kill(manager, chat_id: str, turn_id: str, bind_run: Callable[[str, str], str]) -> None:
-    from src.repositories.agent_runs_pg import BIND_DISPATCHABLE, RunDispatchRefused
+    from src.repositories.agent_runs_pg import BIND_DISPATCHABLE
 
     try:
         outcome = await asyncio.to_thread(bind_run, chat_id, turn_id)
@@ -377,12 +412,12 @@ def _turn_already_ended(sink: HeadlessSink, live: Any) -> bool:
     return ready is not None and not ready.get("turn_in_flight", True)
 
 
-def _latest_turn_result(manager, chat_id: str) -> dict[str, Any] | None:
+def _latest_turn_result(manager, chat_id: str, expected_turn_id: str | None = None) -> dict[str, Any] | None:
     repo = getattr(manager, "_repo", None)
     if repo is None:
         return None
     try:
-        turn_id = repo.latest_turn_id(chat_id)
+        turn_id = expected_turn_id or repo.latest_turn_id(chat_id)
         message = repo.assistant_message_for_turn(chat_id, turn_id) if turn_id else None
     except Exception:
         logger.exception("headless: _latest_turn_result lookup failed for %s", chat_id)
@@ -411,11 +446,13 @@ async def _owned_elsewhere(manager, chat_id: str) -> bool:
     return owner is not None and owner != routing.this_gateway_id()
 
 
-async def _observe_foreign_turn(manager, chat_id: str, timeout_s: float) -> tuple[dict[str, Any] | None, float]:
+async def _observe_foreign_turn(
+    manager, chat_id: str, timeout_s: float, expected_turn_id: str | None = None
+) -> tuple[dict[str, Any] | None, float]:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout_s
     while True:
-        result = await asyncio.to_thread(_latest_turn_result, manager, chat_id)
+        result = await asyncio.to_thread(_latest_turn_result, manager, chat_id, expected_turn_id)
         if result is not None:
             return {"chat_id": chat_id, "timed_out": False, **result}, 0.0
         if not await _owned_elsewhere(manager, chat_id):
@@ -433,6 +470,7 @@ async def await_completion(
     timeout_s: int,
     agent_id: Optional[str] = None,
     owner_user_id: Optional[str] = None,
+    expected_turn_id: str | None = None,
 ) -> dict[str, Any]:
     """Resume waiting on an ALREADY-RUNNING (or paused) session — no
     ``send_user_message`` call, so the original prompt is never resent.
@@ -448,17 +486,17 @@ async def await_completion(
     necessarily come from a prompt sent in THIS call.
     """
     if await _owned_elsewhere(manager, chat_id):
-        observed, remaining = await _observe_foreign_turn(manager, chat_id, timeout_s)
+        observed, remaining = await _observe_foreign_turn(manager, chat_id, timeout_s, expected_turn_id)
         if observed is not None:
             return observed
         timeout_s = max(1, int(remaining))
 
-    sink = HeadlessSink()
+    sink = HeadlessSink(expected_turn_id=expected_turn_id)
     await manager.attach(chat_id, sink, is_primary=False)
 
     live = next((entry for entry in manager.list_live() if entry.chat_id == chat_id), None)
     if _turn_already_ended(sink, live):
-        answer = _last_assistant_message(manager, chat_id)
+        answer = _answer_for_turn(manager, chat_id, expected_turn_id)
         error_kind = getattr(live, "turn_error_kind", None)
         if isinstance(error_kind, str) and error_kind and not answer:
             # The turn already ended on an error with no answer (or only an
@@ -493,7 +531,7 @@ async def await_completion(
         owner_user_id=owner_user_id,
     )
     if timed_out and not sink.answer:
-        fallback = _last_assistant_message(manager, chat_id)
+        fallback = _answer_for_turn(manager, chat_id, expected_turn_id)
         if fallback:
             return {
                 "chat_id": chat_id,
@@ -507,5 +545,20 @@ async def await_completion(
         "answer": sink.answer,
         "timed_out": timed_out,
         "error": sink.error,
+        "completion": sink.verified_completion(),
         **_unattended_fields(live),
     }
+
+
+def _answer_for_turn(manager, chat_id: str, turn_id: str | None) -> str | None:
+    if turn_id is None:
+        return _last_assistant_message(manager, chat_id)
+    repo = getattr(manager, "_repo", None)
+    if repo is None:
+        return None
+    try:
+        message = repo.assistant_message_for_turn(chat_id, turn_id)
+    except Exception:
+        logger.exception("headless: assistant message lookup for turn %s of %s failed", turn_id, chat_id)
+        return None
+    return (getattr(message, "content", None) or "") if message is not None else None

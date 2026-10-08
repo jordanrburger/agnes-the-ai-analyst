@@ -1,7 +1,7 @@
 """memory items with revisions and domains, and improvement proposals with evidence
 
-Revision ID: 0226_memory_items_and_proposals
-Revises: 0225_purchases_session_turn
+Revision ID: 0228_memory_items_and_proposals
+Revises: 0227_artifact_covers
 Create Date: 2026-10-06
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0226_memory_items_and_proposals"
-down_revision: str | None = "0225_purchases_session_turn"
+revision: str = "0228_memory_items_and_proposals"
+down_revision: str | None = "0227_artifact_covers"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
