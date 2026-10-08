@@ -785,3 +785,67 @@ def test_rendered_rollback_keeps_the_gateway_for_chats_already_on_it():
         assert line in rendered, line
     assert "SANDBOX_BACKEND_DEFAULT=keboola" not in rendered
     assert 'agnes-metadata-harden.sh" agnes-kai-sandbox' in rendered
+
+
+TEMPLATE_BEGIN = "# --- kai-agent-e2b-template begin"
+TEMPLATE_END = "# --- kai-agent-e2b-template end"
+E2B_KEY = "e2b_0123456789abcdef0123456789abcdef01234567"
+
+
+def _template_block(rendered: str) -> str:
+    m = re.search(re.escape(TEMPLATE_BEGIN) + r"\n(.*?)" + re.escape(TEMPLATE_END), rendered, re.DOTALL)
+    assert m, "an e2b-backend engine boot must carry the kai-agent-e2b-template block"
+    return m.group(1)
+
+
+def test_only_an_e2b_backend_engine_boot_builds_the_sandbox_template():
+    assert TEMPLATE_BEGIN in _render_engine(kai_sandbox_backend="e2b")
+    assert TEMPLATE_BEGIN in _render_engine(kai_sandbox_backend="e2b", kai_sandbox_gateway_enabled=True)
+    assert TEMPLATE_BEGIN not in _render_engine(
+        kai_sandbox_backend="docker", kai_sandbox_image="example.registry/kai-sandbox:1"
+    )
+    assert TEMPLATE_BEGIN not in _render_engine(kai_agent_enabled=False)
+    rendered = _render_engine()
+    restore = rendered.index('export COMPOSE_FILE="$KAI_FULL_COMPOSE_FILE"')
+    assert restore < rendered.index(TEMPLATE_BEGIN) < rendered.index("pull kai-agent kai-agent-migrate kai-agent-pg")
+
+
+def _run_template_block(tmp_path: Path, key: str, docker_exit: int = 0):
+    bash = shutil.which("bash")
+    assert bash, "bash required"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "docker-calls"
+    docker = bin_dir / "docker"
+    docker.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{calls}"\nexit {docker_exit}\n')
+    docker.chmod(0o755)
+    script = (
+        "set -euo pipefail\n"
+        f'PATH="{bin_dir}:$PATH"\n'
+        'COMPOSE_PROFILES_ARG=""\n'
+        f'KAI_E2B_API_KEY="{key}"\n' + _template_block(_render_engine())
+    )
+    proc = subprocess.run([bash, "-c", script], capture_output=True, text=True, check=False)
+    return proc, calls.read_text() if calls.exists() else ""
+
+
+def test_the_template_build_runs_inside_the_engine_and_never_carries_the_key(tmp_path):
+    proc, calls = _run_template_block(tmp_path, E2B_KEY)
+    assert proc.returncode == 0, proc.stderr
+    assert calls == "compose run --rm --no-deps -T -w /app/apps/kai-agent kai-agent npm run e2b:build:prod\n"
+    assert E2B_KEY not in proc.stdout + proc.stderr
+
+
+def test_a_failed_template_build_does_not_fail_the_boot(tmp_path):
+    proc, calls = _run_template_block(tmp_path, E2B_KEY, docker_exit=1)
+    assert proc.returncode == 0, proc.stderr
+    assert calls
+    assert "could not build its E2B sandbox template" in proc.stderr
+    assert E2B_KEY not in proc.stdout + proc.stderr
+
+
+def test_no_template_build_without_a_real_key(tmp_path):
+    proc, calls = _run_template_block(tmp_path, "placeholder-not-in-use")
+    assert proc.returncode == 0 and calls == ""
+    assert "is not an e2b_ key" in proc.stderr
+    assert "placeholder-not-in-use" not in proc.stdout + proc.stderr
