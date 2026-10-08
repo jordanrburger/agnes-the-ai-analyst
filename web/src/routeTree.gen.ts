@@ -45,6 +45,7 @@ import { Route as WalletReconciliationRouteImport } from './routes/wallet/reconc
 import { Route as WalletSettingsRouteImport } from './routes/wallet/settings'
 import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-packages/index'
 import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/data-packages/$package_id'
+import { Route as AdminMcpSourcesSource_idRouteImport } from './routes/admin/mcp-sources_.$source_id'
 import { Route as AdminStoreIndexRouteImport } from './routes/admin/store/index'
 import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
 import { Route as AdminStudioIndexRouteImport } from './routes/admin/studio/index'
@@ -250,6 +251,12 @@ const AdminDataPackagesPackage_idRoute =
     path: '/admin/data-packages/$package_id',
     getParentRoute: () => rootRouteImport,
   } as any)
+const AdminMcpSourcesSource_idRoute =
+  AdminMcpSourcesSource_idRouteImport.update({
+    id: '/admin/mcp-sources_/$source_id',
+    path: '/admin/mcp-sources/$source_id',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AdminStoreIndexRoute = AdminStoreIndexRouteImport.update({
   id: '/admin/store/',
   path: '/admin/store/',
@@ -403,6 +410,7 @@ export interface FileRoutesByFullPath {
   '/documentation/': typeof DocumentationIndexRoute
   '/wallet/': typeof WalletIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
+  '/admin/mcp-sources/$source_id': typeof AdminMcpSourcesSource_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/apps/detail/$slug': typeof AppsDetailSlugRoute
@@ -463,6 +471,7 @@ export interface FileRoutesByTo {
   '/documentation': typeof DocumentationIndexRoute
   '/wallet': typeof WalletIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
+  '/admin/mcp-sources/$source_id': typeof AdminMcpSourcesSource_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/apps/detail/$slug': typeof AppsDetailSlugRoute
@@ -524,6 +533,7 @@ export interface FileRoutesById {
   '/documentation/': typeof DocumentationIndexRoute
   '/wallet/': typeof WalletIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
+  '/admin/mcp-sources_/$source_id': typeof AdminMcpSourcesSource_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/apps/detail/$slug': typeof AppsDetailSlugRoute
@@ -586,6 +596,7 @@ export interface FileRouteTypes {
     | '/documentation/'
     | '/wallet/'
     | '/admin/data-packages/$package_id'
+    | '/admin/mcp-sources/$source_id'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
     | '/apps/detail/$slug'
@@ -646,6 +657,7 @@ export interface FileRouteTypes {
     | '/documentation'
     | '/wallet'
     | '/admin/data-packages/$package_id'
+    | '/admin/mcp-sources/$source_id'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
     | '/apps/detail/$slug'
@@ -706,6 +718,7 @@ export interface FileRouteTypes {
     | '/documentation/'
     | '/wallet/'
     | '/admin/data-packages/$package_id'
+    | '/admin/mcp-sources_/$source_id'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
     | '/apps/detail/$slug'
@@ -767,6 +780,7 @@ export interface RootRouteChildren {
   DocumentationIndexRoute: typeof DocumentationIndexRoute
   WalletIndexRoute: typeof WalletIndexRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
+  AdminMcpSourcesSource_idRoute: typeof AdminMcpSourcesSource_idRoute
   AdminStoreLintRoute: typeof AdminStoreLintRoute
   AdminStudioSuggestionsRoute: typeof AdminStudioSuggestionsRoute
   AppsDetailSlugRoute: typeof AppsDetailSlugRoute
@@ -1046,6 +1060,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminDataPackagesPackage_idRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/mcp-sources_/$source_id': {
+      id: '/admin/mcp-sources_/$source_id'
+      path: '/admin/mcp-sources/$source_id'
+      fullPath: '/admin/mcp-sources/$source_id'
+      preLoaderRoute: typeof AdminMcpSourcesSource_idRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/store/': {
       id: '/admin/store/'
       path: '/admin/store'
@@ -1239,6 +1260,7 @@ const rootRouteChildren: RootRouteChildren = {
   DocumentationIndexRoute: DocumentationIndexRoute,
   WalletIndexRoute: WalletIndexRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
+  AdminMcpSourcesSource_idRoute: AdminMcpSourcesSource_idRoute,
   AdminStoreLintRoute: AdminStoreLintRoute,
   AdminStudioSuggestionsRoute: AdminStudioSuggestionsRoute,
   AppsDetailSlugRoute: AppsDetailSlugRoute,
