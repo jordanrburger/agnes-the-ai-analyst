@@ -1443,7 +1443,6 @@ class TestUserDocumentationSmoke:
     COVERED_ROUTES = {
         "GET /api/documentation",
         "GET /api/documentation/{slug}",
-        "GET /documentation/{slug}",
     }
 
     def test_api_list_and_get(self, seeded_app_both):
@@ -1457,6 +1456,16 @@ class TestUserDocumentationSmoke:
         client, headers = seeded_app_both["client"], _admin_headers(seeded_app_both)
         assert client.get("/documentation", headers=headers).status_code == 200
         assert client.get("/documentation/getting-started", headers=headers).status_code == 200
+
+
+class TestSetupAdvancedSmoke:
+    COVERED_ROUTES = {"GET /api/setup-advanced"}
+
+    def test_api_guide(self, seeded_app_both):
+        client, headers = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = client.get("/api/setup-advanced", headers=headers)
+        assert r.status_code == 200
+        assert "## Plugins" in r.json()["markdown"]
 
 
 class TestMcpConnectConfigSmoke:
@@ -4359,8 +4368,6 @@ KNOWN_UNTESTED = {
     # covered by tests/test_skill_contribution.py and
     # tests/test_admin_contributed_skills_api.py; not duplicated in this smoke sweep.
     "GET /admin/contribute-skill",
-    "POST /admin/contribute-skill",
-    "POST /admin/contribute-skill/{name}/delete",
     "GET /api/admin/contributed-skills",
     "POST /api/admin/contributed-skills",
     "DELETE /api/admin/contributed-skills/{name}",
@@ -5075,7 +5082,6 @@ KNOWN_UNTESTED = {
     "POST /api/admin/run-knowledge-digests",
     "POST /api/admin/run-knowledge-migration",
     "POST /api/mcp-connect/token",  # tested in tests/test_mcp_connect.py
-    "GET /mcp-connect",  # web UI page tested in tests/test_mcp_connect.py
     "POST /api/admin/run-session-collector",
     "POST /api/admin/run-session-processor",
     "POST /api/admin/uploads/cover-image",

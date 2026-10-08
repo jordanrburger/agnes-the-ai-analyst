@@ -25,6 +25,7 @@ Everything lives in `web/gates/`; the package is `web/` (pnpm, Node 22).
 | Parity — legacy | `web/gates/parity.spec.ts` | For every route marked `spa: true` in `web/spa-routes.json`, the React page and its Jinja twin at `/_legacy<path>` differ by at most `maxDiffRatio`. Skipped until the first route flips. |
 | Accessibility | `web/gates/a11y.spec.ts` | axe-core, tags `wcag2a wcag2aa wcag21a wcag21aa`, on every page. Findings not in `web/gates/a11y-allowlist.json` fail; allowlist entries that no longer fire fail too. |
 | Accessibility — legacy | `web/gates/a11y.spec.ts` | For every `spa: true` route, the React page is audited against its Jinja twin and may not raise the count of any WCAG rule. Skipped until the first route flips. |
+| Phone text fields | `web/gates/phone-inputs.spec.ts` | At 375px, every visible text field on a `spa: true` page is at least 16px, so iOS Safari does not zoom on focus. The Jinja pages are held to the same floor by `tests/test_phone_width_layout.py`. |
 | Design-system contract | `scripts/post-edit-quality.sh` → `tests/test_design_system_contract.py` | Runs on every template or design-system CSS edit made through the agent tooling. Edits made any other way (a script, `sed`) do not fire the hook — run the test by hand. |
 
 ## Running locally

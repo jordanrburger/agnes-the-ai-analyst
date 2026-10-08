@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
+import { typeComment } from '../../features/issues/commentEditorTesting'
 import { createAppRouter } from '../../router'
 
 const PILOT = '/me/issues'
@@ -322,6 +323,17 @@ describe('MyIssuesPage', () => {
     await within(panel).findByText('Clicking Export shows a spinner forever.')
   })
 
+  it('blocks Post comment while the draft is over the character limit', async () => {
+    mount(DETAIL_HANDLERS, PILOT + '?report=i1')
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Clicking Export shows a spinner forever.')
+    typeComment(await within(panel).findByLabelText('Add a comment'), 'x'.repeat(8001))
+    await vi.waitFor(() =>
+      expect(within(panel).getByRole('button', { name: 'Post comment' })).toBeDisabled(),
+    )
+    expect(within(panel).getByText('8001 / 8000')).toBeInTheDocument()
+  })
+
   it('posts a comment and refreshes the thread', async () => {
     let posted: unknown = null
     mount({
@@ -336,13 +348,15 @@ describe('MyIssuesPage', () => {
     const panel = await screen.findByRole('dialog')
     await within(panel).findByText('Clicking Export shows a spinner forever.')
     const before = calls.filter((c) => c.path === '/api/issues/i1').length
-    await userEvent.type(within(panel).getByLabelText('Add a comment'), 'It is the orders table.')
+    typeComment(await within(panel).findByLabelText('Add a comment'), 'It is the orders table.')
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
     await vi.waitFor(() =>
       expect(calls.filter((c) => c.path === '/api/issues/i1').length).toBeGreaterThan(before),
     )
     expect(posted).toEqual({ body: 'It is the orders table.', attachment_count: 0 })
-    expect(within(panel).getByLabelText('Add a comment')).toHaveValue('')
+    await vi.waitFor(() =>
+      expect(within(panel).getByLabelText('Add a comment').textContent).toBe(''),
+    )
   })
 
   it('reports a load failure through the shared toast', async () => {
@@ -406,7 +420,7 @@ describe('MyIssuesPage closed report', () => {
       PILOT + '?report=i1',
     )
     const panel = await screen.findByRole('dialog')
-    await userEvent.type(await within(panel).findByLabelText('Add a comment'), 'Still broken')
+    typeComment(await within(panel).findByLabelText('Add a comment'), 'Still broken')
     await userEvent.upload(
       document.getElementById('iss-attach-input') as HTMLInputElement,
       new File(['d'], 'draft.txt', { type: 'text/plain' }),
@@ -778,5 +792,104 @@ describe('MyIssuesPage attachments', () => {
         'Support already has this file. Reply to ask them to disregard it.',
       ),
     )
+  })
+})
+
+const THREAD = [
+  { ...COMMENT, id: 't1', author_kind: 'reporter', author_display_name: 'Ada', body: 'Mine' },
+  { ...COMMENT, id: 't2', author_kind: 'admin', author_display_name: 'Grace', body: 'Ours' },
+  { ...COMMENT, id: 't3', author_kind: 'support', author_display_name: 'Desk', body: 'Theirs' },
+  { ...COMMENT, id: 't4', author_kind: 'constructor', author_display_name: 'Who', body: 'Odd' },
+]
+
+function cardOf(panel: HTMLElement, body: string) {
+  return within(panel).getByText(body).closest('li') as HTMLElement
+}
+
+describe('MyIssuesPage thread', () => {
+  it('puts the reporter left and every answer right, tinting only Support', async () => {
+    mount(
+      { 'GET /api/issues/i1': () => json({ ...DETAIL, comments: THREAD }) },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Mine')
+    const mine = cardOf(panel, 'Mine')
+    const ours = cardOf(panel, 'Ours')
+    const theirs = cardOf(panel, 'Theirs')
+    const odd = cardOf(panel, 'Odd')
+    expect(mine).toHaveClass('tw:self-start')
+    for (const card of [ours, theirs, odd]) {
+      expect(card).toHaveClass('tw:self-end')
+    }
+    expect(theirs.style.boxShadow).toContain('var(--ds-support-line)')
+    expect(theirs.style.background).toContain('var(--ds-support-soft)')
+    for (const card of [mine, ours, odd]) {
+      expect(card.style.boxShadow).toBe('')
+    }
+    expect(within(mine).getByText('Reporter')).toBeInTheDocument()
+    expect(within(ours).getByText('Admin')).toBeInTheDocument()
+    expect(within(theirs).getByText('Support')).toBeInTheDocument()
+    expect(within(odd).getByText('Other')).toBeInTheDocument()
+  })
+
+  it('refreshes an open report every 10 s without losing a draft or a pending file', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let served = 0
+      mount(
+        {
+          'GET /api/issues/i1': () => {
+            served += 1
+            const reply = { ...COMMENT, id: 'c9', body: 'A new answer from support.' }
+            return json({ ...DETAIL, comments: served > 1 ? [COMMENT, reply] : [COMMENT] })
+          },
+        },
+        PILOT + '?report=i1',
+      )
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      const panel = await screen.findByRole('dialog')
+      await within(panel).findByText('Clicking Export shows a spinner forever.')
+      typeComment(await within(panel).findByLabelText('Add a comment'), 'Half a sentence')
+      await user.upload(
+        document.getElementById('iss-attach-input') as HTMLInputElement,
+        new File(['x'], 'pending.txt', { type: 'text/plain' }),
+      )
+      await within(panel).findByText('pending.txt')
+      await vi.advanceTimersByTimeAsync(10_000)
+      await within(panel).findByText('A new answer from support.')
+      expect(served).toBeGreaterThan(1)
+      expect(within(panel).getByLabelText('Add a comment').textContent).toBe('Half a sentence')
+      expect(within(panel).getByText('pending.txt')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the last good report on screen when a refresh fails', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let served = 0
+      mount(
+        {
+          'GET /api/issues/i1': () => {
+            served += 1
+            return served > 1 ? json({ detail: 'boom' }, 500) : json(DETAIL)
+          },
+        },
+        PILOT + '?report=i1',
+      )
+      const panel = await screen.findByRole('dialog')
+      await within(panel).findByText('Clicking Export shows a spinner forever.')
+      await vi.advanceTimersByTimeAsync(10_000)
+      await vi.waitFor(() => expect(served).toBeGreaterThan(1))
+      expect(
+        within(panel).getByText('Clicking Export shows a spinner forever.'),
+      ).toBeInTheDocument()
+      expect(within(panel).queryByText(/Failed to load/)).toBeNull()
+      expect(within(panel).getByLabelText('Add a comment')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

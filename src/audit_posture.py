@@ -894,8 +894,6 @@ POSTURE: dict[str, str] = {
     # branch, still a real cataloged row on its own path.
     "POST /marketplace.git/{path:path}": "marketplace.git_fetch",
     # -- app.web.router --------------------------------------------------------
-    "POST /admin/contribute-skill": "contributed_skill.create",
-    "POST /admin/contribute-skill/{name}/delete": "contributed_skill.delete",
     "POST /auth/logout": "logout",
     "POST /me/profile/refetch-groups": "exempt:debug_dry_run_no_write",
     "POST /slack/bind": "slack.bind",
@@ -1617,6 +1615,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.documentation --
     "GET /api/documentation": "exempt:static",
     "GET /api/documentation/{slug}": "exempt:static",
+    "GET /api/setup-advanced": "exempt:static",
     "GET /api/mcp-connect": "exempt:ui_support",
     # -- app.api.glossary --
     "GET /api/glossary": "exempt:ui_support",
@@ -1989,7 +1988,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /catalog": "exempt:ui_support",
     "GET /catalog/p/{slug}": "exempt:ui_support",
     "GET /catalog/r/{slug}": "exempt:ui_support",
-    "GET /_legacy/catalog/r/{slug}": "exempt:ui_support",
     "GET /catalog/semantics": "exempt:ui_support",
     "GET /catalog/t/{table_id}": "exempt:ui_support",
     "GET /chat": "exempt:ui_support",

@@ -7,6 +7,7 @@ import pyarrow as pa
 import pytest
 
 from connectors.bigquery.access import BqAccess, BqAccessError, BqProjects
+from src.db import snapshot_local_views
 from src.remote_query import RemoteQueryEngine, RemoteQueryError, _validate_bq_sql, _validate_sql
 
 
@@ -29,6 +30,7 @@ def analytics_conn():
     conn = duckdb.connect()
     conn.execute("CREATE TABLE orders (id INT, date DATE, amount DECIMAL(10,2))")
     conn.execute("INSERT INTO orders VALUES (1, '2026-01-01', 100.0), (2, '2026-01-15', 200.0)")
+    snapshot_local_views(conn)
     yield conn
     conn.close()
 

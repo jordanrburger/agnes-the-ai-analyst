@@ -46,6 +46,7 @@ class McpConnectEditor(BaseModel):
     language: Literal["bash", "json"]
     snippet: str
     hint: str
+    icon_url: Optional[str] = None
 
 
 class McpConnectConfig(BaseModel):
@@ -103,12 +104,21 @@ async def get_mcp_connect_config(
     """
     if not get_mcp_connector_ui_enabled():
         raise HTTPException(status_code=404, detail="mcp_connector_ui_disabled")
+    from app.web.router import _static_url
+
     endpoint_url = (get_public_url() or str(request.base_url).rstrip("/")) + _SSE_PATH
     editors = []
     for agent in token_snippet_agents():
         language, build, hint = EDITOR_SNIPPETS[agent.id]
         editors.append(
-            McpConnectEditor(id=agent.id, label=agent.label, language=language, snippet=build(endpoint_url), hint=hint)
+            McpConnectEditor(
+                id=agent.id,
+                label=agent.label,
+                language=language,
+                snippet=build(endpoint_url),
+                hint=hint,
+                icon_url=_static_url(agent.icon) if agent.icon else None,
+            )
         )
     return McpConnectConfig(endpoint_url=endpoint_url, token_placeholder=TOKEN_PLACEHOLDER, editors=editors)
 

@@ -672,6 +672,22 @@ def _facts_rails_enabled() -> bool:
     return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
 
 
+def _unavailable_tools_section(agent_row: dict, user_email: str | None) -> str:
+    if not user_email:
+        return ""
+    from src.agent_tool_preflight import tools_unavailable_to_caller, unavailable_tools_section
+    from src.repositories import users_repo
+
+    try:
+        caller = users_repo().get_by_email(user_email)
+    except Exception:
+        logger.warning("persona: could not resolve %s to a user; no tool-availability note", user_email, exc_info=True)
+        return ""
+    if not caller:
+        return ""
+    return unavailable_tools_section(tools_unavailable_to_caller(agent_row, str(caller["id"])))
+
+
 def _semantic_layer_section(user_email: str | None) -> str:
     """The same minimal semantic-layer pointer the sandbox/CLAUDE.md path
     gets (``src.claude_md``'s "## Semantic layer" section), condensed for a
@@ -949,6 +965,7 @@ def build_profile(
     claude_md += FILE_DELIVERY_RAILS
     claude_md += PROVENANCE_RAILS
     claude_md += _semantic_layer_section(user_email)
+    claude_md += _unavailable_tools_section(agent_row, user_email)
     return ChatProfile(
         slug=f"agent-{slug}",
         claude_md=claude_md,

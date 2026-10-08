@@ -55,3 +55,22 @@ def test_query_internal_co_token_returns_200_zero_rows(query_co_app):
     data = r.json()
     # Must return 0 rows — empty identity shim → no rows match the filter
     assert data["row_count"] == 0, f"Expected 0 rows, got {data['row_count']}"
+
+
+def test_gate_lets_a_principal_reach_internal_tables_without_a_stack_check(e2e_env, monkeypatch):
+    from fastapi import HTTPException
+
+    import app.api.query as query_module
+    from app.auth.session_principal import SessionPrincipal
+
+    def refuse(*_args, **_kwargs):
+        raise HTTPException(status_code=403, detail="stack check must not run for a principal")
+
+    monkeypatch.setattr(query_module, "require_table_access", refuse)
+    principal = SessionPrincipal(
+        session_id="s", participant_user_ids=["qu1"], participant_emails=["qa@q.com"], intersection={}
+    )
+    gate_principal, _rows = query_module._gate_principal(principal, None, [])
+    assert gate_principal.internal_readable("agnes_sessions")
+    gate_user, _rows = query_module._gate_principal({"id": "qu1", "email": "qa@q.com"}, None, [])
+    assert not gate_user.internal_readable("agnes_sessions")

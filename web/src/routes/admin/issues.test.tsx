@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
+import { typeComment } from '../../features/issues/commentEditorTesting'
 import { createAppRouter } from '../../router'
 
 const PILOT = '/admin/issues'
@@ -192,7 +193,7 @@ describe('AdminIssuesPage', () => {
     const panel = await screen.findByRole('dialog')
     await within(panel).findByText('Clicking Export shows a spinner forever.')
     expect(within(panel).getByText('Reported by ada@example.com')).toBeInTheDocument()
-    expect(within(panel).getByLabelText('Reply')).toBeInTheDocument()
+    expect(await within(panel).findByLabelText('Reply')).toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: 'Send reply' })).toBeInTheDocument()
   })
 
@@ -247,7 +248,7 @@ describe('AdminIssuesPage', () => {
       PILOT + '?report=i1',
     )
     const panel = await screen.findByRole('dialog')
-    await userEvent.type(await within(panel).findByLabelText('Reply'), 'Any update?')
+    typeComment(await within(panel).findByLabelText('Reply'), 'Any update?')
     await userEvent.click(within(panel).getByRole('button', { name: 'Send reply' }))
     await within(panel).findByText(
       'This report is closed in the support tracker, so replies are turned off.',
@@ -421,5 +422,54 @@ describe('AdminIssuesPage', () => {
     mount({ 'GET /api/admin/issues': () => json({ detail: 'boom' }, 500) })
     await screen.findByText(/Failed to load/)
     expect(toasts.at(-1)?.kind).toBe('error')
+  })
+})
+
+describe('AdminIssuesPage thread', () => {
+  const THREAD = [
+    { ...COMMENT, id: 't1', author_kind: 'reporter', author_display_name: 'Ada', body: 'Mine' },
+    { ...COMMENT, id: 't2', author_kind: 'admin', author_display_name: 'Grace', body: 'Ours' },
+    { ...COMMENT, id: 't3', author_kind: 'support', author_display_name: 'Desk', body: 'Theirs' },
+  ]
+
+  it('sides the thread by the same rule as the reporter page', async () => {
+    mount(
+      { 'GET /api/issues/i1': () => json({ ...DETAIL, comments: THREAD }) },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Mine')
+    const card = (body: string) => within(panel).getByText(body).closest('li') as HTMLElement
+    expect(card('Mine')).toHaveClass('tw:self-start')
+    expect(card('Ours')).toHaveClass('tw:self-end')
+    expect(card('Ours').style.boxShadow).toBe('')
+    expect(card('Theirs')).toHaveClass('tw:self-end')
+    expect(card('Theirs').style.boxShadow).toContain('var(--ds-support-line)')
+  })
+
+  it('keeps the last good report on screen when a refresh fails', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let served = 0
+      mount(
+        {
+          'GET /api/issues/i1': () => {
+            served += 1
+            return served > 1 ? json({ detail: 'boom' }, 500) : json(DETAIL)
+          },
+        },
+        PILOT + '?report=i1',
+      )
+      const panel = await screen.findByRole('dialog')
+      await within(panel).findByText('Clicking Export shows a spinner forever.')
+      await vi.advanceTimersByTimeAsync(10_000)
+      await vi.waitFor(() => expect(served).toBeGreaterThan(1))
+      expect(
+        within(panel).getByText('Clicking Export shows a spinner forever.'),
+      ).toBeInTheDocument()
+      expect(within(panel).queryByText(/Failed to load/)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
