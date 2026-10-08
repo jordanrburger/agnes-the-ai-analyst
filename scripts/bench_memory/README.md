@@ -83,18 +83,18 @@ the file against a pinned SHA-256 and never commits it. LoCoMo is CC BY-NC
 
 ## Time and cost
 
-The table below records one clean-shell run on an M-series MacBook. Bring-up
-was warm: the sandbox image and the pnpm store were already cached.
+The table below records one clean-shell run (`env -i`, fresh worktree) on an
+M-series MacBook, 2026-10-08.
 
 | Step | Wall time | Cost |
 |---|---|---|
-| First `stack.sh up` | ~15–20 min (sandbox image build, engine install) | — |
-| Later `stack.sh up` | ~5 min | — |
-| B1 neutral ingest, 19 relayed turns | ~7–8 min | ~$3 |
-| B1 instructed ingest, 19 relayed turns | ~11 min | ~$3.5 |
-| A1 answers, 152 × ~18k tokens | ~3 min | ~$12 |
-| Other answers and the four judges | ~5 min | ~$5 |
-| **Total eval** | **~30–40 min** | **~$24–26** |
+| First `stack.sh up` on a machine without the images | ~15–20 min (sandbox image build, engine install) | — |
+| `stack.sh up` with `kai-sandbox:bench` and the pnpm store cached | ~5–7 min | — |
+| B1 neutral ingest, 19 relayed turns | ~6 min | ~$2.75 |
+| B1 instructed ingest, 19 relayed turns | ~11 min | ~$3.40 |
+| A1 answers, 152 × ~18k tokens | ~2 min | ~$12.40 |
+| Other answers and the four judges | ~4 min | ~$5.60 |
+| **Total eval (`all`)** | **~23 min** | **~$24** |
 
 ## Results
 
