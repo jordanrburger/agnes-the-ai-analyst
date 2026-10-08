@@ -123,6 +123,11 @@ run "retired_per_instance_kai_e2b_key_secret_plans_and_reaches_nothing" {
       kai_agent_enabled        = true
       kai_agent_e2b_key_secret = "old"
     }
+    dev_instances = [{
+      name                     = "agnes-dev"
+      kai_agent_enabled        = true
+      kai_agent_e2b_key_secret = "old"
+    }]
     kai_agent_image      = "example.registry/kai-agent:1"
     kai_agent_jwt_secret = "example-kai-jwt"
     kai_agent_env = {
@@ -137,7 +142,10 @@ run "retired_per_instance_kai_e2b_key_secret_plans_and_reaches_nothing" {
   }
 
   assert {
-    condition     = !strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "--secret=old")
+    condition = alltrue([
+      for name in ["agnes-prod", "agnes-dev"] :
+      !strcontains(google_compute_instance.vm[name].metadata_startup_script, "--secret=old")
+    ])
     error_message = "a retired per-instance kai_agent_e2b_key_secret still reaches the startup script"
   }
 }

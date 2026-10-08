@@ -1404,7 +1404,9 @@ Change the key outside working hours. A key from a different E2B team cannot
 reach the sandboxes created under the old one, so chats whose sandbox lives in
 the old team lose it. Without a key, the boot writes
 `SANDBOX_BACKEND_DEFAULT=keboola`: new chats default to the `keboola` backend,
-and a turn on an E2B chat answers offline. The `kai_agent_e2b_key_secret`
+and a turn on an E2B chat answers offline. If E2B chats answer offline after
+a reboot, the boot could not read the vault: run the apply command again. The
+`kai_agent_e2b_key_secret`
 module input is retired; a non-empty value fails the plan.
 
 Why bother: no third-party cloud in the loop (single-tenant deployments), no

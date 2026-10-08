@@ -6,8 +6,10 @@
 - **The Kai engine's E2B API key is entered in Server config, not in GCP Secret Manager.**
   It is stored in the Agnes secrets vault and read at boot; after entering or changing it, the
   operator applies it with `agnes-kai-e2b-key-sync.sh apply`, which restarts only the Kai engine.
+  An existing instance must have its key entered in Server config before its next boot on this
+  module, otherwise its E2B sandbox turns answer offline.
 
 ### Removed
 
-- **The `kai_agent_e2b_key_secret` module input is retired.** Passing a non-empty value
+- **BREAKING** **The `kai_agent_e2b_key_secret` module input is retired.** Passing a non-empty value
   fails the plan; a per-instance value is ignored.
