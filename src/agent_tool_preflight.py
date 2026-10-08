@@ -46,22 +46,31 @@ def _diff_owner_and_caller_views(agent: dict[str, Any], owner_id: str, caller_us
     withheld = [t for t in _visible_passthrough_tools(owner_view) if t["tool_id"] not in reachable]
     if not withheld:
         return []
+    from app.api.mcp_policy import mcp_source_is_visible_to, user_may_use_tool
+
     sources = {s["id"]: s for s in mcp_sources_repo().list_all()}
     out = []
     for tool in withheld:
         source = sources.get(tool.get("source_id")) or {}
         reason = _reason(tool, source, caller_view)
+        source_visible = mcp_source_is_visible_to(caller_user_id, tool.get("source_id"))
         out.append(
             {
                 "tool_id": tool["tool_id"],
-                "name": tool.get("exposed_name"),
+                "name": tool.get("exposed_name") if user_may_use_tool(tool, caller_user_id) else None,
                 "source_id": tool.get("source_id"),
-                "source_name": source.get("name") or tool.get("source_id"),
+                "source_name": (source.get("name") or tool.get("source_id")) if source_visible else None,
                 "reason": reason,
                 "detail": REASON_TEXT[reason],
             }
         )
     return sorted(out, key=lambda t: (str(t["source_name"]), str(t["name"])))
+
+
+def describe_withheld(tool: dict[str, Any]) -> str:
+    source = tool.get("source_name") or "a connection you cannot see"
+    name = f"`{tool['name']}`" if tool.get("name") else "a tool"
+    return f"{name} ({source}): {tool['detail']}"
 
 
 def _reason(tool: dict[str, Any], source: dict[str, Any], caller_view: Any) -> str:
@@ -95,7 +104,7 @@ def unavailable_tools_section(unavailable: list[dict[str, Any]]) -> str:
         "available to them in this conversation:\n",
     ]
     for t in unavailable:
-        lines.append(f"- `{t['name']}` ({t['source_name']}): {t['detail']}\n")
+        lines.append(f"- {describe_withheld(t)}\n")
     lines.append(
         "\nWhen a request needs one of them, say so in your first reply, naming the tool, the connection and the "
         "reason above, instead of trying it or discovering it later. Do not call them."

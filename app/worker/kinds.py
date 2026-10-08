@@ -1359,8 +1359,14 @@ def _tools_unavailable_for_run(payload: dict) -> list[dict]:
     from src.agent_tool_preflight import tools_unavailable_to_caller
     from src.repositories import agents_repo
 
-    agent = agents_repo().get_by_id(payload.get("agent_id")) if payload.get("agent_id") else None
-    return tools_unavailable_to_caller(agent, payload.get("owner_user_id")) if agent else []
+    try:
+        agent = agents_repo().get_by_id(payload.get("agent_id")) if payload.get("agent_id") else None
+        return tools_unavailable_to_caller(agent, payload.get("owner_user_id")) if agent else []
+    except Exception:
+        logger.warning(
+            "could not resolve the tools withheld from the caller of agent %s", payload.get("agent_id"), exc_info=True
+        )
+        return []
 
 
 def _flush_usage_accumulator() -> None:

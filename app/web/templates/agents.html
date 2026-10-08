@@ -1365,7 +1365,7 @@
     return '<div class="ag-row-desc ag-row-desc--warn">Not available to you:</div>' +
       '<ul class="ag-row-desc ag-row-desc--warn ag-withheld">' +
         withheld.map(function (t) {
-          return '<li><code>' + esc(t.name) + '</code> — ' + esc(t.detail || t.reason) + '</li>';
+          return '<li>' + (t.name ? '<code>' + esc(t.name) + '</code>' : 'a tool') + ' — ' + esc(t.detail || t.reason) + '</li>';
         }).join('') +
       '</ul>';
   }
@@ -1374,7 +1374,7 @@
     var withheld = withheldTools(a, sourceId);
     return '<div class="ag-row" data-added="yes">' +
       '<div class="ag-row-body">' +
-        '<div class="ag-row-name">' + esc(withheld[0].source_name || sourceId) +
+        '<div class="ag-row-name">' + esc(withheld[0].source_name || 'A connection you cannot see') +
           '<span class="ag-kind ag-kind--plugin">Connection</span>' +
           '<span class="ag-row-meta ag-row-meta--warn">Not available to you</span></div>' +
         withheldToolsHtml(withheld) +

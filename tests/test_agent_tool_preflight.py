@@ -85,8 +85,9 @@ def test_a_caller_without_the_tools_grant_is_told_which_tool_and_why(seeded_app)
 
     seed = _seed()
     (withheld,) = tools_unavailable_to_caller(seed["agent"], seed["caller_id"])
-    assert withheld["name"] == seed["exposed"]
+    assert withheld["name"] is None
     assert withheld["source_id"] == seed["source_id"]
+    assert withheld["source_name"].startswith("Runner ")
     assert withheld["reason"] == "no_grant"
     assert "ask an admin" in withheld["detail"]
 
@@ -98,6 +99,17 @@ def test_a_connection_kept_to_its_owner_reads_owner_only(seeded_app, monkeypatch
     _modes(monkeypatch, {seed["source_id"]: "owner_only"})
     (withheld,) = tools_unavailable_to_caller(seed["agent"], seed["caller_id"])
     assert withheld["reason"] == "owner_only"
+    assert withheld["name"] == seed["exposed"]
+
+
+def test_a_connection_hidden_from_the_caller_is_not_named(seeded_app, monkeypatch):
+    from src.agent_tool_preflight import tools_unavailable_to_caller
+
+    seed = _seed()
+    monkeypatch.setattr("app.api.mcp_policy.mcp_source_is_visible_to", lambda user_id, source_id: False)
+    (withheld,) = tools_unavailable_to_caller(seed["agent"], seed["caller_id"])
+    assert withheld["reason"] == "source_hidden"
+    assert withheld["name"] is None and withheld["source_name"] is None
 
 
 def test_a_granted_colleague_and_the_owner_have_nothing_withheld(seeded_app):
@@ -132,12 +144,13 @@ def test_the_agent_detail_names_the_withheld_tools_for_the_grantee_only(seeded_a
     assert as_grantee.status_code == 200, as_grantee.text
     body = as_grantee.json()
     assert body["mine"] is False
-    assert [t["name"] for t in body["tools_unavailable"]] == [seed["exposed"]]
+    assert [t["tool_id"] for t in body["tools_unavailable"]] == [seed["tool_id"]]
     assert body["tools_unavailable"][0]["reason"] == "no_grant"
+    assert body["tools_unavailable"][0]["name"] is None
 
     listed = client.get("/api/v1/agents", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"})
     row = next(r for r in listed.json()["data"] if r["id"] == seed["agent"]["id"])
-    assert [t["name"] for t in row["tools_unavailable"]] == [seed["exposed"]]
+    assert [t["tool_id"] for t in row["tools_unavailable"]] == [seed["tool_id"]]
 
 
 def test_the_persona_tells_the_model_up_front(seeded_app):
@@ -150,7 +163,8 @@ def test_the_persona_tells_the_model_up_front(seeded_app):
     for_owner = build_profile(seed["agent"], surface=Surface.API, user_email=f"{seed['owner_id']}@test.com")
     assert for_caller is not None and for_owner is not None
     assert "Tools this agent lists that the current user cannot use" in for_caller.claude_md
-    assert seed["exposed"] in for_caller.claude_md
+    assert seed["exposed"] not in for_caller.claude_md
+    assert "- a tool (Runner " in for_caller.claude_md
     assert "Do not call them" in for_caller.claude_md
     assert "cannot use" not in for_owner.claude_md
 
@@ -188,9 +202,20 @@ def test_the_worker_attaches_the_list_for_the_caller(seeded_app):
 
     seed = _seed()
     (withheld,) = _tools_unavailable_for_run({"agent_id": seed["agent"]["id"], "owner_user_id": seed["caller_id"]})
-    assert withheld["name"] == seed["exposed"]
+    assert withheld["tool_id"] == seed["tool_id"]
     assert _tools_unavailable_for_run({"agent_id": seed["agent"]["id"], "owner_user_id": seed["owner_id"]}) == []
     assert _tools_unavailable_for_run({}) == []
+
+
+def test_a_failing_agent_lookup_never_fails_the_finished_run(monkeypatch):
+    from app.worker.kinds import _tools_unavailable_for_run
+
+    class Broken:
+        def get_by_id(self, agent_id):
+            raise RuntimeError("database away")
+
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: Broken())
+    assert _tools_unavailable_for_run({"agent_id": "a", "owner_user_id": "u"}) == []
 
 
 def test_the_section_is_empty_when_nothing_is_withheld():
@@ -222,3 +247,12 @@ def test_the_cli_prints_the_warning_for_the_caller():
     out = runner.invoke(app, []).output
     assert "Warning: 1 tool of this agent is not available to you:" in out
     assert "runner_create_run (Runner): no grant" in out
+
+
+def test_the_cli_names_neither_a_tool_nor_a_connection_the_caller_cannot_see():
+    from cli.tool_preflight_text import unavailable_tools_lines
+
+    (_, line) = unavailable_tools_lines(
+        [{"name": None, "source_name": None, "reason": "source_hidden", "detail": "hidden"}]
+    )
+    assert line == "  - a tool (a connection you cannot see): hidden"
