@@ -194,10 +194,14 @@ def test_plain_string_result_without_headers_is_untouched() -> None:
     out = _run(
         """
 const raw = JSON.stringify({ token_count: 12, api_key: "not-a-header-value" });
-console.log(JSON.stringify({ same: _maskSecretHeaders(raw) === raw, prose: _maskSecretHeaders("Authorization: x") }));
+console.log(JSON.stringify({ same: _maskSecretHeaders(raw) === raw, prose: _maskSecretHeaders("Note: x"), line: _maskSecretHeaders("Authorization: x") }));
 """
     )
-    assert out == {"same": True, "prose": "Authorization: x"}
+    assert out == {
+        "same": True,
+        "prose": "Note: x",
+        "line": "Authorization: \u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022",
+    }
 
 
 SHARED_CASES = json.loads(

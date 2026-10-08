@@ -9943,6 +9943,21 @@ const _TOOL_JSON_PREVIEW_CHARS = 4000;
 const _HEADER_CONTAINER_RE = /headers$/i;
 const _SENSITIVE_HEADER_RE = /(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature|payment)($|[-_])/i;
 const _MASKED_HEADER_VALUE = "••••••••";
+const _HEADER_LINE_RE = /^([ \t]*)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)$/;
+
+function _maskHeaderLine(line) {
+  const ending = line.endsWith("\r") ? "\r" : "";
+  const body = ending ? line.slice(0, -1) : line;
+  const match = _HEADER_LINE_RE.exec(body);
+  if (!match || !match[4].trim() || !_SENSITIVE_HEADER_RE.test(match[2])) return line;
+  return `${match[1]}${match[2]}${match[3]}${_MASKED_HEADER_VALUE}${ending}`;
+}
+
+function _maskHeaderLines(text) {
+  const lines = text.split("\n");
+  const masked = lines.map(_maskHeaderLine);
+  return masked.every((line, i) => line === lines[i]) ? text : masked.join("\n");
+}
 
 function _maskHeaderMap(headers) {
   let out = headers;
@@ -9957,12 +9972,12 @@ function _maskHeaderMap(headers) {
 function _maskSecretHeaders(value) {
   if (typeof value === "string") {
     const head = value.trimStart()[0];
-    if (head !== "{" && head !== "[") return value;
+    if (head !== "{" && head !== "[") return _maskHeaderLines(value);
     let parsed;
     try {
       parsed = JSON.parse(value);
     } catch (_e) {
-      return value;
+      return _maskHeaderLines(value);
     }
     const masked = _maskSecretHeaders(parsed);
     return masked === parsed ? value : JSON.stringify(masked, null, 2);
