@@ -871,7 +871,7 @@ def test_rendered_engine_boot_writes_the_vault_e2b_key_before_the_pull():
     assert export < sync < pull
     assert 'KAI_SANDBOX_BACKEND="e2b"' in rendered[export:sync]
     fallback = rendered.index(
-        'printf \'\\n%s\\n\' "# BEGIN agnes-vault-e2b-key" "E2B_API_KEY=not-configured" '
+        'printf \'\\n%s\\n%s\\n%s\\n\' "# BEGIN agnes-vault-e2b-key" "E2B_API_KEY=not-configured" '
         '"# END agnes-vault-e2b-key" >> "$KAI_DIR/.env"'
     )
     assert sync < fallback < pull
@@ -880,7 +880,7 @@ def test_rendered_engine_boot_writes_the_vault_e2b_key_before_the_pull():
 
 def test_the_placeholder_fallback_keeps_an_env_file_without_a_trailing_newline_intact(tmp_path):
     rendered = _render_engine(kai_sandbox_backend="e2b")
-    start = rendered.index("printf '\\n%s\\n' \"# BEGIN agnes-vault-e2b-key\"")
+    start = rendered.index("printf '\\n%s\\n%s\\n%s\\n' \"# BEGIN agnes-vault-e2b-key\"")
     line = rendered[start : rendered.index("\n", start)].split(" >> ", 1)[0]
     env_file = tmp_path / ".env"
     env_file.write_text("A=1\nSANDBOX_BACKEND_DEFAULT=e2b")
@@ -894,7 +894,6 @@ def test_the_placeholder_fallback_keeps_an_env_file_without_a_trailing_newline_i
     assert env_file.read_text().splitlines() == [
         "A=1",
         "SANDBOX_BACKEND_DEFAULT=e2b",
-        "",
         "# BEGIN agnes-vault-e2b-key",
         "E2B_API_KEY=not-configured",
         "# END agnes-vault-e2b-key",
