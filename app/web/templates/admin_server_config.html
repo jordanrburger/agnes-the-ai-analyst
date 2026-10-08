@@ -140,6 +140,7 @@
     cursor: pointer;
     transition: background .12s, color .12s, border-color .12s;
   }
+  .cfg-sidenav a[hidden] { display: none; }
   .cfg-sidenav a:hover {
     background: var(--background, #f5f7fa);
     color: var(--text-primary, #1a253c);
@@ -1906,7 +1907,8 @@ function buildSidenav(sections) {
       present.delete(s);
     });
     bespoke.forEach(b => {
-      html.push(`<a href="#${b.id}" data-bespoke-section="${b.id}">${b.title}</a>`);
+      const hiddenAttr = document.getElementById(b.id)?.hidden ? " hidden" : "";
+      html.push(`<a href="#${b.id}" data-bespoke-section="${b.id}"${hiddenAttr}>${b.title}</a>`);
     });
   });
 
@@ -3973,6 +3975,8 @@ function kaiE2bVisibilityApply(readiness) {
   const show = readiness.provider === "kai-agent" && !!jwt && jwt.set === true;
   const wasHidden = section.hidden;
   section.hidden = !show;
+  const link = document.querySelector('a[data-bespoke-section="kai-e2b-section"]');
+  if (link) link.hidden = !show;
   if (show && wasHidden) kaiE2bStatusLoad();
 }
 
@@ -4002,7 +4006,7 @@ async function kaiE2bSave(btn) {
     }
     if (!r.ok) throw new Error("HTTP " + r.status);
     inp.value = "";
-    showBanner("E2B key saved.", "success");
+    showBanner("E2B key stored. It takes effect after the operator runs agnes-kai-e2b-key-sync.sh apply on the server, or at the next boot.", "success");
   } catch (e) {
     showBanner("Failed to save the E2B key: " + e.message, "error");
   } finally {
