@@ -111,12 +111,14 @@ instructions typed into the agent: in the agent's settings, choose **From an
 artifact** under **Instructions from artifact**. The agent then follows the
 artifact's latest version in chat and in calls, and each call keeps the
 version it started with. The agent's settings list the artifact's Editors,
-because they are the people who can change how the agent behaves.
+because they are the people who can change how the agent behaves. The owner
+must be able to read the artifact; it does not need to be added to the
+agent's data, and the agent cannot browse it through its tools.
 
 To use such an agent, in a call or in chat, you need to be able to read that
 artifact yourself. If you cannot, you are told you do not have access to the
 agent's instructions, without the artifact being named. If the artifact is
-deleted or the agent can no longer read it, the agent stops taking calls and
+deleted or the agent's owner can no longer read it, the agent stops taking calls and
 new chats with it are refused with a message that its instructions are
 unavailable, until the owner fixes it.
 
