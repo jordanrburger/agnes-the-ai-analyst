@@ -1,6 +1,6 @@
 import { fireEvent, render } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { FramedPage } from './FramedPage'
+import { FramedPage, isEmbeddedPage } from './FramedPage'
 
 function renderFrame(onLoaded = vi.fn()) {
   const view = render(
@@ -48,5 +48,48 @@ describe('FramedPage', () => {
     const frame = renderFrame(onLoaded)
     fireEvent.load(frame)
     expect(onLoaded).toHaveBeenCalledTimes(1)
+  })
+
+  it('passes a save inside the page on to the Inbox', () => {
+    const onChanged = vi.fn()
+    const view = render(
+      <FramedPage
+        src="about:blank"
+        title="Item"
+        onLocation={vi.fn()}
+        onEscape={vi.fn()}
+        onUnavailable={vi.fn()}
+        onChanged={onChanged}
+      />,
+    )
+    const frame = view.container.querySelector('iframe')
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { type: 'agnes:embedded-changed' },
+        origin: window.location.origin,
+        source: frame?.contentWindow ?? null,
+      }),
+    )
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { type: 'agnes:embedded-changed' },
+        origin: 'https://elsewhere.test',
+        source: frame?.contentWindow ?? null,
+      }),
+    )
+    expect(onChanged).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats an error page in the frame as unavailable', () => {
+    const frame = renderFrame()
+    const doc = frame.contentDocument
+    if (!doc) throw new Error('no document')
+    doc.documentElement.dataset.embedded = 'pane'
+    expect(isEmbeddedPage(frame)).toBe(true)
+    const meta = doc.createElement('meta')
+    meta.name = 'agnes-page-error'
+    meta.content = '404'
+    doc.head.appendChild(meta)
+    expect(isEmbeddedPage(frame)).toBe(false)
   })
 })

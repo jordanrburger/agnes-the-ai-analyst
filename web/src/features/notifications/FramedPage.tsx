@@ -7,13 +7,16 @@ export interface FramedPageProps {
   onEscape: () => void
   onUnavailable: () => void
   onLoaded?: () => void
+  onChanged?: () => void
 }
 
 const FRAME_STYLE = { border: 0, width: '100%', height: '100%', display: 'block' } as const
 
 export function isEmbeddedPage(frame: HTMLIFrameElement | null): boolean {
   try {
-    return frame?.contentDocument?.documentElement.dataset.embedded === 'pane'
+    const doc = frame?.contentDocument
+    if (!doc || doc.documentElement.dataset.embedded !== 'pane') return false
+    return doc.querySelector('meta[name="agnes-page-error"]') === null
   } catch {
     return false
   }
@@ -26,6 +29,7 @@ export function FramedPage({
   onEscape,
   onUnavailable,
   onLoaded,
+  onChanged,
 }: FramedPageProps) {
   const frame = useRef<HTMLIFrameElement>(null)
   useEffect(() => {
@@ -36,6 +40,7 @@ export function FramedPage({
       if (!data || typeof data !== 'object') return
       const message = data as { type?: unknown; url?: unknown }
       if (message.type === 'agnes:embedded-escape') onEscape()
+      else if (message.type === 'agnes:embedded-changed') onChanged?.()
       else if (message.type === 'agnes:embedded-location' && typeof message.url === 'string') {
         const url = new URL(message.url, window.location.origin)
         if (url.origin === window.location.origin) onLocation(url.pathname + url.search + url.hash)
@@ -55,7 +60,7 @@ export function FramedPage({
       window.removeEventListener('message', onMessage)
       window.removeEventListener('blur', onBlur)
     }
-  }, [onEscape, onLocation])
+  }, [onEscape, onLocation, onChanged])
   return (
     <iframe
       ref={frame}
