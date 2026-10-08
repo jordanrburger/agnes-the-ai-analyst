@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
+import { typeComment } from '../../features/issues/commentEditorTesting'
 import { createAppRouter } from '../../router'
 
 const PILOT = '/me/issues'
@@ -322,6 +323,17 @@ describe('MyIssuesPage', () => {
     await within(panel).findByText('Clicking Export shows a spinner forever.')
   })
 
+  it('blocks Post comment while the draft is over the character limit', async () => {
+    mount(DETAIL_HANDLERS, PILOT + '?report=i1')
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Clicking Export shows a spinner forever.')
+    typeComment(await within(panel).findByLabelText('Add a comment'), 'x'.repeat(8001))
+    await vi.waitFor(() =>
+      expect(within(panel).getByRole('button', { name: 'Post comment' })).toBeDisabled(),
+    )
+    expect(within(panel).getByText('8001 / 8000')).toBeInTheDocument()
+  })
+
   it('posts a comment and refreshes the thread', async () => {
     let posted: unknown = null
     mount({
@@ -336,13 +348,15 @@ describe('MyIssuesPage', () => {
     const panel = await screen.findByRole('dialog')
     await within(panel).findByText('Clicking Export shows a spinner forever.')
     const before = calls.filter((c) => c.path === '/api/issues/i1').length
-    await userEvent.type(within(panel).getByLabelText('Add a comment'), 'It is the orders table.')
+    typeComment(await within(panel).findByLabelText('Add a comment'), 'It is the orders table.')
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
     await vi.waitFor(() =>
       expect(calls.filter((c) => c.path === '/api/issues/i1').length).toBeGreaterThan(before),
     )
     expect(posted).toEqual({ body: 'It is the orders table.', attachment_count: 0 })
-    expect(within(panel).getByLabelText('Add a comment')).toHaveValue('')
+    await vi.waitFor(() =>
+      expect(within(panel).getByLabelText('Add a comment').textContent).toBe(''),
+    )
   })
 
   it('reports a load failure through the shared toast', async () => {
@@ -406,7 +420,7 @@ describe('MyIssuesPage closed report', () => {
       PILOT + '?report=i1',
     )
     const panel = await screen.findByRole('dialog')
-    await userEvent.type(await within(panel).findByLabelText('Add a comment'), 'Still broken')
+    typeComment(await within(panel).findByLabelText('Add a comment'), 'Still broken')
     await userEvent.upload(
       document.getElementById('iss-attach-input') as HTMLInputElement,
       new File(['d'], 'draft.txt', { type: 'text/plain' }),
@@ -836,7 +850,7 @@ describe('MyIssuesPage thread', () => {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
       const panel = await screen.findByRole('dialog')
       await within(panel).findByText('Clicking Export shows a spinner forever.')
-      await user.type(within(panel).getByLabelText('Add a comment'), 'Half a sentence')
+      typeComment(await within(panel).findByLabelText('Add a comment'), 'Half a sentence')
       await user.upload(
         document.getElementById('iss-attach-input') as HTMLInputElement,
         new File(['x'], 'pending.txt', { type: 'text/plain' }),
@@ -845,7 +859,7 @@ describe('MyIssuesPage thread', () => {
       await vi.advanceTimersByTimeAsync(10_000)
       await within(panel).findByText('A new answer from support.')
       expect(served).toBeGreaterThan(1)
-      expect(within(panel).getByLabelText('Add a comment')).toHaveValue('Half a sentence')
+      expect(within(panel).getByLabelText('Add a comment').textContent).toBe('Half a sentence')
       expect(within(panel).getByText('pending.txt')).toBeInTheDocument()
     } finally {
       vi.useRealTimers()
