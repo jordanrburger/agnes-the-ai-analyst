@@ -193,3 +193,11 @@ def test_semantic_model_proposals_are_invisible_to_the_memory_lookups(repo):
     _semantic_model_proposal(repo, [_signal("u1", "c9", "Revenue excludes tax.")])
     assert repo.handled_statements(source="chat", thread_id="c9") == set()
     assert repo.open_proposal_with_statement("revenue excludes tax.") is None
+
+
+def test_handled_statements_use_the_python_normalisation_for_non_ascii_text(repo):
+    from src.repositories.improvement_proposals_pg import normalise_statement
+
+    statement = "Η ΟΔΟΣ means a\x1fb street."
+    repo.create(action="create", subject="a", payload=_payload(), evidence=[_signal("u1", "c1", statement)])
+    assert repo.handled_statements(source="chat", thread_id="c1") == {normalise_statement(statement)}

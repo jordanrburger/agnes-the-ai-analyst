@@ -41,13 +41,17 @@ def _normalised(column) -> sa.ColumnElement:
     return sa.func.lower(sa.func.trim(sa.func.regexp_replace(column, r"\s+", " ", "g")))
 
 
+def normalise_statement(text: Any) -> str:
+    return " ".join(str(text or "").split()).lower()
+
+
 def _evidence_key(evidence: dict[str, Any]) -> str:
     parts = [
         str(evidence.get("evidence_kind") or ""),
         str(evidence.get("source") or ""),
         str(evidence.get("thread_id") or ""),
         str(evidence.get("legacy_item_id") or ""),
-        " ".join(str(evidence.get("statement") or "").split()).lower(),
+        normalise_statement(evidence.get("statement")),
     ]
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:32]
 
@@ -147,7 +151,7 @@ class ImprovementProposalsPgRepository:
     def handled_statements(self, *, source: str, thread_id: str) -> set[str]:
         evidence, proposals = self._evidence, self._proposals
         stmt = (
-            sa.select(_normalised(evidence.c.statement))
+            sa.select(evidence.c.statement)
             .join(proposals, proposals.c.id == evidence.c.proposal_id)
             .where(
                 evidence.c.source == source,
@@ -156,7 +160,7 @@ class ImprovementProposalsPgRepository:
             )
         )
         with self._engine.connect() as conn:
-            return {row[0] for row in conn.execute(stmt)}
+            return {normalise_statement(row[0]) for row in conn.execute(stmt)}
 
     def open_proposal_with_statement(self, statement_norm: str) -> str | None:
         evidence, proposals = self._evidence, self._proposals

@@ -10,6 +10,7 @@ from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candi
 from src.corporate_memory.review import auto_apply_if_allowed
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_domains_repo, memory_signals_repo
+from src.repositories.improvement_proposals_pg import normalise_statement
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
 logger = logging.getLogger(__name__)
@@ -26,7 +27,7 @@ class _Stop(Exception):
 
 
 def normalise(text: str) -> str:
-    return " ".join(str(text or "").split()).lower()
+    return normalise_statement(text)
 
 
 def _evidence(signal: dict) -> dict[str, Any]:

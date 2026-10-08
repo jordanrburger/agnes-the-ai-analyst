@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -247,6 +247,26 @@ def test_a_rerun_after_an_interrupted_conversation_writes_no_duplicates(store):
     assert first["created"] == 1 and first["stopped_early"] is True
     second = _run(Scripted(_create("The fiscal year starts in July.")))
     assert second["created"] == 1 and second["skipped"] == 1
+    assert len(proposals.list()) == 2
+    assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10) == []
+
+
+def test_a_recaptured_conversation_only_sends_its_new_lessons_to_the_model(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0)])
+    assert _run(Scripted(_create()))["created"] == 1
+    signals.replace_for_conversation(
+        source="chat",
+        thread_id="c1",
+        conversation_end=T0 + timedelta(hours=1),
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        rows=[_signal(0), _signal(1, statement="The fiscal year starts in July.")],
+    )
+    assert len(signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10)) == 1
+    extractor = Scripted(_create("The fiscal year starts in July."))
+    stats = _run(extractor)
+    assert extractor.calls == 1
+    assert (stats["created"], stats["skipped"], stats["attached"]) == (1, 1, 0)
     assert len(proposals.list()) == 2
     assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10) == []
 
