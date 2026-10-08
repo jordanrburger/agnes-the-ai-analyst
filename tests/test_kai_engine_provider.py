@@ -4843,6 +4843,53 @@ def test_a_continuation_that_finds_nothing_left_to_deliver_never_reaches_the_eng
     asyncio.run(_run())
 
 
+def test_a_continuation_deferred_by_pending_extraction_keeps_being_retried(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    full_text = "x" * 3000
+    calls = {"n": 0}
+
+    def _text(path):
+        calls["n"] += 1
+        return None if calls["n"] == 2 else full_text
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", _text)
+
+    async def _run():
+        engine = FakeEngine()
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
+
+        for _ in range(10):
+            await _drain_until_done(handle)
+            trailing = await _read_trailing(handle)
+            continuation = next((f for f in trailing if f.get("type") == "continue_attachment_delivery"), None)
+            if continuation is None:
+                break
+            await _send(handle, {"type": "user_msg", "text": continuation["text"]})
+        await handle.kill()
+
+        delivered = b"".join(
+            base64.b64decode(p["url"].split(",", 1)[1]) for r in engine.chat_requests for p in _file_parts(r["body"])
+        )
+        assert delivered == full_text.encode("utf-8")
+        assert len(engine.chat_requests) == 2, "the deferred attempt must not reach the engine as an empty turn"
+
+    asyncio.run(_run())
+
+
 @pytest.mark.parametrize("tool_name", ["mcp__other__wallet_paid_fetch", "wallet_paid_fetch", "mcp__host__paid_fetch"])
 def test_mandate_allow_is_the_exact_host_tool_name(tool_name):
     async def _run():
