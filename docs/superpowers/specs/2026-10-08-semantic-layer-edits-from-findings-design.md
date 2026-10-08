@@ -1,6 +1,7 @@
 # Semantic-layer edits from findings: verified proposals and semantic annotations
 
-**Status:** Proposed, for review. Design only; nothing here is built.
+**Status:** Proposed, for review. Design only; nothing here is built. Its
+amendments to the memory rebuild spec are adopted there (§11).
 **Date:** 2026-10-08
 **Author:** Jordan Burger
 **Tracking:** #3258 / TEAG-293 (corporate memory rebuild). This design details §5.10 of
@@ -789,7 +790,10 @@ Several `append_caveat` annotations may share an address.
 ## 11. Proposed amendments to the rebuild spec
 
 The rebuild spec's single writer is the KIO session (PR #3273). This design does
-not edit that spec. It proposes the changes below:
+not edit that spec. These six amendments were proposed there and **adopted on
+2026-10-08** (commit `ed59a2581d`, decision row 17 of the rebuild spec). Row 17
+records that amendment 1 still needs sign-off from the semantic layer's owner on
+this PR, because it changes how source-owned models behave.
 
 1. **§5.10 step 3 (Apply).** For a source-owned model, approving writes a
    semantic annotation (this design, §6). A pull request against a git-bound
