@@ -7259,6 +7259,13 @@ def register_foundation_tools(
         call nobody was there to approve (``status="needs_attention"``, the
         denied tool is in ``attention_reason``).
 
+        Every finished run also carries ``end_reason`` (why it ended:
+        completed, background_wait, context_exhausted, max_turns, error,
+        cancelled, unknown, ...) and ``compactions`` (how many times the
+        engine compacted its context; null only for runs recorded before
+        this was tracked). ``unknown`` means the engine gave no affirmative sign of a normal
+        ending, not that the run succeeded.
+
         Args:
             slug:         Agent slug (from ``agent_list``).
             status:       Optional filter — queued/running/succeeded/failed/
@@ -7296,6 +7303,12 @@ def register_foundation_tools(
         ``agent_runs`` list deliberately omits them so a run history stays
         cheap to scan. What the run actually said and did — its messages,
         tool results and purchases — is ``agent_run_transcript``.
+
+        ``end_reason`` says why the run ended and ``compactions`` how many
+        context compactions it went through (null only for runs recorded
+        before this was tracked); ``end_detail`` holds the engine's closed-vocabulary
+        facts behind both (stop reason, turn count, pending background
+        tasks), never message text.
 
         Args:
             slug:   Agent slug (from ``agent_list``).

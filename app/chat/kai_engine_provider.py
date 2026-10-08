@@ -167,6 +167,12 @@ _CONFLICT_STATUS = 409
 _RATE_LIMITED_STATUS = 429
 _RATE_LIMIT_REFUSAL = "rate_limit"
 _RUN_BUDGET_REFUSAL = "run_budget_exhausted"
+_FINISH_REASON_TO_STOP_REASON = {
+    "stop": "end_turn",
+    "length": "max_tokens",
+    "content-filter": "refusal",
+    "tool-calls": "tool_use",
+}
 _RETRY_SECONDS_IN_TEXT = re.compile(r"(\d{1,4})(?:\s*-\s*(\d{1,4}))?\s*seconds?", re.IGNORECASE)
 _RUN_BUDGET_MESSAGE = (
     "This run reached its run budget, so the agent was stopped. "
@@ -403,8 +409,40 @@ class _TurnState:
         #: does not degrade into a silently empty answer (the same reason
         #: the CLI's SSE consumer keeps a drop counter).
         self.dropped_events = 0
+        self.turn_id: str | None = None
+        self.finish_observed = False
+        self.finish_reason: str | None = None
+        self.step_finish_reason: str | None = None
+        self.failed = False
+        self.local_cause: str | None = None
+        self.compactions = 0
+        self.compaction_open = False
         self.engine_ended = False
         self.paused_for_spend = False
+
+    def note_cause(self, cause: str) -> None:
+        if self.local_cause is None:
+            self.local_cause = cause
+
+    def end_facts(self, *, stop_requested: bool) -> dict:
+        reason = self.finish_reason or self.step_finish_reason
+        failed = self.failed or reason == "error"
+        stop_reason = None
+        if isinstance(reason, str) and reason != "error":
+            stop_reason = _FINISH_REASON_TO_STOP_REASON.get(reason, "other")
+        cause = self.local_cause or ("turn_spend_fuse" if self.paused_for_spend else None)
+        cause = cause or ("cancel_requested" if stop_requested else None)
+        terminal_observed = self.finish_observed and stop_reason is not None and not failed
+        return {
+            "local_cause": cause,
+            "terminal_observed": terminal_observed,
+            "stop_reason": stop_reason,
+            "is_error": True if failed else None,
+            "context_exhausted": False,
+            "result_attributed": True,
+            "background_tasks_pending": None,
+            "compactions_complete": (terminal_observed or self.paused_for_spend) and not self.compaction_open,
+        }
 
     def text(self) -> str:
         # Blank line between parts — the same block join the runner applies
@@ -875,6 +913,8 @@ class KaiEngineHandle:
             # suppress — and leaving the flag up would swallow a genuine
             # engine error for the rest of a turn that is still running.
             self._stop_requested = False
+        if stopped:
+            state.note_cause("human_input_timeout")
         if self._turn_state is not state:
             # The SAME race as the check above, on the OTHER side of the
             # await: `_stop_within_budget` posts to the engine and waits, and
@@ -1397,6 +1437,7 @@ class KaiEngineHandle:
         user already saw would otherwise vanish from history.
         """
         state = _TurnState()
+        state.turn_id = self._running_turn_id
         self._turn_state = state
         try:
             if self._stop_requested:
@@ -1499,7 +1540,7 @@ class KaiEngineHandle:
                         if not isinstance(event, dict):
                             return
                         if event.get("type") == "error":
-                            await self._emit_engine_error(str(event.get("errorText", "") or "engine error"))
+                            await self._emit_engine_error(state, str(event.get("errorText", "") or "engine error"))
                         else:
                             self._translate(state, event)
 
@@ -1529,13 +1570,14 @@ class KaiEngineHandle:
             self._emit_turn_failure(
                 state,
                 f"no engine activity for {int(_SSE_READ_TIMEOUT_SECONDS)}s; giving up on the turn",
+                cause="turn_crashed",
             )
             return
         # a failed turn ends, the handle survives
         except Exception as exc:
             logger.exception("kai engine turn failed for %s", self._chat_id)
             await self._stop_within_budget("failed-turn")
-            self._emit_turn_failure(state, f"engine turn failed: {exc}")
+            self._emit_turn_failure(state, f"engine turn failed: {exc}", cause="turn_crashed")
             return
         self._finish_turn(state, completion=COMPLETION_EXECUTOR_END if state.engine_ended else COMPLETION_UNVERIFIED)
 
@@ -1569,8 +1611,14 @@ class KaiEngineHandle:
         *,
         kind: str = "engine_error",
         retry_after_seconds: int | None = None,
+        cause: str | None = None,
         completion: str = COMPLETION_UNVERIFIED,
     ) -> None:
+        state.failed = True
+        if kind == _RUN_BUDGET_REFUSAL:
+            state.note_cause("run_budget_exhausted")
+        elif cause:
+            state.note_cause(cause)
         frame = {"type": "error", "kind": kind, "message": message, "retry_after_seconds": retry_after_seconds}
         self.stdout.feed_frame({key: value for key, value in frame.items() if value is not None})
         self._finish_turn(state, completion=completion)
@@ -1600,12 +1648,14 @@ class KaiEngineHandle:
         else:
             self._emit_turn_failure(state, self._engine_error_message(resp), completion=COMPLETION_NOT_SUBMITTED)
 
-    async def _emit_engine_error(self, text: str) -> None:
+    async def _emit_engine_error(self, state: _TurnState, text: str) -> None:
         if self._stop_requested:
             return
         from app.api.broker_agent_policy import consume_run_budget_refusal
 
+        state.failed = True
         if await asyncio.to_thread(consume_run_budget_refusal, self._chat_id):
+            state.note_cause("run_budget_exhausted")
             self.stdout.feed_frame({"type": "error", "kind": _RUN_BUDGET_REFUSAL, "message": _RUN_BUDGET_MESSAGE})
         else:
             self.stdout.feed_frame({"type": "error", "kind": "engine_error", "message": text})
@@ -1691,21 +1741,44 @@ class KaiEngineHandle:
             self.stdout.feed_frame(
                 {"type": "error", "kind": TURN_PAUSED_KIND, "message": TURN_PAUSED_MESSAGE, "resumable": True}
             )
+        if state.turn_id:
+            self.stdout.feed_frame(
+                {
+                    "type": "run_end",
+                    "engine": "kai-agent",
+                    "turn_id": state.turn_id,
+                    "seq": 1,
+                    "final": True,
+                    "compactions": state.compactions,
+                    "facts": state.end_facts(stop_requested=self._stop_requested),
+                }
+            )
         self.stdout.feed_frame({"type": "done", "completion": completion})
 
     # --- SSE → frame translation ------------------------------------------
 
     def _translate(self, state: _TurnState, event: dict) -> None:
         etype = str(event.get("type", ""))
-        if etype == "finish":
+        if etype == "finish-step":
+            reason = event.get("finishReason")
+            if isinstance(reason, str) and reason:
+                state.step_finish_reason = reason
+        elif etype == "finish":
             state.engine_ended = True
-        if etype == "start":
+            state.finish_observed = True
+            reason = event.get("finishReason")
+            if isinstance(reason, str) and reason:
+                state.finish_reason = reason
+        elif etype == "start":
             self.stdout.feed_frame({"type": "activity", "kind": "thinking"})
         elif etype == "text-delta":
             delta = str(event.get("delta", ""))
             if delta.strip() == _COMPACTION_STARTED:
+                state.compactions += 1
+                state.compaction_open = True
                 self.stdout.feed_frame({"type": "activity", "kind": "compacting"})
             elif delta.strip() == _COMPACTION_FINISHED:
+                state.compaction_open = False
                 self.stdout.feed_frame({"type": "activity", "kind": "thinking"})
             elif delta:
                 state.parts.setdefault(str(event.get("id", "")), []).append(delta)
