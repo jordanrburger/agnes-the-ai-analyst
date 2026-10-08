@@ -8,13 +8,15 @@
 
 **Tech Stack:** Python 3.12, FastAPI, SQLAlchemy 2 + Alembic (Postgres), Typer CLI, pytest, PyYAML.
 
+**Execution:** subagent-driven (superpowers:subagent-driven-development), decided 2026-10-08. It starts once M2a (#3833) is on `main`. Tracking: #3839, part of #3258.
+
 **Spec:** [`docs/superpowers/specs/2026-10-08-semantic-layer-edits-from-findings-design.md`](../specs/2026-10-08-semantic-layer-edits-from-findings-design.md), slice 1 (§12). This plan implements §4.4 (admin findings), §5.1 (addresses), §5.4 part 1 (the volatile-count lint), §6.1–§6.3 (proposal, annotations, and the drift rule's "not checked against data" branch), and §7 (distribution). Read §6–§7 before starting.
 
 ## Where slice 1 sits
 
 | Slice | Content | State |
 |---|---|---|
-| M2a (memory rebuild) | `improvement_proposals`, review queue, `decide()` | **Prerequisite.** Branch `claude/corporate-memory-m2-proposals`; must be on `main` before Task 1 |
+| M2a (memory rebuild, #3833) | `improvement_proposals`, review queue, `decide()` | **Prerequisite.** Branch `claude/corporate-memory-m2-proposals`; must be on `main` before Task 1 |
 | **1 (this plan)** | annotations, effective document, admin findings, apply from the review queue, lint, conservative drift | — |
 | 2 | data probes | later plan |
 | 3 | landing, re-addressing, export, health findings | later plan |
