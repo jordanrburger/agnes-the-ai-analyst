@@ -1,15 +1,22 @@
-import { Label, Textarea } from '@keboola/design'
+import { Label, Textarea, TextInput } from '@keboola/design'
 import { useMutation, type QueryClient } from '@tanstack/react-query'
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
 import type { ToastKind } from '../../components/Toaster'
 import { ConfirmAction } from '../../patterns'
+import { ApprovalLines } from '../agent-sharing/ApprovalLines'
+import { confirmWord, summaryLines } from '../agent-sharing/reviewModel'
 import { firstName, groupLabel, ownerLabel, type PendingActions } from './PendingBlock'
 import type { adminAgentsApi } from './api'
-import type { AdminAgentPendingShare, AdminAgentRow, ShareDecision } from './types'
+import type { AdminAgentPendingShare, AdminAgentRow, ShareDecision, SharePreview } from './types'
 
 type Step =
-  | { kind: 'approve-everyone'; row: AdminAgentRow; request: AdminAgentPendingShare }
+  | {
+      kind: 'approve'
+      row: AdminAgentRow
+      request: AdminAgentPendingShare
+      preview?: SharePreview
+    }
   | { kind: 'decline'; row: AdminAgentRow; request: AdminAgentPendingShare }
 
 interface Deps {
@@ -28,12 +35,24 @@ interface Vars {
   note: string
 }
 
-export function approveEveryoneCopy(row: AdminAgentRow) {
-  const owner = row.owner_name ? `${firstName(row.owner_name)}’s` : 'the owner’s'
-  const draft = row.status === 'ready' ? '' : ', and it’s still a draft'
+/** What approving means: the title, and the same “If you approve” lines the review panel shows
+    (from the same server data, so the numbers match). A high-severity approval also asks for a
+    typed word first. */
+export function approveCopy(
+  row: AdminAgentRow,
+  request: AdminAgentPendingShare,
+  preview?: SharePreview,
+) {
+  const group = request.is_everyone ? 'everyone' : request.group
+  const severity = preview?.severity ?? request.severity ?? null
   return {
-    title: `Let everyone use “${row.name}”?`,
-    body: `Every person on this instance can chat with it. It answers with ${owner} data access, limited to what they attached${draft}.`,
+    title: request.is_everyone
+      ? `Approve “${row.name}” for everyone?`
+      : `Approve “${row.name}” for ${group}?`,
+    lines: summaryLines({ row, request }, preview, { withNew: true }),
+    severity,
+    word: severity === 'high' ? confirmWord(request) : null,
+    confirmLabel: severity === 'high' && request.is_everyone ? 'Approve for everyone' : 'Approve',
   }
 }
 
@@ -43,12 +62,15 @@ export function approveEveryoneCopy(row: AdminAgentRow) {
     stack above it). */
 export function useShareDecisions({ client, queryClient, queryKey, toast, onDecided }: Deps) {
   const reasonId = useId()
+  const confirmId = useId()
   const [step, setStep] = useState<Step | null>(null)
   const [reason, setReason] = useState('')
+  const [typed, setTyped] = useState('')
 
   const close = () => {
     setStep(null)
     setReason('')
+    setTyped('')
   }
 
   const mutation = useMutation({
@@ -78,6 +100,12 @@ export function useShareDecisions({ client, queryClient, queryKey, toast, onDeci
         close()
         return queryClient.invalidateQueries({ queryKey })
       }
+      if (error instanceof ApiError && error.status === 409) {
+        // A stale request (agent deleted, owner changed, ...): retrying keeps failing.
+        toast(/[.!?]$/.test(error.message) ? error.message : `${error.message}.`, 'error')
+        close()
+        return queryClient.invalidateQueries({ queryKey })
+      }
       toast(
         `Could not save the decision: ${error.message}. Nothing was changed, try again.`,
         'error',
@@ -86,18 +114,28 @@ export function useShareDecisions({ client, queryClient, queryKey, toast, onDeci
   })
 
   const busy = mutation.isPending
+  // A second click (or Enter) before the first save settles must not decide twice,
+  // and not the request the panel advances to either.
+  const inFlight = useRef(false)
   const run = (
     row: AdminAgentRow,
     request: AdminAgentPendingShare,
     decision: ShareDecision,
     note = '',
-  ) => mutation.mutate({ row, request, decision, note: note.trim() })
+  ) => {
+    if (inFlight.current) return
+    inFlight.current = true
+    mutation.mutate(
+      { row, request, decision, note: note.trim() },
+      { onSettled: () => (inFlight.current = false) },
+    )
+  }
 
   const actions: PendingActions = {
     busy,
-    onApprove: (row, request) => {
-      if (request.is_everyone) setStep({ kind: 'approve-everyone', row, request })
-      else run(row, request, 'approve')
+    onApprove: (row, request, preview) => {
+      setTyped('')
+      setStep({ kind: 'approve', row, request, preview })
     },
     onDecline: (row, request) => {
       setReason('')
@@ -106,19 +144,32 @@ export function useShareDecisions({ client, queryClient, queryKey, toast, onDeci
   }
 
   let dialogs: ReactNode = null
-  if (step?.kind === 'approve-everyone') {
-    const copy = approveEveryoneCopy(step.row)
+  if (step?.kind === 'approve') {
+    const copy = approveCopy(step.row, step.request, step.preview)
+    const confirmed = copy.word === null || typed.trim().toLowerCase() === copy.word.toLowerCase()
     dialogs = (
       <ConfirmAction
         open
         title={copy.title}
-        body={copy.body}
-        confirmLabel="Let everyone use it"
+        confirmLabel={copy.confirmLabel}
         tone="primary"
+        confirmDisabled={!confirmed}
         busy={busy}
         onCancel={close}
         onConfirm={() => run(step.row, step.request, 'approve')}
-      />
+      >
+        <div className="tw:flex tw:flex-col tw:gap-3">
+          <ApprovalLines lines={copy.lines} flat />
+          {copy.word !== null && (
+            <div className="tw:flex tw:flex-col tw:gap-2">
+              <Label htmlFor={confirmId}>
+                Type <b>{copy.word}</b> to confirm.
+              </Label>
+              <TextInput id={confirmId} value={typed} onValueChange={setTyped} autoComplete="off" />
+            </div>
+          )}
+        </div>
+      </ConfirmAction>
     )
   } else if (step?.kind === 'decline') {
     const target = step.request.is_everyone ? 'everyone' : groupLabel(step.request)

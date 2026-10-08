@@ -81,3 +81,18 @@ def test_match_catalog_entry_returns_none_for_unrelated_url():
 def test_match_catalog_entry_returns_none_for_blank_or_stdio():
     assert mcp_catalog.match_catalog_entry(None) is None
     assert mcp_catalog.match_catalog_entry("") is None
+
+
+@pytest.mark.parametrize(
+    "slug,endpoint",
+    [("slack", "https://mcp.slack.com/mcp"), ("bigquery", "https://bigquery.googleapis.com/mcp")],
+)
+def test_slack_and_bigquery_are_catalogued_with_a_well_formed_logo(slug, endpoint):
+    from pathlib import Path
+    from xml.etree import ElementTree
+
+    entry = mcp_catalog.match_catalog_entry(endpoint)
+    assert entry is not None and entry["slug"] == slug
+    logo = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "icons" / "mcp" / f"{slug}.svg"
+    root = ElementTree.parse(logo).getroot()
+    assert root.get("viewBox") == "0 0 24 24"

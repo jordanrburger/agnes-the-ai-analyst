@@ -42,6 +42,7 @@ from src.repositories import (
     audit_repo,
     resource_grants_repo,
     share_requests_repo,
+    user_group_members_repo,
     user_groups_repo,
     users_repo,
 )
@@ -169,7 +170,45 @@ async def list_share_requests(
     }
 
 
+def _stale_reason(req: Dict[str, Any]) -> Optional[str]:
+    """Why an approve can no longer land, or ``None`` when it still can.
+
+    A request can sit in the queue for days; the world moves on. Plain
+    English on purpose: the admin UI shows this string as-is. No trailing
+    period, the UI appends its own sentence after it.
+    """
+    if req["resource_type"] != "agent":
+        return None
+    agent = agents_repo().get_by_id(req["resource_id"])
+    if not agent or agent.get("deleted_at"):
+        return "This agent has been deleted, so it can no longer be shared. Decline the request instead"
+    if agent.get("owner_user_id") != req["requested_by"]:
+        return "The person who asked no longer owns this agent. Decline the request, the new owner can ask again"
+    owner = users_repo().get_by_id(agent["owner_user_id"])
+    if owner is None:
+        return "This agent has no owner, so it can't answer anyone. Give it a new owner first"
+    if owner.get("active") is False:
+        who = owner.get("name") or owner.get("email") or "The owner"
+        return f"{who}'s account is deactivated, so the agent can't answer anyone. Give it a new owner first"
+    group_id = req["requested_group_id"]
+    if group_id != carrier_group_id():
+        if user_groups_repo().get(group_id) is None:
+            return "This group no longer exists. Decline the request instead"
+        if not user_group_members_repo().has_membership(req["requested_by"], group_id):
+            return "The person who asked is no longer a member of this group. Decline the request, or add them to the group first"
+    return None
+
+
 def _decide(request_id: str, *, decision: str, user: dict, note: Optional[str] = None) -> Dict[str, Any]:
+    if decision == "approved":
+        # Re-check BEFORE flipping the row, so a refusal leaves the request
+        # pending (the admin can still decline it). Missing/already-decided
+        # requests fall through to decide()'s 404 below.
+        pending = share_requests_repo().get(request_id)
+        if pending is not None and pending["status"] == "pending":
+            reason = _stale_reason(pending)
+            if reason:
+                raise HTTPException(status_code=409, detail=reason)
     row = share_requests_repo().decide(request_id, status=decision, decided_by=user["id"], note=note)
     if row is None:
         raise HTTPException(status_code=404, detail="share_request_not_found_or_already_decided")

@@ -143,7 +143,7 @@ def test_dialog_does_not_clear_declines_on_open():
 def test_dialog_agent_copy():
     for line in (
         "An admin approves each new group. You'll get a notification when they decide.",
-        "People in these groups can chat with this agent. They can't see or change its setup.",
+        "People in these groups can chat with this agent and read how it's set up. They can't change it.",
         "It answers with your data access, limited to what you attached.",
         "This agent is still a draft. People you share it with will see it as a draft.",
         "You can share with groups you're in. Need another team? Ask an admin.",
