@@ -50,6 +50,7 @@ import hashlib
 import json
 import logging
 import re
+import secrets
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -1013,7 +1014,10 @@ class ArtifactsService:
         # do not validate must not leave a titled, empty artifact behind.
         manifest = self._validate_queries(queries, remote_allowed=False)
 
+        artifact_id = secrets.token_urlsafe(18)
+        cover_key = self._upload_cover(artifact_id, normalized_cover) if normalized_cover is not None else None
         artifact = self.repo.create(
+            artifact_id=artifact_id,
             owner_user_id=self._user_id(actor),
             title=built[0].title,
             visibility=visibility,
@@ -1054,8 +1058,8 @@ class ArtifactsService:
             summary=summary,
             keywords=keywords,
         )
-        if normalized_cover is not None:
-            self._attach_cover(artifact["id"], normalized_cover, actor)
+        if normalized_cover is not None and cover_key is not None:
+            self._commit_cover(artifact_id, cover_key, normalized_cover, actor)
         created = self._require(artifact["id"])
         usage_telemetry.emit(
             usage_telemetry.EVENT_VERSION,
@@ -2000,18 +2004,19 @@ class ArtifactsService:
         return user.get("name") or user.get("email")
 
     def cover_view(self, artifact: dict) -> dict:
-        """``cover_source`` and ``cover_url`` for an artifact row, loading the
-        head version and owner name when the row does not carry them."""
         return covers.cover_fields(self.cover_row(artifact))
 
     def set_cover(self, *, artifact_id: str, actor: Any, image_data_url: Any) -> dict:
-        """Replace the author cover. Editor level; publishes no version."""
         artifact = self._require(artifact_id)
         self._refuse_if_trashed(artifact)
         self._reauthorize(actor, artifact, "manage")
         return self._attach_cover(artifact_id, covers.normalize_image(image_data_url), actor)
 
     def _attach_cover(self, artifact_id: str, normalized: covers.NormalizedCover, actor: Any) -> dict:
+        key = self._upload_cover(artifact_id, normalized)
+        return self._commit_cover(artifact_id, key, normalized, actor)
+
+    def _upload_cover(self, artifact_id: str, normalized: covers.NormalizedCover) -> str:
         key = f"artifacts/{artifact_id}/cover/{uuid4().hex}.{normalized.ext}"
         try:
             self.store.put_bytes(key, normalized.data, _md5(normalized.data))
@@ -2020,6 +2025,9 @@ class ArtifactsService:
                 "could not store the cover image",
                 hint="the object store rejected the upload — retry, and check artifacts.object_store",
             ) from exc
+        return key
+
+    def _commit_cover(self, artifact_id: str, key: str, normalized: covers.NormalizedCover, actor: Any) -> dict:
         try:
             updated, _previous = self.repo.replace_cover(artifact_id, cover_key=key, cover_sha256=normalized.sha256)
         except Exception:
@@ -2034,8 +2042,6 @@ class ArtifactsService:
         return self.cover_view(updated)
 
     def clear_cover(self, *, artifact_id: str, actor: Any) -> dict:
-        """Remove the author cover; the artifact falls back to its extracted
-        or generated cover."""
         artifact = self._require(artifact_id)
         self._refuse_if_trashed(artifact)
         self._reauthorize(actor, artifact, "manage")
@@ -2056,9 +2062,6 @@ class ArtifactsService:
             log.exception("artifacts: cleanup of %s failed; reconcile will collect it", key)
 
     def cover_bytes(self, artifact: dict) -> tuple[bytes, str]:
-        """``(bytes, content_type)`` of the cover readers are served: the
-        author cover, else the head version's extracted one, else the
-        generated card (rendered once and cached in the object store)."""
         row = self.cover_row(artifact)
         for key in (row.get("cover_key"), row.get("head_cover_key")):
             if not key:

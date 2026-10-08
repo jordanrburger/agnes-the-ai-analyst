@@ -385,6 +385,14 @@ def test_list_page_renders_a_cover_tile_per_row(web_client, owner_headers, fake_
     assert f'src="/api/artifacts/{pub["id"]}/cover?h=abc"' in text
     assert 'alt="Tile doc"' in text
     assert 'loading="lazy"' in text
+    assert 'decoding="async"' in text
+    assert 'width="1200" height="630"' in text
+    assert (
+        f'srcset="/api/artifacts/{pub["id"]}/cover?h=abc&amp;w=480 480w, /api/artifacts/{pub["id"]}/cover?h=abc 1200w"'
+        in text
+    )
+    assert 'sizes="(max-width: 640px) 100vw, 33vw"' in text
+    assert f'data-tile-artifact-id="{pub["id"]}"' in text
     assert 'class="art-tile__title"' in text
     assert 'data-cover-source="author"' in text
     assert 'class="data-table-wrap art-rows-wrap"' in text

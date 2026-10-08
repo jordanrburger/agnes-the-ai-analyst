@@ -1,12 +1,3 @@
-"""Artifact cover images: normalisation, extraction, the generated card.
-
-Every cover served by Agnes is one 1200x630 rendition produced here. The
-decoding limits are the security boundary for author-supplied bytes: the
-base64 length is capped before decoding, Pillow opens lazily and the
-dimensions are checked before any pixel is loaded, and a decompression-bomb
-warning is an error.
-"""
-
 from __future__ import annotations
 
 import base64
@@ -29,6 +20,7 @@ from src.artifacts.errors import ArtifactError
 
 COVER_WIDTH = 1200
 COVER_HEIGHT = 630
+THUMBNAIL_WIDTH = 480
 MAX_BASE64_CHARS = 2_800_000
 MAX_SIDE_PX = 6000
 MAX_PIXELS = 25_000_000
@@ -200,6 +192,19 @@ def _encode(image: Image.Image) -> tuple[bytes, str]:
     return _encode_jpeg(_fit(rgb, _edge_color(rgb))), "jpg"
 
 
+def thumbnail(data: bytes) -> bytes:
+    with Image.open(BytesIO(data)) as image:
+        image.load()
+        height = round(image.height * THUMBNAIL_WIDTH / image.width)
+        small = image.resize((THUMBNAIL_WIDTH, height), Image.Resampling.LANCZOS)
+        out = BytesIO()
+        if image.format == "JPEG":
+            small.convert("RGB").save(out, format="JPEG", quality=82, optimize=True)
+        else:
+            small.save(out, format="PNG", optimize=True)
+        return out.getvalue()
+
+
 def normalize_image(data_url: Any, *, min_size: tuple[int, int] | None = None) -> NormalizedCover:
     raw = _decode_data_url(data_url)
     image = _open_checked(raw)
@@ -270,7 +275,7 @@ def _font(weight: str, size: int) -> ImageFont.FreeTypeFont:
 
 
 def _clean(value: Any, limit: int) -> str:
-    text = " ".join(str(value or "").split())
+    text = " ".join(str(value or "")[: limit * 4].split())
     return text[:limit]
 
 
@@ -288,22 +293,38 @@ def card_hash(title: Any, summary: Any, owner_name: Any, instance_name: Any) -> 
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _wrap(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
+def _longest_prefix(word: str, font: ImageFont.FreeTypeFont, max_width: int) -> int:
+    low, high = 1, len(word)
+    while low < high:
+        mid = (low + high + 1) // 2
+        if font.getlength(word[:mid]) <= max_width:
+            low = mid
+        else:
+            high = mid - 1
+    return low
+
+
+def _wrap(text: str, font: ImageFont.FreeTypeFont, max_width: int, max_lines: int) -> list[str]:
+    limit = max_lines + 1
     lines: list[str] = []
     current = ""
     for word in text.split(" "):
-        while font.getlength(word) > max_width and len(word) > 1:
-            cut = len(word) - 1
-            while cut > 1 and font.getlength(word[:cut]) > max_width:
-                cut -= 1
+        while len(word) > 1 and font.getlength(word) > max_width:
+            cut = _longest_prefix(word, font, max_width)
             if current:
                 lines.append(current)
                 current = ""
+                if len(lines) >= limit:
+                    return lines
             lines.append(word[:cut])
+            if len(lines) >= limit:
+                return lines
             word = word[cut:]
         candidate = f"{current} {word}".strip()
         if current and font.getlength(candidate) > max_width:
             lines.append(current)
+            if len(lines) >= limit:
+                return lines
             current = word
         else:
             current = candidate
@@ -313,7 +334,7 @@ def _wrap(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
 
 
 def _fit_lines(text: str, font: ImageFont.FreeTypeFont, max_width: int, max_lines: int) -> list[str]:
-    lines = _wrap(text, font, max_width)
+    lines = _wrap(text, font, max_width, max_lines)
     if len(lines) <= max_lines:
         return lines
     kept = lines[:max_lines]
@@ -340,7 +361,7 @@ def render_card(title: Any, summary: Any, owner_name: Any, instance_name: Any) -
     title_size, title_lines = 68, []
     while title_size >= 40:
         title_font = _font("bold", title_size)
-        title_lines = _wrap(title_text, title_font, width)
+        title_lines = _wrap(title_text, title_font, width, 3)
         if len(title_lines) <= 3:
             break
         title_size -= 4

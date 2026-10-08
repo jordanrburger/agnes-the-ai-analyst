@@ -425,9 +425,9 @@
 {% macro artifacts_tiles(rows) -%}
 <ul class="art-tiles">
   {%- for p in rows %}
-  <li class="art-tile" data-artifact-id="{{ p.id }}">
+  <li class="art-tile" data-tile-artifact-id="{{ p.id }}">
     <a class="art-tile__cover" href="/artifacts/{{ p.id }}" tabindex="-1">
-      {%- if p.cover_url %}<img src="{{ p.cover_url }}" alt="{{ p.title }}" width="1200" height="630" loading="lazy" data-cover-source="{{ p.cover_source }}">{% endif -%}
+      {%- if p.cover_url %}<img src="{{ p.cover_url }}" srcset="{{ p.cover_url }}&amp;w=480 480w, {{ p.cover_url }} 1200w" sizes="(max-width: 640px) 100vw, 33vw" alt="{{ p.title }}" width="1200" height="630" loading="lazy" decoding="async" data-cover-source="{{ p.cover_source }}">{% endif -%}
     </a>
     <div class="art-tile__body">
       <a class="art-tile__title" href="/artifacts/{{ p.id }}" title="{{ p.title }}">{{ p.title }}</a>

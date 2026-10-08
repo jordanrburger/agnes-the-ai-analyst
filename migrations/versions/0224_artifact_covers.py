@@ -1,10 +1,3 @@
-"""Artifact cover images
-
-Revision ID: 0224_artifact_covers
-Revises: 0223_mcp_source_status
-Create Date: 2026-10-08
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

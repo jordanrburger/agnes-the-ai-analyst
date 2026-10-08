@@ -79,8 +79,13 @@ function CoverImage({ url, title }: { url: string; title: string | null | undefi
     >
       <img
         src={url}
+        srcSet={`${url}&w=480 480w, ${url} 1200w`}
+        sizes="(max-width: 640px) 100vw, 33vw"
         alt={title || 'Artifact cover'}
+        width={1200}
+        height={630}
         loading="lazy"
+        decoding="async"
         style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }}
       />
     </div>

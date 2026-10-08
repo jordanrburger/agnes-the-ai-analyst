@@ -418,3 +418,39 @@ def test_reconcile_keeps_covers_and_current_cards(state_backend, seeded_app_both
     assert card_key_retained(card, {pub["id"]: 0})
     assert not card_key_retained(card, {})
     assert not card_key_retained(f"artifacts/{pub['id']}/card/short.png", {pub["id"]: 0})
+
+
+def test_cover_rendition_480_is_a_downscale_in_the_same_format(state_backend, seeded_app_both, fake_store):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _make(c, tok)
+    url = f"/api/artifacts/{pub['id']}/cover"
+
+    card = c.get(f"{url}?w=480", headers=tok)
+    assert card.status_code == 200
+    assert card.headers["content-type"] == "image/png"
+    assert card.headers["cache-control"] == "private, max-age=300"
+    assert Image.open(BytesIO(card.content)).size == (480, 252)
+
+    c.put(url, json={"image": _image_url()}, headers=tok)
+    photo = c.get(f"{url}?w=480", headers=tok)
+    assert photo.headers["content-type"] == "image/jpeg"
+    assert Image.open(BytesIO(photo.content)).size == (480, 252)
+    assert Image.open(BytesIO(c.get(f"{url}?w=999", headers=tok).content)).size == (1200, 630)
+
+
+def test_create_whose_cover_upload_fails_commits_nothing(state_backend, seeded_app_both, fake_store, monkeypatch):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    real_put = fake_store.put_bytes
+
+    def put_bytes(key, data, md5):
+        if "/cover/" in key:
+            raise RuntimeError("boom")
+        return real_put(key, data, md5)
+
+    monkeypatch.setattr(fake_store, "put_bytes", put_bytes)
+    response = c.post("/api/artifacts", json={"markdown": "# Nope", "cover": _image_url()}, headers=tok)
+    assert response.status_code == 503
+    assert response.json()["detail"]["error"] == "storage_failed"
+    assert c.get("/api/artifacts", headers=tok).json()["total"] == 0

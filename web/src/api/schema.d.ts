@@ -12716,7 +12716,7 @@ export interface paths {
          * Get Cover
          * @description The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.
          *
-         *     Always 1200x630. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.
+         *     1200x630, or 480 wide with ``w=480``. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.
          */
         get: operations["get_cover_api_artifacts__artifact_id__cover_get"];
         /**
@@ -68574,7 +68574,10 @@ export interface operations {
     };
     get_cover_api_artifacts__artifact_id__cover_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 480 serves a 480-wide rendition; any other value serves the 1200 one. */
+                w?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };

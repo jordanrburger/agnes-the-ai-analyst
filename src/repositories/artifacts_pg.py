@@ -313,6 +313,7 @@ class ArtifactsPgRepository:
         title: str,
         visibility: str,
         instance_audience: str,
+        artifact_id: str | None = None,
         comments_open: bool = True,
         comments_visible: bool = True,
         reader_menu: bool,
@@ -329,7 +330,7 @@ class ArtifactsPgRepository:
         not the other: the id is the stable handle every internal reference
         uses, the share id is the part of the public URL a rotation burns.
         """
-        pub_id = secrets.token_urlsafe(18)
+        pub_id = artifact_id or secrets.token_urlsafe(18)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -981,10 +982,6 @@ class ArtifactsPgRepository:
     def replace_cover(
         self, artifact_id: str, *, cover_key: str | None, cover_sha256: str | None
     ) -> tuple[dict[str, Any], str | None]:
-        """Point the artifact at a new author cover (or none) and queue the
-        replaced blob for deletion in the same transaction. Returns the fresh
-        row and the key it replaced. Does not touch ``updated_at``: a cover is
-        not a content edit."""
         with self._engine.begin() as conn:
             previous = conn.execute(
                 sa.text("SELECT cover_key FROM artifacts WHERE id = :id FOR UPDATE"), {"id": artifact_id}

@@ -793,8 +793,6 @@ def _anonymous_may_read(artifact: dict) -> bool:
 
 
 def _preview_snippet(ctx: ReaderContext) -> bytes:
-    """Open Graph and Twitter tags for the head document, only when a caller
-    with no identity could read it: a protected link gets no preview."""
     from app.instance_config import get_instance_name
 
     artifact = ctx.artifact

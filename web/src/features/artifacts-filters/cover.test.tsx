@@ -29,6 +29,13 @@ describe('artifact card preview', () => {
     expect(img?.getAttribute('src')).toBe('/api/artifacts/a1/cover?h=abc')
     expect(img?.getAttribute('alt')).toBe('Quarterly review')
     expect(img?.getAttribute('loading')).toBe('lazy')
+    expect(img?.getAttribute('decoding')).toBe('async')
+    expect(img?.getAttribute('width')).toBe('1200')
+    expect(img?.getAttribute('height')).toBe('630')
+    expect(img?.getAttribute('srcset')).toBe(
+      '/api/artifacts/a1/cover?h=abc&w=480 480w, /api/artifacts/a1/cover?h=abc 1200w',
+    )
+    expect(img?.getAttribute('sizes')).toBe('(max-width: 640px) 100vw, 33vw')
     expect(container.querySelector('iframe')).toBeNull()
   })
 

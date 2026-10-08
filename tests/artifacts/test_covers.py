@@ -229,6 +229,14 @@ class TestCard:
         png = covers.render_card("W" * 400 + " " + "slovo " * 200, "x" * 5000, "O" * 500, "I" * 500)
         assert Image.open(BytesIO(png)).size == (covers.COVER_WIDTH, covers.COVER_HEIGHT)
 
+    def test_pathological_inputs_render_quickly(self):
+        import time
+
+        started = time.monotonic()
+        png = covers.render_card("W" * 500, "S" * 2000, "O" * 500, "I" * 500)
+        assert time.monotonic() - started < 2
+        assert Image.open(BytesIO(png)).size == (covers.COVER_WIDTH, covers.COVER_HEIGHT)
+
     def test_empty_inputs_render(self):
         assert covers.render_card(None, None, None, None)
 

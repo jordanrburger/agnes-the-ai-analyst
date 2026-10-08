@@ -762,16 +762,24 @@ def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
 
 
 @router.get("/{artifact_id}/cover", response_class=Response, responses={200: {"content": {"image/*": {}}}})
-def get_cover(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> Response:
+def get_cover(
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+    w: int | None = Query(
+        default=None, description="480 serves a 480-wide rendition; any other value serves the 1200 one."
+    ),
+) -> Response:
     """The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.
 
-    Always 1200x630. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.
+    1200x630, or 480 wide with ``w=480``. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.
     """
     _user, pub, _level = ctx
     try:
         data, content_type = svc.cover_bytes(pub)
     except ArtifactError as exc:
         raise _translate(exc) from exc
+    if w == covers.THUMBNAIL_WIDTH:
+        data = covers.thumbnail(data)
     return Response(
         content=data,
         media_type=content_type,
