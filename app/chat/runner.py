@@ -3644,6 +3644,7 @@ class RunFacts:
         self.local_cause: str | None = None
         self._result: dict | None = None
         self._unattributed_result = False
+        self.stream_abandoned = False
 
     def begin_turn(self, turn_id: str | None) -> None:
         self._turn_id = turn_id if isinstance(turn_id, str) and turn_id else None
@@ -3652,6 +3653,7 @@ class RunFacts:
         self.local_cause = None
         self._result = None
         self._unattributed_result = False
+        self.stream_abandoned = False
 
     def note_cause(self, cause: str) -> None:
         if self.local_cause is None:
@@ -3720,7 +3722,7 @@ class RunFacts:
             "terminal_observed": self._result is not None and not crashed,
             "result_attributed": not self._unattributed_result,
             "background_tasks_pending": len(self.pending_tasks),
-            "compactions_complete": not (crashed or stream_broken),
+            "compactions_complete": not (crashed or stream_broken or self.stream_abandoned),
         }
         if self._result is not None:
             facts.update(self._result)
@@ -4433,6 +4435,8 @@ async def _consume_turn(
                         "model": model,
                     }
                 )
+            if facts is not None:
+                facts.stream_abandoned = True
             _emit(
                 {
                     "type": "error",

@@ -5047,6 +5047,25 @@ def test_kai_compactions_are_a_lower_bound_when_the_stream_ends_without_a_finish
     asyncio.run(_run())
 
 
+def test_a_pause_in_the_middle_of_a_compaction_leaves_the_count_incomplete():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {
+                "pre": [
+                    {"type": "start"},
+                    {"type": "text-delta", "id": "t1", "delta": _COMPACTING},
+                    {"type": "message-metadata", "messageMetadata": {"pausedReason": "turn-budget"}},
+                ]
+            }
+        ]
+        end = _the_run_end(await _turn_frames(engine))
+        assert end["compactions"] == 1
+        assert end["facts"]["compactions_complete"] is False
+
+    asyncio.run(_run())
+
+
 def test_a_turn_paused_by_the_spend_fuse_is_a_budget_end_never_unknown():
     from src.agent_runs import end_reason
 
@@ -5055,7 +5074,6 @@ def test_a_turn_paused_by_the_spend_fuse_is_a_budget_end_never_unknown():
         engine.turns = [{"pre": _turn_paused_for_spend()}]
         end = _the_run_end(await _turn_frames(engine))
         assert end["facts"]["local_cause"] == "turn_spend_fuse"
-        assert end["facts"]["compactions_complete"] is True
         assert end["compactions"] == 1
         detail = {**end["facts"], "engine": "kai-agent", "final": True}
         assert end_reason({"status": "succeeded", "end_detail": detail}) == "budget_exhausted"

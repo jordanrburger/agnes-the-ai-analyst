@@ -1704,3 +1704,18 @@ def test_a_turn_without_a_manager_turn_id_emits_no_run_frames(monkeypatch):
 
     assert _frames_of(emitted, "run_progress") == []
     assert _frames_of(emitted, "run_end") == []
+
+
+def test_an_abandoned_stream_leaves_the_compaction_count_incomplete(monkeypatch):
+    from app.chat import runner
+
+    emitted: list = []
+    monkeypatch.setattr(runner, "_emit", emitted.append)
+    facts = runner.RunFacts()
+    facts.begin_turn("t1")
+    facts.stream_abandoned = True
+    facts.emit_end()
+    assert emitted[0]["facts"]["compactions_complete"] is False
+    facts.begin_turn("t2")
+    facts.emit_end()
+    assert emitted[1]["facts"]["compactions_complete"] is True

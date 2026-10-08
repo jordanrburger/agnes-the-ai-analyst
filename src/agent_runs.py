@@ -495,9 +495,9 @@ def end_reason(row: Mapping[str, Any]) -> str | None:
         or cause == "turn_crashed"
     ):
         return "error"
-    if detail.get("stop_reason") == "max_tokens":
+    if detail.get("stop_reason") == "max_tokens" and detail.get("terminal_observed") is True:
         return "output_truncated"
-    if detail.get("stop_reason") == "refusal":
+    if detail.get("stop_reason") == "refusal" and detail.get("terminal_observed") is True:
         return "refused"
     if detail.get("terminal_reason") in ("aborted_streaming", "aborted_tools"):
         return "interrupted"

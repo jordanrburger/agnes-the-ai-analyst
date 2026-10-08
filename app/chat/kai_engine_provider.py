@@ -415,6 +415,7 @@ class _TurnState:
         self.failed = False
         self.local_cause: str | None = None
         self.compactions = 0
+        self.compaction_open = False
         self.paused_for_spend = False
 
     def note_cause(self, cause: str) -> None:
@@ -438,7 +439,7 @@ class _TurnState:
             "context_exhausted": False,
             "result_attributed": True,
             "background_tasks_pending": None,
-            "compactions_complete": terminal_observed or self.paused_for_spend,
+            "compactions_complete": (terminal_observed or self.paused_for_spend) and not self.compaction_open,
         }
 
     def text(self) -> str:
@@ -1764,8 +1765,10 @@ class KaiEngineHandle:
             delta = str(event.get("delta", ""))
             if delta.strip() == _COMPACTION_STARTED:
                 state.compactions += 1
+                state.compaction_open = True
                 self.stdout.feed_frame({"type": "activity", "kind": "compacting"})
             elif delta.strip() == _COMPACTION_FINISHED:
+                state.compaction_open = False
                 self.stdout.feed_frame({"type": "activity", "kind": "thinking"})
             elif delta:
                 state.parts.setdefault(str(event.get("id", "")), []).append(delta)

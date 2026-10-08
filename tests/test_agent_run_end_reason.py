@@ -134,6 +134,12 @@ def test_a_failed_run_with_background_tasks_is_an_error_not_a_wait():
     assert end_reason(_row("failed", "job_failed", end_detail=_detail(background_tasks_pending=3))) == "error"
 
 
+def test_a_step_level_stop_reason_without_a_terminal_event_is_not_a_definite_outcome():
+    for stop in ("max_tokens", "refusal"):
+        detail = _detail(engine="kai-agent", stop_reason=stop, terminal_observed=False)
+        assert end_reason(_row("succeeded", end_detail=detail)) == "unknown"
+
+
 def test_truncation_outranks_pending_background_work():
     detail = _detail(stop_reason="max_tokens", background_tasks_pending=1)
     assert end_reason(_row("succeeded", end_detail=detail)) == "output_truncated"
