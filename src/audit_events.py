@@ -2577,6 +2577,21 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read the OTLP trace export status (collector host, header presence, content-export policy).",
     ),
+    "kai.e2b_key.set": AuditEvent(
+        "kai.e2b_key.set",
+        "mutation",
+        "The Kai agent engine's E2B API key was set/rotated in the vault.",
+    ),
+    "kai.e2b_key.clear": AuditEvent(
+        "kai.e2b_key.clear",
+        "mutation",
+        "The Kai agent engine's E2B API key was cleared from the vault.",
+    ),
+    "kai.e2b_key.read": AuditEvent(
+        "kai.e2b_key.read",
+        "read",
+        "The Kai agent engine's E2B API key presence was read (never a value).",
+    ),
     "group_source.read": AuditEvent("group_source.read", "read", "An admin read a group source's settings and health."),
     "group_source.config_update": AuditEvent(
         "group_source.config_update", "mutation", "A group source's settings were changed."
