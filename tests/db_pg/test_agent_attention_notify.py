@@ -63,12 +63,13 @@ def test_the_first_failure_notifies_with_a_way_there(repos):
     assert _fail(runs, "r1", 1) is True
     [(user, payload)] = sent
     assert user == "u_owner"
-    assert payload["title"] == "Hourly freshness failed"
+    assert payload["title"] == "Hourly freshness"
+    assert payload["body"] == "Run failed: daily budget"
     assert payload["message"] == "The daily budget is used up."
     assert payload["url"] == "/agents/schedules?show=attention"
     assert payload["event_key"] == "agent_run:r1:attention"
     assert payload["target_type"] == "agent_schedule" and payload["target_id"] == "sch_1"
-    assert "body" not in payload
+    assert "used up" not in payload["body"]
 
 
 def test_a_repeat_of_the_same_problem_does_not(repos):

@@ -23,10 +23,12 @@ The bell stays current while the page is open. On a phone or tablet, a dot on th
 
 ## What each notification tells you
 
-- **What kind of thing it is**, for example "Access request", "Scheduled agent", "Expiry" or "Mention", with an icon.
-- **What happened**, for example "Jana requests access to “Q3 plan”".
-- **Why you got it**, for example "You own this artifact" or "You were mentioned".
-- **When** it happened.
+Each row has two lines:
+
+- **The name of the thing**, such as the artifact, schedule, agent, store entry or issue, for example "Q3 plan". It is never a sentence.
+- **What happened**, in a few words, followed by the person involved by name where there is one, for example "Wants access · Jana Nováková", "Expires in 3 days · Oct 14", "Mentioned you · Marek Svoboda" or "Shared with you · Jana Nováková · Editor". Other examples are "Run failed", "Live data on hold · security check", "Blocked by AI review" and "Support replied · #42".
+
+Each row also has an icon for what kind of thing it is, why you got it (for example "You own this artifact") and when it happened. A person is always shown by name, never by email address.
 
 A notification describes the event only. It never repeats the text of a comment, a request message or an agent's answer, so open the item to read those.
 

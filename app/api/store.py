@@ -4709,17 +4709,17 @@ def _notify_author(entity: dict, payload: dict) -> None:
         logger.warning("verification notification dropped for entity %s", entity.get("id"))
 
 
-_VERIFICATION_TITLES: dict[str, str] = {
-    "verified": "“{name}” was verified",
-    "changes_requested": "Changes were requested on “{name}”",
-    "none": "Verification was removed from “{name}”",
+_VERIFICATION_BODIES: dict[str, str] = {
+    "verified": "Verified",
+    "changes_requested": "Changes requested",
+    "none": "Verification removed",
 }
 
-_SUBMISSION_TITLES: dict[str, str] = {
-    "approved": "“{name}” passed review",
-    "overridden": "An admin approved “{name}”",
-    "blocked_llm": "“{name}” was blocked by the automatic review",
-    "deleted": "An admin removed “{name}”",
+_SUBMISSION_BODIES: dict[str, str] = {
+    "approved": "Approved",
+    "overridden": "Approved by an admin",
+    "blocked_llm": "Blocked by AI review",
+    "deleted": "Removed by an admin",
 }
 
 
@@ -4758,7 +4758,8 @@ def _notify_submitter(sub: dict, *, decision: str, note: str | None = None) -> N
                 "version": sub.get("version"),
                 "decision": decision,
                 "note": note,
-                "title": _SUBMISSION_TITLES.get(decision, "Your submission “{name}” was reviewed").format(name=name),
+                "title": name,
+                "body": _SUBMISSION_BODIES.get(decision, "Reviewed"),
                 "url": f"/marketplace/flea/{quote(entity_id, safe='')}"
                 if entity_id and decision != "deleted"
                 else None,
@@ -4868,7 +4869,8 @@ async def set_entity_verification(
             "entity_name": entity.get("title") or entity.get("name"),
             "verification_state": payload.verification_state,
             "note": payload.note,
-            "title": _VERIFICATION_TITLES[payload.verification_state].format(name=entity_name),
+            "title": entity_name,
+            "body": _VERIFICATION_BODIES[payload.verification_state],
             "url": f"/marketplace/flea/{quote(entity_id, safe='')}",
             "event_key": f"store_verification:{entity_id}:{payload.verification_state}:{datetime.now(UTC).isoformat()}",
             "target_type": "store_entity",
