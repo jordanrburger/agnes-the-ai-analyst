@@ -28,13 +28,13 @@ The **Inbox** entry with the bell, beside your account, shows how many things ne
 - A **grey** number means the same work is still waiting, but you have seen all of it.
 - A small **dot** means there are unread updates.
 
-The number stays current while the page is open. On a phone or tablet, a dot on the menu button tells you there is something new. Opening the Inbox counts as having looked: the number turns grey, and what was new stays marked **New** until you leave the page.
+The number stays current while the page is open. On a phone or tablet, a dot on the menu button tells you there is something new. Opening the Inbox counts as having looked: the number turns grey, and what was new stays bold until you leave the page.
 
 ## What each row tells you
 
 Each row has two lines, a coloured icon for the kind of thing it is, and the time:
 
-- **The name of the thing**, such as the artifact, schedule, agent, store entry or issue, for example "Q3 plan". It is never a sentence. A dot before the icon means the row is new since you looked. In Needs you the name stays bold while the work is waiting. In Updates, new items are bold and ones you have read turn grey.
+- **The name of the thing**, such as the artifact, schedule, agent, store entry or issue, for example "Q3 plan". It is never a sentence. There is no dot: a bold name means the row is unread, and a grey name means you have read it, in both tabs. Work that still needs you turns grey once you have read it; it stays in Needs you until it is handled.
 - **What happened**, in a few words, followed by the person involved by name where there is one, for example "Wants access · Jana Nováková", "Expires in 3 days · Oct 14", "Mentioned you · Marek Svoboda" or "Shared with you · Jana Nováková · Editor". Other examples are "Run failed", "Live data on hold · security check", "Blocked by AI review", "Support replied · #42" and, for the Agent Wallet, "Agent Wallet" with "Topped up · 5 USD". When there is nothing more to say, this line says why you got the notification, for example "You own this artifact". A handled item shows how it ended instead.
 - **When** it happened, in short form: "5m", "3h", "2d", then the date. Hover it for the exact time.
 - **A status mark** after the name only when it matters: a green check mark means the work is handled, a red mark means something is blocked or failed (a store submission waiting for you, a scheduled agent that needs attention, a store submission of yours that was blocked), and an amber mark means something is about to expire.

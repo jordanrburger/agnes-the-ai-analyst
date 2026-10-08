@@ -19,14 +19,13 @@ export function ListSkeleton({ phone = false }: { phone?: boolean }) {
           data-skeleton-row
           style={{
             display: 'grid',
-            gridTemplateColumns: '12px 28px minmax(0, 1fr)',
+            gridTemplateColumns: '28px minmax(0, 1fr)',
             minHeight: 54,
             margin: '0 6px 2px',
-            padding: phone ? 12 : '8px 12px 8px 6px',
+            padding: phone ? 12 : '8px 12px',
             boxSizing: 'border-box',
           }}
         >
-          <span aria-hidden />
           <div style={{ width: 28, height: 28, borderRadius: 8, overflow: 'hidden' }}>
             <Skeleton height="xl" />
           </div>
