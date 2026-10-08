@@ -2,6 +2,11 @@ import './patterns.css'
 
 export const ARCHETYPES = ['IndexPage', 'DetailPage', 'FormPage', 'ProseView'] as const
 
+export {
+  CollapsibleList,
+  type CollapsibleListItem,
+  type CollapsibleListProps,
+} from './CollapsibleList'
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
 export { CopyValue, type CopyValueProps } from './CopyValue'
 export { DetailPage, type DetailPageProps, type DetailSection } from './DetailPage'

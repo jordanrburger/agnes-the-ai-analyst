@@ -37,6 +37,7 @@ resolution so it can never be shadowed; called out in both the group's
 
 from __future__ import annotations
 
+import html
 import json
 import queue
 import re
@@ -2719,6 +2720,52 @@ def _format_tool_call(tc: dict) -> tuple[str, str, str] | None:
 _TRANSCRIPT_ROLE_LABELS = {"user": "You", "assistant": "Agnes"}
 
 
+def _code_fence(body: str) -> str:
+    longest = max((len(run) for run in re.findall(r"`+", body)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def _transcript_fenced(lang: str, body: str) -> list[str]:
+    fence = _code_fence(body)
+    return [f"{fence}{lang}", body, fence]
+
+
+def _transcript_tool_part(part: dict) -> list[str]:
+    tool = str(part.get("tool") or "tool")
+    args = part.get("args")
+    args_text = args if isinstance(args, str) else json.dumps(args, indent=2, ensure_ascii=False)
+    label = _tool_label(tool, args if isinstance(args, dict) else {})
+    out = [f"**tool: {html.escape(label, quote=False)} ({html.escape(tool, quote=False)})**", ""]
+    out += [*_transcript_fenced("json", args_text), ""]
+    if part.get("args_truncated"):
+        out += [f"… truncated ({part.get('args_original_chars')} chars)", ""]
+    if "result" in part:
+        result = part.get("result")
+        result_text = result if isinstance(result, str) else json.dumps(result, indent=2, ensure_ascii=False)
+        out += ["Error:" if part.get("is_error") else "Result:", "", *_transcript_fenced("", result_text), ""]
+        if part.get("result_truncated"):
+            out += [f"… truncated ({part.get('original_chars')} chars)", ""]
+    return out
+
+
+def _transcript_parts_lines(msg: dict) -> list[str]:
+    from src.transcript_parts import bound_parts, synthesize_parts
+
+    parts = synthesize_parts(content=msg.get("content"), parts=msg.get("parts"), tool_calls=msg.get("tool_calls"))
+    bounded, omitted = bound_parts(parts)
+    out: list[str] = []
+    for part in bounded:
+        if part.get("type") == "tool":
+            out += _transcript_tool_part(part)
+            continue
+        out += [_strip_next_actions((part.get("text") or "").strip()), ""]
+        if part.get("truncated"):
+            out += [f"… truncated ({part.get('original_chars')} chars)", ""]
+    if omitted:
+        out += [f"… {omitted} more parts not shown", ""]
+    return out
+
+
 #: The web's own fallback for a session with no title (`app/web/router.py`,
 #: `chat.js`'s `wireCopyTranscript`) — `chat_transcript` uses the same
 #: string so a title-less conversation's export reads identically either
@@ -2768,6 +2815,10 @@ def render_transcript(
         content = _strip_next_actions((msg.get("content") or "").strip())
         out.append(f"## {who} · {msg.get('created_at', '')}")
         out.append("")
+        parts = msg.get("parts")
+        if isinstance(parts, list) and parts:
+            out += _transcript_parts_lines(msg)
+            continue
         out.append(content)
         out.append("")
         for tc in msg.get("tool_calls") or []:

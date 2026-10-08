@@ -46,7 +46,6 @@ from app.api.mcp_policy import (
     SourceUrlRefused,
     agent_call_authority,
     caller_authority,
-    caller_safe_upstream_error,
     check_mutating,
     connection_scope_ids,
     credential_agent_id,
@@ -55,7 +54,9 @@ from app.api.mcp_policy import (
     enforce_personal_sign_in,
     enforce_source_url_runtime_policy,
     redact_response,
+    upstream_failure_text,
     sign_in_plan,
+    source_unavailable_text,
     user_may_use_tool,
     uses_personal_login,
     visible_mcp_source_ids,
@@ -418,7 +419,10 @@ async def invoke_passthrough_tool(
     sources_repo = mcp_sources_repo()
     source = sources_repo.get(tool["source_id"])
     if source is None or not source.get("enabled", True):
-        raise HTTPException(status_code=409, detail="upstream MCP source missing or disabled")
+        raise HTTPException(
+            status_code=409,
+            detail=source_unavailable_text(source, tool.get("original_name") or tool_id, tool["source_id"]),
+        )
 
     try:
         enforce_source_url_runtime_policy(source)
@@ -460,13 +464,9 @@ async def invoke_passthrough_tool(
         raise _source_url_refused(exc, source, authority) from exc
     except Exception as exc:
         logger.exception("passthrough call to %s failed", tool_id)
-        # 502 — Agnes IS reachable, but the upstream MCP we're proxying isn't.
-        # exc_summary unwraps the SDK's anyio ExceptionGroup so the caller
-        # (often a chat agent) sees the upstream's actionable message, not
-        # "unhandled errors in a TaskGroup (1 sub-exception)".
         raise HTTPException(
             status_code=502,
-            detail=caller_safe_upstream_error(exc, source, is_admin=authority.is_admin),
+            detail=upstream_failure_text(exc, source, is_admin=authority.is_admin),
         ) from exc
 
     redacted_text, redacted_data = redact_response(

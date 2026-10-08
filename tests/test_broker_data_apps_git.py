@@ -160,14 +160,11 @@ def test_the_minter_is_reusable_and_returns_the_token_id():
 
 
 def test_the_skill_sends_the_agent_through_the_relay():
-    """A transport nobody is told about is not a transport. The skill has to
-    name the relay URL AND warn off `data_app_git_credential`'s URL, which is
-    the one an agent reaches for and the one that cannot work from a sandbox."""
     skill = Path("src/_builtin_marketplace/plugins/data-app-builder/skills/agnes-data-apps-extras/SKILL.md")
     body = skill.read_text(encoding="utf-8")
     assert "/data-apps.git/<slug>" in body
     assert 'echo "$AGNES_SERVER_BASE"' in body, "the relay is used only where the runner exports it"
-    assert "do **not** use the URL from `data_app_git_credential(slug)`" in body
+    assert "mint no token: they return `$AGNES_SERVER_BASE/data-apps.git/<slug>` as text" in body
     assert "engine sandbox, no relay" in body
     assert "never\nprint it" in body, "the engine path must not echo the credential URL"
     assert "## 0c." in body and "`modify_python_js_data_app`" in body

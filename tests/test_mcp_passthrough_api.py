@@ -261,7 +261,9 @@ def test_invoke_502_when_upstream_call_blows_up(seeded_app):
             json={"arguments": {}},
         )
     assert r.status_code == 502
-    assert "upstream gone" in r.json()["detail"]
+    detail = r.json()["detail"]
+    assert detail.startswith('Connection to MCP source "test-upstream" failed: the call could not be made (Other).')
+    assert "upstream gone" not in detail
 
 
 def test_invoke_502_unwraps_exception_groups(seeded_app):
@@ -272,7 +274,9 @@ def test_invoke_502_unwraps_exception_groups(seeded_app):
     detail must surface the leaf, not the wrapper — chat agents read it."""
     _seed_two_tools_two_groups()
     client = seeded_app["client"]
-    leaf = RuntimeError("failed to list releases: 403 token lifetime policy — see https://example.com/fix")
+    from mcp.shared.exceptions import MCPError
+
+    leaf = MCPError(-32000, "failed to list releases: 403 token lifetime policy — see https://example.com/fix")
     grouped = ExceptionGroup(
         "unhandled errors in a TaskGroup",
         [ExceptionGroup("unhandled errors in a TaskGroup", [leaf])],
@@ -285,7 +289,10 @@ def test_invoke_502_unwraps_exception_groups(seeded_app):
         )
     assert r.status_code == 502
     detail = r.json()["detail"]
-    assert "403 token lifetime policy" in detail
+    assert (
+        "the source answered with an error (MCP error -32000: failed to list releases: 403 token lifetime policy"
+        in (detail)
+    )
     assert "TaskGroup" not in detail
 
 

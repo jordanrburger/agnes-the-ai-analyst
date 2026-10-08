@@ -30,7 +30,12 @@ from mcp.shared.inbound import validate_mcp_param_headers
 from mcp.types import CallToolResult, ListToolsResult, TextContent, ToolAnnotations
 from mcp.types import Tool as MCPTool
 
-from app.api.mcp_policy import SourceUrlRefused, caller_safe_upstream_error
+from app.api.mcp_policy import (
+    SourceUrlRefused,
+    source_unavailable_text,
+    tool_error_text,
+    upstream_failure_text,
+)
 from connectors.mcp.client import call_tool_async, exc_summary
 from src.mcp_tool_shape import input_schema_problem
 from src.repositories import mcp_sources_repo, tool_registry_repo
@@ -166,7 +171,7 @@ def _authorize_call(
         arguments = passthrough_arguments(fresh.get("input_schema"), arguments)
     live_source = mcp_sources_repo().get(fresh["source_id"])
     if live_source is None or not live_source.get("enabled", True):
-        raise PassthroughRefusal(f"upstream MCP source for tool {tool_id!r} missing or disabled")
+        raise PassthroughRefusal(source_unavailable_text(live_source or source, fresh["original_name"], fresh["source_id"]))
     try:
         enforce_source_url_runtime_policy(live_source)
     except SourceUrlRefused as exc:
@@ -243,14 +248,22 @@ async def _forward_with_gates(
         raise _source_url_refused(exc, call.source) from exc
     except Exception as exc:
         logger.warning("mcp tool call to source %s failed: %s", call.source.get("id"), exc_summary(exc), exc_info=True)
-        raise PassthroughRefusal(caller_safe_upstream_error(exc, call.source, is_admin=call.caller_is_admin)) from exc
+        raise PassthroughRefusal(upstream_failure_text(exc, call.source, is_admin=call.caller_is_admin)) from exc
+    if result.is_error:
+        raise PassthroughRefusal(
+            tool_error_text(
+                call.source,
+                call.original_name,
+                result.text,
+                is_admin=call.caller_is_admin,
+                scrubbed=result.error_text,
+            )
+        )
     text = result.text
     if call.pii_fields:
         from app.api.mcp_policy import redact_response
 
         text, _ = redact_response(text=result.text, data=result.data, pii_fields=call.pii_fields)
-    if result.is_error:
-        raise PassthroughRefusal(f"upstream tool {call.original_name!r} returned error: {text[:300]}")
     return text
 
 

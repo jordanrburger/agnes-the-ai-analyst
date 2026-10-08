@@ -49,6 +49,7 @@ class Refusal(StrEnum):
     nothing_to_reprovision = "nothing_to_reprovision"
     access_tool_not_testable = "access_tool_not_testable"
     run_cancelled = "run_cancelled"
+    authorization_ceiling_invalid = "authorization_ceiling_invalid"
 
 
 class WalletRefused(Exception):

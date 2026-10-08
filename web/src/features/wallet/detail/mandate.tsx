@@ -7,6 +7,7 @@ import { mandatesApi, type FinanceMandate } from '../api/mandates'
 import { MANDATE_STATUS_TEXT, windowBounds } from '../mandates/columns'
 import { limitRows } from '../mandates/LimitsPopover'
 import { RevokeMandate } from '../mandates/MandatesPanel'
+import { PAYMENT_WINDOW_EXPLAINED, paymentWindowText } from '../mandates/PaymentWindow'
 import { validId } from '../purchases/search'
 import { MUTED } from '../shell/StatusBadge'
 import { useWalletApi } from '../shell/useWalletOverview'
@@ -62,6 +63,19 @@ function remainingText(mandate: FinanceMandate): string {
   return mandate.status === 'expired' ? 'None, the mandate expired' : 'None, the mandate is revoked'
 }
 
+function PaymentWindowFact({ mandate }: { mandate: FinanceMandate }) {
+  const text = paymentWindowText(mandate)
+  if (text === null) return <span>Unknown</span>
+  return (
+    <span className="tw:flex tw:flex-col">
+      <span>{`For newly signed payments: ${text}`}</span>
+      {typeof mandate.authorization_ceiling_seconds === 'number' && (
+        <span className={MUTED}>{PAYMENT_WINDOW_EXPLAINED}</span>
+      )}
+    </span>
+  )
+}
+
 function UsageBody({ mandate }: { mandate: FinanceMandate }) {
   return (
     <FactList
@@ -76,6 +90,7 @@ function UsageBody({ mandate }: { mandate: FinanceMandate }) {
         { label: 'Settled', value: money(mandate.settled_usd) },
         { label: 'Pending', value: money(mandate.pending_usd) },
         { label: 'Mandate remaining', value: remainingText(mandate) },
+        { label: 'Payment window', value: <PaymentWindowFact mandate={mandate} /> },
       ]}
     />
   )
@@ -123,6 +138,11 @@ function MandateControls({ mandate }: { mandate: FinanceMandate }) {
       {mandate.status === 'active' ? (
         <>
           <p>Stop new purchases under this mandate. The agent keeps its other mandates.</p>
+          <p className={MUTED}>
+            Revoking also stops Agnes from sending a signed payment again. It does not recall a
+            payment the merchant already received: that one can still be collected until its window
+            ends.
+          </p>
           <Button type="button" variant="danger" size="small" onClick={() => setRevoking(true)}>
             Revoke
           </Button>

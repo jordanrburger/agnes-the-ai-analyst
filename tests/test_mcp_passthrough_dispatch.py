@@ -331,8 +331,7 @@ def test_an_upstream_failure_reaches_the_client_as_a_safe_tool_error(seeded_app)
     ):
         _call(mcp, "flaky", {"q": "x"})
 
-    assert "secret detail" in str(excinfo.value)
-    assert "upstream call to" in str(excinfo.value)
+    assert "Connection to MCP source" in str(excinfo.value)
 
 
 def _measure(action) -> Counter:
