@@ -749,6 +749,16 @@ describe('MyIssuesPage attachments', () => {
       expect(box.textContent).toBe('Half a sentence')
     })
 
+    it('attaches a pasted image whose plain text is empty', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      placeCaretAtEnd(box)
+      expect(pasteInto(box, { files: [SHOT()], text: '' })).toBe(true)
+      await within(panel).findByText('shot.png')
+      expect(chipNames()).toEqual(['shot.png'])
+      expect(box.textContent).toBe('Half a sentence')
+    })
+
     it('pastes the text of a clipboard that also carries an image of it', async () => {
       const panel = await openPanel()
       const box = await editorIn(panel)

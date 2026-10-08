@@ -21,7 +21,7 @@ function droppedFiles(data: DataTransfer): File[] {
 }
 
 function pastedFiles(data: DataTransfer | null): File[] {
-  if (!data || Array.from(data.types).includes('text/plain')) return []
+  if (!data || data.getData('text/plain').trim() !== '') return []
   return Array.from(data.files)
 }
 
