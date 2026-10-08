@@ -5,7 +5,7 @@
 
 - **The Kai engine's E2B API key is entered in Server config, not in GCP Secret Manager.**
   It is stored in the Agnes secrets vault and read at boot; after entering or changing it, the
-  operator applies it with `agnes-kai-e2b-key-sync.sh apply`, which restarts only the Kai engine.
+  operator applies it with `sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply`, which restarts only the Kai engine.
   An existing instance must have its key entered in Server config before its next boot on this
   module, otherwise the engine starts with a placeholder key and its E2B sandbox turns fail.
   Storing the key or the domain requires the Postgres app-state backend: on DuckDB the save answers

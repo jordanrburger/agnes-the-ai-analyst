@@ -93,6 +93,12 @@ def test_status_prints_presence_and_domain_only(monkeypatch):
     assert result.exit_code == 0, result.output
     assert "E2B key: Set" in result.output
     assert "E2B domain: e2b-juliett.dev" in result.output
+    assert result.output.rstrip().endswith("source: server")
+
+
+def test_status_help_states_it_is_server_only():
+    result = runner.invoke(app, ["e2b-key", "status", "--help"])
+    assert "Server-only" in result.output and "--scope" in result.output
 
 
 def test_status_when_nothing_is_set(monkeypatch):

@@ -1400,7 +1400,7 @@ compose deployment, run it in the engine container whenever its image changes.
 enters it in Server config under **Chat sandboxes — E2B API key**; Agnes stores
 it in its secrets vault (`kai/e2b_api_key`) and never returns it. Every boot of
 a `customer-instance` VM reads it from the vault with
-`agnes-kai-e2b-key-sync.sh boot` and writes it into the engine's env before the
+`/opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh boot` and writes it into the engine's env before the
 engine image is pulled, so the template build above runs against it. After
 entering or changing the key, the operator applies it with
 `sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply` (or reboots the

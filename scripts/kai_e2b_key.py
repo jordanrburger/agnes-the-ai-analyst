@@ -34,7 +34,10 @@ def _set() -> int:
     except Exception as exc:
         print(f"kai_e2b_key: could not store the key ({type(exc).__name__})", file=sys.stderr)
         return 1
-    print("kai_e2b_key: stored; run agnes-kai-e2b-key-sync.sh apply to hand it to the engine", file=sys.stderr)
+    print(
+        "kai_e2b_key: stored; run sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply to hand it to the engine",
+        file=sys.stderr,
+    )
     return 0
 
 

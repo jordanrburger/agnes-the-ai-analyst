@@ -479,7 +479,7 @@
           Stored in the Agnes secrets vault and never returned by any
           endpoint. The Kai engine reads it when the server boots. After
           saving or clearing, the operator applies it with
-          <code>agnes-kai-e2b-key-sync.sh apply</code> on the server, which
+          <code>sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply</code> on the server, which
           restarts only the Kai engine.
         </div>
       </div>
@@ -504,7 +504,7 @@
           sandbox turn. "Not set here" leaves the deployment's
           <code>E2B_DOMAIN</code> in place, else E2B's default
           <code>e2b.dev</code>. It takes effect after
-          <code>agnes-kai-e2b-key-sync.sh apply</code> or the next boot.
+          <code>sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply</code> or the next boot.
         </div>
       </div>
     </div>
@@ -4177,7 +4177,7 @@ async function kaiE2bSave(btn) {
     }
     if (!r.ok) throw new Error("HTTP " + r.status);
     inp.value = "";
-    showBanner("E2B key stored. It takes effect after the operator runs agnes-kai-e2b-key-sync.sh apply on the server, or at the next boot.", "success");
+    showBanner("E2B key stored. It takes effect after the operator runs sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply on the server, or at the next boot.", "success");
   } catch (e) {
     showBanner("Failed to save the E2B key: " + e.message, "error");
   } finally {
@@ -4224,7 +4224,7 @@ async function kaiE2bDomainSave(btn) {
     if (!r.ok) throw new Error("HTTP " + r.status);
     showBanner(
       (domain ? "E2B domain saved." : "E2B domain cleared.") +
-        " It takes effect after the operator runs agnes-kai-e2b-key-sync.sh apply on the server, or at the next boot.",
+        " It takes effect after the operator runs sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply on the server, or at the next boot.",
       "success",
     );
   } catch (e) {

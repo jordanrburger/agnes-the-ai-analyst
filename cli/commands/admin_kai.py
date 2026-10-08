@@ -29,7 +29,10 @@ def _read_e2b_key_value() -> str:
 
 @e2b_key_app.command("status")
 def e2b_key_status():
-    """Whether the key is set, and the configured E2B domain. Never the key — `GET /api/admin/kai/e2b-key`."""
+    """Whether the key is set, and the configured E2B domain. Never the key — `GET /api/admin/kai/e2b-key`.
+
+    Server-only: the key lives in the server's secrets vault and the domain in its config overlay, so there is no local copy and no --scope. Output ends with `source: server`.
+    """
     resp = api_get(_KEY_API)
     if resp.status_code != 200:
         _fail(resp, "e2b-key status")
@@ -37,6 +40,7 @@ def e2b_key_status():
     typer.echo("E2B key: " + ("Set" if body.get("has_value") else "Not set"))
     domain = body.get("domain") or ""
     typer.echo("E2B domain: " + (domain or "Not set (the deployment's E2B_DOMAIN applies, else e2b.dev)"))
+    typer.echo("source: server")
 
 
 @e2b_key_app.command("set")
@@ -50,7 +54,7 @@ def e2b_key_set():
     if resp.status_code != 204:
         _fail(resp, "e2b-key set")
     typer.echo(
-        "E2B key stored. It takes effect after agnes-kai-e2b-key-sync.sh apply on the server, or at the next boot."
+        "E2B key stored. It takes effect after `sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply` on the server, or at the next boot."
     )
 
 
