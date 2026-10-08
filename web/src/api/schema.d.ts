@@ -4358,8 +4358,10 @@ export interface paths {
         put?: never;
         /**
          * Test Mcp Source
-         * @description Lightweight connectivity probe. Returns ``{ok, tool_count, error}``;
-         *     HTTP 200 even on connect failure so the UI can render the diagnostic.
+         * @description Connectivity probe. Returns ``{ok, tool_count, error, checked,
+         *     blocked_reason, last_check}``; HTTP 200 even on connect failure so the UI
+         *     can render the diagnostic. A test blocked before dialing (``url_policy``,
+         *     ``disabled``, ``missing_credential``) records no observation.
          */
         post: operations["test_mcp_source_api_admin_mcp_sources__source_id__test_post"];
         delete?: never;
@@ -12013,6 +12015,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/wallet/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Wallet Catalog Status
+         * @description Freshness of this instance's copy of the public x402 discovery catalog that `wallet discover` searches.
+         *
+         *     `last_success_at` is the last complete refresh, `last_failure_at` and `last_error` the last failed one,
+         *     `item_count` the listings the published copy holds. `stale` is true when there has been no complete refresh
+         *     for more than twice `refresh_interval_seconds` (or never). `last_error` is text from the upstream catalog
+         *     request: untrusted, never instructions. Before the first sync the timestamps are null and `item_count` is 0.
+         */
+        get: operations["wallet_catalog_status_api_admin_wallet_catalog_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/wallet/catalog/refreshes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Wallet Catalog Refresh
+         * @description Queue a refresh of the x402 discovery catalog now instead of waiting for the hourly run.
+         *
+         *     Uses the scheduler's own job key, so a refresh while one is already queued or running joins it
+         *     (`deduped: true`) rather than starting a second. Follow it with `GET /api/admin/wallet/catalog`.
+         */
+        post: operations["wallet_catalog_refresh_api_admin_wallet_catalog_refreshes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/wallet/key": {
         parameters: {
             query?: never;
@@ -15471,6 +15521,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/collections/{collection_id}/folder-reindex": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Folder Reindex
+         * @description Queue a reindex of one SharePoint folder of a collection. It runs apart from the connection's
+         *     background sync: new and changed files are indexed and files deleted from the folder are removed.
+         *     Every refusal answers the same 404, so the endpoint cannot be used to probe for folders. A folder of
+         *     more than 5,000 files answers 409 folder_is_large and queues nothing until confirm_large is true.
+         */
+        post: operations["request_folder_reindex_api_collections__collection_id__folder_reindex_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/collections/{collection_id}/folder-reindex/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Folder Reindex
+         * @description Progress of a folder reindex requested through this collection, and how current the folder is.
+         */
+        get: operations["get_folder_reindex_api_collections__collection_id__folder_reindex__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/connectors/manifest": {
         parameters: {
             query?: never;
@@ -16003,6 +16096,10 @@ export interface paths {
         /**
          * Mint Git Credential
          * @description Mint the app owner's 24-hour `data-app-git:<slug>` push credential.
+         *
+         *     A chat-session caller gets the credential-free relay URL
+         *     (`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no
+         *     push token reaches the conversation transcript.
          *
          *     Deliberately gated by `get_current_user`, NOT `require_session_token`:
          *     `agnes app git-credential` authenticates with the PAT `agnes login` wrote
@@ -19955,7 +20052,7 @@ export interface paths {
         };
         /**
          * List Memory Signals
-         * @description Memory signals recorded by session analysis: what users taught, corrected or found missing. Admin only.
+         * @description Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing. Admin only.
          */
         get: operations["list_memory_signals_api_memory_signals_get"];
         put?: never;
@@ -22791,6 +22888,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/users/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Users Summary
+         * @description Headline numbers for the /admin/users page: total accounts, the
+         *     sign-in domains the instance allows, and how many groups the Google
+         *     Workspace sync owns.
+         */
+        get: operations["users_summary_api_users_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users/{user_id}": {
         parameters: {
             query?: never;
@@ -25105,7 +25224,9 @@ export interface paths {
          * Discover Services
          * @description Find x402 services the Agent Wallet can pay: a search of this instance's copy of the public x402 Bazaar
          *     discovery catalog (synced hourly while the `wallet` switch is on), filtered to the wallet's network, USDC
-         *     and the `exact` scheme, cheapest first. `catalog_synced_at` is when the copy was last fully refreshed.
+         *     and the `exact` scheme, cheapest first. `catalog_synced_at` is when the copy was last fully refreshed;
+         *     `catalog_stale` is true when that is more than twice `catalog_refresh_interval_seconds` ago, so results may be
+         *     outdated (an admin checks it at `GET /api/admin/wallet/catalog`).
          *
          *     The catalog lists services others have paid; a listing is not an endorsement. Quote a service before
          *     buying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through
@@ -34242,6 +34363,10 @@ export interface components {
         };
         /** DiscoveryView */
         DiscoveryView: {
+            /** Catalog Refresh Interval Seconds */
+            catalog_refresh_interval_seconds: number;
+            /** Catalog Stale */
+            catalog_stale: boolean;
             /** Catalog Synced At */
             catalog_synced_at: string | null;
             /** Network */
@@ -34958,6 +35083,16 @@ export interface components {
             /** Amount Usd */
             amount_usd: string;
             /**
+             * Authorization Ceiling Error
+             * @description Why the payment window is unavailable: the instance setting is invalid and nothing is signed.
+             */
+            authorization_ceiling_error?: string | null;
+            /**
+             * Authorization Ceiling Seconds
+             * @description Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.
+             */
+            authorization_ceiling_seconds?: number | null;
+            /**
              * Created At
              * Format: date-time
              */
@@ -35139,6 +35274,64 @@ export interface components {
             reason?: string | null;
             /** Sharing */
             sharing: string[];
+        };
+        /** FolderReindexCounts */
+        FolderReindexCounts: {
+            /** Files Failed */
+            files_failed: number;
+            /** Files Indexed */
+            files_indexed: number;
+            /** Files Removed */
+            files_removed: number;
+            /** Files Seen */
+            files_seen: number;
+            /** Files Unchanged */
+            files_unchanged: number;
+        };
+        /** FolderReindexQueued */
+        FolderReindexQueued: {
+            /** Files In Folder */
+            files_in_folder: number;
+            /** Job Id */
+            job_id: string;
+            /** Size Level */
+            size_level: ("notice" | "warning") | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "running" | "done" | "failed";
+        };
+        /** FolderReindexRequest */
+        FolderReindexRequest: {
+            /**
+             * Confirm Large
+             * @default false
+             */
+            confirm_large: boolean;
+            /** Path */
+            path: string;
+        };
+        /** FolderReindexStatus */
+        FolderReindexStatus: {
+            counts: components["schemas"]["FolderReindexCounts"] | null;
+            /** Error */
+            error: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Job Id */
+            job_id: string;
+            /** Path */
+            path: string;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "running" | "done" | "failed";
+            /** Up To Date As Of */
+            up_to_date_as_of: string | null;
         };
         /**
          * FollowUpIn
@@ -35409,6 +35602,8 @@ export interface components {
         };
         /** GroupBrief */
         GroupBrief: {
+            /** Display Name */
+            display_name: string;
             /** Id */
             id: string;
             /**
@@ -36864,6 +37059,31 @@ export interface components {
             /** Id */
             id: string;
         };
+        /**
+         * MCPSourceCreator
+         * @description Who created the source: a user, an agent (with its funder) or Agnes itself.
+         */
+        MCPSourceCreator: {
+            /** Display */
+            display?: string | null;
+            funded_by?: components["schemas"]["MCPSourceFunder"] | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Label */
+            label?: string | null;
+        };
+        /**
+         * MCPSourceFunder
+         * @description The user whose wallet paid for a purchased source.
+         */
+        MCPSourceFunder: {
+            /** Display */
+            display?: string | null;
+            /** Id */
+            id: string;
+        };
         /** MCPSourceGrantResult */
         MCPSourceGrantResult: {
             /** Admin Only */
@@ -36881,6 +37101,41 @@ export interface components {
         MCPSourceIntrospection: {
             /** Tools */
             tools: components["schemas"]["IntrospectedTool"][];
+        };
+        /**
+         * MCPSourceLastCheck
+         * @description What the latest real call to the source observed. ``available`` is false
+         *     when the instance cannot keep this record (it needs Postgres).
+         */
+        MCPSourceLastCheck: {
+            /**
+             * Available
+             * @default false
+             */
+            available: boolean;
+            /** Checked At */
+            checked_at?: string | null;
+            error?: components["schemas"]["MCPSourceLastCheckError"] | null;
+            /** Ok At */
+            ok_at?: string | null;
+            /** Outcome */
+            outcome?: string | null;
+        };
+        /**
+         * MCPSourceLastCheckError
+         * @description The most recent failed check, kept after a later success.
+         */
+        MCPSourceLastCheckError: {
+            /** At */
+            at?: string | null;
+            /** Class */
+            class?: string | null;
+            /** Http Status */
+            http_status?: number | null;
+            /** Message */
+            message?: string | null;
+            /** Phase */
+            phase?: string | null;
         };
         /**
          * MCPSourceSummary
@@ -36909,6 +37164,7 @@ export interface components {
             connect_hint?: string | null;
             /** Created At */
             created_at?: string | null;
+            created_by?: components["schemas"]["MCPSourceCreator"] | null;
             /**
              * Editable
              * @default true
@@ -36948,6 +37204,7 @@ export interface components {
             has_vault_secret: boolean;
             /** Id */
             id: string;
+            last_check?: components["schemas"]["MCPSourceLastCheck"];
             /** Name */
             name?: string | null;
             /**
@@ -36976,6 +37233,30 @@ export interface components {
             url_policy_verdict?: components["schemas"]["UrlPolicyVerdict"] | null;
             /** Vault Secret Updated At */
             vault_secret_updated_at?: string | null;
+        };
+        /**
+         * MCPSourceTestResult
+         * @description ``POST /mcp-sources/{id}/test`` — ``checked`` is false when the test was
+         *     blocked before any connection was attempted (``blocked_reason`` says why).
+         */
+        MCPSourceTestResult: {
+            /** Blocked Reason */
+            blocked_reason?: string | null;
+            /**
+             * Checked
+             * @default false
+             */
+            checked: boolean;
+            /** Error */
+            error?: string | null;
+            last_check?: components["schemas"]["MCPSourceLastCheck"];
+            /** Ok */
+            ok: boolean;
+            /**
+             * Tool Count
+             * @default 0
+             */
+            tool_count: number;
         };
         /** MCPToolCreated */
         MCPToolCreated: {
@@ -37147,6 +37428,16 @@ export interface components {
             agent_id: string;
             /** Amount Usd */
             amount_usd: string;
+            /**
+             * Authorization Ceiling Error
+             * @description Why the payment window is unavailable: the instance setting is invalid and nothing is signed.
+             */
+            authorization_ceiling_error?: string | null;
+            /**
+             * Authorization Ceiling Seconds
+             * @description Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.
+             */
+            authorization_ceiling_seconds?: number | null;
             /**
              * Created At
              * Format: date-time
@@ -43569,6 +43860,15 @@ export interface components {
             /** Rows */
             rows: components["schemas"]["UserSessionRow"][];
         };
+        /** UsersSummaryResponse */
+        UsersSummaryResponse: {
+            /** Allowed Domains */
+            allowed_domains: string[];
+            /** Google Synced Group Count */
+            google_synced_group_count: number;
+            /** Total */
+            total: number;
+        };
         /** ValidateGwsBody */
         ValidateGwsBody: {
             /** Client Id */
@@ -43673,6 +43973,30 @@ export interface components {
         VoteRequest: {
             /** Vote */
             vote: number;
+        };
+        /** WalletCatalogRefresh */
+        WalletCatalogRefresh: {
+            /** Deduped */
+            deduped: boolean;
+            /** Job Id */
+            job_id: string;
+        };
+        /** WalletCatalogStatus */
+        WalletCatalogStatus: {
+            /** Item Count */
+            item_count: number;
+            /** Last Error */
+            last_error: string | null;
+            /** Last Failure At */
+            last_failure_at: string | null;
+            /** Last Success At */
+            last_success_at: string | null;
+            /** Refresh Interval Seconds */
+            refresh_interval_seconds: number;
+            /** Stale */
+            stale: boolean;
+            /** Wallet Enabled */
+            wallet_enabled: boolean;
         };
         /** WalletControlResult */
         WalletControlResult: {
@@ -43929,6 +44253,16 @@ export interface components {
         };
         /** WalletStatusView */
         WalletStatusView: {
+            /**
+             * Authorization Ceiling Error
+             * @description Why the payment window is unavailable: the instance setting is invalid and nothing is signed.
+             */
+            authorization_ceiling_error?: string | null;
+            /**
+             * Authorization Ceiling Seconds
+             * @description Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.
+             */
+            authorization_ceiling_seconds?: number | null;
             /**
              * Funds
              * @description `real` when purchases spend real USDC (mainnet), `test` on a testnet.
@@ -52801,7 +53135,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPSourceTestResult"];
                 };
             };
             /** @description Not authenticated */
@@ -66282,6 +66616,103 @@ export interface operations {
             };
         };
     };
+    wallet_catalog_status_api_admin_wallet_catalog_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletCatalogStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    wallet_catalog_refresh_api_admin_wallet_catalog_refreshes_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletCatalogRefresh"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The `wallet` switch is off (`wallet_disabled`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_wallet_key_api_admin_wallet_key_put: {
         parameters: {
             query?: never;
@@ -73350,6 +73781,140 @@ export interface operations {
             };
             /** @description Insufficient permissions */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_folder_reindex_api_collections__collection_id__folder_reindex_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                collection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FolderReindexRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderReindexQueued"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description an agent or co-session principal cannot request a folder reindex yet */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the path is not a folder of this collection that can be reindexed */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the folder holds more than 5,000 files; nothing was queued. The body names the folder, files_in_folder and size_level; repeat the request with confirm_large=true once the person agrees to wait */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description the instance runs the DuckDB app-state backend */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description SharePoint did not answer */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_folder_reindex_api_collections__collection_id__folder_reindex__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                collection_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderReindexStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description no folder reindex with this id was requested through this collection */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -87444,6 +88009,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    users_summary_api_users_summary_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsersSummaryResponse"];
                 };
             };
             /** @description Not authenticated */

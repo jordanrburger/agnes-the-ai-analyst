@@ -213,6 +213,19 @@ class CorpusFilesPgRepository:
             )
         return int(row["n"]) if row else 0
 
+    def count_under_folder(self, corpus_id: str, folder: str, *, cap: int) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        "SELECT COUNT(*) FROM (SELECT 1 FROM corpus_files "
+                        "WHERE corpus_id = :corpus_id AND LOWER(path) LIKE LOWER(:prefix) ESCAPE '\\' "
+                        "LIMIT :cap) AS under_folder"
+                    ),
+                    {"corpus_id": corpus_id, "prefix": f"{self._escape_like(folder)}/%", "cap": cap},
+                ).scalar_one()
+            )
+
     def count_by_storage_path(self, corpus_id: str, storage_path: str) -> int:
         """How many rows in this corpus reference ``storage_path``.
 

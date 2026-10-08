@@ -627,7 +627,11 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
             return RedirectResponse(url="/login?error=sso_not_configured")
         if await _metadata_problem(client, cfg):
             return RedirectResponse(url="/login?error=sso_oauth_failed")
-        token = await client.authorize_access_token(request)
+        try:
+            token = await client.authorize_access_token(request)
+        except Exception as exc:
+            logger.error("SSO OAuth token exchange failed: %s", type(exc).__name__)
+            return RedirectResponse(url="/login?error=sso_oauth_failed")
         user_info = token.get("userinfo", {}) or {}
 
         error, email, subject, realm = evaluate_claims(user_info, cfg)
@@ -692,13 +696,8 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         # problem, not an OAuth failure — let the app-wide typed-501 handler
         # answer instead of mislabeling it below.
         raise
-    except Exception as e:
-        # %r, not f-string: authlib raises OAuthError built verbatim from the
-        # `error`/`error_description` QUERY PARAMS, and it does so BEFORE
-        # state validation — so any unauthenticated caller can put arbitrary
-        # text (CRLF included) on this line. repr() escapes the newlines; the
-        # slice caps the flood.
-        logger.error("SSO OAuth error: %r", str(e)[:500])
+    except Exception:
+        logger.exception("SSO OAuth callback failed")
         return RedirectResponse(url="/login?error=sso_oauth_failed")
 
 
