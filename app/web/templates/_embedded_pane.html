@@ -7,6 +7,9 @@ html[data-embedded] .detail-hero__actions { order: 3; flex: 1 0 100%; justify-co
 html[data-embedded] .subs-form { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
 html[data-embedded] .subs-table :is(th, td):is(:nth-child(5), :nth-child(8), :nth-child(9), :nth-child(10)) { display: none; }
 html[data-embedded] .det-card > .data-table { display: block; overflow-x: auto; }
+html[data-embedded] .det-back { display: none; }
+html[data-embedded] .det-card { border: 0; border-radius: 0; padding: 20px 0 0; margin: 0 0 20px; background: transparent; border-top: 1px solid var(--ds-border); }
+html[data-embedded] .det-card:first-of-type { border-top: 0; padding-top: 0; }
 html[data-embedded] .batch-actions { flex-wrap: wrap; }
 html[data-embedded] .memory-item__header { flex-wrap: wrap; }
 html[data-embedded] .memory-item__title { flex: 1 1 12rem; }

@@ -160,9 +160,11 @@ Add a page only after reviewing it, and only while it is still a Jinja page.
   calls to `/api/admin/store/*` behind `require_admin` and
   `CsrfOriginMiddleware`; confirmations use the page's own modal. "Download
   bundle" is a link, so it downloads from the main window.
-- **Links out:** "Back to all submissions" (with the filter the admin came
-  from), links to sibling submissions and "Manage this skill" stay in the
-  pane. After a delete the pane returns to the list.
+- **Links out:** the "Back to all submissions" link is hidden in the pane,
+  since each submission now has its own Inbox notification; links to sibling
+  submissions and "Manage this skill" stay in the pane. The page's section
+  cards lose their frame in the pane. After a delete the pane returns to the
+  list.
 - **Reviewed:** 2026-10-07.
 
 ### Corporate memory (`corporate-memory`)

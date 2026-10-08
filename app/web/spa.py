@@ -151,6 +151,7 @@ class SpaRoute:
     legacy: bool = True
     sheet: bool = False
     full_width: bool = False
+    app_screen: bool = False
     private: bool = False
 
 
@@ -170,6 +171,7 @@ _ROUTE_KEYS: Final = frozenset(
         "legacy",
         "sheet",
         "full_width",
+        "app_screen",
         "private",
     }
 )
@@ -429,6 +431,7 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             legacy=_typed(raw, "legacy", bool, True, where),
             sheet=_typed(raw, "sheet", bool, False, where),
             full_width=_typed(raw, "full_width", bool, False, where),
+            app_screen=_typed(raw, "app_screen", bool, False, where),
             private=_typed(raw, "private", bool, False, where),
         )
         if not route.path.startswith("/"):
@@ -801,6 +804,7 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
         spa_stylesheets=list(route.stylesheets),
         spa_sheet=route.sheet,
         spa_full_width=route.full_width,
+        spa_app_screen=route.app_screen,
         spa_bootstrap_json=bootstrap_json(
             build_bootstrap(
                 user,

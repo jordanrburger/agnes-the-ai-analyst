@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
@@ -20,10 +21,10 @@ _QUEUE_NOUNS: dict[str, tuple[str, str]] = {
     "issue_reports": ("issue report", "issue reports"),
 }
 
-_SUBMISSION_REASONS = {
-    "blocked_inline": "failed the upload checks",
-    "blocked_llm": "was blocked by review",
-    "review_error": "could not be reviewed",
+_SUBMISSION_EVENTS = {
+    "blocked_llm": "Blocked by AI review",
+    "blocked_inline": "Failed upload checks",
+    "review_error": "Review couldn't run",
 }
 
 
@@ -41,72 +42,77 @@ def queue_title(count: int, blurb: str) -> str:
 
 def backlog_title(queue_key: str, count: int) -> str:
     one, many = _QUEUE_NOUNS[queue_key]
-    return f"{count} {one} was already waiting" if count == 1 else f"{count} {many} were already waiting"
+    return f"{count} {one if count == 1 else many} from before the Inbox"
 
 
-def _join(*parts: Any, sep: str = " · ") -> str | None:
+def _join(*parts: Any, sep: str = " \u00b7 ") -> str | None:
     text = sep.join(str(p).strip() for p in parts if p is not None and str(p).strip())
     return text or None
-
-
-def _submission_card(row: dict) -> dict:
-    name = _join(row.get("name"), row.get("version"), sep=" ") or "A submission"
-    submitter = row.get("submitter_email")
-    reason = _SUBMISSION_REASONS.get(row.get("status"), "was blocked before publishing")
-    return {
-        "title": f"{name} {reason}",
-        "body": _join(row.get("type"), f"submitted by {submitter}" if submitter else None),
-        "url": f"/admin/store/submissions/{quote(str(row['id']), safe='')}",
-    }
-
-
-def _verification_card(row: dict) -> dict:
-    label = row.get("title") or row.get("name") or "An item"
-    owner = row.get("owner")
-    return {
-        "title": f"{label} asks to be verified",
-        "body": _join(row.get("type"), f"by {owner}" if owner else None),
-        "url": f"/marketplace/flea/{quote(str(row['id']), safe='')}?from=admin-moderation",
-    }
-
-
-def _share_card(row: dict) -> dict:
-    requester = row.get("requester") or "Someone"
-    resource = row.get("resource_name") or "an agent"
-    group = row.get("group_name") or "a group"
-    return {
-        "title": f"{requester} wants to share {resource} with {group}",
-        "body": row.get("note"),
-        "url": f"/admin/agents/requests#request-{quote(str(row['id']), safe='')}",
-    }
-
-
-def _memory_card(row: dict) -> dict:
-    return {
-        "title": f"New Corporate Memory item: {row.get('title') or 'untitled'}",
-        "body": _join(row.get("category"), row.get("domain")),
-        "url": f"/admin/corporate-memory#item-{quote(str(row['id']), safe='')}",
-    }
 
 
 def _humanize(slug: Any) -> str:
     return " ".join(str(slug or "").replace("-", " ").replace("_", " ").split())
 
 
-def _studio_card(row: dict) -> dict:
-    author = row.get("created_by")
+def _person(value: Any) -> str | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if "@" in text:
+        local = text.split("@", 1)[0]
+        return " ".join(part.capitalize() for part in re.split(r"[._\-+\s]+", local) if part) or None
+    return text
+
+
+def _submission_card(row: dict) -> dict:
+    name = _join(row.get("name"), row.get("version"), sep=" ") or "Untitled"
+    event = _SUBMISSION_EVENTS.get(row.get("status"), "Blocked before publishing")
     return {
-        "title": f"Suggested {_humanize(row.get('domain')) or 'item'}: {row.get('payload_name') or 'untitled'}",
-        "body": f"by {author}" if author else None,
+        "title": name,
+        "body": _join(event, _person(row.get("submitter"))),
+        "url": f"/admin/store/submissions/{quote(str(row['id']), safe='')}",
+    }
+
+
+def _verification_card(row: dict) -> dict:
+    return {
+        "title": row.get("title") or row.get("name") or "Untitled",
+        "body": _join("Wants verification", _person(row.get("owner"))),
+        "url": f"/marketplace/flea/{quote(str(row['id']), safe='')}?from=admin-moderation",
+    }
+
+
+def _share_card(row: dict) -> dict:
+    group = row.get("group_name") or "a group"
+    return {
+        "title": row.get("resource_name") or "Agent",
+        "body": _join(f"Share with {group}?", _person(row.get("requester"))),
+        "url": f"/admin/agents/requests#request-{quote(str(row['id']), safe='')}",
+    }
+
+
+def _memory_card(row: dict) -> dict:
+    who = _person(row.get("source_person")) or _humanize(row.get("category") or row.get("domain")) or None
+    return {
+        "title": row.get("title") or "Untitled",
+        "body": _join("New memory item", who),
+        "url": f"/admin/corporate-memory#item-{quote(str(row['id']), safe='')}",
+    }
+
+
+def _studio_card(row: dict) -> dict:
+    return {
+        "title": row.get("payload_name") or "Untitled",
+        "body": _join(f"Suggested {_humanize(row.get('domain')) or 'item'}", _person(row.get("created_by"))),
         "url": f"/admin/studio/suggestions?suggestion={quote(str(row['id']), safe='')}",
     }
 
 
 def _issue_card(row: dict) -> dict:
-    reporter = row.get("created_by_email")
+    kind = (_humanize(row.get("kind")) or "Issue").capitalize()
     return {
-        "title": f"#{row['number']} {row.get('title') or 'Untitled report'}",
-        "body": _join(row.get("kind"), f"reported by {reporter}" if reporter else None),
+        "title": row.get("title") or "Untitled report",
+        "body": _join(f"{kind} #{row['number']}", _person(row.get("reporter"))),
         "url": f"/admin/issues?report={row['number']}",
     }
 
@@ -122,7 +128,8 @@ _CARDS: dict[str, Callable[[dict], dict]] = {
 
 
 def _by(verb: str, actor: str | None) -> str:
-    return f"{verb} by {actor}" if actor else verb
+    name = _person(actor)
+    return f"{verb} by {name}" if name else verb
 
 
 _OUTCOMES: dict[str, dict[str, Callable[[str | None], str]]] = {

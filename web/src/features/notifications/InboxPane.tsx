@@ -1,12 +1,12 @@
-import { Badge, Button } from '@keboola/design'
-import { ArrowLeftIcon, Maximize2Icon, XIcon } from '@keboola/design/icons'
+import { Badge, Button, Tooltip } from '@keboola/design'
+import { ChevronLeftIcon, Maximize2Icon, XIcon } from '@keboola/design/icons'
 import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from 'react'
 import { FactList, StateView, type Fact } from '../../patterns'
 import type { NotificationItem } from './api'
 import { isHandled } from './state'
 import { activityAt, relativeTime } from './format'
 import type { PaneContent } from './paneContent'
-import { kindStyle } from './kinds'
+import { KindTile } from './KindTile'
 import { NativePage } from './NativePage'
 import { FramedPage } from './FramedPage'
 
@@ -31,6 +31,7 @@ function PageLink({
   onOpenPage,
   onMarkRead,
   children,
+  iconOnly = false,
 }: {
   item: NotificationItem
   href: string
@@ -38,6 +39,7 @@ function PageLink({
   onOpenPage: (item: NotificationItem, href: string) => void
   onMarkRead: (item: NotificationItem) => void
   children: ReactNode
+  iconOnly?: boolean
 }) {
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
@@ -47,6 +49,16 @@ function PageLink({
     event.preventDefault()
     onOpenPage(item, href)
   }
+  if (iconOnly)
+    return (
+      <Tooltip tooltip="Open full page" triggerAsChild>
+        <Button asChild variant="invisible" size="icon-sm" style={ICON_STYLE}>
+          <a href={href} onClick={onClick} aria-label="Open full page">
+            {children}
+          </a>
+        </Button>
+      </Tooltip>
+    )
   return (
     <Button asChild variant={primary ? 'primary' : 'outline'} size="small">
       <a href={href} onClick={onClick}>
@@ -56,6 +68,7 @@ function PageLink({
   )
 }
 
+const ICON_STYLE = { color: 'var(--ds-text-muted)' } as const
 const PANE_STYLE = { height: '100%', minHeight: 0 } as const
 const BODY_STYLE = { flex: 1, minHeight: 0, overflow: 'auto' } as const
 const FRAMED_BODY_STYLE = { flex: 1, minHeight: 0, overflow: 'hidden' } as const
@@ -97,9 +110,14 @@ function Summary({
     },
   ]
   return (
-    <div className="tw:flex tw:flex-col tw:gap-4 tw:p-6">
+    <div className="tw:flex tw:flex-col tw:gap-4" style={{ padding: '20px 24px' }}>
       <div className="tw:flex tw:flex-col tw:gap-1">
-        <h2 className="tw:text-xl tw:font-semibold tw:text-foreground">{item.title}</h2>
+        <h2
+          className="tw:m-0 tw:text-foreground"
+          style={{ fontSize: 20, lineHeight: '28px', fontWeight: 600 }}
+        >
+          {item.title}
+        </h2>
         {item.body && <p className="tw:text-sm tw:text-muted-foreground">{item.body}</p>}
       </div>
       <FactList facts={facts} />
@@ -143,7 +161,6 @@ export function InboxPane({
   const frameFailed = framedSrc !== null && unavailable === framedSrc
   const markUnavailable = useCallback(() => setUnavailable(framedSrc), [framedSrc])
   const fullHref = current ?? item?.url ?? null
-  const kind = item ? kindStyle(item.kind, item.target_type) : null
   return (
     <section
       id={PANE_ID}
@@ -153,20 +170,56 @@ export function InboxPane({
       className="tw:flex tw:flex-col"
       style={PANE_STYLE}
     >
-      <div className="tw:flex tw:items-center tw:gap-2 tw:border-b tw:border-border tw:px-4 tw:py-2">
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          height: fullScreen ? 52 : 48,
+          flex: '0 0 auto',
+          padding: fullScreen ? '0 8px' : '0 16px',
+          borderBottom: '1px solid var(--ds-border)',
+          boxSizing: 'border-box',
+        }}
+      >
         {fullScreen && (
-          <Button variant="invisible" size="small" onClick={onClose}>
-            <ArrowLeftIcon className="tw:size-4" aria-hidden />
-            Back
+          <Button
+            variant="invisible"
+            size="icon-sm"
+            aria-label="Back"
+            style={{ width: 44, height: 44, ...ICON_STYLE }}
+            onClick={onClose}
+          >
+            <ChevronLeftIcon aria-hidden size={20} />
           </Button>
         )}
-        {kind && !fullScreen && (
-          <span className="tw:flex tw:min-w-0 tw:items-center tw:gap-2 tw:text-xs tw:font-medium tw:uppercase tw:tracking-wide tw:text-muted-foreground">
-            <kind.Icon className="tw:size-4" aria-hidden />
-            {kind.label}
+        {item && (
+          <KindTile
+            kind={item.kind}
+            targetType={item.target_type}
+            size={20}
+            glyph={12}
+            radius={6}
+          />
+        )}
+        {item && (
+          <span
+            title={item.title}
+            style={{
+              flex: '1 1 auto',
+              minWidth: 0,
+              fontSize: 14,
+              fontWeight: 500,
+              color: 'var(--ds-text-primary)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {item.title}
           </span>
         )}
-        <div className="tw:ml-auto tw:flex tw:items-center tw:gap-1">
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
           {item && fullHref && content.kind !== 'summary' && !frameFailed && (
             <PageLink
               item={item}
@@ -174,21 +227,23 @@ export function InboxPane({
               primary={false}
               onOpenPage={onOpenPage}
               onMarkRead={onMarkRead}
+              iconOnly
             >
-              Open full page
-              <Maximize2Icon className="tw:size-4" aria-hidden />
+              <Maximize2Icon aria-hidden size={16} />
             </PageLink>
           )}
           {!fullScreen && (
-            <Button
-              variant="invisible"
-              size="icon-sm"
-              aria-label="Close"
-              title="Close (Esc)"
-              onClick={onClose}
-            >
-              <XIcon className="tw:size-4" aria-hidden />
-            </Button>
+            <Tooltip tooltip="Close · Esc" triggerAsChild>
+              <Button
+                variant="invisible"
+                size="icon-sm"
+                aria-label="Close"
+                style={ICON_STYLE}
+                onClick={onClose}
+              >
+                <XIcon aria-hidden size={16} />
+              </Button>
+            </Tooltip>
           )}
         </div>
       </div>
@@ -201,7 +256,7 @@ export function InboxPane({
             message="This notification is not in your Inbox any more, or it is further down the list."
           />
         ) : nativeHref ? (
-          <div className={fullScreen ? 'tw:py-4' : 'tw:p-6'}>
+          <div style={{ padding: fullScreen ? '16px 0' : '20px 24px' }}>
             <NativePage
               href={nativeHref}
               stylesheets={content.kind === 'native' ? content.stylesheets : []}

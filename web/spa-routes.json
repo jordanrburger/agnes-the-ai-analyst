@@ -299,6 +299,7 @@
       "admin": false,
       "private": true,
       "full_width": true,
+      "app_screen": true,
       "sheet": true,
       "stylesheets": ["css/filter_toolbar.css"]
     },
