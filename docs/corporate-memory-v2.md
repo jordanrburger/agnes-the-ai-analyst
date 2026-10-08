@@ -3,28 +3,27 @@
 The rebuilt Corporate Memory: an item store with full revision history and a
 review queue that admins and domain curators decide proposals through.
 Off by default (`corporate_memory_v2.enabled`), Postgres-only. This
-page covers what M2a ships. The legacy corporate-memory pipeline (knowledge
-items, duplicate candidates, the `/api/memory` admin surface, `agnes admin
-memory tree/edit/approve/...`) keeps running unchanged until the project
-cuts over to the new store — nothing here replaces it yet.
+page covers what M2a ships. Nothing is imported from the legacy
+corporate-memory store (knowledge items, duplicate candidates, the
+`/api/memory` admin surface, `agnes admin memory tree/edit/approve/...`): the
+new store starts empty and fills only through reviewed proposals. Turning
+`corporate_memory_v2.enabled` on stops the legacy jobs, and the legacy store
+is deleted in the clean-up right after M2.
 
 ## What M2a ships
 
 - **`memory_items`** — approved organizational knowledge, one row per item,
   with a status (`active` / `retired`), an audience, a set of domains, and an
   append-only revision history where every revision traces back to the
-  proposal that produced it. The one exception is an item the legacy import
-  creates directly: it has `provenance="legacy"` and no proposal.
+  proposal that produced it.
 - **`improvement_proposals`** — proposed creates, updates, retires and
   conflict resolutions, each carrying its evidence and how many distinct
   users support it. A proposal is `unverified`, `verified`, `rejected` or
   `applied`. Each carries a `target_kind` (default `memory`); only memory
   proposals exist in M2a, and the review queue reads, lists and decides
   memory proposals only — a proposal of any other kind answers
-  `404 proposal_not_found` there. Nothing writes to `memory_items` except an applied
-  proposal, a reviewer retiring an item directly, and the legacy import
-  (which inserts items that do not exist yet and retires an unrevised
-  imported item whose legacy source was withdrawn).
+  `404 proposal_not_found` there. Nothing writes to `memory_items` except an
+  applied proposal and a reviewer retiring an item directly.
 - **A review queue** (`GET`/`PATCH /api/memory/proposals`, `agnes admin
   memory proposals ...`) where an admin, or a curator holding the
   `memory_domain_curation` grant for every domain the decision touches (see
@@ -37,50 +36,10 @@ cuts over to the new store — nothing here replaces it yet.
   longer active. Each revision records the domains it was written under, and
   a curator sees the revisions written while the item was in a domain they
   curate; an admin sees every revision.
-- **An hourly legacy import job** (`corporate-memory-import`, Postgres-only,
-  only scheduled while `corporate_memory_v2.enabled` is on) that copies approved, non-personal
-  legacy knowledge items into `memory_items`, keeping their ids. Pending,
-  rejected and personal legacy items are never imported, and a legacy item
-  already imported is skipped on every later run — the import is safe to run
-  repeatedly. See [The legacy import](#the-legacy-import) for what it copies
-  and what it does not keep in step.
-
 Nothing in M2a creates a proposal on its own. The improvement agent that
 turns memory signals into proposals is M2b; nothing is delivered to agents
 from `memory_items` until M3 wires up selection and retrieval. Until then
 this store only accumulates history that M2b and M3 will build on.
-
-## The legacy import
-
-The import is a one-way, insert-once copy, not a sync:
-
-- **Audience.** A legacy item with no audience or `all` becomes `all`; one
-  with a well-formed `group:<name>` keeps it. Any other audience is never
-  widened to `all`: the item is skipped and counted as
-  `skipped_unknown_audience`, so an admin can fix it at the source.
-- **Text.** The title is normalized to single spaces; the statement is kept
-  verbatim apart from leading and trailing whitespace, so line breaks, lists
-  and SQL blocks survive. An item with no content uses its title as the
-  statement. The same rule holds when a reviewer edits a proposal's
-  statement.
-- **Withdrawn sources.** On every run, an imported item that no proposal has
-  touched yet (still at revision 1, still active, `provenance="legacy"`) is
-  retired when its legacy source is no longer approved, has become personal,
-  or no longer exists. The count is reported as `retired_out_of_sync`. An
-  item a proposal has revised, an item from any other provenance, and an
-  item already retired are never touched.
-  An imported item the import retired because its legacy source was
-  revoked, rejected, made personal or deleted stays retired even if the
-  legacy item is approved again later: the import only inserts ids it has
-  not seen.
-- **Edits are not copied.** A change to a legacy item's title, content,
-  audience or domains after it was imported does not reach the imported
-  item. Closing that gap — a final reconciliation, or freezing edits to the
-  legacy store — is a prerequisite of the M3 cutover, before agents read
-  from `memory_items`.
-
-Each run reports `imported`, `skipped_existing`, `skipped_personal`,
-`skipped_unknown_audience` and `retired_out_of_sync`.
 
 ## Configuration
 
@@ -95,8 +54,8 @@ corporate_memory_v2:
   min_distinct_users: 2        # under auto only, 1-50
 ```
 
-- **`enabled`** (default `false`) — gates the hourly legacy import job and
-  its scheduler row, memory signal capture, and auto-apply.
+- **`enabled`** (default `false`) — gates memory signal capture and
+  auto-apply.
   `get_memory_config()` returns `None` while off, and those callers treat
   `None` as "the feature does not exist here." It does not gate the review
   and item routes: they are always mounted on Postgres (`501` on the DuckDB
