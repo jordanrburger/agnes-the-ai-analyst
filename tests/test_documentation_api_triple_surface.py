@@ -1809,6 +1809,28 @@ _EXEMPT: dict[str, str] = {
         "stores the credential an external provider authenticates with is a "
         "privilege-escalation seam, not a convenience"
     ),
+    "/api/me/phone-numbers": (
+        "caller's own phone numbers and verification-call enrolment - the "
+        "profile page only; CLI and MCP are out of this release by the voice "
+        "design (spec 4.6), and an agent-invokable tool that registers the "
+        "number agents trust as the caller would be an identity seam"
+    ),
+    "/api/me/phone-numbers/{challenge_id}/verify": (
+        "phone-number enrolment code entry - profile page only, see "
+        "/api/me/phone-numbers (spec 4.6)"
+    ),
+    "/api/me/phone-numbers/{number_id}": (
+        "removing one of the caller's phone numbers - profile page only, see "
+        "/api/me/phone-numbers (spec 4.6)"
+    ),
+    "/api/me/phone-calls": (
+        "caller's own recent phone calls, the spoofing mitigation of the voice "
+        "design - profile page only (spec 4.6)"
+    ),
+    "/api/me/phone-calls/{call_id}/report": (
+        "reporting a phone call the caller did not make - profile page only, "
+        "a person's own judgement and never an agent's (spec 4.6)"
+    ),
     "/api/admin/sso/test-config": (
         "external SSO discovery probe — CLI-reachable via `agnes admin sso "
         "test`, deliberately never MCP-exposed per the 'admin "

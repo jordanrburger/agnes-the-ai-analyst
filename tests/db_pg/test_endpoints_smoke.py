@@ -160,6 +160,37 @@ class TestVoiceSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestPhoneNumbersSmoke:
+    COVERED_ROUTES = {
+        "GET /api/me/phone-numbers",
+        "POST /api/me/phone-numbers",
+        "POST /api/me/phone-numbers/{challenge_id}/verify",
+        "DELETE /api/me/phone-numbers/{number_id}",
+        "GET /api/me/phone-calls",
+        "POST /api/me/phone-calls/{call_id}/report",
+    }
+
+    def test_status_shapes(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        responses = {
+            "numbers": c.get("/api/me/phone-numbers", headers=h),
+            "calls": c.get("/api/me/phone-calls", headers=h),
+            "verify": c.post("/api/me/phone-numbers/missing/verify", json={"code": "123456"}, headers=h),
+            "delete": c.delete("/api/me/phone-numbers/missing", headers=h),
+            "report": c.post("/api/me/phone-calls/missing/report", headers=h),
+        }
+        start = c.post("/api/me/phone-numbers", json={"number": "+420600000001"}, headers=h)
+        assert start.status_code == 503 and start.json()["error"] == "voice_not_configured"
+        if seeded_app_both["backend"] == "duckdb":
+            assert {k: r.status_code for k, r in responses.items()} == dict.fromkeys(responses, 501)
+            return
+        assert responses["numbers"].json() == {"numbers": []}
+        assert responses["calls"].json() == {"calls": []}
+        assert responses["verify"].status_code == 410
+        assert responses["delete"].status_code == 404
+        assert responses["report"].status_code == 404
+
+
 class TestSourceCredentialsSmoke:
     COVERED_ROUTES = {
         "GET /api/source-credentials",

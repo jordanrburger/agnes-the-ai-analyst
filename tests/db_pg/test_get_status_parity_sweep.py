@@ -57,6 +57,13 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/me/phone-numbers": (
+        "user_phone_numbers_repo() is PG-only (0223_agent_voice_calls, A3 ratchet); see "
+        "src/repositories/user_phone_numbers_pg.py"
+    ),
+    "GET /api/me/phone-calls": (
+        "voice_calls_repo() is PG-only (0223_agent_voice_calls, A3 ratchet); see src/repositories/voice_calls_pg.py"
+    ),
     "GET /api/source-credentials": (
         "source_user_credentials_repo() is PG-only (0184_source_user_credentials, source-native "
         "permissions Phase 1, A3 ratchet) -- DuckDB has no implementation to resolve; see "
