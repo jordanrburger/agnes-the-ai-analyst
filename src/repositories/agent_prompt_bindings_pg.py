@@ -178,3 +178,15 @@ class AgentPromptBindingsPgRepository:
                 {"prefix": f"{_KEY_PREFIX}%"},
             ).fetchall()
         return [{"agent_id": r[0][len(_KEY_PREFIX) :], "git_path": r[1], "base_sha": r[2]} for r in rows]
+
+    def list_artifact_bound(self) -> dict[str, str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT a.agent_id, a.artifact_id FROM agent_instruction_artifacts a "
+                    "JOIN instance_templates t ON t.key = :prefix || a.agent_id "
+                    "WHERE t.source_mode = 'artifact'"
+                ),
+                {"prefix": _KEY_PREFIX},
+            ).fetchall()
+        return {r[0]: r[1] for r in rows}

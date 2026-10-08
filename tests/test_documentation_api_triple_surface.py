@@ -1794,6 +1794,11 @@ _EXEMPT: dict[str, str] = {
         "tool that stores the credential an external tracker authenticates "
         "with is a privilege-escalation seam, not a convenience"
     ),
+    "/api/v1/agents/{agent_id}/instruction-artifact": (
+        "agent instruction-artifact binding (owner/admin) - configured on the "
+        "/agents page next to the agent's call settings; CLI and MCP surfaces "
+        "are a voice-calls follow-up"
+    ),
     "/api/admin/voice-secrets": (
         "voice-call secrets presence (never a value) - CLI-reachable via "
         "`agnes admin voice-secret status`, deliberately never MCP-exposed per "
