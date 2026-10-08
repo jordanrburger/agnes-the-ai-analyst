@@ -1,5 +1,5 @@
 ---
-paths: ["src/remote_attach*.py", "src/sync_state_key.py", "src/remote_engines.py", "src/orchestrator.py", "src/remote_extension_prewarm.py", "src/repositories/table_registry*.py", "connectors/*/extract_init.py", "connectors/bigquery/extractor.py"]
+paths: ["src/remote_attach*.py", "src/sync_state_key.py", "src/remote_engines.py", "src/orchestrator.py", "src/remote_extension_prewarm.py", "src/repositories/table_registry*.py", "connectors/*/extract_init.py", "connectors/bigquery/extractor.py", "src/db.py", "src/orchestrator_security.py", "src/ducklake_session.py"]
 ---
 
 # Remote table support (`_remote_attach`)

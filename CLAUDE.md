@@ -145,7 +145,7 @@ default off) gives DuckDB a local view.
 
 ### Remote table support (`_remote_attach`)
 
-Moved to [`.claude/rules/remote-table-support.md`](.claude/rules/remote-table-support.md); Claude Code loads it when you touch `src/remote_attach*.py`, `src/sync_state_key.py`, `src/remote_engines.py`, `src/orchestrator.py`, `src/remote_extension_prewarm.py`, `src/repositories/table_registry*.py`, `connectors/*/extract_init.py`, `connectors/bigquery/extractor.py`.
+Moved to [`.claude/rules/remote-table-support.md`](.claude/rules/remote-table-support.md); Claude Code loads it when you touch `src/remote_attach*.py`, `src/sync_state_key.py`, `src/remote_engines.py`, `src/orchestrator.py`, `src/remote_extension_prewarm.py`, `src/repositories/table_registry*.py`, `connectors/*/extract_init.py`, `connectors/bigquery/extractor.py`, `src/db.py`, `src/orchestrator_security.py`, `src/ducklake_session.py`.
 
 ### Semantic layer (Apache Ossie documents)
 

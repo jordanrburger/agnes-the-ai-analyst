@@ -36,4 +36,4 @@ provider *inside* the cross-domain report, not a competitor. An admin can mute
 a known finding (`semantic_health_mutes` — always with who/when/why, never
 silently) and anyone can flag a wrong answer (`semantic_feedback`,
 MCP `flag_semantic_issue`). All three new tables are Postgres-only (see
-"Dual-backend discipline" below).
+"Dual-backend discipline" in [`CLAUDE.md`](../../CLAUDE.md)).
