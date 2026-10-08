@@ -152,7 +152,7 @@ export function useShareDecisions({ client, queryClient, queryKey, toast, onDeci
         open
         title={copy.title}
         confirmLabel={copy.confirmLabel}
-        tone={copy.severity === 'high' ? 'danger' : 'primary'}
+        tone="primary"
         confirmDisabled={!confirmed}
         busy={busy}
         onCancel={close}

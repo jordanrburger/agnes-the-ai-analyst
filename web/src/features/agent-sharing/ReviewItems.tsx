@@ -169,16 +169,11 @@ export function ItemRow({ item, owner }: { item: SharePreviewItem; owner: string
   if (meta.tables) {
     pieces.push(
       <Fragment key="tables">
-        {meta.tables.expandable ? (
-          <TablesButton
-            tables={meta.tables}
-            expanded={expanded}
-            onToggle={() => setExpanded((v) => !v)}
-          />
-        ) : (
-          meta.tables.label
-        )}
-        {` · ${meta.tables.sample}`}
+        <TablesButton
+          tables={meta.tables}
+          expanded={expanded}
+          onToggle={() => setExpanded((v) => !v)}
+        />
       </Fragment>,
     )
   }

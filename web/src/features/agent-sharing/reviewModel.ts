@@ -413,11 +413,9 @@ export interface Risk {
 
 export interface TablesMeta {
   label: string
-  /** The first three names, naturally sorted. */
-  sample: string
   /** Every name, naturally sorted. */
   names: string[]
-  /** More tables than the sample shows: the label becomes a button. */
+  /** Any tables at all: the label is a button. */
   expandable: boolean
 }
 
@@ -427,7 +425,7 @@ export interface ItemMeta {
   text: string
 }
 
-/** The row's meta line: a package says how many tables and names the first three, a connection
+/** The row's meta line: a package says how many tables (names live in the button's popover), a connection
     says whose login and how many tools. */
 export function itemMeta(item: SharePreviewItem, owner: string): ItemMeta {
   const risks: Risk[] = []
@@ -440,9 +438,8 @@ export function itemMeta(item: SharePreviewItem, owner: string): ItemMeta {
     const n = Math.max(item.table_count ?? 0, names.length)
     tables = {
       label: plural(n, 'table', 'tables'),
-      sample: names.slice(0, 3).join(', '),
       names,
-      expandable: n > 3,
+      expandable: n > 0,
     }
   } else if (item.detail) parts.push(item.detail)
   if (item.type === 'connection') {

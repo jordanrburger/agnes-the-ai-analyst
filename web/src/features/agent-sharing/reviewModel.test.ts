@@ -320,17 +320,16 @@ describe('itemMeta', () => {
     ])
   })
 
-  it('counts the tables, samples three, and makes the count expandable past three', () => {
+  it('counts the tables and makes the count always expandable', () => {
     const tables = ['c', 'a', 'b', 'd', 'e']
     const many = itemMeta(item({ tables, table_count: 5 }), 'Dana').tables!
     expect(many).toEqual({
       label: '5 tables',
-      sample: 'a, b, c',
       names: ['a', 'b', 'c', 'd', 'e'],
       expandable: true,
     })
     const few = itemMeta(item({ tables: ['x', 'y', 'z'], table_count: 3 }), 'Dana').tables!
-    expect(few).toMatchObject({ label: '3 tables', sample: 'x, y, z', expandable: false })
+    expect(few).toMatchObject({ label: '3 tables', expandable: true })
     expect(itemMeta(item({ tables: ['x'], table_count: 1 }), 'Dana').tables!.label).toBe('1 table')
   })
 

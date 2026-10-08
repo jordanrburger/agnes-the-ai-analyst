@@ -393,7 +393,7 @@ export function RequestReview({
               {!gone && (
                 <Button
                   type="button"
-                  variant={high ? 'danger' : 'primary'}
+                  variant="primary"
                   disabled={actions.busy}
                   onClick={() => actions.onApprove(item.row, item.request, preview.data)}
                 >

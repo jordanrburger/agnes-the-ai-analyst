@@ -749,7 +749,8 @@ describe('Review panel', () => {
     ])
     expect(rows[0]).toHaveTextContent('As Dana · 2 read tools · they use it today as themselves')
     expect(rows[0]!.querySelector('em')).toHaveTextContent('As Dana')
-    expect(rows[1]).toHaveTextContent('3 tables · fx_rates, gl_accounts, gl_entries')
+    expect(rows[1]).toHaveTextContent('3 tables')
+    expect(rows[1]).not.toHaveTextContent('fx_rates')
     expect(rows[1]!.querySelector('.rd-ty')).toBeNull()
     const link = within(rows[1]!).getByRole('link', { name: 'Finance data' })
     expect(link).toHaveAttribute('href', '/catalog/p/finance')
@@ -867,7 +868,8 @@ describe('Review panel', () => {
     mount()
     const panel = await openFinance()
     const row = within(panel).getByTestId('share-item')
-    expect(row).toHaveTextContent('24 tables · table_1, table_2, table_3')
+    expect(row).toHaveTextContent('24 tables')
+    expect(row).not.toHaveTextContent('table_1,')
     const button = within(row).getByRole('button', { name: '24 tables' })
     await userEvent.click(button)
     const listbox = await screen.findByTestId('tables-list')
@@ -937,11 +939,12 @@ describe('Review panel', () => {
     expect(within(row).queryByTestId('tables-list')).toBeNull()
   })
 
-  it('lists three or fewer tables inline, with no button', async () => {
+  it('gives three or fewer tables the same button, with no names in the meta line', async () => {
     mount()
     const panel = await openFinance()
     const row = within(panel).getByText('Finance data').closest('li')!
-    expect(within(row).queryByRole('button', { name: /tables/ })).toBeNull()
+    expect(within(row).getByRole('button', { name: '3 tables' })).toBeInTheDocument()
+    expect(row).not.toHaveTextContent('fx_rates')
   })
 
   it('fetches the whole list for “Show all N” when the server cut it off', async () => {
@@ -1014,7 +1017,7 @@ describe('Review panel', () => {
     expect(panel.parentElement).not.toHaveTextContent('is notified either way')
   })
 
-  it('High state for Everyone: scope line, “What Everyone could reach”, a danger Approve for everyone', async () => {
+  it('High state for Everyone: scope line, “What Everyone could reach”, an Approve for everyone', async () => {
     mount()
     const panel = await openReview('Everyone', 'If you approve')
     expect(panel.querySelector('.rd-by .sev')).toHaveAttribute('data-sev', 'high')
@@ -1038,16 +1041,16 @@ describe('Review panel', () => {
     expect(within(panel).queryByRole('button', { name: /^Already theirs/ })).toBeNull()
     expect(within(panel).queryByRole('button', { name: 'See people' })).toBeNull()
     const approve = within(panel).getByRole('button', { name: 'Approve for everyone…' })
-    expect(approve.className).toMatch(/destructive|error-500/)
+    expect(approve.className).not.toMatch(/destructive|error-500/)
   })
 
-  it('names the tool that changes data, and a danger Approve… for a group', async () => {
+  it('names the tool that changes data, and a primary Approve… for a group', async () => {
     mount()
     const panel = await openReview('Pricing Council', 'If you approve')
     expect(within(panel).getByTestId('line-change')).toHaveTextContent('Tracker · create issue')
     expect(within(panel).getByTestId('line-change')).toHaveAttribute('data-tone', 'risk')
     expect(within(panel).getByTestId('line-login')).toHaveAttribute('data-tone', 'risk')
-    expect(within(panel).getByRole('button', { name: 'Approve…' }).className).toMatch(
+    expect(within(panel).getByRole('button', { name: 'Approve…' }).className).not.toMatch(
       /destructive|error-500/,
     )
   })
