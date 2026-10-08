@@ -2557,6 +2557,10 @@ class TestAgentVoiceConfigParity:
         from src.repositories import agents_repo
 
         monkeypatch.setenv("AGNES_NO_UPDATE_CHECK", "1")
+        monkeypatch.setattr(
+            "src.voice.config.get_value",
+            lambda *keys, default=None: True if keys == ("voice", "enabled") else default,
+        )
         client = seeded_app_both["client"]
         token = seeded_app_both["analyst_token"]
         _patch_cli_to_testclient(monkeypatch, ["cli.commands.agent"], client, token)

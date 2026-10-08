@@ -7516,7 +7516,8 @@ CLI: `agnes agent credential list <slug> [--json]`, `agnes agent credential set 
 An agent can follow an Artifact's latest version as its instructions, in chat
 and in voice calls, instead of its stored prompt. Owner or admin, session token
 or user PAT; any other caller is refused like on the other owner routes.
-Requires `agent_profiles`; Postgres-only
+Requires `agent_profiles` and the `voice_calls` switch (off: `404
+{"kind": "voice_calls_disabled"}`); Postgres-only
 (`501 requires_postgres_backend` on DuckDB). Errors are
 `{"detail": {"error", "message"}}`.
 

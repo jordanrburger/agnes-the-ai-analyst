@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from app.api.agents_admin import _load_agent
 from app.artifacts.access import at_least, effective_level, ensure_artifacts_enabled
-from app.auth.access import is_user_admin, require_agent_profiles_enabled
+from app.auth.access import is_user_admin, require_agent_profiles_enabled, require_voice_calls_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat
 from src.repositories import agent_prompt_bindings_repo, artifacts_repo
 from src.voice.instructions import (
@@ -21,7 +21,7 @@ from src.voice.instructions import (
 router = APIRouter(
     prefix="/api/v1/agents",
     tags=["agents"],
-    dependencies=[Depends(require_agent_profiles_enabled)],
+    dependencies=[Depends(require_agent_profiles_enabled), Depends(require_voice_calls_enabled)],
 )
 
 

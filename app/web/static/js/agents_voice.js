@@ -87,7 +87,8 @@
       voice: undefined, voiceErr: '', voiceMsg: '', voiceHidden: false, voiceBusy: false, form: null
     };
     var g = gen;
-    return Promise.all([loadInstructions(g), voiceAvailable() ? loadVoice(g) : null]);
+    if (!voiceAvailable()) return Promise.resolve();
+    return Promise.all([loadInstructions(g), loadVoice(g)]);
   }
 
   function close() {
@@ -258,9 +259,9 @@
   };
 
   function visible(key) {
-    if (!S) return false;
+    if (!S || !voiceAvailable()) return false;
     if (key === 'instructions') return !S.instrHidden;
-    return voiceAvailable() && !S.voiceHidden;
+    return !S.voiceHidden;
   }
 
   function sectionsHtml(a, firstNo, isNew) {

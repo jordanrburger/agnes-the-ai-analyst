@@ -23,6 +23,10 @@ def _artifacts_env(monkeypatch):
     store = FakeObjectStore()
     monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setattr(
+        "src.voice.config.get_value",
+        lambda *keys, default=None: True if keys == ("voice", "enabled") else default,
+    )
     monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
     monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
 
@@ -79,6 +83,22 @@ def _stranger() -> dict:
     from src.repositories import users_repo
 
     return dict(users_repo().get_by_id("stranger1"))
+
+
+def test_routes_absent_while_voice_calls_switch_off(env, monkeypatch):
+    from src.voice.instructions import resolve_agent_instructions
+
+    artifact = _artifact(env, TEXT_V1)
+    _bind(env, "agent-ceo", artifact)
+    monkeypatch.setattr("src.voice.config.get_value", lambda *keys, default=None: default)
+    url = _url("agent-ceo")
+    answers = [
+        env["c"].get(url, headers=env["owner"]),
+        env["c"].put(url, json={"artifact_id": artifact["id"]}, headers=env["owner"]),
+        env["c"].delete(url, headers=env["owner"]),
+    ]
+    assert [(r.status_code, r.json()["detail"]) for r in answers] == [(404, {"kind": "voice_calls_disabled"})] * 3
+    assert resolve_agent_instructions(_agent("agent-ceo")).text.strip() == TEXT_V1
 
 
 def test_resolution_snapshots_version_and_hash(env):

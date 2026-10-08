@@ -104,7 +104,8 @@ report is recorded for your admin.
 
 ## Instructions from an artifact
 
-An agent's owner can make the agent follow an artifact instead of the
+This is part of voice calls: it is available only while your admin has voice
+calls turned on. An agent's owner can make the agent follow an artifact instead of the
 instructions typed into the agent: in the agent's settings, choose **From an
 artifact** under **Instructions from artifact**. The agent then follows the
 artifact's latest version in chat and in calls, and each call keeps the

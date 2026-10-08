@@ -1049,7 +1049,9 @@ SWITCHES: tuple[Switch, ...] = (
             "Voice calls to agents: users call an agent from its card on /agents or by "
             "dialling the agent's phone number, and a speech-to-speech model answers with "
             "the agent's instructions. Needs the Gemini API key (and the Twilio credentials "
-            "for phone calls) in the voice secrets. Postgres-only. Experimental - off by default."
+            "for phone calls) in the voice secrets. Also gates instructions from an artifact: "
+            "binding an agent to an artifact as its instructions. Postgres-only. Experimental - "
+            "off by default."
         ),
     ),
     Switch(
