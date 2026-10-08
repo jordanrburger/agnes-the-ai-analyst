@@ -708,9 +708,18 @@ address, HTTP method, price per call and payee.
 {{ brand }} keeps its own copy of the whole catalog and refreshes it every hour
 while the wallet is switched on, so a search covers every listed service and
 answers at once. The answer says when the copy was last refreshed
-(`catalog_synced_at`). Right after the wallet is first switched on, the copy
-can take up to an hour to arrive; until then a search answers
+(`catalog_synced_at`), and `agnes wallet discover` names the server it
+searched. When the copy has not been refreshed for more than twice the
+refresh interval, the answer says so (`catalog_stale`) and the CLI prints a
+warning: results may be outdated. Right after the wallet is first switched on,
+the copy can take up to an hour to arrive; until then a search answers
 `discovery_unavailable`.
+
+An admin sees how fresh the copy is, when the last refresh failed and why, and
+how many listings it holds with `agnes admin wallet catalog status` (MCP
+`wallet_catalog_status`), and queues a refresh at once with `agnes admin wallet
+catalog refresh` (MCP `wallet_catalog_refresh`) instead of waiting for the next
+hourly run.
 
 The catalog lists services others have paid; a listing is not an endorsement.
 Quote a service (`quote_only`, or `agnes wallet buy --quote`) before buying it,

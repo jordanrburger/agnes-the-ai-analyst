@@ -687,6 +687,8 @@ class TestToolRegistration:
             "wallet_status",
             "wallet_my_purchases",
             "wallet_discover",
+            "wallet_catalog_status",
+            "wallet_catalog_refresh",
             "wallet_buy_access",
             "wallet_access_list",
             "wallet_access_share",

@@ -4,7 +4,7 @@ import asyncio
 import base64
 import binascii
 import logging
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -16,8 +16,9 @@ from app.auth.dependencies import get_current_user
 from app.instance_config import get_value
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, wallet_repo
+from src.wallet.catalog import catalog_freshness
 from src.wallet.chain import ChainUnavailable
-from src.wallet.discovery import MAX_QUERY_WORDS, catalog_synced_at, discover
+from src.wallet.discovery import MAX_QUERY_WORDS, catalog_status, discover
 from src.wallet.networks import Network, network_for
 from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.service import (
@@ -114,6 +115,8 @@ class DiscoveryView(BaseModel):
     network: str
     services: list[DiscoveredService]
     catalog_synced_at: str | None
+    catalog_stale: bool
+    catalog_refresh_interval_seconds: int
 
 
 class WalletError(BaseModel):
@@ -329,7 +332,9 @@ async def discover_services(
 ):
     """Find x402 services the Agent Wallet can pay: a search of this instance's copy of the public x402 Bazaar
     discovery catalog (synced hourly while the `wallet` switch is on), filtered to the wallet's network, USDC
-    and the `exact` scheme, cheapest first. `catalog_synced_at` is when the copy was last fully refreshed.
+    and the `exact` scheme, cheapest first. `catalog_synced_at` is when the copy was last fully refreshed;
+    `catalog_stale` is true when that is more than twice `catalog_refresh_interval_seconds` ago, so results may be
+    outdated (an admin checks it at `GET /api/admin/wallet/catalog`).
 
     The catalog lists services others have paid; a listing is not an endorsement. Quote a service before
     buying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through
@@ -350,9 +355,13 @@ async def discover_services(
         services = await asyncio.to_thread(discover, query, network, max_price_atomic, limit)
     except WalletRefused as exc:
         return _error(503, exc.code.value, exc.detail or None)
-    synced_at = await asyncio.to_thread(catalog_synced_at)
+    status = await asyncio.to_thread(catalog_status)
+    synced_at = status["last_success_at"] if status else None
+    stale, interval_seconds = catalog_freshness(status, datetime.now(UTC))
     return {
         "network": network.caip2,
         "services": [service.__dict__ for service in services],
         "catalog_synced_at": synced_at.astimezone(UTC).isoformat() if synced_at else None,
+        "catalog_stale": stale,
+        "catalog_refresh_interval_seconds": interval_seconds,
     }

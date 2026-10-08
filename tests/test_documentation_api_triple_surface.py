@@ -74,6 +74,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/wallet/status": ("wallet status", "wallet_status"),
     "/api/v1/wallet/my/purchases": ("wallet purchases", "wallet_my_purchases"),
     "/api/v1/wallet/services": ("wallet discover", "wallet_discover"),
+    "/api/admin/wallet/catalog": ("admin wallet catalog status", "wallet_catalog_status"),
+    "/api/admin/wallet/catalog/refresh": ("admin wallet catalog refresh", "wallet_catalog_refresh"),
     "/api/v1/wallet/access": ("wallet access list", "wallet_access_list"),
     "/api/v1/wallet/access/{access_id}/sharing": ("wallet access share", "wallet_access_share"),
     "/api/v1/wallet/access/{access_id}/usage": ("wallet access usage", "wallet_access_usage"),
