@@ -20,7 +20,8 @@ Success means:
 - About ten people can be on separate calls with the same agent at once, each about a
   different problem, without hearing or seeing each other.
 - A caller who has the agent's page open sees the agent ringing and then on the phone
-  with them, also after a page refresh. Nobody else sees that call.
+  with them; for a phone call this survives a page refresh. Nobody else sees that call.
+  Refreshing or closing the page during a browser call ends that call.
 - After hanging up, the caller finds the transcript and a short summary in their chat
   history with the agent and can continue in text.
 - When the CEO edits the artifact, the next call follows the new version.
@@ -168,17 +169,21 @@ voice; cloning a real person's voice is out of scope.
 - State changes are published with `publish_notification` to the caller only (it
   crosses processes through the existing coordination channel).
   `GET /api/v1/voice/calls/current` returns the caller's active call so a refreshed
-  page restores presence.
+  page restores presence of a phone call. A browser call has no reattachment: when its
+  WebSocket closes, the call ends with reason `client_disconnected`.
 - "Picked up" is shown only after Gemini has accepted the session; the ring plays
   locally while the session opens, so the ring also covers the connect time.
-- End of call, in two steps:
-  1. A terminal transition (one SQL update guarded by state and fencing token) marks
-     the row ended, releases the concurrency slot and creates the caller's chat
-     session from the transcript chunks.
-  2. A worker job, retryable and idempotent by call id, writes the summary (one cheap
-     LLM call through the broker) and reconciles the cost into the `llm_calls` ledger.
-- A sweeper closes rows whose lease expired as `failed`, hangs up the Twilio call if
-  still live, and runs step 1.
+- End of call: one finalizer, `finalize_call(call_id, terminal_state, reason)`, used
+  by the gateway, the Twilio status callback and the sweeper alike. In one transaction
+  guarded by "state is not terminal" it sets the terminal state, releases the
+  concurrency slot and minute reservation, records consumed minutes, creates the
+  caller's chat session from the transcript chunks, and enqueues a worker job. A
+  second caller of the finalizer for the same call does nothing.
+- The worker job, retryable and idempotent by call id, writes the summary (one cheap
+  LLM call through the broker) and reconciles the cost into the `llm_calls` ledger.
+- A sweeper finds rows whose lease expired, calls `finalize_call(..., 'failed',
+  'gateway_lost')`, and separately hangs up the Twilio call if still live; that
+  hang-up is retried on its own until Twilio confirms.
 - Turning voice off for an agent or the instance stops new calls; running calls finish
   under the config snapshot they started with.
 
@@ -188,16 +193,26 @@ voice; cloning a real person's voice is out of scope.
   calls (default 10), maximum call length (default 20 min, spoken warning at 18) and a
   monthly voice-minute cap (default 600). Per user: one call at a time and a daily
   minute cap (default 60).
-- Admission reserves a slot and checks the minute caps in one transaction; over a limit
-  the caller hears or sees "the line is busy, try later". During the call the gateway
-  counts minutes and ends the call politely when a cap runs out.
+- Admission, in one transaction: reserves a concurrency slot and a minute allowance
+  for the call equal to the smallest of the maximum call length and what remains of
+  each minute cap after consumed minutes and the allowances of calls still running.
+  An allowance under two minutes is refused: the caller hears or sees "the line is
+  busy, try later". The call ends politely when its own allowance runs out; the
+  two-minute warning is spoken when the allowance allows it. At finalization the
+  unused part of the allowance is released.
 - Voice spend is limited in minutes, not tokens, because the agent's token budget is a
   Claude text budget. Cost is estimated from Gemini's reported token usage and the
   pinned model's price during the call, and reconciled after it.
 
 ### 4.6 Phone numbers of users
 
-- `user_phone_numbers` (Postgres-only): user id, E.164 number (unique), verified at, pending code hash, code expiry, attempt count.
+- `user_phone_numbers` (Postgres-only): user id, E.164 number (unique), verified at.
+  Holds only verified numbers.
+- `phone_enrolment_challenges` (Postgres-only): id, user id, E.164 number, code hash,
+  expiry, attempt count. Several users may hold a challenge for the same number at
+  once; a correct code inserts the `user_phone_numbers` row in the same transaction,
+  and the unique constraint decides the winner (the loser is told the number is
+  already registered).
 - Enrolment: an outbound Twilio call to the claimed number reads a six-digit code;
   the user types it into the page within 10 minutes. Five wrong codes burn it; at most
   three enrolment calls per user per day. An unverified entry expires after 10 minutes
