@@ -39,31 +39,7 @@ from src.repositories import (
 
 logger = logging.getLogger(__name__)
 
-# Wall-clock budget (seconds) for the per-verification-item loop in
-# process_session(). Incident 2026-07-15: a session with dozens of
-# verification items ran contradiction_module.detect_and_record() (an inline
-# LLM call) for each one, sequentially, inside a single sync admin-endpoint
-# call — over an hour holding a FastAPI threadpool worker + the system DB
-# connection, starving every other request behind the reverse-proxy's 5s
-# upstream timeout (app-wide 503s).
-#
-# Once the budget is exceeded mid-session, process_session() raises
-# TimeBudgetExceeded instead of returning. Per the SessionProcessor contract
-# (services/session_pipeline/contract.py), a raise means the runner does NOT
-# mark the session processed, so it is picked up again on the next scheduler
-# tick (cadence_minutes=15) — items already created before the budget hit
-# hash-collide on retry (repo.create() takes the cheap "duplicate" path) and
-# the duplicate branch skips re-recording evidence for a (item_id,
-# source_user, source_ref) it already has, so a retry only pays the LLM cost
-# for the items that didn't get a chance to run.
 _TIME_BUDGET_SECONDS = 180
-
-
-class TimeBudgetExceeded(Exception):
-    """process_session() ran out of its wall-clock budget partway through a
-    session's verification items. The session is intentionally left
-    unprocessed so the remaining items are retried on the next scheduler
-    tick — see _TIME_BUDGET_SECONDS above."""
 
 
 #: Bumping this invalidates every session's ``session_processor_state`` row
@@ -183,47 +159,11 @@ class VerificationProcessor:
         from src.db import ENGAGEMENT_SCOPED_DOMAIN_SLUG
 
         loop_start = time.monotonic()
-        for idx, v in enumerate(verifications):
-            if time.monotonic() - loop_start > _TIME_BUDGET_SECONDS:
-                logger.warning(
-                    "Verification processor exceeded %ds budget on %s after %d/%d "
-                    "items (%d created) — stopping early, remaining items retried "
-                    "on next scheduler tick",
-                    _TIME_BUDGET_SECONDS,
-                    session_key,
-                    idx,
-                    len(verifications),
-                    items_created,
-                )
-                record_detection_run(
-                    source="session_transcripts",
-                    started_at=run_started_at,
-                    finished_at=datetime.now(timezone.utc),
-                    sessions_scanned=1,
-                    items_proposed=items_proposed,
-                    items_filtered=items_filtered,
-                    items_inserted=items_created,
-                    items_routed_side_domain=items_routed_side_domain,
-                    policy_text=policy_text_for_fingerprint,
-                    error=f"time budget exceeded on {session_key} after {idx}/{len(verifications)} items",
-                )
-                raise TimeBudgetExceeded(
-                    f"time budget exceeded on {session_key} after {idx}/{len(verifications)} items"
-                )
-
+        contradiction_checks_skipped = 0
+        for v in verifications:
             item_id = _generate_id(v["title"], v["content"])
             existing = repo.get_by_id(item_id)
             if existing:
-                # Hash collision on (title, content) → either another
-                # analyst produced the same fact (ADR Decision 3 expects a
-                # new evidence row per distinct verification event), or this
-                # is the same session being retried after a prior
-                # TimeBudgetExceeded and this item was already created +
-                # given evidence on an earlier tick. Distinguish the two by
-                # (source_user, source_ref): a retry re-processes the exact
-                # same session_id for the exact same user, so skip it —
-                # otherwise every retry tick appends another duplicate
-                # evidence row for the same single confirmation event.
                 already_recorded = any(
                     ev.get("source_user") == username and ev.get("source_ref") == session_id
                     for ev in repo.list_evidence(item_id)
@@ -265,6 +205,9 @@ class VerificationProcessor:
             # the corrected content AND skip the contradiction check, which
             # only runs on the create path below. Route corrections to
             # create so detect_and_record() gets a chance to fire.
+            routed_to_engagement = v.get("scope") == "engagement"
+            domain_slug = ENGAGEMENT_SCOPED_DOMAIN_SLUG if routed_to_engagement else v.get("domain")
+
             duplicate_target = None
             if v.get("detection_type") != "correction":
                 try:
@@ -273,7 +216,7 @@ class VerificationProcessor:
                         item_id=item_id,
                         title=v["title"],
                         content=v["content"],
-                        domain=v.get("domain"),
+                        domain=domain_slug,
                         entities=v.get("entities"),
                     )
                 except Exception as e:
@@ -326,9 +269,7 @@ class VerificationProcessor:
             # domain grant (or the default per-domain bundle/manifest) would
             # otherwise surface it through.
 
-            domain_slug = v.get("domain")
-            if v.get("scope") == "engagement":
-                domain_slug = ENGAGEMENT_SCOPED_DOMAIN_SLUG
+            if routed_to_engagement:
                 items_routed_side_domain += 1
 
             repo.create(
@@ -372,6 +313,10 @@ class VerificationProcessor:
                     e,
                 )
 
+            if time.monotonic() - loop_start > _TIME_BUDGET_SECONDS:
+                contradiction_checks_skipped += 1
+                continue
+
             # Run contradiction detection inline. Failure of the LLM
             # judge must not abort session processing — log and move on.
             try:
@@ -393,6 +338,13 @@ class VerificationProcessor:
             len(verifications),
             items_created,
         )
+        budget_note = None
+        if contradiction_checks_skipped:
+            budget_note = (
+                f"time budget exceeded on {session_key}: contradiction check skipped "
+                f"for {contradiction_checks_skipped}/{items_created} created items"
+            )
+            logger.warning(budget_note)
         record_detection_run(
             source="session_transcripts",
             started_at=run_started_at,
@@ -403,6 +355,7 @@ class VerificationProcessor:
             items_inserted=items_created,
             items_routed_side_domain=items_routed_side_domain,
             policy_text=policy_text_for_fingerprint,
+            error=budget_note,
         )
         return ProcessorResult(items_count=items_created)
 

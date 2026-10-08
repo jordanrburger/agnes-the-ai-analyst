@@ -11,9 +11,13 @@ import pytest
 
 from src.repositories.knowledge import KnowledgeRepository
 from services.verification_detector.duplicates import (
+    LEXICAL_MERGE_WITH_ENTITIES_THRESHOLD,
+    MAX_ADVISORY_CANDIDATES_PER_ITEM,
     MIN_ENTITY_OVERLAP,
     RELATION_TYPE,
+    _lexical_ratio,
     _record_duplicate_candidates,
+    find_duplicate_target,
 )
 
 
@@ -128,6 +132,22 @@ class TestRelationsCRUD:
         assert n == 0
         conn.close()
 
+    def test_open_items_only_hides_pairs_touching_closed_items(self, tmp_path, monkeypatch):
+        conn = _fresh_db(tmp_path, monkeypatch)
+        repo = KnowledgeRepository(conn)
+        for item_id, status in (("kv_a", "pending"), ("kv_b", "approved"), ("kv_c", "rejected"), ("kv_d", "revoked")):
+            repo.create(id=item_id, title=item_id, content="c", category="x", status=status)
+        repo.create_relation("kv_a", "kv_b", "likely_duplicate")
+        repo.create_relation("kv_a", "kv_c", "likely_duplicate")
+        repo.create_relation("kv_c", "kv_d", "likely_duplicate")
+        repo.create_relation("kv_b", "kv_missing", "likely_duplicate")
+
+        open_rels = repo.list_relations(relation_type="likely_duplicate", resolved=False, open_items_only=True)
+        assert [(r["item_a_id"], r["item_b_id"]) for r in open_rels] == [("kv_a", "kv_b")]
+        assert repo.count_relations(relation_type="likely_duplicate", resolved=False, open_items_only=True) == 1
+        assert repo.count_relations(relation_type="likely_duplicate", resolved=False) == 4
+        conn.close()
+
 
 class TestFindDuplicateCandidatesByEntities:
     def _seed(self, repo, item_id, entities, domain="finance", status="approved"):
@@ -226,8 +246,8 @@ class TestDetectorHook:
         repo = KnowledgeRepository(conn)
         repo.create(
             id="kv_old",
-            title="Existing",
-            content="content",
+            title="NPS uses a rolling 90-day window",
+            content="NPS is computed over a rolling 90-day window, not per quarter.",
             category="business_logic",
             entities=["NPS", "rolling 90-day"],
             domain="product",
@@ -241,8 +261,8 @@ class TestDetectorHook:
         # Need to also create the new item in DB so repo.create_relation works
         repo.create(
             id="kv_new",
-            title="New",
-            content="c",
+            title="NPS window is rolling 90 days",
+            content="NPS uses a rolling 90-day window rather than the calendar quarter.",
             category="business_logic",
             entities=new_item["entities"],
             domain="product",
@@ -284,6 +304,103 @@ class TestDetectorHook:
 
     def test_min_entity_overlap_constant_is_two(self):
         assert MIN_ENTITY_OVERLAP == 2
+
+    def test_no_relation_when_entities_overlap_but_text_is_unrelated(self, tmp_path, monkeypatch):
+        conn = _fresh_db(tmp_path, monkeypatch)
+        repo = KnowledgeRepository(conn)
+        repo.create(
+            id="kv_old",
+            title="Acme is a portfolio company of the sponsor",
+            content="User corrected the portfolio summary: Acme is a sponsor account despite the CRM data.",
+            category="x",
+            entities=["Acme", "SOW", "steerco"],
+            domain="product",
+            status="approved",
+        )
+        repo.create(
+            id="kv_new",
+            title="Sponsor-backed customer definition",
+            content="In the customer table the parent id is never null; a sentinel parent marks no sponsor.",
+            category="x",
+            entities=["Acme", "SOW"],
+            domain="product",
+            status="pending",
+        )
+        assert _record_duplicate_candidates(repo, repo.get_by_id("kv_new")) == 0
+        assert repo.list_relations(relation_type=RELATION_TYPE) == []
+        conn.close()
+
+    def test_records_at_most_the_closest_candidates(self, tmp_path, monkeypatch):
+        conn = _fresh_db(tmp_path, monkeypatch)
+        repo = KnowledgeRepository(conn)
+        base = "The steering committee meets every Friday at 9am Eastern to review delivery status"
+        for i in range(MAX_ADVISORY_CANDIDATES_PER_ITEM + 3):
+            repo.create(
+                id=f"kv_old{i}",
+                title="Steering committee cadence",
+                content=base + " and open risks" + " plus budget" * i,
+                category="x",
+                entities=["Acme", "steerco"],
+                domain="product",
+                status="approved",
+            )
+        repo.create(
+            id="kv_new",
+            title="Steering committee cadence",
+            content=base + " and open risks.",
+            category="x",
+            entities=["Acme", "steerco"],
+            domain="product",
+            status="pending",
+        )
+        assert _record_duplicate_candidates(repo, repo.get_by_id("kv_new")) == MAX_ADVISORY_CANDIDATES_PER_ITEM
+        paired = {
+            r["item_a_id"] if r["item_b_id"] == "kv_new" else r["item_b_id"]
+            for r in repo.list_relations(relation_type=RELATION_TYPE)
+        }
+        assert paired == {f"kv_old{i}" for i in range(MAX_ADVISORY_CANDIDATES_PER_ITEM)}
+        conn.close()
+
+
+class TestLexicalRatio:
+    LONG_FACT = (
+        "the weekly steering committee for the client engagement meets every friday at 9am eastern time; "
+        "the agenda covers delivery status, open risks, budget burn against the statement of work, and "
+        "decisions needed from the sponsor before the next milestone review."
+    )
+    LONG_PARAPHRASE = (
+        "the client engagement steering committee already meets weekly on fridays at 9am eastern; its "
+        "agenda reviews delivery status, open risks, budget burn against the statement of work and the "
+        "sponsor decisions needed ahead of the next milestone review."
+    )
+
+    def test_long_paraphrase_scores_above_the_merge_floor(self):
+        assert len(self.LONG_FACT) > 200
+        assert _lexical_ratio(self.LONG_FACT, self.LONG_PARAPHRASE) >= LEXICAL_MERGE_WITH_ENTITIES_THRESHOLD
+
+    def test_long_paraphrase_merges_through_the_entity_gate(self, tmp_path, monkeypatch):
+        conn = _fresh_db(tmp_path, monkeypatch)
+        repo = KnowledgeRepository(conn)
+        repo.create(
+            id="kv_old",
+            title="Steering committee cadence",
+            content=self.LONG_FACT,
+            category="x",
+            entities=["Acme", "steerco"],
+            domain="product",
+            status="approved",
+        )
+        target = find_duplicate_target(
+            repo,
+            item_id="kv_new",
+            title="Steering committee cadence",
+            content=self.LONG_PARAPHRASE,
+            domain="product",
+            entities=["Acme", "steerco"],
+        )
+        assert target is not None
+        assert target["id"] == "kv_old"
+        conn.close()
 
 
 # ---------------------------------------------------------------------------

@@ -1389,6 +1389,7 @@ async def admin_duplicate_candidates(
         relation_type=DUPLICATE_RELATION_TYPE,
         resolved=resolved,
         limit=limit,
+        open_items_only=resolved is False,
     )
     item_ids = list({id_ for r in relations for id_ in (r["item_a_id"], r["item_b_id"])})
     items_by_id = repo.get_by_ids(item_ids) if item_ids else {}
@@ -1875,6 +1876,7 @@ async def get_tree(
             relation_type=DUPLICATE_RELATION_TYPE,
             resolved=False,
             limit=10000,
+            open_items_only=True,
         )
         has_duplicate_ids = {id_ for r in rels for id_ in (r["item_a_id"], r["item_b_id"])}
 
