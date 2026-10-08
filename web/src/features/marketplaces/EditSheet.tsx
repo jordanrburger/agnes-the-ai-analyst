@@ -75,7 +75,7 @@ export function EditSheetBody({
   }
 
   return (
-    <>
+    <div className="tw:flex tw:flex-col tw:gap-4">
       <FormGroup>
         <Label htmlFor="edit-name">Display name</Label>
         <FormGroup.TextInput
@@ -186,9 +186,15 @@ export function EditSheetBody({
         </FormGroup.Help>
       </FormGroup>
 
-      <Button type="button" variant="primary" disabled={submitting} onClick={handleSubmit}>
+      <Button
+        type="button"
+        variant="primary"
+        className="tw:self-start"
+        disabled={submitting}
+        onClick={handleSubmit}
+      >
         {submitting ? 'Saving…' : 'Save changes'}
       </Button>
-    </>
+    </div>
   )
 }

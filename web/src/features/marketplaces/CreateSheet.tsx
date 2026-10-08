@@ -67,7 +67,7 @@ export function CreateSheetBody({ submitting, onSubmit, onValidationError }: Cre
   }
 
   return (
-    <>
+    <div className="tw:flex tw:flex-col tw:gap-4">
       <p>
         Register a git repository. It will be cloned into{' '}
         <code>$DATA_DIR/marketplaces/&lt;slug&gt;/</code> and fast-forwarded every night at 03:00
@@ -202,9 +202,15 @@ export function CreateSheetBody({ submitting, onSubmit, onValidationError }: Cre
         </FormGroup.Help>
       </FormGroup>
 
-      <Button type="button" variant="primary" disabled={submitting} onClick={handleSubmit}>
+      <Button
+        type="button"
+        variant="primary"
+        className="tw:self-start"
+        disabled={submitting}
+        onClick={handleSubmit}
+      >
         {submitting ? 'Registering…' : 'Register'}
       </Button>
-    </>
+    </div>
   )
 }
