@@ -37,11 +37,15 @@ def env(tmp_path, monkeypatch, shared_app):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
 
-    from src.db import SYSTEM_ADMIN_GROUP, get_system_db
-    from src.repositories import agents_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
-    from src.repositories.users import UserRepository
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import (
+        agents_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+        users_repo,
+    )
 
-    conn = get_system_db()
     users = {
         "owner": ("owner1", "owner@test.com"),
         "grantee": ("grantee1", "grantee@test.com"),
@@ -49,8 +53,7 @@ def env(tmp_path, monkeypatch, shared_app):
         "admin": ("admin1", "admin@test.com"),
     }
     for uid, email in users.values():
-        UserRepository(conn).create(id=uid, email=email, name=uid)
-    conn.close()
+        users_repo().create(id=uid, email=email, name=uid)
 
     admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
     user_group_members_repo().add_member("admin1", admin_group["id"], source="system_seed")
