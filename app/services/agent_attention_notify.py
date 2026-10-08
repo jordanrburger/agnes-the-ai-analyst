@@ -34,11 +34,26 @@ def _inbox_body(run: dict[str, Any]) -> str:
     return f"Run failed: {reason}" if reason else "Run failed"
 
 
+FAILURE_REASONS: dict[str, str] = {
+    "run_budget_exhausted": "run budget used up",
+    "budget_exhausted": "budget used up",
+    "daily_budget": "daily budget used up",
+    "max_session_tokens": "conversation too long",
+    "rate_limit": "model was busy",
+    "server_restarting": "Agnes was restarting",
+    "subprocess_crashed": "sandbox stopped",
+    "turn_idle_timeout": "timed out",
+    "human_input_timeout": "timed out",
+    "start_deadline_passed": "never started",
+    "wait_exhausted": "timed out",
+    "engine_approval_failed": "approval not delivered",
+    "mandate_refused": "tool call refused",
+    "misconfigured": "misconfigured",
+}
+
+
 def _failure_reason(code: Any) -> str | None:
-    key = str(code or "").strip().lower()
-    if not key:
-        return None
-    return key.replace("_", " ")
+    return FAILURE_REASONS.get(str(code or "").strip().lower())
 
 
 ATTENTION_KIND = "agent_schedule_attention"

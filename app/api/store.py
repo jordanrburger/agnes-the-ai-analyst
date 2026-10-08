@@ -4723,7 +4723,16 @@ _SUBMISSION_BODIES: dict[str, str] = {
 }
 
 
-def _notify_submitter(sub: dict, *, decision: str, note: str | None = None) -> None:
+def _submission_body(decision: str, actor: dict | None) -> str:
+    from src.notification_wording import person_name
+
+    if decision in ("overridden", "deleted") and actor:
+        verb = "Approved by" if decision == "overridden" else "Removed by"
+        return f"{verb} {person_name(actor, 'an admin')}"
+    return _SUBMISSION_BODIES.get(decision, "Reviewed")
+
+
+def _notify_submitter(sub: dict, *, decision: str, note: str | None = None, actor: dict | None = None) -> None:
     """Tell a submitter their flea-market submission reached a terminal
     decision (approved / overridden / blocked / deleted).
 
@@ -4759,7 +4768,7 @@ def _notify_submitter(sub: dict, *, decision: str, note: str | None = None) -> N
                 "decision": decision,
                 "note": note,
                 "title": name,
-                "body": _SUBMISSION_BODIES.get(decision, "Reviewed"),
+                "body": _submission_body(decision, actor),
                 "url": f"/marketplace/flea/{quote(entity_id, safe='')}"
                 if entity_id and decision != "deleted"
                 else None,
