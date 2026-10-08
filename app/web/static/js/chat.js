@@ -2040,6 +2040,10 @@ function _artifactStarterChipsShown() {
   return !!box && !box.hidden;
 }
 
+function _composerFocusRaisesKeyboard() {
+  return !!(window.matchMedia && window.matchMedia("(hover: none) and (pointer: coarse)").matches);
+}
+
 /** Pre-fill — never send — the composer of the conversation `sessionId`
  *  opened by `/chat?artifact=`, and focus it. A GET never sends a message on
  *  the reader's behalf; the reader decides. A composer already holding text
@@ -2083,7 +2087,7 @@ function _prefillArtifactStarter(artifactRef, commentId, sessionId, inputGenAtSt
   _setComposerText(ta, ARTIFACT_STARTER_PROMPT);
   _starterPrefillGen = commentId ? null : _composerInputGen;
   autosizeComposer();
-  ta.focus();
+  if (!_composerFocusRaisesKeyboard()) ta.focus();
   if (!commentId) return;
   const untouched = _composerInputGen;
   loadFoldCommentPrefill(artifactRef, commentId).then((fold) => {
@@ -2095,7 +2099,7 @@ function _prefillArtifactStarter(artifactRef, commentId, sessionId, inputGenAtSt
     if (ta.value.trim() !== ARTIFACT_STARTER_PROMPT) return;
     _setComposerText(ta, fold.text);
     autosizeComposer();
-    ta.focus();
+    if (!_composerFocusRaisesKeyboard()) ta.focus();
     _setFoldCommentNote(sessionId, fold.label, fold.text);
   });
 }
@@ -4255,9 +4259,15 @@ function _transcriptAfterCompactPrefix(text, length) {
   return "";
 }
 
+const _TRANSCRIPT_INTERRUPTION_NOTICES = {
+  turn_paused: 'Paused: this turn used an unusually large amount of AI in one go. Send a message, for example "continue", to resume it.',
+};
+
 function _transcriptInterruptionNotice(m, parts) {
-  const interrupted = (m.tool_calls || []).some((tc) => tc && tc.interrupted);
-  if (!interrupted) return "";
+  const marker = (m.tool_calls || []).find((tc) => tc && tc.interrupted);
+  if (!marker) return "";
+  const fixed = _TRANSCRIPT_INTERRUPTION_NOTICES[String(marker.reason || "")];
+  if (fixed) return fixed;
   const written = _transcriptCompact(parts.filter((p) => p.type === "text" && typeof p.text === "string").map((p) => p.text).join(""));
   let text = (m.content || "").trim();
   let compact = _transcriptCompact(text);
@@ -7563,7 +7573,7 @@ function handleFrame(frame) {
       // second one on top of it is the one thing that must not happen here.
       // An older server sends no flag at all, which reads as false and
       // leaves the sentence that tells them to type it.
-      const canResume = /human_input_timeout/i.test(String(frame.kind || "")) && frame.resumable === true;
+      const canResume = /human_input_timeout|turn_paused/i.test(String(frame.kind || "")) && frame.resumable === true;
       if (frame.kind === "companion_access" && _boundDiscussMeta() && window.ArtifactDock) {
         _renderArtifactChatClosed(frame.reason);
         setTurnInFlight(false);
@@ -8042,6 +8052,8 @@ function _interruptedReason(m) {
   return marker ? marker.reason : undefined;
 }
 
+const _NOTICE_REASONS = new Set(["human_input_timeout", "turn_paused"]);
+
 /** A message from history.
  *
  *  An assistant turn is a SEQUENCE — prose, a tool call, more prose about what
@@ -8194,7 +8206,7 @@ function renderMessage(m) {
     tailArticle = article;
     nodes.push(article);
   } else if (!parts) {
-    pushTextBubble(m.content);
+    pushTextBubble(_NOTICE_REASONS.has(_interruptedReason(m)) ? "" : m.content);
     for (const tc of (m.tool_calls && m.tool_calls.length ? m.tool_calls : [])) {
       // A row can carry no `tool` name at all — the cancelled/interrupted
       // markers manager.py stores in place of a real call. Rendering those
@@ -8295,8 +8307,8 @@ function renderMessage(m) {
     // of it, which is the whole point #2484 centralized it for. The generic
     // fallback below reads the instance's own brand (TEAG-217), not the
     // literal "Agnes".
-    note.textContent = _interruptedReason(m) === "human_input_timeout"
-      ? chatErrorCopy(m.content, "human_input_timeout")
+    note.textContent = _NOTICE_REASONS.has(_interruptedReason(m))
+      ? chatErrorCopy(m.content, _interruptedReason(m))
       : (m.content || "").trim()
         ? "This answer was interrupted before it finished."
         : `This answer was interrupted before ${_brandName()} wrote anything — ask again to retry.`;
@@ -8772,7 +8784,7 @@ function syncJumpToLatest() {
       syncJumpToLatest();
       // The floor is where new content lands; hand focus to the composer so a
       // reader who came back to reply does not have to reach for it.
-      $("chat-input")?.focus();
+      if (!_composerFocusRaisesKeyboard()) $("chat-input")?.focus();
     });
   }
 })();
@@ -9396,6 +9408,7 @@ const _ACTIVITY_LABELS = {
   starting: () => "Getting the agent ready…",
   thinking: () => "Thinking…",
   tool_input: (tool) => `${_toolLabel(tool, null)}…`,
+  compacting: () => "Compacting the conversation…",
 };
 
 function noteActivityHint(frame) {
@@ -17108,7 +17121,7 @@ if (_recoveredDraftAttachments.length) {
   const _composer = $("chat-input");
   if (_seededQ && _composer && !_composer.value) {
     fillComposer(_seededQ);
-  } else if (_composer && $("rdb-actions")) {
+  } else if (_composer && $("rdb-actions") && !_composerFocusRaisesKeyboard()) {
     // Dashboard empty state — the Agnes input is the page's main affordance.
     _composer.focus();
   }

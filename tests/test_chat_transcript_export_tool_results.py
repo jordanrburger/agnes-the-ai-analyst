@@ -242,3 +242,28 @@ def test_web_notice_after_split_text_is_not_a_repeat_and_survives_the_cap():
     )
     assert "Cut off." in capped
     assert "… 6 more parts not shown" in capped
+
+
+PAUSED = [
+    {
+        "role": "assistant",
+        "content": "engine: turn paused (usage)",
+        "created_at": "t",
+        "tool_calls": [{"interrupted": True, "reason": "turn_paused"}],
+        "parts": [{"type": "text", "text": "Halfway."}],
+    }
+]
+PAUSED_WORDING = "Paused: this turn used an unusually large amount of AI in one go."
+
+
+def test_cli_export_words_a_paused_turn():
+    md = chat_mod.render_transcript(PAUSED)
+    assert PAUSED_WORDING in md
+    assert "engine: turn paused" not in md
+
+
+@needs_node
+def test_web_export_words_a_paused_turn():
+    md = _web_markdown(PAUSED)
+    assert PAUSED_WORDING in md
+    assert "engine: turn paused" not in md
