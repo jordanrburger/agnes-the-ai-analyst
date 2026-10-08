@@ -1,7 +1,7 @@
 """Voice calls to agents: calls, transcripts, phone numbers, enrolment, agent voice settings.
 
-Revision ID: 0223_agent_voice_calls
-Revises: 0222_agent_scope_plugin_ids
+Revision ID: 0224_agent_voice_calls
+Revises: 0223_mcp_source_status
 Create Date: 2026-10-08
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0223_agent_voice_calls"
-down_revision: str | Sequence[str] | None = "0222_agent_scope_plugin_ids"
+revision: str = "0224_agent_voice_calls"
+down_revision: str | Sequence[str] | None = "0223_mcp_source_status"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

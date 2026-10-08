@@ -4358,8 +4358,10 @@ export interface paths {
         put?: never;
         /**
          * Test Mcp Source
-         * @description Lightweight connectivity probe. Returns ``{ok, tool_count, error}``;
-         *     HTTP 200 even on connect failure so the UI can render the diagnostic.
+         * @description Connectivity probe. Returns ``{ok, tool_count, error, checked,
+         *     blocked_reason, last_check}``; HTTP 200 even on connect failure so the UI
+         *     can render the diagnostic. A test blocked before dialing (``url_policy``,
+         *     ``disabled``, ``missing_credential``) records no observation.
          */
         post: operations["test_mcp_source_api_admin_mcp_sources__source_id__test_post"];
         delete?: never;
@@ -37375,6 +37377,31 @@ export interface components {
             /** Id */
             id: string;
         };
+        /**
+         * MCPSourceCreator
+         * @description Who created the source: a user, an agent (with its funder) or Agnes itself.
+         */
+        MCPSourceCreator: {
+            /** Display */
+            display?: string | null;
+            funded_by?: components["schemas"]["MCPSourceFunder"] | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Label */
+            label?: string | null;
+        };
+        /**
+         * MCPSourceFunder
+         * @description The user whose wallet paid for a purchased source.
+         */
+        MCPSourceFunder: {
+            /** Display */
+            display?: string | null;
+            /** Id */
+            id: string;
+        };
         /** MCPSourceGrantResult */
         MCPSourceGrantResult: {
             /** Admin Only */
@@ -37392,6 +37419,41 @@ export interface components {
         MCPSourceIntrospection: {
             /** Tools */
             tools: components["schemas"]["IntrospectedTool"][];
+        };
+        /**
+         * MCPSourceLastCheck
+         * @description What the latest real call to the source observed. ``available`` is false
+         *     when the instance cannot keep this record (it needs Postgres).
+         */
+        MCPSourceLastCheck: {
+            /**
+             * Available
+             * @default false
+             */
+            available: boolean;
+            /** Checked At */
+            checked_at?: string | null;
+            error?: components["schemas"]["MCPSourceLastCheckError"] | null;
+            /** Ok At */
+            ok_at?: string | null;
+            /** Outcome */
+            outcome?: string | null;
+        };
+        /**
+         * MCPSourceLastCheckError
+         * @description The most recent failed check, kept after a later success.
+         */
+        MCPSourceLastCheckError: {
+            /** At */
+            at?: string | null;
+            /** Class */
+            class?: string | null;
+            /** Http Status */
+            http_status?: number | null;
+            /** Message */
+            message?: string | null;
+            /** Phase */
+            phase?: string | null;
         };
         /**
          * MCPSourceSummary
@@ -37420,6 +37482,7 @@ export interface components {
             connect_hint?: string | null;
             /** Created At */
             created_at?: string | null;
+            created_by?: components["schemas"]["MCPSourceCreator"] | null;
             /**
              * Editable
              * @default true
@@ -37459,6 +37522,7 @@ export interface components {
             has_vault_secret: boolean;
             /** Id */
             id: string;
+            last_check?: components["schemas"]["MCPSourceLastCheck"];
             /** Name */
             name?: string | null;
             /**
@@ -37487,6 +37551,30 @@ export interface components {
             url_policy_verdict?: components["schemas"]["UrlPolicyVerdict"] | null;
             /** Vault Secret Updated At */
             vault_secret_updated_at?: string | null;
+        };
+        /**
+         * MCPSourceTestResult
+         * @description ``POST /mcp-sources/{id}/test`` — ``checked`` is false when the test was
+         *     blocked before any connection was attempted (``blocked_reason`` says why).
+         */
+        MCPSourceTestResult: {
+            /** Blocked Reason */
+            blocked_reason?: string | null;
+            /**
+             * Checked
+             * @default false
+             */
+            checked: boolean;
+            /** Error */
+            error?: string | null;
+            last_check?: components["schemas"]["MCPSourceLastCheck"];
+            /** Ok */
+            ok: boolean;
+            /**
+             * Tool Count
+             * @default 0
+             */
+            tool_count: number;
         };
         /** MCPToolCreated */
         MCPToolCreated: {
@@ -53546,7 +53634,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPSourceTestResult"];
                 };
             };
             /** @description Not authenticated */

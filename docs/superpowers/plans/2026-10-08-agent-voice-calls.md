@@ -56,7 +56,7 @@
 
 | File | Responsibility |
 |---|---|
-| `migrations/versions/0223_agent_voice_calls.py` | Six PG-only tables (down_revision `0222_agent_scope_plugin_ids`) |
+| `migrations/versions/0224_agent_voice_calls.py` | Six PG-only tables (down_revision `0222_agent_scope_plugin_ids`) |
 | `src/models/voice.py` | `VoiceCall`, `VoiceCallTranscriptChunk`, `UserPhoneNumber`, `PhoneEnrolmentChallenge`, `AgentVoiceSettings`, `AgentInstructionArtifact` |
 | `src/repositories/voice_calls_pg.py` | Call rows, admission, terminal transition, leases, transcript chunks, sweeper queries, usage counts |
 | `src/repositories/user_phone_numbers_pg.py` | Verified numbers + enrolment challenges |
@@ -106,7 +106,7 @@
 ### Task 1: Schema and repositories
 
 **Files:**
-- Create: `migrations/versions/0223_agent_voice_calls.py`, `src/models/voice.py`, `src/repositories/voice_calls_pg.py`, `src/repositories/user_phone_numbers_pg.py`, `src/repositories/agent_voice_settings_pg.py`
+- Create: `migrations/versions/0224_agent_voice_calls.py`, `src/models/voice.py`, `src/repositories/voice_calls_pg.py`, `src/repositories/user_phone_numbers_pg.py`, `src/repositories/agent_voice_settings_pg.py`
 - Modify: `src/models/__init__.py`, `src/repositories/__init__.py` (three `_REGISTRY` keys `voice_calls`, `user_phone_numbers`, `agent_voice_settings`, PG only; factories; `__all__`), `src/repositories/agent_prompt_bindings_pg.py`
 - Test: `tests/db_pg/test_voice_repos_pg.py`
 

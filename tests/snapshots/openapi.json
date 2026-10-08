@@ -26045,6 +26045,82 @@
         "title": "MCPSourceCreated",
         "type": "object"
       },
+      "MCPSourceCreator": {
+        "description": "Who created the source: a user, an agent (with its funder) or Agnes itself.",
+        "properties": {
+          "display": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display"
+          },
+          "funded_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MCPSourceFunder"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "MCPSourceCreator",
+        "type": "object"
+      },
+      "MCPSourceFunder": {
+        "description": "The user whose wallet paid for a purchased source.",
+        "properties": {
+          "display": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "MCPSourceFunder",
+        "type": "object"
+      },
       "MCPSourceGrantResult": {
         "properties": {
           "admin_only": {
@@ -26092,6 +26168,123 @@
           "tools"
         ],
         "title": "MCPSourceIntrospection",
+        "type": "object"
+      },
+      "MCPSourceLastCheck": {
+        "description": "What the latest real call to the source observed. ``available`` is false\nwhen the instance cannot keep this record (it needs Postgres).",
+        "properties": {
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MCPSourceLastCheckError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ok_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok At"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          }
+        },
+        "title": "MCPSourceLastCheck",
+        "type": "object"
+      },
+      "MCPSourceLastCheckError": {
+        "description": "The most recent failed check, kept after a later success.",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Class"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          }
+        },
+        "title": "MCPSourceLastCheckError",
         "type": "object"
       },
       "MCPSourceSummary": {
@@ -26182,6 +26375,16 @@
             ],
             "title": "Created At"
           },
+          "created_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MCPSourceCreator"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "editable": {
             "default": true,
             "title": "Editable",
@@ -26223,6 +26426,9 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "last_check": {
+            "$ref": "#/components/schemas/MCPSourceLastCheck"
           },
           "name": {
             "anyOf": [
@@ -26320,6 +26526,55 @@
           "id"
         ],
         "title": "MCPSourceSummary",
+        "type": "object"
+      },
+      "MCPSourceTestResult": {
+        "description": "``POST /mcp-sources/{id}/test`` \u2014 ``checked`` is false when the test was\nblocked before any connection was attempted (``blocked_reason`` says why).",
+        "properties": {
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Reason"
+          },
+          "checked": {
+            "default": false,
+            "title": "Checked",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "last_check": {
+            "$ref": "#/components/schemas/MCPSourceLastCheck"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "tool_count": {
+            "default": 0,
+            "title": "Tool Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "MCPSourceTestResult",
         "type": "object"
       },
       "MCPToolCreated": {
@@ -61048,7 +61303,7 @@
     },
     "/api/admin/mcp-sources/{source_id}/test": {
       "post": {
-        "description": "Lightweight connectivity probe. Returns ``{ok, tool_count, error}``;\nHTTP 200 even on connect failure so the UI can render the diagnostic.",
+        "description": "Connectivity probe. Returns ``{ok, tool_count, error, checked,\nblocked_reason, last_check}``; HTTP 200 even on connect failure so the UI\ncan render the diagnostic. A test blocked before dialing (``url_policy``,\n``disabled``, ``missing_credential``) records no observation.",
         "operationId": "test_mcp_source_api_admin_mcp_sources__source_id__test_post",
         "parameters": [
           {
@@ -61081,7 +61336,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPSourceTestResult"
+                }
               }
             },
             "description": "Successful Response"
