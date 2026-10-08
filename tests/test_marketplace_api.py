@@ -304,6 +304,7 @@ class TestCuratedDetail:
         data = r.json()
         assert data["plugin_name"] == "alpha"
         assert data["installed"] is False
+        assert data["prefixed_name"] == "mkt-x-alpha"
         # New fields populated for the redesigned plugin detail page.
         assert "files" in data and isinstance(data["files"], list)
         assert "docs" in data and isinstance(data["docs"], list)

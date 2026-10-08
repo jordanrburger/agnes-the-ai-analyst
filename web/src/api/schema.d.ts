@@ -39087,6 +39087,8 @@ export interface components {
             owner_display?: string | null;
             /** Plugin Name */
             plugin_name: string;
+            /** Prefixed Name */
+            prefixed_name?: string | null;
             /**
              * Publisher Kind
              * @default user

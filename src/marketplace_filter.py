@@ -317,10 +317,14 @@ def _resolve_raw(raw: Any) -> dict:
     return {}
 
 
-def _prefixed_name(slug: str, plugin_name: str) -> str:
+def curated_prefixed_name(slug: str, plugin_name: str) -> str:
     """<slug>-<plugin_name>. Both fields are already regex-constrained to
     characters safe for a Claude Code plugin identifier."""
     return f"{slug}-{plugin_name}"
+
+
+def store_prefixed_name(entity_id: str) -> str:
+    return f"store-{entity_id}"
 
 
 def resolve_manifest_name(plugin_dir: Path, fallback: str) -> str:
@@ -453,7 +457,7 @@ def resolve_allowed_plugins(conn: duckdb.DuckDBPyConnection, user: dict) -> List
                 "marketplace_id": marketplace_id,
                 "marketplace_slug": slug,
                 "original_name": name,
-                "prefixed_name": _prefixed_name(slug, name),
+                "prefixed_name": curated_prefixed_name(slug, name),
                 "manifest_name": resolve_manifest_name(plugin_dir, fallback=name),
                 "version": row.get("version"),
                 "raw": raw,
@@ -681,7 +685,7 @@ def _entries_for_grant_keys(keys: frozenset[str]) -> List[dict]:
                 "marketplace_id": slug,
                 "marketplace_slug": slug,
                 "original_name": name,
-                "prefixed_name": _prefixed_name(slug, name),
+                "prefixed_name": curated_prefixed_name(slug, name),
                 "manifest_name": resolve_manifest_name(plugin_dir, fallback=name),
                 "version": row.get("version"),
                 "raw": raw,
@@ -795,7 +799,7 @@ def resolve_user_marketplace(
                 # Use entity_id (UUID-ish) for the on-disk dir prefix so two
                 # owners uploading "code-review" never collide. The ZIP /
                 # git tree groups them under plugins/store-<entity_id>/.
-                "prefixed_name": f"store-{entity_id}",
+                "prefixed_name": store_prefixed_name(entity_id),
                 "manifest_name": manifest_name,
                 "version": row.get("version"),
                 "raw": {

@@ -734,7 +734,7 @@
   {% if entity and (is_owner or is_admin) %}
     {{ detail.store_menu(entity, is_owner=is_owner, is_admin=is_admin,
                          edit_in_flight=edit_in_flight, own_private=own_private,
-                         before=_cowork) }}
+                         owner_may_withdraw=owner_may_withdraw, before=_cowork) }}
   {% else %}
     {{ detail.menu(_cowork) }}
   {% endif %}
@@ -1331,22 +1331,13 @@
   renderInstallState(!!d.installed);
 
   // ── Cowork export link ────────────────────────────────────────────
-  // Curated plugins map cleanly to a served prefixed_name
-  // (<marketplace_id>-<plugin_name>); store-type plugins use store-<id>.
   // Skill/agent flea entities are folded into the shared "flea" bundle
   // and have no standalone per-plugin zip, so the button stays hidden
   // for them. The endpoint 404s anything not in the caller's grant set.
   (function wireCowork() {
     const btn = document.getElementById('cowork-btn');
     if (!btn) return;
-    let prefixed = null;
-    if (source === 'curated' && marketplaceId && pluginName) {
-      prefixed = `${marketplaceId}-${pluginName}`;
-    } else if (d.prefixed_name) {
-      prefixed = d.prefixed_name;
-    } else if (source === 'flea' && d.type === 'plugin' && entityId) {
-      prefixed = `store-${entityId}`;
-    }
+    const prefixed = d.prefixed_name || null;
     if (!prefixed) {
       // No standalone zip for this bundle. Cowork may be the menu's ONLY
       // item (a curated plugin the caller neither owns nor administers), and
