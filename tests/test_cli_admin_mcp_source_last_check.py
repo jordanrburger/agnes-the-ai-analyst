@@ -17,7 +17,9 @@ TWO_HOURS_AGO = (datetime.now(UTC) - timedelta(hours=2, minutes=1)).isoformat()
 def tmp_config(tmp_path, monkeypatch):
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "config"))
     (tmp_path / "config").mkdir()
-    monkeypatch.setenv("COLUMNS", "250")
+    from rich.console import Console
+
+    monkeypatch.setattr("cli.commands.admin_mcp._console", Console(width=250))
     yield tmp_path
 
 

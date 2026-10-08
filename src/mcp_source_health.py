@@ -117,6 +117,8 @@ def _mcp_code(leaf: BaseException) -> int | None:
 def _leaf_message(leaf: BaseException) -> str:
     if type(leaf).__name__ == "UpstreamRpcError":
         raw = str(getattr(leaf, "detail", "") or "")
+    elif _leaf_name(leaf) == "MCPError" and isinstance(getattr(leaf, "message", None), str):
+        raw = leaf.message  # type: ignore[attr-defined]
     else:
         raw = str(leaf)
     lines = raw.strip().splitlines()
