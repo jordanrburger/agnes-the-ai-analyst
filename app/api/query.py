@@ -57,6 +57,7 @@ from src.audit_helpers import client_kind_from_user
 from src.db import discard_local_views_snapshot, get_analytics_db_readonly, local_view_names
 from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.googlesql_lexer import googlesql_hidden_spans
+from src.orchestrator_security import escape_sql_string_literal
 from src.query_deadline import arm_query_deadline
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 from src.rbac import get_accessible_tables, require_table_access
@@ -80,6 +81,7 @@ from src.sql_gate.authorization import INTERNAL_EXTRACT_TABLE_MESSAGE, INTERNAL_
 from src.sql_ident import quote_ident
 from src.sql_length import SqlTooLongError, check_sql_length
 from src.sql_masking import strip_trailing_statement_separator, terminate_subquery_body
+from src.sql_safe import SQL_EMBEDDED_CATALOG_STATEMENT_RE, SQL_INTROSPECTION_RE
 
 logger = logging.getLogger(__name__)
 
@@ -1283,8 +1285,10 @@ _BLOCKED_CATALOG_METADATA_TOKENS: tuple[str, ...] = (
     "pragma_storage_info",
 )
 _CATALOG_METADATA_MESSAGE = (
-    "Catalog/metadata views (information_schema, duckdb_*, sqlite_*) are "
-    "not allowed — they disclose schema details regardless of access "
+    "Catalog/metadata views and functions (information_schema, duckdb_*, "
+    "pragma_*, pg_catalog/pg_*, sqlite_*, current_setting, getvariable, "
+    "which_secret) are not allowed — they disclose server paths, settings, "
+    "secrets and schema details regardless of access "
     "rules. Use the `schema` tool (or `agnes schema <table>`) to inspect a "
     "table's columns, and `catalog` (or `agnes catalog`) to list what's "
     "registered."
@@ -1334,6 +1338,8 @@ def _blocked_token_message(masked_body: str, *, scan_statement_separator: bool =
         if not scan_statement_separator and tokens is _BLOCKED_MULTI_STATEMENT_TOKENS:
             continue
         if any(token in masked_body for token in tokens):
+            return message
+        if tokens is _BLOCKED_CATALOG_METADATA_TOKENS and SQL_INTROSPECTION_RE.search(masked_body):
             return message
     return None
 
@@ -1430,6 +1436,28 @@ def _has_file_table_source(sql: str) -> bool:
             continue
         for table in statement.find_all(exp.Table):
             if _name_looks_like_file(table.name):
+                return True
+    return False
+
+
+def _has_embedded_catalog_statement(sql: str) -> bool:
+    return SQL_EMBEDDED_CATALOG_STATEMENT_RE.search(_mask_sql_for_guard(sql.lower(), mask_comments=True)) is not None
+
+
+def _has_introspection_table_source(sql: str) -> bool:
+    try:
+        import sqlglot
+        from sqlglot import exp
+
+        statements = sqlglot.parse(sql, read="duckdb")
+    except Exception:
+        return _has_from_string_literal(sql)
+    for statement in statements:
+        if statement is None:
+            continue
+        for table in statement.find_all(exp.Table):
+            parts = (table.name, table.db, table.catalog)
+            if any(part and SQL_INTROSPECTION_RE.search(part.lower()) for part in parts):
                 return True
     return False
 
@@ -1647,6 +1675,8 @@ def _assert_select_only(sql_lower: str) -> None:
             status_code=400,
             detail="File-path table sources are not allowed; query registered views by name",
         )
+    if _has_introspection_table_source(body) or _has_embedded_catalog_statement(body):
+        raise HTTPException(status_code=400, detail=_CATALOG_METADATA_MESSAGE)
     # Agnes's own access-policy functions (`agnes_hmac`) are registered on the
     # very connection this statement runs on, so a caller could otherwise call
     # them directly — and `agnes_hmac('alice@example.com')` next to a column
@@ -2247,7 +2277,7 @@ def run_catalog_query(
                         # buffer the full table into the worker process — the cap
                         # is pushed into the BQ job itself. Aliased subquery so the
                         # outer LIMIT applies to the final rewritten result.
-                        execution_sql = f"SELECT * FROM ({terminate_subquery_body(execution_sql)}) AS _bqq_outer LIMIT {request.limit + 1}"
+                        execution_sql = f"SELECT * FROM ({terminate_subquery_body(execution_sql)}) AS _bqq_outer LIMIT {int(request.limit) + 1}"
                         # BigQuery composes and runs the inner statement here
                         # (DuckDB only relays it), so this is BQ dialect —
                         # unless the fallback below undoes it.
@@ -4565,6 +4595,24 @@ def _rewrite_user_sql_for_bigquery_query(
     return rewritten, did_rewrite
 
 
+_DOLLAR_TAG_OCCURRENCE_RE = re.compile(r"(?=\$bqq_inner(?:_(\d+))?\$)")
+
+
+def _dollar_tag(index: int) -> str:
+    return "$bqq_inner$" if index == 0 else f"$bqq_inner_{index}$"
+
+
+def _dollar_quote(body: str) -> str:
+    used = {match.group(1) or "" for match in _DOLLAR_TAG_OCCURRENCE_RE.finditer(body)}
+    index = 0
+    while True:
+        if (str(index) if index else "") not in used:
+            tag = _dollar_tag(index)
+            if (body[-len(tag) :] + tag).find(tag) == min(len(body), len(tag)):
+                return tag + body + tag
+        index += 1
+
+
 def _bq_remote_execution_plan(
     user_sql: str,
     conn: duckdb.DuckDBPyConnection,
@@ -4777,23 +4825,9 @@ def _bq_remote_execution_plan(
     # source no matter which project bills the query.
     inner_sql = _rewrite_bq_table_refs_to_native(user_sql, name_lookups, data_project)
 
-    # Embed the inner SQL using DuckDB's dollar-quoted string literal form
-    # (`$tag$ ... $tag$`). Naive `replace("'", "''")` doubling misses
-    # backslash-escape sequences DuckDB's lexer recognises (`\\`, `\n`,
-    # `\t`, …) — a predicate like `WHERE name = 'O\'Brien'` is unsafe
-    # under doubling. Dollar-quoting takes the inner SQL verbatim with no
-    # escape sequences whatsoever, so the user's exact bytes reach BQ.
-    # Tag is a fixed conventional value; the absurdly unlikely collision
-    # (user SQL containing the literal `$bqq_inner$`) falls back to the
-    # legacy doubling path so the rewrite still proceeds — over-doubled
-    # quotes are at worst a parse error caught by the handler's fallback
-    # at the call site, not a silent bad result.
-    DOLLAR_TAG = "$bqq_inner$"
-    if DOLLAR_TAG in inner_sql:
-        escaped_inner = inner_sql.replace("'", "''")
-        rewritten = f"SELECT * FROM bigquery_query('{billing_project}', '{escaped_inner}')"
-    else:
-        rewritten = f"SELECT * FROM bigquery_query('{billing_project}', {DOLLAR_TAG}{inner_sql}{DOLLAR_TAG})"
+    quoted_inner = _dollar_quote(inner_sql)
+    escaped_billing_project = escape_sql_string_literal(billing_project)
+    rewritten = f"SELECT * FROM bigquery_query('{escaped_billing_project}', {quoted_inner})"
     return rewritten, True, billing_project, inner_sql
 
 
@@ -4919,7 +4953,7 @@ def _execute_policied_remote_bq(
     # Databricks arm.
     _assert_policy_substitution_complete(expected_ids, policied_table_ids)
     if outer_limit is not None:
-        bq_sql = f"SELECT * FROM ({terminate_subquery_body(bq_sql)}) AS _bqq_policy_outer LIMIT {outer_limit}"
+        bq_sql = f"SELECT * FROM ({terminate_subquery_body(bq_sql)}) AS _bqq_policy_outer LIMIT {int(outer_limit)}"
 
     query_parameters = bq_query_parameters_from_policy_params(policy_params)
     from connectors.bigquery import delegated as _sa_bq
@@ -5214,7 +5248,7 @@ def _run_passthrough_select(
         raise SourceAccessRefusal("passthrough_path_unsupported", user_id=getattr(passthrough.bq, "user_id", None))
     bq_sql = passthrough.inner_sql
     if outer_limit is not None:
-        bq_sql = f"SELECT * FROM ({terminate_subquery_body(bq_sql)}) AS _bqq_outer LIMIT {outer_limit}"
+        bq_sql = f"SELECT * FROM ({terminate_subquery_body(bq_sql)}) AS _bqq_outer LIMIT {int(outer_limit)}"
     try:
         return _sa_bq.run_user_query_to_arrow(
             passthrough.bq,

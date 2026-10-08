@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import uuid
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -58,24 +57,6 @@ def _auth(token):
     return {"Authorization": f"Bearer {token}"}
 
 
-def _seed_package() -> str:
-    from src.repositories import (
-        data_packages_repo,
-        resource_grants_repo,
-        user_group_members_repo,
-        user_groups_repo,
-    )
-
-    slug = f"p{uuid.uuid4().hex[:6]}"
-    pkg_id = data_packages_repo().create(
-        name="Sales bundle", slug=slug, description="d", icon=None, color=None, created_by="admin1"
-    )
-    everyone = user_groups_repo().get_by_name("Everyone")["id"]
-    user_group_members_repo().add_member("analyst1", everyone, source="test")
-    resource_grants_repo().create(everyone, "data_package", pkg_id, assigned_by="test", requirement="available")
-    return slug
-
-
 def _assert_skip_link_leads(page: _Page, where: str) -> None:
     assert page.first_focusable is not None, f"{where}: no focusable element"
     tag, attrs = page.first_focusable
@@ -100,13 +81,6 @@ def test_skip_link_is_the_first_tab_stop_on_the_password_login_page(seeded_app):
     r = seeded_app["client"].get("/login/password")
     assert r.status_code == 200, r.text[:300]
     _assert_skip_link_leads(_parse(r.text), "/login/password")
-
-
-def test_skip_link_on_the_package_page_which_still_extends_the_legacy_base(seeded_app):
-    slug = _seed_package()
-    r = seeded_app["client"].get(f"/catalog/p/{slug}", headers=_auth(seeded_app["analyst_token"]))
-    assert r.status_code == 200, r.text[:300]
-    _assert_skip_link_leads(_parse(r.text), "package detail")
 
 
 def test_skip_link_precedes_the_rail(seeded_app):

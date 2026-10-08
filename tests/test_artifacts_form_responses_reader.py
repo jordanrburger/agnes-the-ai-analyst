@@ -81,10 +81,10 @@ def test_respond_page_for_anonymous_on_instance_artifact_goes_through_sign_in(re
     assert 'id="rs-send"' not in response.text
 
 
-def test_respond_page_on_final_artifact_refuses_send(reader, reader_state):
+def test_respond_page_on_final_artifact_still_offers_send(reader, reader_state):
     reader_state["artifact"]["status"] = "final"
     body = _signed_in(reader).get(f"/p/{SHARE}/respond").text
-    assert 'id="rs-send"' not in body
+    assert 'id="rs-send"' in body
 
 
 def test_respond_page_audience_follows_comment_visibility(reader, reader_state):

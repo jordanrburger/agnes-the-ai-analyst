@@ -174,8 +174,8 @@ comment, a Reader can comment too, and the dialog says so. Each change says
 what it did, in the dialog and in a message, and both offer **Undo**. A group
 an admin added that you are not in shows as such; you can remove it, after
 confirming, but not change it. **Who can comment** (everyone who can open it,
-or only Commenters and Editors) is in the same dialog. A final artifact takes
-no new comments, so that choice is locked until you reopen it as a draft. If
+or only Commenters and Editors) is in the same dialog. Setting it to only Commenters and Editors is how you stop
+comments on a final artifact. If
 you cannot share it, **Access** says how you got access and who can change it.
 
 **Activity** shows the latest open comments, with the passage each one is

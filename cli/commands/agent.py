@@ -347,6 +347,8 @@ def create_agent(
     New agents default all four scope modes (plugins/connections/tables/
     memory) to `selected` server-side — use `agnes agent scope set` to grant
     specific resources.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     payload: dict = {"name": name}
     fields = {
@@ -467,7 +469,10 @@ def delete_agent(
 ):
     """Delete an agent (and revoke every PAT minted for it). The
     default agent cannot be deleted — the server rejects that with
-    `default_agent_undeletable`."""
+    `default_agent_undeletable`.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     if not yes:
         confirm = typer.confirm(f"Delete agent '{slug}' ({row['id']})?")
@@ -546,6 +551,8 @@ def scope_set(
     Every item passed here is a `(item_type, item_id)` pair PUT in a single
     call — the server replaces the full grant set, it does not merge. At
     least one of the repeatable options is required.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     items: list[dict] = []
     items += [{"item_type": "plugin", "item_id": v} for v in plugin]
@@ -619,6 +626,8 @@ def create_token(
     `selected` — the server 403s with `agent_not_selected_mode` for an
     `all`-mode agent (including the default agent). Run `agnes agent scope
     set` first.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     row = _resolve_agent(slug)
     payload = {"name": name, "expires_in_days": None if expires_days == 0 else expires_days}
@@ -951,7 +960,7 @@ def _skip_maintenance_wait(_client) -> None:
     return None
 
 
-def _poll_job(job_id: str, timeout_s: float) -> dict:
+def _poll_job(job_id: str, timeout_s: float, *, budget_s: int | None = None) -> dict:
     """Poll `GET /api/v1/jobs/{job_id}` until it reaches a terminal status or
     `timeout_s` elapses.
 
@@ -1003,8 +1012,11 @@ def _poll_job(job_id: str, timeout_s: float) -> dict:
                 raise typer.Exit(130)
     if last_error:
         typer.echo(f"The last status check failed: {last_error}", err=True)
+    waited = (
+        f"Timed out after {timeout_s:.0f}s" if budget_s is None else f"Wait budget exhausted (--timeout={budget_s}s)"
+    )
     typer.echo(
-        f"Timed out after {timeout_s:.0f}s waiting for job {job_id} "
+        f"{waited} waiting for job {job_id} "
         f"(status={job.get('status')}). The run keeps going server-side — "
         f"it is not cancelled by this timeout. Check it later with: agnes agent job {job_id} --wait",
         err=True,
@@ -1082,7 +1094,7 @@ def ask(
                 typer.echo(f"Started. Check it with: agnes agent job {job_id} --wait")
             return
         remaining = max(1, total_timeout - int(time.monotonic() - start))
-        job = _poll_job(job_id, remaining)
+        job = _poll_job(job_id, remaining, budget_s=total_timeout)
         _render_job_result(job, as_json)
         return
     _fail(resp)
@@ -1138,7 +1150,10 @@ def webhooks_list(
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List an agent's outbound webhook registrations. Never includes the
-    signing secret — that is shown once, at `webhooks add` time only."""
+    signing secret — that is shown once, at `webhooks add` time only.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     resp = api_get(f"/api/v1/agents/{slug}/webhooks")
     if resp.status_code != 200:
         _fail(resp)
@@ -1174,6 +1189,8 @@ def webhooks_add(
     result afterward via `GET /api/v1/jobs/{id}`. The HMAC signing secret
     is printed exactly ONCE below and cannot be retrieved again; store it
     to verify the `x-agnes-signature` header on each delivery.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     payload: dict = {"url": url}
     if event:
@@ -1201,7 +1218,10 @@ def webhooks_delete(
     webhook_id: str = typer.Argument(..., help="Webhook id (from `agnes agent webhooks list`)"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Delete one of an agent's outbound webhook registrations."""
+    """Delete one of an agent's outbound webhook registrations.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     if not yes:
         confirm = typer.confirm(f"Delete webhook '{webhook_id}' from agent '{slug}'?")
         if not confirm:
@@ -1289,6 +1309,8 @@ def memory_approve(
 
     A no-op (still `200`) if the memory isn't currently `pending` — mirrors
     the server's `agent_memories_repo().approve` semantics.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     row = _resolve_agent(slug)
     payload: dict[str, str] = {"action": "approve"}
@@ -1313,6 +1335,8 @@ def memory_revert(
     """Return an approved (active) memory to a pending proposal.
 
     A note it replaced when it was approved becomes active again.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     row = _resolve_agent(slug)
     resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "revert"})
@@ -1332,7 +1356,10 @@ def memory_archive(
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Archive a memory (pending or active), removing it from what
-    materializes into future runs."""
+    materializes into future runs.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "archive"})
     if resp.status_code != 200:
@@ -1350,7 +1377,10 @@ def memory_add(
     content: str = typer.Argument(..., help="The note text"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Add a note to the agent's notebook. It is active at once."""
+    """Add a note to the agent's notebook. It is active at once.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     resp = api_post(f"/api/v1/agents/{row['id']}/memories", json={"content": content})
     if resp.status_code != 201:
@@ -1369,7 +1399,10 @@ def memory_edit(
     content: str = typer.Argument(..., help="The new text"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Change the text of an active memory."""
+    """Change the text of an active memory.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "edit", "content": content})
     if resp.status_code != 200:
@@ -1387,7 +1420,10 @@ def memory_restore(
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list --status archived`)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Bring a removed memory back into use."""
+    """Bring a removed memory back into use.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "restore"})
     if resp.status_code != 200:
@@ -1405,7 +1441,10 @@ def memory_delete(
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Permanently delete one of an agent's memories."""
+    """Permanently delete one of an agent's memories.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     if not yes:
         confirm = typer.confirm(f"Delete memory '{memory_id}' from agent '{slug}'?")
@@ -1496,6 +1535,8 @@ def credential_set(
 
     MCP source: the agent's passthrough calls to that source forward this
     credential. Git host: used by the git broker, limited to --allow-repo.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     kind, ref = _credential_target(mcp_source, git_host)
     repos = list(allow_repo or [])
@@ -1527,7 +1568,10 @@ def credential_remove(
     git_host: Optional[str] = typer.Option(None, "--git-host", help="Git host alias (github.com)"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Remove one of the agent's credentials; its calls fall back to yours."""
+    """Remove one of the agent's credentials; its calls fall back to yours.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     kind, ref = _credential_target(mcp_source, git_host)
     row = _resolve_agent(slug)
     if not yes and not typer.confirm(f"Remove agent '{slug}' credential for {kind} {ref}?"):
@@ -1730,7 +1774,10 @@ def schedule_add(
     disabled: bool = typer.Option(False, "--disabled", help="Create the schedule disabled"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Add a scheduled run for an agent."""
+    """Add a scheduled run for an agent.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     if (prompt is None) == (skill is None):
         typer.echo(
             "Provide exactly one of --prompt or --skill (--skill only templates a starting prompt; "
@@ -1768,7 +1815,10 @@ def schedule_edit(
 
     A changed cadence counts from now: the next run is the new cadence's next
     tick, never an immediate catch-up. Maps to
-    `PATCH /api/v1/agents/{slug}/schedules/{id}`."""
+    `PATCH /api/v1/agents/{slug}/schedules/{id}`.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     payload = {k: v for k, v in (("name", new_name), ("schedule", schedule), ("prompt", prompt)) if v is not None}
     if not payload:
         typer.echo("Nothing to change — pass --name, --schedule and/or --prompt.", err=True)
@@ -1799,7 +1849,10 @@ def schedule_run(
     The next scheduled run is not moved, and a failure here does not count
     towards what needs you: you are watching this one. Works on a paused
     schedule and on a draft agent. Maps to
-    `POST /api/v1/agents/{slug}/schedules/{id}/runs`."""
+    `POST /api/v1/agents/{slug}/schedules/{id}/runs`.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_schedule(slug, name)
     resp = api_post(f"/api/v1/agents/{slug}/schedules/{row['id']}/runs", json={})
     if resp.status_code == 409:
@@ -1825,7 +1878,10 @@ def schedule_remove(
     name: str = typer.Argument(..., help="Schedule name"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Remove a scheduled run."""
+    """Remove a scheduled run.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_schedule(slug, name)
     if not yes:
         confirm = typer.confirm(f"Delete schedule '{name}' from agent '{slug}'?")
@@ -1850,7 +1906,10 @@ def schedule_enable(
     slug: str = typer.Argument(..., help="Agent slug"),
     name: str = typer.Argument(..., help="Schedule name"),
 ):
-    """Enable a scheduled run."""
+    """Enable a scheduled run.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     _set_schedule_enabled(slug, name, True)
 
 
@@ -1859,7 +1918,10 @@ def schedule_disable(
     slug: str = typer.Argument(..., help="Agent slug"),
     name: str = typer.Argument(..., help="Schedule name"),
 ):
-    """Disable a scheduled run."""
+    """Disable a scheduled run.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     _set_schedule_enabled(slug, name, False)
 
 
@@ -1946,7 +2008,10 @@ def approvals_set(
     keys: Optional[list[str]] = typer.Argument(None, help="Grant keys; none clears every approval"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Replace the agent's unattended approvals with exactly KEYS."""
+    """Replace the agent's unattended approvals with exactly KEYS.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     body = _put_approvals(row["id"], list(keys or []))
     if as_json:
@@ -1961,7 +2026,10 @@ def approvals_add(
     keys: list[str] = typer.Argument(..., help="Grant keys to approve (see `approvals list --available`)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Approve more tools for unattended runs."""
+    """Approve more tools for unattended runs.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     current = list(_get_approvals(row["id"]).get("approvals") or [])
     body = _put_approvals(row["id"], current + [k for k in keys if k not in current])
@@ -1977,7 +2045,10 @@ def approvals_remove(
     keys: list[str] = typer.Argument(..., help="Grant keys to withdraw"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Withdraw unattended approvals."""
+    """Withdraw unattended approvals.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     current = list(_get_approvals(row["id"]).get("approvals") or [])
     missing = [k for k in keys if k not in current]

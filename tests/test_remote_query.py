@@ -833,3 +833,77 @@ def test_hybrid_blocklist_leaves_lookalikes_alone(sql):
     from src.remote_query import _validate_sql
 
     _validate_sql(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM pragma_database_list",
+        "SELECT * FROM main.pragma_database_list",
+        "SELECT * FROM system.main.pragma_database_list",
+        'SELECT * FROM "pragma_database_list"',
+        "SELECT * FROM PRAGMA_DATABASE_LIST",
+        "SELECT * FROM (SELECT * FROM pragma_database_list) AS x",
+        "SELECT current_setting('temp_directory')",
+        "SELECT CURRENT_SETTING('temp_directory')",
+        "SELECT current_setting ('temp_directory')",
+        "SELECT current_setting/**/('temp_directory')",
+        "SELECT \"current_setting\"('temp_directory')",
+        "SELECT main.current_setting('temp_directory')",
+        "SELECT getvariable('x')",
+        "SELECT * FROM duckdb_logs",
+        "SELECT * FROM duckdb_constraints",
+        "SELECT * FROM duckdb_types",
+        "SELECT * FROM pg_settings",
+        "SELECT * FROM pg_views",
+        "SELECT * FROM 'pragma_database_list'",
+        "SELECT * FROM (SHOW ALL TABLES)",
+        "SELECT * FROM 'pg_settings'",
+        "SELECT pg_get_viewdef(oid) FROM pg_class",
+        "SELECT * FROM pg_class",
+        "SELECT * FROM pg_attribute",
+        "SELECT * FROM pg_tables",
+        "SELECT * FROM pg_database",
+        "SELECT * FROM pg_namespace",
+        "SELECT * FROM pg_proc",
+        "SELECT * FROM pg_prepared_statements",
+        "SELECT * FROM pg_catalog.pg_settings",
+        'SELECT * FROM "pg_catalog"."pg_settings"',
+        "SELECT * FROM pragma_database_size()",
+        "SELECT * FROM duckdb_secrets()",
+        "SELECT which_secret('x', 's3')",
+        "SELECT * FROM duckdb_extensions()",
+        "SELECT * FROM duckdb_memory()",
+        "SELECT * FROM duckdb_temporary_files()",
+        "SELECT * FROM duckdb_dependencies()",
+        "SELECT * FROM duckdb_constraints()",
+        "SELECT * FROM pragma_version()",
+        "SELECT * FROM pragma_platform()",
+        "SELECT * FROM pragma_user_agent()",
+        "SELECT * FROM pragma_metadata_info()",
+        "SELECT 1 AS pg_catalog",
+        "SELECT 1 AS duckdb_x",
+        "SELECT 1 AS pragma_x",
+        "SELECT 1 AS pg_x",
+    ],
+)
+def test_hybrid_blocklist_refuses_sql_introspection(sql):
+    with pytest.raises(RemoteQueryError) as exc:
+        _validate_sql(sql)
+    assert exc.value.error_type == "query_error"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT 'current_setting' AS x",
+        "SELECT 'duckdb_secrets'",
+        "SELECT 'pg_settings'",
+        "SELECT 1 AS my_duckdb_flag",
+        "SELECT 1 AS my_pg_flag",
+        "SELECT 1 AS current_setting_value",
+        "SELECT $$current_setting('x') pg_settings$$",
+    ],
+)
+def test_hybrid_blocklist_accepts_introspection_lookalikes(sql):
+    _validate_sql(sql)
