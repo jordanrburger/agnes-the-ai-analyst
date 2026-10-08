@@ -182,6 +182,35 @@ describe('ContributeSkillPage', () => {
     )
   })
 
+  it('pastes the clipboard into SKILL.md on demand', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      clipboard: { readText: () => Promise.resolve(SKILL_MD) },
+    })
+    mount()
+    const source = await form()
+    await user.click(source.getByRole('button', { name: 'Paste from clipboard' }))
+    await waitFor(() =>
+      expect(source.getByRole('textbox', { name: /SKILL\.md/ })).toHaveValue(SKILL_MD),
+    )
+  })
+
+  it('keeps the draft and says so when the clipboard is blocked on demand', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      clipboard: { readText: () => Promise.reject(new Error('denied')) },
+    })
+    mount()
+    const source = await form()
+    const textbox = source.getByRole('textbox', { name: /SKILL\.md/ })
+    await user.type(textbox, 'draft')
+    await user.click(source.getByRole('button', { name: 'Paste from clipboard' }))
+    expect(await screen.findByText(/Clipboard blocked/)).toBeInTheDocument()
+    expect(textbox).toHaveValue('draft')
+  })
+
   it('shows the failed state when groups cannot be loaded', async () => {
     mount({ [`GET ${GROUPS}`]: () => json({ detail: 'nope' }, 500) })
     expect(await screen.findByText('Failed to load groups')).toBeInTheDocument()

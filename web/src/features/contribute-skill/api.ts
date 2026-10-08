@@ -49,7 +49,7 @@ export function skillFromFragment(location: Location, history: History): string 
   }
 }
 
-async function skillFromClipboard(): Promise<{ text: string; blocked: boolean }> {
+export async function skillFromClipboard(): Promise<{ text: string; blocked: boolean }> {
   try {
     return { text: await navigator.clipboard.readText(), blocked: false }
   } catch {

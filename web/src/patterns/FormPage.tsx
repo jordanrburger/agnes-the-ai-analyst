@@ -1,4 +1,10 @@
-import { Button, setServerFieldErrors, setSubmitError, useAppForm } from '@keboola/design'
+import {
+  Button,
+  ButtonInline,
+  setServerFieldErrors,
+  setSubmitError,
+  useAppForm,
+} from '@keboola/design'
 import { useBlocker } from '@tanstack/react-router'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { ApiError } from '../api/errors'
@@ -17,7 +23,13 @@ interface FieldBase {
 export type FormField =
   | (FieldBase & { kind: 'text'; required?: boolean; placeholder?: string })
   | (FieldBase & { kind: 'number'; required?: boolean; min?: number; max?: number })
-  | (FieldBase & { kind: 'multiline'; required?: boolean; placeholder?: string })
+  | (FieldBase & {
+      kind: 'multiline'
+      required?: boolean
+      placeholder?: string
+      minRows?: number
+      action?: FieldAction
+    })
   | (FieldBase & { kind: 'toggle' })
   | (FieldBase & { kind: 'select'; required?: boolean; options: SelectOption[] })
   | (FieldBase & {
@@ -28,6 +40,11 @@ export type FormField =
       pinned?: ReactNode
     })
   | (FieldBase & { kind: 'readonly'; value: ReactNode })
+
+export interface FieldAction {
+  label: string
+  run: () => Promise<string | null>
+}
 
 export interface SelectOption {
   value: string
@@ -147,6 +164,30 @@ function submittedValues(fields: FormField[], value: FormValues): FormValues {
   )
 }
 
+function FieldActionButton({
+  action,
+  onValue,
+}: {
+  action: FieldAction
+  onValue: (value: string) => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const run = async () => {
+    setBusy(true)
+    try {
+      const value = await action.run()
+      if (value !== null) onValue(value)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <ButtonInline type="button" disabled={busy} onClick={() => void run()}>
+      {action.label}
+    </ButtonInline>
+  )
+}
+
 function FieldControl({ spec, form }: { spec: FormField; form: SectionForm }) {
   if (spec.kind === 'readonly') {
     return <ReadonlyRow label={spec.label} value={spec.value} help={spec.help} />
@@ -186,6 +227,15 @@ function FieldControl({ spec, form }: { spec: FormField; form: SectionForm }) {
                 help={spec.help}
                 required={spec.required}
                 placeholder={spec.placeholder}
+                minRows={spec.minRows}
+                action={
+                  spec.action && (
+                    <FieldActionButton
+                      action={spec.action}
+                      onValue={(value) => field.handleChange(value)}
+                    />
+                  )
+                }
               />
             )
           case 'toggle':

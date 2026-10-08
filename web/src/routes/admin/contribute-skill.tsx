@@ -5,6 +5,7 @@ import { ToastStack, useToasts } from '../../components/Toaster'
 import {
   contributeSkillApi,
   loadContributeSkillPage,
+  skillFromClipboard,
   type ContributedSkill,
   type ContributeSkillPage,
 } from '../../features/contribute-skill/api'
@@ -60,6 +61,16 @@ function ContributeSkillRoute() {
         label: 'SKILL.md',
         required: true,
         placeholder: PLACEHOLDER,
+        minRows: 14,
+        action: {
+          label: 'Paste from clipboard',
+          run: async () => {
+            const clipboard = await skillFromClipboard()
+            if (!clipboard.blocked) return clipboard.text
+            toast('Clipboard blocked — paste the skill manually (⌘V / Ctrl+V).', 'warning')
+            return null
+          },
+        },
       },
     ],
     values: baseline ?? {
