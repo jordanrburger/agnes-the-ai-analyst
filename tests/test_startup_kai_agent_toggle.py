@@ -809,6 +809,8 @@ def test_only_an_e2b_backend_engine_boot_builds_the_sandbox_template():
     rendered = _render_engine()
     pull = rendered.index("pull kai-agent kai-agent-migrate kai-agent-pg")
     assert pull < rendered.index(TEMPLATE_BUILD) < rendered.index("up -d kai-agent", pull)
+    engine_service = rendered[rendered.index("\n  kai-agent:\n") : rendered.index("\n  kai-agent-migrate:\n")]
+    assert "env_file: /opt/agnes/kai-agent/.env" in engine_service
 
 
 def _run_template_block(tmp_path: Path, key: str, npm_exit: int = 0):
