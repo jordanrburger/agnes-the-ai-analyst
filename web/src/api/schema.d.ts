@@ -15484,7 +15484,8 @@ export interface paths {
          * Request Folder Reindex
          * @description Queue a reindex of one SharePoint folder of a collection. It runs apart from the connection's
          *     background sync: new and changed files are indexed and files deleted from the folder are removed.
-         *     Every refusal answers the same 404, so the endpoint cannot be used to probe for folders.
+         *     Every refusal answers the same 404, so the endpoint cannot be used to probe for folders. A folder of
+         *     more than 5,000 files answers 409 folder_is_large and queues nothing until confirm_large is true.
          */
         post: operations["request_folder_reindex_api_collections__collection_id__folder_reindex_post"];
         delete?: never;
@@ -35176,6 +35177,11 @@ export interface components {
         };
         /** FolderReindexRequest */
         FolderReindexRequest: {
+            /**
+             * Confirm Large
+             * @default false
+             */
+            confirm_large: boolean;
             /** Path */
             path: string;
         };
@@ -73483,6 +73489,13 @@ export interface operations {
             };
             /** @description the path is not a folder of this collection that can be reindexed */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the folder holds more than 5,000 files; nothing was queued. The body names the folder, files_in_folder and size_level; repeat the request with confirm_large=true once the person agrees to wait */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

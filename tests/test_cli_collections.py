@@ -907,7 +907,7 @@ def test_reindex_folder_queues_and_waits_until_done(monkeypatch):
         r = runner.invoke(collections_app, ["reindex-folder", "col_1", "Projects/Aurora", "--wait"])
 
     assert r.exit_code == 0, r.output
-    assert posts == [("/api/collections/col_1/folder-reindex", {"path": "Projects/Aurora"})]
+    assert posts == [("/api/collections/col_1/folder-reindex", {"path": "Projects/Aurora", "confirm_large": False})]
     assert "about 12,000 file(s)" in r.output
     assert "several minutes" in r.output
     assert "done" in r.output and "removed=1" in r.output
@@ -929,6 +929,31 @@ def test_reindex_folder_follows_an_earlier_job_without_starting_one(monkeypatch)
     assert r.exit_code == 1
     assert seen == ["/api/collections/col_1/folder-reindex/job_1"]
     assert json.loads(r.output)["error"] == "the folder moved"
+
+
+def test_reindex_folder_stops_on_a_large_folder_until_yes_is_given():
+    from cli.v2_client import V2ClientError
+
+    posts: list = []
+    large = {"error": "folder_is_large", "path": "Projects", "files_in_folder": 12_000, "size_level": "notice"}
+
+    def fake_post(path, payload):
+        posts.append(payload)
+        if not payload["confirm_large"]:
+            raise V2ClientError(status_code=409, body=large)
+        return {"job_id": "job_1", "state": "queued", "files_in_folder": 12_000, "size_level": "notice"}
+
+    with (
+        patch("cli.commands.collections.api_post_json", fake_post),
+        patch("cli.commands.collections.api_get_json", lambda path: _reindex_status("queued")),
+    ):
+        stopped = runner.invoke(collections_app, ["reindex-folder", "col_1", "Projects"])
+        started = runner.invoke(collections_app, ["reindex-folder", "col_1", "Projects", "--yes"])
+
+    assert stopped.exit_code == 1
+    assert "about 12,000 files" in stopped.output and "add --yes" in stopped.output
+    assert started.exit_code == 0, started.output
+    assert [payload["confirm_large"] for payload in posts] == [False, True]
 
 
 def test_reindex_folder_wait_that_runs_out_of_time_exits_nonzero(monkeypatch):

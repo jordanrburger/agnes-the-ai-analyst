@@ -5655,12 +5655,15 @@ restricted principal cannot own an artifact).
 
 `POST …/folder-reindex` (Folder Reindex, #3622) queues a reindex of one
 SharePoint folder of the collection, apart from the connection's background
-sync. Body `{path}`: the folder's drive-relative path as the collection shows
-it in file paths. Any reader of the collection may call it; the caller must
+sync. Body `{path, confirm_large}`: the folder's drive-relative path as the
+collection shows it in file paths, and `confirm_large` (default `false`). Any reader of the collection may call it; the caller must
 also be able to read every collection the folder's files are routed to. It
 answers `202 {job_id, state, files_in_folder, size_level}` — `size_level` is
 `null`, `notice` (over 5,000 indexed files) or `warning` (over 50,000), and
-`files_in_folder` is capped at 50,001. Every refusal (a path the collection
+`files_in_folder` is capped at 50,001. A folder over 5,000 indexed files with
+`confirm_large` false queues nothing and answers `409 {"error":
+"folder_is_large", path, files_in_folder, size_level}`; the caller asks the
+person and repeats the request with `confirm_large: true`. Every refusal (a path the collection
 does not show, an anonymised or ambiguous source, an excluded subtree, a
 folder routed to another collection, a destination the caller cannot read)
 is the same `404 {"error": "folder_not_reindexable"}`, so the endpoint cannot

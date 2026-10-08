@@ -105,7 +105,7 @@ What to know:
 - New files are searchable as soon as the reindex finishes. Facts in the knowledge graph and changes to who may see a file follow with the regular background processing.
 - Collections whose file paths are hidden (anonymised sources) do not offer this button.
 
-From a terminal, `agnes collections reindex-folder <collection> <folder> --wait` does the same and prints how many files were indexed, unchanged or removed. The chat agent can start it for you too.
+From a terminal, `agnes collections reindex-folder <collection> <folder> --wait` does the same and prints how many files were indexed, unchanged or removed; for a folder of more than about 5,000 files it stops and tells you how many there are, and `--yes` starts it anyway. The chat agent can start it for you too, and asks you first when the folder is that big.
 
 ## Files and the knowledge graph
 

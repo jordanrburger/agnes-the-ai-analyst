@@ -98,6 +98,34 @@ def test_the_audit_record_names_the_job_and_destinations_but_never_the_path(seed
     assert "Reports" not in repr(audit)
 
 
+def test_a_large_folder_queues_nothing_until_the_request_confirms_it(seeded_app, resolver, monkeypatch):
+    from src.repositories import jobs_repo
+
+    monkeypatch.setattr(route_module, "FOLDER_SIZE_NOTICE_FILES", 1)
+    cid = _shown_collection(seeded_app, "Folder Reindex Large")
+    client = seeded_app["client"]
+    headers = _auth(seeded_app["admin_token"])
+
+    refused = client.post(f"/api/collections/{cid}/folder-reindex", json={"path": "Reports/Q1"}, headers=headers)
+
+    assert refused.status_code == 409
+    assert refused.json() == {
+        "error": "folder_is_large",
+        "path": "Reports/Q1",
+        "files_in_folder": 2,
+        "size_level": "notice",
+    }
+    assert jobs_repo().list(kind=FOLDER_REINDEX_JOB_KIND) == []
+    assert resolver["audits"] == []
+
+    confirmed = client.post(
+        f"/api/collections/{cid}/folder-reindex", json={"path": "Reports/Q1", "confirm_large": True}, headers=headers
+    )
+
+    assert confirmed.status_code == 202, confirmed.text
+    assert confirmed.json()["size_level"] == "notice"
+
+
 def test_repeated_requests_for_one_folder_share_one_job(seeded_app, resolver):
     cid = _shown_collection(seeded_app, "Folder Reindex Dedupe")
     client = seeded_app["client"]

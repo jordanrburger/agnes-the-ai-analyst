@@ -40,6 +40,7 @@ NOT_REINDEXABLE = {"error": "folder_not_reindexable"}
 
 class FolderReindexRequest(BaseModel):
     path: str = Field(min_length=1, max_length=2000)
+    confirm_large: bool = False
 
 
 class FolderReindexQueued(BaseModel):
@@ -148,6 +149,11 @@ def _not_reindexable(collection_id: str, reason: str) -> JSONResponse:
     responses={
         403: {"description": "an agent or co-session principal cannot request a folder reindex yet"},
         404: {"description": "the path is not a folder of this collection that can be reindexed"},
+        409: {
+            "description": "the folder holds more than 5,000 files; nothing was queued. The body names the "
+            "folder, files_in_folder and size_level; repeat the request with confirm_large=true once the "
+            "person agrees to wait"
+        },
         501: {"description": "the instance runs the DuckDB app-state backend"},
         502: {"description": "SharePoint did not answer"},
     },
@@ -159,7 +165,8 @@ async def request_folder_reindex(
 ):
     """Queue a reindex of one SharePoint folder of a collection. It runs apart from the connection's
     background sync: new and changed files are indexed and files deleted from the folder are removed.
-    Every refusal answers the same 404, so the endpoint cannot be used to probe for folders."""
+    Every refusal answers the same 404, so the endpoint cannot be used to probe for folders. A folder of
+    more than 5,000 files answers 409 folder_is_large and queues nothing until confirm_large is true."""
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(status_code=403, detail={"error": "folder_reindex_requires_a_user"})
     from src.repositories import corpus_files_repo, jobs_repo
@@ -181,6 +188,17 @@ async def request_folder_reindex(
     from app.worker.registry import job_max_attempts
 
     files_in_folder = corpus_files_repo().count_under_folder(collection_id, folder, cap=FOLDER_FILE_COUNT_CAP)
+    size_level = folder_size_level(files_in_folder)
+    if size_level is not None and not body.confirm_large:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "error": "folder_is_large",
+                "path": resolved.rel_path,
+                "files_in_folder": files_in_folder,
+                "size_level": size_level,
+            },
+        )
     job = jobs_repo().enqueue(
         FOLDER_REINDEX_JOB_KIND,
         {
@@ -212,7 +230,7 @@ async def request_folder_reindex(
         job_id=job["id"],
         state=_state_of(job),
         files_in_folder=files_in_folder,
-        size_level=folder_size_level(files_in_folder),
+        size_level=size_level,
     )
 
 

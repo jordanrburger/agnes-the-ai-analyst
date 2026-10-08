@@ -539,8 +539,10 @@ works while the connection's crawl is running, queued or hung.
 - **Dedupe and limits.** The idempotency key is
   `sharepoint-folder-reindex:{connection}:{folder_item_id}`, so repeated
   clicks share one job. The job times out after 15 minutes. Above 5,000 and
-  50,000 indexed files under the folder, the Library asks the person to
-  confirm when they click the button.
+  50,000 indexed files under the folder, the request is refused with
+  `409 folder_is_large` until it carries `confirm_large: true`: the Library
+  asks the person when they click the button, the CLI needs `--yes`, and the
+  MCP tool tells the agent to ask the user before it calls again.
 - **Who may ask.** Any reader of the Collection, for a folder the Collection
   already shows, inside its own Scope or Permission Zone, and only when the
   caller can read every Collection the folder's files are routed to. Every

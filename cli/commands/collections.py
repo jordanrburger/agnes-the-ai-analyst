@@ -595,6 +595,7 @@ def reindex_folder(
     path: str = typer.Argument("", help="Folder path inside the SharePoint library, e.g. Projects/Aurora"),
     job: str = typer.Option("", "--job", help="Show (or --wait for) an earlier reindex instead of starting one"),
     wait: bool = typer.Option(False, "--wait", help="Wait until the reindex has finished"),
+    yes: bool = typer.Option(False, "--yes", help="Start even when the folder holds more than 5,000 files"),
     as_json: bool = typer.Option(False, "--json", help="Print the API response as JSON"),
 ):
     """Reindex one SharePoint folder of a collection now, apart from the background sync (any reader of the collection)."""
@@ -604,7 +605,7 @@ def reindex_folder(
         raise typer.Exit(2)
     try:
         if not job:
-            queued = api_post_json(base, {"path": path})
+            queued = api_post_json(base, {"path": path, "confirm_large": yes})
             job = queued["job_id"]
             if not as_json:
                 typer.echo(f"reindex queued: {job}  about {queued['files_in_folder']:,} file(s) in {path}")
@@ -616,6 +617,14 @@ def reindex_folder(
             time.sleep(_REINDEX_POLL_S)
             status = api_get_json(f"{base}/{encode_segment(job)}")
     except V2ClientError as exc:
+        body = exc.body if isinstance(exc.body, dict) else {}
+        if exc.status_code == 409 and body.get("error") == "folder_is_large":
+            typer.echo(
+                f"{body['path']} holds about {body['files_in_folder']:,} files. "
+                f"{_REINDEX_SIZE_NOTES[body['size_level']]} Nothing was started; add --yes to start it anyway.",
+                err=True,
+            )
+            raise typer.Exit(1) from None
         typer.echo(str(exc), err=True)
         if "folder_not_reindexable" in str(exc):
             typer.echo(

@@ -2566,7 +2566,6 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "collections_search": "collection.search",
     "collection_file_read": "collection.file_preview",
     "collection_folder_reindex": "collection.folder_reindex_requested",
-    "collection_folder_reindex_status": "exempt:ui_support",
     "knowledge_search": "knowledge.search",
     "glossary_search": "exempt:ui_support",
     "glossary_get": "exempt:ui_support",
