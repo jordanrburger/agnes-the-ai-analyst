@@ -28,6 +28,10 @@ const topWindow = { location: { assign: (u) => topAssigned.push(u) } };
 global.top = FRAMED ? topWindow : global;
 global.parent = { postMessage: (m, o) => posted.push({ m, o }) };
 global.HTMLFormElement = class {};
+const fetched = [];
+global.fetch = (input, init) => { fetched.push(input); return Promise.resolve({ ok: !String(input).includes('fail') }); };
+const store = {};
+global.sessionStorage = { getItem: (k) => store[k] || null, setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } };
 global.getComputedStyle = () => ({ display: 'block', visibility: 'visible' });
 const openPopups = [];
 global.document = {
@@ -76,6 +80,7 @@ def _run(
     here: str = "http://agnes.test/admin/store/submissions/s1?embedded=1",
     framed: bool = True,
     referrer: str = "",
+    before: str = "",
 ) -> dict:
     node = shutil.which("node")
     if not node:
@@ -84,7 +89,7 @@ def _run(
         f"const HERE = {json.dumps(here)}; const FRAMED = {json.dumps(framed)};"
         f" const REFERRER = {json.dumps(referrer)}; const CONFIG = {json.dumps({'pane': _PANE})};"
     )
-    script = prelude + _HARNESS + _script() + "\n" + body + "\nconsole.log(JSON.stringify(out));"
+    script = prelude + _HARNESS + before + "\n" + _script() + "\n" + body + "\nconsole.log(JSON.stringify(out));"
     proc = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30, check=False)
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout.strip().splitlines()[-1])
@@ -195,3 +200,27 @@ def test_without_a_deep_link_the_page_keeps_its_own_scroll():
         here="http://agnes.test/artifacts/a1?embedded=1",
     )
     assert out["calls"] == 0
+
+
+def test_a_successful_save_inside_the_page_tells_the_inbox_to_refresh():
+    out = _run(
+        "(async () => {"
+        "await window.fetch('/api/x', { method: 'POST' });"
+        "await window.fetch('/api/fail', { method: 'POST' });"
+        "await window.fetch('/api/y');"
+        "await window.fetch('https://elsewhere.test/api', { method: 'POST' });"
+        "await new Promise((r) => setTimeout(r, 0));"
+        "out.changed = posted.filter((p) => p.m.type === 'agnes:embedded-changed').length;"
+        "console.log(JSON.stringify(out)); })();"
+        "out.pending = true;"
+    )
+    assert out.get("changed") == 1
+
+
+def test_a_form_post_is_reported_after_the_page_reloads():
+    out = _run(
+        "out.flag = sessionStorage.getItem('agnes:embedded-changed');"
+        "out.changed = posted.filter((p) => p.m.type === 'agnes:embedded-changed').length;",
+        before="sessionStorage.setItem('agnes:embedded-changed', '1');",
+    )
+    assert out == {"flag": None, "changed": 1}
