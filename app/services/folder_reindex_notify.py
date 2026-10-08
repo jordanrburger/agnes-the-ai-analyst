@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
-from connectors.sharepoint.folder_reindex import ReindexFailure
+from connectors.sharepoint.folder_reindex import FOLDER_REINDEX_JOB_KIND, ReindexFailure
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +27,37 @@ def _counts_text(result: dict[str, Any]) -> str:
     )
 
 
+def _title(folder: str, result: dict[str, Any] | None) -> str:
+    if result is None:
+        return f"Reindexing “{folder}” failed"
+    failed = int(result.get("files_failed") or 0)
+    if failed:
+        return f"Folder “{folder}” reindexed, {failed} file(s) could not be read"
+    return f"Folder “{folder}” is up to date"
+
+
+def _failure_of(error: str) -> ReindexFailure | None:
+    return ReindexFailure(error) if error in {failure.value for failure in ReindexFailure} else None
+
+
+def notify_folder_reindex_job(job_id: str, kind: str, *, result: dict[str, Any] | None, error: str | None) -> None:
+    if kind != FOLDER_REINDEX_JOB_KIND:
+        return
+    try:
+        from src.repositories import jobs_repo
+
+        payload = (jobs_repo().get(job_id) or {}).get("payload_json")
+    except Exception:
+        logger.warning("could not read folder reindex job %s to notify about it (non-fatal)", job_id, exc_info=True)
+        return
+    if not isinstance(payload, dict) or not payload.get("notify_user_id"):
+        return
+    if error is None:
+        notify_folder_reindex_finished(payload, result=result or {}, failure=None)
+    else:
+        notify_folder_reindex_finished(payload, result=None, failure=_failure_of(error))
+
+
 def notify_folder_reindex_finished(
     payload: dict[str, Any], *, result: dict[str, Any] | None, failure: ReindexFailure | None
 ) -> None:
@@ -37,13 +68,12 @@ def notify_folder_reindex_finished(
         user_id = str(payload["notify_user_id"])
         folder = str(payload["rel_path"])
         collection = file_corpora_repo().get(str(payload["collection_id"])) or {}
-        succeeded = result is not None
         publish_notification(
             user_id,
             {
                 "kind": FOLDER_REINDEX_NOTIFICATION_KIND,
-                "title": f"Folder “{folder}” is up to date" if succeeded else f"Reindexing “{folder}” failed",
-                "body": _counts_text(result) if succeeded else _FAILURE_TEXT[failure],
+                "title": _title(folder, result),
+                "body": _counts_text(result) if result is not None else _FAILURE_TEXT[failure],
                 "url": f"/library/{quote(str(collection.get('slug') or ''))}?q={quote(folder)}",
                 "event_key": f"folder_reindex:{payload['folder_item_id']}:{datetime.now(UTC).isoformat()}",
                 "target_type": "collection",

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from app.services import folder_reindex_notify as notify
-from connectors.sharepoint.folder_reindex import FolderReindexFailed, ReindexFailure
+from connectors.sharepoint.folder_reindex import FOLDER_REINDEX_JOB_KIND, ReindexFailure
 
 PAYLOAD = {
     "collection_id": "col1",
@@ -59,42 +59,55 @@ def test_a_notification_that_cannot_be_sent_never_fails_the_job(monkeypatch):
     notify.notify_folder_reindex_finished(PAYLOAD, result={}, failure=None)
 
 
+def test_a_reindex_with_failed_files_does_not_claim_the_folder_is_up_to_date(published):
+    result = {"files_indexed": 2, "files_removed": 0, "files_unchanged": 5, "files_failed": 3}
+
+    notify.notify_folder_reindex_finished(PAYLOAD, result=result, failure=None)
+
+    ((_user, payload),) = published
+    assert payload["title"] == "Folder “Projects/Aurora Data” reindexed, 3 file(s) could not be read"
+
+
 @pytest.fixture
-def handler(monkeypatch):
+def job_rows(monkeypatch):
+    rows: dict = {}
+
+    class _Jobs:
+        def get(self, job_id):
+            return rows.get(job_id)
+
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: _Jobs())
+    return rows
+
+
+@pytest.fixture
+def finished(monkeypatch):
     calls: list = []
-    monkeypatch.setattr("app.instance_config.feature_enabled", lambda *a, **k: True)
     monkeypatch.setattr(
-        "app.services.folder_reindex_notify.notify_folder_reindex_finished",
-        lambda payload, *, result, failure: calls.append((result, failure)),
+        notify, "notify_folder_reindex_finished", lambda payload, *, result, failure: calls.append((result, failure))
     )
-    from app.worker import kinds
-
-    return kinds._run_sharepoint_folder_reindex, calls
-
-
-def test_the_worker_notifies_on_success(handler, monkeypatch):
-    run, calls = handler
-    monkeypatch.setattr(
-        "connectors.sharepoint.folder_reindex.run_folder_reindex", lambda payload, *, can_access: {"ok": 1}
-    )
-    assert run(PAYLOAD) == {"ok": 1}
-    assert calls == [({"ok": 1}, None)]
+    return calls
 
 
 @pytest.mark.parametrize(
     ("error", "failure"),
-    [(FolderReindexFailed(ReindexFailure.FOLDER_MOVED), ReindexFailure.FOLDER_MOVED), (RuntimeError("x"), None)],
+    [(None, None), ("folder_moved", ReindexFailure.FOLDER_MOVED), ("lease expired after max attempts", None)],
 )
-def test_the_worker_notifies_on_failure_and_still_fails_the_job(handler, monkeypatch, error, failure):
-    run, calls = handler
+def test_a_finished_job_notifies_with_its_result_or_its_reason(job_rows, finished, error, failure):
+    job_rows["job_1"] = {"payload_json": PAYLOAD}
 
-    def _raise(payload, *, can_access):
-        raise error
+    notify.notify_folder_reindex_job("job_1", FOLDER_REINDEX_JOB_KIND, result={"ok": 1}, error=error)
 
-    monkeypatch.setattr("connectors.sharepoint.folder_reindex.run_folder_reindex", _raise)
-    with pytest.raises(type(error)):
-        run(PAYLOAD)
-    assert calls == [(None, failure)]
+    assert finished == [({"ok": 1}, None)] if error is None else [(None, failure)]
+
+
+def test_another_kind_or_a_job_without_a_requester_is_not_notified(job_rows, finished):
+    job_rows["job_1"] = {"payload_json": {**PAYLOAD, "notify_user_id": None}}
+
+    notify.notify_folder_reindex_job("job_1", "corpus-extraction", result={}, error=None)
+    notify.notify_folder_reindex_job("job_1", FOLDER_REINDEX_JOB_KIND, result={}, error=None)
+
+    assert finished == []
 
 
 def test_the_inbox_names_why_the_reader_got_it():

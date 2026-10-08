@@ -591,7 +591,11 @@ works while the connection's crawl is running, queued or hung.
 - **Notification.** When the job finishes or fails, the person who asked
   (for an agent request, the person driving the agent) gets an inbox
   notification of kind `folder_reindex` with the counts or a plain reason,
-  linking back to the folder in the Library.
+  linking back to the folder in the Library. The worker sends it only once
+  the job row is final (`done`, or `failed` with no retry left, including a
+  job the lease reaper finalizes), never for an attempt that will be
+  retried. A request deduplicated onto a running job does not add its
+  caller: the notice goes to whoever started the job.
 
 ## 6. Optional LLM stages (each a cost switch, default off)
 

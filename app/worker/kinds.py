@@ -1946,28 +1946,17 @@ def _run_sharepoint_folder_reindex(payload: dict) -> dict:
         raise RuntimeError("sharepoint-folder-reindex: sharepoint.enabled is false — refusing to run")
 
     from app.auth.access import can_access_collection
-    from app.services.folder_reindex_notify import notify_folder_reindex_finished
-    from connectors.sharepoint.folder_reindex import FolderReindexFailed, run_folder_reindex
+    from connectors.sharepoint.folder_reindex import run_folder_reindex
     from src.agent_scope_intersection import resolve_agent_authority
 
     agent_id = payload.get("requested_by_agent")
-    allowed = resolve_agent_authority(str(agent_id)).get("collection", frozenset()) if agent_id else frozenset()
-
-    def can_access(collection_id: str) -> bool:
-        if agent_id:
-            return collection_id in allowed
-        return can_access_collection(str(payload["requested_by"]), collection_id)
-
-    try:
-        result = run_folder_reindex(payload, can_access=can_access)
-    except FolderReindexFailed as exc:
-        notify_folder_reindex_finished(payload, result=None, failure=exc.failure)
-        raise
-    except Exception:
-        notify_folder_reindex_finished(payload, result=None, failure=None)
-        raise
-    notify_folder_reindex_finished(payload, result=result, failure=None)
-    return result
+    if agent_id:
+        allowed = resolve_agent_authority(str(agent_id)).get("collection", frozenset())
+        return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed)
+    requested_by = str(payload["requested_by"])
+    return run_folder_reindex(
+        payload, can_access=lambda collection_id: can_access_collection(requested_by, collection_id)
+    )
 
 
 def _run_sharepoint_acl_sync(payload: dict) -> dict:
