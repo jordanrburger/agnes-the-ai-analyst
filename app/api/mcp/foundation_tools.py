@@ -38,6 +38,7 @@ from app.auth.public_url import pinned_public_base_url
 from src.mcp_tooling import (
     compact_graph_result,
     compact_listing,
+    compact_nested_lists,
     compact_search_results,
     ensure_output_size,
     ensure_query_output_size,
@@ -1192,18 +1193,6 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
-#: Every ``admin_*`` foundation tool — derived from the canonical list rather
-#: than written out again, so a NEW admin tool is hidden from non-admins the
-#: day it lands instead of leaking until someone remembers a second constant.
-#: Deriving from ``FOUNDATION_TOOL_NAMES`` (not from the live ``tools/list``
-#: by prefix) is also what keeps a passthrough tool an admin happens to expose
-#: as ``admin_something`` out of the hide-set: it is not a foundation tool, and
-#: its visibility is the passthrough grant filter's business.
-#:
-#: Scope note: this is the ``admin_*`` PREFIX family, not every admin-gated
-#: foundation tool. Some admin-gated tools deliberately branch on the caller's
-#: authority rather than refusing (``apply_semantic_model`` queues a non-admin's
-#: change for moderation), so "admin-gated" is not by itself a reason to hide.
 #: The `fact_*` tool names the 2026-09-22 vocabulary alignment retired, mapped
 #: to what replaced them. They stay REGISTERED — an LLM in a long-lived agent
 #: sandbox, a stored agent instruction, or a third-party MCP client may still
@@ -1225,7 +1214,40 @@ RETIRED_TOOL_NAMES: frozenset[str] = frozenset(RETIRED_TOOL_ALIASES)
 _RESERVED_TOOL_NAMES: frozenset[str] = frozenset(FOUNDATION_TOOL_NAMES) | RETIRED_TOOL_NAMES
 
 
-ADMIN_TOOL_NAMES: frozenset[str] = frozenset(n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_"))
+ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "activity",
+        "content_system_import_examples",
+        "contribute_skill",
+        "delete_contributed_skill",
+        "list_contributed_skills",
+        "design_system_import_examples",
+        "issue_queue_list",
+        "issue_resolve",
+        "issue_unlink_external",
+        "semantic_model_coverage",
+        "semantic_layer_health",
+        "semantic_model_coverage_tag",
+        "semantic_model_coverage_untag",
+        "mute_semantic_check",
+        "semantic_mutes_list",
+        "unmute_semantic_check",
+        "semantic_feedback_list",
+        "semantic_feedback_resolve",
+        "semantic_model_detach",
+        "semantic_model_reattach",
+        "semantic_model_link_package",
+        "semantic_model_unlink_package",
+        "semantic_source_list",
+        "semantic_source_add",
+        "semantic_source_remove",
+        "semantic_source_sync",
+    }
+)
+
+ADMIN_TOOL_NAMES: frozenset[str] = frozenset(
+    {n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_")} | ADMIN_GATED_TOOL_NAMES
+)
 
 CHAT_SESSION_TOOL_NAMES: frozenset[str] = frozenset({"remember"})
 
@@ -1587,11 +1609,27 @@ def register_foundation_tools(
         ``slug``, ``description`` and ``source``
         (``{type, type_label, connection_name, paths, label}`` or ``null``).
         Use ``collection_get`` for the files in one collection.
+
+        A mirror's ``source.paths`` can name hundreds of folders; when the
+        response would exceed the tool output budget, each such list is cut
+        to a prefix and ``truncated_lists`` says what was kept of how many.
+        Every collection is always listed.
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/collections", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
-            return r.json()
+            result = r.json()
+        return compact_nested_lists(
+            result,
+            "collections_list",
+            walk=("items",),
+            trim=("paths",),
+            next_step=(
+                "Every file of a mirror stays reachable: list a folder's files with "
+                "`collection_get(collection_id=..., q=<folder name>)`, or search inside them with "
+                "`collections_search(path_prefix=<folder>)`."
+            ),
+        )
 
     @tool(read_only=True)
     async def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str = "") -> dict:
@@ -1614,6 +1652,10 @@ def register_foundation_tools(
         very last page even though that page was itself compacted).
         ``files_limit`` and ``files_offset`` say exactly what page you just
         saw.
+
+        A mirror's ``source.paths`` can name hundreds of folders. It never
+        crowds out the file page: past half the tool output budget it is cut
+        to a prefix, and ``truncated_lists`` says what was kept of how many.
 
         ``q`` filters files by a case-insensitive SUBSTRING match over the
         filename OR path — this is NOT the whole-word content search
@@ -1682,6 +1724,7 @@ def register_foundation_tools(
             ),
             next_step="lower `limit`, or narrow with `q`.",
             item_noun="file",
+            trim=("paths",),
         )
         # The offset to continue from, accounting for whatever ACTUALLY came
         # back in `files` — whether it is shorter than `limit` because the
@@ -2489,16 +2532,16 @@ def register_foundation_tools(
     @_with_paid_fetch_guidance
     async def wallet_paid_fetch(
         url: str,
-        max_amount_usd: str,
         purpose: str,
         expected_deliverable: str,
+        max_amount_usd: str = "",
         method: str = "GET",
         body: str = "",
         headers: dict[str, str] | None = None,
         idempotency_key: str = "",
         quote_only: bool = False,
     ) -> dict:
-        """Fetch an HTTPS URL and pay its x402 price (HTTP 402) in USDC from the company Agent Wallet, within this agent run's Spending Mandate; the mandate is the approval, there is no prompt. Quote first with quote_only true. A refusal code means pick another path. Retry with the same idempotency_key, never re-buy.
+        """Fetch an HTTPS URL and pay its x402 price (HTTP 402) in USDC from the company Agent Wallet, within this agent run's Spending Mandate; the mandate is the approval, there is no prompt. Quote first with quote_only true. A refusal code means pick another path. Retry with the same idempotency_key, never re-buy; only a confirmed `purchase_released` (released before payment) allows a new key.
 
         {PAID_FETCH_GUIDANCE}
 
@@ -2518,7 +2561,7 @@ def register_foundation_tools(
 
         Args:
             url: HTTPS URL to fetch.
-            max_amount_usd: Most you will pay for this request, e.g. "0.25".
+            max_amount_usd: Most you will pay for this request, e.g. "0.25". Required to buy; a quote_only call may omit it.
             purpose: An honest explanation of how this purchase contributes to the mandate's task; call wallet_status first to read the task.
             expected_deliverable: What the response should contain.
             method: HTTP method, default GET.
@@ -2553,7 +2596,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def wallet_status() -> dict:
-        """Show this agent run's Spending Mandate: its task, remaining and outstanding USD, and recent Wallet Purchases with their states. Free; call it before buying to check what you can still spend.
+        """Show this agent run's Spending Mandate: its task, remaining and outstanding USD, recent Wallet Purchases with their states, and the wallet's network with `funds` real (mainnet, real money) or test. Free; call it before buying to check what you can still spend.
 
         Works only inside an agent run; any other caller is refused with
         `wallet_requires_agent`.
@@ -2626,7 +2669,7 @@ def register_foundation_tools(
         idempotency_key: str = "",
         quote_only: bool = False,
     ) -> dict:
-        """Buy prepaid Purchased Access to a reviewed Merchant's tools (release one: adapter `apify`) from the company Agent Wallet, within this agent run's Spending Mandate; the mandate is the approval, there is no prompt. The credential stays in Agnes and is never shown. Quote first with quote_only true. Retry with the same idempotency_key, never re-buy.
+        """Buy prepaid Purchased Access to a reviewed Merchant's tools (release one: adapter `apify`) from the company Agent Wallet, within this agent run's Spending Mandate; the mandate is the approval, there is no prompt. The credential stays in Agnes and is never shown. Quote first with quote_only true. Retry with the same idempotency_key, never re-buy; only a retry whose `purchase_state` is `released` (released before payment) allows a new key.
 
         Once bought, call the Merchant's tools (`apify_search_actors`,
         `apify_call_actor`, ...) directly; Agnes picks the access. Works only
@@ -7297,23 +7340,31 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True, title="List Your Notifications")
-    async def notifications_list(unread: bool = False, limit: int = 50, before: str | None = None) -> dict:
-        """List your own notification inbox, newest first.
+    async def notifications_list(
+        unread: bool = False, limit: int = 50, before: str | None = None, section: str | None = None
+    ) -> dict:
+        """List your own notification inbox, most recent activity first.
 
         Each item says what happened (``title``, ``body``), why you got it
         (``reason``) and where to act (``url``). ``target_type``/``target_id``
         name the record it is about, so you can act through the matching
         tool (e.g. ``artifact_access_request_decide`` for
         ``target_type="artifact_access_request"``). Reading an item resolves
-        nothing; mark it read with ``notification_mark_read``.
+        nothing; mark it read with ``notification_mark_read``. ``resolved_at``
+        is set once the work behind it was handled, by you or someone else:
+        there is nothing left to do for that item. ``needs_you`` is true while
+        the item still asks you to do something; start there.
 
         Args:
-            unread: Only unread items.
+            unread: Only unread items that are not yet handled.
             limit:  At most this many items (1-200).
             before: The ``next_cursor`` of the previous page, to read older items.
+            section: ``"needs_you"`` for work still waiting on you, ``"updates"``
+                for everything else; omit for both.
 
         Returns ``{"items": [{"id", "kind", "title", "body", "url", "reason",
-        "target_type", "target_id", "created_at", "read_at"}], "next_cursor"}``.
+        "target_type", "target_id", "created_at", "read_at", "resolved_at",
+        "needs_you"}], "next_cursor"}``.
         Needs your own credential: an agent profile's token is refused.
         Mirrors ``GET /api/notifications`` and ``agnes notifications list``.
         """
@@ -7322,29 +7373,41 @@ def register_foundation_tools(
             params["unread"] = "true"
         if before:
             params["before"] = before
+        if section:
+            params["section"] = section
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/notifications", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
     @tool(read_only=False, idempotent=True, title="Mark Notifications Read")
-    async def notification_mark_read(notification_id: str | None = None, all: bool = False) -> dict:
+    async def notification_mark_read(
+        notification_id: str | None = None, all: bool = False, section: str | None = None
+    ) -> dict:
         """Mark one of your notifications, or all of them, as read.
 
         Args:
             notification_id: The item's ``id`` from ``notifications_list``.
             all:             Mark every notification you have now as read;
                              items arriving meanwhile stay unread.
+            section:         With ``all``: ``"needs_you"`` or ``"updates"`` to
+                             mark only that part of the inbox.
 
-        Give exactly one of the two. Returns ``{"id", "read"}`` or
+        Give exactly one of the first two. Returns ``{"id", "read"}`` or
         ``{"marked": n}``. Mirrors ``POST /api/notifications/{id}/read``,
         ``POST /api/notifications/read-all`` and ``agnes notifications read``.
         """
         if all == bool(notification_id):
             raise ValueError("give either notification_id or all=true")
-        path = "/api/notifications/read-all" if all else f"/api/notifications/{_path_segment(notification_id or '')}/read"
+        if section and not all:
+            raise ValueError("section goes with all=true")
+        path = (
+            "/api/notifications/read-all" if all else f"/api/notifications/{_path_segment(notification_id or '')}/read"
+        )
         async with httpx.AsyncClient() as c:
-            r = await c.post(f"{base_url}{path}", headers=headers_fn(), timeout=30)
+            r = await c.post(
+                f"{base_url}{path}", params={"section": section} if section else None, headers=headers_fn(), timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -7452,7 +7515,7 @@ def register_foundation_tools(
 
         The app is created empty. Seed it before deploying: clone the repo with
         `data_app_git_credential`, copy the baked scaffold from
-        `/work/scaffolds/nodejs-dashboard/`, push to `main`, then
+        `scaffolds/nodejs-dashboard/` inside the `agnes-data-apps-extras` skill directory, push to `main`, then
         `data_app_create_draft` and `data_app_deploy(draft_slug, mode="dev")`
         — every dev deploy needs a draft, the very first included
         (`dev_requires_draft` otherwise). A prod deploy of a brand-new app
@@ -8911,7 +8974,7 @@ def register_foundation_tools(
         ``/export/markdown``), discuss it, then send ONE document comment —
         Markdown, up to 200 KB, and it may carry the complete suggested
         text. The author folds comments into a new version and marks them
-        addressed. Refused (409) once the artifact is ``status == "final"``.
+        addressed. Refused once the artifact is in the trash.
 
         Without ``quote`` this is a DOCUMENT comment. With ``quote`` it is a
         PASSAGE comment anchored W3C-``TextQuoteSelector`` style: ``quote``
@@ -10311,7 +10374,7 @@ def register_foundation_tools(
         """Reply to an existing comment thread (passage or document).
 
         Read the thread first (``artifact_comments``). Refused once the
-        artifact is ``status == "final"``.
+        artifact is in the trash.
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.
@@ -10840,10 +10903,14 @@ def register_foundation_tools(
     @tool(read_only=True)
     async def tool_docs(tool_name: str) -> dict:
         """Return the full reference documentation (docstring) for one registered MCP tool — arguments, return shape, and usage tips beyond the short description shown in the tool list."""
+        from app.api.mcp.tools_generator import current_admin_hidden_tool_names
+
+        hidden_names = current_admin_hidden_tool_names()
         doc = TOOL_DOCS.get(tool_name)
-        if doc is None:
-            known = ", ".join(sorted(TOOL_DOCS))
-            raise ValueError(f"Unknown tool {tool_name!r}. Valid tool names: {known}")
+        if doc is None or tool_name in hidden_names:
+            known = ", ".join(sorted(set(TOOL_DOCS) - hidden_names))
+            requested_name = "" if tool_name in hidden_names else f" {tool_name!r}"
+            raise ValueError(f"Unknown tool{requested_name}. Valid tool names: {known}")
         return {"tool": tool_name, "docs": doc}
 
     for _old_name, _new_name in RETIRED_TOOL_ALIASES.items():

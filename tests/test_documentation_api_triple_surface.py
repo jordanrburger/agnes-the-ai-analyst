@@ -1357,6 +1357,27 @@ _EXEMPT: dict[str, str] = {
         "a scriptable task; and it SPENDS MONEY per conversation, so an agent "
         "must not hold that lever"
     ),
+    "/api/admin/session-analysis/prompt-disclosure": (
+        "admin-console read behind /admin/session-analysis (TEAG-37): the "
+        "current extraction system prompt and the four closed vocabularies, "
+        "read straight from in-process constants. Same reasoning as /status "
+        "above -- it reports what the page is about to run, not a scriptable "
+        "task, and holds no conversation content"
+    ),
+    "/api/admin/session-analysis/facets/{source}/{thread_id}/extraction": (
+        "admin-console read behind /admin/session-analysis (TEAG-37): "
+        "reconstructs one conversation's clipped transcript for the audit "
+        "detail panel. Same reasoning as /facets above -- not a scriptable "
+        "analyst task, and an agent must not hold a lever that reads other "
+        "users' conversation transcripts one thread at a time"
+    ),
+    "/api/admin/session-analysis/facets/{source}/{thread_id}/reextract": (
+        "admin-console operator action behind /admin/session-analysis "
+        "(TEAG-37): re-runs extraction for ONE row whose prompt version has "
+        "gone stale. Same reasoning as /run above -- the impatience button "
+        "for a single row, not a scriptable task; and it SPENDS MONEY per "
+        "call, so an agent must not hold that lever"
+    ),
     "/api/admin/session-analysis/topics": (
         "admin-console read behind /admin/session-analysis: the topic mix for "
         "the active clustering run, same posture as "
@@ -1794,6 +1815,24 @@ _EXEMPT: dict[str, str] = {
         "admin sso unlink`, deliberately never MCP-exposed: unlinking "
         "re-opens first-login email attach for that user (an auth-trust "
         "mutation), and is admin recovery tooling, not analyst tooling"
+    ),
+    "/api/setup-advanced": (
+        "web-page-only read backing the /setup-advanced SPA migration (#3132) — "
+        "shipped reference text with the instance brand and workspace folder "
+        "name filled in; the guide is for people reading a page, so it has no "
+        "CLI or MCP surface"
+    ),
+    "/api/store/guardrails": (
+        "web-page-only read backing the /store/examples SPA migration — the "
+        "content guardrail's thresholds only explain a rejected submission, "
+        "and the upload paths that enforce them already report each floor in "
+        "their error detail to the CLI and MCP callers"
+    ),
+    "/api/marketplace/format-guide": (
+        "web-page-only read backing the /marketplace/format-guide SPA "
+        "migration (issue #3132) — it serves docs/curated-marketplace-format.md, "
+        "a marketplace author's reference that ships in the repository and "
+        "the image; no analyst workflow reads it from the CLI or an agent"
     ),
     "/api/me/connections": (
         "web-page-only read backing the /me/connections SPA migration — the "
@@ -2428,6 +2467,7 @@ _EXEMPT: dict[str, str] = {
         "page render. A CLI/MCP surface would expose nothing `agnes admin` "
         "cannot already reach per-queue."
     ),
+    "/api/mcp-connect": _MCP_CONNECT_REASON,
     "/api/mcp-connect/token": _MCP_CONNECT_REASON,
     "/api/admin/source-connections/{connection_id}": _SOURCE_CONNECTIONS_CRUD_REASON,
     "/api/admin/source-connections/{connection_id}/secret": _SOURCE_CONNECTIONS_CRUD_REASON,
@@ -2664,6 +2704,13 @@ _EXEMPT: dict[str, str] = {
         "scheduler-driven sweep renewing Graph drive subscriptions before they expire — "
         "admin/scheduler maintenance op, mirrors the extraction/run-due exemption above; "
         "no analyst CLI/MCP analogue"
+    ),
+    "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}": (
+        "signed, login-free download of a reporter's file, followed from the support "
+        "tracker by someone with no account here. The URL is minted only by the "
+        "outbound comment sender; no analyst CLI/MCP analogue, since a signed-in "
+        "reporter already reads the same file through GET "
+        "/api/issues/{issue_id}/uploads/{upload_id}"
     ),
     "/api/support/changes": (
         "inbound receiver for the configured external support tracker — the tracker "

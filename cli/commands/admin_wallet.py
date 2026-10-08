@@ -20,7 +20,9 @@ admin_wallet_app = typer.Typer(
 admin_wallet_key_app = typer.Typer(help="The wallet's operating private key", no_args_is_help=True)
 admin_wallet_rpc_app = typer.Typer(help="The chain RPC URL", no_args_is_help=True)
 admin_wallet_app.add_typer(admin_wallet_key_app, name="key")
-admin_wallet_allowance_app = typer.Typer(help="Per-user Spending Allowances", no_args_is_help=True)
+admin_wallet_allowance_app = typer.Typer(
+    help="Per-user Spending Allowances. On the web: /wallet/allowances", no_args_is_help=True
+)
 admin_wallet_app.add_typer(admin_wallet_rpc_app, name="rpc")
 admin_wallet_app.add_typer(admin_wallet_allowance_app, name="allowance")
 admin_wallet_merchant_app = typer.Typer(help="Block, promote or reset a Merchant", no_args_is_help=True)

@@ -92,6 +92,8 @@ export const Default: Story = {}
 
 export const WithTableOfContents: Story = { args: { toc: true } }
 
+export const Cards: Story = { args: { toc: true, layout: 'cards' } }
+
 export const WithSiblingNavAndFooter: Story = {
   args: {
     toc: true,

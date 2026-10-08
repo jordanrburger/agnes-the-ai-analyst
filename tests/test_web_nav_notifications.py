@@ -5,6 +5,15 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _counts(needs_you: int, needs_you_new: int, updates_unread: int) -> dict:
+    return {
+        "unread": needs_you_new + updates_unread,
+        "needs_you": needs_you,
+        "needs_you_new": needs_you_new,
+        "updates_unread": updates_unread,
+    }
+
+
 def test_the_rail_shows_the_bell_with_a_capped_badge_only_on_postgres(seeded_app, monkeypatch):
     import app.web.router as router_mod
 
@@ -12,14 +21,14 @@ def test_the_rail_shows_the_bell_with_a_capped_badge_only_on_postgres(seeded_app
     headers = _auth(seeded_app["analyst_token"])
 
     monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
-    monkeypatch.setattr(router_mod, "_notifications_unread_count", lambda user: 12)
+    monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(12, 2, 0))
     on = client.get("/dashboard", headers=headers)
     assert on.status_code == 200
     assert 'id="nav-notifications"' in on.text and 'href="/notifications"' in on.text
-    assert 'aria-label="Notifications — 12 unread"' in on.text
+    assert 'aria-label="Notifications — 12 need you, 2 new"' in on.text
     assert '<span class="rail-i-attn" data-rail-badge="notifications" aria-hidden="true">9+</span>' in on.text
 
-    monkeypatch.setattr(router_mod, "_notifications_unread_count", lambda user: 0)
+    monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(0, 0, 0))
     quiet = client.get("/dashboard", headers=headers)
     assert 'id="nav-notifications"' in quiet.text
     assert 'aria-label="Notifications"' in quiet.text
@@ -35,17 +44,29 @@ def test_the_duckdb_backend_hides_the_bell(seeded_app, duckdb_backend_pinned):
     assert 'id="nav-notifications"' not in resp.text
 
 
-def test_the_unread_count_is_zero_when_the_read_fails(monkeypatch):
+def test_the_bell_is_empty_when_the_read_fails(monkeypatch):
     import app.web.router as router_mod
 
     class _Boom:
-        def unread_count(self, user_id):
+        def counts(self, user_id, kinds):
             raise RuntimeError("pool exhausted")
 
     monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
     monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Boom())
-    assert router_mod._notifications_unread_count({"id": "u1"}) == 0
-    assert router_mod._notifications_unread_count(None) == 0
+    assert router_mod._notifications_bell({"id": "u1"})["needs_you"] == 0
+    assert router_mod._notifications_bell({"id": "u1"})["label"] == "Notifications"
+    assert router_mod._notifications_bell(None)["label"] == "Notifications"
+
+
+def test_seen_work_shows_a_grey_number_and_unread_updates_a_dot(seeded_app, monkeypatch):
+    import app.web.router as router_mod
+
+    monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
+    monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(3, 0, 2))
+    page = seeded_app["client"].get("/dashboard", headers=_auth(seeded_app["analyst_token"])).text
+    assert '<span class="rail-i-attn is-quiet" data-rail-badge="notifications" aria-hidden="true">3</span>' in page
+    assert 'data-rail-dot="notifications"' in page
+    assert 'aria-label="Notifications — 3 need you, 2 unread updates"' in page
 
 
 def test_the_page_renders_on_the_duckdb_backend_and_its_api_fails_clean(seeded_app, duckdb_backend_pinned):
@@ -71,14 +92,14 @@ def test_the_spa_shell_reads_the_unread_count_off_the_event_loop(seeded_app, mon
             on_loop.append(True)
         except RuntimeError:
             on_loop.append(False)
-        return 3
+        return _counts(3, 1, 0)
 
     monkeypatch.setitem(spa_mod.GUARDS, "notifications", lambda: True)
     monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
-    monkeypatch.setattr(router_mod, "_notifications_unread_count", count)
+    monkeypatch.setattr("app.notifications.bell_counts", count)
     resp = seeded_app["client"].get("/notifications", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200, resp.text
-    assert 'aria-label="Notifications — 3 unread"' in resp.text
+    assert 'aria-label="Notifications — 3 need you, 1 new"' in resp.text
     assert on_loop and not any(on_loop)
 
 
@@ -86,16 +107,16 @@ def test_the_bell_sits_in_the_account_row_between_the_name_and_help(seeded_app, 
     import app.web.router as router_mod
 
     monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
-    monkeypatch.setattr(router_mod, "_notifications_unread_count", lambda user: 3)
+    monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(3, 1, 0))
     page = seeded_app["client"].get("/dashboard", headers=_auth(seeded_app["analyst_token"])).text
     rail = page.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
     account = rail.split('class="rail-account"', 1)[1]
     assert account.index('id="userMenu"') < account.index('id="nav-notifications"') < account.index('id="railHelpMenu"')
     assert "nav-notifications" not in rail.split('class="rail-foot"', 1)[0], "the bell is not a row in the main list"
     assert 'class="rail-collapse-toggle has-unread"' in rail, "the closed phone bar shows that something is unread"
-    assert 'aria-label="Menu — unread notifications"' in rail, "screen readers hear the dot too"
+    assert 'aria-label="Menu — new notifications"' in rail, "screen readers hear the dot too"
 
-    monkeypatch.setattr(router_mod, "_notifications_unread_count", lambda user: 0)
+    monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(3, 0, 0))
     quiet = seeded_app["client"].get("/dashboard", headers=_auth(seeded_app["analyst_token"])).text
     assert 'class="rail-collapse-toggle has-unread"' not in quiet
 

@@ -1604,7 +1604,8 @@ The loop:
 Editors always; everyone else who can open the artifact while *Anyone who
 can open it may comment* (`comments_open`) is on; never a caller with no
 Agnes identity (an anonymous public-link reader). Refused once the artifact
-is `final` or in the trash. Both kinds spend the hourly comment counter
+is in the trash; `final` does not close commenting (the author uses
+`comments_open` for that). Both kinds spend the hourly comment counter
 (`max_comments_per_hour`); a passage comment's body is capped at 10 000
 characters, a document comment's at 200 KB. A comment is about the head
 version unless the caller names another live version (required for a
@@ -1819,7 +1820,7 @@ thread; `401 sign_in_required`; `403 view_as_read_only` (an Editor previewing
 as another reader); `403 form_responses_disabled`; `422 form_response_empty`;
 `413 form_response_too_large` (limit `artifacts.limits.form_response_max_bytes`,
 default 32768 bytes). The usual comment gates apply (commenting rights, the
-hourly comment counter, no writes on a `final` or trashed artifact).
+hourly comment counter, no writes on a trashed artifact; `final` still accepts them).
 
 **Reading answers.** `GET /api/artifacts/{id}/comments?origin=form`
 (`agnes artifact comments <id> --origin form`, MCP
@@ -3690,7 +3691,7 @@ agnes artifact show <id> [--version N]
 agnes artifact links <id>            # reader, raw, review, meta, versions, Markdown export
 agnes artifact versions <id>
 agnes artifact diff <id> 3..6 --format unified
-agnes artifact read <id> [--version N] [--source] [--offset N] [--limit N] [--raw] [--json]   # paged document text, fenced as untrusted unless --raw
+agnes artifact read <id> [--version N] [--source] [--offset N] [--limit N] [--raw] [--json]   # paged document text, fenced as untrusted unless --raw; --limit 1-200000
 agnes artifact query <id> <name> [--json]                  # one live-data query's current result
 agnes artifact comments <id|link> [--status open] [--kind document|passage] [--json]
 agnes artifact comments <id|link> --thread <thread_id>     # one comment in full

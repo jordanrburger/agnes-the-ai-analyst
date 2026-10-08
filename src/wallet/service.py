@@ -7,19 +7,21 @@ import json
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, Protocol
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
+from app.coordination import CoordinationUnavailable, coordination
 from app.instance_config import get_value
 from src.net.ssrf_safe_client import SSRFRejected, build_async_client
 from src.wallet import access_adapters
 from src.wallet.access_network import credential_scope
 from src.wallet.chain import ChainUnavailable
-from src.wallet.limits import ReservationSettings, month_bounds
+from src.wallet.limits import ReservationSettings, first_violation, month_bounds, per_purchase_checks
 from src.wallet.merchants import canonical_origin, check_payee, manifest_facts
-from src.wallet.networks import Network, network_for
+from src.wallet.networks import BASE_SEPOLIA, Network, network_for
 from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.signer import SignerMismatch
 from src.wallet.units import atomic_to_usd, usd_to_atomic
@@ -233,15 +235,31 @@ def _adapter_for_url(url: str) -> access_adapters.AccessAdapter | None:
     return next((a for a in access_adapters.ADAPTERS.values() if a.matches_purchase_url(url)), None)
 
 
-def validate_purchase_request(req: PurchaseRequest) -> int:
+def validate_purchase_request(req: PurchaseRequest) -> int | None:
     method = req.method.strip().upper()
     if not method.isalpha():
         raise InvalidPurchaseRequest("method must be an HTTP method name")
     try:
         canonical_origin(req.url)
-        return usd_to_atomic(req.max_amount_usd)
+        return _caller_cap(req)
     except ValueError as exc:
         raise InvalidPurchaseRequest(str(exc)) from None
+
+
+def _caller_cap(req: PurchaseRequest) -> int | None:
+    raw = (req.max_amount_usd or "").strip()
+    if req.quote_only and (not raw or _is_zero(raw)):
+        return None
+    if not raw:
+        raise ValueError("max_amount_usd is required to buy; only a quote_only call may omit it")
+    return usd_to_atomic(raw)
+
+
+def _is_zero(raw: str) -> bool:
+    try:
+        return Decimal(raw) == 0
+    except InvalidOperation:
+        return False
 
 
 def _prepare(req: PurchaseRequest) -> _Prepared:
@@ -301,6 +319,17 @@ def _merchant_view(merchant: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _manifest_refetch_seconds() -> int:
+    return int(get_value("wallet", "manifest_refetch_seconds", default=60))
+
+
+def _claim_manifest_refetch(merchant_id: str, interval_s: int) -> bool:
+    try:
+        return coordination().incr(f"wallet:manifest_refetch:{merchant_id}", ttl_s=interval_s) == 1
+    except CoordinationUnavailable:
+        return False
+
+
 def _reservation_settings() -> ReservationSettings:
     return ReservationSettings(
         duplicate_window_s=int(get_value("wallet", "duplicate_window_seconds", default=600)),
@@ -309,8 +338,31 @@ def _reservation_settings() -> ReservationSettings:
     )
 
 
+def _check_per_purchase_caps(
+    requirement: PaymentRequirement, mandate: dict[str, Any], merchant: dict[str, Any] | None
+) -> None:
+    checks = per_purchase_checks(mandate, merchant, _reservation_settings().max_purchase_atomic)
+    violation = first_violation(requirement.amount, checks)
+    if violation is not None:
+        raise WalletRefused(violation)
+
+
 def _request_timeout() -> float:
     return float(get_value("wallet", "request_timeout_seconds", default=30))
+
+
+def _status_network(wallet: dict[str, Any] | None) -> dict[str, str | None]:
+    key = wallet["network"] if wallet is not None else get_value("wallet", "network", default=BASE_SEPOLIA.key)
+    try:
+        network = network_for(str(key or BASE_SEPOLIA.key))
+    except ValueError:
+        return {"network": None, "network_caip2": None, "network_label": None, "funds": None}
+    return {
+        "network": network.key,
+        "network_caip2": network.caip2,
+        "network_label": network.label,
+        "funds": network.funds,
+    }
 
 
 async def _send(client: httpx.AsyncClient, prepared: _Prepared, payment: tuple[str, str] | None) -> _Response:
@@ -504,9 +556,11 @@ class WalletService:
                 )
             requirement = self._requirement(first, network, max_atomic)
             if req.quote_only and req.kind == "access":
-                return await self._access_quote(repo, requirement, prepared.url)
+                return await self._access_quote(repo, requirement, prepared.url, mandate)
             merchant = await self._known_merchant(repo, spender, requirement, prepared.url, network, started)
+            merchant = await self._refetch_over_published_max(repo, merchant, requirement, network, started)
             if req.quote_only:
+                _check_per_purchase_caps(requirement, mandate, merchant)
                 return PurchaseQuote(
                     amount_usd=atomic_to_usd(requirement.amount),
                     merchant=_merchant_view(merchant),
@@ -579,10 +633,50 @@ class WalletService:
                 repo, client, row, prepared, header, valid_before, _merchant_view(merchant), access
             )
 
-    async def _access_quote(self, repo: Any, requirement: PaymentRequirement, url: str) -> PurchaseQuote:
+    async def _refetch_over_published_max(
+        self,
+        repo: Any,
+        merchant: dict[str, Any],
+        requirement: PaymentRequirement,
+        network: Network,
+        now: datetime,
+    ) -> dict[str, Any]:
+        published_max = merchant.get("published_max_atomic")
+        if published_max is None or requirement.amount <= published_max:
+            return merchant
+        interval_s = _manifest_refetch_seconds()
+        if interval_s <= 0:
+            return merchant
+        fetched_at = merchant.get("manifest_fetched_at")
+        if fetched_at is not None and fetched_at > now - timedelta(seconds=interval_s):
+            return merchant
+        if not await asyncio.to_thread(_claim_manifest_refetch, merchant["id"], interval_s):
+            current = await asyncio.to_thread(repo.get_merchant, merchant["id"])
+            return current or merchant
+        manifest = await asyncio.to_thread(self._fetch_manifest, merchant["origin"])
+        if manifest is None:
+            return merchant
+        facts = manifest_facts(manifest, network)
+        check_payee(requirement, facts)
+        if facts.max_per_call_atomic is None:
+            return merchant
+        await asyncio.to_thread(repo.record_manifest, merchant["id"], manifest, facts, now)
+        return {
+            **merchant,
+            "manifest": manifest,
+            "manifest_fetched_at": now,
+            "display_name": facts.display_name,
+            "operator_claim": facts.operator,
+            "published_max_atomic": facts.max_per_call_atomic,
+        }
+
+    async def _access_quote(
+        self, repo: Any, requirement: PaymentRequirement, url: str, mandate: dict[str, Any]
+    ) -> PurchaseQuote:
         origin = canonical_origin(url)
         if await asyncio.to_thread(repo.origin_blocked, origin):
             raise WalletRefused(Refusal.merchant_blocked)
+        _check_per_purchase_caps(requirement, mandate, None)
         return PurchaseQuote(
             amount_usd=atomic_to_usd(requirement.amount),
             merchant={"id": None, "origin": origin, "pay_to": requirement.pay_to, "display_name": None, "status": None},
@@ -592,13 +686,13 @@ class WalletService:
             resource=requirement.resource or url,
         )
 
-    def _requirement(self, first: _Response, network: Network, max_atomic: int) -> PaymentRequirement:
+    def _requirement(self, first: _Response, network: Network, max_atomic: int | None) -> PaymentRequirement:
         if len(first.headers.get("payment-required", "")) > MAX_PAYMENT_HEADER:
             raise WalletRefused(Refusal.unsupported_terms, "payment terms header is too large")
         if first.truncated:
             raise WalletRefused(Refusal.unsupported_terms, "payment terms body is too large")
         requirement = select_requirement(parse_payment_required(first.headers, first.body or b""), network)
-        if requirement.amount > max_atomic:
+        if max_atomic is not None and requirement.amount > max_atomic:
             raise WalletRefused(Refusal.over_max_amount, f"the merchant asks {atomic_to_usd(requirement.amount)} USD")
         return requirement
 
@@ -666,7 +760,10 @@ class WalletService:
             else:
                 await asyncio.to_thread(repo.mark_refused, row["id"], exc.code)
             raise
-        except (ChainUnavailable, SignerMismatch):
+        except ChainUnavailable:
+            await asyncio.to_thread(repo.mark_released, row["id"], Refusal.chain_unavailable.value)
+            raise
+        except SignerMismatch:
             await asyncio.to_thread(repo.mark_released, row["id"], SIGNING_UNAVAILABLE)
             raise
         header = payment_header(requirement, auth, signature)
@@ -953,13 +1050,22 @@ class WalletService:
     def _status(self, spender: Spender) -> dict[str, Any]:
         repo = self._repo()
         now = self._clock()
+        network = _status_network(repo.get_active_wallet())
         mandate = repo.find_active_mandate(spender.agent_id, spender.session_id, spender.funding_user_id, now)
         if mandate is None:
-            return {"mandate_id": None, "task": None, "remaining_usd": "0", "outstanding_usd": "0", "recent": []}
+            return {
+                **network,
+                "mandate_id": None,
+                "task": None,
+                "remaining_usd": "0",
+                "outstanding_usd": "0",
+                "recent": [],
+            }
         since, until = month_bounds(now) if mandate["period"] == "monthly" else (None, None)
         usage = repo.usage_for(mandate_id=mandate["id"], since=since, until=until)
         remaining = max(mandate["amount_atomic"] - usage.settled - usage.outstanding, 0)
         return {
+            **network,
             "mandate_id": mandate["id"],
             "task": mandate["task"],
             "remaining_usd": atomic_to_usd(remaining),

@@ -503,6 +503,10 @@ def is_internal_table(table_id: str) -> bool:
     return table_id in INTERNAL_TABLES_BY_ID
 
 
+def internal_table_ids() -> tuple[str, ...]:
+    return tuple(INTERNAL_TABLES_BY_ID)
+
+
 # ---------------------------------------------------------------------------
 # RBAC filter resolution
 # ---------------------------------------------------------------------------
@@ -592,7 +596,7 @@ def sample_internal_rows(table: InternalTable, where_clause: str, n: int) -> lis
     ``:token`` in the literal as a bind parameter.
     """
     n = max(1, int(n))
-    sql = f"SELECT * FROM {table.source_table} {where_clause} LIMIT {n}"
+    sql = f"SELECT * FROM {table.source_table} {where_clause} LIMIT {int(n)}"
 
     from src.repositories import use_pg
 

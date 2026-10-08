@@ -1209,6 +1209,8 @@ const current = () => a;
 const deepCopy = (v) => JSON.parse(JSON.stringify(v));
 const runtimeFingerprint = (x) => JSON.stringify(x);
 const saveAgent = () => Promise.resolve(saveOk ? { slug: a.slug } : null);
+const mayEdit = () => true;
+let lastSaveError = null;
 const agentsResolve = RESOLVE;
 (async () => {
   preview = P({ resolveSlug: agentsResolve, sessionKey: () => a.id });
@@ -1249,6 +1251,8 @@ const current = () => a;
 const deepCopy = (v) => JSON.parse(JSON.stringify(v));
 const runtimeFingerprint = (x) => JSON.stringify(x);
 const saveAgent = () => Promise.resolve(saveOk ? { slug: a.slug } : null);
+const mayEdit = () => true;
+let lastSaveError = null;
 const agentsResolve = RESOLVE;
 (async () => {
   const handed = [];

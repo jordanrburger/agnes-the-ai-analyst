@@ -212,7 +212,7 @@ def _make_passthrough_callable(
     props: Dict[str, Dict[str, Any]] = (input_schema or {}).get("properties") or {}
     required = set((input_schema or {}).get("required") or [])
 
-    safe_props = [name for name in props if _safe_ident(name)]
+    safe_props = [name for name in props if _safe_ident(name) and not name.startswith("__")]
     fallback_kwargs = len(safe_props) != len(props)  # any unsafe key → use **kwargs
 
     # NOTE: only the genuine non-identifier case takes the **kwargs wrapper.
@@ -377,14 +377,18 @@ def register_passthrough_tools(
             continue
 
         input_schema = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else None
-        fn = _make_passthrough_callable(
-            source,
-            tool["original_name"],
-            input_schema,
-            caller_id_fn,
-            tool_id=tool["tool_id"],
-            caller_agent_fn=caller_agent_fn,
-        )
+        try:
+            fn = _make_passthrough_callable(
+                source,
+                tool["original_name"],
+                input_schema,
+                caller_id_fn,
+                tool_id=tool["tool_id"],
+                caller_agent_fn=caller_agent_fn,
+            )
+        except Exception:
+            logger.exception("passthrough %s skipped — its input_schema cannot be turned into arguments", exposed)
+            continue
         description = tool.get("description") or f"Passthrough to {source['name']}.{tool['original_name']}"
 
         try:
@@ -430,18 +434,7 @@ def _allowed_passthrough_names(caller: Any, caller_agent_id: Optional[str] = Non
 
 
 def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
-    """The ``admin_*`` foundation tools ``tools/list`` must hide from THIS
-    caller — empty for an admin, all of them for everyone else.
-
-    Invocation was already gated (each one self-calls a ``require_admin``
-    route, and most render its 403 as a friendly ``admin_required`` payload),
-    so this closes the same *visibility* gap
-    ``install_grant_filtered_list_tools`` was written to close for passthrough
-    tools: a non-admin's listing advertised all 20 with their full input
-    schemas — ~1.8k tokens per chat turn describing a surface that caller can
-    never use (issue #2475).
-
-    The predicate mirrors ``require_admin`` exactly — live Admin-group
+    """The predicate mirrors ``require_admin`` exactly — live Admin-group
     membership AND the elevation consent gate — rather than re-deriving one,
     so a paused admin's listing matches what their calls would actually do.
     The restricted-principal half of that gate needs no mirror here: a
@@ -462,7 +455,7 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     try:
         from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
     except Exception:
-        logger.exception("admin tools/list filtering unavailable; listing every admin_* tool")
+        logger.exception("admin tools/list filtering unavailable; listing every admin-gated tool")
         return set()
 
     if not caller_user_id:
@@ -474,8 +467,31 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
         if is_user_admin(caller_user_id) and not elevation_paused(caller_user_id):
             return set()
     except Exception:
-        logger.exception("admin tools/list filtering failed; hiding every admin_* tool")
+        logger.exception("admin tools/list filtering failed; hiding every admin-gated tool")
     return set(ADMIN_TOOL_NAMES)
+
+
+def current_admin_hidden_tool_names() -> set[str]:
+    try:
+        from app.api.mcp_streamable import _admin_gate_closed, _current_caller_id
+
+        if _admin_gate_is_closed(_admin_gate_closed):
+            return _admin_hidden_tool_names(None)
+        caller_user_id = _current_caller_id()
+        if caller_user_id:
+            return _admin_hidden_tool_names(caller_user_id)
+    except Exception:
+        logger.exception("Streamable MCP tool_docs caller resolution failed; hiding admin tools")
+        return _admin_hidden_tool_names(None)
+
+    try:
+        from app.api.mcp_http import _current_user_id
+
+        caller_user_id = _current_user_id.get() or None
+        return _admin_hidden_tool_names(caller_user_id)
+    except Exception:
+        logger.exception("SSE MCP tool_docs caller resolution failed; hiding admin tools")
+        return _admin_hidden_tool_names(None)
 
 
 def _admin_gate_is_closed(admin_closed_fn: Optional[Callable[[], bool]]) -> bool:
@@ -484,7 +500,7 @@ def _admin_gate_is_closed(admin_closed_fn: Optional[Callable[[], bool]]) -> bool
     try:
         return bool(admin_closed_fn())
     except Exception:
-        logger.exception("admin gate resolution failed; hiding every admin_* tool")
+        logger.exception("admin gate resolution failed; hiding every admin-gated tool")
         return True
 
 
@@ -524,7 +540,7 @@ def install_grant_filtered_list_tools(
     never passthrough-mode, so they remain visible — except two families this
     caller could not use anyway: the ones whose feature switch is off on this
     instance (``feature_hidden_tool_names``), which would only 404, and the
-    ``admin_*`` family when the caller is not an admin
+    admin-gated family when the caller is not an admin
     (``_admin_hidden_tool_names``), which would only 403. Both are hidden,
     never unregistered, so a hidden tool that is called anyway still answers
     with its own gate's verdict.

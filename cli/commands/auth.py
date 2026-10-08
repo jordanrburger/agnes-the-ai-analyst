@@ -412,6 +412,11 @@ def _fetch_external_identity():
     return None
 
 
+def _identity_realm(identity: dict) -> str:
+    label = "Entra tenant" if identity.get("provider_type") == "entra_oidc" else "issuer"
+    return f"{label} {identity.get('tenant_id')}"
+
+
 #: Shared short timeout for the best-effort local reads in this module
 #: (`agnes whoami`, `agnes status --json`'s `_identity_for_status`,
 #: `agnes auth status`) — a command that is otherwise pure local inspection
@@ -565,7 +570,7 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         identity = body.get("external_identity")
         if identity is not None:
             if identity.get("linked"):
-                typer.echo(f"Linked identity: {identity['subject']} (Entra tenant {identity['tenant_id']})")
+                typer.echo(f"Linked identity: {identity['subject']} ({_identity_realm(identity)})")
             else:
                 typer.echo("Linked identity: none")
         return
@@ -605,7 +610,7 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         typer.echo(f"Token: {format_status_line(token)}")
         if identity is not None:
             if identity.get("linked"):
-                typer.echo(f"Linked identity: {identity['subject']} (Entra tenant {identity['tenant_id']})")
+                typer.echo(f"Linked identity: {identity['subject']} ({_identity_realm(identity)})")
             else:
                 typer.echo("Linked identity: none")
     except (jwt.exceptions.PyJWTError, ValueError):
@@ -680,6 +685,7 @@ def _auth_status_payload() -> dict:
         "account_id": body.get("account_id"),
         "instance_id": (body.get("instance") or {}).get("id"),
         "expires_at": expires_at_iso,
+        "conversations": body.get("conversations"),
     }
 
 

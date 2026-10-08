@@ -380,3 +380,21 @@ def test_the_spotlight_keeps_a_keyboard_focus_indicator():
     block = css[css.index(".tour-spotlight:focus-visible") :]
     block = block[: block.index("}")]
     assert "var(--ds-focus-outline)" in block
+
+
+def test_back_skips_steps_already_known_to_have_no_anchor():
+    body = _fn("_goBack")
+    assert "_active.skipped.has(target)" in body
+    assert "_gotoStep(target, -1)" in body
+    assert _js().count("addEventListener('click', () => _goBack())") == 2
+
+
+def test_a_missing_anchor_is_skipped_in_the_direction_of_travel():
+    show = _fn("_showStep")
+    assert "_gotoStep(index - 1, -1)" in show
+    assert "_active.direction = direction;" in _fn("_gotoStep")
+
+
+def test_the_direction_survives_a_cross_page_hop():
+    assert "stashPending(id, nextIndex, _active.skipped, direction)" in _fn("_gotoStep")
+    assert "_startTour(id, steps, index, skipped, direction)" in _js()

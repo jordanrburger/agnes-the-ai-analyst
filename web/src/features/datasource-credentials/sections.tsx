@@ -99,7 +99,12 @@ function GwsIntro({ brand }: { brand: string }) {
         <code>GOOGLE_CLIENT_ID</code> / <code>GOOGLE_CLIENT_SECRET</code> environment variables; who
         may log in is <code>auth.allowed_domain</code> in <code>instance.yaml</code>.
       </p>
-      <Alert mode="collapsible" variant="info" title="How to get these credentials">
+      <Alert
+        mode="collapsible"
+        variant="info"
+        title="How to get these credentials"
+        defaultOpen={false}
+      >
         <ol>
           <li>
             <strong>Pick or create a GCP project</strong>

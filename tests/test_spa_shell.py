@@ -295,6 +295,40 @@ def test_param_route_without_twin_stays_ahead_of_the_catch_all() -> None:
     assert _first_full_match(app, "/unknown").name == "_catch_all_404"
 
 
+def test_literal_route_stays_behind_a_content_negotiated_twin() -> None:
+    from fastapi.responses import PlainTextResponse
+    from pydantic import BaseModel
+
+    class Listing(BaseModel):
+        items: list[str]
+
+    api = APIRouter()
+
+    @api.get(
+        "/x/list",
+        response_model=Listing,
+        responses={200: {"content": {"text/html": {"schema": {"type": "string"}}}}},
+    )
+    def listing():
+        return Listing(items=[])
+
+    @api.get("/x/json", response_model=Listing)
+    def json_only():
+        return Listing(items=[])
+
+    @api.get("/x/page", response_class=PlainTextResponse)
+    def page():
+        return "jinja"
+
+    app = FastAPI()
+    app.include_router(api)
+    app.include_router(build_spa_router([SpaRoute(path=p, spa=True) for p in ("/x/list", "/x/json", "/x/page")]))
+    anchor_literal_routes(app)
+    assert _first_full_match(app, "/x/list").name == "listing"
+    assert _first_full_match(app, "/x/json").name.startswith("spa:")
+    assert _first_full_match(app, "/x/page").name.startswith("spa:")
+
+
 def test_splat_route_needs_a_splat_lookup(tmp_path: Path) -> None:
     p = tmp_path / "routes.json"
     p.write_text(json.dumps({"routes": [{"path": "/a/{x}/$", "spa": True, "entity": "data_package"}]}))
@@ -957,6 +991,25 @@ def _real_package(name: str = "Shell Probe") -> str:
     )
 
 
+class TestFlippedAdminChatOnTheRealApp:
+    def _get(self, seeded_app, accept: str):
+        return seeded_app["client"].get(
+            "/admin/chat",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}", "Accept": accept},
+            follow_redirects=False,
+        )
+
+    def test_a_browser_gets_the_shell(self, seeded_app) -> None:
+        r = self._get(seeded_app, "text/html")
+        assert r.status_code == 200
+        assert '<div id="agnes-spa"></div>' in r.text
+
+    def test_a_json_client_still_gets_the_session_list(self, seeded_app) -> None:
+        r = self._get(seeded_app, "application/json")
+        assert r.status_code == 200
+        assert "sessions" in r.json()
+
+
 class TestFlippedPackageDetailOnTheRealApp:
     """`/admin/data-packages/{package_id}` is `spa: true`. The shell answers for an
     id that exists and the Jinja 404 for one that does not, and the two literal
@@ -1251,6 +1304,11 @@ class TestRecipeShellHidesWhatTheApiHides:
         r = recipe_shell.get("/catalog/r/shell-granted")
         assert r.status_code == 200
         assert r.text.startswith("APP|")
+
+    def test_a_missing_recipe_answers_404(self, recipe_shell: TestClient) -> None:
+        r = recipe_shell.get("/catalog/r/no-such-recipe")
+        assert r.status_code == 404
+        assert r.json()["detail"] == "recipe_not_found"
 
 
 class TestDocumentationPageShell:

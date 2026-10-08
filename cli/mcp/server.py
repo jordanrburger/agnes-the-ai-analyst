@@ -123,7 +123,7 @@ def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> d
 
     with _open_duckdb(str(db_path), read_only=True) as conn:
         body = terminate_subquery_body(strip_one_trailing_semicolon(sql))
-        wrapped = f"SELECT * FROM ({body}) AS _q LIMIT {limit}"
+        wrapped = f"SELECT * FROM ({body}) AS _q LIMIT {int(limit)}"
         try:
             result = conn.execute(wrapped)
             columns = [d[0] for d in result.description]
@@ -1175,7 +1175,7 @@ def data_app_create(slug: str, name: str, description: str = "") -> dict:
 
     The app is created empty. Seed it before deploying: clone with
     ``data_app_git_credential``, copy the baked scaffold from
-    ``/work/scaffolds/nodejs-dashboard/``, push to ``main``, then
+    ``scaffolds/nodejs-dashboard/`` inside the ``agnes-data-apps-extras`` skill directory, push to ``main``, then
     ``data_app_create_draft`` and ``data_app_deploy(draft_slug, mode="dev")``
     — every dev deploy needs a draft, the very first included
     (``dev_requires_draft`` otherwise). A prod deploy of a brand-new app
