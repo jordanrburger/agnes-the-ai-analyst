@@ -270,7 +270,9 @@ When to buy: only when the task needs data or a service that is behind a paywall
 granted source answers it. Run `agnes wallet status` first to read the mandate's task, then state honestly how this purchase contributes to it and what you expect to receive; both are recorded and checked.
 
 Quote first: run the same command with --quote. The merchant is asked once and its price, payee and
-network are printed; nothing is reserved, signed or paid. If the merchant documents a free preview of the
+network are printed; nothing is reserved, signed or paid. A quote needs no --max-usd, and it is refused with
+the same code the purchase would get when the price is above the mandate's per-purchase cap, the merchant's
+published maximum or the instance ceiling. If the merchant documents a free preview of the
 answer, use it before buying. Then rerun without --quote to buy. Any call without --quote can pay, whatever
 the URL looks like. Set --max-usd to the most the answer is worth; a higher price is refused, not paid.
 
@@ -347,7 +349,9 @@ def _print_quote(quote: dict, as_json: bool) -> None:
 @wallet_app.command("buy", help=_BUY_HELP)
 def wallet_buy(
     url: str = typer.Argument(..., help="HTTPS URL of the paid resource"),
-    max_usd: str = typer.Option(..., "--max-usd", help="Most you will pay in USD, e.g. 0.25"),
+    max_usd: str | None = typer.Option(
+        None, "--max-usd", help="Most you will pay in USD, e.g. 0.25; required to buy, optional with --quote"
+    ),
     purpose: str = typer.Option(..., "--purpose", help="How this purchase contributes to the mandate's task, honestly (read it with `agnes wallet status`)"),
     expect: str = typer.Option(..., "--expect", help="What the merchant should deliver"),
     method: str = typer.Option("GET", "--method", help="HTTP method"),
@@ -360,13 +364,16 @@ def wallet_buy(
     quote: bool = typer.Option(False, "--quote", help="Show the merchant's price and terms without paying"),
     as_json: bool = typer.Option(False, "--json", help="Print the whole outcome as JSON"),
 ):
+    if not quote and not max_usd:
+        typer.echo("Error: --max-usd is required to buy; only --quote may omit it.", err=True)
+        raise typer.Exit(2)
     key = idempotency_key or str(uuid.uuid4())
     body = {
         "url": url,
         "method": method.upper(),
         "body_base64": _payload(data, data_file),
         "headers": _headers(header),
-        "max_amount_usd": max_usd,
+        "max_amount_usd": max_usd or "",
         "purpose": purpose,
         "expected_deliverable": expect,
         "idempotency_key": key,

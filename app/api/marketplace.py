@@ -48,6 +48,7 @@ from src.repositories import (
     users_repo,
 )
 from app.auth.dependencies import _get_db, get_current_user
+from app.chat.session_principal_guard import refuse_principal_read
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from app.utils import get_marketplace_cache_dir, get_marketplaces_dir
@@ -2018,6 +2019,7 @@ async def flea_detail(
     # through the marketplace JSON feed even though it's quarantined
     # and excluded from the public listing.
     _enforce_visibility(entity, user, conn)
+    refuse_principal_read(user)
 
     plugin_root = Path(get_store_dir()) / entity_id / "plugin"
 

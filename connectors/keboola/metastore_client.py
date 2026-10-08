@@ -23,6 +23,8 @@ from typing import Any, Optional
 
 import requests
 
+from connectors.keboola.storage_api import redact_storage_token
+
 
 class MetastoreApiError(RuntimeError):
     """Wraps a non-2xx Metastore API response with the parsed body for context."""
@@ -75,17 +77,14 @@ class MetastoreClient:
             )
         if not isinstance(body, dict):
             raise MetastoreApiError(
-                f"{method} {url} -> unexpected non-JSON response: {str(body)[:200]}",
+                f"{method} {url} -> unexpected non-JSON response: {self._redact(body, limit=200)}",
                 status=resp.status_code,
                 body=body,
             )
         return body
 
-    def _redact(self, body: Any) -> str:
-        s = str(body)
-        if self.token and self.token in s:
-            s = s.replace(self.token, "<redacted-storage-token>")
-        return s[:500]
+    def _redact(self, body: Any, *, limit: int = 500) -> str:
+        return redact_storage_token(str(body), self.token, limit)
 
     def list_items(self, item_type: str, model_uuid: Optional[str] = None) -> list[dict]:
         """List all items of ``item_type`` (e.g. ``'semantic-model'``,

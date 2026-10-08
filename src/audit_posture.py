@@ -1939,7 +1939,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/linked-apps/new": "exempt:ui_support",
     "GET /admin/marketplaces": "exempt:ui_support",
     "GET /admin/mcp-sources": "exempt:ui_support",
-    "GET /_legacy/admin/chat": "exempt:ui_support",
     "GET /admin/mcp-sources/new": "exempt:ui_support",
     "GET /admin/mcp-sources/{source_id}/edit": "exempt:ui_support",
     "GET /admin/data-packages/{pkg_id}/edit": "exempt:ui_support",
@@ -1984,7 +1983,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /auth/logout": "exempt:ui_support",
     "GET /catalog": "exempt:ui_support",
     "GET /catalog/p/{slug}": "exempt:ui_support",
-    "GET /_legacy/catalog/p/{slug}": "exempt:ui_support",
     "GET /catalog/r/{slug}": "exempt:ui_support",
     "GET /_legacy/catalog/r/{slug}": "exempt:ui_support",
     "GET /catalog/semantics": "exempt:ui_support",
@@ -2001,7 +1999,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /dashboard": "exempt:ui_support",
     "GET /documentation/api": "exempt:ui_support",
     "GET /documentation": "exempt:static",
-    "GET /_legacy/documentation": "exempt:static",
     "GET /documentation/{slug}": "exempt:static",
     "GET /first-time-setup": "exempt:ui_support",
     "GET /home": "exempt:ui_support",
@@ -2244,6 +2241,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /artifacts/{artifact_id}/ask": "exempt:ui_support",
     "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
     "GET /api/issues/{issue_id}/uploads/{upload_id}": "issue.read",
+    "GET /api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}": "issue.file_link_download",
     # -- app.api.artifacts_usage_telemetry_admin (design 2026-09-26 §2, Task 4) --
     "GET /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.read",
     "GET /api/admin/artifacts/store-credentials": "artifact.store_credentials.read",
@@ -2543,6 +2541,8 @@ JOB_POSTURE: dict[str, str] = {
     "admin-queue-notifications": "job.run",
     "wallet-catalog-sync": "job.run",
     "agent-job-deliveries": "job.run",
+    "agent-job-sweep": "job.run",
+    "agent_run": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,

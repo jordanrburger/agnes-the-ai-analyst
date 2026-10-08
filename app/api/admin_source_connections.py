@@ -121,7 +121,12 @@ from app.secrets_vault import (
     passphrase_secret_key,
 )
 from connectors.keboola.semantic_layer import MasterTokenRequiredError, require_master_token
-from connectors.keboola.storage_api import KeboolaStorageClient, StorageApiError, is_upstream_client_error
+from connectors.keboola.storage_api import (
+    KeboolaStorageClient,
+    StorageApiError,
+    is_upstream_client_error,
+    redact_storage_token,
+)
 from src.audit_helpers import log_safe
 from src.keboola_chat_tools import (
     build_stdio_spec,
@@ -2996,7 +3001,10 @@ async def test_connection(
             probe_body = resp.text
         if _reads_as_token_refusal(resp.status_code, probe_body):
             return {"ok": False, "error": token_refused_message(stack_url, what="connection's token")}
-        return {"ok": False, "error": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+        return {
+            "ok": False,
+            "error": f"HTTP {resp.status_code}: {redact_storage_token(resp.text, token, 200)}",
+        }
     except Exception as exc:
         # Scrub the resolved token before logging (replace, then cap, so a
         # token straddling the cap can't survive). The client-visible error
@@ -3006,9 +3014,9 @@ async def test_connection(
             "connection test for %s (%s): failed — %s",
             connection_id,
             _log_host(stack_url),
-            str(exc).replace(token, "<redacted-storage-token>")[:300],
+            redact_storage_token(str(exc), token, 300),
         )
-        return {"ok": False, "error": str(exc)[:300]}
+        return {"ok": False, "error": redact_storage_token(str(exc), token, 300)}
 
 
 def _scoped_listing(client: KeboolaStorageClient, connection_id: str) -> tuple[list[dict] | None, list[dict] | None]:
@@ -3044,7 +3052,7 @@ def _scoped_listing(client: KeboolaStorageClient, connection_id: str) -> tuple[l
                 "connection %s: listing tables of bucket %s failed: %s",
                 connection_id,
                 bucket_id,
-                exc,
+                client._redact(exc),
             )
             last_exc = exc
             continue
@@ -3057,7 +3065,7 @@ def _scoped_listing(client: KeboolaStorageClient, connection_id: str) -> tuple[l
                 "connection %s: bucket detail for %s failed (%s); rendering from id",
                 connection_id,
                 bucket_id,
-                exc,
+                client._redact(exc),
             )
             stage, _, rest = bucket_id.partition(".")
             bucket = {"id": bucket_id, "name": rest or bucket_id, "stage": stage, "description": ""}
@@ -3175,16 +3183,18 @@ async def list_connection_tables(
             "connection %s: project-wide bucket/table listing was refused (%s); "
             "retrying per-bucket via the token's bucketPermissions",
             connection_id,
-            exc,
+            client._redact(exc),
         )
         try:
             buckets, tables = await run_in_threadpool(_scoped_listing, client, connection_id)
         except (StorageApiError, requests.RequestException) as scoped_exc:
-            raise HTTPException(status_code=502, detail=f"keboola_storage_api_error: {scoped_exc}") from scoped_exc
+            redacted = client._redact(scoped_exc)
+            raise HTTPException(status_code=502, detail=f"keboola_storage_api_error: {redacted}") from scoped_exc
         if buckets is None or tables is None:
             # Token has no bucketPermissions to enumerate — the original
             # project-wide failure is the real story.
-            raise HTTPException(status_code=502, detail=f"keboola_storage_api_error: {exc}") from exc
+            redacted = client._redact(exc)
+            raise HTTPException(status_code=502, detail=f"keboola_storage_api_error: {redacted}") from exc
         scope = "token_buckets"
     else:
         # A refusal is not the only way a scoped token hides the project: some
@@ -3207,7 +3217,7 @@ async def list_connection_tables(
                     "connection %s: empty project-wide listing, and the per-bucket "
                     "retry failed too (%s); reporting the empty project view",
                     connection_id,
-                    scoped_exc,
+                    client._redact(scoped_exc),
                 )
                 scoped_buckets = scoped_tables = None
             if scoped_buckets:

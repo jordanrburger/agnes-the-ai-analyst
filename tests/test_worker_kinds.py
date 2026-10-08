@@ -113,6 +113,7 @@ class TestRegisterAllKinds:
         "admin-queue-notifications",
         "wallet-catalog-sync",
         "agent-job-deliveries",
+        "agent-job-sweep",
         "artifacts-refresh",
         "session-facets",
         "client-session-projection",

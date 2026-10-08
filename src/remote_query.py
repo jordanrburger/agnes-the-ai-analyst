@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 import duckdb
 
 from src.source_access.refusals import SourceAccessRefusal
+from src.sql_safe import SQL_INTROSPECTION_RE
 
 
 if TYPE_CHECKING:
@@ -302,7 +303,20 @@ def _validate_sql(sql: str) -> None:
             error_type="query_error",
             details={"blocked_keyword": blocked_call.group("name")},
         )
-    from app.api.query import _refused_function_call
+    from app.api.query import (
+        _CATALOG_METADATA_MESSAGE,
+        _has_embedded_catalog_statement,
+        _has_introspection_table_source,
+        _mask_sql_for_guard,
+        _refused_function_call,
+    )
+
+    if (
+        SQL_INTROSPECTION_RE.search(_mask_sql_for_guard(body, mask_comments=False))
+        or _has_introspection_table_source(body)
+        or _has_embedded_catalog_statement(body)
+    ):
+        raise RemoteQueryError(_CATALOG_METADATA_MESSAGE, error_type="query_error")
 
     refused_function = _refused_function_call(body)
     if refused_function is not None:

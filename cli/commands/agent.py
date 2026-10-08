@@ -951,7 +951,7 @@ def _skip_maintenance_wait(_client) -> None:
     return None
 
 
-def _poll_job(job_id: str, timeout_s: float) -> dict:
+def _poll_job(job_id: str, timeout_s: float, *, budget_s: int | None = None) -> dict:
     """Poll `GET /api/v1/jobs/{job_id}` until it reaches a terminal status or
     `timeout_s` elapses.
 
@@ -1003,8 +1003,11 @@ def _poll_job(job_id: str, timeout_s: float) -> dict:
                 raise typer.Exit(130)
     if last_error:
         typer.echo(f"The last status check failed: {last_error}", err=True)
+    waited = (
+        f"Timed out after {timeout_s:.0f}s" if budget_s is None else f"Wait budget exhausted (--timeout={budget_s}s)"
+    )
     typer.echo(
-        f"Timed out after {timeout_s:.0f}s waiting for job {job_id} "
+        f"{waited} waiting for job {job_id} "
         f"(status={job.get('status')}). The run keeps going server-side — "
         f"it is not cancelled by this timeout. Check it later with: agnes agent job {job_id} --wait",
         err=True,
@@ -1082,7 +1085,7 @@ def ask(
                 typer.echo(f"Started. Check it with: agnes agent job {job_id} --wait")
             return
         remaining = max(1, total_timeout - int(time.monotonic() - start))
-        job = _poll_job(job_id, remaining)
+        job = _poll_job(job_id, remaining, budget_s=total_timeout)
         _render_job_result(job, as_json)
         return
     _fail(resp)

@@ -59,6 +59,9 @@ KNOWN_UNLINKED = {
     # client", and the token flow is its fallback, not a second nav entry.
     "/mcp-connect": "cross-linked from /how-it-works; a nav row would duplicate it",
     "/artifacts/content-systems": "cross-linked from /artifacts' tab strip; a nav row would duplicate it",
+    "/marketplace/format-guide": (
+        "linked from the React Flea Market guide (/marketplace/guide/flea), which this template sweep does not read"
+    ),
 }
 
 # Pages whose chrome answer is a REDIRECT into the Library rather than a link.

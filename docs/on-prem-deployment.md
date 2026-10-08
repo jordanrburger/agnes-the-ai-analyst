@@ -31,9 +31,10 @@ is adapted from the project's end-to-end test stack.
 **Target posture.** One host, app-state on the bundled Postgres side-car,
 analytics on DuckDB, TLS from your own CA, sign-in against your own Microsoft
 Entra tenant (or local passwords), skills from your own git. Note there is no
-generic LDAP or SAML provider — the directory options are Entra, a Keboola stack,
-Google Workspace, local passwords and SMTP magic links; plan your firewall rules
-against that list, not against "SSO" in the abstract. Chat and data sources are
+LDAP or SAML provider — the directory options are Entra, Okta or another OpenID
+Connect issuer (the runtime-configured `sso` provider, [`auth-sso-okta.md`](auth-sso-okta.md)),
+a Keboola stack, Google Workspace, local passwords and SMTP magic links; plan
+your firewall rules against that list, not against "SSO" in the abstract. Chat and data sources are
 deliberately deferred to [Phase 9](#phase-9--what-to-add-later) — each carries
 its own external dependency and neither is needed to serve skills.
 
@@ -48,7 +49,7 @@ Each of these changes what you do later; none is comfortable to revisit. If you 
 | **Hostname** | a name your users' browsers resolve | Needed before TLS. Changing it later needs `DOMAIN_ALIAS` and a migration window (`Caddyfile`, the legacy-domain site block). |
 | **TLS terminator** | bundled Caddy, or your own (nginx / load balancer / ingress) | The app speaks plain HTTP on `:8000` and is indifferent — `config/.env.template:222-225` names "Caddy, Cloudflare Tunnel, nginx, GCP LB, etc." Caddy is one container and gets you the internal-CA rotation script; your own terminator means you own cert rotation. |
 | **Certificate source** | internal CA (recommended), public ACME, self-signed | Internal CA is the **default** regime — leave `CADDY_TLS` unset. ACME needs public DNS plus ports 80 and 443 reachable from the internet. |
-| **Identity** | `microsoft` (your own Entra tenant), `password`, `email` | For a self-hosted instance **you are the operator**, so the env-configured `microsoft` provider is the right one; the runtime-configured `sso` provider exists for the inverse case, where someone else hosts the instance and your tenant is external ([`auth-microsoft-oauth.md`](auth-microsoft-oauth.md):19-23). `password` needs no configuration at all and is the safe rescue door. |
+| **Identity** | `microsoft` (your own Entra tenant), `sso` (Entra, Okta or another OIDC issuer, configured at runtime), `password`, `email` | For a self-hosted instance on Entra **you are the operator**, so the env-configured `microsoft` provider is the right one; the runtime-configured `sso` provider exists for the inverse case, where someone else hosts the instance and your tenant is external ([`auth-microsoft-oauth.md`](auth-microsoft-oauth.md):19-23) — and it is the only door for Okta ([`auth-sso-okta.md`](auth-sso-okta.md)), needing no environment variable and no restart. `password` needs no configuration at all and is the safe rescue door. |
 | **Container registry** | pull upstream, or mirror into your own | `AGNES_IMAGE_REPO`, `AGNES_CADDY_IMAGE` and `AGNES_POSTGRES_IMAGE` all take overrides. Mirror if your hosts have no egress, or if you want a pin nobody upstream can move. |
 
 **Artifacts reader hostname, if you will ever use Artifacts.** Artifacts are
@@ -1496,6 +1497,7 @@ cannot work for them. Templates are in
 | Directory / OAuth endpoints | only for the providers you enable | Use `password`. |
 | Google OAuth token endpoint (`oauth2.googleapis.com`) and BigQuery API (`bigquery.googleapis.com`), per person | only with a BigQuery source in `passthrough` enforcement mode: each person's token exchange, refresh and revocation, and their queries | Use `service` mode, or no BigQuery source. |
 | Your Okta org (`https://<your-okta-domain>`) | only when the Okta group source is turned on; about one token request an hour; one or more API calls per active user every 15 minutes | Leave the group source off. |
+| Your SSO issuer — `login.microsoftonline.com` for the `entra` preset, your Okta org or custom domain for `okta`, whatever issuer you enter for `generic` | only while the external SSO sign-in is configured: the discovery document on the first sign-in and after each config change, the signing keys when they rotate, and one token exchange per sign-in; the admin *Test config* probe fetches the discovery document on demand | Leave the external SSO sign-in unconfigured; the deploy-time providers (`microsoft`, `password`, `email`) do not use it. |
 | Your SMTP relay | only if `email` is enabled | Internal relay; invite links print regardless. |
 | OTLP collector, log/metric vendors | only when configured | All off by default. |
 | Base JSON-RPC endpoint | Agent Wallet only: the URL an admin stores (`agnes admin wallet rpc set`) for the wallet's network (Base Sepolia, or Base mainnet when `wallet.network: base`), called from the API and worker | The URL must be a public https host (private and internal addresses are refused, so a node inside your network cannot be used). Block the host, or leave the wallet off (`wallet` switch, off by default). |
