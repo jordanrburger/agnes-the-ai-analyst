@@ -179,9 +179,30 @@ def _e2e_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, ite
     return ok
 
 
+def _reap_until(stop: threading.Event, max_age_s: float) -> None:
+    while not stop.wait(120):
+        try:
+            removed = agnes.reap_stale_sandboxes(max_age_s)
+        except Exception as exc:  # noqa: BLE001
+            print(f"sandbox reaper failed: {exc}", flush=True)
+            continue
+        if removed:
+            print(f"reaped {removed} stale sandboxes", flush=True)
+
+
 def ingest(settings: Settings, items: list[Item]) -> None:
     admin = agnes.Admin(settings.base_url, settings.admin_token)
     pool = agnes.provision_pool(admin, settings.instance_dir, settings.pool_size)
+    stop = threading.Event()
+    reaper = threading.Thread(target=_reap_until, args=(stop, settings.relay_timeout_s + 120), daemon=True)
+    reaper.start()
+    try:
+        _ingest_arms(settings, admin, pool, items)
+    finally:
+        stop.set()
+
+
+def _ingest_arms(settings: Settings, admin: agnes.Admin, pool: list[agnes.BenchUser], items: list[Item]) -> None:
     for arm in NOTEBOOK_ARMS:
         if arm not in settings.arms:
             continue

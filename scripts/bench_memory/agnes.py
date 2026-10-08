@@ -128,3 +128,46 @@ def cost_delta(before: dict[str, dict[str, float]], after: dict[str, dict[str, f
     empty = dict.fromkeys(TOKEN_KINDS, 0.0)
     b, a = before.get(user_id, empty), after.get(user_id, empty)
     return {k: round(a[k] - b[k], 6) for k in TOKEN_KINDS}
+
+
+SANDBOX_NETWORK = "agnes-bench-kaisbx"
+
+
+def reap_stale_sandboxes(max_age_s: float) -> int:
+    import subprocess
+    from datetime import UTC, datetime
+
+    listing = subprocess.run(
+        [
+            "docker",
+            "ps",
+            "-a",
+            "--filter",
+            f"network={SANDBOX_NETWORK}",
+            "--filter",
+            "name=agnes-kaisbx-",
+            "--format",
+            "{{.ID}}",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    removed = 0
+    for container_id in listing.stdout.split():
+        inspected = subprocess.run(
+            ["docker", "inspect", "--format", "{{.Created}}", container_id],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        created = inspected.stdout.strip()
+        if not created:
+            continue
+        started = datetime.fromisoformat(created[:19]).replace(tzinfo=UTC)
+        if (datetime.now(UTC) - started).total_seconds() > max_age_s:
+            subprocess.run(["docker", "rm", "-f", container_id], capture_output=True, timeout=60, check=False)
+            removed += 1
+    return removed
