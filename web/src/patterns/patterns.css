@@ -562,6 +562,7 @@ tr.is-expired,
 }
 
 .page-header--plain .page-header__media[data-media='image'] {
+  box-sizing: border-box;
   background: var(--ds-surface-dim);
   border: 1px solid var(--ds-border);
 }

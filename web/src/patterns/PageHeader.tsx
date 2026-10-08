@@ -19,11 +19,11 @@ export interface PageHeaderProps {
 }
 
 function HeaderMedia({ name, src, seed, shape = 'cover' }: PageHeaderMedia) {
-  const [failedSrc, setFailedSrc] = useState<string | null>(null)
-  if (src && failedSrc !== src) {
+  const [failed, setFailed] = useState(false)
+  if (src && !failed) {
     return (
       <span className="page-header__media" data-media="image" data-shape={shape} aria-hidden>
-        <img src={src} alt="" onError={() => setFailedSrc(src)} />
+        <img src={src} alt="" onError={() => setFailed(true)} />
       </span>
     )
   }
@@ -81,7 +81,7 @@ export function PageHeader({
         )}
         {media ? (
           <div className="page-header__identity">
-            <HeaderMedia {...media} />
+            <HeaderMedia key={media.src ?? ''} {...media} />
             <div className="page-header__text">{text}</div>
           </div>
         ) : (

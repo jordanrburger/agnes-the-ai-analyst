@@ -53,6 +53,19 @@ describe('PageHeader media and badges', () => {
     expect(media?.style.background).toBe(`var(--ds-kind-${hueFor('churn')}-soft)`)
   })
 
+  it('tries a cover again when the header returns to a source that failed before', () => {
+    const header = (src: string) => (
+      <PageHeader title="Churn forecast" media={{ name: 'Churn forecast', src }} />
+    )
+    const { container, rerender } = render(header('/a.png'))
+    const first = container.querySelector('.page-header__media img')
+    if (!first) throw new Error('cover image not rendered')
+    fireEvent.error(first)
+    rerender(header('/b.png'))
+    rerender(header('/a.png'))
+    expect(container.querySelector('.page-header__media img')).toHaveAttribute('src', '/a.png')
+  })
+
   it('draws an avatar with initials when there is no picture', () => {
     const { container } = render(
       <PageHeader title="Ada Lovelace" media={{ name: 'Ada Lovelace', shape: 'avatar' }} />,
