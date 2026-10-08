@@ -292,6 +292,161 @@ def test_admin_approve_grants_access_and_marks_decided(tmp_path, monkeypatch, pg
     assert again.status_code == 404
 
 
+def _queue_request(client, env, group_id):
+    agent_id = _create_agent(client, env["owner_token"])
+    r = client.put(
+        f"/api/sharing/agent/{agent_id}",
+        json={"group_ids": [group_id]},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 202, r.text
+    return agent_id
+
+
+def _pending_request_id(client, admin_token):
+    return client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"][0]["id"]
+
+
+def _approve(client, admin_token, request_id):
+    return client.patch(
+        f"/api/admin/share-requests/{request_id}",
+        json={"decision": "approve"},
+        headers=_auth(admin_token),
+    )
+
+
+def _assert_refused_and_still_pending(client, admin_token, request_id, agent_id):
+    from src.repositories import resource_grants_repo
+
+    r = _approve(client, admin_token, request_id)
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail and not detail.endswith(".")
+    assert not [g for g in resource_grants_repo().list_all(resource_type="agent") if g["resource_id"] == agent_id]
+    pending = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()
+    assert [x["id"] for x in pending["data"]] == [request_id]
+    # Decline still works on a refused request.
+    rej = client.patch(
+        f"/api/admin/share-requests/{request_id}",
+        json={"decision": "reject"},
+        headers=_auth(admin_token),
+    )
+    assert rej.status_code == 200
+    return detail
+
+
+def test_approve_refused_when_agent_was_deleted(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import agents_repo
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _queue_request(client, env, env["group_id"])
+    request_id = _pending_request_id(client, admin_token)
+    # Soft-delete directly: the API delete would withdraw the request.
+    agents_repo().soft_delete(agent_id)
+    detail = _assert_refused_and_still_pending(client, admin_token, request_id, agent_id)
+    assert "deleted" in detail
+
+
+def test_approve_refused_when_ownership_moved(tmp_path, monkeypatch, pg_engine):
+    import sqlalchemy as sa
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _queue_request(client, env, env["group_id"])
+    request_id = _pending_request_id(client, admin_token)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE agents SET owner_user_id = 'grantee1' WHERE id = :i"), {"i": agent_id})
+    detail = _assert_refused_and_still_pending(client, admin_token, request_id, agent_id)
+    assert "no longer owns" in detail
+
+
+def test_approve_refused_when_requester_left_the_group(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import user_group_members_repo
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _queue_request(client, env, env["group_id"])
+    request_id = _pending_request_id(client, admin_token)
+    user_group_members_repo().remove_member("owner1", env["group_id"])
+    detail = _assert_refused_and_still_pending(client, admin_token, request_id, agent_id)
+    assert "no longer a member" in detail
+
+
+def test_approve_refused_when_owner_is_deactivated(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import users_repo
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _queue_request(client, env, env["group_id"])
+    request_id = _pending_request_id(client, admin_token)
+    users_repo().update("owner1", active=False)
+    detail = _assert_refused_and_still_pending(client, admin_token, request_id, agent_id)
+    assert "Owner's account is deactivated" in detail
+
+
+def test_approve_refused_when_owner_row_is_missing(tmp_path, monkeypatch, pg_engine):
+    import app.api.share_requests_admin as mod
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _queue_request(client, env, env["group_id"])
+    request_id = _pending_request_id(client, admin_token)
+    real = mod.users_repo
+
+    class _NoOwner:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def get_by_id(self, uid):
+            return None if uid == "owner1" else self._inner.get_by_id(uid)
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    monkeypatch.setattr(mod, "users_repo", lambda: _NoOwner(real()))
+    detail = _assert_refused_and_still_pending(client, admin_token, request_id, agent_id)
+    assert "has no owner" in detail
+
+
+def test_approve_refused_when_the_group_no_longer_exists(tmp_path, monkeypatch, pg_engine):
+    import app.api.share_requests_admin as mod
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _queue_request(client, env, env["group_id"])
+    request_id = _pending_request_id(client, admin_token)
+    real = mod.user_groups_repo
+
+    class _NoGroup:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def get(self, gid):
+            return None if gid == env["group_id"] else self._inner.get(gid)
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    monkeypatch.setattr(mod, "user_groups_repo", lambda: _NoGroup(real()))
+    detail = _assert_refused_and_still_pending(client, admin_token, request_id, agent_id)
+    assert "no longer exists" in detail
+
+
+def test_approve_everyone_is_exempt_from_the_membership_check(tmp_path, monkeypatch, pg_engine):
+    from src.grant_scopes import carrier_group_id
+    from src.repositories import user_group_members_repo
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _queue_request(client, env, "everyone")
+    request_id = _pending_request_id(client, admin_token)
+    carrier = carrier_group_id()
+    if user_group_members_repo().has_membership("owner1", carrier):
+        user_group_members_repo().remove_member("owner1", carrier)
+    assert _approve(client, admin_token, request_id).status_code == 200
+
+
 def test_admin_reject_leaves_no_grant(tmp_path, monkeypatch, pg_engine):
     client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
     env = _make_owner_and_group()
