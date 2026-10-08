@@ -29036,10 +29036,15 @@ export interface components {
             attention_reason?: string | null;
             /** Cleared By */
             cleared_by?: ("person" | "later_success") | null;
+            /** Compactions */
+            compactions?: number | null;
             /** Cost Usd */
             cost_usd?: number | null;
             /** Duration Ms */
             duration_ms?: number | null;
+            end_detail?: components["schemas"]["AgentRunEndDetailOut"] | null;
+            /** End Reason */
+            end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "completed" | "unknown") | null;
             /** Error Code */
             error_code?: string | null;
             /** Error Message */
@@ -29076,6 +29081,41 @@ export interface components {
             usage: components["schemas"]["RunUsageOut"];
         };
         /**
+         * AgentRunEndDetailOut
+         * @description What the engine reported when the turn ended. Only closed vocabularies and
+         *     counts; never message text, tool names or error strings.
+         */
+        AgentRunEndDetailOut: {
+            /** Api Error Status */
+            api_error_status?: number | null;
+            /** Background Tasks Pending */
+            background_tasks_pending?: number | null;
+            /**
+             * Compactions Complete
+             * @default false
+             */
+            compactions_complete: boolean;
+            /**
+             * Context Exhausted
+             * @default false
+             */
+            context_exhausted: boolean;
+            /** Engine */
+            engine?: ("claude-code" | "kai-agent") | null;
+            /** Is Error */
+            is_error?: boolean | null;
+            /** Local Cause */
+            local_cause?: string | null;
+            /** Num Turns */
+            num_turns?: number | null;
+            /** Result Subtype */
+            result_subtype?: string | null;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Terminal Reason */
+            terminal_reason?: string | null;
+        };
+        /**
          * AgentRunListOut
          * @description Body of `GET /api/v1/agents/{slug}/runs` — one page of this agent's runs.
          */
@@ -29105,10 +29145,15 @@ export interface components {
             attention_reason?: string | null;
             /** Cleared By */
             cleared_by?: ("person" | "later_success") | null;
+            /** Compactions */
+            compactions?: number | null;
             /** Cost Usd */
             cost_usd?: number | null;
             /** Duration Ms */
             duration_ms?: number | null;
+            end_detail?: components["schemas"]["AgentRunEndDetailOut"] | null;
+            /** End Reason */
+            end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "completed" | "unknown") | null;
             /** Error Code */
             error_code?: string | null;
             /** Error Message */
@@ -40315,10 +40360,15 @@ export interface components {
             attention_reason?: string | null;
             /** Cleared By */
             cleared_by?: ("person" | "later_success") | null;
+            /** Compactions */
+            compactions?: number | null;
             /** Cost Usd */
             cost_usd?: number | null;
             /** Duration Ms */
             duration_ms?: number | null;
+            end_detail?: components["schemas"]["AgentRunEndDetailOut"] | null;
+            /** End Reason */
+            end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "completed" | "unknown") | null;
             /** Error Code */
             error_code?: string | null;
             /** Error Message */

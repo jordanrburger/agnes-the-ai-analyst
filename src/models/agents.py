@@ -354,6 +354,9 @@ class AgentRun(Base):
     cancel_signalled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cancel_signal_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     cancel_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    compactions: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    end_detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    scrubbed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("ix_agent_runs_agent_started", "agent_id", "started_at"),

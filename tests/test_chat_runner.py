@@ -9,6 +9,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 # Project root as seen from this worktree — needed so the subprocess can
 # import app.chat.runner when the editable install points at a different
 # checkout (e.g. running tests from a git worktree).
@@ -1439,3 +1441,266 @@ def test_real_agent_loop_logs_an_mcp_server_that_failed_to_start(monkeypatch, ca
     assert next(f for f in emitted if f["type"] == "assistant_message")["content"] == "ack"
     assert emitted[-1] == {"type": "done"}
     assert not any(f.get("type") == "error" for f in emitted)
+
+
+def _result_with(mod, **fields):
+    class _Result(mod.ResultMessage):
+        def __init__(self):
+            super().__init__(usage=fields.pop("usage", None))
+            self.__dict__.update(fields)
+
+    return _Result()
+
+
+def _run_scripted_turns(monkeypatch, mod, scripts, frames_in):
+    from app.chat import runner
+
+    emitted: list = []
+    monkeypatch.setattr(runner, "_emit", emitted.append)
+    orig_init = mod.ClaudeSDKClient.__init__
+    mod.ClaudeSDKClient.instances.clear()
+
+    def _init(self, options):
+        orig_init(self, options)
+        self.scripts = [list(s) for s in scripts]
+
+    monkeypatch.setattr(mod.ClaudeSDKClient, "__init__", _init)
+
+    async def _run():
+        queue: asyncio.Queue = asyncio.Queue()
+        for f in frames_in:
+            queue.put_nowait(f)
+        queue.put_nowait({"type": "_eof"})
+        await runner._real_agent_loop(queue, Path("/tmp"))
+
+    asyncio.run(_run())
+    return emitted
+
+
+def _frames_of(emitted, kind):
+    return [f for f in emitted if f.get("type") == kind]
+
+
+_CLEAN_RESULT = {
+    "subtype": "success",
+    "stop_reason": "end_turn",
+    "terminal_reason": "completed",
+    "num_turns": 2,
+    "is_error": False,
+}
+
+
+def test_run_end_carries_an_explicit_zero_compaction_count(monkeypatch):
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    script = [mod.AssistantMessage(content=[mod.TextBlock(text="hi")]), _result_with(mod, **_CLEAN_RESULT)]
+    emitted = _run_scripted_turns(monkeypatch, mod, [script], [{"type": "user_msg", "text": "hi", "turn_id": "t1"}])
+
+    assert _frames_of(emitted, "run_progress") == []
+    (end,) = _frames_of(emitted, "run_end")
+    assert end["turn_id"] == "t1"
+    assert end["engine"] == "claude-code"
+    assert end["final"] is True
+    assert end["compactions"] == 0
+    assert end["facts"]["compactions_complete"] is True
+    assert end["facts"]["terminal_observed"] is True
+    assert end["facts"]["stop_reason"] == "end_turn"
+    assert emitted.index(end) == len(emitted) - 2
+    assert emitted[-1] == {"type": "done"}
+
+
+def test_each_compaction_emits_progress_and_the_final_frame_repeats_the_total(monkeypatch):
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    script = [
+        mod.SystemMessage(subtype="compact_boundary", data={}),
+        mod.SystemMessage(subtype="compact_boundary", data={}),
+        mod.AssistantMessage(content=[mod.TextBlock(text="hi")]),
+        _result_with(mod, **_CLEAN_RESULT),
+    ]
+    emitted = _run_scripted_turns(monkeypatch, mod, [script], [{"type": "user_msg", "text": "hi", "turn_id": "t1"}])
+
+    progress = _frames_of(emitted, "run_progress")
+    assert [(f["seq"], f["compactions"], f["turn_id"]) for f in progress] == [(1, 1, "t1"), (2, 2, "t1")]
+    (end,) = _frames_of(emitted, "run_end")
+    assert end["seq"] == 3
+    assert end["compactions"] == 2
+
+
+def test_a_crash_after_a_compaction_keeps_the_count_and_marks_the_end_incomplete(monkeypatch):
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    from app.chat import runner
+
+    emitted: list = []
+    monkeypatch.setattr(runner, "_emit", emitted.append)
+    orig_init = mod.ClaudeSDKClient.__init__
+
+    def _init(self, options):
+        orig_init(self, options)
+
+        def _receive():
+            async def _gen():
+                yield mod.SystemMessage(subtype="compact_boundary", data={})
+                raise RuntimeError("SDK connection dropped")
+
+            return _gen()
+
+        self.receive_response = _receive
+
+    monkeypatch.setattr(mod.ClaudeSDKClient, "__init__", _init)
+
+    async def _run():
+        queue: asyncio.Queue = asyncio.Queue()
+        queue.put_nowait({"type": "user_msg", "text": "hi", "turn_id": "t1"})
+        queue.put_nowait({"type": "_eof"})
+        await runner._real_agent_loop(queue, Path("/tmp"))
+
+    with pytest.raises(RuntimeError, match="SDK connection dropped"):
+        asyncio.run(_run())
+
+    assert [f["compactions"] for f in _frames_of(emitted, "run_progress")] == [1]
+    (end,) = _frames_of(emitted, "run_end")
+    assert end["compactions"] == 1
+    assert end["facts"]["local_cause"] == "turn_crashed"
+    assert end["facts"]["compactions_complete"] is False
+    assert end["facts"]["terminal_observed"] is False
+    assert {"type": "done"} not in emitted
+
+
+def test_a_background_task_started_in_one_turn_is_still_pending_in_the_next(monkeypatch):
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    first = [
+        mod.SystemMessage(subtype="task_started", data={"task_id": "bg1"}),
+        _result_with(mod, **_CLEAN_RESULT),
+    ]
+    second = [
+        mod.SystemMessage(subtype="task_updated", data={"task_id": "bg1", "patch": {"status": "killed"}}),
+        _result_with(mod, **_CLEAN_RESULT),
+    ]
+    emitted = _run_scripted_turns(
+        monkeypatch,
+        mod,
+        [first, second],
+        [
+            {"type": "user_msg", "text": "one", "turn_id": "t1"},
+            {"type": "user_msg", "text": "two", "turn_id": "t2"},
+        ],
+    )
+
+    ends = _frames_of(emitted, "run_end")
+    assert [(e["turn_id"], e["facts"]["background_tasks_pending"]) for e in ends] == [("t1", 1), ("t2", 0)]
+
+
+def test_a_task_notification_with_a_terminal_status_clears_the_pending_task(monkeypatch):
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    script = [
+        mod.SystemMessage(subtype="task_started", data={"task_id": "bg1"}),
+        mod.SystemMessage(subtype="task_notification", data={"task_id": "bg1", "status": "completed"}),
+        _result_with(mod, **_CLEAN_RESULT),
+    ]
+    emitted = _run_scripted_turns(monkeypatch, mod, [script], [{"type": "user_msg", "text": "hi", "turn_id": "t1"}])
+
+    (end,) = _frames_of(emitted, "run_end")
+    assert end["facts"]["background_tasks_pending"] == 0
+
+
+def test_a_cancel_is_recorded_as_the_cause_although_the_sdk_reports_an_abort(monkeypatch):
+    from app.chat import runner
+
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    interrupted = asyncio.Event()
+    emitted: list = []
+    monkeypatch.setattr(runner, "_emit", emitted.append)
+    orig_init = mod.ClaudeSDKClient.__init__
+
+    def _init(self, options):
+        orig_init(self, options)
+
+        async def _interrupt():
+            interrupted.set()
+
+        self.interrupt = _interrupt
+
+        def _receive():
+            async def _gen():
+                await interrupted.wait()
+                yield _result_with(mod, subtype="success", terminal_reason="aborted_streaming", is_error=False)
+
+            return _gen()
+
+        self.receive_response = _receive
+
+    monkeypatch.setattr(mod.ClaudeSDKClient, "__init__", _init)
+
+    async def _run():
+        queue: asyncio.Queue = asyncio.Queue()
+        queue.put_nowait({"type": "user_msg", "text": "hi", "turn_id": "t1"})
+        queue.put_nowait({"type": "cancel"})
+        queue.put_nowait({"type": "_eof"})
+        await asyncio.wait_for(runner._real_agent_loop(queue, Path("/tmp")), timeout=5)
+
+    asyncio.run(_run())
+
+    (end,) = _frames_of(emitted, "run_end")
+    assert end["facts"]["local_cause"] == "cancel_requested"
+    assert end["facts"]["terminal_reason"] == "aborted_streaming"
+
+
+def test_the_first_local_cause_of_a_turn_wins(monkeypatch):
+    from app.chat import runner
+
+    emitted: list = []
+    monkeypatch.setattr(runner, "_emit", emitted.append)
+    facts = runner.RunFacts()
+    facts.begin_turn("t1")
+    facts.note_cause("human_input_timeout")
+    facts.note_cause("cancel_requested")
+    facts.emit_end()
+    assert emitted[0]["facts"]["local_cause"] == "human_input_timeout"
+
+
+def test_the_result_of_an_injected_background_turn_is_not_attributed_to_the_run(monkeypatch):
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    script = [_result_with(mod, origin={"kind": "task-notification"}, **_CLEAN_RESULT)]
+    emitted = _run_scripted_turns(monkeypatch, mod, [script], [{"type": "user_msg", "text": "hi", "turn_id": "t1"}])
+
+    (end,) = _frames_of(emitted, "run_end")
+    assert end["facts"]["result_attributed"] is False
+    assert end["facts"]["terminal_observed"] is False
+    assert "stop_reason" not in end["facts"]
+    assert "result_subtype" not in end["facts"]
+
+
+def test_an_older_sdk_result_without_the_end_fields_reports_nulls_not_a_crash(monkeypatch):
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    script = [mod.AssistantMessage(content=[mod.TextBlock(text="hi")]), mod.ResultMessage()]
+    emitted = _run_scripted_turns(monkeypatch, mod, [script], [{"type": "user_msg", "text": "hi", "turn_id": "t1"}])
+
+    (end,) = _frames_of(emitted, "run_end")
+    assert end["facts"]["stop_reason"] is None
+    assert end["facts"]["terminal_reason"] is None
+    assert end["facts"]["result_subtype"] is None
+
+
+def test_context_exhaustion_is_classified_without_forwarding_the_error_text(monkeypatch):
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    script = [
+        _result_with(
+            mod,
+            subtype="error_during_execution",
+            is_error=True,
+            errors=["Prompt is too long: the secret customer text was here"],
+        )
+    ]
+    emitted = _run_scripted_turns(monkeypatch, mod, [script], [{"type": "user_msg", "text": "hi", "turn_id": "t1"}])
+
+    (end,) = _frames_of(emitted, "run_end")
+    assert end["facts"]["context_exhausted"] is True
+    assert "secret customer text" not in json.dumps(end)
+
+
+def test_a_turn_without_a_manager_turn_id_emits_no_run_frames(monkeypatch):
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    script = [mod.SystemMessage(subtype="compact_boundary", data={}), _result_with(mod, **_CLEAN_RESULT)]
+    emitted = _run_scripted_turns(monkeypatch, mod, [script], [{"type": "user_msg", "text": "hi"}])
+
+    assert _frames_of(emitted, "run_progress") == []
+    assert _frames_of(emitted, "run_end") == []

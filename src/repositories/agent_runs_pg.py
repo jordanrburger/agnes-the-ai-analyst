@@ -42,7 +42,8 @@ _COLS = (
     "acknowledged_at, acknowledged_by, error_code, error_message, "
     "tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation, cost_usd, "
     "started_at, finished_at, duration_ms, turn_id, dispatched_at, "
-    "cancel_requested_at, cancel_requested_by, cancel_signalled_at, cancel_signal_attempts, cancel_confirmed_at"
+    "cancel_requested_at, cancel_requested_by, cancel_signalled_at, cancel_signal_attempts, cancel_confirmed_at, "
+    "compactions, end_detail"
 )
 
 SESSION_PURGE_CANCELLER = "system:session_purge"
@@ -86,8 +87,17 @@ class RunDispatchRefused(RuntimeError):
 _ATTENTION_STATUSES_SQL = ", ".join(f"'{s}'" for s in sorted(ATTENTION_STATUSES))
 
 _SCRUBBED_CONTENT_SQL = (
-    "prompt = '', summary = NULL, outcome_json = NULL, attention_reason = NULL, error_message = NULL"
+    "prompt = '', summary = NULL, outcome_json = NULL, attention_reason = NULL, error_message = NULL, "
+    "end_detail = NULL, scrubbed_at = COALESCE(scrubbed_at, :now)"
 )
+
+END_WRITTEN = "written"
+END_UNBOUND = "unbound"
+END_AMBIGUOUS = "ambiguous"
+END_MISMATCH = "mismatch"
+END_STALE = "stale"
+END_ALREADY_FINAL = "already_final"
+END_PURGED = "purged"
 
 #: Bound on one PAGE of runs a caller may ask for.
 MAX_LIMIT = 200
@@ -620,6 +630,61 @@ class AgentRunsPgRepository:
                 sa.text("UPDATE agent_runs SET acknowledged_by = NULL WHERE acknowledged_by = :u"), {"u": user_id}
             )
         return int(deleted.rowcount or 0) + int(scrubbed.rowcount or 0)
+
+    def record_end_facts(
+        self,
+        *,
+        session_id: str,
+        turn_id: str,
+        run_id: str | None,
+        compactions: int | None,
+        end_detail: dict[str, Any],
+    ) -> str:
+        with self._engine.begin() as conn:
+            if run_id is not None:
+                rows = conn.execute(
+                    sa.text(
+                        "SELECT id, end_detail, scrubbed_at FROM agent_runs "
+                        "WHERE id = :rid AND session_id = :sid AND (turn_id IS NULL OR turn_id = :tid) "
+                        "FOR UPDATE"
+                    ),
+                    {"rid": run_id, "sid": session_id, "tid": turn_id},
+                ).all()
+            else:
+                rows = conn.execute(
+                    sa.text(
+                        "SELECT id, end_detail, scrubbed_at FROM agent_runs "
+                        "WHERE session_id = :sid AND turn_id = :tid FOR UPDATE"
+                    ),
+                    {"sid": session_id, "tid": turn_id},
+                ).all()
+            if not rows:
+                return END_UNBOUND
+            if len(rows) > 1:
+                return END_AMBIGUOUS
+            row = rows[0]
+            if row.scrubbed_at is not None:
+                return END_PURGED
+            stored = row.end_detail if isinstance(row.end_detail, dict) else {}
+            stored_turn = stored.get("turn_id")
+            if stored_turn and stored_turn != turn_id:
+                return END_MISMATCH
+            if stored.get("final") is True:
+                return END_ALREADY_FINAL
+            incoming_seq = end_detail.get("seq")
+            stored_seq = stored.get("seq")
+            if isinstance(incoming_seq, int) and isinstance(stored_seq, int) and incoming_seq <= stored_seq:
+                return END_STALE
+            conn.execute(
+                sa.text(
+                    "UPDATE agent_runs SET "
+                    "compactions = CASE WHEN CAST(:c AS INTEGER) IS NULL THEN compactions "
+                    "ELSE GREATEST(COALESCE(compactions, 0), CAST(:c AS INTEGER)) END, "
+                    "end_detail = CAST(:d AS JSON) WHERE id = :id"
+                ),
+                {"c": compactions, "d": json.dumps(end_detail), "id": row.id},
+            )
+        return END_WRITTEN
 
     # ── read ────────────────────────────────────────────────────────────
     def get(self, id: str) -> dict[str, Any] | None:

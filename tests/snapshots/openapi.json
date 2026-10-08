@@ -1953,6 +1953,17 @@
             ],
             "title": "Cleared By"
           },
+          "compactions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compactions"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -1974,6 +1985,43 @@
               }
             ],
             "title": "Duration Ms"
+          },
+          "end_detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRunEndDetailOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_started",
+                  "waiting_for_input",
+                  "cancelled",
+                  "timed_out",
+                  "budget_exhausted",
+                  "max_turns",
+                  "context_exhausted",
+                  "error",
+                  "output_truncated",
+                  "refused",
+                  "interrupted",
+                  "background_wait",
+                  "completed",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
           },
           "error_code": {
             "anyOf": [
@@ -2140,6 +2188,126 @@
         "title": "AgentRunDetailOut",
         "type": "object"
       },
+      "AgentRunEndDetailOut": {
+        "description": "What the engine reported when the turn ended. Only closed vocabularies and\ncounts; never message text, tool names or error strings.",
+        "properties": {
+          "api_error_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Error Status"
+          },
+          "background_tasks_pending": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background Tasks Pending"
+          },
+          "compactions_complete": {
+            "default": false,
+            "title": "Compactions Complete",
+            "type": "boolean"
+          },
+          "context_exhausted": {
+            "default": false,
+            "title": "Context Exhausted",
+            "type": "boolean"
+          },
+          "engine": {
+            "anyOf": [
+              {
+                "enum": [
+                  "claude-code",
+                  "kai-agent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine"
+          },
+          "is_error": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Error"
+          },
+          "local_cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Cause"
+          },
+          "num_turns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Num Turns"
+          },
+          "result_subtype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Subtype"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "terminal_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminal Reason"
+          }
+        },
+        "title": "AgentRunEndDetailOut",
+        "type": "object"
+      },
       "AgentRunListOut": {
         "description": "Body of `GET /api/v1/agents/{slug}/runs` \u2014 one page of this agent's runs.",
         "properties": {
@@ -2222,6 +2390,17 @@
             ],
             "title": "Cleared By"
           },
+          "compactions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compactions"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -2243,6 +2422,43 @@
               }
             ],
             "title": "Duration Ms"
+          },
+          "end_detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRunEndDetailOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_started",
+                  "waiting_for_input",
+                  "cancelled",
+                  "timed_out",
+                  "budget_exhausted",
+                  "max_turns",
+                  "context_exhausted",
+                  "error",
+                  "output_truncated",
+                  "refused",
+                  "interrupted",
+                  "background_wait",
+                  "completed",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
           },
           "error_code": {
             "anyOf": [
@@ -35245,6 +35461,17 @@
             ],
             "title": "Cleared By"
           },
+          "compactions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compactions"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -35266,6 +35493,43 @@
               }
             ],
             "title": "Duration Ms"
+          },
+          "end_detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRunEndDetailOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_started",
+                  "waiting_for_input",
+                  "cancelled",
+                  "timed_out",
+                  "budget_exhausted",
+                  "max_turns",
+                  "context_exhausted",
+                  "error",
+                  "output_truncated",
+                  "refused",
+                  "interrupted",
+                  "background_wait",
+                  "completed",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
           },
           "error_code": {
             "anyOf": [

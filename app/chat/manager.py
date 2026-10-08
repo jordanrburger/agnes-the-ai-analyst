@@ -23,7 +23,13 @@ from uuid import uuid4
 # UNATTENDED approval decision) — it is stdlib-only at import time and does
 # not import back into this module.
 from app.chat import agent_job_turns, agent_profile, approval_preview, inbound, routing, runner
-from app.chat.agent_run_chat import ChatRun, chat_run_outcome, close_chat_run, open_chat_run
+from app.chat.agent_run_chat import (
+    ChatRun,
+    chat_run_outcome,
+    close_chat_run,
+    open_chat_run,
+    record_turn_end_frame,
+)
 from app.chat.artifact_chat import is_artifact_bound, is_artifact_profile
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
 from app.chat.artifact_companion import (
@@ -720,6 +726,9 @@ _TURN_FRAME_TYPES = frozenset(
     }
 )
 
+_RUN_BINDINGS_MAX = 256
+_RUN_END_FRAME_TYPES = frozenset({"run_progress", "run_end"})
+
 #: How a turn's outcome ratchets when several frames in one turn have an
 #: opinion (see ``ChatManager._note_turn_outcome``). A cancel is the loudest
 #: — the user asked for it and expects to see it named — then a budget stall
@@ -929,6 +938,7 @@ class LiveSession:
     #: the close idempotent across the ``assistant_message`` + ``done``
     #: pair that both end one turn.
     turn_run: ChatRun | None = None
+    run_bindings: dict[str, str] = field(default_factory=dict)
     #: The last ``(state, outcome)`` pair published on the owner's session
     #: status channel (see ``app/chat/session_status.py``), or ``None``
     #: before the first publish. Change detection lives here rather than in
@@ -1873,6 +1883,10 @@ class ChatManager:
             prompt=prompt,
             triggered_by_user_id=user_id,
         )
+        if live.turn_run is not None and live.turn_id:
+            if len(live.run_bindings) >= _RUN_BINDINGS_MAX:
+                live.run_bindings.pop(next(iter(live.run_bindings)))
+            live.run_bindings[live.turn_id] = live.turn_run.run_id
 
     @staticmethod
     def _tool_key(frame: dict, live: LiveSession) -> str:
@@ -5235,6 +5249,17 @@ class ChatManager:
             # pair with a call still in flight; record those attempts now.
             self._flush_pending_tool_audits(live)
 
+    async def _handle_run_end_frame(self, live: LiveSession, frame: dict) -> None:
+        turn_id = frame.get("turn_id")
+        run_id = live.run_bindings.get(turn_id) if isinstance(turn_id, str) else None
+        try:
+            outcome = await asyncio.to_thread(record_turn_end_frame, live.chat_id, run_id, frame)
+            logger.debug("run end frame for session %s turn %s: %s", live.chat_id, turn_id, outcome)
+        except Exception:
+            logger.warning("run end frame failed for session %s (non-fatal)", live.chat_id, exc_info=True)
+        if frame.get("type") == "run_end" and isinstance(turn_id, str):
+            live.run_bindings.pop(turn_id, None)
+
     async def _pump_frames(self, live: LiveSession) -> None:
         assert live.handle is not None
         while True:
@@ -5244,6 +5269,9 @@ class ChatManager:
             try:
                 frame = json.loads(line)
             except json.JSONDecodeError:
+                continue
+            if frame.get("type") in _RUN_END_FRAME_TYPES:
+                await self._handle_run_end_frame(live, frame)
                 continue
             # Arrival mark for the chat.tool_call duration fallback — taken
             # before the fan-out below, so a slow sink on THIS frame never
@@ -6993,6 +7021,7 @@ class ChatManager:
         # A new (or no) runner has no turns in flight: whatever the old one
         # held is gone with it, and a redelivery re-queues it.
         live.turns_undone.clear()
+        live.run_bindings.clear()
         retired = list(live.pending_approvals)
         live.pending_approvals.clear()
         for request_id in retired:

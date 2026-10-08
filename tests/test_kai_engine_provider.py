@@ -4666,3 +4666,230 @@ def test_existing_kai_wallet_classifications_unchanged():
         assert f"mcp__host__{name}" in kai_engine_provider._MANDATE_AUTHORIZED_TOOLS
     assert "mcp__host__wallet_overview" not in kai_engine_provider._MANDATE_AUTHORIZED_TOOLS
     assert "mcp__host__paid_fetch" not in kai_engine_provider._MANDATE_AUTHORIZED_TOOLS
+
+
+async def _turn_frames(engine: FakeEngine, *, chat_id: str | None = None, turn_id: str = "turn-1") -> list[dict]:
+    provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+    handle = await _spawn(provider, chat_id)
+    await _send(handle, {"type": "user_msg", "text": "hi", "turn_id": turn_id})
+    frames = await _drain_until_done(handle)
+    await handle.kill()
+    return frames
+
+
+def _the_run_end(frames: list[dict]) -> dict:
+    (end,) = [f for f in frames if f["type"] == "run_end"]
+    assert frames[-1] == {"type": "done"}
+    assert frames[-2] is end
+    return end
+
+
+def test_an_empty_turn_still_reports_how_it_ended():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "start"}, {"type": "finish", "finishReason": "stop"}]}]
+        frames = await _turn_frames(engine)
+        assert "assistant_message" not in _types(frames)
+        end = _the_run_end(frames)
+        assert end["engine"] == "kai-agent"
+        assert end["turn_id"] == "turn-1"
+        assert end["final"] is True
+        assert end["compactions"] is None
+        assert end["facts"]["stop_reason"] == "end_turn"
+        assert end["facts"]["terminal_observed"] is True
+        assert end["facts"]["local_cause"] is None
+        assert end["facts"]["compactions_complete"] is False
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "expected"),
+    [
+        ("stop", "end_turn"),
+        ("length", "max_tokens"),
+        ("content-filter", "refusal"),
+        ("tool-calls", "tool_use"),
+        ("something-new", "other"),
+        ("other", "other"),
+        ("unknown", "other"),
+    ],
+)
+def test_the_engine_finish_reason_is_normalised_into_the_shared_vocabulary(finish_reason, expected):
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "start"}, {"type": "finish", "finishReason": finish_reason}]}]
+        end = _the_run_end(await _turn_frames(engine))
+        assert end["facts"]["stop_reason"] == expected
+        assert end["facts"]["terminal_observed"] is True
+
+    asyncio.run(_run())
+
+
+def test_the_last_finish_step_reason_stands_in_when_finish_carries_none():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {
+                "pre": [
+                    {"type": "start"},
+                    {"type": "finish-step", "finishReason": "tool-calls"},
+                    {"type": "finish-step", "finishReason": "stop"},
+                    {"type": "finish"},
+                ]
+            }
+        ]
+        end = _the_run_end(await _turn_frames(engine))
+        assert end["facts"]["stop_reason"] == "end_turn"
+        assert end["facts"]["terminal_observed"] is True
+
+    asyncio.run(_run())
+
+
+def test_a_stream_that_ends_without_any_finish_event_is_not_a_terminal_observation():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "start"}, {"type": "text-delta", "id": "t1", "delta": "partial"}]}]
+        end = _the_run_end(await _turn_frames(engine))
+        assert end["facts"]["terminal_observed"] is False
+        assert end["facts"]["stop_reason"] is None
+
+    asyncio.run(_run())
+
+
+def test_a_finish_event_without_a_reason_is_not_affirmative_evidence():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "start"}, {"type": "finish"}]}]
+        end = _the_run_end(await _turn_frames(engine))
+        assert end["facts"]["terminal_observed"] is False
+        assert end["facts"]["stop_reason"] is None
+
+    asyncio.run(_run())
+
+
+def test_a_generic_sse_error_marks_the_turn_failed_whatever_finish_follows():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {
+                "pre": [
+                    {"type": "start"},
+                    {"type": "error", "errorText": "SDK execution failed"},
+                    {"type": "finish", "finishReason": "stop"},
+                ]
+            }
+        ]
+        end = _the_run_end(await _turn_frames(engine))
+        assert end["facts"]["is_error"] is True
+        assert end["facts"]["terminal_observed"] is False
+        assert end["facts"]["local_cause"] is None
+
+    asyncio.run(_run())
+
+
+def test_an_sse_error_after_a_broker_budget_refusal_records_the_budget_cause():
+    from app.api.broker_agent_policy import mark_run_budget_refused
+
+    async def _run():
+        engine = FakeEngine()
+        chat_id = str(uuid.uuid4())
+        engine.turns = [
+            {
+                "on_turn": lambda: mark_run_budget_refused(chat_id),
+                "pre": [{"type": "error", "errorText": "Something went wrong (KAI-1)"}, {"type": "finish"}],
+            }
+        ]
+        end = _the_run_end(await _turn_frames(engine, chat_id=chat_id))
+        assert end["facts"]["local_cause"] == "run_budget_exhausted"
+        assert end["facts"]["is_error"] is True
+
+    asyncio.run(_run())
+
+
+def test_an_http_budget_refusal_records_the_budget_cause():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"status": 429, "body": {"detail": {"code": "run_budget_exhausted"}}}]
+        end = _the_run_end(await _turn_frames(engine))
+        assert end["facts"]["local_cause"] == "run_budget_exhausted"
+        assert end["facts"]["terminal_observed"] is False
+
+    asyncio.run(_run())
+
+
+def test_an_http_refusal_marks_the_turn_failed():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"status": 500}]
+        end = _the_run_end(await _turn_frames(engine))
+        assert end["facts"]["is_error"] is True
+        assert end["facts"]["terminal_observed"] is False
+
+    asyncio.run(_run())
+
+
+def test_a_stalled_stream_records_a_crashed_turn():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"raise": httpx.ReadTimeout("no data")}]
+        end = _the_run_end(await _turn_frames(engine))
+        assert end["facts"]["local_cause"] == "turn_crashed"
+        assert end["facts"]["is_error"] is True
+        assert end["facts"]["terminal_observed"] is False
+
+    asyncio.run(_run())
+
+
+def test_a_dropped_connection_records_a_crashed_turn():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"raise": httpx.ReadError("connection reset")}]
+        end = _the_run_end(await _turn_frames(engine))
+        assert end["facts"]["local_cause"] == "turn_crashed"
+
+    asyncio.run(_run())
+
+
+def test_a_cancelled_turn_records_the_cancel_not_a_failure():
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [
+            {
+                "pre": [{"type": "start"}, {"type": "text-delta", "id": "t1", "delta": "thinking"}],
+                "gate": gate,
+                "post": [{"type": "error", "errorText": "Aborted"}, {"type": "finish", "finishReason": "stop"}],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi", "turn_id": "turn-1"})
+        for _ in range(3):
+            await handle.stdout.readline()
+        await _send(handle, {"type": "cancel"})
+        for _ in range(50):
+            if engine.stop_count:
+                break
+            await asyncio.sleep(0.02)
+        gate.set()
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        end = _the_run_end(frames)
+        assert end["facts"]["local_cause"] == "cancel_requested"
+        assert end["facts"]["is_error"] is None
+
+    asyncio.run(_run())
+
+
+def test_a_turn_without_a_manager_turn_id_emits_no_run_end():
+    async def _run():
+        engine = FakeEngine()
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        assert "run_end" not in _types(frames)
+
+    asyncio.run(_run())
