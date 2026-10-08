@@ -258,6 +258,13 @@ def test_held_n_after_escape_starts_one_new_chat() -> None:
     assert out["calls"] == ["NEW_CHAT"]
 
 
+@pytest.mark.parametrize("letter", ["N", "/"])
+def test_shift_before_a_shifted_shortcut_keeps_it_armed(letter: str) -> None:
+    out = _run(f'ta.focus(); key("Escape"); key("Shift", {{ shiftKey: true }}); key("{letter}", {{ shiftKey: true }});')
+    assert out["calls"] == (["NEW_CHAT"] if letter == "N" else [])
+    assert out["active"] == ("BODY" if letter == "N" else "chat-input")
+
+
 def test_repeating_key_cannot_be_the_shortcut() -> None:
     out = _run('ta.focus(); key("Escape"); key("n", { repeat: true }); key("n");')
     assert out["calls"] == []
@@ -277,8 +284,12 @@ def test_escape_from_a_draft_does_not_arm(draft: str) -> None:
         "other.focus(); other.blur();",
         'dispatch(document.body, new Ev("compositionstart"));',
         'key("x", { ctrlKey: true });',
+        'key("ArrowDown");',
+        'key("Escape");',
+        'key("Tab");',
+        'key("Enter");',
     ],
-    ids=["printable", "pointer", "focus", "composition", "modified"],
+    ids=["printable", "pointer", "focus", "composition", "modified", "arrow", "escape", "tab", "enter"],
 )
 def test_armed_context_is_disarmed(between: str) -> None:
     out = _run(f'ta.focus(); key("Escape"); {between} key("n"); key("/");')

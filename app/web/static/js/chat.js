@@ -13377,6 +13377,7 @@ $("chat-input").addEventListener("keydown", (e) => {
     const ta = e.target;
     ta.blur();
     _shortcutArmed = ta.value === "" && !_composerHeld && !ta.readOnly && !ta.disabled;
+    _shortcutArmingEvent = e;
   }
 });
 $("chat-input").addEventListener("beforeinput", (e) => {
@@ -13588,6 +13589,8 @@ $("chat-input").addEventListener("compositionstart", () => closeSlashMenu());
 $("chat-slash-menu")?.addEventListener("mousedown", (e) => e.preventDefault());
 
 let _shortcutArmed = false;
+let _shortcutArmingEvent = null;
+const _MODIFIER_ONLY_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"]);
 
 function _modalSurfaceOpen() {
   return [...document.querySelectorAll("dialog[open], [aria-modal='true']")].some(
@@ -13625,9 +13628,10 @@ document.addEventListener("focusin", _disarmShortcut, true);
 window.addEventListener("blur", _disarmShortcut);
 
 document.addEventListener("keydown", (e) => {
+  if (e === _shortcutArmingEvent) return;
   const armed = _shortcutArmed;
   const k = e.key || "";
-  if (k.length === 1 || k === "Dead" || k === "Process" || _isComposingEvent(e)) _disarmShortcut();
+  if (!_MODIFIER_ONLY_KEYS.has(k) || _isComposingEvent(e)) _disarmShortcut();
   if (!armed || (k !== "n" && k !== "N" && k !== "/") || !_shortcutContextAllows(e)) return;
   e.preventDefault();
   if (k === "/") $("chat-input").focus();

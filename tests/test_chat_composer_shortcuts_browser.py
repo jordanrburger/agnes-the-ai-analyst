@@ -42,13 +42,10 @@ def browser():
 @pytest.fixture
 def chat(browser, seeded_app):
     from app.chat.config import ChatConfig
-    from app.chat.persistence import ChatRepository
-    from src.repositories import chat_session_repo, use_pg
 
     client = seeded_app["client"]
     state = client.app.state
     state.chat_config = ChatConfig(enabled=True)
-    state.chat_repo = ChatRepository(None) if use_pg() else chat_session_repo()
     token = seeded_app["admin_token"]
     created: list[str] = []
     context = browser.new_context(viewport={"width": 1440, "height": 900})
@@ -61,6 +58,9 @@ def chat(browser, seeded_app):
             return
         if parts.path == "/api/chat/skills":
             route.fulfill(status=200, content_type="application/json", body=json.dumps(SKILLS))
+            return
+        if request.method == "GET" and parts.path.rstrip("/") == "/api/chat/sessions" and not parts.query:
+            route.fulfill(status=200, content_type="application/json", body="[]")
             return
         if request.method == "POST" and parts.path.rstrip("/") == "/api/chat/sessions":
             created.append(parts.path)
@@ -142,6 +142,17 @@ def test_escape_then_n_starts_one_new_chat(chat):
     page.keyboard.press("n")
     page.wait_for_timeout(300)
     assert len(created) == 1
+
+
+@pytest.mark.parametrize("between", ["ArrowDown", "Escape"])
+def test_a_key_between_escape_and_n_disarms(chat, between):
+    page, created = chat
+    page.focus("#chat-input")
+    page.keyboard.press("Escape")
+    page.keyboard.press(between)
+    page.keyboard.press("n")
+    page.wait_for_timeout(300)
+    assert created == []
 
 
 def test_escape_from_a_draft_does_not_arm(chat):
