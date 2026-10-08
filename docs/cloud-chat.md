@@ -1404,7 +1404,7 @@ a `customer-instance` VM reads it from the vault with
 engine image is pulled, so the template build above runs against it. After
 entering or changing the key, the operator applies it with
 `sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply` (or reboots the
-VM): it rebuilds the template when the backend is `e2b` and recreates only the
+VM): it rebuilds the template unless the engine env sets `SANDBOX_BACKEND_DEFAULT=keboola` (the docker sandbox backend) and recreates only the
 engine container. When that template build fails, `apply` exits 1 with
 `the E2B sandbox template build failed; the engine was not recreated — fix the
 cause and run apply again` and leaves the running engine untouched; the env
@@ -1412,7 +1412,9 @@ file already holds the new key and domain, so a reboot would start the engine
 with them. The recreate interrupts the turns in flight: Docker stops the
 engine after 10 s, so a long turn ends without the engine's restart notice.
 The same panel holds the **E2B domain** (`kai.e2b_domain` in the writable
-instance config overlay, not the vault): the boot and `apply` write it as
+instance config overlay, not the vault). The whole E2B handoff, key and
+domain alike, needs the Postgres app-state backend: on DuckDB both saves answer
+`501 requires_postgres_backend`. The boot and `apply` write the domain as
 `E2B_DOMAIN` into the same managed block, which the boot appends after the
 deployment's `kai_agent_env`, so it wins over an `E2B_DOMAIN` set there. The
 domain is one of the two E2B endpoints, `e2b.dev` or `e2b-juliett.dev` (EU);

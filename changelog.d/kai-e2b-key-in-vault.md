@@ -8,7 +8,7 @@
   operator applies it with `agnes-kai-e2b-key-sync.sh apply`, which restarts only the Kai engine.
   An existing instance must have its key entered in Server config before its next boot on this
   module, otherwise the engine starts with a placeholder key and its E2B sandbox turns fail.
-  Storing the key requires the Postgres app-state backend: on DuckDB the save answers
+  Storing the key or the domain requires the Postgres app-state backend: on DuckDB the save answers
   `501 requires_postgres_backend`. When `apply` cannot build the E2B sandbox template it exits 1
   without recreating the engine.
   The same panel has an **E2B domain** choice, one of the two E2B endpoints `e2b.dev` or

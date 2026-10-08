@@ -13,7 +13,6 @@ env_get() { grep -m1 -E "^$1=" "$AGNES_DIR/.env" 2>/dev/null | cut -d= -f2- | se
 
 cd "$AGNES_DIR"
 COMPOSE_FILE="${COMPOSE_FILE:-$(env_get COMPOSE_FILE)}"
-KAI_SANDBOX_BACKEND="${KAI_SANDBOX_BACKEND:-$(env_get KAI_SANDBOX_BACKEND)}"
 export COMPOSE_FILE
 dc() { docker compose "$@"; }
 PENDING_TMP=""
@@ -81,8 +80,19 @@ write_block() {
     PENDING_TMP=""
 }
 
+engine_sandbox_backend_is_docker() {
+    local value
+    value=$(awk -v b="$BEGIN_MARK" -v e="$END_MARK" '$0==b{s=1;next} $0==e{s=0;next} !s && /^SANDBOX_BACKEND_DEFAULT=/{v=substr($0,index($0,"=")+1)} END{print v}' "$KAI_ENV_FILE" 2>/dev/null | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")
+    [ "$value" = "keboola" ]
+}
+
 build_template() {
-    [ "$KAI_SANDBOX_BACKEND" = "e2b" ] && [ -n "$KEY" ] || return 0
+    [ -n "$KEY" ] || return 0
+    if [ -n "${KAI_SANDBOX_BACKEND:-}" ]; then
+        [ "$KAI_SANDBOX_BACKEND" = "e2b" ] || return 0
+    elif engine_sandbox_backend_is_docker; then
+        return 0
+    fi
     say "building the E2B sandbox template (takes a few minutes)"
     dc "$@" run --rm --no-deps -T -w /app/apps/kai-agent kai-agent npm run e2b:build:prod >/dev/null 2>&1
 }

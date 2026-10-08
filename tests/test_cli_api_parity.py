@@ -2134,20 +2134,21 @@ class TestKaiE2bKeyParity:
         ("domain", "cli_args"),
         [("e2b-juliett.dev", ["e2b-juliett.dev"]), ("", ["--clear"])],
     )
-    def test_domain_parity(self, parity_env, domain, cli_args):
+    def test_domain_parity_refuses_on_duckdb(self, parity_env, domain, cli_args):
         self._reset()
         r = parity_env["client"].put(
             "/api/admin/kai/e2b-domain", json={"domain": domain}, headers=_auth(parity_env["admin_token"])
         )
-        assert r.status_code == 204, r.text
+        assert r.status_code == 501, r.text
         delta_api = self._snapshot(prefix="instance_config.update")
 
         self._reset()
-        parity_env["run_cli"](["admin", "kai", "e2b-domain", "set", *cli_args])
+        result = parity_env["run_cli"](["admin", "kai", "e2b-domain", "set", *cli_args], expect_success=False)
+        assert result.exit_code == 1
         delta_cli = self._snapshot(prefix="instance_config.update")
 
         assert delta_api == delta_cli
-        assert delta_api[1] == domain
+        assert delta_api[1] == ""
 
 
 class TestMCPSourceBulkGrantParity:

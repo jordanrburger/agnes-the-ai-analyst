@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ops/agnes-kai-e2b-key-sync.sh"
-SEED = "HOST_MODULE=jwt\nSANDBOX_BACKEND_DEFAULT=keboola\n"
+SEED = "HOST_MODULE=jwt\nSANDBOX_BACKEND_DEFAULT=e2b\n"
 FAKE_DOCKER = """#!/bin/bash
 echo "$*" >> "$FAKE_CALLS"
 case "$*" in
@@ -43,7 +43,7 @@ def host(tmp_path):
     agnes = tmp_path / "agnes"
     (agnes / "kai-agent").mkdir(parents=True)
     (agnes / ".env").write_text(
-        "COMPOSE_FILE=docker-compose.yml:docker-compose.kai-agent.yml\nKAI_SANDBOX_BACKEND=e2b\n"
+        "COMPOSE_FILE=docker-compose.yml:docker-compose.kai-agent.yml\n"
     )
     env_file = agnes / "kai-agent" / ".env"
     env_file.write_text(SEED)
@@ -147,7 +147,7 @@ def test_apply_malformed_key_is_rejected(host):
 
 
 def test_apply_skips_build_when_backend_is_not_e2b(host):
-    (host.agnes / ".env").write_text("COMPOSE_FILE=docker-compose.yml\nKAI_SANDBOX_BACKEND=docker\n")
+    host.env_file.write_text(SEED + "SANDBOX_BACKEND_DEFAULT=keboola\n")
     r = host("apply")
     assert r.returncode == 0
     calls = host.calls()

@@ -86,6 +86,20 @@ def test_on_the_duckdb_backend_the_write_is_refused_and_stores_nothing(seeded_ap
     assert client.delete(PATH, headers=admin).status_code == 204
 
 
+def test_on_the_duckdb_backend_the_domain_write_is_refused_and_writes_nothing(seeded_app, overlay_dir, monkeypatch):
+    from app.api import admin_kai_e2b_key
+    from src import repositories
+
+    monkeypatch.setattr(admin_kai_e2b_key, "use_pg", repositories.use_pg)
+    admin = _auth(seeded_app["admin_token"])
+    client = seeded_app["client"]
+    r = client.put(DOMAIN_PATH, headers=admin, json={"domain": "e2b-juliett.dev"})
+    assert r.status_code == 501, r.text
+    assert r.json()["error"] == "requires_postgres_backend"
+    assert not (overlay_dir / "instance.yaml").exists()
+    assert client.get(PATH, headers=admin).json()["domain"] == ""
+
+
 def test_an_empty_value_is_refused(seeded_app):
     r = seeded_app["client"].put(PATH, headers=_auth(seeded_app["admin_token"]), json={"value": "  "})
     assert r.status_code == 400

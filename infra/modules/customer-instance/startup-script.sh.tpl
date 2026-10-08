@@ -2172,7 +2172,6 @@ KAI_AGENT_PG_PASSWORD=$KAI_AGENT_PG_PASSWORD
 KAI_AGENT_MEM_LIMIT=${kai_agent_mem_limit}
 KAI_AGENT_CPUS=${kai_agent_cpus}
 KAI_AGENT_PG_MEM_LIMIT=${kai_agent_pg_mem_limit}
-KAI_SANDBOX_BACKEND=${kai_sandbox_backend}
 %{ if kai_agent_broker_mcp_enabled ~}
 KAI_BROKER_MCP_ENABLED=true
 %{ endif ~}
@@ -2465,7 +2464,7 @@ fi
 # repair.
 if [ "$KAI_AGENT_MATERIALIZE" = "1" ]; then
     export COMPOSE_FILE="$KAI_FULL_COMPOSE_FILE"
-    AGNES_DIR="$APP_DIR" KAI_ENV_FILE="$KAI_DIR/.env" KAI_SANDBOX_BACKEND="${kai_sandbox_backend}" \
+    AGNES_DIR="$APP_DIR" KAI_ENV_FILE="$KAI_DIR/.env" \
         "$APP_DIR/scripts/ops/agnes-kai-e2b-key-sync.sh" boot $COMPOSE_PROFILES_ARG \
         || { echo "WARN: could not write the kai-agent E2B key from the vault" >&2
              printf '\n%s\n%s\n%s\n' "# BEGIN agnes-vault-e2b-key" "E2B_API_KEY=not-configured" "# END agnes-vault-e2b-key" >> "$KAI_DIR/.env"; }

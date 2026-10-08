@@ -322,6 +322,11 @@ class TestKaiE2bKeySmoke:
         reset_cache()
         try:
             c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            if seeded_app_both["backend"] == "duckdb":
+                refused = c.put("/api/admin/kai/e2b-domain", json={"domain": "e2b-juliett.dev"}, headers=h)
+                assert refused.status_code == 501 and refused.json()["error"] == "requires_postgres_backend"
+                assert c.get(self._PATH, headers=h).json()["domain"] == ""
+                return
             assert c.put("/api/admin/kai/e2b-domain", json={"domain": "e2b-juliett.dev"}, headers=h).status_code == 204
             assert c.get(self._PATH, headers=h).json()["domain"] == "e2b-juliett.dev"
             assert c.put("/api/admin/kai/e2b-domain", json={"domain": ""}, headers=h).status_code == 204

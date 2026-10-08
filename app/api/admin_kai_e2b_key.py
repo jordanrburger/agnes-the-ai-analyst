@@ -61,6 +61,8 @@ def set_e2b_domain(body: E2bDomainBody, user: dict = Depends(require_admin)) -> 
     from app.instance_config import reset_cache
     from app.secrets import _state_dir
 
+    if not use_pg():
+        raise RequiresPostgresBackend("Setting the Kai agent engine's E2B domain")
     try:
         domain = kai_e2b_key.validate_domain(body.domain)
     except kai_e2b_key.InvalidE2bDomain as exc:

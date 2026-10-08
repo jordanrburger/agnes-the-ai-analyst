@@ -754,9 +754,8 @@ def test_rendered_docker_backend_boot_wires_engine_sidecar_and_profile():
 
 def test_rendered_e2b_backend_boot_carries_nothing_of_the_docker_backend():
     rendered = _render_engine(kai_sandbox_backend="e2b", kai_sandbox_image="")
-    for token in ("SANDBOX_KEBOOLA", "SANDBOX_BACKEND_DEFAULT", "--profile apps", "agnes-metadata-harden"):
+    for token in ("SANDBOX_KEBOOLA", "SANDBOX_BACKEND_DEFAULT", "KAI_SANDBOX_", "--profile apps", "agnes-metadata-harden"):
         assert token not in rendered, token
-    assert not re.search(r"KAI_SANDBOX_(?!BACKEND)", rendered)
     # An engine VM without the sidecar mints no runner token.
     assert "APPS_RUNNER_TOKEN=$(openssl" not in rendered
 
@@ -857,7 +856,6 @@ def test_rendered_engine_boot_writes_the_vault_e2b_key_before_the_pull():
     sync = rendered.index('agnes-kai-e2b-key-sync.sh" boot $COMPOSE_PROFILES_ARG')
     pull = rendered.index("pull kai-agent kai-agent-migrate kai-agent-pg")
     assert export < sync < pull
-    assert 'KAI_SANDBOX_BACKEND="e2b"' in rendered[export:sync]
     fallback = rendered.index(
         'printf \'\\n%s\\n%s\\n%s\\n\' "# BEGIN agnes-vault-e2b-key" "E2B_API_KEY=not-configured" '
         '"# END agnes-vault-e2b-key" >> "$KAI_DIR/.env"'
@@ -886,9 +884,3 @@ def test_the_placeholder_fallback_keeps_an_env_file_without_a_trailing_newline_i
         "E2B_API_KEY=not-configured",
         "# END agnes-vault-e2b-key",
     ]
-
-
-def test_rendered_engine_boot_records_the_sandbox_backend_in_the_app_env():
-    rendered = _render_engine(kai_sandbox_backend="docker", kai_sandbox_image="example.registry/kai-sandbox:1")
-    app_env = rendered[rendered.index('cat > "$APP_DIR/.env" <<ENVEOF') : rendered.index("\nENVEOF")]
-    assert "\nKAI_SANDBOX_BACKEND=docker\n" in app_env

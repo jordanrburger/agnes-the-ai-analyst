@@ -377,6 +377,8 @@
   .crm-result { font-size: 13px; line-height: 1.5; margin-top: 4px; }
   .crm-result.is-ok { color: var(--ds-accent-success-ink); }
   .crm-result.is-error { color: var(--ds-accent-danger-ink); }
+  .kai-e2b-ok { color: var(--ds-accent-success-ink); }
+  .kai-e2b-error { color: var(--ds-accent-danger-ink); }
   .crm-note { font-size: 12px; color: var(--ds-text-muted); margin-top: 2px; }
 </style>
 {% endblock %}
@@ -4113,8 +4115,8 @@ async function kaiE2bStatusLoad() {
     const s = await r.json();
     el.className = "";
     el.innerHTML = s.has_value
-      ? '<span style="color: var(--ds-accent-success-ink);">✓ Set</span>'
-      : '<span style="color: var(--ds-accent-danger-ink);">Not set — new chats cannot start an E2B sandbox</span>';
+      ? '<span class="kai-e2b-ok">✓ Set</span>'
+      : '<span class="kai-e2b-error">Not set — new chats cannot start an E2B sandbox</span>';
     if (domainEl) {
       domainEl.className = "";
       domainEl.textContent =
@@ -4124,7 +4126,7 @@ async function kaiE2bStatusLoad() {
     if (inp) inp.value = s.domain || "";
   } catch (e) {
     el.className = "";
-    el.innerHTML = '<span style="color: var(--ds-accent-danger-ink);">Failed to load E2B key status: ' + escHtml(e.message) + "</span>";
+    el.innerHTML = '<span class="kai-e2b-error">Failed to load E2B key status: ' + escHtml(e.message) + "</span>";
     if (domainEl) {
       domainEl.className = "";
       domainEl.textContent = "";
