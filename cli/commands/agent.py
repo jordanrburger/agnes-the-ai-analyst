@@ -63,6 +63,7 @@ import typer
 from typer.core import TyperGroup
 
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
+from cli.config import conversation_link
 from cli.error_render import agent_not_found_access_hint, render_error
 
 agent_app = typer.Typer(help="Manage agents, scope, tokens, and one-shot asks")
@@ -745,6 +746,9 @@ def _print_run_row(row: dict) -> None:
         f"{_fmt_duration(row.get('duration_ms')):>8} {_fmt_cost(row.get('cost_usd')):>10}  "
         f"{_run_row_text(row)}"
     )
+    link = conversation_link(row.get("url"), row.get("session_id"))
+    if link:
+        typer.echo(f"  {link}")
 
 
 def _run_row_text(row: dict) -> str:
