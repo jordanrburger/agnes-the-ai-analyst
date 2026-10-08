@@ -1440,3 +1440,17 @@ def test_a_first_message_that_is_only_an_attachment_is_titled_by_its_file_name_w
 
     assert model_calls == []
     assert repo.set_title_if_unset.call_args.args[1] == "q3-report.pdf"
+
+
+def test_attachment_only_title_stays_linear_on_repeated_incomplete_prefixes():
+    import time
+
+    from app.chat.auto_title import attachment_only_title
+
+    hostile = "[Attached file: uploads/" * 20000
+    started = time.perf_counter()
+    result = attachment_only_title(hostile)
+    elapsed = time.perf_counter() - started
+
+    assert result is None
+    assert elapsed < 2.0

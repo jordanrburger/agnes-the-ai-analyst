@@ -264,7 +264,7 @@ _FIRST_SENTENCE = re.compile(
 _UPLOAD_REFERENCE = re.compile(r"(?<![\w/])uploads/([A-Za-z0-9][A-Za-z0-9._\-]{0,199})")
 _WORD_CHARACTER = re.compile(r"\w")
 _COMPOSED_ATTACHMENT_LINE = re.compile(
-    r"\[Attached (?:image|file): (uploads/[^\]\n]+?) — "
+    r"\[Attached (?:image|file): (uploads/[^\]\n]{1,200}?) — "
     r"(?:open it with the Read tool|read it from your working directory) before answering\.\]"
 )
 
