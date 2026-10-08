@@ -33,7 +33,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, model_serializer
 from sqlalchemy import exc as sa_exc
 
-from app.agents_model import build_agent_card, may_manage_agent, sharing_summaries
+from app.agents_model import build_agent_card, may_manage_agent, shared_via_by_agent, sharing_summaries
 from app.auth.access import is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.jwt import create_access_token
@@ -350,6 +350,7 @@ def _serialize(
     auth: AuthContext | None = None,
     schedule_counts: dict[str, int] | None = None,
     sign_in_modes: dict[str, dict[str, str]] | None = None,
+    shared_via: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Wire shape for one agent row.
 
@@ -457,6 +458,7 @@ def _serialize(
             info = owner_names.get(owner_id)
             if info:
                 out["owner_name"] = info.get("name") or info.get("email")
+                out["owner_active"] = info.get("active") is not False
             # TEAG-220: `(owner_user_id, slug)` is the only unique key on
             # `agents.slug` (`AgentsRepository.get_by_slug`), so the real
             # slug is meaningless outside its owner's namespace — a grantee
@@ -483,7 +485,12 @@ def _serialize(
         # Built from `out` (post-hydration), never the raw `row`, so a
         # governance-scoped agent's `knowledge`/`plugins` counts and its
         # `owner_name` above are exactly what a caller reading `out` sees.
-        out["card"] = build_agent_card(out, auth)
+        shared = None
+        if out.get("mine") is False:
+            if shared_via is None:
+                shared_via = shared_via_by_agent(uid)
+            shared = shared_via.get(str(out["id"]))
+        out["card"] = build_agent_card(out, auth, shared)
     return out
 
 
@@ -826,6 +833,8 @@ async def list_agents(
     # manage an agent from here.
     auth = build_auth_context(user)
     modes_by_agent = _sign_in_modes_by_agent([r["id"] for r in rows])
+    # ONE grant resolution for every shared card's "via <group>" line.
+    shared_via = shared_via_by_agent(uid) if any(r.get("owner_user_id") != uid for r in rows) else {}
     data = [
         _serialize(
             r,
@@ -836,6 +845,7 @@ async def list_agents(
             auth=auth,
             schedule_counts=schedules_by_agent,
             sign_in_modes=modes_by_agent,
+            shared_via=shared_via,
         )
         for r in rows
     ]
@@ -881,6 +891,22 @@ async def get_agent(
     # without a second bespoke endpoint. List view stays lean.
     out["scope"] = scope_rows
     return out
+
+
+@router.get("/{agent_id}/reach")
+async def get_agent_reach(
+    agent_id: str,
+    user: dict = Depends(require_session_or_user_pat(allow_stack_surface=True)),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """What this agent can reach, as the caller sees it: named items the caller
+    could see themselves, a count (never names) for the rest, and the
+    connections that run with the owner's login. Owner, grantee or admin;
+    anyone else gets the same 404 as every other agent read."""
+    from app.services.agent_recipient_reach import build_recipient_reach
+
+    row = _load_agent(agent_id, user, conn, require_owner=False)
+    return build_recipient_reach(row, caller_id=user["id"], caller_is_admin=is_user_admin(user["id"], conn))
 
 
 @router.put("/{agent_id}")
