@@ -107,6 +107,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -357,6 +358,23 @@ class _StdinFrames:
 
     async def wait_closed(self) -> None:
         return None
+
+
+@dataclass
+class _AttachmentPlan:
+    """What :meth:`KaiEngineHandle._attachment_parts` computed for one turn,
+    to be applied by the caller only once the engine has ACCEPTED the turn —
+    see that method's docstring for why nothing here is recorded earlier."""
+
+    parts: list[dict]
+    text: str
+    delivered: list
+    reported_undeliverable: list
+    progress: dict[str, dict]
+    progress_notes: list[str] = field(default_factory=list)
+
+
+_CONTINUE_DELIVERY_TEXT = "[Agnes: continuing delivery of a large attachment]"
 
 
 class _TurnState:
@@ -1075,6 +1093,25 @@ class KaiEngineHandle:
         if task is not None and task is not asyncio.current_task() and not task.done():
             task.cancel()
 
+    def _maybe_queue_delivery_continuation(self, progress: dict[str, dict]) -> None:
+        """Keep a chunked document moving without waiting on the user.
+
+        A turn whose sidecar plan left a cursor behind (``progress``
+        non-empty) means at least one oversized document still has text
+        this chat has not seen yet. Rather than park it until the user
+        happens to send another message, queue one synthetic turn that
+        carries no user text — the normal attachment pipeline re-reads the
+        cursor fresh on that turn and ships the next chunk, exactly as it
+        would for a real message. Skipped when a continuation is already
+        queued (the previous turn's own queue-up still pending) or the user
+        just cancelled — a stop must not resurrect the delivery it stopped.
+        """
+        if not progress or self._stop_requested:
+            return
+        if any(queued_text == _CONTINUE_DELIVERY_TEXT for queued_text, _ in self._pending_msgs):
+            return
+        self._pending_msgs.append((_CONTINUE_DELIVERY_TEXT, None))
+
     def _start_turn(self, text: str, turn_id: str | None = None) -> None:
         if turn_id is not None and turn_id in self._dropped_turn_ids:
             # Cancelled while queued: never sent to the engine, but answered
@@ -1290,10 +1327,8 @@ class KaiEngineHandle:
         state = self._turn_state
         return state is not None and request_id in state.pending_questions
 
-    def _attachment_parts(self, text: str) -> tuple[list[dict], str, list, list]:
-        """``(file parts, the text to send, the entries the parts carry, the
-        entries the text reports as undeliverable)`` — the mid-session half of
-        chat-upload delivery.
+    def _attachment_parts(self, text: str) -> _AttachmentPlan:
+        """The mid-session half of chat-upload delivery for one turn.
 
         The workspace tarball (``GET /api/kai/workspace``) carries the
         caller's ``uploads/`` whenever the engine builds a sandbox, but it is
@@ -1319,16 +1354,21 @@ class KaiEngineHandle:
         once per turn — the scan is over the whole directory, not over this
         message's attachments.
 
-        Both entry lists are RETURNED rather than recorded here: the engine
-        has not seen them yet, and a turn that dies on the POST delivered no
-        file and said nothing — so it must leave both pending for the next
-        one, or a refusal costs the user a file AND the explanation.
+        A document too big even as one text sidecar is not truncated and
+        abandoned: it is chunked across turns (``sandbox_uploads.
+        text_sidecars``' numbered parts), tracked per chat via
+        ``load_sidecar_progress``/``save_sidecar_progress`` so it survives a
+        respawned handle. Every list on the returned plan is applied by the
+        caller rather than here: the engine has not seen this turn yet, and
+        one that dies on the POST delivered nothing, so a refusal must leave
+        every one of them — delivered marks, undeliverable marks, and the
+        chunk cursor alike — exactly where this turn found them.
 
         Never raises: an unreadable uploads directory costs the turn its
         attachments, never the turn.
         """
         if self._uploads_dir is None:
-            return [], text, [], []
+            return _AttachmentPlan(parts=[], text=text, delivered=[], reported_undeliverable=[], progress={})
         archived = sandbox_uploads.archive_uploads(self._chat_id)
         delivered = {**(archived or {}), **self._delivered_uploads}
         visible_names = sandbox_uploads.visible_upload_paths(self._user_email, self._chat_id)
@@ -1343,7 +1383,7 @@ class KaiEngineHandle:
             parts = [sandbox_uploads.file_part(entry) for entry in ship]
         except OSError:
             logger.warning("kai engine: could not read uploads for %s", self._chat_id, exc_info=True)
-            return [], text, [], []
+            return _AttachmentPlan(parts=[], text=text, delivered=[], reported_undeliverable=[], progress={})
         if ship:
             logger.info(
                 "kai engine: attaching %d upload(s) to a turn of %s: %s",
@@ -1351,7 +1391,9 @@ class KaiEngineHandle:
                 self._chat_id,
                 ", ".join(e.name for e in ship),
             )
-        unreported: list = []
+        reported_undeliverable: list = []
+        progress_notes: list[str] = []
+        done_sidecars: list = []
         if archived is not None:
             unreported = [e for e in too_big if self._reported_undeliverable.get(e.name) != e.stamp]
             if unreported:
@@ -1362,17 +1404,40 @@ class KaiEngineHandle:
                     ", ".join(e.name for e in unreported),
                 )
                 remaining = sandbox_uploads.turn_upload_budget(text) - sum(e.size for e in ship)
-                plan = sandbox_uploads.text_sidecars(unreported, remaining, visible_names)
+                sidecar_progress = sandbox_uploads.load_sidecar_progress(self._chat_id)
+                plan = sandbox_uploads.text_sidecars(unreported, remaining, visible_names, sidecar_progress)
                 notes = []
                 if plan.sidecars:
                     parts.extend(sandbox_uploads.sidecar_part(s) for s in plan.sidecars)
                     notes.append(sandbox_uploads.sidecar_note(plan.sidecars))
+                    done_sidecars = [s.source for s in plan.sidecars if not s.has_more and not s.capped]
+                    progress_notes = [
+                        f"{s.source.name}: part {s.part}, "
+                        f"{s.sent_bytes * 100 // s.total_bytes if s.total_bytes else 100}% delivered so far"
+                        for s in plan.sidecars
+                        if s.part > 1 or s.has_more
+                    ]
                 if plan.failed:
                     notes.append(sandbox_uploads.undeliverable_note([e.name for e in plan.failed]))
                 if notes:
                     text = "\n\n".join([text, *notes])
-                unreported = [*(s.source for s in plan.sidecars), *plan.failed]
-        return parts, text, ship, unreported
+                capped_sources = [s.source for s in plan.sidecars if s.capped]
+                reported_undeliverable = [*plan.failed, *capped_sources]
+                merged_progress = dict(sidecar_progress)
+                for name, update in plan.progress_updates.items():
+                    if update is None:
+                        merged_progress.pop(name, None)
+                    else:
+                        merged_progress[name] = update
+                return _AttachmentPlan(
+                    parts=parts,
+                    text=text,
+                    delivered=[*ship, *done_sidecars],
+                    reported_undeliverable=reported_undeliverable,
+                    progress=merged_progress,
+                    progress_notes=progress_notes,
+                )
+        return _AttachmentPlan(parts=parts, text=text, delivered=ship, reported_undeliverable=[], progress={})
 
     async def _run_turn(self, text: str) -> None:
         """One engine turn: POST the message, translate the SSE stream.
@@ -1409,9 +1474,8 @@ class KaiEngineHandle:
             # free. Built once, before the retry loop, so an orphan-clearing
             # retry re-sends the same message rather than re-reading the
             # directory (and re-marking what it already marked).
-            attachments, text, attached_entries, reported_entries = await asyncio.to_thread(
-                self._attachment_parts, text
-            )
+            plan = await asyncio.to_thread(self._attachment_parts, text)
+            attachments, text = plan.parts, plan.text
             await self._forget_stale_run_budget_refusal()
             while True:
                 token = await self._bearer()
@@ -1463,13 +1527,17 @@ class KaiEngineHandle:
                     # died on the POST — a refusal, a dropped connection —
                     # delivered nothing, and marking it would drop the file
                     # from every later turn too.
-                    for entry in attached_entries:
+                    for entry in plan.delivered:
                         self._delivered_uploads[entry.name] = entry.stamp
                     # Same rule for the note the message carries: a turn the
                     # engine refused said nothing, so the file it names must
                     # still be reportable on the next one.
-                    for entry in reported_entries:
+                    for entry in plan.reported_undeliverable:
                         self._reported_undeliverable[entry.name] = entry.stamp
+                    sandbox_uploads.save_sidecar_progress(self._chat_id, plan.progress)
+                    for note in plan.progress_notes:
+                        self.stdout.feed_frame({"type": "attachment_progress", "message": note})
+                    self._maybe_queue_delivery_continuation(plan.progress)
 
                     # SSE record assembly: consecutive `data:` lines belong to ONE
                     # record, dispatched at the blank line (the CLI's SSE consumer

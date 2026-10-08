@@ -62,9 +62,9 @@ import logging
 import re
 import threading
 from collections import OrderedDict
+from collections.abc import Collection, Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
-from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -506,6 +506,8 @@ _MAX_SIDECARS_PER_TURN = 8
 
 _MAX_NAMES_IN_NOTE = 5
 
+_MAX_SIDECAR_PARTS = 40
+
 _EXTRACTION_WORKERS = 2
 
 _FINISHED_EXTRACTIONS_KEPT = 8
@@ -521,6 +523,11 @@ class TextSidecar:
     name: str
     text: str
     truncated: bool
+    part: int
+    has_more: bool
+    sent_bytes: int
+    total_bytes: int
+    capped: bool = False
 
 
 @dataclass(frozen=True)
@@ -528,6 +535,7 @@ class SidecarPlan:
     sidecars: list[TextSidecar]
     deferred: list[UploadEntry]
     failed: list[UploadEntry]
+    progress_updates: dict[str, dict | None]
 
 
 def has_text_sidecar_extension(filename: str) -> bool:
@@ -536,6 +544,64 @@ def has_text_sidecar_extension(filename: str) -> bool:
 
 def sidecar_name(entry: UploadEntry) -> str:
     return f"{entry.name}.txt"
+
+
+def _sidecar_part_name(entry: UploadEntry, part: int) -> str:
+    return f"{entry.name}.part{part}.txt"
+
+
+_SIDECAR_PROGRESS_TTL_S = 24 * 3600
+
+
+def _sidecar_progress_key(chat_id: str) -> str:
+    return f"kai:sidecar-progress:{chat_id}"
+
+
+def load_sidecar_progress(chat_id: str) -> dict[str, dict]:
+    """In-flight chunked-delivery cursors for ``chat_id``: name -> {stamp,
+    offset, part}, for every oversized document :func:`text_sidecars` has
+    started delivering but not yet finished.
+
+    ``None``/missing is "nothing pending", same degrade-to-empty rule as
+    :func:`archive_uploads` — a coordination outage costs one restarted
+    delivery (see :func:`text_sidecars`'s stale-stamp handling), never a
+    crash.
+    """
+    if not chat_id:
+        return {}
+    try:
+        from app.coordination.factory import coordination
+
+        raw = coordination().kv_get(_sidecar_progress_key(chat_id))
+    except Exception:
+        logger.debug("kai workspace: could not read sidecar progress for %s", chat_id, exc_info=True)
+        return {}
+    if not raw:
+        return {}
+    try:
+        loaded = json.loads(raw)
+        return loaded if isinstance(loaded, dict) else {}
+    except (ValueError, TypeError):
+        return {}
+
+
+def save_sidecar_progress(chat_id: str, progress: dict[str, dict]) -> None:
+    """Persist (or clear) ``chat_id``'s chunked-delivery cursors.
+
+    Best-effort, like :func:`record_archive_uploads`: a coordination outage
+    costs this chat one restarted delivery next turn, never a failed one.
+    """
+    if not chat_id:
+        return
+    try:
+        from app.coordination.factory import coordination
+
+        if progress:
+            coordination().kv_set(_sidecar_progress_key(chat_id), json.dumps(progress), ttl_s=_SIDECAR_PROGRESS_TTL_S)
+        else:
+            coordination().kv_delete(_sidecar_progress_key(chat_id))
+    except Exception:
+        logger.debug("kai workspace: could not save sidecar progress for %s", chat_id, exc_info=True)
 
 
 def _extraction_future(path: Path) -> Future:
@@ -575,19 +641,49 @@ def _document_text(path: Path) -> str | None:
 
 
 def text_sidecars(
-    too_big: list[UploadEntry], budget_bytes: int, taken_names: Collection[str] = frozenset()
+    too_big: list[UploadEntry],
+    budget_bytes: int,
+    taken_names: Collection[str] = frozenset(),
+    progress: Mapping[str, dict] | None = None,
 ) -> SidecarPlan:
+    """Plan this turn's text-sidecar deliveries for every oversized document.
+
+    A document whose extracted text does not fit THIS turn's room is not cut
+    and abandoned: it is split into numbered parts (``<name>.partN.txt``)
+    delivered one per turn, resumed from ``progress`` — the cursor
+    :func:`load_sidecar_progress` reads back for this chat — so the whole
+    text eventually arrives rather than losing everything past the first
+    turn's budget. A document whose text fits in one call keeps the plain
+    ``<name>.txt`` name, unchanged from before chunking existed.
+
+    ``progress[entry.name]`` is trusted only while its ``stamp`` still
+    matches the entry on disk; a stamp mismatch (the file was replaced
+    mid-delivery) restarts that document's chunking from the beginning,
+    the same "the newer bytes win" rule :func:`record_archive_uploads` applies.
+
+    ``SidecarPlan.progress_updates`` maps each entry whose chunking state
+    changed to its new cursor, or ``None`` when delivery just completed —
+    the caller merges this into the stored progress and persists it only
+    once the turn carrying these sidecars is actually accepted by the
+    engine, mirroring how :class:`UploadEntry` stamps are marked delivered.
+    """
     sidecars: list[TextSidecar] = []
     deferred: list[UploadEntry] = []
     failed: list[UploadEntry] = []
+    progress_updates: dict[str, dict | None] = {}
+    progress = progress or {}
     remaining = budget_bytes - _NOTE_ALLOWANCE_BYTES
     channel_has_room = MAX_TURN_UPLOAD_BYTES - _NOTE_ALLOWANCE_BYTES >= _MIN_SIDECAR_BYTES
     for entry in too_big:
+        state = progress.get(entry.name)
+        resuming = isinstance(state, dict) and tuple(state.get("stamp") or ()) == entry.stamp
+        offset = int(state["offset"]) if resuming else 0
+        part = int(state["part"]) if resuming else 0
         if (
             not channel_has_room
             or not has_text_sidecar_extension(entry.name)
-            or sidecar_name(entry) in taken_names
-            or (entry.path.parent / sidecar_name(entry)).exists()
+            or (not resuming and sidecar_name(entry) in taken_names)
+            or (not resuming and (entry.path.parent / sidecar_name(entry)).exists())
         ):
             failed.append(entry)
             continue
@@ -602,12 +698,34 @@ def text_sidecars(
             failed.append(entry)
             continue
         encoded = text.encode("utf-8")
-        truncated = len(encoded) > remaining
-        if truncated:
-            text = encoded[:remaining].decode("utf-8", "ignore")
-        sidecars.append(TextSidecar(source=entry, name=sidecar_name(entry), text=text, truncated=truncated))
-        remaining -= len(text.encode("utf-8"))
-    return SidecarPlan(sidecars=sidecars, deferred=deferred, failed=failed)
+        total_bytes = len(encoded)
+        if offset >= total_bytes:
+            offset, part = 0, 0
+        chunk_bytes = encoded[offset : offset + remaining]
+        new_offset = offset + len(chunk_bytes)
+        part += 1
+        capped = new_offset < total_bytes and part >= _MAX_SIDECAR_PARTS
+        has_more = new_offset < total_bytes and not capped
+        chunk_text = chunk_bytes.decode("utf-8", "ignore")
+        name = sidecar_name(entry) if part == 1 and not has_more else _sidecar_part_name(entry, part)
+        sidecars.append(
+            TextSidecar(
+                source=entry,
+                name=name,
+                text=chunk_text,
+                truncated=has_more or capped,
+                part=part,
+                has_more=has_more,
+                sent_bytes=new_offset,
+                total_bytes=total_bytes,
+                capped=capped,
+            )
+        )
+        remaining -= len(chunk_text.encode("utf-8"))
+        progress_updates[entry.name] = (
+            {"stamp": list(entry.stamp), "offset": new_offset, "part": part} if has_more else None
+        )
+    return SidecarPlan(sidecars=sidecars, deferred=deferred, failed=failed, progress_updates=progress_updates)
 
 
 def sidecar_part(sidecar: TextSidecar) -> dict[str, str]:
@@ -617,13 +735,32 @@ def sidecar_part(sidecar: TextSidecar) -> dict[str, str]:
 def sidecar_note(sidecars: list[TextSidecar]) -> str:
     lines = []
     for sidecar in sidecars:
-        line = (
-            f"{sidecar.source.name} is too large to attach to a running session, so its extracted text "
-            f"was delivered as uploads/{sidecar.name} instead. Images, charts and layout are not included; "
-            "say so if they matter to the answer."
-        )
-        if sidecar.truncated:
-            line += " The text was cut at the size limit, so the end of the document is missing."
+        if sidecar.part == 1 and not sidecar.has_more:
+            line = (
+                f"{sidecar.source.name} is too large to attach to a running session, so its extracted text "
+                f"was delivered as uploads/{sidecar.name} instead. Images, charts and layout are not included; "
+                "say so if they matter to the answer."
+            )
+        elif sidecar.has_more:
+            pct = sidecar.sent_bytes * 100 // sidecar.total_bytes if sidecar.total_bytes else 100
+            line = (
+                f"{sidecar.source.name} is too large to attach whole, so its extracted text is arriving as "
+                f"uploads/{sidecar.name} and further parts (part {sidecar.part}, {pct}% delivered so far). "
+                "More parts will follow on later turns automatically — tell the user delivery is in progress "
+                "and do not treat this as the whole document yet."
+            )
+        elif sidecar.capped:
+            line = (
+                f"uploads/{sidecar.name} is the last part {sidecar.source.name}'s extracted text will reach — "
+                "the document is too large to finish delivering across turns, so the rest was not sent. Tell "
+                "the user only part of the document arrived."
+            )
+        else:
+            line = (
+                f"uploads/{sidecar.name} is the final part of {sidecar.source.name}'s extracted text — the "
+                "whole document has now arrived across several turns. Images, charts and layout are not "
+                "included; say so if they matter to the answer."
+            )
         lines.append(line)
     return "[Agnes: " + " ".join(lines) + "]"
 

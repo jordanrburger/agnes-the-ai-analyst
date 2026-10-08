@@ -397,7 +397,7 @@ def test_a_document_too_big_for_a_turn_is_offered_as_extracted_text(uploads, mon
     assert sidecar_part(sidecar)["filename"] == "cim.pdf.txt"
 
 
-def test_a_sidecar_that_exceeds_the_room_is_cut_and_says_so(uploads, monkeypatch, fresh_extractions):
+def test_a_sidecar_that_exceeds_the_room_arrives_as_the_first_of_several_parts(uploads, monkeypatch, fresh_extractions):
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import sidecar_note, text_sidecars
 
@@ -407,8 +407,39 @@ def test_a_sidecar_that_exceeds_the_room_is_cut_and_says_so(uploads, monkeypatch
     (sidecar,) = text_sidecars([entry], _room(2048)).sidecars
 
     assert sidecar.truncated is True
+    assert sidecar.has_more is True
+    assert sidecar.name == "cim.pdf.part1.txt"
     assert len(sidecar.text.encode("utf-8")) <= 2048
-    assert "cut at the size limit" in sidecar_note([sidecar])
+    assert "more parts will follow" in sidecar_note([sidecar]).lower()
+
+
+def test_a_document_too_large_even_in_parts_is_capped_not_endless(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import sidecar_note, text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_MAX_SIDECAR_PARTS", 2)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * 10_000)
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    progress: dict = {}
+    last_plan = None
+    for _ in range(5):
+        last_plan = text_sidecars([entry], _room(2048), progress=progress)
+        if not last_plan.sidecars:
+            break
+        update = last_plan.progress_updates.get(entry.name)
+        if update is None:
+            progress.pop(entry.name, None)
+            break
+        progress[entry.name] = update
+
+    assert last_plan is not None
+    (sidecar,) = last_plan.sidecars
+    assert sidecar.part == 2
+    assert sidecar.capped is True
+    assert sidecar.has_more is False
+    assert entry.name not in progress
+    assert "was not sent" in sidecar_note([sidecar])
 
 
 def test_only_documents_get_a_text_sidecar(uploads, monkeypatch, fresh_extractions):
@@ -550,6 +581,76 @@ def test_a_document_still_queued_for_extraction_is_deferred_not_failed(uploads, 
     release.set()
     pool.shutdown(wait=True)
     assert plan.deferred == [entry] and plan.failed == [] and plan.sidecars == []
+
+
+def test_a_large_document_is_delivered_in_numbered_parts_across_calls(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    full_text = "revenue " * 2000
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+    entry = _entry(uploads, "cim.pdf", 5000)
+    full_bytes = full_text.encode("utf-8")
+
+    progress: dict = {}
+    delivered = b""
+    names = []
+    has_mores = []
+    parts = []
+    for _ in range(10):
+        plan = text_sidecars([entry], _room(2048), progress=progress)
+        if not plan.sidecars:
+            break
+        (sidecar,) = plan.sidecars
+        names.append(sidecar.name)
+        has_mores.append(sidecar.has_more)
+        parts.append(sidecar.part)
+        delivered += sidecar.text.encode("utf-8")
+        update = plan.progress_updates.get(entry.name, "unset")
+        if update is None:
+            progress.pop(entry.name, None)
+        elif update != "unset":
+            progress[entry.name] = update
+        if not sidecar.has_more:
+            break
+
+    assert delivered == full_bytes
+    assert has_mores == [True] * (len(has_mores) - 1) + [False]
+    assert parts == list(range(1, len(parts) + 1))
+    assert names[0] == "cim.pdf.part1.txt"
+    assert names[-1] == f"cim.pdf.part{len(names)}.txt"
+    assert len(names) > 1
+    assert entry.name not in progress
+
+
+def test_a_single_chunk_delivery_reports_no_pending_progress(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "short text")
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    plan = text_sidecars([entry], _room(100_000))
+
+    assert plan.progress_updates == {entry.name: None}
+    assert plan.sidecars[0].has_more is False
+    assert plan.sidecars[0].part == 1
+
+
+def test_a_replaced_file_restarts_its_chunk_delivery(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * 5000)
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    stale_progress = {entry.name: {"stamp": [999999, 999999, 999999], "offset": 4000, "part": 7}}
+
+    plan = text_sidecars([entry], _room(2048), progress=stale_progress)
+
+    (sidecar,) = plan.sidecars
+    assert sidecar.part == 1
+    assert sidecar.name == "cim.pdf.part1.txt"
 
 
 def test_a_stalled_extraction_does_not_stop_finished_ones_being_evicted(uploads, monkeypatch, fresh_extractions):

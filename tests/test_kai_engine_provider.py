@@ -4574,6 +4574,98 @@ def test_a_document_whose_text_cannot_be_read_is_still_reported_undeliverable(tm
     asyncio.run(_run())
 
 
+def test_a_chunked_document_keeps_arriving_without_a_new_user_message(tmp_path, monkeypatch):
+    """TEAG-280 round 2: a document whose extracted text does not fit one
+    turn's budget is not cut and abandoned — it is split into numbered parts
+    the handle keeps sending on its own, turn after turn, until the whole
+    text has reached the sandbox, with a progress frame the client can show."""
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    full_text = "x" * 5000
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+
+    async def _run():
+        engine = FakeEngine()
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
+
+        progress_messages: list[str] = []
+        done_count = 0
+
+        async def _read() -> None:
+            nonlocal done_count
+            while done_count < 3:
+                frame = json.loads(await handle.stdout.readline())
+                if frame.get("type") == "attachment_progress":
+                    progress_messages.append(frame["message"])
+                if frame.get("type") == "done":
+                    done_count += 1
+
+        await asyncio.wait_for(_read(), 5)
+        await handle.kill()
+
+        assert len(engine.chat_requests) == 3
+        names = [[p["filename"] for p in _file_parts(r["body"])] for r in engine.chat_requests]
+        assert names == [["cim.pdf.part1.txt"], ["cim.pdf.part2.txt"], ["cim.pdf.part3.txt"]]
+        delivered = b"".join(
+            base64.b64decode(_file_parts(r["body"])[0]["url"].split(",", 1)[1]) for r in engine.chat_requests
+        )
+        assert delivered == full_text.encode("utf-8")
+        assert progress_messages
+
+    asyncio.run(_run())
+
+
+def test_a_chunked_delivery_stops_queueing_once_the_cap_is_hit(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    monkeypatch.setattr(sandbox_uploads, "_MAX_SIDECAR_PARTS", 2)
+    full_text = "x" * 5000
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+
+    async def _run():
+        engine = FakeEngine()
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
+        await _drain_until_done(handle)
+        await _drain_until_done(handle)
+        await asyncio.sleep(0.1)
+        await _send(handle, {"type": "user_msg", "text": "anything else?"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        assert len(engine.chat_requests) == 3
+        assert "was not sent" in _text_part(engine.chat_requests[1]["body"])
+        assert _file_parts(engine.chat_requests[2]["body"]) == []
+        assert "cim.pdf" not in _text_part(engine.chat_requests[2]["body"])
+
+    asyncio.run(_run())
+
+
 @pytest.mark.parametrize("tool_name", ["mcp__other__wallet_paid_fetch", "wallet_paid_fetch", "mcp__host__paid_fetch"])
 def test_mandate_allow_is_the_exact_host_tool_name(tool_name):
     async def _run():
