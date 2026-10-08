@@ -89,9 +89,7 @@ from app.services.data_packages_overview import domain_description
 from app.services.package_overview import (
     resolve_simulate_preview_ctx,
 )
-from app.services.semantic_object_detail import SemanticObjectNotFound, build_semantic_object_detail
 from app.web import vocabulary
-from app.web.catalog_view import table_columns
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
 from app.web.semantic_layer_view import newest_by_slug as newest_rows_by_slug
 from app.web.studio import get_domain as get_studio_domain
@@ -123,7 +121,7 @@ from src.repositories import (
 )
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
 from src.store_guardrails import review_marker
-from src.sync_state_key import fetch_sync_state_row_for_registry_row, sync_state_row_for_registry_row
+from src.sync_state_key import sync_state_row_for_registry_row
 
 
 def _resolved_home_route() -> str:
@@ -2168,30 +2166,6 @@ async def admin_news_editor(
         news_versions=repo.list_versions(limit=50),
     )
     return templates.TemplateResponse(request, "admin/news_editor.html", ctx)
-
-
-@router.get("/setup-advanced", response_class=HTMLResponse)
-async def setup_advanced_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Advanced setup reference — VS Code layout, recommended plugins,
-    multi-model second opinions, custom skills, cost guidance.
-
-    Pulls the deeper Chief-of-Stuff guide content out of /home so /home
-    stays scannable for first-hour onboarding. Linked from /home's
-    "Want to look around first?" explore card and from any deep-link
-    anchors emitted by other pages (e.g. /home's auto-mode block points
-    at #yolo).
-    """
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_user_admin(user["id"], conn),
-    )
-    return templates.TemplateResponse(request, "setup_advanced.html", ctx)
 
 
 def _resolve_in_stack_is_local(explicit: bool | None) -> bool:
@@ -4640,90 +4614,6 @@ async def semantic_layer_detail(
     return response
 
 
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/semantic-layer/{{slug}}/{{object_id:path}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/semantic-layer/{slug}/{object_id:path}", response_class=HTMLResponse)
-async def semantic_layer_object(
-    slug: str,
-    object_id: str,
-    request: Request,
-    model_id: str = Query(""),
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Level 3 — one object, rendering everything the flat projection drops:
-    a dataset's ``fields[]`` as a Name/Type/Role/Description table, the
-    ``ai_context`` block in five groups (keywords, synonyms, anti_keywords,
-    hints, warnings), a metric's SQL fragment(s) with their dialect, a
-    relationship with both sides linked.
-
-    ``object_id`` is ``"<type>:<name>"`` — a ``:path`` parameter, not a single
-    segment, so a ``name``/``term`` carrying a ``/`` (a glossary phrase like
-    "ARR/MRR") is captured whole instead of 404ing; ``partition(":")`` splits
-    on the FIRST colon, so a colon in the name survives too. ``type`` one of
-    dataset/metric/relationship/constraint/ glossary, ``name`` the object's
-    ``name`` (``term`` for glossary),
-    case-insensitively matched.
-
-    ``model_id`` (Devin review, #2534): the same pin the level-2 detail page
-    accepts, via the same ``_readable_model_for_link`` resolver. That page's
-    own object links now carry it forward whenever the row they resolved
-    was not simply "the newest for this slug" — without it, a model reached
-    by pinning an OLDER same-slug row (two sources sharing a slug, one
-    narrowed via `source_ref`) would have every one of its object links
-    silently resolve back to the NEWEST row instead, opening a different
-    source's document or 404ing.
-    """
-    try:
-        detail = build_semantic_object_detail(slug, object_id, model_id=model_id, user=user, conn=conn)
-    except SemanticObjectNotFound as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
-
-    obj = {
-        "description": detail.description,
-        "source": detail.dataset.source if detail.dataset else None,
-        "from": detail.relationship.from_name if detail.relationship else None,
-        "to": detail.relationship.to_name if detail.relationship else None,
-        "from_columns": detail.relationship.from_columns if detail.relationship else [],
-        "to_columns": detail.relationship.to_columns if detail.relationship else [],
-        "severity": detail.constraint.severity if detail.constraint else None,
-        "constraint_type": detail.constraint.constraint_type if detail.constraint else None,
-        "rule": detail.constraint.rule if detail.constraint else None,
-        "metrics": detail.constraint.metrics if detail.constraint else [],
-        "definition": detail.glossary.definition if detail.glossary else None,
-        "see_also": detail.glossary.see_also if detail.glossary else [],
-    }
-
-    ctx = _build_context(
-        request,
-        user=user,
-        slug=detail.slug,
-        model_name=detail.model_name,
-        is_imported=detail.is_imported,
-        source_label=detail.source_label,
-        source_ref=detail.source_ref,
-        sync_mode=detail.sync_mode,
-        object_type=detail.object_type,
-        object_type_label=detail.object_type_label,
-        back_tab=detail.back_tab,
-        model_id=model_id,
-        obj=obj,
-        object_name=detail.object_name,
-        fields=[f.model_dump() for f in detail.dataset.fields] if detail.dataset else None,
-        ai=detail.ai.model_dump() if detail.ai else None,
-        ai_instructions=detail.ai.instructions if detail.ai else None,
-        ai_examples=detail.ai.examples if detail.ai else [],
-        expressions=[e.model_dump() for e in detail.metric.expressions] if detail.metric else None,
-        registry_href=detail.registry_href,
-        from_dataset=detail.relationship.from_linked if detail.relationship else None,
-        to_dataset=detail.relationship.to_linked if detail.relationship else None,
-    )
-    return templates.TemplateResponse(request, "semantic_layer_object.html", ctx)
-
-
 def _refuse_restricted_principal(user: Any, detail: str) -> None:
     """404 for a restricted principal (a live agent or co-session token).
     It is not a user dict, and the Library's collection and file pages are a
@@ -5553,133 +5443,6 @@ def library_graph_section(
         else "library_graph_standalone.html"
     )
     return templates.TemplateResponse(request, template, ctx)
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/catalog/t/{{table_id}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/catalog/t/{table_id}", response_class=HTMLResponse)
-async def catalog_table_detail(
-    table_id: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Per-table drill-down — sample questions, columns, things to know,
-    pairs-well-with. Closes the "/catalog detail bounces into /admin"
-    UX gap: this is the user-facing surface for table docs, and admins
-    edit those docs inline on the same page instead of round-tripping
-    through /admin/tables.
-
-    RBAC: admin god-mode or grant on ANY data package containing this
-    table. Falls back to 403 otherwise — analysts only see tables that
-    belong to packages they're granted on.
-    """
-    from app.resource_types import ResourceType
-    from src.rbac import can_access_table, get_accessible_ids
-
-    table_repo = table_registry_repo()
-    table = table_repo.get(table_id)
-    if not table:
-        raise HTTPException(status_code=404, detail="table_not_found")
-
-    # Display healing: rows written by the pre-fix Data-sources wizard carry
-    # the full `bucket.table` id in source_table; the template renders
-    # `bucket`.`source_table`, which would double the bucket prefix. The sync
-    # path strips the prefix at use (normalize_source_table) — mirror it here
-    # so the page shows the id the export actually targets.
-    if table.get("bucket") and table.get("source_table"):
-        from connectors.keboola.storage_api import normalize_source_table
-
-        table = {**table, "source_table": normalize_source_table(table["bucket"], table["source_table"])}
-
-    # Find every package that includes this table; gate access on
-    # admin god-mode OR a grant on ANY of those packages. Resolve the
-    # caller's accessible DATA_PACKAGE set ONCE (was a per-package
-    # `can_access` call) and the {package_id -> [table_id, ...]} member
-    # map in one bulk query (was a `list_tables(pkg_id)` call per
-    # package — the worst N+1 in this file).
-    pkg_repo = data_packages_repo()
-    accessible_pkg_ids = get_accessible_ids(user, ResourceType.DATA_PACKAGE.value, conn)  # None => admin/all
-    is_admin = accessible_pkg_ids is None
-    parent_packages = []
-    has_grant = False
-    try:
-        # Bulk {package_id -> [table_id, ...]} membership map in one query
-        # (was a `list_tables(pkg_id)` call per package). Kept INSIDE the
-        # try/except so a bulk-query failure degrades gracefully (logged +
-        # fail-closed below) instead of 500ing the route — same contract as
-        # the per-package lookup it replaced.
-        member_map = pkg_repo.list_member_ids_bulk()
-        # Walk packages (instances are small enough that this is fine) —
-        # only to preserve name-ordering of `parent_packages` and find the
-        # ones that contain this table; membership itself is now a dict
-        # lookup, not a query.
-        for p in pkg_repo.list(limit=10000):
-            mem_ids = member_map.get(p["id"], [])
-            if table_id not in mem_ids:
-                continue
-            parent_packages.append({"slug": p["slug"], "name": p["name"]})
-            if not has_grant and not is_admin:
-                if p["id"] in accessible_pkg_ids:
-                    has_grant = True
-    except Exception:
-        logger.warning("could not enumerate parent packages for %s", table_id, exc_info=True)
-    if not (is_admin or has_grant or can_access_table(user, table_id, conn)):
-        # Same door the package 403 opens, same reason: the route 404s a table
-        # that does not exist, so a 403 already confirms existence and naming
-        # it leaks nothing while making the request-access copy worth sending.
-        # can_access_table also covers an app-owned (source_type='data_app')
-        # table's owner (or admin, already short-circuited above), same as
-        # any other read path — see src/rbac.py.
-        raise HTTPException(status_code=403, detail=f"not_shared:table:{table.get('name') or table_id}")
-
-    # Resolve any pairs_well_with ids to (id, name) pairs the template
-    # can render as links. Unknown ids (deleted tables) silently dropped.
-    pairs = []
-    for related_id in table.get("pairs_well_with") or []:
-        related = table_repo.get(related_id)
-        if related:
-            pairs.append({"id": related["id"], "name": related["name"]})
-
-    # Columns, exactly as this caller may see them — profile row, then
-    # schema introspection, then the access policy's own filter. Shared
-    # with the chat citation panel so the two can never list different
-    # columns for one table (app/web/catalog_view.py).
-    columns = table_columns(conn, user, table_id, table)
-
-    # #2606: same rule as the citation panel — the row this page shows must
-    # be one whose own provenance admits it belongs to this table.
-    last_sync_state = fetch_sync_state_row_for_registry_row(table, sync_state_repo().get_table_state) or {}
-
-    def _fmt_bytes(n):
-        if n is None or n <= 0:
-            return None
-        for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
-            if n < 1024:
-                return f"{n:.1f} {unit}" if unit != "B" else f"{int(n)} {unit}"
-            n /= 1024
-        return f"{n:.1f} PiB"
-
-    rows_count = last_sync_state.get("rows")
-    size_bytes = last_sync_state.get("file_size_bytes") or last_sync_state.get("uncompressed_size_bytes")
-
-    ctx = _build_context(
-        request,
-        user=user,
-        table=table,
-        parent_packages=parent_packages,
-        pairs_well_with=pairs,
-        columns=columns,
-        last_sync_display=(str(last_sync_state.get("last_sync"))[:19] if last_sync_state.get("last_sync") else None),
-        rows_display=(f"{rows_count:,}" if rows_count else None),
-        size_display=_fmt_bytes(size_bytes),
-        sample_questions=(table.get("sample_questions") or []),
-        things_to_know=table.get("things_to_know") or "",
-    )
-    return templates.TemplateResponse(request, "catalog_table_detail.html", ctx)
 
 
 @router.get(

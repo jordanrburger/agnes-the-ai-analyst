@@ -279,11 +279,12 @@ the URL looks like. Set --max-usd to the most the answer is worth; a higher pric
 Retrying: every purchase has an idempotency key, minted when you omit --idempotency-key and printed to
 stderr as `idempotency key: <key>` before the request is sent. If the call fails or the answer is lost, rerun
 with the SAME --idempotency-key; the stored result is returned and nothing is paid twice. Never re-buy with a
-fresh key to retry.
+fresh key to retry. The one exception is the refusal `purchase_released`: it confirms the purchase was released
+before payment, so rerun with a new key. Never switch keys after an ambiguous failure (exit 1 or 3).
 
 Refusals print `refused: <code> — <detail>` and exit 2 (no_active_mandate, mandate_exhausted,
 over_max_amount, merchant_blocked, wallet_disabled, ...): nothing was paid, do not retry the same purchase -
-pick another path or ask the person. A lost connection exits 3: the outcome is unknown, so rerun with the
+pick another path or ask the person (purchase_released: see Retrying). A lost connection exits 3: the outcome is unknown, so rerun with the
 same --idempotency-key. Other errors exit 1. The summary goes to stderr, the merchant's
 response body to stdout (--json prints the whole outcome instead)."""
 

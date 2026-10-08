@@ -6615,6 +6615,14 @@ disabled, or has no tool the caller may run.
 Issues a PAT for headless AI editors (Cursor, GitHub Copilot) that cannot complete the
 interactive OAuth browser flow. The token is returned once and must be saved by the caller.
 
+`GET /api/mcp-connect` returns what the `/mcp-connect` page renders around that token:
+`endpoint_url` (this instance's MCP SSE endpoint, from `PUBLIC_URL` / `server.public_url`, else
+the request's proxy-aware origin) and one `editors[]` entry per editor in the agent registry
+(`id`, `label`, `language`, a `snippet` holding `token_placeholder` where the token goes, and a
+Markdown `hint`). It never carries a token. `404 mcp_connector_ui_disabled` when the
+`mcp_connector_ui` switch is off.
+
+- /api/mcp-connect
 - /api/mcp-connect/token
 
 ### `/api/me` — Current user self-service
@@ -6871,6 +6879,15 @@ record of what it read, is refused the same way. See
 
 - /api/settings
 - /api/settings/dataset
+
+### `/api/setup-advanced` — Advanced setup guide (user-facing)
+
+The `/setup-advanced` page as Markdown, with the instance's brand and the
+analyst's local workspace folder name (`workspace_dir`) filled in. Shipped
+reference text; nothing in it depends on who asks and no secret is in it. Any
+authenticated user.
+
+- /api/setup-advanced
 
 ### `/api/slack` — Slack integration
 
@@ -7144,6 +7161,7 @@ a stored vault secret is never borrowed.
 - /api/store/entities/{entity_id}/verification
 - /api/store/entities/{entity_id}/verification/request
 - /api/store/entities/{entity_id}/versions/{version_no}/restore
+- /api/store/guardrails
 - /api/store/import-bundle
 - /api/store/owners
 

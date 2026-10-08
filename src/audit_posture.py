@@ -1613,6 +1613,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.documentation --
     "GET /api/documentation": "exempt:static",
     "GET /api/documentation/{slug}": "exempt:static",
+    "GET /api/setup-advanced": "exempt:static",
+    "GET /api/mcp-connect": "exempt:ui_support",
     # -- app.api.glossary --
     "GET /api/glossary": "exempt:ui_support",
     "GET /api/glossary/search": "exempt:ui_support",
@@ -1817,6 +1819,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.store --
     "GET /api/store/bundle.zip": "store.bundle_download",
     "GET /api/store/categories": "exempt:ui_support",
+    "GET /api/store/guardrails": "exempt:ui_support",
     "GET /api/store/entities": "exempt:ui_support",
     "GET /api/store/entities/{entity_id}": "exempt:ui_support",
     "GET /api/store/entities/{entity_id}/docs/{filename}": "exempt:ui_support",
@@ -1986,7 +1989,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/catalog/r/{slug}": "exempt:ui_support",
     "GET /catalog/semantics": "exempt:ui_support",
     "GET /catalog/t/{table_id}": "exempt:ui_support",
-    "GET /_legacy/catalog/t/{table_id}": "exempt:ui_support",
     "GET /chat": "exempt:ui_support",
     "GET /chats": "exempt:ui_support",
     "GET /connections/{source_id}": "exempt:ui_support",
@@ -2084,8 +2086,7 @@ READ_POSTURE: dict[str, str] = {
     # which carries its own audit action.
     "GET /semantic-layer/new": "exempt:ui_support",
     "GET /semantic-layer/{slug}": "exempt:ui_support",
-    "GET /semantic-layer/{slug}/{object_id:path}": "exempt:ui_support",
-    "GET /_legacy/semantic-layer/{slug}/{object_id:path}": "exempt:ui_support",
+    "GET /semantic-layer/{slug}/{_splat:path}": "exempt:ui_support",
     "GET /setup": "exempt:ui_support",
     "GET /setup-advanced": "exempt:ui_support",
     "GET /skills": "exempt:ui_support",

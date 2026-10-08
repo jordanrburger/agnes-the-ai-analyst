@@ -1816,6 +1816,18 @@ _EXEMPT: dict[str, str] = {
         "re-opens first-login email attach for that user (an auth-trust "
         "mutation), and is admin recovery tooling, not analyst tooling"
     ),
+    "/api/setup-advanced": (
+        "web-page-only read backing the /setup-advanced SPA migration (#3132) — "
+        "shipped reference text with the instance brand and workspace folder "
+        "name filled in; the guide is for people reading a page, so it has no "
+        "CLI or MCP surface"
+    ),
+    "/api/store/guardrails": (
+        "web-page-only read backing the /store/examples SPA migration — the "
+        "content guardrail's thresholds only explain a rejected submission, "
+        "and the upload paths that enforce them already report each floor in "
+        "their error detail to the CLI and MCP callers"
+    ),
     "/api/marketplace/format-guide": (
         "web-page-only read backing the /marketplace/format-guide SPA "
         "migration (issue #3132) — it serves docs/curated-marketplace-format.md, "
@@ -2455,6 +2467,7 @@ _EXEMPT: dict[str, str] = {
         "page render. A CLI/MCP surface would expose nothing `agnes admin` "
         "cannot already reach per-queue."
     ),
+    "/api/mcp-connect": _MCP_CONNECT_REASON,
     "/api/mcp-connect/token": _MCP_CONNECT_REASON,
     "/api/admin/source-connections/{connection_id}": _SOURCE_CONNECTIONS_CRUD_REASON,
     "/api/admin/source-connections/{connection_id}/secret": _SOURCE_CONNECTIONS_CRUD_REASON,

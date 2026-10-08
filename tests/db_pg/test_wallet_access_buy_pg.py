@@ -396,6 +396,29 @@ def test_refused_purchase_releases_slot(repo, access_repo, world, account):
     assert created and renewed.status == "active"
 
 
+def test_chain_unavailable_buy_replays_as_released_purchase_and_a_new_key_buys(repo, access_repo, world, account):
+    import sqlalchemy as sa
+
+    from src.wallet.chain import ChainUnavailable
+
+    signer = CountingSigner(account)
+    down = _service(repo, account, signer=signer)
+    down._chain_override = FakeChain(unavailable=True)
+    req = _request()
+    with pytest.raises(ChainUnavailable):
+        _buy(down, req)
+    replay, created = _buy(_service(repo, account, signer=signer), req)
+    assert created is False
+    assert replay.purchase_state == "released"
+    with repo._engine.connect() as conn:
+        rows = conn.execute(sa.text('SELECT state, refusal, "authorization" FROM wallet_purchases')).all()
+    assert [tuple(r) for r in rows] == [("released", "chain_unavailable", None)]
+    assert signer.calls == 0
+    fresh, created_fresh = _buy(_service(repo, account, signer=signer))
+    assert created_fresh and fresh.access_id != replay.access_id
+    assert fresh.purchase_state in ("signed", "settled")
+
+
 def test_renewal_by_non_manager_refused(repo, access_repo, world, account):
     service = _service(repo, account)
     first, _ = _buy(service)

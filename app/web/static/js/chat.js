@@ -528,6 +528,22 @@ let _pendingAgentPicked = false;
  *  to it (review on #2389). Both halves go: the slug is what gets sent,
  *  the id is what the hero renders, and leaving either shows one agent while
  *  starting another. */
+const AGENT_REFUSAL_TEXT = "Agent unavailable or you lack access.";
+
+function _isAgentRefusal(err) {
+  return !!err && err.status === 404 && err.code === "agent_not_found";
+}
+
+function _setAgentRefusal(on) {
+  const host = $("chat-agent-refusal");
+  if (!host) return;
+  host.textContent = "";
+  host.hidden = !on;
+  if (!on) return;
+  if (window.agnesNotice) host.appendChild(window.agnesNotice(AGENT_REFUSAL_TEXT, "info", { placement: "inline" }));
+  else host.textContent = AGENT_REFUSAL_TEXT;
+}
+
 function _clearPendingAgent() {
   _pendingAgentSlug = null;
   _pendingAgentId = null;
@@ -1429,7 +1445,7 @@ const Tip = (() => {
     });
     document.addEventListener("focusin", (e) => {
       const el = e.target.closest && e.target.closest("[data-tip]");
-      if (el) show(el);
+      if (el && e.target.matches(":focus-visible")) show(el);
     });
     document.addEventListener("focusout", hide);
     // A tooltip anchored to a rect that has since moved is worse than none,
@@ -4183,7 +4199,7 @@ function formatToolCall(tc) {
   // Both the verb and the raw id: the DOM keeps the id in a tooltip, but the
   // markdown export has no tooltip — the copied record must still name which
   // tool actually ran, or the one artifact handed to a debugger goes vague.
-  return { label: _toolLabel(tc.tool, tc.args), tool: tc.tool, argsJson: JSON.stringify(tc.args ?? {}, null, 2) };
+  return { label: _toolLabel(tc.tool, tc.args), tool: tc.tool, argsJson: JSON.stringify(_maskSecretHeaders(tc.args ?? {}), null, 2) };
 }
 
 /** Markdown transcript of one conversation. ``title`` must be captured by the
@@ -5023,6 +5039,7 @@ let _agentsLoaded = Promise.resolve();
  * in app/api/chat.py resolves a slug against the caller's own rows only, so
  * offering a shared agent here would produce a 404 on click. */
 let _agentsCache = [];
+let _runnableAgents = [];
 /** `agents.id` this conversation runs as — null before any session opens. */
 let _currentAgentId = null;
 /** Whether the open conversation has any turns yet. Drives the disabled
@@ -5145,7 +5162,8 @@ function _agentLabel(a) {
 }
 
 function _agentById(id) {
-  return id ? _agentsCache.find(a => a.id === id) || null : null;
+  if (!id) return null;
+  return _agentsCache.find(a => a.id === id) || _runnableAgents.find(a => a.id === id) || null;
 }
 
 function _defaultAgent() {
@@ -5392,6 +5410,7 @@ function _renderAgentSelectMenu(filter) {
       _pendingAgentSlug = a.slug || null;
       _pendingAgentId = a.is_default ? null : a.id;
       _pendingAgentPicked = true;
+      _setAgentRefusal(false);
       _syncAgentSelect();
       _syncMemoryControl();
       _renderAgentHero({ animate: true });
@@ -5873,17 +5892,18 @@ function _renderAgentHero({ animate = false } = {}) {
   if (!hero) return;
 
   const agent = _selectedAgent();
+  const sharedAgent = !!agent && agent.mine === false;
   // The plain chat has an entry too, under a reserved key — its reach is the
   // caller's own reach, so it takes the same shape as a named agent's and
   // needs no second code path.
-  const reachData = _reachFor(agent ? agent.slug : "__default__");
+  const reachData = sharedAgent ? null : _reachFor(agent ? agent.slug : "__default__");
   // An agent that declares no scope reaches whatever its owner reaches, so
   // the honest set under its name is the owner's own — not an empty list.
   // Falling through to the dashboard's instance-wide fallback instead put the
   // admin governance card "Who can see what?" under the name of an agent that
   // has nothing to do with access control, and left a member with a silently
   // empty slot under a reach line saying "Everything you can reach".
-  const unscoped = !!agent && !(reachData && reachData.scoped);
+  const unscoped = !!agent && !sharedAgent && !(reachData && reachData.scoped);
   const source = unscoped ? _reachFor("__default__") : reachData;
   const starters = (source && source.starters) || [];
   // WHICH empty, when there is nothing to offer — from whichever block the
@@ -5907,7 +5927,12 @@ function _renderAgentHero({ animate = false } = {}) {
       // degraded notice for exactly that case — the plain chat said "X
       // unavailable" and an unscoped agent, showing the same questions from
       // the same packages, said nothing.
-      _paintReach(reach, source);
+      if (sharedAgent) {
+        reach.textContent = "";
+        reach.classList.remove("is-note");
+      } else {
+        _paintReach(reach, source);
+      }
     }
     // What else this agent can access. Named agents only: the plain chat has
     // its owner's whole skill set by definition, so there is no restriction
@@ -6056,7 +6081,7 @@ async function _refreshAgents() {
   try {
     // Re-pointed from this page's own now-deleted /api/agents (Task C1.2) —
     // /api/v1/agents absorbed its wire shape, `mine` included, in Task C1.1.
-    const res = await api("/api/v1/agents");
+    const res = await api("/api/v1/agents?runnable=true");
     // Ready agents only — a draft is unfinished by its author's own say-so,
     // and offering one here invites a conversation with something half-built.
     //
@@ -6065,9 +6090,11 @@ async function _refreshAgents() {
     // touch (`AgentsRepository.get_or_create_default`); this keeps it in the
     // cache in the window before that heal lands, so `_namedAgentForSession`
     // can still recognise a default session as the unmarked case.
-    _agentsCache = (res.data || []).filter(
-      a => a.mine && a.slug && (a.status === "ready" || a.is_default)
+    const usable = (res.data || []).filter(
+      a => a.slug && (a.status === "ready" || a.is_default)
     );
+    _runnableAgents = usable;
+    _agentsCache = usable.filter(a => a.mine);
   } catch (err) {
     console.warn("chat: could not load agents", err);
   }
@@ -6897,6 +6924,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   if (_switchingSession) _resetWsReconnect();
   currentChatId = chatId;
   ChatAttachments.setChatId(currentChatId);
+  _setAgentRefusal(false);
   if (_switchingSession) _clearPendingAgent();   // a reconnect keeps the pick — see `_clearPendingAgent`
   // The earliest point this page knows WHICH conversation a message would go
   // to — and for a brand-new chat the only one, since the composer was focused
@@ -9912,6 +9940,55 @@ const _TOOL_RESULT_PREVIEW_ROWS = 5;
 const _TOOL_RESULT_TEXT_PREVIEW_CHARS = 280;
 const _TOOL_JSON_PREVIEW_CHARS = 4000;
 
+const _HEADER_CONTAINER_RE = /headers$/i;
+const _SENSITIVE_HEADER_RE = /(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature)($|[-_])/i;
+const _MASKED_HEADER_VALUE = "••••••••";
+
+function _maskHeaderMap(headers) {
+  let out = headers;
+  for (const [name, value] of Object.entries(headers)) {
+    if (!_SENSITIVE_HEADER_RE.test(name) || value == null || value === "") continue;
+    if (out === headers) out = { ...headers };
+    out[name] = _MASKED_HEADER_VALUE;
+  }
+  return out;
+}
+
+function _maskSecretHeaders(value) {
+  if (typeof value === "string") {
+    const head = value.trimStart()[0];
+    if (head !== "{" && head !== "[") return value;
+    let parsed;
+    try {
+      parsed = JSON.parse(value);
+    } catch (_e) {
+      return value;
+    }
+    const masked = _maskSecretHeaders(parsed);
+    return masked === parsed ? value : JSON.stringify(masked, null, 2);
+  }
+  if (Array.isArray(value)) {
+    let out = value;
+    value.forEach((item, i) => {
+      const next = _maskSecretHeaders(item);
+      if (next === item) return;
+      if (out === value) out = value.slice();
+      out[i] = next;
+    });
+    return out;
+  }
+  if (!value || typeof value !== "object") return value;
+  let out = value;
+  for (const [key, item] of Object.entries(value)) {
+    const isHeaderMap = _HEADER_CONTAINER_RE.test(key) && item && typeof item === "object" && !Array.isArray(item);
+    const next = isHeaderMap ? _maskHeaderMap(item) : _maskSecretHeaders(item);
+    if (next === item) continue;
+    if (out === value) out = { ...value };
+    out[key] = next;
+  }
+  return out;
+}
+
 /** A labeled, syntax-highlighted JSON block for a card body. `language-json`
  *  pins hljs's detection — auto-detect misreads short payloads — and the
  *  shared enhanceCodeBlocks pass adds the dark chrome + copy button.
@@ -9997,6 +10074,7 @@ const _ARG_LANGUAGES = { command: ["Command", "bash"], sql: ["SQL", "sql"] };
  *  was passed is dropped from the record; a call with no language arg is
  *  entirely unchanged. Still one click total either way — no nested toggle. */
 function _argsPanels(args) {
+  args = _maskSecretHeaders(args);
   const panels = [];
   const rest = { ...args };
   for (const [key, [label, language]] of Object.entries(_ARG_LANGUAGES)) {
@@ -10213,7 +10291,7 @@ function renderApprovalRequest(frame) {
       // pretty-printed. Anything unparsable — a shell command from the
       // native runner, a truncated payload — renders verbatim.
       const parsed = JSON.parse(cmdText);
-      if (parsed && typeof parsed === "object") cmdText = JSON.stringify(parsed, null, 2);
+      if (parsed && typeof parsed === "object") cmdText = JSON.stringify(_maskSecretHeaders(parsed), null, 2);
     } catch {
       /* not JSON — keep as-is */
     }
@@ -11431,6 +11509,7 @@ const _CONSOLE_TABLE_RE = /[\u2500-\u257F]/;
  */
 function _renderToolResultPreview(result, toolName, isError) {
   if (result == null || result === "") return null;
+  result = _maskSecretHeaders(result);
 
   if (_isClaimsTool(toolName)) {
     const preview = _renderFactClaimsPreview(_asToolResultObject(result));
@@ -11439,7 +11518,7 @@ function _renderToolResultPreview(result, toolName, isError) {
     // generic renderer below rather than showing nothing.
   }
 
-  result = _unwrapMcpEnvelope(result);
+  result = _maskSecretHeaders(_unwrapMcpEnvelope(result));
   if (result == null || result === "") return null;
 
   // A failure's output is a diagnostic message, not a document: plain text,
@@ -15789,10 +15868,6 @@ if (_recoveredDraftAttachments.length) {
   const filesStatusEl = $("chat-files-status");
   const filesErrorEl = $("chat-files-error");
 
-  function fmtWhen(iso) {
-    try { return new Date(iso).toLocaleString(); } catch (_) { return ""; }
-  }
-
   function setFilesStatus(msg) {
     if (!filesStatusEl) return;
     filesStatusEl.textContent = msg || "";
@@ -15827,10 +15902,6 @@ if (_recoveredDraftAttachments.length) {
     return true;
   }
 
-  // Opens the shared preview modal on one session file. Defined here rather
-  // than inline so the row's two entry points (the eye button, the name)
-  // cannot drift apart. No-ops when file_preview.js has not loaded — the
-  // download and save actions still work, which is the pre-preview behaviour.
   function openPreview(chatId, f) {
     if (openDeckPreview(chatId, f, false)) return;
     if (typeof window.openFilePreview !== "function") return;
@@ -15847,12 +15918,128 @@ if (_recoveredDraftAttachments.length) {
     });
   }
 
+  function fileDetail(f) {
+    const parts = [];
+    const dir = f.path.endsWith(f.name) ? f.path.slice(0, f.path.length - f.name.length) : "";
+    if (dir && dir !== "outputs/") parts.push(dir);
+    parts.push(fmtSize(f.size_bytes));
+    if (f.modified_at) parts.push(fmtFileWhen(f.modified_at));
+    return parts.filter(Boolean).map((p) => p.replace(/ /g, "\u00a0")).join(" · ");
+  }
+
+  function fmtFileWhen(iso) {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const now = new Date();
+    if (d.toDateString() === now.toDateString()) {
+      return "Today, " + d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    }
+    const day = { month: "short", day: "numeric" };
+    if (d.getFullYear() !== now.getFullYear()) day.year = "numeric";
+    return d.toLocaleDateString(undefined, day);
+  }
+
+  function sessionFileUrl(chatId, f, kind) {
+    return "/api/chat/sessions/" + encodeURIComponent(chatId) +
+      "/files/" + kind + "?path=" + encodeURIComponent(f.path);
+  }
+
+  function followLink(href, attrs) {
+    const a = document.createElement("a");
+    a.href = href;
+    Object.entries(attrs).forEach(([k, v]) => a.setAttribute(k, v));
+    a.hidden = true;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  function downloadSessionFile(chatId, f) {
+    followLink(sessionFileUrl(chatId, f, "download"), { download: f.name });
+  }
+
+  async function saveSessionFileToLibrary(chatId, f) {
+    clearDialogError(filesErrorEl);
+    try {
+      const res = await fetch(
+        "/api/chat/sessions/" + encodeURIComponent(chatId) + "/files/save-artefact",
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: f.path }),
+        }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        showToast("Saved to your Library", "ok");
+        return data.library_url || "/library";
+      }
+      let msg = "Could not save to Library.";
+      try {
+        const j = await res.json();
+        if (j && j.detail) msg = String(j.detail);
+      } catch (_) {}
+      showDialogError(filesErrorEl, msg);
+    } catch (err) {
+      showDialogError(filesErrorEl, "Could not save to Library: " + String(err));
+    }
+    return null;
+  }
+
+  async function publishSessionFile(chatId, f) {
+    const opts = await openPublishDialog(f.name.replace(/\.[^.]+$/, ""));
+    if (!opts) return;
+    clearDialogError(filesErrorEl);
+    try {
+      const res = await fetch(
+        "/api/chat/sessions/" + encodeURIComponent(chatId) + "/files/publish",
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: f.path, ...opts }),
+        }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const link = data.url || "";
+        showToast(link ? "Published — " + link : "Published to your Artifacts", "ok", { durationMs: 8000 });
+        if (link && navigator.clipboard) {
+          try { await navigator.clipboard.writeText(link); } catch (_) {}
+        }
+        return;
+      }
+      let msg = "Could not publish.";
+      try {
+        const j = await res.json();
+        const d = j && j.detail;
+        if (d && typeof d === "object") msg = d.message || d.error || msg;
+        else if (typeof d === "string" && d) msg = d;
+      } catch (_) {}
+      showDialogError(filesErrorEl, msg);
+    } catch (err) {
+      showDialogError(filesErrorEl, "Could not publish: " + String(err));
+    }
+  }
+
+  const FILE_ICON_DOWNLOAD =
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M8 2v8.5"/><path d="M4.5 7.5 8 11l3.5-3.5"/><path d="M2.5 13.5h11"/></svg>';
+
+  const _fileSaves = new Map();
+  const _fileSavesPending = new Map();
+
   function renderFileRow(chatId, f) {
     const li = document.createElement("li");
     li.className = "cloud-chat-files-row";
+    const pathKey = chatId + "\n" + f.path;
+    const saveKey = pathKey + "\n" + (saveStamp(f) || "");
+    const state = { publishing: false };
+    const saveState = () => ({ libraryUrl: _fileSaves.get(saveKey), saving: _fileSavesPending.has(pathKey) });
+    const publishable = PUBLISHABLE_FILE_EXTS.includes(_fileExt(f.name));
 
-    // Extension tile — a scannable anchor per row (textContent only; the
-    // name is agent-chosen).
     const icon = document.createElement("span");
     icon.className = "cloud-chat-files-icon";
     icon.setAttribute("aria-hidden", "true");
@@ -15865,188 +16052,95 @@ if (_recoveredDraftAttachments.length) {
     const name = document.createElement("span");
     name.className = "cloud-chat-files-name";
     name.textContent = f.name;
-    name.setAttribute("data-tip", f.name);
-    const hint = document.createElement("span");
-    hint.className = "cloud-chat-files-hint";
-    // Engine listings carry no mtime (modified_at is null) — skip the segment
-    // rather than render the epoch.
-    hint.textContent =
-      f.path + " · " + fmtSize(f.size_bytes) + (f.modified_at ? " · " + fmtWhen(f.modified_at) : "");
-    meta.appendChild(name);
-    meta.appendChild(hint);
-
-    const actions = document.createElement("div");
-    actions.className = "cloud-chat-files-actions";
-
-    // Static SVG markup only — never interpolate file names into it.
-    const ICON_DOWNLOAD =
-      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
-      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      '<path d="M8 2v8.5"/><path d="M4.5 7.5 8 11l3.5-3.5"/><path d="M2.5 13.5h11"/></svg>';
-    const ICON_SAVE =
-      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
-      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      '<path d="M12.5 14V6.5L9.5 3.5H3.5v10.5z"/><path d="M5.5 3.5V7h5"/><path d="M5.5 14v-4h5v4"/></svg>';
-    const ICON_IN_LIBRARY =
-      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
-      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      '<path d="M3 8.5 6.5 12 13 4.5"/></svg>';
-    const ICON_PREVIEW =
-      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
-      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      '<path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4z"/>' +
-      '<circle cx="8" cy="8" r="1.75"/></svg>';
-
-    // Preview before download: the deliverable is usually a deck or a
-    // document, and "is this the thing I asked for?" should not cost a
-    // download plus a native app. window.openFilePreview is the same modal
-    // the Library uses (static/js/file_preview.js); the SERVER decides what
-    // is renderable, this only opens the surface.
-    const preview = document.createElement("button");
-    preview.type = "button";
-    preview.className = "cloud-chat-files-btn";
-    preview.innerHTML = ICON_PREVIEW;
-    preview.setAttribute("data-tip", "Preview without downloading");
-    preview.setAttribute("aria-label", "Preview " + f.name);
-    preview.addEventListener("click", () => openPreview(chatId, f));
-
-    // The name is the obvious thing to click, so make it do the obvious
-    // thing rather than leaving preview only on an icon.
     name.setAttribute("role", "button");
     name.setAttribute("tabindex", "0");
+    name.setAttribute("data-tip", f.name);
     name.addEventListener("click", () => openPreview(chatId, f));
     name.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openPreview(chatId, f); }
     });
+    const hint = document.createElement("span");
+    hint.className = "cloud-chat-files-hint";
+    hint.textContent = fileDetail(f);
+    meta.appendChild(name);
+    meta.appendChild(hint);
 
-    const dl = document.createElement("a");
-    dl.className = "cloud-chat-files-btn";
-    dl.innerHTML = ICON_DOWNLOAD;
-    dl.setAttribute("data-tip", "Download a copy");
-    dl.setAttribute("aria-label", "Download " + f.name);
-    dl.href =
-      "/api/chat/sessions/" + encodeURIComponent(chatId) +
-      "/files/download?path=" + encodeURIComponent(f.path);
-    dl.setAttribute("download", f.name);
+    const pill = document.createElement("span");
+    pill.className = "cloud-chat-files-saved";
+    pill.setAttribute("role", "status");
 
-    const save = document.createElement("button");
-    save.type = "button";
-    save.className = "cloud-chat-files-btn";
-    save.innerHTML = ICON_SAVE;
-    save.setAttribute("data-tip", "Save to Library — it outlives this session");
-    save.setAttribute("aria-label", "Save " + f.name + " to Library");
-    save.addEventListener("click", async () => {
-      save.disabled = true;
-      clearDialogError(filesErrorEl);
-      try {
-        const res = await fetch(
-          "/api/chat/sessions/" + encodeURIComponent(chatId) + "/files/save-artefact",
-          {
-            method: "POST",
-            credentials: "same-origin",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ path: f.path }),
-          }
-        );
-        if (res.ok) {
-          const data = await res.json();
-          const link = document.createElement("a");
-          link.className = "cloud-chat-files-btn";
-          link.innerHTML = ICON_IN_LIBRARY;
-          link.setAttribute("data-tip", "Open in your Library");
-          link.setAttribute("aria-label", "Saved to Library — open");
-          link.href = data.library_url || "/library";
-          link.target = "_blank";
-          link.rel = "noopener";
-          save.replaceWith(link);
-          // Record the outcome IN THE ROW, not only in a toast that expires
-          // and an icon that explains itself only on hover. This is the
-          // "co se stalo a kam" half of TCRD-212: a reader returning to the
-          // drawer a minute later can still see which files they kept.
-          const saved = document.createElement("span");
-          saved.className = "cloud-chat-files-saved";
-          saved.textContent = "Saved to Library";
-          meta.appendChild(saved);
-          li.classList.add("is-saved");
-          showToast("Saved to your Library", "ok");
-        } else {
-          let msg = "Could not save to Library.";
-          try {
-            const j = await res.json();
-            if (j && j.detail) msg = String(j.detail);
-          } catch (_) {}
-          showDialogError(filesErrorEl, msg);
-          save.disabled = false;
-        }
-      } catch (err) {
-        showDialogError(filesErrorEl, "Could not save to Library: " + String(err));
-        save.disabled = false;
+    function showSaveState() {
+      const st = saveState();
+      if (st.libraryUrl) {
+        pill.textContent = "Saved to Library";
+        pill.classList.remove("is-pending");
+        li.classList.add("is-saved");
+        meta.appendChild(pill);
+      } else if (st.saving) {
+        pill.textContent = "Saving to Library…";
+        pill.classList.add("is-pending");
+        meta.appendChild(pill);
+      } else {
+        pill.remove();
       }
-    });
-
-    actions.appendChild(preview);
-    actions.appendChild(dl);
-    actions.appendChild(save);
-
-    // Publish — only for the extensions an Artifact accepts (spec §9,
-    // §19). A stable button (never replaced on success, unlike Save above):
-    // publishing again creates a NEW Artifact rather than updating one,
-    // so there is no single "open it" state to collapse into.
-    if (PUBLISHABLE_FILE_EXTS.includes(_fileExt(f.name))) {
-      const ICON_PUBLISH =
-        '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
-        'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-        '<path d="M8 1.5v8.5"/><path d="M4.5 5 8 1.5 11.5 5"/>' +
-        '<path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/></svg>';
-      const publish = document.createElement("button");
-      publish.type = "button";
-      publish.className = "cloud-chat-files-btn";
-      publish.innerHTML = ICON_PUBLISH;
-      publish.setAttribute("data-tip", "Publish — a stable link anyone with access can open");
-      publish.setAttribute("aria-label", "Publish " + f.name);
-      publish.addEventListener("click", async () => {
-        const opts = await openPublishDialog(f.name.replace(/\.[^.]+$/, ""));
-        if (!opts) return;
-        publish.disabled = true;
-        clearDialogError(filesErrorEl);
-        try {
-          const res = await fetch(
-            "/api/chat/sessions/" + encodeURIComponent(chatId) + "/files/publish",
-            {
-              method: "POST",
-              credentials: "same-origin",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ path: f.path, ...opts }),
-            }
-          );
-          if (res.ok) {
-            const data = await res.json();
-            const link = data.url || "";
-            showToast(link ? "Published — " + link : "Published to your Artifacts", "ok", { durationMs: 8000 });
-            if (link && navigator.clipboard) {
-              try { await navigator.clipboard.writeText(link); } catch (_) { /* clipboard denied — toast still has it */ }
-            }
-          } else {
-            let msg = "Could not publish.";
-            try {
-              const j = await res.json();
-              const d = j && j.detail;
-              if (d && typeof d === "object") msg = d.message || d.error || msg;
-              else if (typeof d === "string" && d) msg = d;
-            } catch (_) {}
-            showDialogError(filesErrorEl, msg);
-          }
-        } catch (err) {
-          showDialogError(filesErrorEl, "Could not publish: " + String(err));
-        } finally {
-          publish.disabled = false;
-        }
-      });
-      actions.appendChild(publish);
     }
 
+    async function save() {
+      if (saveState().saving || saveState().libraryUrl) return;
+      _fileSavesPending.set(pathKey, { row: showSaveState });
+      showSaveState();
+      const url = await saveSessionFileToLibrary(chatId, f);
+      const latest = (_fileSavesPending.get(pathKey) || {}).row || showSaveState;
+      _fileSavesPending.delete(pathKey);
+      if (url) _fileSaves.set(saveKey, url);
+      latest();
+    }
+
+    function openLibrary() {
+      followLink(saveState().libraryUrl, { target: "_blank", rel: "noopener" });
+    }
+
+    async function publish() {
+      if (state.publishing) return;
+      state.publishing = true;
+      try {
+        await publishSessionFile(chatId, f);
+      } finally {
+        state.publishing = false;
+      }
+    }
+
+    if (_fileSavesPending.has(pathKey)) _fileSavesPending.get(pathKey).row = showSaveState;
+    showSaveState();
     li.appendChild(icon);
     li.appendChild(meta);
+
+    const actions = document.createElement("div");
+    actions.className = "cloud-chat-files-actions";
+    const dl = document.createElement("a");
+    dl.className = "cloud-chat-files-btn";
+    dl.innerHTML = FILE_ICON_DOWNLOAD;
+    dl.setAttribute("data-tip", "Download");
+    dl.setAttribute("aria-label", "Download " + f.name);
+    dl.href = sessionFileUrl(chatId, f, "download");
+    dl.setAttribute("download", f.name);
+    actions.appendChild(dl);
+    if (window.chatRowMenu) {
+      const more = window.chatRowMenu.trigger({
+        label: f.name,
+        heading: () => ({ title: f.name, subtitle: fileDetail(f) }),
+        actions: () => [
+          { id: "preview", label: "Preview", run: () => { more.focus(); openPreview(chatId, f); } },
+          { id: "download", label: "Download", run: () => downloadSessionFile(chatId, f) },
+          saveState().libraryUrl
+            ? { id: "library", label: "Open in Library", run: openLibrary }
+            : { id: "save", label: saveState().saving ? "Saving to Library…" : "Save to Library", run: save },
+          publishable ? { id: "publish", label: "Publish as artifact…", run: publish } : null,
+        ],
+      });
+      more.classList.add("cloud-chat-files-more");
+      actions.appendChild(more);
+    }
     li.appendChild(actions);
     return li;
   }
@@ -16078,8 +16172,15 @@ if (_recoveredDraftAttachments.length) {
     }
   }
 
+  function closeFileRowMenu() {
+    if (window.chatRowMenu && filesListEl && filesListEl.querySelector('.chat-rowmenu-btn[aria-expanded="true"]')) {
+      window.chatRowMenu.close();
+    }
+  }
+
   function renderFileList(chatId, files, truncated, supported = true) {
     if (!filesListEl) return;
+    closeFileRowMenu();
     filesListEl.replaceChildren();
     if (!supported) {
       // Engine-backed session whose engine has no files channel — an honest
@@ -16197,6 +16298,8 @@ if (_recoveredDraftAttachments.length) {
   const filesRefreshBtn = $("chat-files-refresh");
   if (filesRefreshBtn) filesRefreshBtn.addEventListener("click", loadSessionFiles);
   document.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || (e.target.closest && e.target.closest(".chat-rowmenu"))) return;
+    if (Array.from(document.querySelectorAll('[aria-modal="true"]')).some((m) => m.getClientRects().length)) return;
     if (e.key === "Escape" && drawerOpen()) {
       closeFilesDrawer();
       if (filesBtn) filesBtn.focus();
@@ -16911,12 +17014,14 @@ if (_recoveredDraftAttachments.length) {
         .then((sessionId) => { if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart); })
         .catch((err) => {
           console.error("chat: could not start a session for this deep link", err);
-          if (!handleExpiredSession(err) && window.appToast) {
+          const refused = !_artifactId && _isAgentRefusal(err);
+          if (!refused && !handleExpiredSession(err) && window.appToast) {
             const msg = _artifactId ? _artifactStartMessage(err) : _agentStartMessage(err);
             window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg });
           }
           showCapabilities();
           _syncAgentIdentity();
+          if (refused && !currentChatId) _setAgentRefusal(true);
         });
     }
   }

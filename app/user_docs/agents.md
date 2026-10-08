@@ -73,8 +73,9 @@ the agent. Your changes are saved before each message, and the conversation
 keeps the configuration it started with: if you change the configuration
 afterwards, Preview says so. Choose **Restart preview** to start a fresh
 conversation with the configuration as it now stands. If a save fails
-before a conversation is running, Preview does not start and your message
-comes back to the box.
+before a conversation is running, Preview does not start, says why the save
+was refused, and your message comes back to the box. On an agent shared with
+you, Preview runs the owner's saved configuration and saves nothing.
 While the agent works on an answer, Preview says what it is doing and lists
 the tools it has already used in this answer, for example
 "Thinking… · ran agnes_catalog, agnes_schema". The list starts again with
@@ -163,7 +164,10 @@ turned on for any of your groups — ask an admin.
 
 An agent shared with one of your groups appears in your own list at
 [Agents](/agents), marked with its owner. You can chat with it, but only the
-owner can change or delete it.
+owner can change or delete it. Its **Chat** button opens [Chat](/chat) with
+the agent's name at the top. If the share was removed or the agent was
+deleted, Chat says "Agent unavailable or you lack access." and stays on your
+usual chat.
 
 To share one of your agents with a group, ask an admin — agent sharing is
 managed by admins, and on some instances a share request waits for an
@@ -250,6 +254,14 @@ connection drops before you see an answer, rerun the same prompt with
 `--idempotency-key <key>` and no second run starts. The job and run ids are printed as
 soon as the server accepts the run. `agnes agent job <job-id> --wait` stops waiting after
 `--timeout` seconds, but the run itself keeps going.
+
+**When `agnes chat --once` loses the connection.** `agnes chat <slug> --once` and piped
+input to `agnes chat <slug>` open a conversation for one message and close it when the
+answer arrives. If the connection drops or the stream stops before the CLI can confirm
+the turn finished, the conversation is kept instead, because the agent may still be
+working on it. The error names the session: read what it saved with
+`agnes chat transcript <id>` before you send the prompt again, so an action the agent
+already took is not repeated.
 
 **Runs that wait too long are not started.** A background run, a scheduled run or a
 triggered run waits in a queue until the server has room for it. If it is still waiting
