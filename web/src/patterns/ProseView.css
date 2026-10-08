@@ -103,10 +103,10 @@
   line-height: 1.65;
 }
 
-.prose-view__body--cards {
+.prose-view__body--cards > div {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 24px;
 }
 
 .prose-view__section > div > :first-child {
