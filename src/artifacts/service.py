@@ -1035,6 +1035,7 @@ class ArtifactsService:
                 manifest=manifest,
                 summary=summary,
                 keywords=keywords,
+                preassign_id=cover_key is not None,
             )
         except Exception:
             if cover_key is not None:
@@ -1071,9 +1072,11 @@ class ArtifactsService:
         manifest: Any,
         summary: Any,
         keywords: Any,
+        preassign_id: bool = False,
     ) -> dict:
+        preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
-            artifact_id=artifact_id,
+            **preassigned,
             owner_user_id=self._user_id(actor),
             title=built[0].title,
             visibility=visibility,

@@ -10403,7 +10403,7 @@ def register_foundation_tools(
         Args:
             artifact_id: The artifact's id, share id, or reader link.
 
-        Returns ``{"cover_source", "cover_url"}`` for what shows now. Mirrors
+        Returns ``{"ok": true}``. Mirrors
         ``DELETE /api/artifacts/{id}/cover`` and ``agnes artifact cover clear``.
         """
         artifact_id = await _artifact_id(artifact_id)

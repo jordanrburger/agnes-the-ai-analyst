@@ -801,14 +801,15 @@ def set_cover(body: CoverUpdate, ctx: Any = Depends(_require_manage), svc: Any =
         raise _translate(exc) from exc
 
 
-@router.delete("/{artifact_id}/cover", response_model=ArtifactCover)
-def clear_cover(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+@router.delete("/{artifact_id}/cover", status_code=204)
+def clear_cover(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> Response:
     """Remove the uploaded cover (Editor); the artifact falls back to its extracted or generated cover."""
     user, pub, level = ctx
     try:
-        return svc.clear_cover(actor=_actor(user, level=level), artifact_id=pub["id"])
+        svc.clear_cover(actor=_actor(user, level=level), artifact_id=pub["id"])
     except ArtifactError as exc:
         raise _translate(exc) from exc
+    return Response(status_code=204)
 
 
 @router.patch("/{artifact_id}", response_model=ArtifactOut, response_model_exclude_unset=True)

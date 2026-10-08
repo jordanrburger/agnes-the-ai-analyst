@@ -84890,14 +84890,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ArtifactCover"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {

@@ -103,18 +103,20 @@ def test_cover_set_reports_a_rejected_image(monkeypatch, tmp_path):
     assert "cover_image_invalid" in result.output
 
 
-def test_cover_clear_deletes_and_prints_the_remaining_source(monkeypatch):
+def test_cover_clear_deletes_and_confirms(monkeypatch):
     calls = {}
 
     def fake_delete(path, **kw):
         calls["path"] = path
-        return _resp(200, {"cover_source": "generated", "cover_url": "u"})
+        return _resp(204, {})
 
     monkeypatch.setattr("cli.commands.artifact.api_delete", fake_delete)
     result = CliRunner().invoke(app, ["artifact", "cover", "clear", "A"])
     assert result.exit_code == 0, result.output
     assert calls["path"] == "/api/artifacts/A/cover"
-    assert "cover_source=generated" in result.output
+    assert "cover cleared" in result.output
+    as_json = CliRunner().invoke(app, ["artifact", "cover", "clear", "A", "--json"])
+    assert json.loads(as_json.output) == {"cleared": True}
 
 
 def test_create_with_cover_sends_it_in_the_body(monkeypatch, tmp_path):

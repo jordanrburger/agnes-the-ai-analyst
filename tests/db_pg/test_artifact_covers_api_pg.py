@@ -198,11 +198,10 @@ def test_delete_cover_falls_back_and_queues_the_blob(state_backend, seeded_app_b
     (key,) = [k for k in fake_store.objects if "/cover/" in k]
 
     response = c.delete(url, headers=tok)
-    assert response.status_code == 200, response.text
-    assert response.json()["cover_source"] == "generated"
+    assert response.status_code == 204, response.text
     assert key in _pending_deletions()
     assert c.get(f"/api/artifacts/{pub['id']}", headers=tok).json()["cover_source"] == "generated"
-    assert c.delete(url, headers=tok).json()["cover_source"] == "generated"
+    assert c.delete(url, headers=tok).status_code == 204
 
 
 def test_extracted_cover_comes_from_the_head_version(state_backend, seeded_app_both, fake_store):
@@ -427,7 +426,7 @@ def test_clearing_nothing_writes_no_audit_row(state_backend, seeded_app_both):
 
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = _make(c, tok)
-    assert c.delete(f"/api/artifacts/{pub['id']}/cover", headers=tok).status_code == 200
+    assert c.delete(f"/api/artifacts/{pub['id']}/cover", headers=tok).status_code == 204
     rows, _ = audit_repo().query(action="artifact.cover.clear", resource=pub["id"])
     assert rows == []
 

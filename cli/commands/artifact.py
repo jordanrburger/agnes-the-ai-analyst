@@ -1802,9 +1802,12 @@ def cover_set(
 def cover_clear(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
     """Remove ARTIFACT's uploaded cover image; the extracted or generated one takes over."""
     resp = api_delete(f"{_BASE}/{artifact_id}/cover")
-    if resp.status_code != 200:
+    if resp.status_code != 204:
         _fail(resp, ref=artifact_id)
-    _print_cover_result(resp.json(), as_json=as_json)
+    if as_json:
+        typer.echo(json.dumps({"cleared": True}))
+        return
+    typer.echo(f"{artifact_id} cover cleared")
 
 
 @artifact_app.command("visibility")
