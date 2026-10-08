@@ -126,8 +126,9 @@ Four things are left open, and this design closes them:
 1. A data caveat that an admin, an agent or the pipeline verifies reaches every
    agent that reads the affected dataset, within one review, whoever owns the
    model.
-2. No claim reaches review without a data probe, unless it is marked as not
-   checkable against data and says why.
+2. No caveat is applied unless a data probe supports it, or the reviewer
+   records why the claim is not checkable against data, or how they checked it
+   themselves.
 3. No proposed or applied text hard-codes a number that a query can compute.
 4. An upstream sync never deletes an applied edit, and an applied edit never
    silently overrides a newer upstream change.
@@ -295,6 +296,7 @@ Agnes runs.
 | `vocabulary_mismatch` | two datasets, their join fields | distinct-value counts on each side and counts of unmatched values each way (capped list) | unmatched count > 0 on either side |
 | `never_null_reference` | dataset, field, optional sentinel | NULL count, count equal to the sentinel, count of self-references | NULLs = 0 and the sentinel (if given) is present |
 | `constant_column` | dataset, field | `COUNT(DISTINCT field)` and the value | distinct = 1 |
+| `value_marks_subset` | dataset, field, value, the meaning claimed ("inactive") | share of rows holding the value | 0 < share < 1. A share of 0 or 1 **refutes**: a value held by no row or by every row cannot mark a subset. The meaning itself is never checked, so a `supports` here is shown as "partly verified" |
 | `missing_field` | dataset, field name or concept, optional proxy field | schema lookup; proxy non-null share | the field is absent from the schema |
 | `datatype` | dataset, field, type | schema lookup | the declared type matches |
 | `count` | dataset, optional filter (field = value), stated number | `COUNT(*)` with the filter | the live count differs from the stated number, i.e. the text is stale; the edit it leads to removes the number rather than updating it (§5.4) |
@@ -311,8 +313,9 @@ What the verdict does:
 
 - `refutes`: the proposal is not opened. The signal stays visible in the
   pipeline view with the refuting run attached. Both of §1.1's wrong signals
-  were refuted this way: `constant_column` on the status column, and `datatype`
-  after the retype.
+  were refuted this way. "Status 0 = inactive" is a `value_marks_subset`
+  claim, and every row holds 0. "Numeric columns are stored as text" is a
+  `datatype` claim, and the source had been retyped.
 - `supports`: the proposal opens with the run attached.
 - `inconclusive` or `not_checkable`: the proposal opens marked "not verified
   against data", with the reason. A reviewer decides on the other evidence.
@@ -393,6 +396,7 @@ payload:
   "op":             "append_caveat" | "replace_text",
   "base_text":      "<the effective text at the address when drafted>",
   "base_hash":      "<sha256 of the source's own text at the address>",
+  "base_document_hash": "<the model's content_hash when drafted>",
   "new_text":       "<the caveat, or the full replacement>",
   "claim":          {"type": "...", "params": {...}} | {"type": "definitional"},
   "probe_verdict":  "supports" | "refutes" | "inconclusive" | "not_checkable" | "not_runnable",
@@ -417,7 +421,9 @@ result. Auto-approval never applies to `target_kind = semantic_model` (rebuild
 
 For a model Agnes owns (`source = manual`, or a detached model), approving
 writes the edit straight into the document through `apply_manual_model`, with
-the proposal's `base_hash` as `expected_content_hash`. No annotation is created
+the proposal's `base_document_hash` as `expected_content_hash`. That lock
+compares whole-document hashes; `base_hash` is per attribute and is used only
+for annotation drift (§6.3). No annotation is created
 there; the rebuild's §5.10 path is unchanged. Everything below concerns
 source-owned models.
 
@@ -433,7 +439,7 @@ revisions.
 | Status | Served | Entered when |
 |---|---|---|
 | `active` | yes | the proposal is applied |
-| `suspended` | no | a `replace_text` annotation's base changed upstream (§6.3) |
+| `suspended` | no | its base changed upstream, and it replaces text or its claim was not checked against data; or a re-run probe refutes it (§6.3) |
 | `landed` | no (the source now says it) | the source's text at the address contains the annotation's text (§6.4) |
 | `orphaned` | no | the address no longer resolves: the object was removed or renamed with no upstream id |
 | `retired` | no | a `retire` proposal is applied |
@@ -447,9 +453,18 @@ live annotation's address and compares the source's text there with the
 annotation's `base_hash`:
 
 - **Unchanged.** Nothing happens.
-- **`append_caveat`, base changed.** The annotation stays `active`, because it
-  adds and does not contradict. Its probe is re-run. A refuting re-run opens a
-  `retire` proposal with the run as evidence.
+- **`append_caveat`, base changed, claim checked against data** (the last
+  verdict was `supports`). The annotation stays `active` and its probe is
+  re-run. A refuting re-run suspends it and opens a `retire` proposal with the
+  run as evidence. The improvement agent also compares the caveat with the new
+  upstream text. If they contradict, it opens a `resolve_conflict` proposal for
+  a person. The caveat stays served until that is settled, because the data
+  still backs it.
+- **`append_caveat`, base changed, claim not checked against data**
+  (`inconclusive`, `not_checkable`, or a reviewer's own verification). The
+  annotation becomes `suspended` and an `update` proposal opens against the new
+  base. With no data to settle a disagreement, the source wins until a person
+  re-confirms.
 - **`replace_text`, base changed.** The annotation becomes `suspended`, and the
   source's new text is served. An `update` proposal opens against the new base,
   drafted by the improvement agent, with the old and new upstream text as
@@ -533,9 +548,19 @@ only function that may return a model's document to a reader.
   vendored schema, whose `AIContext` is a string or an object with
   `instructions`, `synonyms` and `examples`.
 - A `replace_text` replaces the attribute.
-- Each annotated object gains an `AGNES` `custom_extensions` entry
-  `annotations: [{id, op, proposal_id}]`. Any reader can then tell which words
-  came from Agnes, and a raw export can drop them.
+- A glossary address resolves inside the model's own `AGNES` extension, not
+  in the core document. Glossary terms are not Ossie objects; they are entries
+  of the `glossary` array in the JSON string the model's `custom_extensions`
+  `AGNES` entry carries in `data` (`projection.py::_glossary_entries`). The
+  resolver decodes that string, edits the entry whose `term` matches (or whose
+  `metastore_id` matches), and serialises it back. `src/semantic/addresses.py`
+  owns this decode and re-encode, so no other code edits the extension's JSON.
+- Each annotated core object (dataset, field, metric, relationship, model)
+  gains an `AGNES` `custom_extensions` entry `annotations: [{id, op,
+  proposal_id}]`. A glossary entry cannot carry its own extension, so glossary
+  annotations are listed in the model-level `AGNES` data instead, under
+  `annotations` with their `address`. Any reader can then tell which words came
+  from Agnes, and a raw export can drop them.
 - The result is validated with `validate_document`. If validation fails, the
   annotation that broke it is not served and a health finding names it.
 
@@ -552,19 +577,37 @@ Every path that serves a model reads through `effective_document`:
 | CLAUDE.md and persona semantic sections (`src/claude_md.py:165`, `app/chat/agent_profile.py:690`), chat data overview (`app/chat/data_overview.py:231`) | document |
 | Projection (`src/semantic/projection.py::project_document`): metric descriptions, glossary definitions, column descriptions | document |
 
-The projection runs again for a model whenever its annotation set changes, so
-`glossary_search`, `metric_get` and the catalog see the change. The `agnes pull`
-cache stamps each file's header with the model's hash
-(`src/semantic/cache_render.py`, `content_hash`). That header carries
-`effective_hash` instead, so an annotation change makes the cache stale. The optimistic lock on `apply_manual_model` keeps using the
-document's own `content_hash`, because annotations exist only on models that
-path refuses.
+When a model's annotation set changes, the projection is re-run so that
+`glossary_search`, `metric_get` and the catalog see the change. It is re-run for
+the model's whole `(source, source_ref)` scope, never for the one model: the
+projection owns that whole scope, and projecting one sibling alone would prune
+the others' metric and glossary rows. The importer already handles this by
+merging every valid sibling document before it projects
+(`src/semantic/importer.py:294-308`). That merge is extracted into one helper,
+`project_source_scope(source, source_ref)`. It merges the siblings' **effective**
+documents, keeps the importer's `partial` rule (an invalid or detached sibling
+makes the projection partial), and is called by both the importer and the
+annotation apply path.
+
+The `agnes pull` cache stamps each file's header with the model's hash
+(`src/semantic/cache_render.py`, `content_hash`), and `agnes semantic-model
+cache-status` compares that header with the context endpoint's
+`model_hashes` (`app/api/semantic_models.py:1650`). Both switch to
+`effective_hash` together. Otherwise every annotated model would report a
+change after each cache expiry, or an annotation change would never make the
+cache stale. The document's own `content_hash` stays available, unchanged, for
+the optimistic lock on `apply_manual_model`.
 
 One reader needs a fix to carry caveats at all. `get_semantic_context`'s compact
-form summarises an object as its `description` when present, and otherwise its
-`ai_context` (`src/semantic_context.py:56`). A caveat on a described field would
-never reach the compact form. Annotated caveats are therefore always included in
-the compact summary, as a `caveats` list next to the summary line.
+form lists datasets, metrics and relationships, not fields
+(`src/semantic_context.py:127-140`). It summarises each one as its
+`description` when present, and otherwise its `ai_context` (`:56`). So a caveat
+on a described object, or on any field, would never reach the compact form. The
+compact entry for a dataset therefore gains a `caveats` list. It holds the
+dataset's own annotated caveats plus each of its fields' caveats, prefixed with
+the field name (`"close_date: …"`). Metric and relationship entries gain their
+own `caveats` the same way. The full form needs no change, because it returns
+the effective `ai_context` as is.
 
 So that a new reader cannot bypass annotations, the rule is enforced in
 structure, not in prose. `semantic_model_repo()` gains `get_effective` /
@@ -574,8 +617,15 @@ fails any module outside `src/semantic/` and the admin source routes that reads
 ratchet list and migrated in the slice that introduces the guard (§12).
 
 `GET /api/semantic-models/{id}` and MCP `semantic_model_get` take
-`layer=effective|source` (default `effective`), so the source's own text is
-always one parameter away. The model view in the web UI marks annotated text
+`layer=effective|source` (default `effective`). `layer=source` is limited to
+reviewers (admins, and curators of a domain tagged to the model's connection).
+A reader with model access gets `403 source_layer_restricted`. The same rule
+covers `base_text` wherever it appears (proposal payloads, the annotation list,
+the export). Otherwise a `replace_text` that removed a wrong or sensitive
+upstream sentence would still hand it to anyone who asked for the source
+layer. Annotations are not a redaction control: text that must not be shown
+has to be removed upstream. This rule only stops Agnes from re-serving what a
+reviewer replaced. The model view in the web UI marks annotated text
 with an "Added in Agnes" badge that links to the proposal.
 
 ### 7.3 Corporate memory is not involved
@@ -659,8 +709,8 @@ second review queue. It adds:
 | `GET /api/admin/semantic-annotations` | admin or curator | list with status and handoff, filterable by source and model |
 | `GET /api/admin/semantic-annotations/{id}` | admin or curator | one annotation, its versions and proposal |
 | `GET /api/admin/semantic-annotations/export` | admin | handoff export (§6.4) |
-| `GET /api/semantic-models/{id}/annotations` | model read access | the annotations a reader of the model is shown |
-| `GET /api/semantic-models/{id}?layer=` | model read access | existing route, new parameter |
+| `GET /api/semantic-models/{id}/annotations` | model read access | the annotations a reader of the model is shown: address, op, text, proposal link; never `base_text` |
+| `GET /api/semantic-models/{id}?layer=` | model read access; `layer=source` reviewers only | existing route, new parameter (§7.2) |
 
 Retiring an annotation goes through a `retire` proposal, not a route of its own.
 
@@ -774,12 +824,22 @@ Stored annotations are kept, so turning the switch off and on again is safe.
 1. **Effective document and annotations.** `semantic_annotations`,
    `src/semantic/addresses.py`, `src/semantic/effective.py`, every reader in
    §7.2 moved to it with the static guard, the compact-context `caveats` fix,
-   apply from M2's review queue, and admin findings with no probe (all
-   `unverified`). This alone fixes §1.2's blocker. Depends on M2.
+   apply from M2's review queue, admin findings, and the volatile-count lint.
+   Probes do not exist yet, so every finding is `unverified`. Approving one
+   requires the reviewer's verification note, which says how they checked it or
+   why it is not checkable against data (goal 2). This is how §1.1's admin
+   verified by hand. Approval without a note answers `422 verification_note_required`, and the
+   note is stored as the proposal's `decision_note`. The drift rule of §6.3 is
+   in this slice too. With no probes, every annotation is in the "not checked
+   against data" branch, so any change to its base suspends it. This alone
+   fixes §1.2's blocker. Depends on M2.
 2. **Probes.** `semantic_probe_runs`, the claim vocabulary, the verification
-   identity and budgets, the volatile-count lint, preview.
-3. **Sync reconcile.** Drift, orphaning, landing, re-addressing, the health
-   findings, export and notification.
+   identity and budgets, preview. A probe `supports` verdict then replaces the
+   reviewer's note as the default, and the note stays required for anything a
+   probe did not support.
+3. **Sync reconcile.** The data-backed drift branch (re-probe, contradiction
+   check), orphaning, landing, re-addressing, the health findings, export and
+   notification.
 4. **Routing in the improvement agent.** §4.2, `flag_semantic_issue` → signal,
    `supersedes_memory_item_ids`, stopgap conversion (§8.2). Depends on M2b.
 5. **Stale-count check** (§5.4, part 2).
@@ -787,8 +847,11 @@ Stored annotations are kept, so turning the switch off and on again is safe.
 
 ## 13. Vocabulary
 
-Proposed for `GLOSSARY.md` (in a new *Semantic Layer* area), added by the first
-implementation PR:
+Proposed for `GLOSSARY.md` (in a new *Semantic Layer* area). They are added by
+the first implementation PR, not by this design PR. That is the rebuild spec's
+rule (its §4: the terms describe shipped behaviour, so they land with it).
+These names are also still under review here, and a term added to the glossary
+before review settles it would have to be renamed there too:
 
 - **Semantic Annotation**: Agnes's own addition to, or correction of, one
   attribute of one object in a semantic model that a source owns. It is kept
