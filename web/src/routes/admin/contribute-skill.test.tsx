@@ -211,6 +211,23 @@ describe('ContributeSkillPage', () => {
     expect(textbox).toHaveValue('draft')
   })
 
+  it('keeps the draft when the clipboard is empty', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      clipboard: { readText: () => Promise.resolve('  ') },
+    })
+    mount()
+    const source = await form()
+    const textbox = source.getByRole('textbox', { name: /SKILL\.md/ })
+    await user.type(textbox, 'draft')
+    await user.click(source.getByRole('button', { name: 'Paste from clipboard' }))
+    await waitFor(() =>
+      expect(source.getByRole('button', { name: 'Paste from clipboard' })).toBeEnabled(),
+    )
+    expect(textbox).toHaveValue('draft')
+  })
+
   it('shows the failed state when groups cannot be loaded', async () => {
     mount({ [`GET ${GROUPS}`]: () => json({ detail: 'nope' }, 500) })
     expect(await screen.findByText('Failed to load groups')).toBeInTheDocument()

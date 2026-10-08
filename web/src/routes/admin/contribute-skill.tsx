@@ -66,7 +66,7 @@ function ContributeSkillRoute() {
           label: 'Paste from clipboard',
           run: async () => {
             const clipboard = await skillFromClipboard()
-            if (!clipboard.blocked) return clipboard.text
+            if (!clipboard.blocked) return clipboard.text.trim() ? clipboard.text : null
             toast('Clipboard blocked — paste the skill manually (⌘V / Ctrl+V).', 'warning')
             return null
           },
