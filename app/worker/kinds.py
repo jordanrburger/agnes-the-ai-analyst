@@ -1947,7 +1947,12 @@ def _run_sharepoint_folder_reindex(payload: dict) -> dict:
 
     from app.auth.access import can_access_collection
     from connectors.sharepoint.folder_reindex import run_folder_reindex
+    from src.agent_scope_intersection import resolve_agent_authority
 
+    agent_id = payload.get("requested_by_agent")
+    if agent_id:
+        allowed = resolve_agent_authority(str(agent_id)).get("collection", frozenset())
+        return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed)
     requested_by = str(payload["requested_by"])
     return run_folder_reindex(
         payload, can_access=lambda collection_id: can_access_collection(requested_by, collection_id)
@@ -2094,6 +2099,12 @@ def _run_next_action_mining(payload: dict) -> dict:
     from app.worker.kinds_next_action_mining import run_next_action_mining
 
     return run_next_action_mining(payload)
+
+
+def _run_corporate_memory_import(payload: dict) -> dict:
+    from app.worker.kinds_corporate_memory import run_corporate_memory_import
+
+    return run_corporate_memory_import(payload)
 
 
 def _run_session_topics_assign(payload: dict) -> dict:
@@ -2878,6 +2889,15 @@ def register_all_kinds() -> None:
             # a DuckDB-backed instance, so registering unconditionally is safe.
             name="next-action-mining",
             handler=_run_next_action_mining,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="corporate-memory-import",
+            handler=_run_corporate_memory_import,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,

@@ -52,6 +52,13 @@ def resolver(monkeypatch, sharepoint_feed):
         return outcome.get("result") or _resolved(collection_id)
 
     monkeypatch.setattr(route_module, "resolve_folder", _resolve)
+
+    async def _resolve_link(collection_id, link, *, can_access):
+        outcome["link"] = link
+        outcome["can_access"] = can_access
+        return outcome.get("result") or _resolved(collection_id)
+
+    monkeypatch.setattr(route_module, "resolve_link", _resolve_link)
     audits: list[dict] = []
     monkeypatch.setattr(route_module, "log_safe", lambda **kwargs: audits.append(kwargs))
     outcome["audits"] = audits
@@ -242,3 +249,67 @@ def test_a_failed_job_reports_only_a_fixed_error_code(seeded_app, resolver, stor
 
     assert body["state"] == "failed"
     assert body["error"] == public
+
+
+def test_a_link_reaches_the_resolver_even_for_a_folder_the_collection_does_not_show(seeded_app, resolver):
+    cid = _create(seeded_app, "Folder Reindex Link")
+    link = "https://agnes.sharepoint.com/:f:/s/team/EabcDEF"
+    resp = seeded_app["client"].post(
+        f"/api/collections/{cid}/folder-reindex", json={"link": link}, headers=_auth(seeded_app["admin_token"])
+    )
+    assert resp.status_code == 202, resp.text
+    assert resp.json()["path"] == "Reports/Q1"
+    assert resolver["link"] == link
+    assert resolver["audits"][0]["params"]["by_link"] is True
+
+
+@pytest.mark.parametrize("body", [{}, {"path": "Reports/Q1", "link": "https://agnes.sharepoint.com/x"}])
+def test_exactly_one_of_path_or_link(seeded_app, resolver, body):
+    cid = _create(seeded_app, f"Folder Reindex Body {len(body)}")
+    resp = seeded_app["client"].post(
+        f"/api/collections/{cid}/folder-reindex", json=body, headers=_auth(seeded_app["admin_token"])
+    )
+    assert resp.status_code == 422
+
+
+def test_an_agent_is_authorized_through_its_own_scope_and_named_in_the_audit(seeded_app, resolver, monkeypatch):
+    from app.auth.dependencies import get_current_user
+    from app.auth.session_principal import AgentPrincipal
+
+    cid = _shown_collection(seeded_app, "Folder Reindex Agent")
+    agent = AgentPrincipal(
+        session_id="s1",
+        agent_id="agent_1",
+        owner_user_id="analyst1",
+        owner_email="analyst@test.com",
+        intersection={"collection": frozenset({cid})},
+    )
+    seeded_app["client"].app.dependency_overrides[get_current_user] = lambda: agent
+    try:
+        resp = seeded_app["client"].post(f"/api/collections/{cid}/folder-reindex", json={"path": "Reports/Q1"})
+    finally:
+        seeded_app["client"].app.dependency_overrides.pop(get_current_user, None)
+
+    assert resp.status_code == 202, resp.text
+    assert resolver["can_access"](cid) is True
+    assert resolver["can_access"]("col_elsewhere") is False
+    (audit,) = resolver["audits"]
+    assert (audit["user_id"], audit["params"]["agent_id"]) == ("analyst1", "agent_1")
+    from src.repositories import jobs_repo
+
+    payload = jobs_repo().get(resp.json()["job_id"])["payload_json"]
+    assert (payload["requested_by"], payload["requested_by_agent"]) == ("analyst1", "agent_1")
+
+
+def test_a_crawl_level_graph_failure_answers_502_not_500(seeded_app, resolver, monkeypatch):
+    from connectors.sharepoint import crawler
+
+    async def _broken(collection_id, path, *, can_access):
+        raise crawler.CrawlError("could not resolve the drive-relative root")
+
+    monkeypatch.setattr(route_module, "resolve_folder", _broken)
+    cid = _shown_collection(seeded_app, "Folder Reindex Graph Down")
+    resp = seeded_app["client"].post(
+        f"/api/collections/{cid}/folder-reindex", json={"path": "Reports/Q1"}, headers=_auth(seeded_app["admin_token"])
+    )
+    assert (resp.status_code, resp.json()) == (502, {"error": "sharepoint_unavailable"})

@@ -6,7 +6,7 @@ from typing import Any
 import httpx
 import pytest
 
-from connectors.sharepoint import crawler
+from connectors.sharepoint import crawler, graph_client
 from connectors.sharepoint import folder_reindex as fr
 from connectors.sharepoint.folder_reindex import FeedingScope, FolderRefusal, RefusalReason, ResolvedFolder
 from tests import test_sharepoint_crawler
@@ -95,7 +95,9 @@ def _wire(monkeypatch, connections, handler):
 
 
 def _folder_body(item_id: str, name: str, parent: str) -> dict:
-    return {**_item_parent(item_id, name, parent), "folder": {"childCount": 1}}
+    body = {**_item_parent(item_id, name, parent), "folder": {"childCount": 1}}
+    body["parentReference"]["driveId"] = DRIVE
+    return body
 
 
 class TestResolveFolder:
@@ -330,3 +332,194 @@ class TestFolderUpToDateAsOf:
             "runs": ("conn1", "01IN"),
             "jobs": (fr.FOLDER_REINDEX_JOB_KIND, "col1", "Projects/Aurora/x"),
         }
+
+
+HOST = "agnes.sharepoint.com"
+LINK = f"https://{HOST}/:f:/s/team/EabcDEF"
+
+
+def _link_handler(shared: dict | None, *, drive_host: str = HOST):
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == f"/v1.0/drives/{DRIVE}":
+            return httpx.Response(200, json={"webUrl": f"https://{drive_host}/sites/team/Shared Documents"})
+        if path.startswith("/v1.0/shares/"):
+            return httpx.Response(200, json=shared) if shared is not None else httpx.Response(403, json={})
+        return httpx.Response(404, json={})
+
+    return handler
+
+
+class TestResolveLink:
+    def test_a_link_to_a_brand_new_folder_resolves_by_graph_alone(self, crawl_env, monkeypatch):
+        seen = _wire(
+            monkeypatch,
+            [_connection([_drive_scope()])],
+            _link_handler(_folder_body("01NEW", "Fresh", "/Projects")),
+        )
+
+        resolved = asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
+
+        assert isinstance(resolved, ResolvedFolder)
+        assert (resolved.rel_path, resolved.folder_item_id) == ("Projects/Fresh", "01NEW")
+        assert any(f"/shares/{fr.share_token(LINK)}/driveItem" in url for url in seen)
+
+    @pytest.mark.parametrize(
+        "link",
+        [
+            "http://agnes.sharepoint.com/:f:/s/team/x",
+            "https://user:pw@agnes.sharepoint.com/:f:/s/team/x",
+            "https://agnes.sharepoint.com:8443/x",
+            "https://agnes.sharepoint.com:bad/x",
+            "https://intranet.example.com/sites/team/Shared Documents/Projects",
+            "Projects/Aurora",
+        ],
+    )
+    def test_a_value_that_is_not_a_plain_https_link_never_reaches_graph(self, crawl_env, monkeypatch, link):
+        seen = _wire(monkeypatch, [_connection([_drive_scope()])], lambda request: httpx.Response(500))
+        assert asyncio.run(fr.resolve_link("col1", link, can_access=lambda _c: True)) == FolderRefusal(
+            RefusalReason.NOT_FOUND
+        )
+        assert seen == []
+
+    def test_a_link_on_another_host_is_never_sent_to_shares(self, crawl_env, monkeypatch):
+        seen = _wire(
+            monkeypatch,
+            [_connection([_drive_scope()])],
+            _link_handler(_folder_body("01NEW", "Fresh", "/Projects"), drive_host="other.sharepoint.com"),
+        )
+        refused = asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
+        assert refused == FolderRefusal(RefusalReason.NOT_FOUND)
+        assert not any("/shares/" in url for url in seen)
+
+    def test_a_link_to_a_file_is_not_a_folder(self, crawl_env, monkeypatch):
+        _wire(monkeypatch, [_connection([_drive_scope()])], _link_handler(_item_parent("01F", "a.pdf", "/Projects")))
+        assert isinstance(asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True)), FolderRefusal)
+
+    def test_a_link_graph_will_not_resolve_is_refused(self, crawl_env, monkeypatch):
+        _wire(monkeypatch, [_connection([_drive_scope()])], _link_handler(None))
+        assert asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True)) == FolderRefusal(
+            RefusalReason.NOT_FOUND
+        )
+
+    def test_a_link_to_a_folder_outside_every_scope_of_the_collection_is_refused(self, crawl_env, monkeypatch):
+        scope = _drive_scope(source_scope_id="01HR", drive_id=DRIVE, rel_root="HR")
+        _wire(monkeypatch, [_connection([scope])], _link_handler(_folder_body("01FIN", "Q1", "/Finance")))
+        assert asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True)) == FolderRefusal(
+            RefusalReason.NOT_FOUND
+        )
+
+    def test_a_link_into_a_later_connections_drive_resolves_through_that_connection(self, crawl_env, monkeypatch):
+        other_drive = "b!drive2"
+        first = _connection([_drive_scope()])
+        second = {**_connection([_drive_scope(source_scope_id=other_drive)]), "id": "conn2"}
+        shared = {
+            **_folder_body("01NEW", "Fresh", "/Projects"),
+            "parentReference": {"driveId": other_drive, "path": f"/drives/{other_drive}/root:/Projects"},
+        }
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path in (f"/v1.0/drives/{DRIVE}", f"/v1.0/drives/{other_drive}"):
+                return httpx.Response(200, json={"webUrl": f"https://{HOST}/sites/team/Shared Documents"})
+            if request.url.path.startswith("/v1.0/shares/"):
+                return httpx.Response(200, json=shared)
+            return httpx.Response(404, json={})
+
+        _wire(monkeypatch, [first, second], handler)
+
+        resolved = asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
+
+        assert isinstance(resolved, ResolvedFolder)
+        assert (resolved.connection_id, resolved.drive_id, resolved.rel_path) == (
+            "conn2",
+            other_drive,
+            "Projects/Fresh",
+        )
+
+    def test_a_link_picks_the_deepest_scope_whichever_connection_is_listed_first(self, crawl_env, monkeypatch):
+        outer = _connection([_drive_scope(source_scope_id="01PRJ", drive_id=DRIVE, rel_root="Projects")])
+        inner = {
+            **_connection([_drive_scope(source_scope_id="01FIN", drive_id=DRIVE, rel_root="Projects/Finance")]),
+            "id": "conn2",
+        }
+        links = _link_handler(_folder_body("01Q1", "Q1", "/Projects/Finance"))
+        roots = {"01PRJ": _item_parent("01PRJ", "Projects", ""), "01FIN": _item_parent("01FIN", "Finance", "/Projects")}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            scope_id = request.url.path.rsplit("/", 1)[-1]
+            if "/items/" in request.url.path and scope_id in roots:
+                return httpx.Response(200, json=roots[scope_id])
+            return links(request)
+
+        _wire(monkeypatch, [outer, inner], handler)
+
+        resolved = asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
+
+        assert isinstance(resolved, ResolvedFolder)
+        assert (resolved.connection_id, resolved.scope_id, resolved.rel_path) == (
+            "conn2",
+            "01FIN",
+            "Projects/Finance/Q1",
+        )
+
+    def test_one_failing_connection_does_not_stop_a_later_one_from_resolving_the_link(self, crawl_env, monkeypatch):
+        other_drive = "b!drive2"
+        first = _connection([_drive_scope()])
+        second = {**_connection([_drive_scope(source_scope_id=other_drive)]), "id": "conn2"}
+        shared = {
+            **_folder_body("01NEW", "Fresh", "/Projects"),
+            "parentReference": {"driveId": other_drive, "path": f"/drives/{other_drive}/root:/Projects"},
+        }
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == f"/v1.0/drives/{DRIVE}":
+                return httpx.Response(400, json={"error": {"code": "invalidRequest"}})
+            if request.url.path == f"/v1.0/drives/{other_drive}":
+                return httpx.Response(200, json={"webUrl": f"https://{HOST}/sites/team/Shared Documents"})
+            if request.url.path.startswith("/v1.0/shares/"):
+                return httpx.Response(200, json=shared)
+            return httpx.Response(404, json={})
+
+        _wire(monkeypatch, [first, second], handler)
+
+        resolved = asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
+
+        assert isinstance(resolved, ResolvedFolder) and resolved.connection_id == "conn2"
+
+    def test_an_outage_on_one_connection_outranks_a_refusal_from_another(self, crawl_env, monkeypatch):
+        first = _connection([_drive_scope(source_scope_id="01PRJ", drive_id=DRIVE, rel_root="Projects")])
+        second = {**_connection([_drive_scope(source_scope_id="01HR", drive_id=DRIVE, rel_root="HR")]), "id": "conn2"}
+        calls = {"drive": 0}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == f"/v1.0/drives/{DRIVE}":
+                calls["drive"] += 1
+                if calls["drive"] == 1:
+                    return httpx.Response(400, json={"error": {"code": "invalidRequest"}})
+                return httpx.Response(200, json={"webUrl": f"https://{HOST}/sites/team/Shared Documents"})
+            if request.url.path.endswith("/items/01HR"):
+                return httpx.Response(200, json=_item_parent("01HR", "HR", ""))
+            if request.url.path.startswith("/v1.0/shares/"):
+                return httpx.Response(200, json=_folder_body("01NEW", "Fresh", "/Finance"))
+            return httpx.Response(404, json={})
+
+        _wire(monkeypatch, [first, second], handler)
+
+        with pytest.raises(graph_client.SharePointGraphError):
+            asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
+
+    def test_sharepoint_failing_the_drive_lookup_is_an_outage_not_a_refusal(self, crawl_env, monkeypatch):
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == f"/v1.0/drives/{DRIVE}":
+                return httpx.Response(400, json={"error": {"code": "invalidRequest"}})
+            return httpx.Response(404, json={})
+
+        _wire(monkeypatch, [_connection([_drive_scope()])], handler)
+        with pytest.raises(graph_client.SharePointGraphError):
+            asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
+
+    def test_a_reader_who_cannot_read_a_destination_is_refused(self, crawl_env, monkeypatch):
+        _wire(monkeypatch, [_connection([_drive_scope()])], _link_handler(_folder_body("01NEW", "Fresh", "/Projects")))
+        assert asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: False)) == FolderRefusal(
+            RefusalReason.FORBIDDEN
+        )

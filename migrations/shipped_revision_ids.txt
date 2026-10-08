@@ -293,4 +293,5 @@
 0225_purchases_session_turn
 0226_run_completion_verified
 0227_artifact_covers
-0228_agent_run_end_facts
+0228_memory_items_and_proposals
+0229_agent_run_end_facts
