@@ -22,7 +22,12 @@ from src.wallet.chain import ChainUnavailable
 from src.wallet.limits import ReservationSettings, first_violation, month_bounds, per_purchase_checks
 from src.wallet.merchants import canonical_origin, check_payee, manifest_facts
 from src.wallet.networks import BASE_SEPOLIA, Network, network_for
-from src.wallet.refusals import Refusal, WalletRefused
+from src.wallet.refusals import NO_BUDGET_DETAIL, Refusal, WalletRefused
+from src.wallet.settings import (
+    AuthorizationCeilingInvalid,
+    authorization_ceiling_seconds,
+    authorization_ceiling_view,
+)
 from src.wallet.signer import SignerMismatch
 from src.wallet.units import atomic_to_usd, usd_to_atomic
 from src.wallet.x402 import (
@@ -532,7 +537,7 @@ class WalletService:
             repo.find_active_mandate, spender.agent_id, spender.session_id, spender.funding_user_id, started
         )
         if mandate is None:
-            raise WalletRefused(Refusal.no_active_mandate)
+            raise WalletRefused(Refusal.no_active_mandate, NO_BUDGET_DETAIL)
         max_atomic = validate_purchase_request(req)
         network = network_for(wallet["network"])
         async with self._http(_request_timeout()) as client:
@@ -745,17 +750,20 @@ class WalletService:
         access_fence: dict[str, Any],
     ) -> tuple[tuple[str, str], datetime] | None:
         try:
+            try:
+                validity = authorization_ceiling_seconds()
+            except AuthorizationCeilingInvalid as exc:
+                raise WalletRefused(Refusal.authorization_ceiling_invalid, str(exc)) from None
             chain = self._chain(network)
             on_chain = await asyncio.to_thread(chain.chain_id)
             if on_chain != network.chain_id:
                 raise WalletRefused(Refusal.chain_unavailable, f"the {network.key} RPC points at chain {on_chain}")
             signer = self._signer()
             token_name, token_version = await asyncio.to_thread(chain.token_domain, requirement.asset)
-            validity = int(get_value("wallet", "authorization_validity_seconds", default=120))
             auth = new_authorization(requirement, signer.address, int(self._clock().timestamp()), validity)
             signature = await asyncio.to_thread(signer.sign_authorization, auth, token_name, token_version, network)
         except WalletRefused as exc:
-            if exc.code is Refusal.chain_unavailable:
+            if exc.code in (Refusal.chain_unavailable, Refusal.authorization_ceiling_invalid):
                 await asyncio.to_thread(repo.mark_released, row["id"], exc.code.value)
             else:
                 await asyncio.to_thread(repo.mark_refused, row["id"], exc.code)
@@ -806,10 +814,9 @@ class WalletService:
         attempts = 0
         halted: Refusal | None = None
         while attempts < MAX_SEND_ATTEMPTS and self._clock() < valid_before:
-            if attempts > 0:
-                halted = await asyncio.to_thread(self._resend_halted, repo, row)
-                if halted is not None:
-                    break
+            halted = await asyncio.to_thread(self._send_refusal, repo, row)
+            if halted is not None:
+                break
             attempts += 1
             if access is not None:
                 await self._hold(access)
@@ -924,7 +931,7 @@ class WalletService:
             and row["valid_before"] is not None
             and self._clock() < row["valid_before"]
         ):
-            halted = await asyncio.to_thread(self._resend_halted, repo, row)
+            halted = await asyncio.to_thread(self._send_refusal, repo, row)
             if halted is not None:
                 return replace(self._stored_outcome(row, merchant), refusal=halted)
             header = (authorization["header_name"], authorization["header_value"])
@@ -947,7 +954,7 @@ class WalletService:
                 or self._clock() >= row["valid_before"]
             ):
                 return self._stored_outcome(row, merchant)
-            halted = await asyncio.to_thread(self._resend_halted, repo, row)
+            halted = await asyncio.to_thread(self._send_refusal, repo, row)
             if halted is not None:
                 return replace(self._stored_outcome(row, merchant), refusal=halted)
             authorization = row["authorization"] or {}
@@ -993,20 +1000,11 @@ class WalletService:
             raise InvalidPurchaseRequest("not an access purchase")
         return row
 
-    def _resend_halted(self, repo: Any, row: dict[str, Any]) -> Refusal | None:
+    def _send_refusal(self, repo: Any, row: dict[str, Any]) -> Refusal | None:
         if not self._spending_enabled():
             return Refusal.wallet_disabled
-        wallet = repo.get_wallet(row["wallet_id"])
-        if wallet is None or wallet["status"] != "active":
-            return Refusal.wallet_frozen
-        if wallet["scan_halted_reason"]:
-            return Refusal.wallet_halted
-        allowance = repo.get_allowance(row["funding_user_id"])
-        if allowance is None:
-            return Refusal.allowance_missing
-        if allowance["frozen"]:
-            return Refusal.user_frozen
-        return None
+        refusal: Refusal | None = repo.send_authority_refusal(row["id"], self._clock())
+        return refusal
 
     @staticmethod
     def _stored_outcome(row: dict[str, Any], merchant: dict[str, Any]) -> PurchaseOutcome:
@@ -1052,9 +1050,11 @@ class WalletService:
         now = self._clock()
         network = _status_network(repo.get_active_wallet())
         mandate = repo.find_active_mandate(spender.agent_id, spender.session_id, spender.funding_user_id, now)
+        ceiling = authorization_ceiling_view()
         if mandate is None:
             return {
                 **network,
+                **ceiling,
                 "mandate_id": None,
                 "task": None,
                 "remaining_usd": "0",
@@ -1066,6 +1066,7 @@ class WalletService:
         remaining = max(mandate["amount_atomic"] - usage.settled - usage.outstanding, 0)
         return {
             **network,
+            **ceiling,
             "mandate_id": mandate["id"],
             "task": mandate["task"],
             "remaining_usd": atomic_to_usd(remaining),

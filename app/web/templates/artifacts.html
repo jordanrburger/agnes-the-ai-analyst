@@ -64,6 +64,11 @@
     }
     if (changed) window.location.replace(url.toString());
   } catch (_) { /* no storage — keep the default view */ }
+  try {
+    if (window.localStorage.getItem("agnes.artifacts.layout") === "tiles") {
+      document.documentElement.setAttribute("data-art-layout", "tiles");
+    }
+  } catch (_) {}
 })();
 </script>
 {% import "macros/_detail.html" as detail with context %}
@@ -208,6 +213,29 @@
     .art-table tbody td.art-reach-cell::before { content: none; }
     .art-opens { flex-direction: row; gap: 5px; align-items: baseline; }
     .art-opens small::before { content: "\00B7  "; }
+  }
+
+  .art-layout-toggle { margin-left: auto; }
+  .art-layout-toggle .fbar-seg__btn { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .art-layout-toggle svg { width: 14px; height: 14px; }
+  .art-tiles { display: none; list-style: none; margin: 0; padding: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  html[data-art-layout="tiles"] .art-list .art-tiles { display: grid; }
+  html[data-art-layout="tiles"] .art-list .art-rows-wrap { display: none; }
+  .art-tile { display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); }
+  .art-tile:hover { box-shadow: var(--ds-shadow-md); }
+  .art-tile__cover { display: block; aspect-ratio: 1200 / 630; background: var(--ds-surface-dim); border-bottom: 1px solid var(--ds-border); }
+  .art-tile__cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .art-tile__body { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 14px 14px; }
+  .art-tile__title { font-weight: 650; color: var(--ds-text-primary); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .art-tile__title:hover { color: var(--ds-primary); }
+  .art-tile__owner { font-size: 12.5px; color: var(--ds-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .art-tile__summary { margin: 0; font-size: 13px; color: var(--ds-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .art-tile__badges { display: flex; flex-wrap: wrap; gap: 6px; }
+  @container artlist (max-width: 1000px) {
+    .art-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @container artlist (max-width: 640px) {
+    .art-tiles { grid-template-columns: minmax(0, 1fr); }
   }
 
   /* ── Groups ("Shared with me") ── the shared `.fbar-group` band. */
@@ -394,9 +422,35 @@
 </span>
 {%- endmacro %}
 
+{% macro artifacts_tiles(rows) -%}
+<ul class="art-tiles">
+  {%- for p in rows %}
+  <li class="art-tile" data-tile-artifact-id="{{ p.id }}">
+    <a class="art-tile__cover" href="/artifacts/{{ p.id }}" tabindex="-1">
+      {%- if p.cover_url %}<img src="{{ p.cover_url }}" srcset="{{ p.cover_url }}&amp;w=480 480w, {{ p.cover_url }} 1200w" sizes="(max-width: 640px) 100vw, 33vw" alt="{{ p.title }}" width="1200" height="630" loading="lazy" decoding="async" data-cover-source="{{ p.cover_source }}">{% endif -%}
+    </a>
+    <div class="art-tile__body">
+      <a class="art-tile__title" href="/artifacts/{{ p.id }}" title="{{ p.title }}">{{ p.title }}</a>
+      <span class="art-tile__owner">{% if p.is_mine %}You{% else %}{{ p.owner_label or '—' }}{% endif %}</span>
+      {% if p.head_summary %}<p class="art-tile__summary" title="{{ p.head_summary }}">{{ p.head_summary }}</p>{% endif %}
+      <div class="art-tile__badges">
+        {% if p.status == 'final' %}<span class="badge badge--success">final</span>
+        {% elif p.status == 'trashed' %}<span class="badge badge--danger">trashed</span>
+        {% else %}<span class="badge">draft</span>{% endif %}
+        {% if p.data_mode and p.data_mode != 'none' %}<span class="badge badge--info" title="Refreshes its data from the warehouse">live data</span>{% endif %}
+        {% if p.new_for_me %}<span class="badge badge--info" title="New — shared with you, not opened yet">New</span>{% endif %}
+        {% if p.visibility == 'public' %}<span class="badge" title="Anyone with the URL can open it">Public link</span>{% endif %}
+      </div>
+    </div>
+  </li>
+  {%- endfor %}
+</ul>
+{%- endmacro %}
+
 {% macro artifacts_table(rows, table_id=None) -%}
 {% import "macros/_detail.html" as detail with context %}
-<div class="data-table-wrap">
+{{ artifacts_tiles(rows) }}
+<div class="data-table-wrap art-rows-wrap">
   <table class="data-table art-table"{% if table_id %} id="{{ table_id }}"{% endif %}>
     <colgroup>
       <col class="art-col-title">
@@ -549,6 +603,14 @@
       </div>
     </div>
     {% endif %}
+    <div class="fbar-seg art-layout-toggle" role="group" aria-label="Layout">
+      <button type="button" class="fbar-seg__btn is-active" data-art-layout-btn="list" aria-pressed="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>List
+      </button>
+      <button type="button" class="fbar-seg__btn" data-art-layout-btn="tiles" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>Tiles
+      </button>
+    </div>
   </nav>
 
   {% if landing_mode == 'full' %}

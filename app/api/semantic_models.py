@@ -40,6 +40,11 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import get_studio_enabled
 from app.resource_types import ResourceType
 from app.serialization import encode_datetime
+from app.services.semantic_model_overview import (
+    SemanticModelNotFound,
+    SemanticModelOverview,
+    build_semantic_model_overview,
+)
 from app.services.semantic_object_detail import (
     SemanticObjectDetail,
     SemanticObjectNotFound,
@@ -1356,6 +1361,26 @@ async def export_semantic_model(
     if updated_at:
         headers["X-Semantic-Model-Updated-At"] = updated_at.isoformat()
     return Response(content=row["document"], media_type="text/yaml", headers=headers)
+
+
+@router.get("/api/semantic-models/{slug}/overview", response_model=SemanticModelOverview)
+async def get_semantic_model_overview(
+    slug: str,
+    tab: str = Query("datasets"),
+    q: str = Query(""),
+    model_id: str = Query(""),
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """One semantic model's browse view, the same computation the Jinja route renders, as JSON.
+
+    ``tab`` selects which object list ``q`` narrows (case-insensitive substring); counts
+    always cover the whole model. ``model_id`` pins the row when a slug resolves to several.
+    """
+    try:
+        return build_semantic_model_overview(slug, tab=tab, q=q, model_id=model_id, user=user, conn=conn)
+    except SemanticModelNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 @router.get("/api/semantic-models/{slug}/objects/{object_id:path}", response_model=SemanticObjectDetail)

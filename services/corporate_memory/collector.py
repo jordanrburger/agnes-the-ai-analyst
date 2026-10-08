@@ -759,6 +759,13 @@ def collect_all(dry_run: bool = False) -> dict:
         "items_db_errors": 0,
     }
 
+    from app.instance_config import legacy_corporate_memory_enabled
+
+    if not legacy_corporate_memory_enabled():
+        logger.info("corporate_memory_v2 is on; the legacy CLAUDE.local.md collector does not run")
+        stats["skipped"] = True
+        return stats
+
     # Step 1: Check for changes
     has_changes, user_files = _check_for_changes()
     stats["files_found"] = len(user_files)

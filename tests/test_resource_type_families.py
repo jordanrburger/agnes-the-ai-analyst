@@ -32,6 +32,7 @@ EXPECTED: dict[ResourceType, ResourceFamily] = {
     ResourceType.SEMANTIC_MODEL: ResourceFamily.KNOWLEDGE,
     ResourceType.MEMORY_DOMAIN: ResourceFamily.KNOWLEDGE,
     ResourceType.MEMORY_ITEM: ResourceFamily.KNOWLEDGE,
+    ResourceType.MEMORY_DOMAIN_CURATION: ResourceFamily.KNOWLEDGE,
     ResourceType.RECIPE: ResourceFamily.KNOWLEDGE,
     ResourceType.COLLECTION: ResourceFamily.KNOWLEDGE,
     ResourceType.KNOWLEDGE_DIGEST: ResourceFamily.KNOWLEDGE,

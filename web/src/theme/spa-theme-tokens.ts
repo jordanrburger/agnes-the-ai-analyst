@@ -11,7 +11,8 @@ export const SPA_TOKEN_SELECTOR =
   '[data-agnes-spa-portal][data-agnes-spa-portal], ' +
   '[data-agnes-spa-portal][data-agnes-spa-portal] .tailwindcss-preflight, ' +
   'body > [role=toolbar][role=toolbar], ' +
-  'body > [role=toolbar][role=toolbar] .tailwindcss-preflight'
+  'body > [role=toolbar][role=toolbar] .tailwindcss-preflight, ' +
+  '.tailwindcss-preflight.tailwindcss-preflight'
 
 const TYPOGRAPHY_VAR_NAMES: Record<string, string> = {
   fontFamily: '--font-sans',

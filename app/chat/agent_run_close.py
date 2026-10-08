@@ -214,6 +214,22 @@ def close_agent_run_for_job(
         logger.warning("could not close agent_runs row for job %s (non-fatal)", job.get("id"), exc_info=True)
 
 
+def notify_after_run_close(job_id: str, run_status: str | None) -> None:
+    from src.agent_runs import ATTENTION_STATUSES
+
+    try:
+        if run_status in ATTENTION_STATUSES:
+            from app.services.agent_attention_notify import notify_for_job
+
+            notify_for_job(job_id)
+        elif run_status == "succeeded":
+            from app.services.agent_attention_notify import resolve_after_success
+
+            resolve_after_success(job_id)
+    except Exception:
+        logger.warning("agent run notify failed for job %s (non-fatal)", job_id, exc_info=True)
+
+
 def run_close_terms(
     job: dict, status: str, *, result: dict | None = None, error: str | None = None
 ) -> tuple[str, dict[str, Any]] | None:
