@@ -875,6 +875,10 @@ def redact_response(
     return json.dumps(redacted), redacted
 
 
+def _quoted(value: str) -> str:
+    return '"' + value + '"'
+
+
 def source_label(source: dict[str, Any] | None, fallback: str | None = None) -> str:
     source = source or {}
     return str(source.get("name") or source.get("id") or fallback or "unknown")
@@ -894,9 +898,12 @@ def _hide_source_address(text: str, source: dict[str, Any], label: str) -> str:
 def _failure_reason(diag: Any, source_id: str) -> str:
     detail = f": {diag.message}" if diag.message else ""
     outcome = diag.outcome
+    if diag.credential_unavailable:
+        return (
+            f"Agnes could not load the credential for this source right now ({diag.error_class}). "
+            "This is a temporary problem in Agnes, not with your sign-in; try again shortly."
+        )
     if diag.personal_credential:
-        if diag.http_status is None:
-            return f"your sign-in for this source could not be used. Reconnect it at /connections/{source_id}."
         return (
             f"your sign-in for this source was rejected (HTTP {diag.http_status}). "
             f"Reconnect it at /connections/{source_id}."
@@ -928,9 +935,10 @@ def connection_error_text(
     is_admin: bool,
 ) -> str:
     label = source_label(source)
-    text = f'Connection to MCP source "{label}" failed: {_failure_reason(diag, str(source.get("id") or ""))}'
-    if not diag.personal_credential:
-        text += f' This is a problem with the "{label}" connection in Agnes, not with the service its tools work with.'
+    quoted = _quoted(label)
+    text = f"Connection to MCP source {quoted} failed: {_failure_reason(diag, str(source.get('id') or ''))}"
+    if not diag.personal_credential and not diag.credential_unavailable:
+        text += f" This is a problem with the {quoted} connection in Agnes, not with the service its tools work with."
         known, ok_at = last_ok
         if known:
             text += f" Last successful call: {ok_at.astimezone(timezone.utc).isoformat() if ok_at else 'never'}."
@@ -959,11 +967,11 @@ def tool_error_text(
     detail = scrub(scrubbed if scrubbed is not None else text, (), limit=TOOL_ERROR_TEXT_LIMIT)
     if not is_admin:
         detail = _hide_source_address(detail, source, label)
-    return f'Tool "{tool_name}" on MCP source "{label}" returned an error: {detail}'
+    return f"Tool {_quoted(tool_name)} on MCP source {_quoted(label)} returned an error: {detail}"
 
 
 def source_unavailable_text(source: dict[str, Any] | None, tool_name: str, fallback: str | None = None) -> str:
-    return f'MCP source "{source_label(source, fallback)}" behind tool "{tool_name}" is disabled or was removed.'
+    return f"MCP source {_quoted(source_label(source, fallback))} behind tool {_quoted(tool_name)} is disabled or was removed."
 
 
 def _source_address_literals(url: str) -> list[str]:

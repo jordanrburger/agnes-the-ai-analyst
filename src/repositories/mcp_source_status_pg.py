@@ -7,6 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 _OBSERVATION_COLUMNS = (
+    "observations_reset_at",
     "last_checked_at",
     "last_outcome",
     "last_ok_at",
@@ -37,8 +38,8 @@ _RECORD_OBSERVATION = (
     f"last_error_http_status = CASE WHEN {_NEWER_ERROR} THEN EXCLUDED.last_error_http_status "
     "ELSE t.last_error_http_status END, "
     f"last_error_message = CASE WHEN {_NEWER_ERROR} THEN EXCLUDED.last_error_message ELSE t.last_error_message END "
-    "WHERE CAST(:fp AS TEXT) IS NULL OR t.config_fingerprint IS NULL "
-    "OR t.config_fingerprint = EXCLUDED.config_fingerprint"
+    "WHERE CAST(:started AS TIMESTAMPTZ) IS NULL OR t.observations_reset_at IS NULL "
+    "OR CAST(:started AS TIMESTAMPTZ) >= t.observations_reset_at"
 )
 
 _SELECT = (
@@ -96,6 +97,7 @@ class MCPSourceStatusPgRepository:
         outcome: str,
         diag: dict[str, Any] | None = None,
         *,
+        started_at: datetime | None = None,
         timeout_ms: int | None = None,
     ) -> None:
         failed = diag is not None
@@ -115,18 +117,21 @@ class MCPSourceStatusPgRepository:
                     "cls": diag.get("error_class") if failed else None,
                     "status": diag.get("http_status") if failed else None,
                     "msg": diag.get("message") if failed else None,
+                    "started": started_at,
                 },
             )
 
-    def reset_observations(self, source_id: str, fingerprint: str | None) -> None:
-        cleared = ", ".join(f"{c} = NULL" for c in _OBSERVATION_COLUMNS)
+    def reset_observations(self, source_id: str, fingerprint: str | None, reset_at: datetime) -> None:
+        cleared = ", ".join(f"{c} = NULL" for c in _OBSERVATION_COLUMNS if c != "observations_reset_at")
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "INSERT INTO mcp_source_status AS t (source_id, config_fingerprint) VALUES (:s, :fp) "
-                    f"ON CONFLICT (source_id) DO UPDATE SET config_fingerprint = EXCLUDED.config_fingerprint, {cleared}"
+                    "INSERT INTO mcp_source_status AS t (source_id, config_fingerprint, observations_reset_at) "
+                    "VALUES (:s, :fp, :at) ON CONFLICT (source_id) DO UPDATE SET "
+                    f"config_fingerprint = EXCLUDED.config_fingerprint, "
+                    f"observations_reset_at = EXCLUDED.observations_reset_at, {cleared}"
                 ),
-                {"s": source_id, "fp": fingerprint},
+                {"s": source_id, "fp": fingerprint, "at": reset_at},
             )
 
     def get_many(self, source_ids: list[str], *, timeout_ms: int | None = None) -> dict[str, dict[str, Any]]:

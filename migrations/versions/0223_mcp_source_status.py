@@ -26,6 +26,7 @@ def upgrade() -> None:
         sa.Column("created_by_id", sa.String(), nullable=True),
         sa.Column("funded_by_user_id", sa.String(), nullable=True),
         sa.Column("config_fingerprint", sa.String(), nullable=True),
+        sa.Column("observations_reset_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("last_checked_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("last_outcome", sa.String(), nullable=True),
         sa.Column("last_ok_at", sa.DateTime(timezone=True), nullable=True),

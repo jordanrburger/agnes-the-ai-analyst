@@ -64,6 +64,7 @@ class Diag:
     mcp_code: int | None = None
     message: str | None = None
     personal_credential: bool = False
+    credential_unavailable: bool = False
 
     def stored(self) -> dict[str, Any]:
         return {
@@ -167,8 +168,7 @@ def diagnose(
         outcome = None
     else:
         outcome = ENDPOINT_ERROR
-    if effective == PHASE_LOCAL and credential_failure and personal_credential:
-        personal = True
+    unavailable = effective == PHASE_LOCAL and credential_failure
     return Diag(
         outcome=outcome,
         phase=effective,
@@ -177,6 +177,7 @@ def diagnose(
         mcp_code=code,
         message=message,
         personal_credential=personal,
+        credential_unavailable=unavailable,
     )
 
 
@@ -229,7 +230,13 @@ def _status_repo() -> Any | None:
 
 
 def _write_observation(
-    repo: Any, source_id: str, fp: str | None, at: datetime, outcome: str, diag: Diag | None
+    repo: Any,
+    source_id: str,
+    fp: str | None,
+    at: datetime,
+    outcome: str,
+    diag: Diag | None,
+    started_at: datetime | None,
 ) -> None:
     try:
         repo.record_observation(
@@ -238,6 +245,7 @@ def _write_observation(
             at,
             outcome,
             diag.stored() if diag is not None and outcome != REACHABLE else None,
+            started_at=started_at,
             timeout_ms=RECORD_TIMEOUT_MS,
         )
     except Exception as exc:  # noqa: BLE001
@@ -251,6 +259,7 @@ def record_observation(
     diag: Diag | None = None,
     *,
     observed_at: datetime | None = None,
+    started_at: datetime | None = None,
 ) -> None:
     if not source_id or outcome is None:
         return
@@ -259,7 +268,7 @@ def record_observation(
         return
     at = observed_at or datetime.now(UTC)
     try:
-        future = _EXECUTOR.submit(_write_observation, repo, source_id, fp, at, outcome, diag)
+        future = _EXECUTOR.submit(_write_observation, repo, source_id, fp, at, outcome, diag, started_at)
     except RuntimeError:
         return
     with _PENDING_LOCK:
@@ -308,7 +317,7 @@ def reset_for(source_id: str, previous: dict[str, Any] | None = None) -> None:
     if repo is None:
         return
     try:
-        repo.reset_observations(source_id, fp)
+        repo.reset_observations(source_id, fp, datetime.now(UTC))
     except Exception as exc:  # noqa: BLE001
         logger.warning("could not reset the last check of mcp source %s (%s)", source_id, type(exc).__name__)
 

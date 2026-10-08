@@ -182,21 +182,51 @@ def test_reset_clears_observations_and_keeps_the_creator(pg):
     _source()
     _repo().record_creator("src_a", "user", "admin1")
     _repo().record_observation("src_a", _fp(), T0, "unreachable", FAILED)
-    _repo().reset_observations("src_a", "new-fp")
+    _repo().reset_observations("src_a", "new-fp", T0 + timedelta(minutes=1))
     row = _row()
     assert row["created_by_id"] == "admin1"
     assert row["last_checked_at"] is None and row["last_error_at"] is None
     assert row["config_fingerprint"] == "new-fp"
 
 
-def test_a_late_write_from_the_old_config_is_dropped(pg):
+def test_a_call_started_before_the_reset_is_dropped(pg):
     _source()
-    _repo().record_observation("src_a", "old-fp", T0, "reachable")
-    _repo().reset_observations("src_a", "new-fp")
-    _repo().record_observation("src_a", "old-fp", T0 + timedelta(minutes=1), "unreachable", FAILED)
+    reset_at = T0 + timedelta(minutes=1)
+    _repo().record_observation("src_a", "fp", T0, "reachable", started_at=T0)
+    _repo().reset_observations("src_a", "fp", reset_at)
+    _repo().record_observation(
+        "src_a", "fp", T0 + timedelta(minutes=2), "auth_rejected", FAILED, started_at=T0 + timedelta(seconds=30)
+    )
     assert _row()["last_outcome"] is None
-    _repo().record_observation("src_a", None, T0 + timedelta(minutes=2), "reachable")
+    _repo().record_observation("src_a", "fp", T0 + timedelta(minutes=3), "reachable", started_at=reset_at)
     assert _row()["last_outcome"] == "reachable"
+
+
+def test_a_fingerprint_format_change_never_freezes_existing_checks(pg):
+    _source()
+    _repo().record_observation("src_a", "fingerprint-from-the-previous-release", T0, "reachable", started_at=T0)
+    later = T0 + timedelta(minutes=5)
+    _repo().record_observation("src_a", _fp(), later, "unreachable", FAILED, started_at=later)
+    row = _row()
+    assert row["last_outcome"] == "unreachable"
+    assert row["last_checked_at"] == later
+
+
+def test_reset_for_after_a_token_rotation_rejects_the_in_flight_old_token_call(pg):
+    from datetime import datetime, timezone
+
+    _source(auth_method="bearer")
+    started = datetime.now(timezone.utc)
+    mcp_source_health.reset_for("src_a")
+    mcp_source_health.record_observation(
+        "src_a",
+        _fp(),
+        "auth_rejected",
+        mcp_source_health.Diag("auth_rejected", "handshake", "MCPError", 401),
+        started_at=started,
+    )
+    mcp_source_health.wait_for_pending(5.0)
+    assert _row()["last_outcome"] is None
 
 
 def test_deleting_the_source_cascades_and_a_late_observation_is_swallowed(pg, caplog):

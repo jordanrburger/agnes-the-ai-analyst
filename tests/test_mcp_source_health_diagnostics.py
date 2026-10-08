@@ -169,21 +169,22 @@ def test_a_tool_error_prefers_the_client_scrubbed_text_with_the_resolved_credent
     assert TOKEN not in text and text.endswith("echo [redacted]")
 
 
-def test_a_personal_credential_that_cannot_be_resolved_asks_to_reconnect():
-    diag = diagnose(
-        RuntimeError("refresh lease unavailable"), "local", personal_credential=True, credential_failure=True
-    )
-    assert diag.outcome is None and diag.personal_credential
+def test_a_credential_that_cannot_be_loaded_is_a_transient_agnes_failure_not_a_reconnect():
+    diag = diagnose(RuntimeError("refresh lease unavailable"), "local", credential_failure=True)
+    assert diag.outcome is None
+    assert diag.credential_unavailable and not diag.personal_credential
     text = connection_error_text(SOURCE, diag, NEVER, is_admin=False)
     assert text == (
-        'Connection to MCP source "CRM Tools" failed: your sign-in for this source could not be used. '
-        "Reconnect it at /connections/src_crm."
+        'Connection to MCP source "CRM Tools" failed: Agnes could not load the credential for this source '
+        "right now (Other). This is a temporary problem in Agnes, not with your sign-in; try again shortly."
     )
+    assert "Reconnect" not in text
 
 
-def test_a_shared_credential_that_cannot_be_resolved_is_not_called_personal():
-    diag = diagnose(RuntimeError("vault down"), "local", personal_credential=False, credential_failure=True)
-    assert not diag.personal_credential
+def test_a_rejected_personal_sign_in_still_asks_to_reconnect():
+    diag = diagnose(_status_error(401, "Client error '401 Unauthorized'"), "handshake", personal_credential=True)
+    assert diag.personal_credential and not diag.credential_unavailable
+    assert "Reconnect it at /connections/src_crm." in connection_error_text(SOURCE, diag, NEVER, is_admin=False)
 
 
 def test_a_deleted_source_falls_back_to_its_id():

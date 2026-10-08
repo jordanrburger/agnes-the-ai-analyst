@@ -907,6 +907,7 @@ class _Probe:
     session: Any = None
     http_status: Optional[int] = None
     resolving_credential: bool = False
+    started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     async def on_response(self, response: httpx2.Response) -> None:
         if response.request.method == "POST" and response.status_code >= 400:
@@ -952,9 +953,7 @@ async def _observe_failure(
     from src import mcp_source_health
 
     personal = False
-    if pinned is None and (
-        probe.resolving_credential or probe.http_status in (401, 403) or mcp_source_health.is_auth_failure(exc)
-    ):
+    if pinned is None and (probe.http_status in (401, 403) or mcp_source_health.is_auth_failure(exc)):
         personal = await asyncio.to_thread(_personal_credential, source, caller_user_id, caller_agent_id)
     diag = mcp_source_health.diagnose(
         exc,
@@ -970,14 +969,19 @@ async def _observe_failure(
         exc.mcp_diagnosis = diag  # type: ignore[attr-defined]
     except AttributeError:
         pass
-    mcp_source_health.record_observation(source.get("id"), _source_fingerprint(source, pinned), diag.outcome, diag)
+    mcp_source_health.record_observation(
+        source.get("id"), _source_fingerprint(source, pinned), diag.outcome, diag, started_at=probe.started_at
+    )
 
 
-def _observe_success(source: Dict[str, Any], pinned: Optional[PinnedConnection]) -> None:
+def _observe_success(source: Dict[str, Any], probe: _Probe, pinned: Optional[PinnedConnection]) -> None:
     from src import mcp_source_health
 
     mcp_source_health.record_observation(
-        source.get("id"), _source_fingerprint(source, pinned), mcp_source_health.REACHABLE
+        source.get("id"),
+        _source_fingerprint(source, pinned),
+        mcp_source_health.REACHABLE,
+        started_at=probe.started_at,
     )
 
 
@@ -1172,7 +1176,7 @@ async def list_tools_async(
         if pinned is not None:
             _detach_upstream_failure(exc)
         raise
-    _observe_success(source, pinned)
+    _observe_success(source, probe, pinned)
     return out
 
 
@@ -1251,7 +1255,7 @@ async def call_tool_async(
             if leaf is not None and leaf is not exc:
                 _detach_upstream_failure(leaf)
         raise
-    _observe_success(source, pinned)
+    _observe_success(source, probe, pinned)
     return outcome
 
 

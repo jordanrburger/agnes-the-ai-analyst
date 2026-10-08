@@ -20,7 +20,9 @@ class _FakeStatusRepo:
         self.observations: list[dict] = []
         self.delay = delay
 
-    def record_observation(self, source_id, fingerprint, observed_at, outcome, diag=None, *, timeout_ms=None):
+    def record_observation(
+        self, source_id, fingerprint, observed_at, outcome, diag=None, *, started_at=None, timeout_ms=None
+    ):
         if self.delay:
             time.sleep(self.delay)
         self.observations.append(
@@ -175,14 +177,15 @@ def test_a_stdio_spawn_failure_never_carries_an_env_value(status):
     assert secret_value not in str(obs)
 
 
-def test_an_oauth_credential_failure_before_dialing_is_personal_and_not_recorded(status, monkeypatch):
+def test_an_oauth_credential_failure_before_dialing_is_transient_and_not_recorded(status, monkeypatch):
     async def _broken(source, caller_user_id):
         raise RuntimeError("oauth refresh lease unavailable")
 
     monkeypatch.setattr(mcp_client, "_resolve_oauth_access_token", _broken)
     with stub_server() as base:
         exc = _fails(_source(f"{base}/ok", auth_method="oauth", scope="per_user"), caller_user_id="analyst1")
-    assert exc.mcp_diagnosis.personal_credential is True
+    assert exc.mcp_diagnosis.credential_unavailable is True
+    assert exc.mcp_diagnosis.personal_credential is False
     assert exc.mcp_diagnosis.outcome is None
     assert _observed(status) == []
 

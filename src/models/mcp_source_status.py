@@ -16,6 +16,7 @@ class MCPSourceStatus(Base):
     created_by_id: Mapped[str | None] = mapped_column(String, nullable=True)
     funded_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     config_fingerprint: Mapped[str | None] = mapped_column(String, nullable=True)
+    observations_reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_outcome: Mapped[str | None] = mapped_column(String, nullable=True)
     last_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
