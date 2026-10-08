@@ -207,3 +207,14 @@ class TestIdempotentAndInterrupted:
         assert len(bounded) == tp.MAX_PARTS_PER_MESSAGE
         assert bounded[-1]["text"].endswith("Interrupted now.")
         assert omitted == len(many) - (tp.MAX_PARTS_PER_MESSAGE - 1)
+
+    def test_fit_message_keeps_the_notice_when_it_trims(self):
+        parts = tp.synthesize_parts(
+            content="Interrupted: timed out.",
+            parts=[{"type": "text", "text": "y" * 100} for _ in range(10)],
+            tool_calls=[{"interrupted": True}],
+        )
+        message = {"id": "m1", "role": "assistant", "created_at": None, "parts": tp.bound_parts(parts)[0]}
+        fitted = tp.fit_message(message, 450)
+        assert fitted["parts"][-1]["text"] == "Interrupted: timed out."
+        assert fitted["parts_omitted"] == 11 - len(fitted["parts"])
