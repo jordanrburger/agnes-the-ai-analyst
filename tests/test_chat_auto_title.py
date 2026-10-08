@@ -1383,8 +1383,10 @@ def test_the_auto_title_reads_the_readers_question_not_the_grounded_block(monkey
         ("uploads/a.pdf uploads/b.pdf uploads/c.pdf uploads/d.pdf uploads/e.pdf", "a.pdf, b.pdf, c.pdf +2"),
         ("[Attached file: uploads/report.docx — read it from your working directory before answering.]", "report.docx"),
         (
-            "[Attached file: uploads/a.pdf — read it from your working directory before answering.]\n"
-            "[Attached image: uploads/b.png — open it with the Read tool before answering.]",
+            (
+                "[Attached file: uploads/a.pdf — read it from your working directory before answering.]\n"
+                "[Attached image: uploads/b.png — open it with the Read tool before answering.]"
+            ),
             "a.pdf, b.png",
         ),
         (
