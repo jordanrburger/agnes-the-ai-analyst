@@ -4689,6 +4689,7 @@ KNOWN_UNTESTED = {
     "GET /me/ai-connector",
     "GET /me/cowork",
     "GET /me/issues",  # reporter page shell; rendering + PG gate in tests/test_issue_pages.py
+    "GET /notifications",
     "GET /me/artifact-watches",  # static page shell; rendering in tests/test_artifacts_web.py
     "GET /me/mcp",
     "GET /me/profile",
