@@ -1,4 +1,0 @@
-### Changed
-- Agent Wallet: an `unsupported_terms` refusal names both the wallet's network and what the merchant's payment terms offered, for example `wallet pays exact USDC on Base mainnet (eip155:8453); merchant offered: exact USDC on Base Sepolia testnet (eip155:84532)`. It used to name only the wallet's network, so a testnet/mainnet mismatch was not recognizable. Unrecognized networks, schemes and assets in the merchant's terms are named generically, and at most three offers are listed.
-- Agent Wallet: `GET /api/v1/wallet/status`, `agnes wallet status` (and `--json`) and the `wallet_status` tool report the wallet's network (`network`, `network_caip2`, `network_label`) and `funds` (`real` on Base mainnet, `test` on Base Sepolia). The CLI prints it on the first line, saying "REAL USDC, purchases spend real money" on mainnet.
-- The Agent Wallet guide says how to see which network an instance uses instead of implying every instance is on the testnet.
