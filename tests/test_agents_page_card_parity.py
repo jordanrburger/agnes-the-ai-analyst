@@ -87,6 +87,7 @@ def rendered() -> dict:
             "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '', sharing: '' };",
             "var CHAT_ENABLED = true, CAN_CHAT = true;",
             extract_function(template_src, "cardOf"),
+            extract_function(template_src, "mayEdit"),
             extract_function(template_src, "isRecipient"),
             extract_function(template_src, "ownerLabel"),
             extract_function(template_src, "viaGroupsText"),
