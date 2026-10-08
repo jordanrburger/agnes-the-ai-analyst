@@ -1,8 +1,10 @@
 import itertools
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 from eth_abi import decode, encode
@@ -14,12 +16,50 @@ from src.repositories import system_secrets_repo
 from src.wallet.networks import BASE_SEPOLIA
 from src.wallet.refusals import Refusal, WalletRefused
 
+REQUEST_TIMEOUT_S = 15.0
+DISPLAY_CHARS = 320
+DETAIL_CHARS = 200
+
 
 class ChainUnavailable(Exception):
-    pass
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        method: str | None = None,
+        http_status: int | None = None,
+        rpc_code: int | None = None,
+        detail: str | None = None,
+    ):
+        self.method = method
+        self.http_status = http_status
+        self.rpc_code = rpc_code
+        self.detail = detail
+        super().__init__(message or self._compose())
+
+    def _compose(self) -> str:
+        parts = []
+        if self.http_status is not None:
+            parts.append(f"HTTP {self.http_status}")
+        if self.rpc_code is not None:
+            parts.append(f"RPC {self.rpc_code}")
+        if self.detail:
+            parts.append(self.detail)
+        text = "; ".join(parts)
+        if self.method:
+            text = f"{self.method}: {text}" if text else self.method
+        return text[:DISPLAY_CHARS]
+
+    @property
+    def display(self) -> str:
+        return str(self)[:DISPLAY_CHARS]
 
 
 class ChainRangeRefused(ChainUnavailable):
+    pass
+
+
+class ChainRateLimited(ChainUnavailable):
     pass
 
 
@@ -97,8 +137,80 @@ _RANGE_PHRASES = (
     "more than 10000 results",
     "exceed max results",
 )
-_NOT_RANGE_PHRASES = ("rate limit", "rate-limit", "rate limited", "quota", "capacity", "too many requests")
+_NOT_RANGE_PHRASES = (
+    "rate limit",
+    "rate-limit",
+    "rate limited",
+    "quota",
+    "capacity",
+    "too many requests",
+    "request limit reached",
+)
+_RATE_LIMIT_PHRASES = (
+    "rate limit",
+    "rate-limit",
+    "rate limited",
+    "too many requests",
+    "request limit reached",
+    "quota",
+)
 _MESSAGE_SCAN_CHARS = 300
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://\S*")
+_CREDENTIALS = re.compile(r"\S+:\S+@\S+")
+_QUERY = re.compile(r"\?\S*")
+_SECRET_ASSIGNMENT = re.compile(r"[\w-]*(?:key|token|secret|password|auth)[\w-]*=\S*", re.IGNORECASE)
+_TOKEN = re.compile(r"[A-Za-z0-9_\-+/=]{20,}")
+_REDACTED = "[redacted]"
+
+
+def _rate_limited_message(message: str | None) -> bool:
+    if not message:
+        return False
+    lowered = message[:_MESSAGE_SCAN_CHARS].lower()
+    return any(phrase in lowered for phrase in _RATE_LIMIT_PHRASES)
+
+
+def _rpc_error_fields(body: Any) -> tuple[int | None, str | None]:
+    if not isinstance(body, dict):
+        return None, None
+    source = body.get("error")
+    if not isinstance(source, dict):
+        source = body if "result" not in body and ("code" in body or "message" in body) else None
+    if source is None:
+        return None, None
+    code = source.get("code")
+    message = source.get("message")
+    return (
+        code if isinstance(code, int) and not isinstance(code, bool) else None,
+        message if isinstance(message, str) else None,
+    )
+
+
+def _url_fragments(rpc_url: str) -> list[str]:
+    fragments = [rpc_url]
+    try:
+        parts = urlsplit(rpc_url)
+        fragments += [parts.hostname or "", parts.username or "", parts.password or ""]
+        fragments += [segment for segment in parts.path.split("/")]
+        for key, value in parse_qsl(parts.query, keep_blank_values=True):
+            fragments += [key, value]
+    except ValueError:
+        pass
+    return [fragment.lower() for fragment in fragments if fragment]
+
+
+def _sanitized_message(message: str | None, rpc_url: str) -> str | None:
+    if not message:
+        return None
+    text = _CONTROL_CHARS.sub(" ", message[: _MESSAGE_SCAN_CHARS * 4])
+    for pattern in (_URL, _CREDENTIALS, _SECRET_ASSIGNMENT, _QUERY, _TOKEN):
+        text = pattern.sub(_REDACTED, text)
+    text = " ".join(text.split())
+    lowered = text.lower()
+    if any(fragment in lowered for fragment in _url_fragments(rpc_url)):
+        return None
+    return text[:DETAIL_CHARS].strip() or None
 
 
 def _range_refused(status: int, body: Any) -> bool:
@@ -145,12 +257,12 @@ class ChainClient:
     def __repr__(self) -> str:
         return "ChainClient()"
 
-    def _call(self, method: str, params: list[Any], *, ranged: bool = False) -> Any:
+    def _call(self, method: str, params: list[Any], *, ranged: bool = False, timeout: float = REQUEST_TIMEOUT_S) -> Any:
         payload = {"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": params}
         client = (
-            httpx.Client(transport=self._transport, timeout=15.0)
+            httpx.Client(transport=self._transport, timeout=timeout)
             if self._transport
-            else build_client(timeout=15.0, follow_redirects=False, https_only=True)
+            else build_client(timeout=timeout, follow_redirects=False, https_only=True)
         )
         try:
             with client:
@@ -158,14 +270,30 @@ class ChainClient:
         except httpx.HTTPError as exc:
             raise ChainUnavailable(f"{method}: {type(exc).__name__}") from None
         body = _json_body(response)
-        if ranged and _range_refused(response.status_code, body):
+        status = response.status_code
+        rpc_code, raw_message = _rpc_error_fields(body)
+
+        def failure(kind: type[ChainUnavailable]) -> ChainUnavailable:
+            return kind(
+                method=method,
+                http_status=status,
+                rpc_code=rpc_code,
+                detail=_sanitized_message(raw_message, self._rpc_url),
+            )
+
+        if status == 429 or _rate_limited_message(raw_message):
+            raise failure(ChainRateLimited) from None
+        if ranged and _range_refused(status, body):
             raise ChainRangeRefused(f"{method}: range refused") from None
         if response.is_error:
-            raise ChainUnavailable(f"{method}: HTTPStatusError") from None
+            raise failure(ChainUnavailable) from None
         if body is None:
             raise ChainUnavailable(f"{method}: JSONDecodeError") from None
-        if not isinstance(body, dict) or body.get("error") is not None:
+        if not isinstance(body, dict):
             raise ChainUnavailable(f"{method}: rpc error") from None
+        top_level_error = "result" not in body and (rpc_code is not None or raw_message is not None)
+        if body.get("error") is not None or top_level_error:
+            raise failure(ChainUnavailable) from None
         return body.get("result")
 
     def _eth_call(self, to: str, data: str) -> bytes:
@@ -249,6 +377,93 @@ class ChainClient:
         times = {n: self._block_time(n, found.values()) for n in numbers}
         dated = (replace(e, block_time=times[e.block_number]) for e in found.values() if e.block_number in times)
         return sorted(dated, key=lambda e: (e.block_number, e.log_index))
+
+    def receipt_events(
+        self,
+        asset: str,
+        address: str,
+        number: int,
+        *,
+        expected_parent: str | None = None,
+        timeout: float = REQUEST_TIMEOUT_S,
+    ) -> tuple[Block, list[ChainEvent]]:
+        raw = self._call("eth_getBlockByNumber", [hex(number), False], timeout=timeout)
+        if not isinstance(raw, dict):
+            raise ChainUnavailable(f"block {number} not found")
+        block = _block(raw)
+        if block.number != number:
+            raise ChainUnavailable(f"block {number}: provider answered block {block.number}")
+        if expected_parent is not None and block.parent_hash.lower() != expected_parent.lower():
+            raise ChainUnavailable(f"block {number}: parent hash does not link to the previous block")
+        transactions = raw.get("transactions")
+        if not isinstance(transactions, list) or not all(isinstance(tx, str) for tx in transactions):
+            raise ChainUnavailable(f"block {number}: transaction list malformed")
+        receipts = self._call("eth_getBlockReceipts", [hex(number)], timeout=timeout)
+        if not isinstance(receipts, list):
+            raise ChainUnavailable(f"block {number}: receipts missing")
+        try:
+            events = self._block_events(asset, address, block, transactions, receipts)
+        except _MALFORMED:
+            raise ChainUnavailable(f"block {number}: receipts malformed") from None
+        return block, events
+
+    @classmethod
+    def _block_events(
+        cls, asset: str, address: str, block: Block, transactions: list[str], receipts: list[Any]
+    ) -> list[ChainEvent]:
+        if len(receipts) != len(transactions):
+            raise ChainUnavailable(
+                f"block {block.number}: {len(receipts)} receipts for {len(transactions)} transactions"
+            )
+        seen: set[int] = set()
+        padded = _pad_address(address)
+        wanted = address.lower()
+        timestamp = datetime.fromtimestamp(block.timestamp, UTC)
+        found: dict[tuple[str, int], ChainEvent] = {}
+        for receipt in receipts:
+            index = _hex_int(receipt["transactionIndex"])
+            tx_hash = _text(receipt["transactionHash"])
+            if index in seen or not 0 <= index < len(transactions) or transactions[index].lower() != tx_hash.lower():
+                raise ChainUnavailable(f"block {block.number}: receipt does not match its transaction")
+            seen.add(index)
+            if (
+                _text(receipt["blockHash"]).lower() != block.hash.lower()
+                or _hex_int(receipt["blockNumber"]) != block.number
+            ):
+                raise ChainUnavailable(f"block {block.number}: receipt belongs to another block")
+            succeeded = _hex_int(receipt["status"]) == 1
+            logs = receipt["logs"]
+            if not isinstance(logs, list):
+                raise TypeError("logs must be a list")
+            for raw in logs:
+                if (
+                    _text(raw["blockHash"]).lower() != block.hash.lower()
+                    or _hex_int(raw["blockNumber"]) != block.number
+                    or _text(raw["transactionHash"]).lower() != tx_hash.lower()
+                ):
+                    raise ChainUnavailable(f"block {block.number}: log disagrees with its receipt")
+                if raw.get("removed"):
+                    raise ChainUnavailable(f"block {block.number}: log was removed")
+                if not succeeded or _text(raw["address"]).lower() != asset.lower():
+                    continue
+                event = cls._matching_event(raw, padded, wanted)
+                if event is not None:
+                    found[(event.tx_hash, event.log_index)] = replace(event, block_time=timestamp)
+        return sorted(found.values(), key=lambda e: (e.block_number, e.log_index))
+
+    @classmethod
+    def _matching_event(cls, raw: dict[str, Any], padded: str, wanted: str) -> ChainEvent | None:
+        topics = raw["topics"]
+        if not topics:
+            return None
+        first = _text(topics[0]).lower()
+        second = _text(topics[1]).lower() if len(topics) > 1 else None
+        third = _text(topics[2]).lower() if len(topics) > 2 else None
+        if first == TRANSFER_TOPIC and (second == padded or third == padded):
+            return cls._transfer_event(raw, wanted)
+        if first in (AUTHORIZATION_USED_TOPIC, AUTHORIZATION_CANCELED_TOPIC) and second == padded:
+            return cls._auth_event(raw)
+        return None
 
     def _block_time(self, number: int, events: Iterable[ChainEvent]) -> datetime:
         block = self._dated_blocks.get(number)
