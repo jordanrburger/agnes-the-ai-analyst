@@ -4710,7 +4710,11 @@ def test_a_turn_paused_for_spend_ends_on_a_resumable_notice():
     assert "runaway spend" in notice["message"]
     assert '"continue"' in notice["message"]
     assert "background" in notice["message"]
-    assert frames[-3]["content"] == "Launching the analysis agents."
+    assert frames[-3] == {
+        "type": "assistant_message",
+        "content": "Launching the analysis agents.",
+        "interrupted_reason": "turn_paused",
+    }
 
 
 def test_a_compaction_the_pause_killed_leaves_no_dangling_marker():
@@ -4755,7 +4759,8 @@ def test_a_pause_with_nothing_said_still_tells_the_reader():
         _run_one_turn([{"type": "message-metadata", "messageMetadata": {"pausedReason": "turn-budget"}}])
     )
 
-    assert _types(frames)[-2:] == ["error", "done"]
+    assert _types(frames)[-3:] == ["assistant_message", "error", "done"]
+    assert frames[-3] == {"type": "assistant_message", "content": "", "interrupted_reason": "turn_paused"}
     assert frames[-2]["kind"] == "turn_paused"
 
 

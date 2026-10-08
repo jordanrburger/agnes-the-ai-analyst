@@ -15,7 +15,6 @@ stopped being the one the app loads.
 from __future__ import annotations
 
 import json
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -272,9 +271,8 @@ class TestReloadRendersTheSameNoAnswerCopy:
         js = CHAT_JS.read_text()
         start = js.index('if (m.role === "assistant" && _isInterruptedRow(m)) {')
         body = js[start : js.index("nodes.push(note);", start) + len("nodes.push(note);")]
-        assert re.search(r"_NOTICE_REASONS = new Set\(\[[^\]]*\"human_input_timeout\"", js)
-        assert "_NOTICE_REASONS.has(_interruptedReason(m))" in body
-        assert "chatErrorCopy(m.content, _interruptedReason(m))" in body, (
+        assert '_interruptedReason(m) === "human_input_timeout"' in body
+        assert 'chatErrorCopy(m.content, "human_input_timeout")' in body, (
             "the reload note must reuse the server's own centralized copy, not author a third version of it"
         )
         # The generic note is still the fallback for every OTHER interrupted

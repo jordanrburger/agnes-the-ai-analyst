@@ -1288,7 +1288,7 @@ The provider translates each engine SSE event into at most one runner frame.
 | `tool-approval-request` | `approval_request`, or `question_request` for `AskUserQuestion` |
 | `tool-output-available`, `tool-output-error` | `tool_result` |
 | `error` | `error` |
-| `message-metadata` with `pausedReason: "turn-budget"` | nothing at once; when the turn ends, an `error` frame `{kind: "turn_paused", message, resumable: true}` after the turn's `assistant_message` and before `done` |
+| `message-metadata` with `pausedReason: "turn-budget"` | nothing at once; when the turn ends, its `assistant_message` carries `interrupted_reason: "turn_paused"` (and is sent even when the turn said nothing), followed by an `error` frame `{kind: "turn_paused", message, resumable: true}` and then `done` |
 
 **A turn the engine paused for spend.** The engine's per-turn spend fuse
 stops a turn that has used an unusually large amount of AI in one go: the
@@ -1300,9 +1300,13 @@ event. The next message to the chat resumes the turn. The provider ends such
 a turn on a `turn_paused` error frame, so it is the last thing every surface
 shows: the web chat renders it as a warning with a **Continue** button, Slack
 as a `:warning:` reply, the AG-UI stream as a terminal `RUN_ERROR` with
-`code: "turn_paused"`. The manager also persists it as its own assistant row
-with the `{interrupted: true, reason: "turn_paused"}` marker, so a reload
-shows the notice under the answer. Any other `message-metadata` is ignored.
+`code: "turn_paused"`. The manager reads `interrupted_reason` off the answer
+frame before it closes the turn, so the turn span, the turn outcome and an
+agent run all record the turn as failed with `turn_paused` rather than as a
+success. It persists the answer as the turn's one assistant row, under the
+executing turn's id, with the `{interrupted: true, reason: "turn_paused"}`
+marker ahead of its tool calls; a reload renders the notice under the answer.
+Any other `message-metadata` is ignored.
 
 Dropped on purpose:
 
