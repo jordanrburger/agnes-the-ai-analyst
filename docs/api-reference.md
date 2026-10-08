@@ -4995,6 +4995,7 @@ so comments and key order survive.
 - /api/semantic-models/search
 - /api/semantic-models/{slug}.yaml
 - /api/semantic-models/{slug}/objects/{object_id}
+- /api/semantic-models/{slug}/overview
 - /api/semantic-models/validate-query
 - /api/semantic-models/context
 - /api/semantic-models/schema
@@ -5039,7 +5040,9 @@ admin links it. `GET /api/semantic-models/{slug}/objects/{object_id}` is the
 same RBAC tier, scoped to one object inside the document (`object_id` is
 `"<type>:<name>"`, matching the `/semantic-layer/{slug}/{object_id}` web
 page it backs); `model_id` optionally pins the row when a slug resolves to
-more than one the caller can read.
+more than one the caller can read. `GET /api/semantic-models/{slug}/overview`
+is the same tier for the `/semantic-layer/{slug}` page: provenance and sync
+state, per-type counts and the object list of the active `tab` narrowed by `q`.
 
 The export response body is the stored document byte-for-byte, unchanged;
 provenance rides response HEADERS instead (issue #2153) — `ETag` is the
