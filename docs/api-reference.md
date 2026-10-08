@@ -6799,7 +6799,7 @@ requires_postgres_backend` on DuckDB). Errors are `{"error": ...}`.
 
 `POST /api/me/phone-numbers` with `{"number": "+<country><number>"}` → `202
 {challenge_id, expires_at}`: Agnes calls the number from
-`voice.enrolment_from_number` and reads a six-digit code twice (the code is
+`voice.enrolment_from_number` and reads a six-digit code three times, slowly (the code is
 never returned). `400 invalid_phone_number`, `409 number_taken` (verified to
 someone else), `429 enrolment_rate_limited` (three calls a day), `502
 enrolment_call_failed`, `503 voice_enrolment_not_configured` (no from-number),
