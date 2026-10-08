@@ -76,11 +76,33 @@ def chat(monkeypatch):
 
 def test_remember_writes_into_the_calling_sessions_notebook(chat):
     out = um.remember_from_chat("Bearer t", content="Report volumes in hectolitres.")
-    assert out == {"ok": True, "id": "m-new", "status": "pending", "replaces": None, "agent_id": "a1"}
+    assert out == {
+        "ok": True,
+        "id": "m-new",
+        "status": "pending",
+        "replaces": None,
+        "agent_id": "a1",
+        "message": um._OUTCOME_MESSAGES["pending"],
+    }
     written = chat.written[0]
     assert (written["user_id"], written["session_id"], written["agent"]["id"]) == ("u1", "s1", "a1")
     assert (written["origin"], written["reason"], written["replaces"]) == ("stated", None, None)
     assert chat.audited == []
+
+
+def test_a_pending_note_is_reported_as_a_proposal_the_user_decides(chat):
+    message = um.remember_from_chat("Bearer t", content="Report volumes in hectolitres.")["message"]
+    assert message.startswith("Proposed.")
+    assert "nothing is saved until they approve" in message
+
+
+def test_an_active_note_is_reported_as_saved_without_approval(chat, monkeypatch):
+    monkeypatch.setattr(um, "_write", lambda **kw: {"id": "m-new", "status": "active", "replaces": None, "flags": []})
+    out = um.remember_from_chat("Bearer t", content="Report volumes in hectolitres.")
+    assert out["status"] == "active"
+    assert out["message"].startswith("Saved.")
+    assert "propos" not in out["message"].lower()
+    assert "no approval is needed" in out["message"]
 
 
 def test_remember_passes_an_observed_note_and_its_replacement_through(chat):
