@@ -177,16 +177,17 @@ def open_run_on(
     job_id: str | None = None,
     session_id: str | None = None,
     started_at: datetime | None = None,
+    turn_id: str | None = None,
 ) -> None:
     conn.execute(
         sa.text(
             """
             INSERT INTO agent_runs
               (id, agent_id, owner_user_id, trigger_kind, trigger_ref,
-               triggered_by_user_id, prompt, job_id, session_id, status, started_at)
+               triggered_by_user_id, prompt, job_id, session_id, status, started_at, turn_id)
             VALUES
               (:id, :agent_id, :owner_user_id, :trigger_kind, :trigger_ref,
-               :triggered_by_user_id, :prompt, :job_id, :session_id, :status, :started_at)
+               :triggered_by_user_id, :prompt, :job_id, :session_id, :status, :started_at, :turn_id)
             """
         ),
         {
@@ -201,6 +202,7 @@ def open_run_on(
             "session_id": session_id,
             "status": status,
             "started_at": started_at or datetime.now(UTC),
+            "turn_id": turn_id,
         },
     )
 
@@ -352,6 +354,7 @@ class AgentRunsPgRepository:
         job_id: str | None = None,
         session_id: str | None = None,
         started_at: datetime | None = None,
+        turn_id: str | None = None,
     ) -> None:
         """Record that something decided to run this agent."""
         with self._engine.begin() as conn:
@@ -368,6 +371,7 @@ class AgentRunsPgRepository:
                 job_id=job_id,
                 session_id=session_id,
                 started_at=started_at,
+                turn_id=turn_id,
             )
 
     def attach_job(self, id: str, job_id: str) -> bool:
@@ -626,6 +630,14 @@ class AgentRunsPgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(sa.text(f"SELECT {_COLS} FROM agent_runs WHERE id = :id"), {"id": id}).mappings().first()
         return _decode(row)
+
+    def count_for_session(self, session_id: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text("SELECT count(*) FROM agent_runs WHERE session_id = :s"), {"s": session_id}
+                ).scalar_one()
+            )
 
     def get_by_job_id(self, job_id: str) -> dict[str, Any] | None:
         """Newest run bound to this job id.

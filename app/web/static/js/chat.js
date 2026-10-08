@@ -9941,7 +9941,7 @@ const _TOOL_RESULT_TEXT_PREVIEW_CHARS = 280;
 const _TOOL_JSON_PREVIEW_CHARS = 4000;
 
 const _HEADER_CONTAINER_RE = /headers$/i;
-const _SENSITIVE_HEADER_RE = /(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature)($|[-_])/i;
+const _SENSITIVE_HEADER_RE = /(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature|payment)($|[-_])/i;
 const _MASKED_HEADER_VALUE = "••••••••";
 
 function _maskHeaderMap(headers) {

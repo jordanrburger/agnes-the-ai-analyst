@@ -71,6 +71,9 @@ class _PgChatFacade:
     def has_message(self, session_id, message_id):
         return self._messages.has_message(session_id, message_id)
 
+    def list_messages_for_turn(self, session_id, turn_id, *, after_id=None, limit=500):
+        return self._messages.list_messages_for_turn(session_id, turn_id, after_id=after_id, limit=limit)
+
 
 def _make_pg_repo(pg_engine):
     from alembic.config import Config
@@ -284,3 +287,22 @@ def test_after_id_within_the_session_still_resumes(repo):
     repo.append_message(session_id=s.id, role="assistant", content="two")
     first_id = first.id if hasattr(first, "id") else first["id"]
     assert [m.content for m in repo.list_messages(s.id, after_id=first_id)] == ["two"]
+
+
+def test_list_messages_for_turn_reads_one_turn_and_resumes(repo, request):
+    s = repo.create_session(user_email="u@x.com", surface=Surface.API)
+    other = repo.create_session(user_email="u@x.com", surface=Surface.API)
+    first = repo.append_message(session_id=s.id, role="user", content="one", turn_id="t1")
+    repo.append_message(session_id=s.id, role="assistant", content="two", turn_id="t1")
+    repo.append_message(session_id=s.id, role="user", content="three", turn_id="t2")
+    repo.append_message(session_id=other.id, role="user", content="elsewhere", turn_id="t1")
+    if request.node.callspec.params["repo"] == "duckdb":
+        from src.repositories import RequiresPostgresBackend
+
+        with pytest.raises(RequiresPostgresBackend):
+            repo.list_messages_for_turn(s.id, "t1")
+        return
+    assert [m.content for m in repo.list_messages_for_turn(s.id, "t1")] == ["one", "two"]
+    assert [m.content for m in repo.list_messages_for_turn(s.id, "t1", after_id=first.id)] == ["two"]
+    assert [m.content for m in repo.list_messages_for_turn(s.id, "t1", limit=1)] == ["one"]
+    assert repo.list_messages_for_turn(s.id, "t-none") == []

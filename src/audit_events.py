@@ -1173,6 +1173,17 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person ran an agent schedule once, outside its cadence (Run now).",
     ),
+    "agent_run.transcript_view": AuditEvent(
+        "agent_run.transcript_view",
+        "read",
+        "A person read an agent run's transcript: its messages, tool calls with their results, and purchases.",
+    ),
+    "agent_run.transcript_denied": AuditEvent(
+        "agent_run.transcript_denied",
+        "read",
+        "A person who may run an agent was refused one of its run transcripts: they neither started the run "
+        "as themselves nor own the agent the run ran as, and are not an Admin.",
+    ),
     "agent_run.acknowledge_bulk": AuditEvent(
         "agent_run.acknowledge_bulk",
         "mutation",

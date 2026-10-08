@@ -1126,6 +1126,15 @@ class ChatRepository:
             raise RequiresPostgresBackend("next-action telemetry")
         return self._messages_pg.assistant_contents_since(since, limit=limit, surface=surface)
 
+    def list_messages_for_turn(
+        self, session_id: str, turn_id: str, *, after_id: str | None = None, limit: int = 500
+    ) -> list[ChatMessage]:
+        if self._messages_pg is None:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("agent run transcripts")
+        return self._messages_pg.list_messages_for_turn(session_id, turn_id, after_id=after_id, limit=limit)
+
     def list_for_sessions(self, session_ids: list[str]) -> dict[str, list[ChatMessage]]:
         """See ``ChatMessagePgRepository.list_for_sessions``'s docstring --
         same bulk-by-session-id shape (the conversation-corpus export's

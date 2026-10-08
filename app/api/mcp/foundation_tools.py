@@ -864,6 +864,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # with GET /api/v1/agents/{slug}/runs + `agnes agent runs`.
     "agent_runs",
     "agent_run_get",
+    "agent_run_transcript",
     "agent_attention",
     "notifications_list",
     "notification_mark_read",
@@ -1181,6 +1182,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_usage",
         "agent_runs",
         "agent_run_get",
+        "agent_run_transcript",
         "agent_attention",
         "agent_schedules",
         "agent_run_report_outcome",
@@ -7215,7 +7217,8 @@ def register_foundation_tools(
 
         The prompt and structured outcome are on this detail read only; the
         ``agent_runs`` list deliberately omits them so a run history stays
-        cheap to scan.
+        cheap to scan. What the run actually said and did — its messages,
+        tool results and purchases — is ``agent_run_transcript``.
 
         Args:
             slug:   Agent slug (from ``agent_list``).
@@ -7227,6 +7230,42 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.get(
                 f"{base_url}/api/v1/agents/{_path_segment(slug)}/runs/{_path_segment(run_id)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_run_transcript(slug: str, run_id: str, cursor: str | None = None, limit: int | None = None) -> dict:
+        """One run's transcript — its messages, every tool call with its
+        result, and the purchases it made.
+
+        Readable by the person who started the run, by the agent's owner for
+        runs that ran under the owner's own permissions, and by an Admin
+        (403 ``run_transcript_forbidden`` otherwise). Header values that look
+        like credentials are masked; long values carry ``*_truncated``
+        markers. Purchases come on the first page only; pass ``next_cursor``
+        back as ``cursor`` for the next page of messages.
+
+        Args:
+            slug:   Agent slug (from ``agent_list``), or the agent id.
+            run_id: Run id (from ``agent_runs``).
+            cursor: ``next_cursor`` from a previous page.
+            limit:  Messages per page (default 50, max 200).
+
+        Mirrors ``GET /api/v1/agents/{slug}/runs/{run_id}/transcript`` and
+        ``agnes agent run show --transcript``.
+        """
+        params: dict[str, str | int] = {}
+        if cursor:
+            params["cursor"] = cursor
+        if limit is not None:
+            params["limit"] = limit
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/agents/{_path_segment(slug)}/runs/{_path_segment(run_id)}/transcript",
+                params=params,
                 headers=headers_fn(),
                 timeout=30,
             )

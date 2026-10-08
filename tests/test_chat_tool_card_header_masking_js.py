@@ -200,6 +200,21 @@ console.log(JSON.stringify({ same: _maskSecretHeaders(raw) === raw, prose: _mask
     assert out == {"same": True, "prose": "Authorization: x"}
 
 
+SHARED_CASES = json.loads(
+    (Path(__file__).resolve().parent / "fixtures" / "secret_header_cases.json").read_text(encoding="utf-8")
+)
+
+
+def test_helper_matches_the_shared_server_cases() -> None:
+    out = _run(
+        f"""
+const cases = {json.dumps(SHARED_CASES)};
+console.log(JSON.stringify(cases.map((c) => _maskSecretHeaders(c.input))));
+"""
+    )
+    assert out == [c["expected"] for c in SHARED_CASES]
+
+
 def test_transcript_copy_masks_tool_call_header_values() -> None:
     out = _run(
         f"""

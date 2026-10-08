@@ -331,6 +331,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # `agnes agent run` became a group (show | outcome) with §G; the bare
     # `agnes agent run <slug> <run_id>` spelling still routes to `show`.
     "/api/v1/agents/{slug}/runs/{run_id}": ("agent run show", "agent_run_get"),
+    "/api/v1/agents/{slug}/runs/{run_id}/transcript": ("agent run show", "agent_run_transcript"),
     # External outcomes (autonomous-coding-agents design §G).
     "/api/v1/agents/{slug}/runs/{run_id}/outcome": ("agent run outcome", "agent_run_report_outcome"),
     "/api/v1/agent-runs/attention": ("agent runs", "agent_attention"),

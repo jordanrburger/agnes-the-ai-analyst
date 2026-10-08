@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from src.secret_masking import mask_secret_headers
+
+TEXT_PART_MAX_CHARS = 32_000
+TOOL_ARGS_MAX_CHARS = 8_000
+TOOL_RESULT_MAX_CHARS = 8_000
+MAX_JSON_DEPTH = 20
+MAX_PARTS_PER_MESSAGE = 200
+PAGE_CHAR_BUDGET = 1_000_000
+MAX_PURCHASES = 200
+DEPTH_MARKER = "[truncated: depth]"
+
+STATE_INPUT_AVAILABLE = "input-available"
+
+
+def serialized_size(value: Any) -> int:
+    return len(json.dumps(value, ensure_ascii=False, default=str))
+
+
+def synthesize_parts(*, content: str | None, parts: Any, tool_calls: Any) -> list[dict[str, Any]]:
+    if isinstance(parts, list) and parts:
+        return [p for p in parts if isinstance(p, dict)]
+    out: list[dict[str, Any]] = []
+    if content:
+        out.append({"type": "text", "text": content})
+    for call in tool_calls if isinstance(tool_calls, list) else []:
+        if not isinstance(call, dict) or not isinstance(call.get("tool"), str):
+            continue
+        out.append(
+            {
+                "type": "tool",
+                "tool_use_id": call.get("tool_use_id"),
+                "tool": call["tool"],
+                "args": call.get("args") if isinstance(call.get("args"), dict) else {},
+                "state": STATE_INPUT_AVAILABLE,
+            }
+        )
+    return out
+
+
+def _limit_depth(value: Any, depth: int = 0) -> Any:
+    if isinstance(value, dict):
+        if depth >= MAX_JSON_DEPTH:
+            return DEPTH_MARKER
+        return {k: _limit_depth(v, depth + 1) for k, v in value.items()}
+    if isinstance(value, list):
+        if depth >= MAX_JSON_DEPTH:
+            return DEPTH_MARKER
+        return [_limit_depth(v, depth + 1) for v in value]
+    return value
+
+
+def _bounded_value(value: Any, limit: int) -> tuple[Any, int | None]:
+    masked = _limit_depth(mask_secret_headers(value))
+    text = masked if isinstance(masked, str) else json.dumps(masked, ensure_ascii=False, default=str)
+    if len(text) <= limit:
+        return masked, None
+    return text[:limit], len(text)
+
+
+def _bound_text(part: dict[str, Any]) -> dict[str, Any]:
+    text = part.get("text")
+    text = text if isinstance(text, str) else ""
+    out: dict[str, Any] = {"type": "text", "text": text}
+    if len(text) > TEXT_PART_MAX_CHARS:
+        out["text"] = text[:TEXT_PART_MAX_CHARS]
+        out["truncated"] = True
+        out["original_chars"] = len(text)
+    return out
+
+
+def _bound_tool(part: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "type": "tool",
+        "tool_use_id": part.get("tool_use_id"),
+        "tool": part.get("tool"),
+        "state": part.get("state") or STATE_INPUT_AVAILABLE,
+    }
+    if "is_error" in part:
+        out["is_error"] = bool(part.get("is_error"))
+    if part.get("approval") is not None:
+        out["approval"] = part.get("approval")
+    args, args_chars = _bounded_value(part.get("args") if part.get("args") is not None else {}, TOOL_ARGS_MAX_CHARS)
+    out["args"] = args
+    if args_chars is not None:
+        out["args_truncated"] = True
+        out["args_original_chars"] = args_chars
+    if "result" in part:
+        result, result_chars = _bounded_value(part.get("result"), TOOL_RESULT_MAX_CHARS)
+        out["result"] = result
+        if result_chars is not None:
+            out["result_truncated"] = True
+            out["original_chars"] = result_chars
+    return out
+
+
+def bound_parts(parts: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    kept = parts[:MAX_PARTS_PER_MESSAGE]
+    out = [_bound_tool(p) if p.get("type") == "tool" else _bound_text(p) for p in kept]
+    return out, len(parts) - len(kept)
+
+
+def transcript_message(message: dict[str, Any]) -> dict[str, Any]:
+    parts = synthesize_parts(
+        content=message.get("content"), parts=message.get("parts"), tool_calls=message.get("tool_calls")
+    )
+    bounded, omitted = bound_parts(parts)
+    out: dict[str, Any] = {
+        "id": message.get("id"),
+        "role": message.get("role"),
+        "created_at": message.get("created_at"),
+        "parts": bounded,
+    }
+    if omitted:
+        out["parts_omitted"] = omitted
+    return out
+
+
+def fit_message(message: dict[str, Any], budget: int) -> dict[str, Any]:
+    if serialized_size(message) <= budget:
+        return message
+    parts = list(message.get("parts") or [])
+    omitted = int(message.get("parts_omitted") or 0)
+    fitted = dict(message)
+    while len(parts) > 1:
+        parts.pop()
+        omitted += 1
+        fitted = {**message, "parts": parts, "parts_omitted": omitted}
+        if serialized_size(fitted) <= budget:
+            break
+    return fitted

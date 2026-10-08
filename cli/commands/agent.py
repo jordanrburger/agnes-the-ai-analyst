@@ -854,11 +854,18 @@ def agent_run_show(
     slug: str = typer.Argument(..., help="Agent slug or id"),
     run_id: str = typer.Argument(..., help="Run id (from `agnes agent runs`)"),
     as_json: bool = typer.Option(False, "--json"),
+    transcript: bool = typer.Option(
+        False, "--transcript", help="Show what the run said and did: messages, tool results and purchases"
+    ),
 ):
     """Show one run in full, including the prompt it was given.
 
-    Maps to `GET /api/v1/agents/{slug}/runs/{run_id}`.
+    Maps to `GET /api/v1/agents/{slug}/runs/{run_id}`; with `--transcript`,
+    to `GET /api/v1/agents/{slug}/runs/{run_id}/transcript` only.
     """
+    if transcript:
+        _show_run_transcript(slug, run_id, as_json)
+        return
     resp = api_get(f"/api/v1/agents/{_resolve_runtime_ref(slug)}/runs/{_segment(run_id, 'run id')}")
     if resp.status_code != 200:
         _fail(resp)
@@ -900,6 +907,124 @@ def agent_run_show(
         typer.echo("")
         typer.echo("prompt:")
         typer.echo(f"  {body.get('prompt')}")
+
+
+_TRANSCRIPT_FORBIDDEN_MESSAGE = (
+    "Only the agent owner (for runs under the owner's own permissions), the person who started the run, "
+    "or an Admin can read its transcript."
+)
+_TRANSCRIPT_PAGE_SIZE = 200
+
+
+def _fetch_run_transcript(slug: str, run_id: str) -> dict:
+    url = f"/api/v1/agents/{_resolve_runtime_ref(slug)}/runs/{_segment(run_id, 'run id')}/transcript"
+    pages: list[dict] = []
+    cursor: str | None = None
+    while True:
+        params: dict[str, str | int] = {"limit": _TRANSCRIPT_PAGE_SIZE}
+        if cursor:
+            params["cursor"] = cursor
+        resp = api_get(url, params=params)
+        if resp.status_code == 403 and _error_code(resp) == "run_transcript_forbidden":
+            typer.echo(f"Error: {_TRANSCRIPT_FORBIDDEN_MESSAGE}", err=True)
+            raise typer.Exit(1)
+        if resp.status_code != 200:
+            _fail(resp)
+        page = resp.json()
+        pages.append(page)
+        cursor = page.get("next_cursor")
+        if not cursor:
+            break
+    merged = {k: v for k, v in pages[0].items() if k != "next_cursor"}
+    merged["messages"] = [m for page in pages for m in page.get("messages") or []]
+    merged["messages_truncated"] = any(page.get("messages_truncated") for page in pages)
+    return merged
+
+
+def _error_code(resp) -> str | None:
+    try:
+        detail = resp.json().get("detail")
+    except Exception:
+        return None
+    return detail.get("code") if isinstance(detail, dict) else None
+
+
+def _truncation_note(part: dict, flag: str, chars: str) -> str:
+    return f"… truncated ({part.get(chars)} chars)" if part.get(flag) else ""
+
+
+def _render_tool_part(part: dict) -> list[str]:
+    from cli.commands.chat import _tool_label
+
+    tool = str(part.get("tool") or "tool")
+    args = part.get("args")
+    if "result" not in part:
+        outcome = "no result"
+    else:
+        outcome = "error" if part.get("is_error") else "ok"
+    lines = [f"tool: {_tool_label(tool, args if isinstance(args, dict) else {})} ({tool}) [{outcome}]"]
+    lines.append("  args: " + (args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)))
+    note = _truncation_note(part, "args_truncated", "args_original_chars")
+    if note:
+        lines.append(f"  {note}")
+    if "result" in part:
+        result = part.get("result")
+        lines.append("  result: " + (result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)))
+        note = _truncation_note(part, "result_truncated", "original_chars")
+        if note:
+            lines.append(f"  {note}")
+    return lines
+
+
+def _render_run_transcript(body: dict) -> None:
+    typer.echo(f"run:      {body.get('run_id')}")
+    typer.echo(f"status:   {body.get('status')}{'' if body.get('complete') else ' (still running)'}")
+    if body.get("session_id"):
+        typer.echo(f"session:  {body.get('session_id')}")
+    if body.get("scope") != "turn" or body.get("history") != "exact":
+        typer.echo(f"scope: {body.get('scope')}, history: {body.get('history')}")
+    for message in body.get("messages") or []:
+        who = "You" if message.get("role") == "user" else "Agent"
+        typer.echo("")
+        typer.echo(f"## {who} · {message.get('created_at') or ''}")
+        for part in message.get("parts") or []:
+            if part.get("type") == "tool":
+                for line in _render_tool_part(part):
+                    typer.echo(line)
+            else:
+                typer.echo(part.get("text") or "")
+                note = _truncation_note(part, "truncated", "original_chars")
+                if note:
+                    typer.echo(note)
+        if message.get("parts_omitted"):
+            typer.echo(f"… {message['parts_omitted']} more parts not shown")
+    if body.get("messages_truncated"):
+        typer.echo("")
+        typer.echo("… some messages were shortened to fit a page")
+    purchases = body.get("purchases") or []
+    if purchases:
+        typer.echo("")
+        typer.echo("purchases:")
+        for p in purchases:
+            typer.echo(
+                f"  {p.get('id')}  {p.get('state')}  ${p.get('amount_usd')}  {p.get('merchant_origin') or '-'}  "
+                f"{p.get('reserved_at') or '-'}  {p.get('resolved_at') or '-'}  {p.get('refusal') or ''}".rstrip()
+            )
+        if body.get("purchases_truncated"):
+            typer.echo("  … more purchases not shown")
+    if body.get("unattributed_purchases"):
+        typer.echo(f"unattributed purchases: {body.get('unattributed_purchases')}")
+
+
+def _show_run_transcript(slug: str, run_id: str, as_json: bool) -> None:
+    body = _fetch_run_transcript(slug, run_id)
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    from cli.query_hints import scope_line
+
+    typer.echo(scope_line("server — run history is server-side only"), err=True)
+    _render_run_transcript(body)
 
 
 @run_app.command("outcome")

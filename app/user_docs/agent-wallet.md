@@ -446,6 +446,11 @@ Reads take `--json`; lists take `--limit`, `--cursor` and `--all`. A manager
 revokes someone else's mandate with `agnes admin wallet mandate revoke`; the
 `agnes wallet mandate revoke` command is for the person who made the mandate.
 
+To see what one agent run bought, and why it bought it, read the run's
+transcript: `agnes agent run show <agent> <run-id> --transcript` lists the
+purchases of that run beside the conversation that led to them (see
+[Agents](/documentation/agents)).
+
 ## Set up a Finance group
 
 1. On [Access](/admin/access), create a group, for example "Finance", and add

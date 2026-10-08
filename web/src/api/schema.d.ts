@@ -23275,6 +23275,12 @@ export interface paths {
          * List Agent Runs
          * @description This agent's runs, newest first — every trigger in one list.
          *
+         *     A person the agent is shared with sees what a run said (its prompt,
+         *     summary, errors and usage) only for runs they started themselves; for
+         *     everyone else's runs the row says only that the run happened, its status
+         *     and its timestamps (`content_withheld: true`). The agent's owner and an
+         *     Admin see every run in full.
+         *
          *     One list rather than a page per trigger kind, because "how did it go" is
          *     the same question whatever started the run; `trigger_kind` is a filter,
          *     not a separate surface. `trigger_ref` narrows further to ONE cause — the
@@ -23310,7 +23316,9 @@ export interface paths {
          *
          *     The prompt is on the detail read only, never in the list: a runs table
          *     shows what happened, and repeating every prompt inline would make the
-         *     list both wide and expensive.
+         *     list both wide and expensive. A person the agent is shared with gets the
+         *     prompt, summary and outcome only for a run they started themselves; for
+         *     anyone else's run they are `null` and `content_withheld` is true.
          */
         get: operations["get_agent_run_api_v1_agents__slug__runs__run_id__get"];
         put?: never;
@@ -23381,6 +23389,35 @@ export interface paths {
          *     attach the outcome to.
          */
         post: operations["record_agent_run_outcome_api_v1_agents__slug__runs__run_id__outcome_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{slug}/runs/{run_id}/transcript": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Run Transcript
+         * @description What one run said and did: its messages, the tool calls with their
+         *     results, and the purchases it made.
+         *
+         *     Readable by the person who started the run (when the run ran as them),
+         *     by the agent's owner for runs that ran under the owner's own permissions,
+         *     and by an Admin; anyone else who may run the agent gets
+         *     `403 run_transcript_forbidden`. Still requires the right to run the agent
+         *     (or Admin) and chat access. Header values that look like credentials are
+         *     masked; nothing else in arguments or results is. Paged by `cursor`;
+         *     purchases come on the first page only.
+         */
+        get: operations["get_agent_run_transcript_api_v1_agents__slug__runs__run_id__transcript_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -29060,6 +29097,11 @@ export interface components {
             attention_reason?: string | null;
             /** Cleared By */
             cleared_by?: ("person" | "later_success") | null;
+            /**
+             * Content Withheld
+             * @default false
+             */
+            content_withheld: boolean;
             /** Cost Usd */
             cost_usd?: number | null;
             /** Duration Ms */
@@ -29127,6 +29169,11 @@ export interface components {
             attention_reason?: string | null;
             /** Cleared By */
             cleared_by?: ("person" | "later_success") | null;
+            /**
+             * Content Withheld
+             * @default false
+             */
+            content_withheld: boolean;
             /** Cost Usd */
             cost_usd?: number | null;
             /** Duration Ms */
@@ -29159,6 +29206,53 @@ export interface components {
             /** Triggered By User Id */
             triggered_by_user_id?: string | null;
             usage: components["schemas"]["RunUsageOut"];
+        };
+        /**
+         * AgentRunTranscriptOut
+         * @description Body of `GET /api/v1/agents/{slug}/runs/{run_id}/transcript`.
+         */
+        AgentRunTranscriptOut: {
+            /** Complete */
+            complete: boolean;
+            /**
+             * History
+             * @enum {string}
+             */
+            history: "exact" | "ambiguous" | "missing";
+            /** Messages */
+            messages: components["schemas"]["RunTranscriptMessageOut"][];
+            /**
+             * Messages Truncated
+             * @default false
+             */
+            messages_truncated: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Purchases */
+            purchases: components["schemas"]["RunTranscriptPurchaseOut"][];
+            /**
+             * Purchases Truncated
+             * @default false
+             */
+            purchases_truncated: boolean;
+            /** Run Id */
+            run_id: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "turn" | "session" | "unavailable";
+            /** Session Id */
+            session_id?: string | null;
+            /** Status */
+            status: string;
+            /** Turn Id */
+            turn_id?: string | null;
+            /**
+             * Unattributed Purchases
+             * @default 0
+             */
+            unattributed_purchases: number;
         };
         /** AllowanceBody */
         AllowanceBody: {
@@ -40333,6 +40427,11 @@ export interface components {
             attention_reason?: string | null;
             /** Cleared By */
             cleared_by?: ("person" | "later_success") | null;
+            /**
+             * Content Withheld
+             * @default false
+             */
+            content_withheld: boolean;
             /** Cost Usd */
             cost_usd?: number | null;
             /** Duration Ms */
@@ -40380,6 +40479,45 @@ export interface components {
             name?: string | null;
             /** Source */
             source?: string | null;
+        };
+        /** RunTranscriptMessageOut */
+        RunTranscriptMessageOut: {
+            /** Created At */
+            created_at?: string | null;
+            /** Id */
+            id: string;
+            /** Parts */
+            parts: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Parts Omitted
+             * @default 0
+             */
+            parts_omitted: number;
+            /** Role */
+            role: string;
+        };
+        /** RunTranscriptPurchaseOut */
+        RunTranscriptPurchaseOut: {
+            /** Amount Atomic */
+            amount_atomic: number;
+            /** Amount Usd */
+            amount_usd: string;
+            /** Id */
+            id: string;
+            /** Merchant Origin */
+            merchant_origin?: string | null;
+            /** Network */
+            network?: string | null;
+            /** Refusal */
+            refusal?: string | null;
+            /** Reserved At */
+            reserved_at?: string | null;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** State */
+            state: string;
         };
         /** RunUsageOut */
         RunUsageOut: {
@@ -89121,6 +89259,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunOutcomeResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_run_transcript_api_v1_agents__slug__runs__run_id__transcript_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                limit?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunTranscriptOut"];
                 };
             };
             /** @description Not authenticated */
