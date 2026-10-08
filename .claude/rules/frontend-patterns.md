@@ -31,7 +31,10 @@ an optional sibling nav and footer. It renders through the design system's
 reaches it from an author or an API is never a second sanitizer's job; it
 cannot express raw HTML, `<details>` or images from a trusted source. Import
 `ProseView` from `patterns/ProseView`, not the barrel, for the same reason as
-`FormPage`. The other
+`FormPage`. Its renderer is exported from the same module as `ProseBlock`:
+a Markdown block inside another archetype (a README in a `DetailPage`
+section body, for instance) goes through `ProseBlock`, never a second
+`Markdown` call or a sanitiser of its own. The other
 missing patterns and the pages they unlock are listed in #3131. A route file
 under `web/src/routes/` is data hooks (queries, mutations, local state) plus
 exactly one archetype — never hand-built layout, and never a `@keboola/design`

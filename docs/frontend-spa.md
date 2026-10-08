@@ -453,6 +453,18 @@ a reason to add a second sanitizer. Headings get their ids from the ATX lines
 of the source (`patterns/prose.ts`, the same slugging as the server's
 `app/documentation.py`), and callouts rely on the `> [!NOTE]` convention.
 
+**`ProseBlock` — the same renderer without the page (2026-10-08, #3131).** A
+Markdown block that is one part of a page rather than the whole of it (a
+plugin README in a `DetailPage` section, a description in a card) renders
+through `ProseBlock` from `patterns/ProseView`: the component `ProseView`
+renders its body with, so headings, callouts, steps, code blocks and the
+untrusted-Markdown guarantees above are identical, and there is still one
+sanitiser. It takes `source`, and optionally `layout` and `toc` (off by
+default); it draws no header, nav or footer. Inside a section card its first
+and last blocks lose their outer margin so the text lines up with the card
+header. Headings keep their levels and ids, so two blocks on one page that
+share a heading text share its id; give each block distinct headings, or none.
+
 ## Spacing and frames
 
 A page built from the archetypes needs no spacing of its own. When one looks
