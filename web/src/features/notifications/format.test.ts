@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { activityAt, dayGroup, shortTime } from './format'
+import { activityAt, dayGroup, itemsLabel, shortTime } from './format'
+import { kindLabel } from './kinds'
 
 const wednesday = new Date(2026, 9, 7, 15, 0)
 
@@ -27,5 +28,43 @@ describe('shortTime', () => {
     expect(shortTime(new Date(2026, 9, 5, 15, 0).toISOString(), wednesday)).toBe('2d')
     expect(shortTime(new Date(2026, 8, 20, 9).toISOString(), wednesday)).toBe('Sep 20')
     expect(shortTime(new Date(2025, 8, 20, 9).toISOString(), wednesday)).toBe('Sep 2025')
+  })
+})
+
+describe('itemsLabel', () => {
+  it('counts up to 99 and then stops', () => {
+    expect(itemsLabel(1, false)).toBe('1 item')
+    expect(itemsLabel(99, false)).toBe('99 items')
+    expect(itemsLabel(100, false)).toBe('99+ items')
+    expect(itemsLabel(250, true)).toBe('99+ items')
+  })
+
+  it('says there are more when another page exists', () => {
+    expect(itemsLabel(40, true)).toBe('40+ items')
+  })
+})
+
+describe('kindLabel', () => {
+  it('names the queue an admin item came from', () => {
+    expect(kindLabel({ kind: 'admin_queue', target_type: 'store_submissions' })).toBe(
+      'Store submission',
+    )
+    expect(kindLabel({ kind: 'admin_queue', target_type: 'store_verification' })).toBe(
+      'Verification request',
+    )
+    expect(kindLabel({ kind: 'admin_queue', target_type: 'agent_share_requests' })).toBe(
+      'Agent share',
+    )
+    expect(kindLabel({ kind: 'admin_queue', target_type: 'memory_items' })).toBe('Corporate Memory')
+    expect(kindLabel({ kind: 'admin_queue', target_type: 'studio_suggestions' })).toBe(
+      'Studio suggestion',
+    )
+    expect(kindLabel({ kind: 'admin_queue', target_type: 'issue_reports' })).toBe('Issue report')
+  })
+
+  it('keeps the generic label for the summary row and for other kinds', () => {
+    expect(kindLabel({ kind: 'admin_queue', target_type: 'admin_queue' })).toBe('Admin queue')
+    expect(kindLabel({ kind: 'admin_queue', target_type: null })).toBe('Admin queue')
+    expect(kindLabel({ kind: 'artifact_mention', target_type: 'memory_items' })).toBe('Mention')
   })
 })

@@ -5,6 +5,7 @@ import contextlib
 import duckdb
 import pytest
 
+from src.db import snapshot_local_views
 from src.sql_ident import quote_ident
 from tests.helpers.bigquery_mode import set_bigquery_connection_mode
 from tests.source_access.passthrough_fixture import _auth
@@ -92,6 +93,7 @@ def _guarded_reader(monkeypatch, attaches: dict[str, str]) -> list[object]:
         conn = duckdb.connect(":memory:")
         for alias, path in attaches.items():
             conn.execute(f"ATTACH '{path}' AS {alias} (READ_ONLY)")
+        snapshot_local_views(conn)
         posture = modes.bigquery_read_posture()
         assert posture.service_attach and posture.any_passthrough
         opened.append(conn)
@@ -158,11 +160,25 @@ def test_hybrid_main_sql_reads_a_comment_split_service_path(mixed_hybrid, monkey
     monkeypatch.setattr("connectors.bigquery.access.get_bq_access", lambda: service)
     seen = fake_service_dry_run(monkeypatch, referenced=[("test-data-prj", "ops", "svc_src")])
     seeded_app, _opened = mixed_hybrid
-    r = _hybrid(seeded_app, "SELECT * FROM (PIVOT bq.ops/**/.svc_src ON x USING first(secret))")
+    r = _hybrid(seeded_app, "SELECT secret FROM bq.ops/**/.svc_src")
 
     assert r.status_code == 200, r.text
     assert r.json()["rows"] == [["svc-row"]]
     assert seen == ["SELECT 1 FROM `test-data-prj.ops.svc_src`"]
+
+
+def test_hybrid_main_sql_refuses_a_pivot_over_a_service_path(mixed_hybrid, monkeypatch):
+    from connectors.bigquery.access import BqAccess, BqProjects
+    from tests.helpers.bq_references import fake_service_dry_run
+
+    service = BqAccess(BqProjects(billing="test-data-prj", data="test-data-prj"), client_factory=lambda p: object())
+    monkeypatch.setattr("connectors.bigquery.access.get_bq_access", lambda: service)
+    fake_service_dry_run(monkeypatch, referenced=[("test-data-prj", "ops", "svc_src")])
+    seeded_app, _opened = mixed_hybrid
+    r = _hybrid(seeded_app, "SELECT * FROM (PIVOT bq.ops/**/.svc_src ON x USING first(secret))")
+
+    assert r.status_code == 400, r.text
+    assert "svc-row" not in r.text
 
 
 @pytest.mark.parametrize(

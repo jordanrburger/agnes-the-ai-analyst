@@ -1048,7 +1048,7 @@
                 <span class="rail-i-label">Inbox</span>
                 <span class="rail-icon-tip" aria-hidden="true">Inbox</span>
                 {% if _bell.needs_you %}
-                <span class="rail-i-attn{% if not _bell.needs_you_new %} is-quiet{% endif %}" data-rail-badge="notifications" aria-hidden="true">{{ _bell.needs_you if _bell.needs_you < 10 else '9+' }}</span>
+                <span class="rail-i-attn{% if not _bell.needs_you_new %} is-quiet{% endif %}" data-rail-badge="notifications" aria-hidden="true">{{ _bell.needs_you if _bell.needs_you < 100 else '99+' }}</span>
                 {% endif %}
                 {% if _bell.updates_unread %}
                 <span class="rail-i-dot" data-rail-dot="notifications" aria-hidden="true"></span>

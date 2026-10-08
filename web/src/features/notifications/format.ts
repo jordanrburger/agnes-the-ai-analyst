@@ -29,6 +29,14 @@ export function shortTime(iso: string, now: Date = new Date()): string {
   )
 }
 
+export const COUNT_CAP = 99
+
+export function itemsLabel(count: number, hasMore: boolean): string {
+  if (count > COUNT_CAP) return `${COUNT_CAP}+ items`
+  if (hasMore) return `${count}+ items`
+  return `${count} ${count === 1 ? 'item' : 'items'}`
+}
+
 export type DayGroup = 'Today' | 'Yesterday' | 'This week' | 'Last week' | 'Earlier'
 
 export const DAY_GROUPS: DayGroup[] = ['Today', 'Yesterday', 'This week', 'Last week', 'Earlier']

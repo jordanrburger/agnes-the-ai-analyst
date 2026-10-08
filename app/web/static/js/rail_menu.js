@@ -438,6 +438,28 @@
     });
   }
 
+  function publishBarHeight(rail) {
+    if (!rail) return;
+    var narrow = window.matchMedia("(max-width: 1024px)");
+    var root = document.documentElement;
+    function publish() {
+      if (rail.classList.contains("is-nav-open")) return;
+      if (narrow.matches) {
+        var height = rail.getBoundingClientRect().height;
+        var top = parseFloat(getComputedStyle(rail).top) || 0;
+        root.style.setProperty("--rail-bar-h", height + "px");
+        root.style.setProperty("--rail-bar-bottom", top + height + "px");
+      } else {
+        root.style.removeProperty("--rail-bar-h");
+        root.style.removeProperty("--rail-bar-bottom");
+      }
+    }
+    publish();
+    if (typeof ResizeObserver === "function") new ResizeObserver(publish).observe(rail, { box: "border-box" });
+    if (narrow.addEventListener) narrow.addEventListener("change", publish);
+    else if (narrow.addListener) narrow.addListener(publish);
+  }
+
   function wirePhoneMenu(rail) {
     var toggle = document.getElementById("rail-collapse-toggle");
     if (!toggle || !rail) return;
@@ -495,6 +517,7 @@
     document.addEventListener("keydown", startNewChat);
     var rail = document.querySelector("nav.rail");
     wirePhoneMenu(rail);
+    publishBarHeight(rail);
     if (rail) {
       syncCollapsedNames(rail);
       new MutationObserver(function () { syncCollapsedNames(rail); })
@@ -622,11 +645,15 @@
 
   var UNREAD_REFRESH_MS = 60000;
 
+  function cappedCount(n) {
+    return n < 100 ? String(n) : "99+";
+  }
+
   function bellLabel(c) {
     var parts = [];
     if (c.needs_you > 0) {
-      parts.push(c.needs_you + " need you");
-      if (c.needs_you_new > 0) parts.push(c.needs_you_new + " new");
+      parts.push(cappedCount(c.needs_you) + " need you");
+      if (c.needs_you_new > 0) parts.push(cappedCount(c.needs_you_new) + " new");
     }
     if (c.updates_unread > 0) parts.push(c.updates_unread + (c.updates_unread === 1 ? " unread update" : " unread updates"));
     return parts.length ? "Inbox — " + parts.join(", ") : "Inbox";
@@ -665,7 +692,7 @@
     row.setAttribute("aria-label", bellLabel(c));
     if (c.needs_you > 0) {
       var badge = marker(row, doc, "data-rail-badge", c.needs_you_new > 0 ? "rail-i-attn" : "rail-i-attn is-quiet");
-      badge.textContent = c.needs_you < 10 ? String(c.needs_you) : "9+";
+      badge.textContent = cappedCount(c.needs_you);
     } else {
       var oldBadge = row.querySelector('[data-rail-badge="notifications"]');
       if (oldBadge) oldBadge.remove();

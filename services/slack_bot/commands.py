@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Optional
+from typing import Any
 
 from services.slack_bot.binding import (
     bind_prompt,
@@ -65,7 +65,7 @@ def _schedule(coro) -> None:
     task.add_done_callback(_BG_TASKS.discard)
 
 
-async def _run_logged(coro, *, response_url: Optional[str] = None) -> None:
+async def _run_logged(coro, *, response_url: str | None = None) -> None:
     """Run a dispatch coroutine, swallowing + logging any unhandled
     exception. Because the endpoint acks before dispatch, an exception
     here never triggers a Slack retry — this is the only recovery path,
@@ -230,7 +230,7 @@ async def _cmd_agnes(app, cmd: dict) -> None:
             slack_channel_id=im_channel,
         )
     except ConcurrencyCapHit:
-        cap = concurrency_cap(mgr._config)
+        cap = concurrency_cap(mgr.config)
         await send_ephemeral(
             response_url,
             f"You're at your session limit ({cap}); run `/agnes-new` to free one.",
@@ -385,7 +385,7 @@ async def _cmd_status(app, cmd: dict) -> None:
 
     if mgr is not None:
         active = mgr.active_count_for_user(user_email)
-        cap = concurrency_cap(mgr._config)
+        cap = concurrency_cap(mgr.config)
     else:
         # api-role replica: every live session of this user is hosted on
         # SOME gateway and holds a chat:{id} routing lease this process

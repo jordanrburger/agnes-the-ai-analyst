@@ -33,6 +33,7 @@ export const BootstrapSchema = z.object({
       stylesheets: z.array(z.string()).optional(),
     }),
   ),
+  chat_return: z.object({ href: z.string(), label: z.string() }).optional(),
 })
 
 export type Bootstrap = z.infer<typeof BootstrapSchema>

@@ -488,7 +488,7 @@ A person's own list of Notifications in two tabs, Needs you and Updates, with wh
 _Avoid_: Notification inbox, notifications page, activity feed, notification center, notification backlog
 
 **Needs you**:
-The tab of the Inbox holding Notifications whose work still waits on their recipient: an access request to decide, a scheduled agent that failed or asks something, an expiring artifact, live data held for review, an admin queue. A Notification stays there until it is a Handled notification, whether or not it was read, and the bell's number counts these.
+The tab of the Inbox holding Notifications whose work still waits on their recipient: an access request to decide, a scheduled agent that failed or asks something, an expiring artifact, live data held for review, an item waiting in an admin queue. A Notification stays there until it is a Handled notification, whether or not it was read, and the bell's number counts these.
 _Avoid_: To-do, action items, tasks, inbox (for this part alone)
 
 **Update**:
@@ -500,8 +500,8 @@ A Notification whose work is already done, by its recipient or by someone else, 
 _Avoid_: Resolved notification, dismissed notification, closed notification
 
 **Admin queue notification**:
-The one Notification each admin keeps for an admin queue with work waiting, such as store submissions to review; an admin queue is one of the decisions waiting on the admin overview. It carries the queue's current count, becomes unread again when the queue grows rather than when it shrinks, and is a Handled notification once the queue is empty.
-_Avoid_: Admin alert, digest, admin task
+The Notification each admin gets for one item waiting in an admin queue, such as a blocked store submission or an open issue report; an admin queue is one of the decisions waiting on the admin overview. It opens that one item, counts once on the bell, and becomes a Handled notification for every admin as soon as any admin handles the item, saying how it ended. It comes back as unread if the item re-enters the queue. Items already waiting when a queue first switched to this behaviour are not announced one by one but summarised in a single backlog Notification per queue, which shrinks as the backlog is worked through and is Handled once none remain.
+_Avoid_: Admin alert, digest, admin task, queue notification
 
 ## Access
 
@@ -515,6 +515,14 @@ _Avoid_: Sync mode
 A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace or Okta. It only reads; it never changes the directory.
 _Avoid_: Group sync provider, directory connector, source
 
+**External SSO Sign-in**:
+The one optional sign-in door an admin configures at runtime for an identity provider the customer owns, next to the sign-in methods the instance was deployed with. It is a single configuration with one identity provider at a time.
+_Avoid_: External login, customer SSO, OIDC provider
+
+**Sign-in Preset**:
+The named kind of identity provider behind the External SSO Sign-in — Microsoft Entra ID, Okta, or any other OpenID Connect provider — which decides how the provider is located and which token claims identify a person. Changing the preset re-points the door; it does not add a second one.
+_Avoid_: Provider type, SSO mode, IdP flavour
+
 **Sign-in Mode**:
 How one of a shared agent's connections signs in when someone other than its owner chats with the agent, for a connection where each person signs in with their own login: each person with their own sign-in (the default), with the owner's sign-in, or only for the owner. A connection with one login for everyone, and a token stored for the agent itself, have no Sign-in Mode.
 _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
@@ -522,10 +530,6 @@ _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
 ## MCP
 
 External Model Context Protocol servers whose tools Agnes offers to its people.
-
-**MCP OAuth Redirect Allowlist**:
-The destinations an MCP client may send a person to after browser sign-in. An admin's list replaces the built-in destinations; callbacks to an app on the person's own computer are always allowed.
-_Avoid_: trusted clients, client-name allowlist
 
 **MCP Source**:
 One registered link from this instance to one external MCP server, with the credentials it signs in with and the tools it offers. An admin registers it; people reach its tools through grants, and see the same thing as a connection in the Library and under My connections. Two MCP Sources that point at the same endpoint are flagged as possible duplicates and never merged automatically.

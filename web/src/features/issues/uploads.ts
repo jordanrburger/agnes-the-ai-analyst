@@ -2,6 +2,10 @@ export const MAX_UPLOADS = 5
 export const MAX_UPLOAD_BYTES = 3_500_000
 export const UPLOAD_CONTENT_TYPE = 'application/octet-stream'
 
+function inMegabytes(bytes: number): string {
+  return String(Number((bytes / 1_000_000).toFixed(1)))
+}
+
 const INLINE_MEDIA_TYPES = new Set([
   'image/png',
   'image/jpeg',
@@ -46,15 +50,16 @@ export function refusalMessage(body: unknown, fallback: string): string {
 export function validatePick(
   file: File,
   draftCount: number,
+  maxBytes: number,
 ): { ok: true } | { ok: false; reason: string } {
   if (draftCount >= MAX_UPLOADS) {
     return { ok: false, reason: 'only ' + MAX_UPLOADS + ' files fit on one comment' }
   }
   if (!file.size) return { ok: false, reason: '"' + file.name + '" is empty' }
-  if (file.size > MAX_UPLOAD_BYTES) {
+  if (file.size > maxBytes) {
     return {
       ok: false,
-      reason: '"' + file.name + '" is too large — email it to support instead',
+      reason: '"' + file.name + '" is over ' + inMegabytes(maxBytes) + ' MB, too large to attach.',
     }
   }
   return { ok: true }

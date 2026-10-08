@@ -5,7 +5,7 @@ import type { NotificationItem } from './api'
 import { isHandled, type CellState } from './state'
 import { activityAt, relativeTime, shortTime } from './format'
 import type { InboxSearch } from './inboxSearch'
-import { kindStyle, queueArea } from './kinds'
+import { kindLabel, kindStyle, queueArea } from './kinds'
 
 export interface InboxGroup {
   key: string
@@ -34,14 +34,14 @@ const DOT = {
   background: 'currentColor',
 } as const
 
-export function contextLine(item: NotificationItem, hideLabel: boolean): string {
-  const label = kindStyle(item.kind).label
-  if (item.kind === 'admin_queue' && !isHandled(item)) return queueArea(item.url)
+export function contextLine(item: NotificationItem): string {
+  const label = kindLabel(item)
+  if (item.kind === 'admin_queue' && label === kindStyle(item.kind).label && !isHandled(item))
+    return queueArea(item.url)
   const detail =
     isHandled(item) && item.resolution
       ? item.resolution
       : (item.body ?? (item.kind === 'admin_queue' ? null : item.reason))
-  if (hideLabel) return detail ?? label
   return detail ? `${label} · ${detail}` : label
 }
 
@@ -73,7 +73,7 @@ function InboxRow({
   onOpen: (item: NotificationItem) => void
   rowRef: (id: string, el: HTMLAnchorElement | null) => void
 }) {
-  const { Icon } = kindStyle(item.kind)
+  const { Icon } = kindStyle(item.kind, item.target_type)
   const isNew = state.isNew(item)
   const handled = isHandled(item)
   const at = activityAt(item)
@@ -119,7 +119,7 @@ function InboxRow({
             className="tw:min-w-0 tw:flex-1 tw:text-xs tw:text-muted-foreground"
             style={ONE_LINE}
           >
-            {contextLine(item, state.hideLabel?.(item) ?? false)}
+            {contextLine(item)}
           </span>
           <time
             className="tw:shrink-0 tw:text-xs tw:text-muted-foreground"

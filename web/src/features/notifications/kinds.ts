@@ -36,12 +36,25 @@ const KINDS: Record<string, KindStyle> = {
   issue_support_reply: { label: 'Support reply', Icon: LifeBuoy },
 }
 
+const ADMIN_QUEUE_LABELS: Record<string, string> = {
+  store_submissions: 'Store submission',
+  store_verification: 'Verification request',
+  agent_share_requests: 'Agent share',
+  memory_items: 'Corporate Memory',
+  studio_suggestions: 'Studio suggestion',
+  issue_reports: 'Issue report',
+}
+
 const WALLET: KindStyle = { label: 'Agent Wallet', Icon: Wallet }
 const FALLBACK: KindStyle = { label: 'Notification', Icon: Bell }
 const WALLET_PREFIXES = ['access.', 'purchase.', 'wallet.', 'allowance.', 'merchant.']
 
-export function kindStyle(kind: string): KindStyle {
-  if (KINDS[kind]) return KINDS[kind]
+export function kindStyle(kind: string, targetType?: string | null): KindStyle {
+  const known = KINDS[kind]
+  const queueLabel =
+    kind === 'admin_queue' && targetType ? ADMIN_QUEUE_LABELS[targetType] : undefined
+  if (known && queueLabel) return { ...known, label: queueLabel }
+  if (known) return known
   if (WALLET_PREFIXES.some((prefix) => kind.startsWith(prefix))) return WALLET
   return FALLBACK
 }
@@ -67,4 +80,8 @@ export function queueArea(url: string | null | undefined): string {
   }
   const hit = QUEUE_AREAS.find(([prefix]) => path === prefix || path.startsWith(prefix + '/'))
   return hit ? hit[1] : 'Admin queue'
+}
+
+export function kindLabel(item: { kind: string; target_type?: string | null }): string {
+  return kindStyle(item.kind, item.target_type).label
 }

@@ -10,5 +10,4 @@ export function isUnread(item: NotificationItem): boolean {
 
 export interface CellState {
   isNew: (item: NotificationItem) => boolean
-  hideLabel?: (item: NotificationItem) => boolean
 }

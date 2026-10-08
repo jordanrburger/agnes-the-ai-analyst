@@ -63,6 +63,19 @@ def test_config_base_without_env(iso, monkeypatch):
     assert profile.config_base() == iso["home"] / ".config" / "agnes"
 
 
+def test_config_base_empty_env_falls_back_to_default(iso, monkeypatch):
+    monkeypatch.setenv("AGNES_CONFIG_DIR", "")
+    assert profile.config_base() == iso["home"] / ".config" / "agnes"
+    assert profile.profile_config_dir("default", create=True) == iso["home"] / ".config" / "agnes"
+    assert list(iso["work"].iterdir()) == []
+
+
+@pytest.mark.parametrize("value", [".", "rel/agnes"])
+def test_config_base_keeps_explicit_relative_paths(iso, monkeypatch, value):
+    monkeypatch.setenv("AGNES_CONFIG_DIR", value)
+    assert profile.config_base() == Path(value)
+
+
 def test_bootstrap_token_path(iso):
     assert profile.bootstrap_token_path("default") == iso["home"] / ".agnes" / "token"
     assert profile.bootstrap_token_path("acme") == iso["home"] / ".agnes" / "profiles" / "acme" / "token"

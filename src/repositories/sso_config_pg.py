@@ -26,6 +26,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from app.auth.sso_presets import ENTRA, normalize_issuer, preset_of, provider_type_of, uses_issuer
 from app.secrets_vault import decrypt_optional, encrypt_secret
 
 _SINGLETON_ID = "default"
@@ -58,7 +59,7 @@ class SsoConfigPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT provider_type, tenant_id, client_id, display_name, "
+                        "SELECT provider_type, tenant_id, issuer, client_id, display_name, "
                         "       allowed_email_domains, enabled, "
                         "       (client_secret_enc IS NOT NULL) AS has_client_secret, "
                         "       created_at, updated_at, updated_by "
@@ -73,32 +74,36 @@ class SsoConfigPgRepository:
             return None
         out = dict(row)
         out["allowed_email_domains"] = normalize_domains(out["allowed_email_domains"].split(","))
+        out["preset"] = preset_of(out)
         return out
 
     def upsert_config(
         self,
         *,
-        tenant_id: str,
         client_id: str,
         display_name: str,
         allowed_email_domains: Iterable[str],
         enabled: bool,
         updated_by: str | None,
-        provider_type: str = "entra_oidc",
+        preset: str = ENTRA,
+        tenant_id: str | None = None,
+        issuer: str | None = None,
     ) -> None:
         """Insert or update the singleton row. Never touches the stored secret."""
         domains = ",".join(normalize_domains(allowed_email_domains))
+        locator_is_issuer = uses_issuer(preset)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
                     "INSERT INTO sso_config "
-                    "(id, provider_type, tenant_id, client_id, display_name, "
+                    "(id, provider_type, tenant_id, issuer, client_id, display_name, "
                     " allowed_email_domains, enabled, updated_by) "
-                    "VALUES (:id, :provider_type, :tenant_id, :client_id, :display_name, "
+                    "VALUES (:id, :provider_type, :tenant_id, :issuer, :client_id, :display_name, "
                     "        :domains, :enabled, :updated_by) "
                     "ON CONFLICT (id) DO UPDATE SET "
                     "provider_type = EXCLUDED.provider_type, "
                     "tenant_id = EXCLUDED.tenant_id, "
+                    "issuer = EXCLUDED.issuer, "
                     "client_id = EXCLUDED.client_id, "
                     "display_name = EXCLUDED.display_name, "
                     "allowed_email_domains = EXCLUDED.allowed_email_domains, "
@@ -108,8 +113,9 @@ class SsoConfigPgRepository:
                 ),
                 {
                     "id": _SINGLETON_ID,
-                    "provider_type": provider_type,
-                    "tenant_id": tenant_id,
+                    "provider_type": provider_type_of(preset),
+                    "tenant_id": None if locator_is_issuer else (tenant_id or "").strip(),
+                    "issuer": normalize_issuer(issuer) if locator_is_issuer else None,
                     "client_id": client_id,
                     "display_name": display_name,
                     "domains": domains,

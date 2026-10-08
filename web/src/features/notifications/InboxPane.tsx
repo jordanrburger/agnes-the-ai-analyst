@@ -143,7 +143,7 @@ export function InboxPane({
   const frameFailed = framedSrc !== null && unavailable === framedSrc
   const markUnavailable = useCallback(() => setUnavailable(framedSrc), [framedSrc])
   const fullHref = current ?? item?.url ?? null
-  const kind = item ? kindStyle(item.kind) : null
+  const kind = item ? kindStyle(item.kind, item.target_type) : null
   return (
     <section
       id={PANE_ID}

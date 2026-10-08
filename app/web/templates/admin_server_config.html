@@ -223,7 +223,7 @@
     background: var(--border-light, #f9fafb);
     border-bottom: 1px solid var(--border, #e5e7eb);
     display: flex; align-items: center; justify-content: space-between;
-    gap: 12px;
+    flex-wrap: wrap; gap: 12px;
   }
   .cfg-section.is-danger header { background: var(--ds-accent-danger-bg); }
   .cfg-section h3 {
@@ -735,17 +735,18 @@
       <div>
         <h3>External SSO sign-in</h3>
         <div class="section-help">
-          Optional external identity login via a customer-owned Microsoft
-          Entra ID tenant (OIDC). Configured here at runtime — changes apply
+          Optional external identity login through an OpenID Connect provider
+          the customer owns: a Microsoft Entra ID tenant, an Okta org, or any
+          other OIDC issuer. Configured here at runtime — changes apply
           on the next login attempt, no restart. The client secret is stored
           encrypted in the server vault (requires <code>AGNES_VAULT_KEY</code>)
           and is never shown back. The email-domain allowlist is
           <strong>required</strong> and deliberately not inherited from
           <code>auth.allowed_domain</code>: list only domains the external
-          tenant is entitled to assert identities for. Requires the Postgres
-          app-state backend.
-          <details class="cfg-help">
-            <summary>Setup checklist</summary>
+          identity provider is entitled to assert identities for. Requires the
+          Postgres app-state backend.
+          <details class="cfg-help" data-sso-preset="entra">
+            <summary>Setup checklist — Microsoft Entra ID</summary>
             <ol>
               <li>Ask the customer's Entra admin to register a <em>Web</em> app with
                 redirect URI <code>{{ sso_callback_url }}</code> (one per hostname
@@ -767,22 +768,83 @@
                 <code>sso</code> to it too — otherwise no button appears.</li>
             </ol>
           </details>
+          <details class="cfg-help" data-sso-preset="okta" hidden>
+            <summary>Setup checklist — Okta</summary>
+            <ol>
+              <li>Ask the customer's Okta admin to create an app integration of type
+                <em>OIDC - OpenID Connect</em>, <em>Web Application</em>, with the
+                sign-in redirect URI <code>{{ sso_callback_url }}</code> (one per
+                hostname users sign in from), and to assign the app to the people or
+                groups who should reach this instance — Okta refuses everyone else
+                before the sign-in reaches Agnes.</li>
+              <li>Get back the issuer URL (<code>https://&lt;org&gt;.okta.com</code>,
+                or the custom authorization server's issuer such as
+                <code>https://&lt;org&gt;.okta.com/oauth2/default</code>, or the
+                custom domain), the client ID, the client secret and the email domains
+                of the people who will sign in. The sign-in reads the
+                <code>sub</code>, <code>iss</code>, <code>aud</code>,
+                <code>email</code>, <code>email_verified</code> (must be true) and
+                <code>name</code> claims of the ID token; the default
+                <code>openid email profile</code> scopes provide them. The issuer must
+                be a public host, and its discovery document must keep the
+                authorization, token and keys endpoints on that host over https.</li>
+              <li>Save the config here with <em>Enabled</em> off, store the secret,
+                then run <em>Test config</em> (it fetches the discovery document and
+                checks its issuer equals the one entered) and <em>Test sign-in</em>.</li>
+              <li>Enable. If <code>auth.providers</code> pins a list, add
+                <code>sso</code> to it too — otherwise no button appears.</li>
+            </ol>
+          </details>
+          <details class="cfg-help" data-sso-preset="generic" hidden>
+            <summary>Setup checklist — other OpenID Connect provider</summary>
+            <ol>
+              <li>Register a confidential web client (authorization code flow with a
+                client secret) with redirect URI <code>{{ sso_callback_url }}</code>
+                and scopes <code>openid email profile</code>; restrict it to the
+                people who should reach this instance where the provider allows.</li>
+              <li>Get back the issuer URL (the <code>iss</code> value the provider
+                publishes in its discovery document), the client ID, the client
+                secret and the email domains of the people who will sign in. The
+                ID token must carry <code>sub</code>, <code>iss</code>,
+                <code>aud</code>, <code>email</code>, <code>email_verified: true</code>
+                and <code>name</code>. The issuer must be a public host (or one the
+                operator lists in <code>security.ssrf_allowed_hosts</code>), and its
+                discovery document must keep the authorization, token and keys
+                endpoints on that host over https.</li>
+              <li>Save the config here with <em>Enabled</em> off, store the secret,
+                then run <em>Test config</em> and <em>Test sign-in</em>.</li>
+              <li>Enable. If <code>auth.providers</code> pins a list, add
+                <code>sso</code> to it too — otherwise no button appears.</li>
+            </ol>
+          </details>
         </div>
       </div>
     </header>
     <div class="section-body">
       <div id="sso-status" class="cfg-loading">Loading…</div>
       <div class="iw-form-field">
+        <label for="sso-preset">Identity provider</label>
+        <select id="sso-preset">
+          <option value="entra">Microsoft Entra ID</option>
+          <option value="okta">Okta</option>
+          <option value="generic">Other OpenID Connect provider</option>
+        </select>
+      </div>
+      <div class="iw-form-field" data-sso-preset="entra">
         <label for="sso-tenant-id">Directory (tenant) ID</label>
         <input type="text" id="sso-tenant-id" placeholder="GUID or verified domain (e.g. fabrikam.onmicrosoft.com)" autocomplete="off">
+      </div>
+      <div class="iw-form-field" data-sso-preset="okta generic" hidden>
+        <label for="sso-issuer">Issuer URL</label>
+        <input type="text" id="sso-issuer" placeholder="https://example.okta.com or https://example.okta.com/oauth2/default" autocomplete="off">
       </div>
       <div class="iw-form-field">
         <label for="sso-client-id">Application (client) ID</label>
         <input type="text" id="sso-client-id" autocomplete="off">
       </div>
       <div class="iw-form-field">
-        <label for="sso-display-name">Button label</label>
-        <input type="text" id="sso-display-name" placeholder='Shown on the login page as "Sign in with …"' autocomplete="off">
+        <label for="sso-display-name">Provider name</label>
+        <input type="text" id="sso-display-name" placeholder='The name only, e.g. Okta — shown on the login page as “Sign in with <name>”' autocomplete="off">
       </div>
       <div class="iw-form-field">
         <label for="sso-domains">Allowed email domains (comma-separated)</label>
@@ -794,6 +856,10 @@
       </div>
       <div class="iw-form-field">
         <label><input type="checkbox" id="sso-enabled"> Enabled — offer the button on the login page</label>
+      </div>
+      <div class="iw-form-field">
+        <label>What the identity provider's admin registers</label>
+        <div id="sso-registration" class="section-help">Loading…</div>
       </div>
     </div>
     <div class="section-actions">
@@ -1163,7 +1229,7 @@ const SECTION_META = {
   },
   query: {
     title: "Queries",
-    help: "max_sql_bytes: the largest SQL text, in bytes, that /api/query, /api/query/hybrid, /api/v2/scan and an access-policy body accept. Longer text is refused with 413 sql_too_long before it is parsed. Default 1048576 (1 MiB). Read on every request, so a save applies without a restart.",
+    help: "max_sql_bytes: the largest SQL text, in bytes, that /api/query, /api/query/hybrid, /api/v2/scan and an access-policy body accept. Longer text is refused with 413 sql_too_long before it is parsed. Default 1048576 (1 MiB). Read on every request, so a save applies without a restart. max_inspected_sql_bytes: the largest SQL text, in bytes, that is checked against access rules by parsing it; longer statements are refused with 413 sql_too_long_to_inspect. Default 262144 (256 KiB). Read on every request.",
   },
   retention: {
     title: "Retention",
@@ -3910,13 +3976,17 @@ async function ssoLoad() {
       ssoBadge(s.has_client_secret, "secret stored", "secret missing"),
       ssoBadge(s.vault_key_configured, "vault key OK", "AGNES_VAULT_KEY missing", "badge--danger"),
     ].join(" ");
+    ssoRegistrations = s.idp_registration || {};
     if (s.configured) {
+      document.getElementById("sso-preset").value = s.preset || "entra";
       document.getElementById("sso-tenant-id").value = s.tenant_id || "";
+      document.getElementById("sso-issuer").value = s.issuer || "";
       document.getElementById("sso-client-id").value = s.client_id || "";
       document.getElementById("sso-display-name").value = s.display_name || "";
       document.getElementById("sso-domains").value = (s.allowed_email_domains || []).join(", ");
       document.getElementById("sso-enabled").checked = !!s.enabled;
     }
+    ssoPresetChanged();
     /* Test sign-in starts a REAL sign-in against the stored config, so it has
        to be genuinely unreachable when there is no config to test. It is an
        <a>, not a <button>: `disabled` does nothing to an anchor, and the
@@ -3957,9 +4027,33 @@ async function ssoLoad() {
   }
 }
 
+let ssoRegistrations = {};
+
+function ssoPresetChanged() {
+  const preset = document.getElementById("sso-preset").value || "entra";
+  document.querySelectorAll("#sso-section [data-sso-preset]").forEach((n) => {
+    n.hidden = !n.getAttribute("data-sso-preset").split(" ").includes(preset);
+  });
+  const reg = ssoRegistrations[preset];
+  const out = document.getElementById("sso-registration");
+  if (!reg) {
+    out.textContent = "—";
+    return;
+  }
+  out.innerHTML = [
+    "<div><strong>" + escHtml(reg.label) + "</strong> — " + escHtml(reg.app_type) + "</div>",
+    "<div>Redirect URI: <code>" + escHtml(reg.redirect_uri) + "</code></div>",
+    "<div>Scopes: <code>" + escHtml(reg.scopes) + "</code></div>",
+    "<div>Claims read: <code>" + escHtml((reg.required_claims || []).join(", ")) + "</code></div>",
+    "<div>" + escHtml(reg.assignment) + "</div>",
+  ].join("");
+}
+
 function ssoConfigBody(enabled) {
   return {
-    tenant_id: document.getElementById("sso-tenant-id").value.trim(),
+    preset: document.getElementById("sso-preset").value || "entra",
+    tenant_id: document.getElementById("sso-tenant-id").value.trim() || null,
+    issuer: document.getElementById("sso-issuer").value.trim() || null,
     client_id: document.getElementById("sso-client-id").value.trim(),
     display_name: document.getElementById("sso-display-name").value.trim(),
     allowed_email_domains: document.getElementById("sso-domains").value
@@ -4048,7 +4142,7 @@ async function ssoTestConfig(btn) {
     }
     const s = await r.json();
     out.innerHTML = s.ok
-      ? '<span class="badge badge--success">reachable</span> issuer: <code>' + escHtml(s.issuer || "?") + "</code>"
+      ? '<span class="badge badge--success">reachable</span> ' + escHtml(s.preset || "entra") + " issuer: <code>" + escHtml(s.issuer || "?") + "</code>"
       : '<span class="badge badge--danger">failed</span> ' + escHtml(s.error || "unknown error");
   } catch (e) {
     out.innerHTML = '<span class="badge badge--danger">failed</span> ' + escHtml(e.message);
@@ -4075,6 +4169,7 @@ async function ssoDelete(btn, path, confirmText, doneText) {
   }
 }
 
+document.getElementById("sso-preset").addEventListener("change", ssoPresetChanged);
 document.getElementById("sso-save-btn").addEventListener("click", (e) => ssoSave(e.currentTarget));
 document.getElementById("sso-test-btn").addEventListener("click", (e) => ssoTestConfig(e.currentTarget));
 document.getElementById("sso-clear-secret-btn").addEventListener("click", (e) =>

@@ -13,6 +13,7 @@ import pytest
 
 from src.source_access.refusals import SourceAccessRefusal
 from tests.helpers.bigquery_mode import set_bigquery_connection_mode
+from tests.helpers.analytics_catalog import GateCatalog
 
 PROJECT_ENV = "AGNES_E2E_BQ_SANDBOX_PROJECT"
 LOCATION_ENV = "AGNES_E2E_BQ_SANDBOX_LOCATION"
@@ -232,7 +233,7 @@ def _prepare_sandbox(monkeypatch, project: str, tokens: dict[str, str]) -> Simpl
     monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
     monkeypatch.setattr(sa_bq, "get_bq_access", lambda: service)
     monkeypatch.setattr(sa_bq, "_default_location", lambda: os.environ.get(LOCATION_ENV) or DEFAULT_LOCATION)
-    monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: analytics, raising=False)
+    monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(analytics), raising=False)
     monkeypatch.setattr(credentials, "_repo", lambda: store)
     credentials.reset_for_tests()
     _register_tables()

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { NotificationItem } from './api'
 import { activityAt, DAY_GROUPS, dayGroup } from './format'
-import { kindStyle } from './kinds'
+import { kindLabel } from './kinds'
 import type { InboxGroup } from './InboxList'
 
 export type InboxOrdering = 'newest' | 'oldest'
@@ -111,13 +111,13 @@ export function groupRows(
   if (display.grouping === 'type') {
     const labels: string[] = []
     sorted.forEach((item) => {
-      const label = kindStyle(item.kind).label
+      const label = kindLabel(item)
       if (!labels.includes(label)) labels.push(label)
     })
     return labels.map((label) => ({
       key: label,
       label,
-      rows: sorted.filter((item) => kindStyle(item.kind).label === label),
+      rows: sorted.filter((item) => kindLabel(item) === label),
     }))
   }
   return [{ key: 'all', label: null, rows: sorted }]

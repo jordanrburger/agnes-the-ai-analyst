@@ -49,6 +49,7 @@ def _brokered_identity() -> dict:
         "brokered": True,
         "account_id": body.get("account_id"),
         "instance_id": (body.get("instance") or {}).get("id"),
+        "conversations": body.get("conversations"),
     }
 
 
@@ -69,7 +70,17 @@ def _identity_for_status() -> dict:
         "signed_in": bool(auth.get("signed_in")),
         "brokered": bool(auth.get("brokered")),
         "refusal": auth.get("refusal"),
+        "conversations": _conversation_slots(auth.get("conversations")),
     }
+
+
+def _conversation_slots(raw: object) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    running, limit = raw.get("running"), raw.get("limit")
+    if not isinstance(running, int) or not isinstance(limit, int):
+        return None
+    return {"running": running, "limit": limit}
 
 
 @status_app.callback(invoke_without_command=True)
@@ -147,6 +158,9 @@ def status(
         typer.echo("Signed in : no   (this chat session's credential expired; start a new session)")
     elif not signed_in:
         typer.echo("Signed in : no   (run: agnes auth login)")
+    slots = identity.get("conversations")
+    if slots is not None:
+        typer.echo(f"Conversations: {slots['running']}/{slots['limit']} running (your limit on this instance)")
     typer.echo(f"Initialized: {'yes' if initialized else 'no'}")
     if unregistered_count:
         # Two numbers, deliberately not summed: `queryable` is what

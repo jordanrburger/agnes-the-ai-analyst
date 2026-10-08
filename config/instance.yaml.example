@@ -312,7 +312,6 @@ auth:
 
 # --- MCP sources (optional) ---
 # mcp:
-#   oauth_redirect_uri_allowlist: null
 #   # Require an MCP source's own `url` to be https to a public, resolvable
 #   # address — the same bar its OAuth endpoints are held to. Every forward to
 #   # an http/sse source dials this url with a user credential attached, so it
@@ -1131,8 +1130,8 @@ ai:
 #   # out of scope for #1971's detection-observability/routing work.
 #   review_period_months: 6
 #
-#   # Keep one Notifications item for every admin while Corporate Memory
-#   # items wait for review
+#   # Send every admin a Notifications item for each new Corporate Memory
+#   # item that waits for review
 #   notify_on_new_items: true
 #
 #   # --- V1 Context Engineering ---
