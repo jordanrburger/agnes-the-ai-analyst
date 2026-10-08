@@ -237,12 +237,12 @@ conversation unconsumed, so the next run picks it up and skips what was
 already recorded.
 
 A model error that is the account's, not the request's — rejected credentials,
-an exhausted budget, a model that does not exist for the configured provider,
-or a request the provider will not serve — fails the job instead of being
-papered over: the current conversation and everything after it stay
-unconsumed, so the signals are still there once the configuration is fixed. A
-reply the model refused or that could not be parsed falls back to a reviewable
-`create` built from the signal. Any other failure inside one conversation is
+an exhausted budget, or a model that does not exist for the configured
+provider — fails the job instead of being papered over: the current
+conversation and everything after it stay unconsumed, so the signals are still
+there once the configuration is fixed. A reply the model refused or that could not be parsed falls back to a reviewable
+`create` built from the signal. A request the provider rejects, and any other
+failure inside one conversation, writes nothing for that lesson: it is
 logged, counted in the run's `failed_conversations`, and that conversation is
 left unconsumed for the next run while the run moves on to the next one, so a
 single bad conversation cannot hold up the queue.

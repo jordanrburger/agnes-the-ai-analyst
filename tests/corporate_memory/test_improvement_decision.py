@@ -9,7 +9,7 @@ from connectors.llm.exceptions import (
     LLMRefusalError,
     LLMUnsupportedError,
 )
-from src.corporate_memory.improvement_decision import decide_signal, parse_decision
+from src.corporate_memory.improvement_decision import ACCOUNT_LEVEL_LLM_ERRORS, decide_signal, parse_decision
 from src.corporate_memory.improvement_prompt import build_decision_prompt, system_prompt
 from src.corporate_memory.retrieval import Candidate
 
@@ -154,11 +154,18 @@ def test_a_per_call_error_falls_back_to_create(error):
         LLMAuthError("revoked"),
         LLMQuotaExhaustedError("spent"),
         LLMModelNotFoundError("gone"),
-        LLMUnsupportedError("no structured output"),
     ],
 )
 def test_an_account_level_error_propagates(error):
+    assert isinstance(error, ACCOUNT_LEVEL_LLM_ERRORS)
     with pytest.raises(type(error)):
+        decide_signal(SIGNAL, RANKED, DOMAINS, Fake(error))
+
+
+def test_a_rejected_request_propagates_without_a_fallback_and_is_not_account_level():
+    error = LLMUnsupportedError("request rejected by the provider")
+    assert not isinstance(error, ACCOUNT_LEVEL_LLM_ERRORS)
+    with pytest.raises(LLMUnsupportedError):
         decide_signal(SIGNAL, RANKED, DOMAINS, Fake(error))
 
 

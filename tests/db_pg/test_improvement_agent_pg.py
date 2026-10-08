@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from connectors.llm.exceptions import LLMAuthError, LLMRateLimitError
+from connectors.llm.exceptions import LLMAuthError, LLMRateLimitError, LLMUnsupportedError
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
 pytestmark = pytest.mark.pg
@@ -446,3 +446,17 @@ def test_the_run_reports_whether_retrieval_used_embeddings(store):
     signals, _, _ = store
     _capture(signals, "c1", [])
     assert _run(Scripted())["uses_embeddings"] is False
+
+
+def test_a_provider_rejected_request_fails_only_its_conversation(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0)])
+    _capture(signals, "c2", [_signal(0, statement="The fiscal year starts in July.")])
+    extractor = Scripted(
+        LLMUnsupportedError("request rejected by the provider"), _create("The fiscal year starts in July.")
+    )
+    stats = _run(extractor)
+    assert (stats["failed_conversations"], stats["fallbacks"], stats["created"]) == (1, 0, 1)
+    assert [c["thread_id"] for c in _unconsumed(signals)] == ["c1"]
+    [proposal] = proposals.list()
+    assert proposals.get(proposal["id"])["evidence"][0]["thread_id"] == "c2"

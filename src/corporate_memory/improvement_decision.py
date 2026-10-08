@@ -10,7 +10,6 @@ from connectors.llm.exceptions import (
     LLMModelNotFoundError,
     LLMQuotaExhaustedError,
     LLMRefusalError,
-    LLMUnsupportedError,
 )
 from src.anonymization import redact_contact_details
 from src.corporate_memory.improvement_prompt import (
@@ -28,7 +27,7 @@ MAX_TITLE_CHARS = 120
 MAX_STATEMENT_CHARS = 1000
 _ITEM_ACTIONS = frozenset({"update", "retire", "resolve_conflict"})
 _ID_KIND_PREFIXES = ("item ", "proposal ")
-ACCOUNT_LEVEL_LLM_ERRORS = (LLMAuthError, LLMQuotaExhaustedError, LLMModelNotFoundError, LLMUnsupportedError)
+ACCOUNT_LEVEL_LLM_ERRORS = (LLMAuthError, LLMQuotaExhaustedError, LLMModelNotFoundError)
 PER_CALL_LLM_ERRORS = (LLMFormatError, LLMRefusalError)
 
 
