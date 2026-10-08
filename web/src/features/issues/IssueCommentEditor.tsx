@@ -48,6 +48,7 @@ export function IssueCommentEditor({
           onSave={onSubmit}
           placeholder={placeholder}
           showToolbar
+          className={`tw:rounded-md tw:border tw:border-solid ${over ? 'tw:border-destructive' : 'tw:border-input'}`}
           minRows={3}
         />
       </div>
