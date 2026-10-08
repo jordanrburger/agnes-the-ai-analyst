@@ -432,7 +432,7 @@ def brand_css_overrides() -> dict[str, str]:
 # tokens.ts moves them off `:root` onto these two elements at build time. Mirrored
 # here — and pinned from both sides by tests — because the operator's tokens have
 # to outrank them, which needs knowing what they are.
-SPA_DESIGN_TOKEN_SELECTOR: Final = "#agnes-spa, .tailwindcss-preflight"
+SPA_DESIGN_TOKEN_SELECTOR: Final = "#agnes-spa, .tailwindcss-preflight, body > [role=toolbar]"
 
 # The same two elements, each compound doubled: `#agnes-spa#agnes-spa` matches
 # exactly what `#agnes-spa` matches, at twice the specificity. The bundle's

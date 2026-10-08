@@ -382,7 +382,7 @@ def test_spa_token_selector_outranks_the_design_systems_own_scope():
     compound is doubled to settle it by weight, wherever the tags end up."""
     mine = [c.strip() for c in branding.SPA_TOKEN_SELECTOR.split(",")]
     theirs = [c.strip() for c in branding.SPA_DESIGN_TOKEN_SELECTOR.split(",")]
-    assert theirs == ["#agnes-spa", ".tailwindcss-preflight"]
+    assert theirs == ["#agnes-spa", ".tailwindcss-preflight", "body > [role=toolbar]"]
     mount, mount_components, portal, portal_components = mine
     assert _specificity(mount) > _specificity("#agnes-spa")
     assert _specificity(portal) > _specificity(".tailwindcss-preflight")  # the portal div carries both
