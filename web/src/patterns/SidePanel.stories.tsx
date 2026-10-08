@@ -109,7 +109,7 @@ export const HostedInAPane: Story = {
     await expect(
       await within(canvasElement).findByRole('dialog', { name: samplePackage.name }),
     ).toBeVisible()
-  }    await expect(
+    await expect(
       within(canvasElement).getByRole('button', { name: 'Back to the list' }),
     ).toBeVisible()
   },
