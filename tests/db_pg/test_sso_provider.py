@@ -643,18 +643,21 @@ def test_callback_error_paths(sso_pg, monkeypatch):
         assert "access_token" not in r.headers.get("set-cookie", "")
 
 
-def test_callback_oauth_error_redirects_and_logs_repr(sso_pg, monkeypatch, caplog):
+def test_callback_oauth_error_redirects_and_logs_type_only(sso_pg, monkeypatch, caplog):
+    from authlib.integrations.base_client.errors import OAuthError
+
     client, _ = sso_pg
     with caplog.at_level(logging.ERROR):
         _, r = _run_flow(
             client,
             monkeypatch,
             userinfo=None,
-            exchange_error=RuntimeError("bad\r\nstate"),
+            exchange_error=OAuthError(error="bad\r\nstate", description="forged line"),
         )
     assert r.headers["location"] == "/login?error=sso_oauth_failed"
     joined = " ".join(rec.getMessage() for rec in caplog.records)
-    assert "\\r\\n" in joined  # %r escapes attacker-controlled newlines
+    assert "OAuthError" in joined
+    assert "forged line" not in joined and "bad" not in joined
 
 
 def test_callback_deactivated_user(sso_pg, monkeypatch, pg_engine):

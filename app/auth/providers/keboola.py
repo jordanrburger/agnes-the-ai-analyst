@@ -10,6 +10,7 @@ boundary, so the allowed_domain filter is deliberately NOT applied here.
 
 import logging
 
+from authlib.integrations.base_client.errors import OAuthError
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
@@ -134,6 +135,9 @@ async def keboola_callback(request: Request):
         # which must not run on the single event loop (Tier-1 convention).
         await run_in_threadpool(_validate_url_not_private, kv.oauth_host(), "auth.keboola.oauth_host")
         token = await _oauth_client().authorize_access_token(request)
+    except OAuthError as exc:
+        logger.error("Keboola OAuth token exchange failed: %s", type(exc).__name__)
+        return RedirectResponse(url="/login?error=keboola_oauth_failed", status_code=302)
     except Exception:
         logger.exception("Keboola OAuth token exchange failed")
         return RedirectResponse(url="/login?error=keboola_oauth_failed", status_code=302)

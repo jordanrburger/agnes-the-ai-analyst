@@ -13,6 +13,7 @@ import os
 import logging
 from urllib.parse import quote
 
+from authlib.integrations.base_client.errors import OAuthError
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
@@ -252,6 +253,9 @@ async def google_callback(request: Request):
         )
         return response
 
-    except Exception as e:
+    except OAuthError as e:
         logger.error("Google OAuth error: %s", type(e).__name__)
+        return RedirectResponse(url="/login?error=oauth_failed")
+    except Exception:
+        logger.exception("Google OAuth callback failed")
         return RedirectResponse(url="/login?error=oauth_failed")

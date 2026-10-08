@@ -59,6 +59,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from authlib.integrations.base_client.errors import OAuthError
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -692,13 +693,11 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         # problem, not an OAuth failure — let the app-wide typed-501 handler
         # answer instead of mislabeling it below.
         raise
-    except Exception as e:
-        # %r, not f-string: authlib raises OAuthError built verbatim from the
-        # `error`/`error_description` QUERY PARAMS, and it does so BEFORE
-        # state validation — so any unauthenticated caller can put arbitrary
-        # text (CRLF included) on this line. repr() escapes the newlines; the
-        # slice caps the flood.
-        logger.error("SSO OAuth error: %r", str(e)[:500])
+    except OAuthError as e:
+        logger.error("SSO OAuth error: %s", type(e).__name__)
+        return RedirectResponse(url="/login?error=sso_oauth_failed")
+    except Exception:
+        logger.exception("SSO OAuth callback failed")
         return RedirectResponse(url="/login?error=sso_oauth_failed")
 
 

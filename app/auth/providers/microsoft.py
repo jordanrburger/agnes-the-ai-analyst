@@ -34,6 +34,7 @@ import os
 import logging
 from urllib.parse import quote
 
+from authlib.integrations.base_client.errors import OAuthError
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
@@ -384,11 +385,9 @@ async def microsoft_callback(request: Request):
         )
         return response
 
-    except Exception as e:
-        # %r, not f-string: authlib raises OAuthError built verbatim from the
-        # `error`/`error_description` QUERY PARAMS, and it does so BEFORE state
-        # validation — so any unauthenticated caller can put arbitrary text
-        # (CRLF included) on this line. repr() escapes the newlines; the slice
-        # caps the flood.
-        logger.error("Microsoft OAuth error: %r", str(e)[:500])
+    except OAuthError as e:
+        logger.error("Microsoft OAuth error: %s", type(e).__name__)
+        return RedirectResponse(url="/login?error=microsoft_oauth_failed")
+    except Exception:
+        logger.exception("Microsoft OAuth callback failed")
         return RedirectResponse(url="/login?error=microsoft_oauth_failed")
