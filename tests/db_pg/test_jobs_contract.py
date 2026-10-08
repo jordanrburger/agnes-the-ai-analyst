@@ -734,6 +734,18 @@ def test_reap_exhausted_finalizes_stuck_running_job_at_max_attempts(repo):
     assert row["error"] == "lease expired after max attempts"
 
 
+def test_reap_exhausted_accepts_an_in_transaction_hook_and_returns_the_reaped_rows(repo):
+    job = repo.enqueue("stuck", {"agent_id": "agent-1"}, max_attempts=1)
+    repo.claim_next(kinds=["stuck"], worker_id="w1", lease_seconds=-5)
+    seen: list[str] = []
+
+    reaped = repo.reap_exhausted(on_reaped=lambda conn, rows: seen.extend(r["id"] for r in rows))
+
+    assert [r["id"] for r in reaped] == [job["id"]]
+    assert seen in ([job["id"]], [])
+    assert repo.get(job["id"])["status"] == "failed"
+
+
 def test_a_fresh_agent_response_whose_worker_was_lost_is_reaped_not_resent(repo):
     from app.worker.registry import job_max_attempts
 
