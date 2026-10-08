@@ -472,6 +472,69 @@ Turning it off again returns to version 1 and re-analyzes nothing: rows
 already at version 2 count as current. An instance that never turns it on
 keeps the version 1 prompt and pays for no re-analysis.
 
+### Voice calls to agents
+
+People call an agent from its card on `/agents` or by dialling the agent's
+phone number; Google Gemini Live speaks for the agent and Twilio carries phone
+calls. User guide: `app/user_docs/voice-calls.md`. Postgres-only: on the
+DuckDB app-state backend every voice and phone-number route answers
+`501 requires_postgres_backend`. Every key is in the `voice` section of
+`/admin/server-config` and is read when a call starts, so a save needs no
+restart; a running call keeps the settings it started with.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| On/off (the `voice_calls` switch) | `voice.enabled` | `false` | `voice_config()` |
+| Speech provider (only `gemini`) | `voice.provider` | `gemini` | `voice_config()` |
+| Gemini Live model and API version | `voice.model`, `voice.api_version` | `gemini-3.1-flash-live-preview`, `v1alpha` | `voice_config()` |
+| Concurrent calls, whole instance / per agent | `voice.max_concurrent_calls`, `voice.agent_max_concurrent_calls` | `20`, `10` | `voice_config()` |
+| Longest call (minutes; a spoken warning two minutes before) | `voice.max_call_minutes` | `20` | `voice_config()` |
+| Minutes per agent per month / per person per day | `voice.agent_monthly_minutes`, `voice.user_daily_minutes` | `600`, `60` | `voice_config()` |
+| Voice an agent speaks with unless its owner picks one | `voice.default_voice` | `Kore` | `voice_config()` |
+| Number Phone Enrolment calls come from (E.164, a number on the Twilio account) | `voice.enrolment_from_number` | empty (enrolment answers `503 voice_enrolment_not_configured`) | `voice_config()` |
+| Seconds to wait for Gemini to accept a call | `voice.connect_timeout_s` | `5` | `voice_config()` |
+| Seconds a stopping process lets running calls finish | `voice.drain_timeout_s` | `120` | `voice_config()` |
+
+A person has one call at a time. A call is admitted only with at least two
+minutes left under every cap; otherwise the caller hears the line is busy.
+
+**Secrets.** Three vault rows, never `instance.yaml` or an environment
+variable: `voice/gemini_api_key`, `voice/twilio_account_sid`,
+`voice/twilio_auth_token`. Set them with
+`agnes admin voice-secret set gemini_api_key|twilio_account_sid|twilio_auth_token`
+(the value comes from a hidden prompt), check them with
+`agnes admin voice-secret status`, or use `PUT /api/admin/voice-secrets/{name}`.
+They are read on every call, so a rotation applies to the next call. With
+`voice.enabled` on and no Gemini key, the Call button is hidden and the API
+answers `503 voice_not_configured`; without the Twilio pair, browser calls
+work and phone calls and Phone Enrolment do not.
+
+**Giving an agent a phone number.**
+
+1. Buy a voice-capable number in the Twilio account whose SID and auth token
+   are in the vault. Local numbers in some countries need a regulatory bundle
+   approved by Twilio first.
+2. In the number's voice configuration, set *A call comes in* to webhook
+   `<public-url>/api/voice/twilio/incoming` (HTTP `POST`) and the *Call status
+   changes* callback to `<public-url>/api/voice/twilio/status` (`POST`).
+3. The agent's owner (or an admin) enters the number in E.164 form in the
+   agent's **Voice calls** settings on `/agents`, or with
+   `PUT /api/v1/agents/{agent_id}/voice-settings`. One number reaches one
+   agent.
+4. For Phone Enrolment, set `voice.enrolment_from_number` to a number on the
+   same account (it may be one of the agents' numbers).
+
+`<public-url>` must be exactly the origin Agnes believes is its own:
+`AGNES_BASE_URL`, then `SERVER_URL` (see
+[Public origin & data-rails URLs](#public-origin--data-rails-urls)), or, when
+neither is set, the host the request arrived on. Twilio signs every request
+over the full URL it called, and Agnes recomputes that signature over its
+own public origin; a scheme, host or port that differs (an `http://` behind a
+TLS proxy, an alternate hostname) fails the check and every call is refused
+with `403`. The media stream is opened back to the same origin over `wss://`,
+so the ingress must keep a WebSocket open for longer than
+`voice.max_call_minutes`.
+
 ---
 
 ## Annotated `instance.yaml` examples

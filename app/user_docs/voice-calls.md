@@ -1,0 +1,134 @@
+---
+title: Calling an agent
+summary: Talk to an agent out loud, from its card in the browser or by dialling its phone number, and find the transcript in your chats afterwards.
+section: Building with Agnes
+order: 15
+requires: voice_calls
+---
+
+## What it is
+
+You can talk to an agent the way you would call a colleague: from the
+agent's card on [Agents](/agents) in your browser, or by dialling the phone
+number the agent's owner gave it. The agent picks up, says that it is an AI
+assistant, and holds a spoken conversation in Czech or English. When you hang
+up, the transcript and a short summary appear in your chat list, and you can
+carry on in text from there.
+
+In a call the agent speaks with the same instructions it follows in chat, but
+it cannot look up data, run queries or use tools. Ask it to reason with you,
+not to fetch numbers.
+
+This feature is **experimental** and needs a Postgres-backed {{ brand }}
+instance. An admin turns it on and sets it up; an agent's owner then decides
+whether that agent takes calls.
+
+## Calling from the browser
+
+1. Open [Agents](/agents) and choose **Call** on the agent's card. The button
+   appears only on agents that take calls.
+2. The first time, your browser asks for the microphone. Allow it.
+3. You hear it ring, then the agent picks up and greets you.
+4. Talk normally. You can interrupt the agent while it speaks; it stops and
+   listens. **Mute** silences your microphone; **Hang up** ends the call.
+
+A browser call lives in the page you started it from. Reloading or closing
+that page ends the call.
+
+## Calling by phone
+
+Dial the agent's phone number (ask its owner for it). {{ brand }} recognises
+you by the number you call from, so there is nothing to type, which makes it
+work hands-free, for example from a car. Before your first phone call,
+register your number (below). A call from a number nobody has registered
+hears how to register and then ends.
+
+If you have the agents page open while you are on a phone call, it shows the
+call as it happens, and still does after a reload.
+
+## Registering your phone number
+
+1. Open your [profile](/me/profile) and find **Phone numbers**.
+2. Enter your number in international format, starting with `+` and the
+   country code, and choose **Verify by call**.
+3. {{ brand }} calls that number and reads a six-digit code twice. Type the
+   code into **Verification code** and choose **Confirm** within 10 minutes.
+
+A few rules keep this safe:
+
+- Five wrong codes cancel the verification; request a new call.
+- You can request at most three verification calls a day.
+- A number belongs to one person. If someone else has already registered it,
+  you are told so.
+- **Remove** next to a number stops calls from it reaching agents as you at
+  once.
+
+## After the call
+
+Your chat list gets a conversation named after the agent and the call
+length, for example "Call with Planning coach · 8 min". It holds the
+transcript and, a little later, a summary of up to five lines. Send a message
+there to continue with the agent in text.
+
+## Limits
+
+Your admin sets how long a call may last and how many minutes a day you and
+each agent may use. When a call nears its end, the agent says so and then
+says goodbye. When too many calls are running, or the minutes are used up, you
+are told the line is busy; try again later.
+
+## Privacy
+
+- **A call is yours alone.** Only you see that you are on a call, and only
+  you get the transcript and the summary. The agent's owner sees how many
+  calls the agent had and how many minutes they took, never who called or
+  what was said.
+- **No audio recording.** {{ brand }} keeps the text of what was said, not
+  the sound.
+- **Where the audio goes.** Your voice is sent to the speech model your
+  instance uses; a phone call also passes through the telephone carrier.
+- **What is logged.** Like other actions, a call leaves an audit record: who
+  called which agent, when, how long, and for a phone call the number it came
+  from. The content of the call is not in it.
+
+See [Privacy and your data](/documentation/privacy-and-your-data) for how
+chats are kept in general.
+
+## A call you did not make
+
+Because a phone call is recognised by its calling number, a call can be made
+to look as if it came from your number. Your [profile](/me/profile) lists
+**Recent phone calls** from your numbers. If one of them was not you, choose
+**I did not make this call**: its transcript and chat are deleted and the
+report is recorded for your admin.
+
+## Instructions from an artifact
+
+An agent's owner can make the agent follow an artifact instead of the
+instructions typed into the agent: in the agent's settings, choose **From an
+artifact** under **Instructions from artifact**. The agent then follows the
+artifact's latest version in chat and in calls, and each call keeps the
+version it started with. The agent's settings list the artifact's Editors,
+because they are the people who can change how the agent behaves.
+
+To use such an agent, in a call or in chat, you need to be able to read that
+artifact yourself. If you cannot, you are told you do not have access to the
+agent's instructions, without the artifact being named. If the artifact is
+deleted or the agent can no longer read it, the agent stops taking calls and
+says its instructions are unavailable in chat, until the owner fixes it.
+
+## For agent owners
+
+In the agent's settings, **Voice calls** turns calls on or off for that
+agent, picks its voice and language, and sets the phone number that reaches
+it. The number has to be one your admin has set up with the telephone
+carrier, and one number reaches one agent. The same place shows how many
+calls the agent had this month and how many minutes they used.
+
+## Tips
+
+- Say what you want in the first sentence, as you would on a real call.
+- On a speakerphone or a laptop's speakers, use headphones if the agent
+  keeps stopping: it may be hearing itself.
+- To pick up where a call left off, open its conversation in your chat list
+  and type.
