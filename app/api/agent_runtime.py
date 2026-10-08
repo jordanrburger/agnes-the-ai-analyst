@@ -142,6 +142,17 @@ JOB_KIND = "agent_response"
 #: instead of a raw string for `GET /api/v1/jobs/{id}`.
 _CONCURRENCY_CAP_ERROR_PREFIX = "concurrency_cap: "
 
+
+def concurrency_cap_detail(exc: ConcurrencyCapHit) -> dict[str, Any]:
+    return {
+        "code": "concurrency_cap",
+        "hint": str(exc),
+        "open": exc.active,
+        "cap": exc.cap,
+        "sessions": list(exc.session_ids),
+    }
+
+
 #: Duplicated (not imported) from
 #: `app/worker/kinds.py::SCHEMA_VALIDATION_ERROR_PREFIX` — same rationale as
 #: `_CONCURRENCY_CAP_ERROR_PREFIX` above. The remainder of the string (after
@@ -888,7 +899,7 @@ async def _create_agent_response_impl(
                 # underlying condition — this router's own `detail.code`
                 # envelope shape (every other error here uses `code`, not
                 # `chat.py`'s `kind`).
-                raise HTTPException(status_code=429, detail={"code": "concurrency_cap", "hint": str(exc)}) from exc
+                raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
 
             if run_result["timed_out"] and not (run_result["answer"] and run_result.get("turn_ended")):
                 # Genuine timeout with nothing usable collected yet. The turn
