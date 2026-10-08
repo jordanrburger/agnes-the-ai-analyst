@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -37,6 +38,7 @@ _CHUNK = 64 * 1024  # 64 KiB read chunks
 _STALE_PART_SECONDS = 24 * 60 * 60
 _SWEEP_INTERVAL_SECONDS = 60 * 60
 _last_sweep: dict[Path, float] = {}
+_sweep_lock = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -63,7 +65,8 @@ def _new_tmp_path(directory: Path) -> Path:
 
 def _sweep_stale_parts(directory: Path) -> None:
     now = time.monotonic()
-    last = _last_sweep.get(directory)
+    with _sweep_lock:
+        last = _last_sweep.get(directory)
     if last is not None and now - last < _SWEEP_INTERVAL_SECONDS:
         return
     cutoff = time.time() - _STALE_PART_SECONDS
@@ -78,9 +81,10 @@ def _sweep_stale_parts(directory: Path) -> None:
                 part.unlink(missing_ok=True)
         except OSError as exc:
             logger.warning("could not sweep stale part file: %s", type(exc).__name__)
-    for seen in [d for d, t in _last_sweep.items() if now - t >= _SWEEP_INTERVAL_SECONDS]:
-        del _last_sweep[seen]
-    _last_sweep[directory] = now
+    with _sweep_lock:
+        for seen in [d for d, t in _last_sweep.items() if now - t >= _SWEEP_INTERVAL_SECONDS]:
+            _last_sweep.pop(seen, None)
+        _last_sweep[directory] = now
 
 
 def _write_chunk(fh, sha, chunk: bytes) -> None:
