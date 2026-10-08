@@ -31,13 +31,13 @@ import { Button } from '@keboola/design'
 import { Inbox as InboxIcon } from '@keboola/design/icons'
 import { failureText } from '../user-memory/format'
 import { notificationsApi, type NotificationItem, type NotificationPage } from './api'
-import { isHandled, isUnread, type CellState } from './state'
+import { isHandled, type CellState } from './state'
 import { InboxList } from './InboxList'
 import { RowMenu, RowSheet } from './RowMenu'
 import { itemLink, UNDO_MS, type RowActions, type RowMenuTarget } from './rowActions'
 import { InboxToolbar } from './InboxToolbar'
 import { groupRows, useInboxDisplay } from './display'
-import { cappedCount } from './format'
+import { activityAt, cappedCount } from './format'
 import { InboxPane } from './InboxPane'
 import { paneContent, type PaneRoute } from './paneContent'
 import { typesOf, withTypes, type InboxSearch, type InboxTab } from './inboxSearch'
@@ -56,6 +56,7 @@ const UPDATES = ['notifications', 'updates'] as const
 const COUNTS = ['notifications', 'counts'] as const
 const INBOX_MUTATION = ['inbox'] as const
 const REFRESH_MS = 60_000
+export const inboxTiming = { staleMs: 3_000 }
 const TYPE_FACET: Facet<NotificationItem> = {
   key: 'type',
   label: 'Type',
@@ -108,10 +109,6 @@ function failedText(error: Error): string {
     : 'Failed to load the Inbox: ' + failureText(error)
 }
 
-function seenKey(item: NotificationItem): string {
-  return `${item.id}:${item.created_at}`
-}
-
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
@@ -152,6 +149,41 @@ function Hint() {
       <kbd style={KBD}>Esc</kbd>
       <span>close</span>
     </p>
+  )
+}
+
+function ListEmpty({ tab }: { tab: InboxTab }) {
+  return (
+    <div
+      data-list-empty
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 8,
+        padding: '56px 24px',
+        textAlign: 'center',
+      }}
+    >
+      <InboxIcon
+        aria-hidden
+        size={32}
+        strokeWidth={1.25}
+        style={{ color: 'var(--ds-text-disabled)' }}
+      />
+      <p
+        className="tw:m-0"
+        style={{ fontSize: 14, fontWeight: 500, color: 'var(--ds-text-secondary)' }}
+      >
+        {tab === 'updates' ? 'No updates yet' : 'Nothing needs you right now'}
+      </p>
+      {tab === 'updates' && (
+        <p className="tw:m-0" style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
+          When someone mentions you, shares something with you or your work changes, it appears
+          here.
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -240,7 +272,6 @@ export function InboxPage({
   const narrow = useNarrow(SPLIT_QUERY)
   const phone = useNarrow(PHONE_QUERY)
   const refocus = useRef<string | null>(null)
-  const seen = useRef<Set<string>>(new Set())
   const rows = useRef<Map<string, HTMLAnchorElement>>(new Map())
   const split = useRef<HTMLDivElement>(null)
   const splitHeight = useViewportRest(split, true)
@@ -253,6 +284,7 @@ export function InboxPage({
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
     refetchInterval: REFRESH_MS,
+    staleTime: inboxTiming.staleMs,
   })
   const updates = useInfiniteQuery({
     queryKey: UPDATES,
@@ -260,6 +292,7 @@ export function InboxPage({
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
     refetchInterval: REFRESH_MS,
+    staleTime: inboxTiming.staleMs,
   })
   const counts = useQuery({
     queryKey: COUNTS,
@@ -269,15 +302,19 @@ export function InboxPage({
       return latest
     },
     refetchInterval: REFRESH_MS,
+    staleTime: inboxTiming.staleMs,
   })
   const refetchCounts = counts.refetch
   const refreshedAt = Math.max(needsYou.dataUpdatedAt, updates.dataUpdatedAt)
-  const countedAt = useRef(refreshedAt)
+  const listStamps = useRef({ needs: 0, updates: 0 })
   useEffect(() => {
-    if (countedAt.current === refreshedAt) return
-    countedAt.current = refreshedAt
-    void refetchCounts()
-  }, [refreshedAt, refetchCounts])
+    const before = listStamps.current
+    const changedAfterLoad =
+      (before.needs > 0 && needsYou.dataUpdatedAt !== before.needs) ||
+      (before.updates > 0 && updates.dataUpdatedAt !== before.updates)
+    listStamps.current = { needs: needsYou.dataUpdatedAt, updates: updates.dataUpdatedAt }
+    if (changedAfterLoad) void refetchCounts()
+  }, [needsYou.dataUpdatedAt, updates.dataUpdatedAt, refetchCounts])
   const now = useMemo(() => (refreshedAt ? new Date(refreshedAt) : new Date()), [refreshedAt])
 
   const fail = (e: Error) => toast(failureText(e), 'error')
@@ -286,22 +323,25 @@ export function InboxPage({
     () => needsYou.data?.pages.flatMap((page) => page.items),
     [needsYou.data],
   )
+  const newCount = counts.data?.needs_you_new ?? 0
+  const seenSent = useRef(false)
   useEffect(() => {
-    const fresh = (needsItems ?? []).filter(
-      (item) => isUnread(item) && !seen.current.has(seenKey(item)),
-    )
-    if (fresh.length === 0) return
-    fresh.forEach((item) => seen.current.add(seenKey(item)))
-    client
-      .markAllRead('needs_you')
-      .then(() => refetchCounts())
-      .catch(() => undefined)
-  }, [needsItems, client, refetchCounts])
+    if (newCount === 0) {
+      seenSent.current = false
+      return
+    }
+    if (seenSent.current) return
+    seenSent.current = true
+    void client.seen().then(() => refetchCounts())
+  }, [newCount, client, refetchCounts])
 
   useEffect(() => {
     const resync = () => {
       if (document.visibilityState === 'hidden') return
-      void queryClient.invalidateQueries({ queryKey: ['notifications'] })
+      void queryClient.refetchQueries(
+        { queryKey: ['notifications'], stale: true },
+        { cancelRefetch: false },
+      )
     }
     window.addEventListener('focus', resync)
     window.addEventListener('pageshow', resync)
@@ -379,23 +419,17 @@ export function InboxPage({
     [markReadOnce],
   )
 
+  const refreshNotifications = useCallback(
+    () => void queryClient.invalidateQueries({ queryKey: ['notifications'] }),
+    [queryClient],
+  )
   useEffect(() => {
-    if (!openId) return
-    let pending: ReturnType<typeof setTimeout> | undefined
-    const unsubscribe = queryClient.getMutationCache().subscribe((event) => {
+    return queryClient.getMutationCache().subscribe((event) => {
       if (event.type !== 'updated' || event.mutation.state.status !== 'success') return
       if (event.mutation.options.mutationKey?.[0] === INBOX_MUTATION[0]) return
-      clearTimeout(pending)
-      pending = setTimeout(
-        () => void queryClient.invalidateQueries({ queryKey: ['notifications'] }),
-        300,
-      )
+      refreshNotifications()
     })
-    return () => {
-      clearTimeout(pending)
-      unsubscribe()
-    }
-  }, [openId, queryClient])
+  }, [queryClient, refreshNotifications])
   const openPage = useMutation({
     mutationFn: async ({ item, href }: { item: NotificationItem; href: string }) => {
       if (!item.read_at) await client.markRead(item.id)
@@ -430,9 +464,42 @@ export function InboxPage({
     () => updateRows.filter((item) => !hidden.has(item.id)),
     [updateRows, hidden],
   )
+  const [pinned, setPinned] = useState<{
+    item: NotificationItem
+    index: number
+    at: string
+  } | null>(null)
+  const prevNeeds = useRef<NotificationItem[]>([])
+  const awaiting = useRef<{ id: string; index: number; at: string } | null>(null)
+  useEffect(() => {
+    setPinned(null)
+    awaiting.current = null
+  }, [openId, tab])
+  useEffect(() => {
+    const before = prevNeeds.current
+    prevNeeds.current = needsRows
+    if (tab !== 'needs_you' || !openId || pinned) return
+    if (!awaiting.current) {
+      const index = before.findIndex((row) => row.id === openId)
+      if (index < 0 || needsRows.some((row) => row.id === openId)) return
+      awaiting.current = { id: openId, index, at: activityAt(before[index]!) }
+    }
+    const waiting = awaiting.current
+    const handled = updateRows.find((row) => row.id === waiting.id && row.resolved_at)
+    if (!handled) return
+    awaiting.current = null
+    setPinned({ item: handled, index: waiting.index, at: waiting.at })
+    toast('Handled · moved to Updates', 'success')
+  }, [needsRows, updateRows, openId, tab, pinned, toast])
+  const needsWithPinned = useMemo(() => {
+    if (!pinned || needsRows.some((row) => row.id === pinned.item.id)) return needsRows
+    const next = [...needsRows]
+    next.splice(Math.min(pinned.index, next.length), 0, pinned.item)
+    return next
+  }, [needsRows, pinned])
   const visibleNeeds = useMemo(
-    () => needsRows.filter((item) => !hidden.has(item.id)),
-    [needsRows, hidden],
+    () => needsWithPinned.filter((item) => !hidden.has(item.id)),
+    [needsWithPinned, hidden],
   )
   const tabRows = tab === 'updates' ? visibleUpdates : visibleNeeds
   const readUpdateCount = visibleUpdates.filter((item) => item.read_at).length
@@ -442,15 +509,15 @@ export function InboxPage({
   }, [tabRows, typeKey])
 
   const [display, setDisplay] = useInboxDisplay(tab)
-  const isNew = useCallback(
-    (item: NotificationItem) =>
-      tab === 'updates' ? !item.read_at : seen.current.has(seenKey(item)) || isUnread(item),
-    [tab],
-  )
+  const isNew = useCallback((item: NotificationItem) => !item.read_at, [])
   const sections = isAdmin && tab === 'needs_you'
   const groups = useMemo(
-    () => groupRows(shown, display, isNew, now, { sections }),
-    [shown, display, isNew, now, sections],
+    () =>
+      groupRows(shown, display, isNew, now, {
+        sections,
+        held: pinned ? { id: pinned.item.id, at: pinned.at } : undefined,
+      }),
+    [shown, display, isNew, now, sections, pinned],
   )
 
   const [folded, toggleGroup] = useFoldedGroups()
@@ -693,14 +760,7 @@ export function InboxPage({
       )}
     </>
   ) : groups.length === 0 ? (
-    <StateView
-      state="empty"
-      message={
-        tab === 'updates'
-          ? 'No updates yet. When someone mentions you, shares something with you or your work changes, it appears here.'
-          : 'Nothing needs you right now.'
-      }
-    />
+    <ListEmpty tab={tab} />
   ) : (
     <InboxList
       search={search}
@@ -794,6 +854,7 @@ export function InboxPage({
       onOpenPage={(item, href) => openPage.mutate({ item, href })}
       onMarkRead={markReadNow}
       onLeave={onLeave}
+      onChanged={refreshNotifications}
     />
   ) : null
 
@@ -805,7 +866,7 @@ export function InboxPage({
       {list}
       <div style={PANE_STYLE}>
         {pane ??
-          (counts.data ? (
+          (counts.data && tabRows.length > 0 ? (
             <EmptyPane
               link={
                 tab === 'updates' && updatesUnread === 0 && needsYouCount > 0

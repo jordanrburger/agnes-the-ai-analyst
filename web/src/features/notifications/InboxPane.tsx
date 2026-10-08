@@ -1,5 +1,7 @@
 import { Button, Tooltip } from '@keboola/design'
 import { ChevronLeftIcon, Maximize2Icon, XIcon } from '@keboola/design/icons'
+import { useQueryClient } from '@tanstack/react-query'
+import { ApiError } from '../../api/errors'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { PaneHostContext } from '../../patterns/PaneHost'
 import { StateView } from '../../patterns'
@@ -27,9 +29,14 @@ export interface InboxPaneProps {
   onOpenPage: (item: NotificationItem, href: string) => void
   onMarkRead: (item: NotificationItem) => void
   onLeave: (href: string) => void
+  onChanged?: () => void
 }
 
 export const PANE_ID = 'inbox-pane'
+
+function nativeHrefForGuard(content: PaneContent): boolean {
+  return content.kind === 'native'
+}
 
 const ICON_STYLE = { color: 'var(--ds-text-muted)' } as const
 const PANE_STYLE = { height: '100%', minHeight: 0 } as const
@@ -66,7 +73,22 @@ export function InboxPane({
   onOpenPage,
   onMarkRead,
   onLeave,
+  onChanged,
 }: InboxPaneProps) {
+  const queryClient = useQueryClient()
+  const [denied, setDenied] = useState(false)
+  const itemId = item?.id
+  useEffect(() => setDenied(false), [itemId])
+  useEffect(() => {
+    if (!nativeHrefForGuard(content)) return
+    return queryClient.getQueryCache().subscribe((event) => {
+      if (event.type !== 'updated' || event.action.type !== 'error') return
+      if (event.query.queryKey[0] === 'notifications') return
+      const error = event.action.error
+      if (error instanceof ApiError && (error.status === 403 || error.status === 404))
+        setDenied(true)
+    })
+  }, [queryClient, content])
   const nativeHref = content.kind === 'native' ? content.href : null
   const [detailsId, setDetailsId] = useState<string | null>(null)
   useEffect(() => setDetailsId(null), [item?.id])
@@ -150,7 +172,7 @@ export function InboxPane({
           </span>
         )}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
-          {item && fullHref && hasFullPage && !frameFailed && (
+          {item && fullHref && hasFullPage && !frameFailed && !denied && (
             <PageLink
               item={item}
               href={fullHref}
@@ -186,6 +208,14 @@ export function InboxPane({
               state="not_found"
               message="This notification is not in your Inbox any more, or it is further down the list."
             />
+          ) : denied ? (
+            <KindSummary
+              item={item}
+              now={now}
+              onOpenPage={onOpenPage}
+              onMarkRead={onMarkRead}
+              unavailable
+            />
           ) : nativeHref ? (
             <div style={{ padding: fullScreen ? '16px 0' : '20px 24px' }}>
               <PaneHostContext.Provider value={host}>
@@ -212,6 +242,7 @@ export function InboxPane({
                 onEscape={onClose}
                 onUnavailable={markUnavailable}
                 onLoaded={markLoaded}
+                onChanged={onChanged}
               />
             </>
           ) : content.kind === 'panel' && !detailsId ? (
@@ -224,7 +255,13 @@ export function InboxPane({
               onViewDetails={setDetailsId}
             />
           ) : (
-            <KindSummary item={item} now={now} onOpenPage={onOpenPage} onMarkRead={onMarkRead} />
+            <KindSummary
+              item={item}
+              now={now}
+              onOpenPage={onOpenPage}
+              onMarkRead={onMarkRead}
+              unavailable={frameFailed}
+            />
           )}
         </div>
         <div ref={setHostElement} data-pane-host style={HOST_STYLE} />

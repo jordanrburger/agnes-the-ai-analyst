@@ -78,6 +78,35 @@ html[data-embedded] .pd-form-row > * { max-width: 100%; }
 
   window.AgnesNav = { go: go };
 
+  var CHANGED_FLAG = "agnes:embedded-changed";
+
+  function sameOrigin(raw) {
+    var url = resolve(raw || window.location.href);
+    return !!url && url.origin === origin;
+  }
+
+  try {
+    if (window.sessionStorage.getItem(CHANGED_FLAG)) {
+      window.sessionStorage.removeItem(CHANGED_FLAG);
+      tellParent({ type: CHANGED_FLAG });
+    }
+  } catch (_) {}
+
+  var nativeFetch = window.fetch;
+  if (typeof nativeFetch === "function") {
+    window.fetch = function (input, init) {
+      var method = ((init && init.method) || (input && typeof input === "object" && input.method) || "GET").toUpperCase();
+      var target = typeof input === "string" ? input : input && input.url;
+      var result = nativeFetch.apply(this, arguments);
+      if (method !== "GET" && method !== "HEAD" && sameOrigin(target)) {
+        result.then(function (res) {
+          if (res && res.ok) tellParent({ type: CHANGED_FLAG });
+        }, function () {});
+      }
+      return result;
+    };
+  }
+
   document.addEventListener("click", function (ev) {
     if (ev.defaultPrevented || ev.button !== 0) return;
     var link = ev.target && ev.target.closest ? ev.target.closest("a[href]") : null;
@@ -103,6 +132,9 @@ html[data-embedded] .pd-form-row > * { max-width: 100%; }
     if (!staysInPane(url)) {
       form.target = "_top";
       return;
+    }
+    if ((form.getAttribute("method") || "get").toLowerCase() !== "get") {
+      try { window.sessionStorage.setItem(CHANGED_FLAG, "1"); } catch (_) {}
     }
     if ((form.getAttribute("method") || "get").toLowerCase() === "get" && !form.querySelector('input[name="embedded"]')) {
       var input = document.createElement("input");

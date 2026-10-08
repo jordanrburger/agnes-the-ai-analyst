@@ -10,9 +10,19 @@ export interface KindSummaryProps {
   now: Date
   onOpenPage: (item: NotificationItem, href: string) => void
   onMarkRead: (item: NotificationItem) => void
+  unavailable?: boolean
 }
 
-export function KindSummary({ item, now, onOpenPage, onMarkRead }: KindSummaryProps) {
+export const SUMMARY_UNAVAILABLE =
+  'You can’t open this page any more. You may have lost access, or it was deleted.'
+
+export function KindSummary({
+  item,
+  now,
+  onOpenPage,
+  onMarkRead,
+  unavailable = false,
+}: KindSummaryProps) {
   const view = summaryFor(item)
   const handled = isHandled(item)
   const at = activityAt(item)
@@ -41,18 +51,24 @@ export function KindSummary({ item, now, onOpenPage, onMarkRead }: KindSummaryPr
           </Badge>
         </div>
       )}
-      {view.action && (
-        <div>
-          <PageLink
-            item={item}
-            href={view.action.href}
-            primary={Boolean(item.needs_you) && !handled}
-            onOpenPage={onOpenPage}
-            onMarkRead={onMarkRead}
-          >
-            {view.action.label}
-          </PageLink>
-        </div>
+      {unavailable ? (
+        <p className="tw:text-sm tw:text-muted-foreground" data-pane-unavailable>
+          {SUMMARY_UNAVAILABLE}
+        </p>
+      ) : (
+        view.action && (
+          <div>
+            <PageLink
+              item={item}
+              href={view.action.href}
+              primary={Boolean(item.needs_you) && !handled}
+              onOpenPage={onOpenPage}
+              onMarkRead={onMarkRead}
+            >
+              {view.action.label}
+            </PageLink>
+          </div>
+        )
       )}
       {item.reason && <p className="tw:text-xs tw:text-muted-foreground">{item.reason}</p>}
     </div>

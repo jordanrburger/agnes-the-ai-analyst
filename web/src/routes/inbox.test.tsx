@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MutationObserver, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../api/client'
 import type { Bootstrap } from '../bootstrap'
 import { createAppRouter } from '../router'
+import { hasOpenDialog } from '../features/notifications/openDialog'
+import { inboxTiming } from '../features/notifications/InboxPage'
 import { InboxTestProviders } from '../features/notifications/testProviders'
 
 const PAGE = '/inbox'
@@ -30,6 +32,8 @@ type Item = {
   needs_you: boolean
 }
 
+let countOverride: (() => unknown) | null = null
+let lastClient: QueryClient | null = null
 const handlers = new Map<string, Handler>()
 const calls: { method: string; path: string; search: string }[] = []
 const synced: unknown[] = []
@@ -71,9 +75,15 @@ const request = (id: string, title: string, extra: Partial<Item> = {}) =>
 beforeEach(() => {
   window.localStorage.clear()
   handlers.clear()
+  countOverride = null
+  inboxTiming.staleMs = 0
   calls.length = 0
   synced.length = 0
   document.body.innerHTML = ''
+  document.body.insertAdjacentHTML(
+    'beforeend',
+    '<div id="issue-dialog" class="modal-backdrop" role="dialog" aria-modal="true" style="display:none"></div>',
+  )
   ;(window as unknown as { AgnesRailUnread: unknown }).AgnesRailUnread = {
     sync: (counts: unknown) => synced.push(counts),
   }
@@ -95,7 +105,8 @@ function mount(
     at = PAGE,
     admin = false,
     updatesUnread = 2,
-  }: { at?: string; admin?: boolean; updatesUnread?: number } = {},
+    needsYouNew = 0,
+  }: { at?: string; admin?: boolean; updatesUnread?: number; needsYouNew?: number } = {},
 ) {
   if (!handlers.has(`GET ${LIST}`))
     handlers.set(`GET ${LIST}`, (req) => {
@@ -109,7 +120,14 @@ function mount(
       })
     })
   handlers.set(`GET ${COUNT}`, () =>
-    json({ count: 0, needs_you: needsYou.length, needs_you_new: 0, updates_unread: updatesUnread }),
+    countOverride
+      ? json(countOverride())
+      : json({
+          count: 0,
+          needs_you: needsYou.length,
+          needs_you_new: needsYouNew,
+          updates_unread: updatesUnread,
+        }),
   )
   if (!handlers.has(`POST ${READ_ALL}`)) handlers.set(`POST ${READ_ALL}`, () => json({ marked: 0 }))
   const queryClient = new QueryClient({
@@ -127,6 +145,7 @@ function mount(
     ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [at] }))
+  lastClient = queryClient
   render(
     <InboxTestProviders>
       <QueryClientProvider client={queryClient}>
@@ -188,19 +207,54 @@ describe('Inbox', () => {
     expect(screen.getByRole('heading', { level: 2, name: /^Today/ })).toBeInTheDocument()
   })
 
-  it('records that you looked at new work, but keeps it marked new during the visit', async () => {
-    mount([request('r1', 'Lucie wants access')], [[]])
+  it('tells the server you have seen new work, without marking anything read', async () => {
+    handlers.set('POST /api/notifications/seen', () => new Response(null, { status: 204 }))
+    mount([request('r1', 'Lucie wants access')], [[]], { needsYouNew: 1 })
     await screen.findByText('Lucie wants access')
-    await waitFor(() => expect(posts()).toContain(`${READ_ALL}?section=needs_you`))
+    await waitFor(() => expect(posts()).toContain('/api/notifications/seen'))
+    expect(posts()).not.toContain(`${READ_ALL}?section=needs_you`)
     expect(screen.getByText('Unread:')).toBeInTheDocument()
     await waitFor(() => expect(synced.length).toBeGreaterThan(0))
   })
 
-  it('does not record a look when nothing that needs you is new', async () => {
+  it('does not post a look when nothing is new, and an old server’s 404 is harmless', async () => {
     mount([request('r1', 'Lucie wants access', { read_at: '2026-10-07T08:00:00Z' })], [[]])
     await screen.findByText('Lucie wants access')
     expect(screen.queryByText('Unread:')).not.toBeInTheDocument()
     expect(posts()).toEqual([])
+    cleanup()
+    handlers.delete(`GET ${LIST}`)
+    mount([request('r1', 'Lucie wants access')], [[]], { needsYouNew: 1 })
+    expect(await screen.findByText('Lucie wants access')).toBeInTheDocument()
+    await waitFor(() => expect(posts()).toContain('/api/notifications/seen'))
+    expect(screen.getByText('Lucie wants access')).toBeInTheDocument()
+  })
+
+  it('keeps a Needs you row bold until it is opened or marked read', async () => {
+    let readAt: string | null = null
+    handlers.set('POST /api/notifications/seen', () => new Response(null, { status: 204 }))
+    handlers.set('POST /api/notifications/r1/read', () => {
+      readAt = '2026-10-07T08:00:00Z'
+      return json({ id: 'r1', read: true })
+    })
+    handlers.set(`GET ${LIST}`, (req) =>
+      new URL(req.url).searchParams.get('section') === 'needs_you'
+        ? json({
+            items: [request('r1', 'Lucie wants access', { read_at: readAt })],
+            next_cursor: null,
+          })
+        : json({ items: [], next_cursor: null }),
+    )
+    mount([], [[]], { needsYouNew: 1 })
+    const title = await screen.findByText('Lucie wants access')
+    expect(title).toHaveStyle({ fontWeight: '600' })
+    await userEvent.click(title)
+    await waitFor(() => expect(posts()).toContain('/api/notifications/r1/read'))
+    await waitFor(() =>
+      expect(document.querySelector('[data-inbox-row="r1"] [title]')).toHaveStyle({
+        fontWeight: '400',
+      }),
+    )
   })
 
   it('lists admin queues and your own work in one list, newest first', async () => {
@@ -688,6 +742,17 @@ describe('Inbox', () => {
   })
 
   describe('rows', () => {
+    it('puts live data on hold under the blocked mark, with an On hold tooltip label', async () => {
+      mount(
+        [item('c1', 'Q3 plan', { kind: 'artifact_code_review', needs_you: true, read_at: read })],
+        [[]],
+      )
+      await screen.findByText('Q3 plan')
+      const mark = row('Q3 plan').querySelector('[data-status]')!
+      expect(mark.getAttribute('data-status')).toBe('blocked')
+      expect(mark.textContent).toBe('On hold')
+    })
+
     it('marks handled, blocked and expiring rows, and nothing else', async () => {
       mount(
         [
@@ -855,10 +920,11 @@ describe('Inbox', () => {
   })
 
   it('offers a link to Needs you from an empty Updates', async () => {
-    const router = mount([request('r1', 'Lucie wants access')], [[]], {
-      at: `${PAGE}?tab=updates`,
-      updatesUnread: 0,
-    })
+    const router = mount(
+      [request('r1', 'Lucie wants access')],
+      [[item('m1', 'Old news', { read_at: read })]],
+      { at: `${PAGE}?tab=updates`, updatesUnread: 0 },
+    )
     expect(await screen.findByText('Nothing new in Updates')).toBeInTheDocument()
     await userEvent.click(await screen.findByRole('button', { name: '1 needs you' }))
     await waitFor(() => expect(router.state.location.search).toEqual({}))
@@ -913,27 +979,27 @@ describe('Inbox', () => {
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
   })
 
-  it('records a new look when a queue comes back while the page is open', async () => {
-    let created = '2026-10-07T08:00:00Z'
-    handlers.set(`GET ${LIST}`, (req) => {
-      const params = new URL(req.url).searchParams
-      if (params.get('section') !== 'needs_you') return json({ items: [], next_cursor: null })
-      return json({
-        items: [queue('q1', '3 submissions need review', { read_at: null, created_at: created })],
-        next_cursor: null,
-      })
-    })
-    mount([], [[]], { admin: true })
+  it('tells the server again when new work arrives while the page is open', async () => {
+    handlers.set('POST /api/notifications/seen', () => new Response(null, { status: 204 }))
+    let fresh = 1
+    countOverride = () => ({ count: 0, needs_you: 1, needs_you_new: fresh, updates_unread: 0 })
+    mount([queue('q1', '3 submissions need review', { read_at: null })], [[]], { admin: true })
     await screen.findByText('3 submissions need review')
-    await waitFor(() => expect(posts().filter((p) => p.includes('needs_you'))).toHaveLength(1))
-    created = '2026-10-07T09:00:00Z'
+    await waitFor(() => expect(posts().filter((p) => p.endsWith('/seen'))).toHaveLength(1))
+    const countCalls = () => calls.filter((c) => c.path === COUNT).length
+    const before = countCalls()
+    fresh = 0
     document.dispatchEvent(new Event('visibilitychange'))
-    await waitFor(() => expect(posts().filter((p) => p.includes('needs_you'))).toHaveLength(2))
+    await waitFor(() => expect(countCalls()).toBeGreaterThan(before))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    fresh = 2
+    document.dispatchEvent(new Event('visibilitychange'))
+    await waitFor(() => expect(posts().filter((p) => p.endsWith('/seen'))).toHaveLength(2))
   })
 
   it('re-syncs the bell when the tab becomes visible again', async () => {
     mount([], [[item('n1', 'First')]])
-    await screen.findByText('Nothing needs you right now.')
+    await screen.findByText('Nothing needs you right now')
     synced.length = 0
     document.dispatchEvent(new Event('visibilitychange'))
     await waitFor(() => expect(synced.length).toBeGreaterThan(0))
@@ -1157,6 +1223,180 @@ async function chooseAction(name: string) {
   await userEvent.click(await screen.findByRole('button', { name: 'Inbox actions' }))
   await userEvent.click(await screen.findByRole('menuitem', { name }))
 }
+
+describe('Inbox keys and dialogs', () => {
+  it('works with the page’s hidden dialogs in the document', async () => {
+    expect(document.getElementById('issue-dialog')).not.toBeNull()
+    const router = mount(
+      [
+        request('r1', 'First request', { read_at: read }),
+        request('r2', 'Second request', { read_at: read }),
+      ],
+      [[]],
+    )
+    await screen.findByText('First request')
+    await userEvent.keyboard('{ArrowDown}')
+    expect(row('First request')).toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(router.state.location.search).toEqual({ item: 'r1' }))
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(router.state.location.search).toEqual({}))
+  })
+
+  it('stops while a dialog is actually shown', async () => {
+    mount([request('r1', 'First request', { read_at: read })], [[]])
+    await screen.findByText('First request')
+    const dialog = document.getElementById('issue-dialog')!
+    dialog.style.display = 'flex'
+    await userEvent.keyboard('{ArrowDown}')
+    expect(row('First request')).not.toHaveFocus()
+    dialog.style.display = 'none'
+    await userEvent.keyboard('{ArrowDown}')
+    expect(row('First request')).toHaveFocus()
+  })
+
+  it('treats hidden, aria-hidden and closed dialogs as not open', () => {
+    const host = document.createElement('div')
+    host.innerHTML =
+      '<div role="dialog" hidden></div><div role="dialog" aria-hidden="true"></div><div role="dialog" data-state="closed"></div><dialog></dialog><div hidden><div role="alertdialog"></div></div>'
+    expect(hasOpenDialog(host)).toBe(false)
+    host.insertAdjacentHTML('beforeend', '<div role="alertdialog"></div>')
+    document.body.appendChild(host)
+    expect(hasOpenDialog(host)).toBe(true)
+    host.remove()
+  })
+})
+
+describe('Inbox catches up after you act', () => {
+  const listCalls = () => calls.filter((c) => c.path === LIST).length
+
+  it('refreshes the lists and counts after any successful mutation elsewhere', async () => {
+    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
+    await screen.findByText('Lucie wants access')
+    const before = listCalls()
+    await act(async () => {
+      await new MutationObserver(lastClient!, { mutationFn: async () => 'ok' }).mutate()
+    })
+    await waitFor(() => expect(listCalls()).toBeGreaterThan(before))
+  })
+
+  it('keeps an open item in place when it is handled, and moves it to Updates once you move on', async () => {
+    const appToast = vi.fn()
+    vi.stubGlobal('appToast', appToast)
+    const waiting = [
+      request('r0', 'First request', { read_at: read }),
+      request('r1', 'Second request', { read_at: read }),
+      request('r2', 'Third request', { read_at: read }),
+    ]
+    let handled = false
+    handlers.set(`GET ${LIST}`, (req) => {
+      const section = new URL(req.url).searchParams.get('section')
+      if (section === 'needs_you')
+        return json({ items: handled ? [waiting[0], waiting[2]] : waiting, next_cursor: null })
+      return json({
+        items: handled
+          ? [
+              {
+                ...waiting[1],
+                needs_you: false,
+                resolved_at: '2026-10-07T12:00:00Z',
+                resolution: 'Approved by you',
+              },
+            ]
+          : [],
+        next_cursor: null,
+      })
+    })
+    mount([], [], { at: `${PAGE}?item=r1` })
+    await screen.findByRole('region', { name: 'Second request' })
+    expect(rowTitles()).toEqual(['First request', 'Second request', 'Third request'])
+    handled = true
+    await act(async () => {
+      await new MutationObserver(lastClient!, { mutationFn: async () => 'ok' }).mutate()
+    })
+    await waitFor(() =>
+      expect(appToast).toHaveBeenCalledWith(
+        expect.objectContaining({ msg: 'Handled · moved to Updates', kind: 'success' }),
+      ),
+    )
+    expect(rowTitles()).toEqual(['First request', 'Second request', 'Third request'])
+    const pinned = document.querySelector<HTMLElement>('[data-inbox-row="r1"]')!
+    expect(pinned).toHaveTextContent('Approved by you')
+    expect(pinned.querySelector('[data-status="handled"]')).not.toBeNull()
+    expect(screen.getByRole('region', { name: 'Second request' })).toBeInTheDocument()
+    await userEvent.click(screen.getByText('Third request'))
+    await waitFor(() => expect(rowTitles()).toEqual(['First request', 'Third request']))
+  })
+})
+
+describe('Inbox when the page is no longer available', () => {
+  it('shows a friendly summary instead of the page’s own failure, with no Open page button', async () => {
+    handlers.set('GET /api/issues/mine', () => json({ detail: 'Wallet grant required' }, 403))
+    mount(
+      [],
+      [
+        [
+          item('s1', 'Support replied', {
+            kind: 'issue_support_reply',
+            url: '/me/issues',
+            read_at: read,
+          }),
+        ],
+      ],
+      { at: `${PAGE}?tab=updates&item=s1` },
+    )
+    const region = await screen.findByRole('region', { name: 'Support replied' })
+    await waitFor(() => expect(region.querySelector('[data-pane-unavailable]')).not.toBeNull())
+    expect(region).toHaveTextContent(
+      'You can’t open this page any more. You may have lost access, or it was deleted.',
+    )
+    expect(within(region).queryByRole('link', { name: /Open page|Open full page/ })).toBeNull()
+  })
+})
+
+describe('Inbox empty states', () => {
+  it('shows one centred empty state in the list and a blank pane without hints', async () => {
+    mount([], [[]])
+    expect(await screen.findByText('Nothing needs you right now')).toBeInTheDocument()
+    expect(document.querySelector('[data-list-empty]')).not.toBeNull()
+    expect(screen.queryByText('move')).not.toBeInTheDocument()
+    expect(screen.queryAllByText('Nothing needs you right now')).toHaveLength(1)
+  })
+
+  it('explains Updates in muted text when there are none', async () => {
+    mount([], [[]], { at: `${PAGE}?tab=updates` })
+    expect(await screen.findByText('No updates yet')).toBeInTheDocument()
+    expect(screen.getByText(/When someone mentions you/)).toBeInTheDocument()
+    expect(screen.queryByText('move')).not.toBeInTheDocument()
+  })
+
+  it('shows the keyboard hints once there is an item', async () => {
+    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
+    await screen.findByText('Lucie wants access')
+    expect(await screen.findByText('move')).toBeInTheDocument()
+  })
+})
+
+describe('Inbox requests on load', () => {
+  it('fetches each list once and the count once, even when the page is focused right away', async () => {
+    inboxTiming.staleMs = 3000
+    mount(
+      [request('r1', 'Lucie wants access', { read_at: read })],
+      [[item('m1', 'First', { read_at: read })]],
+    )
+    await screen.findByText('Lucie wants access')
+    await waitFor(() => expect(tab(/Updates/).textContent).toContain('2'))
+    window.dispatchEvent(new Event('pageshow'))
+    window.dispatchEvent(new Event('focus'))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const lists = calls
+      .filter((c) => c.path === LIST)
+      .map((c) => new URL(`http://x${c.path}${c.search}`).searchParams.get('section'))
+    expect(lists.filter((section) => section === 'needs_you')).toHaveLength(1)
+    expect(lists.filter((section) => section === 'updates')).toHaveLength(1)
+    expect(calls.filter((c) => c.path === COUNT)).toHaveLength(1)
+  })
+})
 
 describe('Inbox status tooltip', () => {
   it('explains a mark in a tooltip on hover', async () => {
