@@ -336,10 +336,12 @@ if [ -n "$EXTRACT_CID" ]; then
 fi
 
 KAI_E2B_KEY_SYNC=/opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh
-mkdir -p "$(dirname "$KAI_E2B_KEY_SYNC")"
-extract_host_artifact scripts/ops/agnes-kai-e2b-key-sync.sh "$KAI_E2B_KEY_SYNC" \
-  && chmod 0755 "$KAI_E2B_KEY_SYNC" \
-  || logger -t agnes-auto-upgrade "WARN: failed to refresh agnes-kai-e2b-key-sync.sh from $IMAGE -- keeping existing"
+if [ -n "$EXTRACT_CID" ]; then
+  mkdir -p "$(dirname "$KAI_E2B_KEY_SYNC")"
+  extract_host_artifact scripts/ops/agnes-kai-e2b-key-sync.sh "$KAI_E2B_KEY_SYNC" \
+    && chmod 0755 "$KAI_E2B_KEY_SYNC" \
+    || logger -t agnes-auto-upgrade "WARN: failed to refresh agnes-kai-e2b-key-sync.sh from $IMAGE -- keeping existing"
+fi
 
 # Data-app subdomains: re-apply the wiring the BOOT script does, because the
 # Caddyfile it wired was just re-fetched pristine by the loop above. Without
