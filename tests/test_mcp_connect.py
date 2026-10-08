@@ -69,6 +69,18 @@ class TestMcpConnectConfig:
         assert [e["id"] for e in body["editors"]] == [a.id for a in token_snippet_agents()]
         assert [e["label"] for e in body["editors"]] == [a.label for a in token_snippet_agents()]
 
+    def test_icon_url_points_at_the_bundled_tool_icon(self, seeded_app):
+        from app.web.agent_registry import token_snippet_agents
+
+        editors = {e["id"]: e for e in self._get(seeded_app).json()["editors"]}
+        for agent in token_snippet_agents():
+            icon_url = editors[agent.id]["icon_url"]
+            if agent.icon is None:
+                assert icon_url is None
+            else:
+                assert icon_url.startswith(f"/static/{agent.icon}?v=")
+                assert seeded_app["client"].get(icon_url).status_code == 200
+
     def test_every_snippet_editor_has_a_template(self):
         from app.api.mcp_connect import EDITOR_SNIPPETS
         from app.web.agent_registry import token_snippet_agents
@@ -130,35 +142,23 @@ class TestMcpConnectPage:
         assert r.status_code == 302
         assert "/login" in r.headers.get("location", "")
 
-    def test_renders_for_authed_user(self, seeded_app):
+    def _get(self, seeded_app, path="/mcp-connect"):
         token = seeded_app["analyst_token"]
-        r = seeded_app["client"].get(
-            "/mcp-connect",
-            headers={"Authorization": f"Bearer {token}"},
-            cookies={"access_token": token},
-        )
-        assert r.status_code == 200
-        body = r.text
-        # Must not extend base.html (design-system contract)
-        assert "base_page.html" not in body or "base.html" not in body
-        # Page should have the relevant content
-        assert "mcp" in body.lower() or "connect" in body.lower() or "token" in body.lower()
+        return seeded_app["client"].get(path, cookies={"access_token": token}, follow_redirects=False)
 
-    def test_has_claude_code_tab(self, seeded_app):
-        """The editor-config tabs include Claude Code: a `claude mcp add`
-        one-liner carrying the PAT as an Authorization header, plus the
-        restart-before-it-appears note."""
-        token = seeded_app["analyst_token"]
-        r = seeded_app["client"].get(
-            "/mcp-connect",
-            headers={"Authorization": f"Bearer {token}"},
-            cookies={"access_token": token},
-        )
+    def test_serves_the_spa_shell(self, seeded_app):
+        r = self._get(seeded_app)
         assert r.status_code == 200
-        body = r.text
-        assert 'id="snippet-claude-code"' in body
-        assert "claude mcp add --transport sse agnes" in body
-        assert "restart Claude Code" in body
+        assert 'id="agnes-spa"' in r.text
+        assert 'id="agnes-bootstrap"' in r.text
+
+    def test_renders_no_token(self, seeded_app):
+        r = self._get(seeded_app)
+        assert seeded_app["analyst_token"] not in r.text
+        assert "Bearer ey" not in r.text
+
+    def test_has_no_legacy_twin(self, seeded_app):
+        assert self._get(seeded_app, "/_legacy/mcp-connect").status_code == 404
 
 
 class TestWwwAuthenticate:
@@ -166,6 +166,7 @@ class TestWwwAuthenticate:
 
     def test_401_includes_www_authenticate_header(self, seeded_app):
         import asyncio
+
         from app.api.mcp_http import _send_401
 
         received_headers = {}

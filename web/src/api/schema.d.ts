@@ -481,61 +481,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/contribute-skill": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Contribute Skill Page
-         * @description Paste a generated SKILL.md and publish it into the contributed
-         *     marketplace. This is the landing target for an external "Load skill to
-         *     Agnes" button: the external tool copies the skill to the clipboard and
-         *     opens this page (optionally with ?prefill=1 to auto-read the clipboard).
-         */
-        get: operations["admin_contribute_skill_page_admin_contribute_skill_get"];
-        put?: never;
-        /**
-         * Admin Contribute Skill Submit
-         * @description Publish the pasted SKILL.md, then re-render the page with a deep link
-         *     to the new plugin (the "open it in Agnes" advert loop).
-         *
-         *     Declared ``def`` (not ``async def``) so FastAPI dispatches it to the thread
-         *     pool: ``contribute_skill()`` acquires the process-wide marketplace ``_lock``,
-         *     which the nightly bulk sync can hold for minutes across git clones. Blocking
-         *     on it from the event-loop thread would freeze every concurrent request, so
-         *     the blocking work must run off-loop — same rationale as ``trigger_sync_all``
-         *     (app/api/marketplaces.py).
-         */
-        post: operations["admin_contribute_skill_submit_admin_contribute_skill_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/contribute-skill/{name}/delete": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Admin Contribute Skill Delete
-         * @description Delete a contributed skill plugin and redirect back to the list page.
-         */
-        post: operations["admin_contribute_skill_delete_admin_contribute_skill__name__delete_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/corporate-memory": {
         parameters: {
             query?: never;
@@ -26523,30 +26468,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/catalog/r/{slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Catalog Recipe Detail
-         * @description Per-recipe drill-down — title, description, SQL template, related
-         *     tables. Admins see every recipe (incl. drafts); non-admins see only
-         *     ``prod`` recipes their groups have a ``resource_grants`` row for.
-         *     Returns 404 (not 403) so unprivileged callers can't probe for the
-         *     existence of a recipe they aren't allowed to know about.
-         */
-        get: operations["catalog_recipe_detail_catalog_r__slug__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/catalog/semantics": {
         parameters: {
             query?: never;
@@ -26943,27 +26864,6 @@ export interface paths {
          *     CI when a public /api/* route is missing from the document.
          */
         get: operations["documentation_api_documentation_api_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/documentation/{slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Documentation Page
-         * @description One page of the user guide, rendered. 404 for an unknown slug or a
-         *     page whose feature is switched off on this instance.
-         */
-        get: operations["documentation_page_documentation__slug__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -27762,29 +27662,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/mcp-connect": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Mcp Connect Page
-         * @description Headless MCP editor connect page — generates a PAT + config snippets
-         *     for Cursor, VS Code / GitHub Copilot, and any client accepting a URL.
-         *
-         *     Any authenticated user (not admin-only) can reach this page.
-         */
-        get: operations["mcp_connect_page_mcp_connect_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/me/activity": {
         parameters: {
             query?: never;
@@ -28399,30 +28276,6 @@ export interface paths {
          *     tour's stored history don't 404.
          */
         get: operations["my_stack_page_stack_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/store/examples": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Store Examples
-         * @description Examples of well-formed flea-market submissions.
-         *
-         *     Linked from the content-guardrail rejection banner so a submitter
-         *     whose bundle failed review can see what 'good' looks like
-         *     side-by-side with the rule that bit them.
-         */
-        get: operations["store_examples_store_examples_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -31174,29 +31027,6 @@ export interface components {
         BindGitRequest: {
             /** Git Path */
             git_path: string;
-        };
-        /** Body_admin_contribute_skill_delete_admin_contribute_skill__name__delete_post */
-        Body_admin_contribute_skill_delete_admin_contribute_skill__name__delete_post: {
-            /**
-             * Csrf Token
-             * @default
-             */
-            csrf_token: string;
-        };
-        /** Body_admin_contribute_skill_submit_admin_contribute_skill_post */
-        Body_admin_contribute_skill_submit_admin_contribute_skill_post: {
-            /**
-             * Csrf Token
-             * @default
-             */
-            csrf_token: string;
-            /**
-             * Grant Group
-             * @default Admin
-             */
-            grant_group: string;
-            /** Skill Md */
-            skill_md: string;
         };
         /** Body_chat_upload_api_chat_uploads_post */
         Body_chat_upload_api_chat_uploads_post: {
@@ -37516,6 +37346,8 @@ export interface components {
         McpConnectEditor: {
             /** Hint */
             hint: string;
+            /** Icon Url */
+            icon_url?: string | null;
             /** Id */
             id: string;
             /** Label */
@@ -38975,6 +38807,15 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** PageInfo */
+        PageInfo: {
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+        };
         /**
          * PassthroughToolDTO
          * @description Slimmed-down tool_registry row for the stdio client's tool list.
@@ -40268,6 +40109,13 @@ export interface components {
             surface: string;
             /** Token */
             token: string;
+        };
+        /** ResetPasswordResponse */
+        ResetPasswordResponse: {
+            /** Email Sent */
+            email_sent: boolean;
+            /** Reset Url */
+            reset_url: string;
         };
         /** ResolveBody */
         ResolveBody: {
@@ -43522,6 +43370,41 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** UserActivityResponse */
+        UserActivityResponse: {
+            pagination: components["schemas"]["PageInfo"];
+            /** Rows */
+            rows: components["schemas"]["UserActivityRow"][];
+        };
+        /** UserActivityRow */
+        UserActivityRow: {
+            /** Action */
+            action: string;
+            /** Client Ip */
+            client_ip?: string | null;
+            /** Client Kind */
+            client_kind?: string | null;
+            /** Correlation Id */
+            correlation_id?: string | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Id */
+            id: string;
+            /** Params */
+            params?: unknown;
+            /** Params Before */
+            params_before?: unknown;
+            /** Resource */
+            resource?: string | null;
+            /** Result */
+            result?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Timestamp */
+            timestamp?: string | null;
+            /** User Id */
+            user_id?: string | null;
+        };
         /** UserMembershipResponse */
         UserMembershipResponse: {
             /** Added At */
@@ -43592,6 +43475,45 @@ export interface components {
             name: string | null;
             /** Role */
             role: string;
+        };
+        /** UserSessionRow */
+        UserSessionRow: {
+            /** Active Seconds */
+            active_seconds?: number | null;
+            /** Ended At */
+            ended_at?: string | null;
+            /** Mcp Calls */
+            mcp_calls?: number | null;
+            /** Primary Model */
+            primary_model?: string | null;
+            /** Processed */
+            processed: boolean;
+            /** Session File */
+            session_file: string;
+            /** Session Id */
+            session_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Subagent Dispatches */
+            subagent_dispatches?: number | null;
+            /**
+             * Tool Calls
+             * @default 0
+             */
+            tool_calls: number | null;
+            /**
+             * Tool Errors
+             * @default 0
+             */
+            tool_errors: number | null;
+            /** Wall Seconds */
+            wall_seconds?: number | null;
+        };
+        /** UserSessionsResponse */
+        UserSessionsResponse: {
+            pagination: components["schemas"]["PageInfo"];
+            /** Rows */
+            rows: components["schemas"]["UserSessionRow"][];
         };
         /** ValidateGwsBody */
         ValidateGwsBody: {
@@ -44950,109 +44872,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminChatTailTicket"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_contribute_skill_page_admin_contribute_skill_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_contribute_skill_submit_admin_contribute_skill_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/x-www-form-urlencoded": components["schemas"]["Body_admin_contribute_skill_submit_admin_contribute_skill_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_contribute_skill_delete_admin_contribute_skill__name__delete_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/x-www-form-urlencoded": components["schemas"]["Body_admin_contribute_skill_delete_admin_contribute_skill__name__delete_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */
@@ -65902,7 +65721,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["UserActivityResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -66237,7 +66056,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["UserSessionsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -87856,7 +87675,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ResetPasswordResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -95431,39 +95250,6 @@ export interface operations {
             };
         };
     };
-    catalog_recipe_detail_catalog_r__slug__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     catalog_semantics_catalog_semantics_get: {
         parameters: {
             query?: never;
@@ -95945,39 +95731,6 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    documentation_page_documentation__slug__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
             cookie?: never;
         };
         requestBody?: never;
@@ -96944,37 +96697,6 @@ export interface operations {
             };
         };
     };
-    mcp_connect_page_mcp_connect_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     me_activity_page_me_activity_get: {
         parameters: {
             query?: never;
@@ -97631,37 +97353,6 @@ export interface operations {
         };
     };
     my_stack_page_stack_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    store_examples_store_examples_get: {
         parameters: {
             query?: never;
             header?: {

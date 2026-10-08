@@ -103,6 +103,7 @@ from src.agent_runs import (
     unattended_denied_tool,
 )
 from src.audit_helpers import log_safe
+from src.agent_tool_preflight import tools_unavailable_to_caller
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
@@ -141,6 +142,17 @@ JOB_KIND = "agent_response"
 #: prefix back off to surface a structured `{"code": "concurrency_cap", ...}`
 #: instead of a raw string for `GET /api/v1/jobs/{id}`.
 _CONCURRENCY_CAP_ERROR_PREFIX = "concurrency_cap: "
+
+
+def concurrency_cap_detail(exc: ConcurrencyCapHit) -> dict[str, Any]:
+    return {
+        "code": "concurrency_cap",
+        "hint": str(exc),
+        "open": exc.active,
+        "cap": exc.cap,
+        "sessions": list(exc.session_ids),
+    }
+
 
 #: Duplicated (not imported) from
 #: `app/worker/kinds.py::SCHEMA_VALIDATION_ERROR_PREFIX` — same rationale as
@@ -267,6 +279,29 @@ def require_agent_runtime_principal(
         raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
 
     return AgentRuntimePrincipal(user=user, agent=agent)
+
+
+def _is_agent_not_found(exc: HTTPException) -> bool:
+    return exc.status_code == 404 and isinstance(exc.detail, dict) and exc.detail.get("code") == "agent_not_found"
+
+
+def require_agent_creation_principal(
+    slug: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> AgentRuntimePrincipal:
+    try:
+        return require_agent_runtime_principal(slug, request, user, conn)
+    except HTTPException as exc:
+        if (
+            _is_agent_not_found(exc)
+            and not isinstance(user, PRINCIPAL_TYPES)
+            and agent_id_from_request(request) is None
+            and not can_access(user["id"], ResourceType.CHAT.value, "chat", conn)
+        ):
+            raise HTTPException(status_code=403, detail={"code": "chat_access_denied"}) from None
+        raise
 
 
 def require_agent_usage_principal(
@@ -450,7 +485,7 @@ async def create_agent_response(
     body: AgentResponseRequest,
     request: Request,
     response: Response,
-    principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+    principal: AgentRuntimePrincipal = Depends(require_agent_creation_principal),
 ) -> dict:
     """Audit wrapper around `_create_agent_response_impl` (F2b — audit-
     full-coverage plan, Task 4): writes one `agent.invoke` row right after
@@ -888,7 +923,7 @@ async def _create_agent_response_impl(
                 # underlying condition — this router's own `detail.code`
                 # envelope shape (every other error here uses `code`, not
                 # `chat.py`'s `kind`).
-                raise HTTPException(status_code=429, detail={"code": "concurrency_cap", "hint": str(exc)}) from exc
+                raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
 
             if run_result["timed_out"] and not (run_result["answer"] and run_result.get("turn_ended")):
                 # Genuine timeout with nothing usable collected yet. The turn
@@ -987,6 +1022,9 @@ async def _create_agent_response_impl(
                     }
                     if response_format is not None:
                         result_body["parsed"] = parsed
+                    unavailable = tools_unavailable_to_caller(agent, user["id"])
+                    if unavailable:
+                        result_body["tools_unavailable"] = unavailable
 
                 # A SYNC turn that finished here is never seen by the worker, so
                 # this is the only place its run can be closed. A 422 closes the
@@ -1129,6 +1167,8 @@ def _durable_sync_response(
         }
         if response_format is not None:
             body["parsed"] = result.get("parsed")
+        if result.get("tools_unavailable"):
+            body["tools_unavailable"] = result["tools_unavailable"]
         return 200, body
     error = str(job.get("error") or "")
     if error.startswith(_CONCURRENCY_CAP_ERROR_PREFIX):

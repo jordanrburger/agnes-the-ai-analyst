@@ -1178,7 +1178,8 @@ def data_app_create(slug: str, name: str, description: str = "") -> dict:
     "$AGNES_SERVER_BASE/data-apps.git/<slug>"``, no credential in the URL); a
     client outside the chat sandbox clones with the URL from
     ``data_app_git_credential``. Then copy the baked scaffold from
-    ``/work/scaffolds/nodejs-dashboard/``, push to ``main``, then
+    ``scaffolds/nodejs-dashboard/`` inside the ``agnes-data-apps-extras`` skill
+    directory, push to ``main``, then
     ``data_app_create_draft`` and ``data_app_deploy(draft_slug, mode="dev")``
     — every dev deploy needs a draft, the very first included
     (``dev_requires_draft`` otherwise). A prod deploy of a brand-new app

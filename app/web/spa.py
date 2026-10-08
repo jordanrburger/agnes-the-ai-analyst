@@ -46,11 +46,13 @@ from app.auth.dependencies import get_current_user, is_local_dev_mode
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     get_agent_profiles_enabled,
+    get_contribute_skill_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_name,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
+    get_mcp_connector_ui_enabled,
     get_store_moderation_enabled,
     get_studio_enabled,
 )
@@ -107,6 +109,8 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "artifacts_list_preview": lambda: preview_enabled("artifacts-list"),
     "artifacts_filters_preview": lambda: preview_enabled("artifacts-filters"),
     "chat_user_memory": _chat_user_memory_available,
+    "contribute_skill": get_contribute_skill_enabled,
+    "mcp_connector_ui": get_mcp_connector_ui_enabled,
 }
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,

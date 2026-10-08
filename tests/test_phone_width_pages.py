@@ -178,6 +178,17 @@ def test_file_header_fits_its_full_action_set_on_a_phone(open_page, chat_enabled
     assert all(c["left"] >= 0 and c["right"] <= hero["vw"] for c in controls)
 
 
+def test_collection_file_search_is_16px_on_a_phone_so_ios_does_not_zoom(open_page, chat_enabled):
+    col = _collection(chat_enabled["client"], chat_enabled["analyst_token"], LONG_COLLECTION)
+    page = open_page(f"/library/{col['slug']}", PHONE, chat_enabled["analyst_token"])
+    page.wait_for_selector(".files-search__row .search-input", state="attached")
+
+    sizes = page.evaluate(
+        "() => [...document.querySelectorAll('.files-search__row .search-input')].map(e => getComputedStyle(e).fontSize)"
+    )
+    assert len(sizes) == 2 and all(size == "16px" for size in sizes), sizes
+
+
 @pytest.mark.parametrize("viewport", [TABLET, DESKTOP], ids=["768", "1440"])
 def test_file_header_keeps_unbroken_names_inside_wider_screens(open_page, chat_enabled, viewport):
     path = _file_page(chat_enabled["client"], chat_enabled["analyst_token"], UNBROKEN_COLLECTION + ".md")

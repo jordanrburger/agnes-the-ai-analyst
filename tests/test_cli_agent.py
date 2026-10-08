@@ -499,6 +499,42 @@ class TestAsk:
         assert result.exit_code == 1
         assert "agent_not_found" in result.output
 
+    @pytest.mark.parametrize("slug", ["default", "research-bot"])
+    @pytest.mark.parametrize("extra", [(), ("--json",)], ids=["text", "json"])
+    def test_ask_agent_not_found_suggests_checking_access(self, slug, extra):
+        with (
+            patch(
+                "cli.commands.agent.api_post", return_value=_resp(404, {"detail": {"code": "agent_not_found"}})
+            ) as m_post,
+            patch("cli.commands.agent.api_get") as m_get,
+        ):
+            result = runner.invoke(app, ["agent", "ask", slug, "q", *extra])
+        assert result.exit_code == 1
+        assert m_post.call_count == 1
+        m_get.assert_not_called()
+        assert result.stdout == ""
+        stderr = " ".join(result.stderr.split())
+        assert "agent_not_found" in stderr
+        assert stderr.endswith(
+            "If you expected this agent to be available, ask your admin to check your access to the agent "
+            "and to chat. This error does not establish whether the agent exists."
+        )
+
+    @pytest.mark.parametrize(
+        ("status", "body"),
+        [
+            (404, {"detail": {"code": "job_not_found"}}),
+            (404, {"detail": "Not Found"}),
+            (403, {"detail": {"code": "agent_not_found"}}),
+            (403, {"detail": {"code": "chat_access_denied"}}),
+        ],
+    )
+    def test_ask_other_errors_get_no_access_hint(self, status, body):
+        with patch("cli.commands.agent.api_post", return_value=_resp(status, body)):
+            result = runner.invoke(app, ["agent", "ask", "research", "q"])
+        assert result.exit_code == 1
+        assert "ask your admin to check your access" not in result.output
+
     def test_ask_poll_budget_shrinks_by_time_spent_on_sync_post(self):
         """The sync POST can itself consume part of `--timeout` before
         returning 202 — the poll that follows must get only what's left,

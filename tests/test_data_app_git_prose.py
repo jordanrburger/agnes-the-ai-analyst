@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-SKILL = Path("app/initial_workspace_default/.claude/skills/agnes-data-apps-extras/SKILL.md")
+SKILL = Path("src/_builtin_marketplace/plugins/data-app-builder/skills/agnes-data-apps-extras/SKILL.md")
 RELAY = "/data-apps.git/<slug>"
 TOOLS = ("data_app_create", "data_app_create_draft", "data_app_git_credential")
 
@@ -67,4 +67,4 @@ def test_skill_resumes_a_draft_through_the_relay_without_minting():
     body = SKILL.read_text(encoding="utf-8")
     assert "mint a fresh credential" not in body
     assert "re-point the clone's remote at the relay (section 0b)" in body
-    assert "Do **not** use the URL from `data_app_git_credential(slug)` here" in body
+    assert "mint no token: they return `$AGNES_SERVER_BASE/data-apps.git/<slug>` as text" in body
