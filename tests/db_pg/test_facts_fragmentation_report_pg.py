@@ -21,13 +21,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.fixture
 def pg_env(tmp_path, monkeypatch, pg_engine):
-    from alembic import command
     from alembic.config import Config
+
+    from tests.db_pg._schema_replay import migrate_to_head
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
@@ -39,9 +40,9 @@ def pg_env(tmp_path, monkeypatch, pg_engine):
 
 
 def _seed_fact(conn, *, fact_id: str, type: str, natural_key: str) -> None:
-    conn.execute(sa.text("INSERT INTO facts (id, type) VALUES (:id, :type)"), {"id": fact_id, "type": type})
+    conn.execute(sa.text("INSERT INTO nodes (id, type) VALUES (:id, :type)"), {"id": fact_id, "type": type})
     conn.execute(
-        sa.text("INSERT INTO fact_aliases (fact_id, type, natural_key) VALUES (:fid, :type, :nk)"),
+        sa.text("INSERT INTO node_aliases (fact_id, type, natural_key) VALUES (:fid, :type, :nk)"),
         {"fid": fact_id, "type": type, "nk": natural_key},
     )
 
@@ -107,12 +108,12 @@ def test_audit_counts_surplus_nodes_for_the_motivating_case(pg_env):
 
 
 def test_audit_does_not_count_aliases_already_merged_onto_one_fact(pg_env):
-    # The post-merge shape: `merge_facts` leaves both names pointing at the
+    # The post-merge shape: `merge_nodes` leaves both names pointing at the
     # surviving fact. The audit must read that as repaired, not duplicated.
     with pg_env.begin() as conn:
         _seed_fact(conn, fact_id="f1", type="client", natural_key="client:acme-corp")
         conn.execute(
-            sa.text("INSERT INTO fact_aliases (fact_id, type, natural_key) VALUES (:f, 'client', :nk)"),
+            sa.text("INSERT INTO node_aliases (fact_id, type, natural_key) VALUES (:f, 'client', :nk)"),
             {"f": "f1", "nk": "client:acme-corporation"},
         )
     with pg_env.connect() as conn:
@@ -152,7 +153,7 @@ def test_audit_reports_clusters_the_current_ingest_rules_would_miss(pg_env):
     # `acme-corp` / `acme-corporation` is exactly the pair today's two rules
     # do NOT fire on: neither slug is a token-prefix of the other, and they
     # are not single tokens one edit apart.
-    from src.repositories.facts_pg import _duplicate_candidate_reason
+    from src.repositories.graph_pg import _duplicate_candidate_reason
 
     assert _duplicate_candidate_reason("acme-corp", "acme-corporation") is None
 
@@ -208,7 +209,7 @@ def test_the_audit_connection_refuses_writes(pg_env):
 
     engine = read_only_engine(pg_env.url.render_as_string(hide_password=False))
     with engine.connect() as conn, pytest.raises(Exception, match="read-only"):
-        conn.execute(sa.text("INSERT INTO facts (id, type) VALUES ('x', 'client')"))
+        conn.execute(sa.text("INSERT INTO nodes (id, type) VALUES ('x', 'client')"))
         conn.commit()
 
 
@@ -219,12 +220,12 @@ def test_the_audit_connection_can_still_read(pg_env):
 
     engine = read_only_engine(pg_env.url.render_as_string(hide_password=False))
     with engine.connect() as conn:
-        assert conn.execute(sa.text("SELECT COUNT(*) FROM facts")).scalar() == 0
+        assert conn.execute(sa.text("SELECT COUNT(*) FROM nodes")).scalar() == 0
 
 
 # ---------------------------------------------------------------------------
 # The invariant any resolution design has to keep: re-running extraction
-# converges. Lives here rather than beside `merge_facts` in
+# converges. Lives here rather than beside `merge_nodes` in
 # `test_facts_ingest_pg.py` only to keep that busy file conflict-free; it is
 # the same subject.
 # ---------------------------------------------------------------------------
@@ -267,9 +268,9 @@ def _ready_doc(engine, *, corpus_id: str = "col_a", file_id: str = "cf_a1", doc_
 @pytest.fixture
 def repo(pg_env):
     from src import db_pg
-    from src.repositories.facts_pg import FactsPgRepository
+    from src.repositories.graph_pg import GraphPgRepository
 
-    return FactsPgRepository(db_pg.get_engine())
+    return GraphPgRepository(db_pg.get_engine())
 
 
 def test_re_ingesting_after_a_merge_converges_instead_of_resurrecting_the_duplicate(pg_env, repo):
@@ -278,7 +279,7 @@ def test_re_ingesting_after_a_merge_converges_instead_of_resurrecting_the_duplic
     Deterministic slugs are what make a re-run idempotent, so a repair that
     the next crawl silently undoes would be worse than no repair at all: the
     graph would oscillate and every merge would have to be redone forever.
-    Resolution therefore has to live in `fact_aliases` — the merged name
+    Resolution therefore has to live in `node_aliases` — the merged name
     keeps its row and that row now points at the canonical fact — and NOT in
     the node id. This pins that.
     """
@@ -305,28 +306,28 @@ def test_re_ingesting_after_a_merge_converges_instead_of_resurrecting_the_duplic
     repo.ingest_batch(**batch)
 
     with pg_env.connect() as conn:
-        ids = dict(conn.execute(sa.text("SELECT natural_key, fact_id FROM fact_aliases ORDER BY natural_key")).all())
+        ids = dict(conn.execute(sa.text("SELECT natural_key, fact_id FROM node_aliases ORDER BY natural_key")).all())
     canonical_id = ids["engagement:fabrikam-diligence"]
     duplicate_id = ids["engagement:fabrikam-dilligence"]
     assert canonical_id != duplicate_id, "two spellings start life as two nodes — that is the problem"
 
-    repo.merge_facts(canonical_id=canonical_id, merged_id=duplicate_id, merged_by="admin1")
+    repo.merge_nodes(canonical_id=canonical_id, merged_id=duplicate_id, merged_by="admin1")
 
     # The next extraction pass emits exactly the same nodes it did before.
     repo.ingest_batch(**batch)
 
     with pg_env.connect() as conn:
-        facts = conn.execute(sa.text("SELECT id FROM facts WHERE type = 'engagement'")).scalars().all()
-        aliases = dict(conn.execute(sa.text("SELECT natural_key, fact_id FROM fact_aliases")).all())
+        facts = conn.execute(sa.text("SELECT id FROM nodes WHERE type = 'engagement'")).scalars().all()
+        aliases = dict(conn.execute(sa.text("SELECT natural_key, fact_id FROM node_aliases")).all())
     assert facts == [canonical_id], "re-ingest must not resurrect the merged-away node"
     assert aliases["engagement:fabrikam-dilligence"] == canonical_id
     assert aliases["engagement:fabrikam-diligence"] == canonical_id
 
 
 def test_a_merged_alias_keeps_its_per_corpus_provenance(pg_env, repo):
-    """S9: `fact_alias_sources` gates the DISPLAY NAME by which corpus's
+    """S9: `node_alias_sources` gates the DISPLAY NAME by which corpus's
     evidence established that exact string. A merge repoints
-    `fact_aliases.fact_id` but never touches `(type, natural_key)`, so the
+    `node_aliases.fact_id` but never touches `(type, natural_key)`, so the
     provenance rows must ride along untouched — if they did not, merging
     would silently blank or widen a name's visibility.
     """
@@ -351,18 +352,18 @@ def test_a_merged_alias_keeps_its_per_corpus_provenance(pg_env, repo):
         ]
     )
     with pg_env.connect() as conn:
-        before = sorted(conn.execute(sa.text("SELECT type, natural_key, corpus_id FROM fact_alias_sources")).all())
-        ids = dict(conn.execute(sa.text("SELECT natural_key, fact_id FROM fact_aliases")).all())
+        before = sorted(conn.execute(sa.text("SELECT type, natural_key, corpus_id FROM node_alias_sources")).all())
+        ids = dict(conn.execute(sa.text("SELECT natural_key, fact_id FROM node_aliases")).all())
     assert before, "the ingest path must record alias provenance in the first place"
 
-    repo.merge_facts(
+    repo.merge_nodes(
         canonical_id=ids["engagement:fabrikam-diligence"],
         merged_id=ids["engagement:fabrikam-dilligence"],
         merged_by="admin1",
     )
 
     with pg_env.connect() as conn:
-        after = sorted(conn.execute(sa.text("SELECT type, natural_key, corpus_id FROM fact_alias_sources")).all())
+        after = sorted(conn.execute(sa.text("SELECT type, natural_key, corpus_id FROM node_alias_sources")).all())
     assert after == before
 
 
@@ -398,7 +399,7 @@ def test_missed_by_current_rules_ignores_a_match_between_two_aliases_of_one_fact
     current rule matches `vantable`/`vantablee` (one typo apart, same fact)
     but neither of them against `the-vantable-llc` on the other fact.
     """
-    from src.repositories.facts_pg import _duplicate_candidate_reason
+    from src.repositories.graph_pg import _duplicate_candidate_reason
 
     assert _duplicate_candidate_reason("vantable", "vantablee")
     assert _duplicate_candidate_reason("vantable", "the-vantable-llc") is None
@@ -407,7 +408,7 @@ def test_missed_by_current_rules_ignores_a_match_between_two_aliases_of_one_fact
     with pg_env.begin() as conn:
         _seed_fact(conn, fact_id="f1", type="client", natural_key="client:vantable")
         conn.execute(
-            sa.text("INSERT INTO fact_aliases (fact_id, type, natural_key) VALUES ('f1', 'client', :nk)"),
+            sa.text("INSERT INTO node_aliases (fact_id, type, natural_key) VALUES ('f1', 'client', :nk)"),
             {"nk": "client:vantablee"},
         )
         _seed_fact(conn, fact_id="f2", type="client", natural_key="client:the-vantable-llc")
@@ -495,7 +496,7 @@ def test_the_audit_reads_one_consistent_snapshot(pg_env):
 
 
 def test_two_types_sharing_a_natural_key_do_not_corrupt_each_other(pg_env):
-    """`fact_aliases` is keyed on `(type, natural_key)`, so the same natural
+    """`node_aliases` is keyed on `(type, natural_key)`, so the same natural
     key can legitimately exist under two types. Indexing alias -> fact by
     the natural key alone silently kept one arbitrary row, and the other
     type's whole report then resolved against the wrong fact.
@@ -509,7 +510,7 @@ def test_two_types_sharing_a_natural_key_do_not_corrupt_each_other(pg_env):
         # client: cA carries two aliases, cB one -> 2 facts, surplus 1.
         _seed_fact(conn, fact_id="cA", type="client", natural_key="client:acme-corp")
         conn.execute(
-            sa.text("INSERT INTO fact_aliases (fact_id, type, natural_key) VALUES ('cA', 'client', :nk)"),
+            sa.text("INSERT INTO node_aliases (fact_id, type, natural_key) VALUES ('cA', 'client', :nk)"),
             {"nk": "client:acme-inc"},
         )
         _seed_fact(conn, fact_id="cB", type="client", natural_key="client:acme-corporation")
@@ -597,7 +598,7 @@ def test_an_incident_edge_legitimately_creates_collection_overlap(pg_env):
 
 def test_an_edge_withheld_by_a_correction_does_not_hide_a_collection_split(pg_env):
     """`wrong`/`restricted` edges are excluded from the read path's own
-    existence union (see facts_pg.py's module docstring). Counting their
+    existence union (see graph_pg.py's module docstring). Counting their
     claims here let invalid shared evidence manufacture an overlap between
     facts whose VALID evidence is disjoint — suppressing the report's most
     safety-sensitive number.
@@ -607,8 +608,8 @@ def test_an_edge_withheld_by_a_correction_does_not_hide_a_collection_split(pg_en
             conn.execute(sa.text("DELETE FROM corrections"))
             conn.execute(sa.text("DELETE FROM claims"))
             conn.execute(sa.text("DELETE FROM edges"))
-            conn.execute(sa.text("DELETE FROM fact_aliases"))
-            conn.execute(sa.text("DELETE FROM facts"))
+            conn.execute(sa.text("DELETE FROM node_aliases"))
+            conn.execute(sa.text("DELETE FROM nodes"))
             _two_facts_in_disjoint_collections(conn)
             _seed_edge_claim(conn, edge_id="e1", src="f1", dst="f2", corpus_id="col_shared")
             _withhold(conn, subject_kind="edge", subject_id="e1", verdict=verdict)

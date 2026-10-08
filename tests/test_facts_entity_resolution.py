@@ -427,7 +427,7 @@ def test_case_and_punctuation_variants_are_candidates_not_rejections():
     """Two DIFFERENT natural keys that normalize the same are the most
     certain duplicates the audit can find, not a self-comparison.
 
-    `fact_aliases` is keyed on `(type, natural_key)`, so both rows can exist
+    `node_aliases` is keyed on `(type, natural_key)`, so both rows can exist
     on different facts; resolution is exact natural-key equality, so nothing
     merges them. Rejecting the pair dropped the strongest case there is.
     """
@@ -462,7 +462,7 @@ def test_the_motivating_case_still_lands_in_exact_core():
 
 
 def test_an_authoritative_type_overrides_the_key_prefix():
-    """`fact_aliases.type` is authoritative — `_resolve_alias` writes
+    """`node_aliases.type` is authoritative — `_resolve_alias` writes
     `declared_type or prefix_type`, so a producer's declared type can
     disagree with the node id's prefix. Comparison must use the stored type
     or two aliases of one type refuse to be compared.

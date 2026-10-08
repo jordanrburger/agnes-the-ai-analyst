@@ -85,7 +85,7 @@ def _current_rule():
     Returns ``None`` if it cannot be imported, and the report then omits the
     comparison instead of guessing at it."""
     try:
-        from src.repositories.facts_pg import _duplicate_candidate_reason
+        from src.repositories.graph_pg import _duplicate_candidate_reason
 
         return _duplicate_candidate_reason
     except Exception:  # noqa: BLE001 — the comparison is optional; never fail the audit for it
@@ -194,12 +194,12 @@ class _Graph(NamedTuple):
 
 
 def _load(conn) -> _Graph:
-    aliases = conn.execute(sa.text("SELECT type, natural_key, fact_id FROM fact_aliases")).mappings().all()
-    fact_counts = dict(conn.execute(sa.text("SELECT type, COUNT(*) FROM facts GROUP BY type")).all())
+    aliases = conn.execute(sa.text("SELECT type, natural_key, fact_id FROM node_aliases")).mappings().all()
+    fact_counts = dict(conn.execute(sa.text("SELECT type, COUNT(*) FROM nodes GROUP BY type")).all())
     proposed = dict(
         conn.execute(
             sa.text(
-                "SELECT f.type, COUNT(*) FROM edges e JOIN facts f ON f.id = e.src "
+                "SELECT f.type, COUNT(*) FROM edges e JOIN nodes f ON f.id = e.src "
                 "WHERE e.type = 'possible_duplicate_of' GROUP BY f.type"
             )
         ).all()
@@ -211,7 +211,7 @@ def _collections_for(conn, fact_ids: Sequence[str]) -> dict[str, frozenset]:
     """The collections whose evidence touches each fact — own claims plus
     the claims of every incident edge THAT IS NOT ITSELF WITHHELD, which is
     the union the read path's existence gate actually uses (see
-    ``src/repositories/facts_pg.py``'s module docstring, "Endpoint
+    ``src/repositories/graph_pg.py``'s module docstring, "Endpoint
     evidence").
 
     The exclusion is the point, not a detail: an edge under a ``wrong`` or
@@ -226,7 +226,7 @@ def _collections_for(conn, fact_ids: Sequence[str]) -> dict[str, frozenset]:
         sa.text(
             "SELECT fact_id, corpus_id FROM claims WHERE fact_id = ANY(:ids) "
             "UNION "
-            "SELECT f.id, c.corpus_id FROM facts f "
+            "SELECT f.id, c.corpus_id FROM nodes f "
             "  JOIN edges e ON (e.src = f.id OR e.dst = f.id) "
             "  JOIN claims c ON c.edge_id = e.id "
             "WHERE f.id = ANY(:ids) "
@@ -248,7 +248,7 @@ def _names_by_type(alias_rows) -> dict[str, list[Name]]:
     grouped: dict[str, list[Name]] = defaultdict(list)
     malformed = 0
     for row in alias_rows:
-        # `fact_aliases.type` is authoritative: `_resolve_alias` stores
+        # `node_aliases.type` is authoritative: `_resolve_alias` stores
         # `declared_type or prefix_type`, so the node id's prefix can
         # disagree with it and must not drive the comparison.
         name = normalize(row["natural_key"], type=row["type"])
@@ -264,7 +264,7 @@ def _names_by_type(alias_rows) -> dict[str, list[Name]]:
 def audit(conn, *, tiers: Sequence[str], sample: int, max_block: int) -> dict:
     loaded = _load(conn)
     alias_rows = loaded.aliases
-    # Scoped PER TYPE, because `fact_aliases` is keyed on
+    # Scoped PER TYPE, because `node_aliases` is keyed on
     # `(type, natural_key)` — the same natural key can legitimately exist
     # under two types, and a single natural-key-indexed map silently kept
     # one arbitrary row, leaving the other type's whole report resolving
@@ -461,8 +461,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         engine = read_only_engine(args.dsn)
         with engine.connect() as conn:
-            if not sa.inspect(conn).has_table("fact_aliases"):
-                print("error: no fact_aliases table — this instance has no fact graph", file=sys.stderr)
+            if not sa.inspect(conn).has_table("node_aliases"):
+                print("error: no node_aliases table — this instance has no graph", file=sys.stderr)
                 return 2
             report = audit(conn, tiers=tiers, sample=args.sample, max_block=args.max_block)
     except Exception as exc:  # noqa: BLE001 — operator-facing: a clean message, never a traceback

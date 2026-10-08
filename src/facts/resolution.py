@@ -120,7 +120,7 @@ _TOKEN_SPLIT = re.compile(r"[^0-9a-z]+")
 
 @dataclass(frozen=True)
 class Name:
-    """One ``fact_aliases`` natural key, normalized for comparison."""
+    """One ``node_aliases`` natural key, normalized for comparison."""
 
     natural_key: str
     type: str
@@ -149,7 +149,7 @@ def normalize(natural_key: str, *, type: str | None = None, generic: frozenset =
     ``_resolve_alias`` itemizes rather than trusting).
 
     ``type`` overrides the key prefix and should be passed whenever the
-    caller holds the authoritative value. ``fact_aliases.type`` IS that
+    caller holds the authoritative value. ``node_aliases.type`` IS that
     value — ``_resolve_alias`` stores ``declared_type or prefix_type``, so a
     producer's declared type can disagree with the node id's own prefix, and
     comparing on the prefix would refuse to compare two aliases of one type.
@@ -440,7 +440,7 @@ def fact_level_summary(
 
     An alias cluster is not fragmentation by itself: one fact legitimately
     carries several aliases — that is precisely what a completed
-    ``merge_facts`` leaves behind, and counting those as duplicates would
+    ``merge_nodes`` leaves behind, and counting those as duplicates would
     make the graph look worse every time somebody repaired it. Only a
     grouping spanning two or more distinct ``fact_id`` values is
     fragmentation, and the surplus is the number of nodes that would

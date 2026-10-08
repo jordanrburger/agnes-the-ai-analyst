@@ -53,7 +53,7 @@ than the rules alone suggest, so `missed-now` is a lower bound — it
 understates the gap a new resolver would close rather than overstating it.
 
 Aliases that already point at the **same** fact are not counted. That is
-the shape a completed `merge_facts` leaves behind, and counting it would
+the shape a completed `merge_nodes` leaves behind, and counting it would
 make the graph look worse every time somebody repaired it.
 
 ## Running it
