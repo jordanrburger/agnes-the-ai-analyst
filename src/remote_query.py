@@ -662,8 +662,8 @@ class RemoteQueryEngine:
     # ------------------------------------------------------------------
 
     def _run_sql_gate(self, sql: str) -> None:
+        from src.db import CatalogSnapshotUnavailable
         from src.sql_gate import (
-            CatalogSnapshotUnavailable,
             CatalogView,
             GatePrincipal,
             Refusal,

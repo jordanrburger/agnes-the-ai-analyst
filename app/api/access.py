@@ -754,6 +754,20 @@ def _derive_origin(g: dict) -> str:
     return "custom"
 
 
+def google_group_display_name(name: str, origin: str) -> str:
+    if origin != "google_sync" or not name or name in ("Admin", "Everyone"):
+        return name
+    prefix = os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip().lower()
+    full_local = name.split("@", 1)[0]
+    local = full_local
+    if prefix and local.lower().startswith(prefix):
+        local = local[len(prefix) :]
+    local = local.lstrip("_- \t")
+    if not local:
+        local = full_local
+    return local[:1].upper() + local[1:]
+
+
 def _mapped_email(g: dict) -> str | None:
     """The Workspace group email that funnels members into a system row.
 

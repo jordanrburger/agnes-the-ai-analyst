@@ -261,7 +261,9 @@ def test_invoke_502_when_upstream_call_blows_up(seeded_app):
             json={"arguments": {}},
         )
     assert r.status_code == 502
-    assert "upstream gone" in r.json()["detail"]
+    detail = r.json()["detail"]
+    assert detail.startswith('Connection to MCP source "test-upstream" failed: the call could not be made (Other).')
+    assert "upstream gone" not in detail
 
 
 def test_invoke_502_unwraps_exception_groups(seeded_app):
@@ -272,7 +274,9 @@ def test_invoke_502_unwraps_exception_groups(seeded_app):
     detail must surface the leaf, not the wrapper — chat agents read it."""
     _seed_two_tools_two_groups()
     client = seeded_app["client"]
-    leaf = RuntimeError("failed to list releases: 403 token lifetime policy — see https://example.com/fix")
+    from mcp.shared.exceptions import MCPError
+
+    leaf = MCPError(-32000, "failed to list releases: 403 token lifetime policy — see https://example.com/fix")
     grouped = ExceptionGroup(
         "unhandled errors in a TaskGroup",
         [ExceptionGroup("unhandled errors in a TaskGroup", [leaf])],
@@ -285,7 +289,10 @@ def test_invoke_502_unwraps_exception_groups(seeded_app):
         )
     assert r.status_code == 502
     detail = r.json()["detail"]
-    assert "403 token lifetime policy" in detail
+    assert (
+        "the source answered with an error (MCP error -32000: failed to list releases: 403 token lifetime policy"
+        in (detail)
+    )
     assert "TaskGroup" not in detail
 
 
@@ -1328,3 +1335,25 @@ def test_get_source_404_for_source_the_caller_has_no_visible_tool_on(seeded_app)
     )
     assert r.status_code == 404
     assert r.json()["detail"] == "connection_not_found"
+
+
+def test_list_omits_tool_with_malformed_input_schema_and_keeps_others(seeded_app):
+    _seed_two_tools_two_groups()
+    conn = get_system_db()
+    ToolRegistryRepository(conn).upsert(
+        tool_id="test-upstream.broken",
+        source_id="src_test",
+        original_name="broken",
+        exposed_name="broken",
+        mode=PASSTHROUGH,
+        input_schema={"type": "object", "properties": {}, "required": 7},
+    )
+    conn.close()
+    r = seeded_app["client"].get(
+        "/api/mcp/passthrough/tools",
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+    assert r.status_code == 200, r.text
+    ids = {t["tool_id"] for t in r.json()}
+    assert "test-upstream.broken" not in ids
+    assert {"test-upstream.lookup", "test-upstream.private"} <= ids

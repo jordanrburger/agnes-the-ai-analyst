@@ -49,6 +49,14 @@ from tests._cli import CliRunner
 
 from cli.main import app as cli_app
 from src.db import get_system_db
+from tests.db_pg.conftest import (  # noqa: F401
+    _pg_engine_session,
+    _pg_url,
+    pg_backend,
+    pg_engine,
+    seeded_app_both,
+    state_backend,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -365,6 +373,8 @@ def parity_env(seeded_app, monkeypatch):
             "cli.commands.admin_mcp",
             "cli.commands.admin_connection",
             "cli.commands.admin_support",
+            "cli.commands.admin_voice",
+            "cli.commands.agent",
             "cli.commands.mcp",
             "cli.commands.collections",
             "cli.commands.auth",
@@ -1897,6 +1907,77 @@ class TestKeboolaChatToolsParity:
         assert delta_api == delta_cli == (None, None, [])
 
 
+class TestVoiceSecretParity:
+    """``PUT/DELETE /api/admin/voice-secrets/{name}`` ↔ ``agnes admin voice-secret set|clear``."""
+
+    NAME = "gemini_api_key"
+    VAULT_KEY = "voice/gemini_api_key"
+    VALUE = "parity-voice-secret-" + "x" * 20
+
+    @pytest.fixture(autouse=True)
+    def _stable_vault_key(self, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        yield
+        _reset_ephemeral_key_for_tests()
+
+    def _snapshot(self) -> tuple:
+        from src.repositories import system_secrets_repo
+
+        conn = get_system_db()
+        audit = _snapshot_audit_actions(conn, prefix="voice.secret.")
+        conn.close()
+        return system_secrets_repo().get(self.VAULT_KEY), audit
+
+    def _reset(self):
+        from src.repositories import system_secrets_repo
+
+        system_secrets_repo().delete(self.VAULT_KEY)
+        conn = get_system_db()
+        conn.execute("DELETE FROM audit_log WHERE action LIKE 'voice.secret.%'")
+        conn.close()
+
+    def test_set_parity(self, parity_env):
+        self._reset()
+        r = parity_env["client"].put(
+            f"/api/admin/voice-secrets/{self.NAME}",
+            json={"value": self.VALUE},
+            headers=_auth(parity_env["admin_token"]),
+        )
+        assert r.status_code == 200, r.text
+        delta_api = self._snapshot()
+
+        self._reset()
+        parity_env["run_cli"](["admin", "voice-secret", "set", self.NAME], input=self.VALUE + "\n")
+        delta_cli = self._snapshot()
+
+        assert delta_api == delta_cli
+        assert delta_api[0] == self.VALUE
+
+    def test_clear_parity(self, parity_env):
+        from src.repositories import system_secrets_repo
+
+        self._reset()
+        system_secrets_repo().upsert(self.VAULT_KEY, self.VALUE)
+        r = parity_env["client"].delete(
+            f"/api/admin/voice-secrets/{self.NAME}", headers=_auth(parity_env["admin_token"])
+        )
+        assert r.status_code == 204, r.text
+        delta_api = self._snapshot()
+
+        self._reset()
+        system_secrets_repo().upsert(self.VAULT_KEY, self.VALUE)
+        parity_env["run_cli"](["admin", "voice-secret", "clear", self.NAME, "--yes"])
+        delta_cli = self._snapshot()
+
+        assert delta_api == delta_cli
+        assert delta_api[0] is None
+
+
 class TestSupportSecretParity:
     """``PUT/DELETE /api/admin/support-secrets/{name}`` ↔
     ``agnes admin support-secret set|clear``.
@@ -2459,3 +2540,95 @@ class TestAgentUpdateParity:
         assert delta_api[1] == ["agent.update|agent:<id>"]
         for field, value in payload.items():
             assert delta_api[0][fields.index(field)] == value
+
+
+class TestAgentVoiceConfigParity:
+    """``GET/PUT /api/v1/agents/{agent_id}/voice-settings`` and ``GET
+    /api/v1/agents/{agent_id}/instruction-artifact`` ↔ ``agnes agent
+    voice-settings`` / ``agnes agent instruction-artifact``."""
+
+    AGENT_ID = "agent-voice-parity"
+    SLUG = "voice-parity"
+
+    @pytest.fixture
+    def voice_env(self, state_backend, seeded_app_both, monkeypatch):  # noqa: F811
+        if state_backend != "pg":
+            pytest.skip("Voice calls are Postgres-only")
+        from src.repositories import agents_repo
+
+        monkeypatch.setenv("AGNES_NO_UPDATE_CHECK", "1")
+        monkeypatch.setattr(
+            "src.voice.config.get_value",
+            lambda *keys, default=None: True if keys == ("voice", "enabled") else default,
+        )
+        client = seeded_app_both["client"]
+        token = seeded_app_both["analyst_token"]
+        _patch_cli_to_testclient(monkeypatch, ["cli.commands.agent"], client, token)
+        agents_repo().create(id=self.AGENT_ID, owner_user_id="analyst1", name="Voice parity", slug=self.SLUG)
+        runner = CliRunner()
+
+        def run_cli(args: list[str]):
+            result = runner.invoke(cli_app, args)
+            assert result.exit_code == 0, result.output
+            return result
+
+        return {"client": client, "headers": _auth(token), "run_cli": run_cli}
+
+    def _reset(self):
+        from src.repositories import agent_voice_settings_repo
+
+        agent_voice_settings_repo().upsert(
+            self.AGENT_ID, enabled=False, voice_name=None, language_hint="auto", twilio_number=None, updated_by="seed"
+        )
+
+    def _snapshot(self) -> tuple:
+        from src.repositories import agent_voice_settings_repo
+
+        row = agent_voice_settings_repo().get(self.AGENT_ID)
+        return tuple(row[k] for k in ("enabled", "voice_name", "language_hint", "twilio_number", "updated_by"))
+
+    def test_put_parity(self, voice_env):
+        self._reset()
+        r = voice_env["client"].put(
+            f"/api/v1/agents/{self.AGENT_ID}/voice-settings",
+            json={"enabled": True, "voice_name": "Kore", "language_hint": "cs", "twilio_number": "+15555550100"},
+            headers=voice_env["headers"],
+        )
+        assert r.status_code == 200, r.text
+        delta_api = self._snapshot()
+
+        self._reset()
+        voice_env["run_cli"](
+            [
+                "agent",
+                "voice-settings",
+                self.SLUG,
+                "--enabled",
+                "--voice",
+                "Kore",
+                "--language",
+                "cs",
+                "--twilio-number",
+                "+15555550100",
+            ]
+        )
+        delta_cli = self._snapshot()
+
+        assert delta_api == delta_cli == (True, "Kore", "cs", "+15555550100", "analyst1")
+
+    def test_partial_update_keeps_other_fields(self, voice_env):
+        self._reset()
+        voice_env["run_cli"](["agent", "voice-settings", self.SLUG, "--enabled", "--language", "en"])
+        voice_env["run_cli"](["agent", "voice-settings", self.SLUG, "--disabled"])
+        assert self._snapshot() == (False, None, "en", None, "analyst1")
+
+    def test_get_json_matches_api(self, voice_env):
+        self._reset()
+        for command, path in (
+            ("voice-settings", "voice-settings"),
+            ("instruction-artifact", "instruction-artifact"),
+        ):
+            api = voice_env["client"].get(f"/api/v1/agents/{self.AGENT_ID}/{path}", headers=voice_env["headers"])
+            assert api.status_code == 200, api.text
+            cli = voice_env["run_cli"](["agent", command, self.SLUG, "--json"])
+            assert json.loads(cli.output) == api.json()

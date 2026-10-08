@@ -154,6 +154,11 @@
   .pf-notif-verify-row input { flex: 1; max-width: 170px; font: inherit; font-size: 14px; padding: 0 12px; height: 38px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface); color: var(--ds-text-primary); }
   .pf-notif-verify-row input:focus { outline: 2px solid var(--ds-primary); outline-offset: -1px; }
   .pf-notif-err { display: none; margin-top: 8px; font-size: 12.5px; color: var(--ds-accent-danger-ink); }
+  .pf-phone-add { display: flex; gap: 8px; padding: 12px 0 2px; flex-wrap: wrap; }
+  .pf-phone-add input { flex: 1; min-width: 160px; max-width: 240px; font: inherit; font-size: 14px; padding: 0 12px; height: 38px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface); color: var(--ds-text-primary); }
+  .pf-phone-add input:focus { outline: 2px solid var(--ds-primary); outline-offset: -1px; }
+  .pf-phone-empty { padding: 10px 0; font-size: 13px; color: var(--ds-text-muted); }
+  .pf-phone-sub { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--ds-border); font-size: 13px; font-weight: 600; color: var(--ds-text-secondary); }
   .pf-notif-note { margin: 14px 0 0; padding-top: 12px; font-size: 12.5px; border-top: 1px solid var(--ds-border); color: var(--ds-text-muted); }
 
   /* ── Aside (port of .sk-preview / .ag-preview) ── */
@@ -442,6 +447,42 @@
         {% endif %}
       </div>
     </details>
+
+    {% if voice_enabled %}
+    <details class="dsec" id="phone-numbers" aria-label="Phone numbers">
+      <summary>
+        <div class="dsec-head">
+          <span class="dsec-ico">{{ ico.icon('lock', 14) }}</span>
+          <div class="dsec-grow">
+            <h3>Phone numbers</h3>
+            <div class="dsec-sub">A call from a verified number reaches agents as you, identified by caller ID.</div>
+          </div>
+          <span class="dsec-sum" id="pf-phone-sum"></span>
+          <span class="dsec-chev">{{ ico.icon('chevron', 16) }}</span>
+        </div>
+      </summary>
+      <div class="dsec-body">
+        <ul class="pf-notif-list" role="list" id="pf-phone-list"></ul>
+        <div class="pf-phone-add">
+          <input type="tel" id="pf-phone-input" placeholder="+420 600 000 000" autocomplete="tel" aria-label="Phone number">
+          <button type="button" class="cc-btn cc-btn--primary" id="pf-phone-add-btn">Verify by call</button>
+        </div>
+        <div id="pf-phone-verify" class="pf-notif-verify">
+          <ol>
+            <li>Answer the call; it reads a six-digit code twice.</li>
+            <li>Enter the code within 10 minutes.</li>
+          </ol>
+          <div class="pf-notif-verify-row">
+            <input type="text" id="pf-phone-code" placeholder="6-digit code" maxlength="6" inputmode="numeric" autocomplete="one-time-code" aria-label="Verification code">
+            <button type="button" class="cc-btn cc-btn--primary" id="pf-phone-verify-btn">Confirm</button>
+          </div>
+        </div>
+        <div id="pf-phone-err" class="pf-notif-err" role="alert"></div>
+        <p class="pf-phone-sub">Recent phone calls</p>
+        <ul class="pf-notif-list" role="list" id="pf-phone-calls"></ul>
+      </div>
+    </details>
+    {% endif %}
 
     {# ── Personal access tokens (the partial carries its own .dsec) ─── #}
     {% include "_profile_tokens.html" %}
@@ -802,6 +843,131 @@ document.addEventListener("DOMContentLoaded", function () {
   render();
   row.hidden = false;
 });
+
+(function () {
+  const list = document.getElementById("pf-phone-list");
+  if (!list) return;
+  const callsList = document.getElementById("pf-phone-calls");
+  const errEl = document.getElementById("pf-phone-err");
+  const verifyEl = document.getElementById("pf-phone-verify");
+  let challengeId = null;
+  const messages = {
+    invalid_phone_number: "Enter the number in international format, for example +420 600 000 000.",
+    number_taken: "This number is already registered in " + {{ (instance_brand or 'Agnes') | tojson }} + ".",
+    enrolment_rate_limited: "You can request at most three verification calls a day.",
+    voice_not_configured: "Phone calls are not set up on this instance.",
+    voice_enrolment_not_configured: "Phone calls are not set up on this instance.",
+    enrolment_call_failed: "The verification call could not be placed. Try again later.",
+    wrong_code: "That code is not right.",
+    challenge_burned: "Too many wrong codes. Request a new call.",
+    challenge_expired: "The code has expired. Request a new call.",
+  };
+  function showError(data) {
+    let text = messages[data.error] || "Something went wrong. Please try again.";
+    if (data.error === "wrong_code" && typeof data.attempts_left === "number") {
+      text += " Attempts left: " + data.attempts_left + ".";
+    }
+    errEl.textContent = text;
+    errEl.style.display = "block";
+  }
+  function clearError() { errEl.style.display = "none"; }
+  function row(name, state, button) {
+    const li = document.createElement("li");
+    li.className = "pf-notif-row";
+    const meta = document.createElement("span");
+    meta.className = "pf-notif-meta";
+    const n = document.createElement("span");
+    n.className = "pf-notif-name";
+    n.textContent = name;
+    const s = document.createElement("span");
+    s.className = "pf-notif-state is-off";
+    s.textContent = state;
+    meta.append(n, s);
+    li.append(meta);
+    if (button) li.append(button);
+    return li;
+  }
+  function empty(text) {
+    const li = document.createElement("li");
+    li.className = "pf-phone-empty";
+    li.textContent = text;
+    return li;
+  }
+  function button(label, handler) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "cc-btn";
+    b.textContent = label;
+    b.addEventListener("click", handler);
+    return b;
+  }
+  async function post(url, body) {
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await resp.json().catch(() => ({}));
+    return { ok: resp.ok, data };
+  }
+  async function loadNumbers() {
+    const resp = await fetch("/api/me/phone-numbers", { credentials: "include" });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    list.replaceChildren();
+    document.getElementById("pf-phone-sum").textContent = data.numbers.length ? data.numbers.length + " verified" : "None";
+    if (!data.numbers.length) { list.append(empty("No verified numbers yet.")); return; }
+    data.numbers.forEach(function (num) {
+      list.append(row(num.e164, "Verified " + new Date(num.verified_at).toLocaleDateString(), button("Remove", async function () {
+        if (!(await confirmModal("Remove " + num.e164 + "? Calls from it will no longer reach agents."))) return;
+        const resp = await fetch("/api/me/phone-numbers/" + encodeURIComponent(num.id), { method: "DELETE" });
+        if (resp.ok) loadNumbers(); else showError({});
+      })));
+    });
+  }
+  async function loadCalls() {
+    const resp = await fetch("/api/me/phone-calls", { credentials: "include" });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    callsList.replaceChildren();
+    if (!data.calls.length) { callsList.append(empty("No phone calls yet.")); return; }
+    data.calls.forEach(function (call) {
+      const when = new Date(call.started_at).toLocaleString();
+      const name = (call.agent_name || "Agent") + " · " + (call.caller_number || "");
+      const state = call.reported_at ? when + " · reported" : when;
+      const action = call.reported_at ? null : button("I did not make this call", async function () {
+        if (!(await confirmModal("Report this call? Its transcript and chat session will be deleted."))) return;
+        const result = await post("/api/me/phone-calls/" + encodeURIComponent(call.id) + "/report");
+        if (result.ok) loadCalls(); else showError(result.data);
+      });
+      callsList.append(row(name, state, action));
+    });
+  }
+  document.getElementById("pf-phone-add-btn").addEventListener("click", async function () {
+    clearError();
+    const number = document.getElementById("pf-phone-input").value.trim();
+    if (!number) return;
+    const result = await post("/api/me/phone-numbers", { number: number });
+    if (!result.ok) { showError(result.data); return; }
+    challengeId = result.data.challenge_id;
+    verifyEl.classList.add("visible");
+    document.getElementById("pf-phone-code").focus();
+  });
+  document.getElementById("pf-phone-verify-btn").addEventListener("click", async function () {
+    clearError();
+    const code = document.getElementById("pf-phone-code").value.trim();
+    if (!challengeId || code.length !== 6) return;
+    const result = await post("/api/me/phone-numbers/" + encodeURIComponent(challengeId) + "/verify", { code: code });
+    if (!result.ok) { showError(result.data); return; }
+    challengeId = null;
+    verifyEl.classList.remove("visible");
+    document.getElementById("pf-phone-input").value = "";
+    document.getElementById("pf-phone-code").value = "";
+    loadNumbers();
+  });
+  loadNumbers();
+  loadCalls();
+})();
 
 async function unlinkChannel(channel) {
   const label = channel === "telegram" ? "Telegram" : "macOS app";

@@ -91,6 +91,7 @@
     thinking: 'Thinking…',
     processing: 'Thinking…',
     tool_input: function (tool) { return 'Running ' + bareTool(tool) + '…'; },
+    compacting: 'Compacting the conversation…',
   };
   function bareTool(tool) { return String(tool || 'a tool').split('__').pop(); }
   function phaseLabel(phase) {

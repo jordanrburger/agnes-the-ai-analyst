@@ -25,7 +25,7 @@ from src.wallet.access_provision import (
     resume,
     sync_projection,
 )
-from src.wallet.refusals import Refusal, WalletRefused
+from src.wallet.refusals import NO_BUDGET_DETAIL, Refusal, WalletRefused
 from src.wallet.service import PurchaseQuote, PurchaseRequest, Spender, access_fingerprint
 from src.wallet.units import atomic_to_usd, usd_to_atomic
 
@@ -97,7 +97,7 @@ def _check_spending(spender: Spender, key: str, enabled: bool) -> None:
         raise WalletRefused(Refusal.wallet_halted)
     mandate = repo.find_active_mandate(spender.agent_id, spender.session_id, spender.funding_user_id, datetime.now(UTC))
     if mandate is None:
-        raise WalletRefused(Refusal.no_active_mandate)
+        raise WalletRefused(Refusal.no_active_mandate, NO_BUDGET_DETAIL)
 
 
 def _check_renewal(access_id: str, adapter: AccessAdapter, caller: WalletCaller) -> None:

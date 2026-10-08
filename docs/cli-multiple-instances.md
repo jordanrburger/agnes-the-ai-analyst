@@ -135,6 +135,20 @@ The script checks the name before downloading anything and writes the server
 into that profile's `config.yaml`. Without `AGNES_PROFILE` it behaves exactly as
 before.
 
+An existing `config.yaml` is read as YAML before anything is written:
+
+| Existing `server` | What the installer does |
+|---|---|
+| none | adds this server, keeps every other key |
+| the same server | leaves the file as it is |
+| another server | leaves the file as it is and prints the `AGNES_PROFILE=<name>` command for a second profile |
+| unreadable, malformed, duplicated or not a string, or a file with `---`, `...` or `%` document markers | leaves the file as it is, prints the same hint, exits non-zero |
+
+Scheme and host are compared case-insensitively and a trailing slash is
+ignored; the path is compared case-sensitively, and an explicit port (even
+`:443`) makes it a different server. The CLI program itself is still
+reinstalled from this server, so it can change version.
+
 ## Removing a profile
 
 `agnes profile remove acme` revokes the profile's own token on its own server,

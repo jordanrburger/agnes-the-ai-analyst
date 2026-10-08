@@ -249,6 +249,41 @@ def test_an_error_then_an_empty_answer_frame_adds_no_assistant_row(env):
     assert rows == []
 
 
+def test_a_bound_turn_paused_before_saying_anything_keeps_a_marked_row(env):
+    async def run():
+        chat_id, task, _job_id, _generation = await _bound_turn_sent(env)
+        handle = _handle(env, chat_id)
+        handle.emit(
+            {
+                "type": "assistant_message",
+                "content": "",
+                "interrupted_reason": "turn_paused",
+                "interrupted_message": "Paused to prevent runaway spend.",
+            }
+        )
+        handle.emit({"type": "error", "kind": "turn_paused", "message": "Paused to prevent runaway spend."})
+        handle.emit({"type": "done"})
+        await _wait_until(lambda: len(env.processed) == 1)
+        outcome = _outcome(env, chat_id, "turn-1")
+        with env.engine.connect() as conn:
+            markers = conn.execute(
+                sa.text("SELECT tool_calls FROM chat_messages WHERE session_id = :s AND role = 'assistant'"),
+                {"s": chat_id},
+            ).scalars().all()
+        await _close(env, chat_id, task)
+        return outcome, markers
+
+    outcome, markers = asyncio.run(run())
+    assert (outcome["kind"], outcome["error_kind"], outcome["error_message"]) == (
+        "error",
+        "turn_paused",
+        "Paused to prevent runaway spend.",
+    )
+    assert len(markers) == 1
+    stored = json.loads(markers[0]) if isinstance(markers[0], str) else markers[0]
+    assert stored[0] == {"interrupted": True, "reason": "turn_paused"}
+
+
 def test_shutdown_waits_for_cancelled_outcome_tasks(env):
     async def run():
         release = asyncio.Event()

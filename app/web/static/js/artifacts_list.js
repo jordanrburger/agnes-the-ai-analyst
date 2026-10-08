@@ -44,6 +44,25 @@
     a.addEventListener("click", function () { store(GROUP_KEY, a.dataset.groupLink); });
   });
 
+  const LAYOUT_KEY = "agnes.artifacts.layout";
+  const layoutButtons = page.querySelectorAll("[data-art-layout-btn]");
+  function applyLayout(layout) {
+    if (layout === "tiles") document.documentElement.setAttribute("data-art-layout", "tiles");
+    else document.documentElement.removeAttribute("data-art-layout");
+    layoutButtons.forEach(function (btn) {
+      const on = btn.dataset.artLayoutBtn === layout;
+      btn.classList.toggle("is-active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+  applyLayout(document.documentElement.getAttribute("data-art-layout") === "tiles" ? "tiles" : "list");
+  layoutButtons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      applyLayout(btn.dataset.artLayoutBtn);
+      store(LAYOUT_KEY, btn.dataset.artLayoutBtn);
+    });
+  });
+
   // ── Sort ─────────────────────────────────────────────────────────────
   page.querySelectorAll("select[data-autosubmit]").forEach(function (sel) {
     sel.addEventListener("change", function () { if (sel.form) sel.form.submit(); });
