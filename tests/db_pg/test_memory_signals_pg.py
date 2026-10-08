@@ -84,6 +84,13 @@ def test_an_older_prompt_version_never_removes_a_newer_versions_signals(pg_engin
     assert {r["subject"] for r in repo.list_signals(limit=10)} == {"from version 3", "from version 2"}
 
 
+def test_a_newer_prompt_version_never_removes_an_older_versions_later_conversation_state(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    _replace(repo, [_row(0, "v2 of the later state")], end=T0 + timedelta(minutes=5), version=2)
+    assert _replace(repo, [_row(0, "v3 of the earlier state")], end=T0, version=3) is True
+    assert {r["subject"] for r in repo.list_signals(limit=10)} == {"v2 of the later state", "v3 of the earlier state"}
+
+
 def test_listing_and_counts_can_be_limited_to_one_prompt_version(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     _replace(repo, [_row(0, "old", kind="knowledge_missing")], version=2, thread="c2")

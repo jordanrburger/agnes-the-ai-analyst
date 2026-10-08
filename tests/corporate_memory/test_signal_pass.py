@@ -150,6 +150,38 @@ def test_a_thousands_suffix_in_the_excerpt_supports_the_spelled_out_amount():
     assert run_signal_pass(_record(messages), ref, 0, Fake(payload)) is not None
 
 
+def _number_check(statement, evidence):
+    messages = (Message("user", f"For the record, {evidence}"),)
+    ref = KnowledgeSignalRef("user_taught", "a figure", (0,))
+    payload = dict(GOOD, statement=statement, evidence_quote=f"For the record, {evidence}")
+    return run_signal_pass(_record(messages), ref, 0, Fake(payload))
+
+
+@pytest.mark.parametrize(
+    ("statement", "evidence"),
+    [
+        ("The margin changed by 20% last quarter.", "the margin changed by -20% last quarter"),
+        ("The margin changed by -20% last quarter.", "the margin changed by 20% last quarter"),
+    ],
+)
+def test_a_flipped_sign_drops_the_signal(statement, evidence):
+    assert _number_check(statement, evidence) is None
+
+
+@pytest.mark.parametrize(
+    ("statement", "evidence"),
+    [
+        ("The margin changed by -20% last quarter.", "the margin changed by -20% last quarter"),
+        ("The four-week offering's fee is $110k.", "the four-week offering's fee is $110,000"),
+        ("The target billability rate is 12.5%.", "the target billability rate is 12,5%"),
+        ("Allocations run between 100 and 125 hours.", "allocations run 100-125 hours"),
+        ("Rows dated before 2020-01-01 are placeholders.", "rows dated before 2020-01-01 are placeholders"),
+    ],
+)
+def test_equivalent_numbers_written_differently_keep_the_signal(statement, evidence):
+    assert _number_check(statement, evidence) is not None
+
+
 def test_numbers_below_ten_are_not_checked():
     payload = dict(GOOD, statement="Bench means the is_bench flag in the staffing assignments table, set by 2 jobs.")
     assert run_signal_pass(_record(), REF, 0, Fake(payload)) is not None

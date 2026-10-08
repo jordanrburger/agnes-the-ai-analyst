@@ -26,7 +26,9 @@ MIN_EVIDENCE_WORDS = 3
 
 MIN_CHECKED_NUMBER = 10
 
-_NUMBER = re.compile(r"(\d+(?:[.,]\d+)*)(\s?[kKmM]\b)?")
+_NUMBER = re.compile(r"(?<![\w.,])(\d+(?:[.,]\d+)*)(\s?[kKmM]\b)?")
+
+_MINUS_SIGNS = frozenset("-\u2212")
 
 _SCALE = {"k": 1_000, "m": 1_000_000}
 
@@ -67,21 +69,50 @@ def _collapse(text: str) -> str:
     return " ".join(text.split())
 
 
+def _grouped_by_thousands(groups: list[str]) -> bool:
+    return len(groups) > 1 and all(len(group) == 3 for group in groups[1:])
+
+
+def _plain_digits(digits: str) -> str:
+    if "," in digits and "." in digits:
+        if digits.rfind(",") > digits.rfind("."):
+            return digits.replace(".", "").replace(",", ".")
+        return digits.replace(",", "")
+    if "," in digits:
+        groups = digits.split(",")
+        if _grouped_by_thousands(groups):
+            return "".join(groups)
+        return digits.replace(",", ".") if len(groups) == 2 else "".join(groups)
+    groups = digits.split(".")
+    if len(groups) > 2 and _grouped_by_thousands(groups):
+        return "".join(groups)
+    return digits
+
+
+def _is_negative(text: str, start: int) -> bool:
+    if start == 0 or text[start - 1] not in _MINUS_SIGNS:
+        return False
+    return start == 1 or not text[start - 2].isalnum()
+
+
 def _numbers(text: str) -> set[Decimal]:
     found: set[Decimal] = set()
-    for digits, suffix in _NUMBER.findall(text):
+    for match in _NUMBER.finditer(text):
+        digits, suffix = match.group(1), match.group(2)
         try:
-            value = Decimal(digits.replace(",", ""))
+            value = Decimal(_plain_digits(digits))
         except InvalidOperation:
             continue
-        found.add(value)
         if suffix:
-            found.add(value * _SCALE[suffix.strip().lower()])
+            value *= _SCALE[suffix.strip().lower()]
+        if _is_negative(text, match.start()):
+            value = -value
+        found.add(value)
     return found
 
 
 def unsupported_numbers(statement: str, excerpt: str) -> set[Decimal]:
-    claimed = {value for value in _numbers(statement) if value >= MIN_CHECKED_NUMBER}
+    claimed = {value for value in _numbers(statement) if abs(value) >= MIN_CHECKED_NUMBER}
     return claimed - _numbers(excerpt)
 
 

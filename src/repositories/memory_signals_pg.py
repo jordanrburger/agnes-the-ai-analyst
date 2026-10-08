@@ -98,11 +98,16 @@ class MemorySignalsPgRepository:
         rows: list[dict[str, Any]],
     ) -> bool:
         table = self._table
-        same_conversation = sa.and_(
-            table.c.source == source,
-            table.c.thread_id == thread_id,
-            table.c.prompt_version <= prompt_version,
-        )
+        superseded = table.c.prompt_version == prompt_version
+        if conversation_end is not None:
+            superseded = sa.or_(
+                superseded,
+                sa.and_(
+                    table.c.prompt_version < prompt_version,
+                    sa.or_(table.c.conversation_end.is_(None), table.c.conversation_end <= conversation_end),
+                ),
+            )
+        same_conversation = sa.and_(table.c.source == source, table.c.thread_id == thread_id, superseded)
         with self._engine.begin() as conn:
             self._lock(conn, source, thread_id)
             if self._is_stale(self._capture_state(conn, source, thread_id, prompt_version), conversation_end):
