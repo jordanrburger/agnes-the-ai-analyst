@@ -4575,12 +4575,6 @@ def test_a_document_whose_text_cannot_be_read_is_still_reported_undeliverable(tm
 
 
 def test_a_finished_turn_asks_for_a_continuation_while_a_document_is_still_chunking(tmp_path, monkeypatch):
-    """TEAG-280 round 2. Devin review on this feature: the handle driving its
-    OWN follow-up turn (bypassing ChatManager's ``turns_undone`` bookkeeping)
-    could close a different, real, concurrently-queued turn. The handle now
-    only ASKS — a ``continue_attachment_delivery`` frame fed right after
-    ``done`` — and ChatManager is what turns that into a real, tracked turn
-    (see tests/test_chat_manager.py for that half)."""
     from app.chat import sandbox_uploads
 
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
@@ -4734,12 +4728,6 @@ def test_a_chunked_delivery_stops_asking_once_the_cap_is_hit(tmp_path, monkeypat
 
 
 def test_a_persistent_coordination_outage_does_not_loop_forever(tmp_path, monkeypatch):
-    """Devin review follow-up on this PR: a coordination outage must never
-    strand delivery silently, but trusting the in-memory plan alone (rather
-    than the persisted cursor) would reopen the original infinite-loop
-    finding, since every automatic retry recomputes "more to come" from
-    scratch. The handle's own streak counter — independent of the persisted
-    part number, which an outage keeps resetting to 1 — is what bounds it."""
     from app.chat import kai_engine_provider as kep
     from app.chat import sandbox_uploads
 
@@ -4779,6 +4767,78 @@ def test_a_persistent_coordination_outage_does_not_loop_forever(tmp_path, monkey
 
         assert continuations == 2, "bounded by the streak cap, never unbounded despite the outage"
         assert len(engine.chat_requests) == 3
+
+    asyncio.run(_run())
+
+
+def test_a_refused_continuation_does_not_ask_for_another_one(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    full_text = "x" * 5000
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {"pre": [{"type": "finish"}]},
+            {"status": 429, "body": {"message": "too many requests, retry in 5 seconds"}},
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
+        await _drain_until_done(handle)
+        trailing = await _read_trailing(handle)
+        (continuation,) = [f for f in trailing if f.get("type") == "continue_attachment_delivery"]
+
+        await _send(handle, {"type": "user_msg", "text": continuation["text"]})
+        await _drain_until_done(handle)
+        trailing = await _read_trailing(handle)
+        await handle.kill()
+
+        assert len(engine.chat_requests) == 2, "the refused turn must not be retried automatically forever"
+        assert not [f for f in trailing if f.get("type") == "continue_attachment_delivery"]
+
+    asyncio.run(_run())
+
+
+def test_a_continuation_that_finds_nothing_left_to_deliver_never_reaches_the_engine(tmp_path, monkeypatch):
+    from app.chat import kai_engine_provider as kep
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "EBITDA margin 31%")
+
+    async def _run():
+        engine = FakeEngine()
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
+        await _drain_until_done(handle)
+
+        await _send(handle, {"type": "user_msg", "text": kep._CONTINUE_DELIVERY_TEXT})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        assert len(engine.chat_requests) == 1, "the leftover continuation request must be a no-op, never POSTed"
 
     asyncio.run(_run())
 

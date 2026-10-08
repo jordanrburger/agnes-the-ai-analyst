@@ -7300,16 +7300,6 @@ def test_cancel_without_an_expected_turn_id_is_unchanged(manager: ChatManager):
 
 
 def test_continue_attachment_delivery_frame_queues_its_own_tracked_turn(manager: ChatManager):
-    """TEAG-280 chunked-document delivery: Devin review flagged the earlier
-    design (the kai-engine provider driving its own follow-up turn entirely
-    inside itself) for bypassing ``turns_undone`` — a real queued turn's
-    ``done`` could be popped by the synthetic one's instead. The provider now
-    only asks, via this frame; the manager is what turns it into a real
-    turn through ``_deliver_local_user_message``, so it is queued in
-    ``turns_undone`` exactly like any other message and never displaces one
-    already waiting there.
-    """
-
     async def _run():
         from tests.chat_fakes import FakeWS
 
@@ -7333,8 +7323,6 @@ def test_continue_attachment_delivery_frame_queues_its_own_tracked_turn(manager:
 
 
 def test_continue_attachment_delivery_frame_is_not_broadcast_to_sinks(manager: ChatManager):
-    """Internal-only control signal — the client never needs to see it."""
-
     async def _run():
         from tests.chat_fakes import FakeWS
 

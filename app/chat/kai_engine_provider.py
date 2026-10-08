@@ -1429,6 +1429,7 @@ class KaiEngineHandle:
         """
         state = _TurnState()
         self._turn_state = state
+        self._last_turn_sidecar_progress = {}
         try:
             if self._stop_requested:
                 # The cancel raced ahead of this turn even starting (user_msg
@@ -1453,6 +1454,9 @@ class KaiEngineHandle:
             # retry re-sends the same message rather than re-reading the
             # directory (and re-marking what it already marked).
             plan = await asyncio.to_thread(self._attachment_parts, text)
+            if self._current_turn_is_continuation and not plan.parts and not plan.reported_undeliverable:
+                self._finish_turn(state)
+                return
             attachments, text = plan.parts, plan.text
             await self._forget_stale_run_budget_refusal()
             while True:
