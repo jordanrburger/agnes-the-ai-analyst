@@ -28,7 +28,7 @@ The **Inbox** entry with the bell, beside your account, shows how many things ne
 - A **grey** number means the same work is still waiting, but you have seen all of it.
 - A small **dot** means there are unread updates.
 
-The number stays current while the page is open. On a phone or tablet, a dot on the menu button tells you there is something new. Opening the Inbox counts as having looked: the number turns grey. The rows themselves stay bold until you open them or mark them read, in Needs you as in Updates.
+The number stays current while the page is open. On a phone or tablet, a dot on the menu button tells you there is something new. Opening the Inbox counts as having looked: the number turns grey. Looking does not mark anything as read: the rows themselves stay bold until you open them or mark them read, in Needs you as in Updates. An item that comes back after being handled is new again.
 
 ## What each row tells you
 
@@ -85,18 +85,20 @@ Reading a notification does not approve, decline or resolve anything. Pending wo
 
 Once the work behind an item is done, by you or by someone else, it moves to Updates and is marked **Handled**, with how it ended:
 
-- an access request: "Approved by Petr Novák", "Declined by …", "They already had access" or "No longer needed";
-- a scheduled agent: "A later run succeeded", "Dismissed" or "Schedule deleted";
+- an access request: "Approved by Petr Novák", "Declined by …", "They already had access", "No longer needed", "Artifact moved to the bin" or "Artifact deleted";
+- a scheduled agent: "A later run succeeded", "Dismissed by …" or "Schedule deleted";
 - an expiring artifact: "Expiry date changed", "Expiry removed", "Moved to the bin" or "Replaced by a newer reminder";
 - live data held for review: "Approved by …" or "Approved by the automatic review".
 
-An access request that closes on its own, because the artifact was moved to the bin, the requester's account was deactivated or the requester got access another way, is not marked handled yet. It drops out of the artifact's access requests, so mark its notification as read yourself.
+When you are the one who handled it, the name reads "by you": "Approved by you". Everyone else still sees your name.
+
+An access request that closes on its own, because the artifact was moved to the bin or deleted, the requester's account was deactivated or the requester got access another way, is marked handled too. If the artifact is restored from the bin while the request is still waiting, the notification comes back to Needs you as new.
 
 ## If you are an admin
 
 Work that waits for an admin is in Needs you too: submissions and verification requests for the store, agent shares to approve, Corporate Memory items to review, Studio suggestions and open issue reports. These are the same items as the decisions on [Admin](/admin), and every admin gets the same ones.
 
-Each waiting item is its own notification. The title is the item's own name, such as "Sales Helper 1.2.0" or "Export fails", and the line under it says what happened and who it involves, such as "Blocked by AI review · Marek Svoboda", "Wants verification · Dana Nováková", "Share with Finance? · Jana Procházková" or "Bug #42 · Petr Novák". Each is labelled with what it is ("Store submission", "Verification request", "Agent share", "Corporate Memory", "Studio suggestion" or "Issue report"), and opening it takes you to that one item (an agent share opens its request under Agents). Every item counts once on the bell. Items are checked every few minutes, so a new one can take that long to show up, and a queue only appears when its feature is on.
+Each waiting item is its own notification. The title is the item's own name, such as "Sales Helper 1.2.0" or "Export fails", and the line under it says what happened and who it involves, such as "Blocked by AI review · Marek Svoboda", "Wants verification · Dana Nováková", "Share with Finance? · Jana Procházková" or "Bug #42 · Petr Novák". Each is labelled with what it is ("Store submission", "Verification request", "Agent share", "Corporate Memory", "Studio suggestion" or "Issue report"), and opening it takes you to that one item (an agent share opens its request under Agents). Every item counts once on the bell. Items are checked every few minutes, so a new one can take that long to show up, and a queue only appears when its feature is on. An item you handle yourself is marked handled within seconds.
 
 When any admin handles an item, it is marked **Handled** for every admin and stops counting, with how it ended: "Approved by …", "Approved by the automatic review" (a store submission that passed a new review without an admin), "Overridden by …", "Rejected by …", "Withdrawn by …" (an agent share its owner took back), "Verified by …", "Resolved by …" or "Deleted". While an item is still waiting, its title follows its current state, for example a submission that moves from failing the upload checks to being blocked by review, without becoming new again. If the item comes back, because an issue is reopened or a blocked submission is blocked again, it returns to Needs you as new.
 

@@ -471,7 +471,9 @@ def admin_decide(
     if before is None:
         raise ArtifactError("not_found", 404, "no such live version")
     if state == "approved":
-        _resolve_holds(str(artifact["id"]), int(version["number"]), f"Approved by {_person_name(admin_id)}")
+        _resolve_holds(
+            str(artifact["id"]), int(version["number"]), f"Approved by {_person_name(admin_id)}", by_user_id=admin_id
+        )
     else:
         _resolve_holds(str(artifact["id"]), int(version["number"]), "Reviewed again", keep=state)
         _announce_hold(artifact, int(version["number"]), state)
@@ -492,12 +494,14 @@ def _person_name(user_id: str) -> str:
     return str(user.get("name") or user.get("email") or "an admin")
 
 
-def _resolve_holds(artifact_id: str, number: int, outcome: str, *, keep: str | None = None) -> None:
+def _resolve_holds(
+    artifact_id: str, number: int, outcome: str, *, keep: str | None = None, by_user_id: str | None = None
+) -> None:
     from app.notifications import resolve_notifications
 
     for hold in _HOLD_STATES:
         if hold != keep:
-            resolve_notifications(f"code_review:{artifact_id}:{number}:{hold}", outcome)
+            resolve_notifications(f"code_review:{artifact_id}:{number}:{hold}", outcome, by_user_id=by_user_id)
 
 
 # ---------------------------------------------------------------------------
@@ -1094,7 +1098,6 @@ def _announce_hold(artifact: dict, number: int, state: str) -> None:
         return
     try:
         from app.notifications import publish_notification
-
         from src.notification_wording import row_body, thing_name
 
         name = thing_name(artifact.get("title"), "Untitled")

@@ -6775,6 +6775,7 @@ Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
 - /api/notifications/{notification_id}/read
 - /api/notifications/{notification_id}/unread
 - /api/notifications/read-all
+- /api/notifications/seen
 
   The caller's own notification inbox: what happened, why they got it, and
   where to act. Only the caller's rows; no admin view of anyone else's inbox.
@@ -6786,12 +6787,14 @@ Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
 
   `GET /api/notifications?unread=true&limit=50&before=<cursor>&section=needs_you|updates`
   — `200 {items: [{id, kind, title, body, url, reason, target_type, target_id,
-  created_at, read_at, resolved_at, resolution, needs_you}], next_cursor}`,
+  created_at, read_at, resolved_at, resolution, resolved_by_you, needs_you}], next_cursor}`,
   most recent activity first (`coalesce(resolved_at, created_at) desc, id
   desc`, so a handled item sorts by when it was handled). `needs_you` is
   true while the item asks the caller to do something not done yet;
   `section=needs_you` lists only those, `section=updates` everything else.
-  `resolved_at`/`resolution` say when and how the work was handled. `limit` is 1-200; pass the previous page's `next_cursor` as
+  `resolved_at`/`resolution` say when and how the work was handled; when the
+  caller handled it, `resolved_by_you` is true and a resolution naming the
+  actor reads "... by you" instead of the caller's own name. `limit` is 1-200; pass the previous page's `next_cursor` as
   `before` (null on the last page; a malformed cursor is `400
   invalid_cursor`). `reason` is derived from `kind` ("You own this
   artifact", "You were mentioned", …). `url` is an in-app path or an
@@ -6803,8 +6806,15 @@ Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
 
   `GET /api/notifications/unread-count` — `200 {count, needs_you,
   needs_you_new, updates_unread}`: the bell's numbers. `needs_you` counts
-  open to-dos, `needs_you_new` the unread ones among them, `updates_unread`
-  unread updates; `count` is every unread, unhandled item.
+  open to-dos, `needs_you_new` the open to-dos that arrived or came back
+  after the caller last called `POST /api/notifications/seen` (every one
+  until the first call), whether read or not, `updates_unread` unread
+  updates; `count` is every unread, unhandled item.
+
+  `POST /api/notifications/seen` — `204` with no body: records that the
+  caller has just looked at the Inbox. Only `needs_you_new` moves; no item
+  becomes read. Idempotent, caller-scoped, no request body. Audited as
+  `notification.seen`. UI-only: no CLI command and no MCP tool.
 
   `POST /api/notifications/{notification_id}/read` — `200 {id, read: true}`;
   idempotent; `404 notification_not_found` for an id that is not the

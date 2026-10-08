@@ -435,7 +435,15 @@ async def update_user(
     if updates:
         repo.update(id=user_id, **updates)
         _audit(conn, user["id"], "user.update", user_id, {k: v for k, v in updates.items() if k != "deactivated_at"})
+        if updates.get("active") is False:
+            _reconcile_requester_notices(user_id)
     return _to_response(repo.get_by_id(user_id), conn)
+
+
+def _reconcile_requester_notices(user_id: str) -> None:
+    from src.artifacts.access_requests import reconcile_open_notices
+
+    reconcile_open_notices(requester_user_id=user_id)
 
 
 _SSO_LOCKED_DETAIL = (

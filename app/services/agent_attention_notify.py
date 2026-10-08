@@ -60,12 +60,16 @@ ATTENTION_KIND = "agent_schedule_attention"
 SCHEDULE_TARGET = "agent_schedule"
 
 
-def resolve_schedule_attention(schedule_id: str | None, resolution: str, *, owner_id: str | None = None) -> None:
+def resolve_schedule_attention(
+    schedule_id: str | None, resolution: str, *, owner_id: str | None = None, by_user_id: str | None = None
+) -> None:
     from app.notifications import resolve_target_notifications
 
     if schedule_id is None and owner_id is None:
         return
-    resolve_target_notifications(ATTENTION_KIND, SCHEDULE_TARGET, schedule_id, resolution, user_id=owner_id)
+    resolve_target_notifications(
+        ATTENTION_KIND, SCHEDULE_TARGET, schedule_id, resolution, user_id=owner_id, by_user_id=by_user_id
+    )
 
 
 def notify_for_job(job_id: str) -> bool:
@@ -80,14 +84,16 @@ def notify_for_job(job_id: str) -> bool:
         return False
 
 
-def resolve_if_settled(schedule_id: str | None, owner_id: str | None, resolution: str) -> None:
+def resolve_if_settled(
+    schedule_id: str | None, owner_id: str | None, resolution: str, *, by_user_id: str | None = None
+) -> None:
     try:
         from src.repositories import agent_runs_repo
 
         if not schedule_id or not owner_id:
             return
         if agent_runs_repo().count_attention_by_schedule(owner_id).get(schedule_id, 0) == 0:
-            resolve_schedule_attention(schedule_id, resolution, owner_id=owner_id)
+            resolve_schedule_attention(schedule_id, resolution, owner_id=owner_id, by_user_id=by_user_id)
     except Exception:
         logger.warning("could not resolve attention for schedule %s (non-fatal)", schedule_id, exc_info=True)
 

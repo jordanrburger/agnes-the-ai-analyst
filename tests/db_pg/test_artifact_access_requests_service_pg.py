@@ -573,3 +573,85 @@ def test_a_request_decided_while_the_owner_is_being_told_still_ends_handled(env,
     monkeypatch.setattr(notifications, "publish_notification", publish_then_decide)
     access_request_notify.notify_owner(row["id"])
     assert _owner_notice(row["id"])["resolved_at"] is not None
+
+
+def _artifact_service():
+    from src.artifacts.service import service
+
+    return service()
+
+
+def test_moving_the_artifact_to_the_bin_resolves_the_open_request_notice(env):
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    _artifact_service().trash(actor=_user("analyst1"), artifact_id=env["pid"])
+    notice = _owner_notice(row["id"])
+    assert notice["resolved_at"] is not None and notice["resolution"] == "Artifact moved to the bin"
+
+
+def test_restoring_the_artifact_rearms_a_request_that_is_still_pending(env):
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    service = _artifact_service()
+    service.trash(actor=_user("analyst1"), artifact_id=env["pid"])
+    service.restore(actor=_user("analyst1"), artifact_id=env["pid"])
+    assert _owner_notice(row["id"]) == {"read_at": None, "resolved_at": None, "resolution": None}
+
+
+def test_restoring_does_not_rearm_a_request_that_was_answered_meanwhile(env):
+    from src.repositories import artifact_access_requests_repo, artifacts_repo
+
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    service = _artifact_service()
+    service.trash(actor=_user("analyst1"), artifact_id=env["pid"])
+    with artifacts_repo().engine.begin() as conn:
+        artifact_access_requests_repo().transition(conn, row["id"], to="declined", decided_by="admin1")
+    service.restore(actor=_user("analyst1"), artifact_id=env["pid"])
+    assert _owner_notice(row["id"])["resolved_at"] is not None
+
+
+def test_restoring_does_not_rearm_a_notice_that_ended_for_another_reason(env):
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    _share_user(env, "req1@test.com", "read")
+    service = _artifact_service()
+    service.trash(actor=_user("analyst1"), artifact_id=env["pid"])
+    service.restore(actor=_user("analyst1"), artifact_id=env["pid"])
+    notice = _owner_notice(row["id"])
+    assert notice["resolved_at"] is not None and notice["resolution"] == "They already had access"
+
+
+def test_deleting_the_artifact_resolves_the_open_request_notice(env):
+    from src.repositories import artifacts_repo
+
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(sa.text("UPDATE artifacts SET status = 'trashed' WHERE id = :i"), {"i": env["pid"]})
+    _artifact_service().purge(actor=_user("analyst1"), artifact_id=env["pid"])
+    notice = _owner_notice(row["id"])
+    assert notice["resolved_at"] is not None and notice["resolution"] == "Artifact deleted"
+
+
+def test_sharing_the_artifact_with_the_requester_resolves_the_notice_without_a_decision(env):
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    _share_user(env, "req1@test.com", "read")
+    notice = _owner_notice(row["id"])
+    assert notice["resolved_at"] is not None and notice["resolution"] == "They already had access"
+
+
+def test_deactivating_the_requester_resolves_the_notice_as_no_longer_needed(env):
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    resp = env["c"].patch("/api/users/req1", json={"active": False}, headers={"Authorization": _bearer("admin1")})
+    assert resp.status_code == 200, resp.text
+    notice = _owner_notice(row["id"])
+    assert notice["resolved_at"] is not None and notice["resolution"] == "No longer needed"
+
+
+def test_deciding_a_request_records_who_decided_it(env):
+    from src.repositories import notifications_inbox_repo
+
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    svc.approve(row["id"], _user("admin1"))
+    with notifications_inbox_repo().engine.connect() as conn:
+        by = conn.execute(
+            sa.text("SELECT resolved_by FROM notifications WHERE event_key = :k"),
+            {"k": f"access_request:{row['id']}:created"},
+        ).scalar()
+    assert by == "admin1"
