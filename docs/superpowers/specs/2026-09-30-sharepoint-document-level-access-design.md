@@ -84,6 +84,15 @@ Line numbers below are from the first check unless a bullet says otherwise. The 
   The sweep treats "unknown" as "excluded" (`acl_sync.py:1428-1453`). ~ Inferred, not run live: switching a scope to
   `mirrored` therefore excludes and purges every child of its root, never creates a zone, and reports success.
   Mirroring is opt-in, so instances that never mirrored are unaffected. This design does not use the probe (§3.3).
+  #3633 measured the replacement signals on the test tenant on 2026-10-08; §3.3 uses its result.
+- **v5: drive and site scopes are never swept.** `_walk_subtree_sweep` passes a whole-library scope's drive id as an
+  item id, and Graph answers `400 invalidRequest` (#3633 findings §6b). The sweep of such a scope always errors, and
+  the crawler then applies no exclusions.
+- **v5: a mirrored scope with no successful sweep yet is crawled in full.** The crawler reads a missing or empty
+  `excluded_subtrees` as "nothing excluded" (`connectors/sharepoint/crawler.py:3121-3126`), and the ACL sync does not
+  wait for a sweep. Every unique-permission file is ingested under the scope's grants until a sweep succeeds. Together
+  with the bullet above, a mirrored drive or site scope never excludes anything. Fail-open; reported by #3633, owned
+  here. The model of §3.3 removes it: a file without a verified binding is hidden.
 - **v5: the permission snapshot labels inherited entries as direct.** `acl_sync.py:450` tests `inheritedFrom` by
   truthiness, but Graph sends `inheritedFrom: {}` on inherited entries and omits the key on direct ones (PR #3319
   §4.2). It affects only the informational `acl_snapshot`.
@@ -302,17 +311,42 @@ renew it.
 - An ACL refresh that races a move therefore cannot re-verify a subtree the move invalidated.
 
 **Finding ACL roots (v5).** `listItem.hasUniqueRoleAssignments` is not readable through Graph (#3633), so the
-existing probe is not used. PR #3319's tenant tests found two signals that work:
+existing probe is not used. PR #3319 found two signals, and #3633 ("SharePoint unique-permission probe always answers
+unknown") measured them against SharePoint REST `HasUniqueRoleAssignments` as ground truth on 124 items, including
+break with and without copy, reset, sharing link and nested inheritance, with `Sites.Read.All`,
+`Sites.FullControl.All` and `Sites.Selected` (identical answers):
 
-1. Under `Prefer: hierarchicalsharing`, a full enumeration puts a `shared` facet only on hierarchy roots: the drive
-   root, and every item with its own permissions. Inheriting items carry none. In the 410-recovery test the marked
-   items were exactly the unique-permission roots (27 of 27, on a small library; to re-check at scale, §9).
-2. In `/permissions`, a direct entry has **no** `inheritedFrom` key, and an inherited entry has `inheritedFrom: {}`.
-   The test is on key presence, never truthiness (today's `acl_sync.py:450` gets this wrong).
+1. **Per item: `/permissions`.** A direct entry has **no** `inheritedFrom` key; an inherited entry has
+   `inheritedFrom: {}`. The test is on key presence, never truthiness (today's `acl_sync.py:450` gets this wrong).
+   124 of 124 correct. An item's entries are never mixed and never empty (an item broken without copy still lists
+   the synthetic site-admin `owner` entry). `Sites.Read.All` is enough. Cost: 5 resource units per request, also
+   inside `$batch`.
+2. **Per enumeration: `Prefer: hierarchicalsharing` with `shared` in `$select`.** On a drive or folder `delta`
+   listing, the `shared` facet is on the enumeration's root row and on every item with its own permissions; an
+   inheriting item has none. 0 mismatches on the drive delta and on four folder scopes. It works **only on a delta
+   listing**: on a single `GET`, on `children` and inside `$batch`, every item carries `shared`.
 
-An item is an ACL root when it carries the `shared` facet **and** its `/permissions` has at least one direct entry.
-Every other item binds to its nearest ancestor root by item-id ancestry (the same walk `change_scope.py` and
-`_item_left_the_collection` already do), not by path.
+Rules that follow:
+
+- **The enumeration's root row must carry `shared`.** It always does, even when the root itself inherits, so it is a
+  positive control: if `shared` was dropped from `$select`, no row has it. A listing whose root row lacks `shared`
+  fails, and the drive's walk does not complete. If the Prefer is ignored, every row carries `shared`, which is the
+  safe direction (every item becomes a candidate).
+- **A row with `shared` is a candidate, confirmed by its `/permissions`.** An item is an ACL root when it carries
+  `shared` **and** its `/permissions` has a direct entry. A row without `shared` inherits.
+- **Every other item binds to its nearest ancestor root** by item-id ancestry (the same walk `change_scope.py` and
+  `_item_left_the_collection` already do), not by path.
+- **Accepted risk, no sampling canary.** If Graph ever dropped `shared` on a unique item, the item would bind to its
+  ancestor and could be shown to the ancestor's readers. Not observed (0 of 124 in #3633, 0 of 54 in PR #3319). The
+  user chose to rely on Microsoft keeping this behaviour over spot-checking a sample of rows with `/permissions`.
+
+Rejected:
+
+- **`/permissions` on every item.** Exact, but about 5.7M resource units per production-sized full listing (about
+  1.1M items), against a per-app budget of 1.2M–6M per 24 h. The prefilter costs about 2–3k units plus 5 per unique
+  root.
+- **SharePoint REST `HasUniqueRoleAssignments`.** Exact and cheap per item, but it needs a second API permission
+  (Office 365 SharePoint Online), consented on every customer tenant, a second token and a REST client.
 
 **Invalidation:**
 
@@ -512,8 +546,8 @@ readable_sp_files(user) :=
 | SharePoint group membership, site access policy | 3 h snapshot | ≤ 3 h |
 | Anything missed | 3 h reconcile: delta catch-up per drive and a refresh of every ACL set | ≤ 3 h |
 
-`hierarchicalsharing` only marks which items carry their own sharing. It does not return the ACLs themselves, so
-every marked root still needs its `/permissions` read.
+`hierarchicalsharing` only marks which items carry their own sharing, and only on a delta listing (§3.3). It does
+not return the ACLs themselves, so every marked root still needs its `/permissions` read (5 resource units each).
 
 ### 5.2 Refresh cadence and the staleness limit
 
@@ -746,7 +780,8 @@ open, not yet merged), v5:
   `c:0-.f|rolemanager|spo-grid-all-users/<tid>`; M365 group owners as `<gid>_o`; site collection admins as a synthetic
   `owner` entry on every item; deleted users and groups still listed; guests before redemption without an Entra id.
 - **ACL roots** cannot be read from `listItem.hasUniqueRoleAssignments` (#3633). §3.3 uses `hierarchicalsharing` and
-  `inheritedFrom` instead.
+  `inheritedFrom` instead. #3633 measured both on 124 items with three app permissions: exact, including folder delta
+  on a non-root folder.
 
 Still open:
 
@@ -761,10 +796,12 @@ Still open:
   whether that entry is honoured as a principal (they can open everything in SharePoint) or dropped.
 - **Restricted site access and restricted content discovery**: readable app-only or not. Needs a SharePoint Advanced
   Management licence on the test tenant. If not readable, a site using either policy stays hidden (D15 fallback).
-- **`hierarchicalsharing` at scale.** 27 of 27 roots on a small library; re-check on the production-shaped tenant
-  (#3776), including SharePoint's 50,000 unique-scope limit and the cost of a `410` re-enumeration.
+- **`hierarchicalsharing` at scale.** Exact on 124 items (#3633) and 27 of 27 roots (PR #3319), both on small
+  libraries; re-check on the production-shaped tenant (#3776), including SharePoint's 50,000 unique-scope limit and
+  the cost of a `410` re-enumeration.
 - **Permission-only delta items carry `cTag`/`eTag` or not** (§3.3, the tagless abort).
-- **Folder delta with sharing preferences** on a non-root folder (today's folder scopes use folder delta).
+- **Folder delta with `deltashowsharingchanges`** on a non-root folder (today's folder scopes use folder delta).
+  `hierarchicalsharing` on a folder delta is settled (#3633).
 - **The size of R, and the throttling behaviour,** at production scale: about 975,000 files and 66,000–98,000 folders
   per #3776's measurement, more than the 443,000 v4 assumed.
 
@@ -837,7 +874,8 @@ cover them. Each needs a person to decide. Evidence is in `file:line` form at th
 - whether `entra:*` groups hold `microsoft_sync`- or admin-written memberships;
 - (v5) whether any SharePoint scope is in `access_mode: mirrored`. If so, #3633 means its sweep has excluded and
   purged every child of the scope root; check `acl_sweep_last_run.unknown_probes` and the `sharepoint_acl.content_purged`
-  audit rows.
+  audit rows. A mirrored drive or site scope was never swept at all, so its unique-permission files are ingested under
+  the scope's grants (§1).
 
 ## 13. Change log
 
@@ -856,6 +894,8 @@ for Folder Reindex. Tracking: #3787 (SharePoint document-level access: update de
 | O4: who may start a Folder Reindex | §0.1, §4 | Folder Reindex (#3622) authorizes by collection and reveals counts, which conflicts with D1 and D13. |
 | §1 rewritten for current main | §1 | #3449 (webhook in-scope filter, own delta cursor, 300 s minimum interval, held cursor), #3626 (removal on a full listing, Graph-confirmed), #3599 (tagless file fails the crawl), #3475/#3496 (per-item time budget), #3633 (unique-permission probe always unknown), Folder Reindex PRs. |
 | ACL roots from `hierarchicalsharing` + `inheritedFrom`, not `hasUniqueRoleAssignments` | §3.3 | #3633: Graph has no such property. PR #3319 found two signals that work. |
+| #3633's chosen signal: `/permissions` per item; delta with `hierarchicalsharing` as prefilter; root row as positive control; no sampling canary; per-item `/permissions` on everything and SharePoint REST rejected | §3.3, §5.1, §9 | #3633 measured both signals on 124 items with three app permissions (2026-10-08). `hierarchicalsharing` works only on a delta listing. |
+| Drive and site scopes never swept; a mirrored scope with no successful sweep is crawled in full | §1, §12 | Found by #3633; fail-open in today's code. The v5 model hides a file until its binding is verified. |
 | Moves re-bind without any sharing marker; `sharedChanged` marks only the item; `410` is a normal path | §3.3, §5.1 | PR #3319 §1.1. |
 | Permission-only items bypass content processing and the tagless abort | §3.3 | #3599 would otherwise stop `delta_synced_at` and hide a whole drive. |
 | Writers without the lease (Folder Reindex) write `unverified` bindings and bump `requested_gen` | §3.3, §5.3, §4 | Folder Reindex is a second content writer outside the job model. |
