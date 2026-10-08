@@ -1,6 +1,7 @@
 import { Button } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { PageHeader } from './PageHeader'
+import { PaneHostContext } from './PaneHost'
 
 const meta = {
   title: 'Patterns/PageHeader',
@@ -38,6 +39,17 @@ export const LongUnbrokenTitleOnPhone: Story = {
       <div style={{ width: 375 }}>
         <Story />
       </div>
+    ),
+  ],
+}
+
+export const HostedInAPane: Story = {
+  args: { actions: <Button>New package</Button> },
+  decorators: [
+    (Story) => (
+      <PaneHostContext.Provider value={{ element: null }}>
+        <Story />
+      </PaneHostContext.Provider>
     ),
   ],
 }

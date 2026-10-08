@@ -365,7 +365,9 @@ describe('Inbox', () => {
       { at: `${PAGE}?tab=updates&item=s1` },
     )
     const region = await screen.findByRole('region', { name: 'Support replied to your report' })
-    expect(await within(region).findByRole('heading', { name: 'My reports' })).toBeInTheDocument()
+    await waitFor(() => expect(region.querySelector('.index-page')).not.toBeNull())
+    expect(within(region).queryByRole('heading', { name: 'My reports' })).not.toBeInTheDocument()
+    expect(region.querySelector('[data-pane-host]')).not.toBeNull()
     expect(within(region).getByRole('link', { name: /Open full page/ })).toBeInTheDocument()
   })
 
@@ -384,7 +386,7 @@ describe('Inbox', () => {
       { at: `${PAGE}?tab=updates&item=s1` },
     )
     const region = await screen.findByRole('region', { name: 'Support replied to your report' })
-    await within(region).findByRole('heading', { name: 'My reports' })
+    await waitFor(() => expect(region.querySelector('.index-page')).not.toBeNull())
     const sheet = () => document.head.querySelector('link[href="/static/css/issues.css?v=1"]')
     expect(sheet()).not.toBeNull()
     await waitFor(() => expect(posts()).toEqual(['/api/notifications/s1/read']))
@@ -468,7 +470,7 @@ describe('Inbox', () => {
       return json({ items: [], next_cursor: null })
     })
     mount([], [], { at: `${PAGE}?item=gone` })
-    expect(await screen.findByText('Loading the notification…')).toBeInTheDocument()
+    await waitFor(() => expect(document.querySelector('[data-pane-skeleton]')).not.toBeNull())
     release()
     expect(
       await screen.findByText(
@@ -566,7 +568,7 @@ describe('Inbox', () => {
       expect(header.textContent).toBe('Store submissions5')
       expect(screen.queryByText('3 store submissions were already waiting')).not.toBeInTheDocument()
       expect(screen.queryByText(/from before the Inbox/)).not.toBeInTheDocument()
-      const more = screen.getByRole('link', { name: /3 more in Store submissions/ })
+      const more = screen.getByRole('link', { name: /3 older store submissions/ })
       expect(more.closest('section')).toHaveAccessibleName('Store submissions')
       await userEvent.click(more)
       expect(
@@ -580,9 +582,53 @@ describe('Inbox', () => {
       })
       const header = await screen.findByRole('heading', { level: 2, name: /^Issue reports/ })
       expect(header.textContent).toBe('Issue reports2')
-      const link = screen.getByRole('link', { name: /2 in Issue reports/ })
+      const link = screen.getByRole('link', { name: /2 older issue reports/ })
       expect(link.closest('section')).toHaveAccessibleName('Issue reports')
       expect(rowTitles()).toEqual([])
+    })
+
+    it('lays the older-items row out like an item row', async () => {
+      mount(adminQueues(), [[]], { admin: true })
+      await screen.findByText('Lucie wants access')
+      const more = screen.getByRole('link', { name: /3 older store submissions/ })
+      expect(more).toHaveTextContent('Waiting since before the Inbox')
+      expect(more.querySelector('[data-tile-badge]')).toHaveTextContent('+3')
+      expect(more.querySelector('time')).not.toBeNull()
+      expect(more).toHaveStyle({ minHeight: '54px' })
+    })
+
+    it('folds a group from its header, remembers it, and skips it with the arrow keys', async () => {
+      mount(adminQueues(), [[]], { admin: true })
+      await screen.findByText('Lucie wants access')
+      const header = screen.getByRole('button', { name: /^Store submissions/ })
+      expect(header).toHaveAttribute('aria-expanded', 'true')
+      await userEvent.click(header)
+      expect(header).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByText('Pack A was blocked')).not.toBeInTheDocument()
+      expect(JSON.parse(window.localStorage.getItem('agnes.inbox.folded') ?? '[]')).toEqual([
+        'store_submissions',
+      ])
+      header.blur()
+      await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}')
+      expect(row('#4 Chart is broken')).toHaveFocus()
+      await userEvent.keyboard('{ArrowDown}')
+      expect(row('#4 Chart is broken')).toHaveFocus()
+      await userEvent.keyboard('{Enter}')
+      header.focus()
+      await userEvent.keyboard('{Enter}')
+      expect(header).toHaveAttribute('aria-expanded', 'true')
+      expect(await screen.findByText('Pack A was blocked')).toBeInTheDocument()
+    })
+
+    it('starts with the groups folded that were folded before', async () => {
+      window.localStorage.setItem('agnes.inbox.folded', JSON.stringify(['issue_reports']))
+      mount(adminQueues(), [[]], { admin: true })
+      await screen.findByText('Lucie wants access')
+      expect(screen.queryByText('#4 Chart is broken')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /^Issue reports/ })).toHaveAttribute(
+        'aria-expanded',
+        'false',
+      )
     })
 
     it('shows a non-admin a flat list without headers', async () => {
@@ -741,8 +787,45 @@ describe('Inbox', () => {
         at: `${PAGE}?tab=updates`,
         updatesUnread: 0,
       })
-      expect(await screen.findByText('You are all caught up')).toBeInTheDocument()
+      expect(await screen.findByText('Nothing new in Updates')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /need you/ })).not.toBeInTheDocument()
     })
+  })
+
+  it('offers a link to Needs you from an empty Updates', async () => {
+    const router = mount([request('r1', 'Lucie wants access')], [[]], {
+      at: `${PAGE}?tab=updates`,
+      updatesUnread: 0,
+    })
+    expect(await screen.findByText('Nothing new in Updates')).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: '1 needs you' }))
+    await waitFor(() => expect(router.state.location.search).toEqual({}))
+  })
+
+  it('shows six skeleton rows while the list loads, with the toolbar in place', async () => {
+    handlers.set(`GET ${LIST}`, () => new Promise<Response>(() => undefined))
+    mount([], [])
+    await waitFor(() => expect(document.querySelectorAll('[data-skeleton-row]')).toHaveLength(6))
+    expect(screen.getByRole('button', { name: 'Filter' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Display' })).toBeInTheDocument()
+    expect(screen.queryByText(/Loading what needs you/)).not.toBeInTheDocument()
+  })
+
+  it('does not offer the older-items summary as a type to filter by', async () => {
+    mount(
+      [
+        queue('q1', 'Pack A was blocked'),
+        backlog('b1', '3 store submissions were already waiting'),
+        request('r1', 'Lucie wants access', { read_at: read }),
+      ],
+      [[]],
+      { admin: true },
+    )
+    await screen.findByText('Lucie wants access')
+    await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    const menu = await screen.findByRole('menu', { name: 'Filter the Inbox' })
+    expect(within(menu).getByText('Store submission')).toBeInTheDocument()
+    expect(within(menu).queryByText('Admin queue')).not.toBeInTheDocument()
   })
 
   it('loads older updates with the cursor', async () => {

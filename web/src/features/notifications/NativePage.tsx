@@ -6,6 +6,8 @@ import {
 } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 
+import { PaneSkeleton } from './skeletons'
+
 export interface NativePageProps {
   href: string
   stylesheets: string[]
@@ -54,6 +56,9 @@ export function NativePage({ href, stylesheets, onLocation, onLeave }: NativePag
         routeTree: main.routeTree,
         context: main.options.context,
         defaultPreload: false,
+        defaultPendingComponent: PaneSkeleton,
+        defaultPendingMs: 0,
+        defaultPendingMinMs: 150,
         history: createMemoryHistory({ initialEntries: [href] }),
       }),
     [main, href],

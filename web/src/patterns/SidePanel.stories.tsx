@@ -1,8 +1,9 @@
 import { Button } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { useState } from 'react'
+import { useState, type ComponentProps } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 import { dialogDocs, samplePackage } from './fixtures/dialogs'
+import { PaneHostContext } from './PaneHost'
 import { SidePanel } from './SidePanel'
 
 const meta = {
@@ -76,5 +77,37 @@ export const LongContent: Story = {
         ))}
       </div>
     ),
+  },
+}
+
+function HostedInPane(args: ComponentProps<typeof SidePanel>) {
+  const [element, setElement] = useState<HTMLElement | null>(null)
+  return (
+    <div
+      style={{
+        position: 'relative',
+        width: 640,
+        height: 360,
+        border: '1px solid var(--ds-border)',
+      }}
+    >
+      <p style={{ margin: 16 }}>The Inbox pane's page</p>
+      <PaneHostContext.Provider value={{ element }}>
+        <SidePanel {...args} open onOpenChange={args.onOpenChange} />
+      </PaneHostContext.Provider>
+      <div
+        ref={setElement}
+        style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 2 }}
+      />
+    </div>
+  )
+}
+
+export const HostedInAPane: Story = {
+  render: (args) => <HostedInPane {...args} />,
+  play: async ({ canvasElement }) => {
+    await expect(
+      await within(canvasElement).findByRole('dialog', { name: samplePackage.name }),
+    ).toBeVisible()
   },
 }
