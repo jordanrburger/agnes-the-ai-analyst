@@ -1,0 +1,201 @@
+import { Badge } from '@keboola/design'
+import type { Meta, StoryObj } from '@storybook/react-vite'
+import { expect, fn, userEvent, within } from 'storybook/test'
+import {
+  DetailPage,
+  EditableRows,
+  StateView,
+  type EditableColumn,
+  type EditableRowEntry,
+  type QueryLike,
+} from '.'
+import { loaded } from './fixtures/archetypes'
+import { useFormSections, type FormValues } from './FormPage'
+
+interface ToolProposal {
+  name: string
+  description: string
+  suggested: 'materialize' | 'passthrough' | 'skip'
+  registered: boolean
+}
+
+interface McpSource {
+  name: string
+  url: string
+  proposals: ToolProposal[]
+}
+
+const SOURCE: McpSource = {
+  name: 'Orders MCP',
+  url: 'https://mcp.example.com/sse',
+  proposals: [
+    {
+      name: 'list_orders',
+      description: 'Returns orders created in a date range.',
+      suggested: 'materialize',
+      registered: false,
+    },
+    {
+      name: 'search_docs',
+      description: 'Full-text search over the help center.',
+      suggested: 'passthrough',
+      registered: false,
+    },
+    {
+      name: 'refund_order',
+      description: 'Issues a refund for one order.',
+      suggested: 'skip',
+      registered: true,
+    },
+  ],
+}
+
+const SAFE_NAME = /^[a-z][a-z0-9_]{0,62}$/
+
+const COLUMNS: EditableColumn[] = [
+  {
+    id: 'mode',
+    header: 'Mode',
+    kind: 'choice',
+    options: [
+      { value: 'materialize', label: 'Materialize' },
+      { value: 'passthrough', label: 'Passthrough' },
+      { value: 'skip', label: 'Skip' },
+    ],
+  },
+  {
+    id: 'exposed',
+    header: 'Exposed name',
+    kind: 'text',
+    enabledWhen: (values) => values.mode !== 'skip',
+    validate: (value, _values, all) => {
+      if (!SAFE_NAME.test(value)) return 'Lowercase letters, digits and _, starting with a letter.'
+      const uses = all.filter((other) => other.mode !== 'skip' && other.exposed === value)
+      return uses.length > 1 ? `${value} is chosen for two tools.` : undefined
+    },
+  },
+  {
+    id: 'schedule',
+    header: 'Schedule',
+    kind: 'text',
+    placeholder: '0 */6 * * *',
+    enabledWhen: (values) => values.mode === 'materialize',
+    validate: (value) => (value.trim() ? undefined : 'A materialized tool needs a cron schedule.'),
+  },
+]
+
+interface McpSourcePageProps {
+  query: QueryLike<McpSource>
+  onSaveSecret: (values: FormValues) => Promise<unknown>
+  onSaveTools: (entries: EditableRowEntry<ToolProposal>[]) => Promise<unknown>
+}
+
+function McpSourcePage({ query, onSaveSecret, onSaveTools }: McpSourcePageProps) {
+  const forms = useFormSections()
+  return (
+    <DetailPage
+      query={query}
+      header={(source) => ({ title: source.name, subtitle: source.url })}
+      sections={(source) => [
+        {
+          id: 'secret',
+          title: 'Vault secret',
+          meta: 'Sent as the bearer token on every call to this source.',
+          body: forms.body(
+            {
+              id: 'secret',
+              title: 'Vault secret',
+              fields: [{ kind: 'secret', name: 'secret', label: 'Secret', state: 'set' }],
+              values: { secret: null },
+              submitLabel: 'Set or rotate',
+              onSubmit: onSaveSecret,
+            },
+            source.name,
+          ),
+        },
+        {
+          id: 'discover',
+          title: 'Discover tools',
+          meta: 'Choose how each tool the server offers reaches analysts.',
+          body: (
+            <EditableRows<ToolProposal>
+              label="Discovered tools"
+              rows={source.proposals}
+              rowKey={(tool) => tool.name}
+              rowLabel={(tool) => tool.name}
+              describe={{
+                header: 'Tool',
+                cell: (tool) => (
+                  <>
+                    <code>{tool.name}</code> {tool.registered && <Badge>Registered</Badge>}
+                    <div>{tool.description}</div>
+                  </>
+                ),
+              }}
+              columns={COLUMNS}
+              initial={(tool) => ({
+                mode: tool.registered ? 'skip' : tool.suggested,
+                exposed: tool.name,
+                schedule: '',
+              })}
+              submitLabel="Save selected tools"
+              busyLabel="Saving…"
+              empty={<StateView state="empty" message="The server offers no tools." />}
+              onSubmit={onSaveTools}
+              onDirtyChange={(dirty) => forms.onDirtyChange('discover', dirty)}
+            />
+          ),
+        },
+      ]}
+      loading={<StateView state="loading" message="Loading the source…" />}
+      notFound={<StateView state="empty" message="No such source." />}
+    >
+      {forms.guard}
+    </DetailPage>
+  )
+}
+
+const meta = {
+  title: 'Patterns/EditableRows',
+  component: McpSourcePage,
+  parameters: { chrome: 'admin' },
+  args: {
+    query: loaded(SOURCE),
+    onSaveSecret: fn(() => Promise.resolve()),
+    onSaveTools: fn(() => Promise.resolve()),
+  },
+} satisfies Meta<typeof McpSourcePage>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+export const Populated: Story = {}
+
+export const Empty: Story = {
+  args: { query: loaded({ ...SOURCE, proposals: [] }) },
+}
+
+export const InvalidCells: Story = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(canvas.getByRole('button', { name: 'Save selected tools' }))
+    await expect(canvas.getByText('Fix 1 field before saving.')).toBeInTheDocument()
+  },
+}
+
+export const SaveFailed: Story = {
+  args: {
+    onSaveTools: fn(() => Promise.reject(new Error('The exposed name list_orders is taken.'))),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.type(
+      canvas.getByRole('textbox', { name: 'Schedule for list_orders' }),
+      '0 */6 * * *',
+    )
+    await userEvent.click(canvas.getByRole('button', { name: 'Save selected tools' }))
+    await expect(
+      await canvas.findByText('The exposed name list_orders is taken.'),
+    ).toBeInTheDocument()
+  },
+}
