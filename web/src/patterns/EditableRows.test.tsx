@@ -140,6 +140,21 @@ describe('EditableRows', () => {
     ])
   })
 
+  it('submits values outside the columns unchanged', async () => {
+    const { user, onSubmit } = renderRows({
+      initial: (p) => ({ mode: 'skip', exposed: p.name, schedule: '', sourceId: '42' }),
+    })
+    await user.click(screen.getByRole('button', { name: 'Save selected tools' }))
+    expect(onSubmit).toHaveBeenCalledWith([
+      expect.objectContaining({
+        values: { mode: 'skip', exposed: '', schedule: '', sourceId: '42' },
+      }),
+      expect.objectContaining({
+        values: { mode: 'skip', exposed: '', schedule: '', sourceId: '42' },
+      }),
+    ])
+  })
+
   it('keeps saved edits until new rows arrive, then starts from them', async () => {
     const onDirtyChange = vi.fn()
     const onSubmit = vi.fn().mockResolvedValue(undefined)

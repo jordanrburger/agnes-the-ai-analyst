@@ -69,12 +69,12 @@ function errorsOf<R>(
 function submitted<R>(columns: EditableColumn[], entries: EditableRowEntry<R>[]) {
   return entries.map(({ row, values }) => ({
     row,
-    values: Object.fromEntries(
-      columns.map((column) => [
-        column.id,
-        isEnabled(column, values) ? (values[column.id] ?? '') : '',
-      ]),
-    ),
+    values: {
+      ...values,
+      ...Object.fromEntries(
+        columns.filter((column) => !isEnabled(column, values)).map((column) => [column.id, '']),
+      ),
+    },
   }))
 }
 
