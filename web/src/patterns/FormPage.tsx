@@ -228,6 +228,7 @@ function FieldControl({ spec, form }: { spec: FormField; form: SectionForm }) {
                 required={spec.required}
                 placeholder={spec.placeholder}
                 minRows={spec.minRows}
+                maxRows={spec.minRows}
                 action={
                   spec.action && (
                     <FieldActionButton

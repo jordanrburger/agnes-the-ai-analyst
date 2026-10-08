@@ -61,7 +61,7 @@ function ContributeSkillRoute() {
         label: 'SKILL.md',
         required: true,
         placeholder: PLACEHOLDER,
-        minRows: 14,
+        minRows: 17,
         action: {
           label: 'Paste from clipboard',
           run: async () => {
