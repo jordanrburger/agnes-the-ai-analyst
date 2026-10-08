@@ -1,0 +1,76 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it } from 'vitest'
+import { CollapsibleList, type CollapsibleListItem } from './CollapsibleList'
+
+const ITEMS: CollapsibleListItem[] = Array.from({ length: 7 }, (_, index) => ({
+  id: `item-${index + 1}`,
+  summary: `Item ${index + 1}`,
+  detail: index % 2 === 0 ? `Detail of item ${index + 1}` : undefined,
+}))
+
+function list() {
+  return screen.getByRole('list', { name: 'Releases' })
+}
+
+describe('CollapsibleList', () => {
+  it('shows the first N items and a control naming how many are hidden', () => {
+    render(<CollapsibleList label="Releases" items={ITEMS} initialCount={3} />)
+    expect(within(list()).getAllByRole('listitem')).toHaveLength(3)
+    const more = screen.getByRole('button', { name: 'Show 4 more' })
+    expect(more).toHaveAttribute('aria-expanded', 'false')
+    expect(more).toHaveAttribute('aria-controls', list().id)
+  })
+
+  it('reveals the rest, moves focus to the first revealed item, and collapses again', async () => {
+    const user = userEvent.setup()
+    render(<CollapsibleList label="Releases" items={ITEMS} initialCount={3} />)
+    await user.click(screen.getByRole('button', { name: 'Show 4 more' }))
+    const items = within(list()).getAllByRole('listitem')
+    expect(items).toHaveLength(7)
+    expect(items[3]).toHaveFocus()
+    const fewer = screen.getByRole('button', { name: 'Show fewer' })
+    expect(fewer).toHaveAttribute('aria-expanded', 'true')
+    await user.click(fewer)
+    expect(within(list()).getAllByRole('listitem')).toHaveLength(3)
+    expect(screen.getByRole('button', { name: 'Show 4 more' })).toHaveFocus()
+  })
+
+  it('draws no control when every item fits', () => {
+    render(<CollapsibleList label="Releases" items={ITEMS.slice(0, 2)} initialCount={3} />)
+    expect(within(list()).getAllByRole('listitem')).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: /more|fewer/ })).not.toBeInTheDocument()
+  })
+
+  it('expands an item from its summary to its detail with a disclosure button', async () => {
+    const user = userEvent.setup()
+    render(<CollapsibleList label="Releases" items={ITEMS} />)
+    const toggle = screen.getByRole('button', { name: 'Item 1' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('Detail of item 1')).not.toBeInTheDocument()
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const detail = screen.getByText('Detail of item 1')
+    expect(toggle).toHaveAttribute('aria-controls', detail.closest('[id]')?.id)
+    await user.keyboard('{Enter}')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('renders an item without detail as plain text, not a button', () => {
+    render(<CollapsibleList label="Releases" items={ITEMS} />)
+    expect(within(list()).getByText('Item 2')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Item 2' })).not.toBeInTheDocument()
+  })
+
+  it('indents plain items only when the list has an expandable one', () => {
+    const { container, rerender } = render(<CollapsibleList label="Releases" items={ITEMS} />)
+    expect(container.firstChild).toHaveClass('collapsible-list--expandable')
+    rerender(
+      <CollapsibleList
+        label="Releases"
+        items={ITEMS.map(({ id, summary }) => ({ id, summary }))}
+      />,
+    )
+    expect(container.firstChild).not.toHaveClass('collapsible-list--expandable')
+  })
+})

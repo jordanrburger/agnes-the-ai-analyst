@@ -29,7 +29,10 @@ optional "On this page" outline, `[!NOTE]`-style callouts, numbered steps and
 an optional sibling nav and footer. It renders through the design system's
 `Markdown`, which escapes raw HTML and drops unsafe URLs, so a document that
 reaches it from an author or an API is never a second sanitizer's job; it
-cannot express raw HTML, `<details>` or images from a trusted source. Import
+cannot express raw HTML or images from a trusted source. A list that shows
+only its first few items behind "Show N more", or whose items open from a
+one-line summary to their detail (what `<details>` would do in HTML), is
+`CollapsibleList` from the barrel, placed in a section body. Import
 `ProseView` from `patterns/ProseView`, not the barrel, for the same reason as
 `FormPage`. The other
 missing patterns and the pages they unlock are listed in #3131. A route file

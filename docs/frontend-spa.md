@@ -453,6 +453,21 @@ a reason to add a second sanitizer. Headings get their ids from the ATX lines
 of the source (`patterns/prose.ts`, the same slugging as the server's
 `app/documentation.py`), and callouts rely on the `> [!NOTE]` convention.
 
+**`CollapsibleList` — what `<details>` would have done (2026-10-08, #3131).**
+`ProseView` cannot fold anything away, so a list that should (release notes,
+a long history, a plugin's command list) is `CollapsibleList` inside a section
+body. It takes `label` (the list's accessible name), `items` (`id`,
+`summary`, optional `detail`) and `initialCount` (default 5). Only the first
+`initialCount` items render; a "Show N more" button, with `aria-expanded` and
+`aria-controls` on the list, reveals the rest and moves focus to the first
+revealed item, and "Show fewer" folds them again. An item with `detail` has a
+disclosure button built on the DS `Collapsible`, which carries `aria-expanded`
+and `aria-controls` itself; the summary stays on one line and ends in an
+ellipsis. An item without `detail` is plain text, indented to line up with
+the expandable ones. A hidden item is not in the DOM, so the browser's
+find-in-page does not see it — a list a reader must search belongs on an
+`IndexPage`.
+
 ## Spacing and frames
 
 A page built from the archetypes needs no spacing of its own. When one looks
