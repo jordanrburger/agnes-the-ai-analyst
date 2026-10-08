@@ -396,3 +396,15 @@ def test_every_shipped_page_fits_in_one_documentation_list_call():
 def test_purchased_access_page_follows_the_wallet_switch():
     pages = {p.slug: p for p in documentation.all_pages()}
     assert pages["purchased-access"].requires == "wallet"
+
+
+@pytest.mark.parametrize(
+    ("voice", "agents", "visible"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+)
+def test_the_voice_calls_gate_needs_the_switch_and_agents(monkeypatch, voice, agents, visible):
+    import app.switches
+
+    monkeypatch.setattr(app.switches, "switch_value", lambda name: voice if name == "voice_calls" else None)
+    monkeypatch.setattr(documentation, "_gate_agent_profiles", lambda: agents)
+    assert documentation.FEATURE_GATES["voice_calls"]() is visible

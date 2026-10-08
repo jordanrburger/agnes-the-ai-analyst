@@ -7567,7 +7567,7 @@ function handleFrame(frame) {
       // second one on top of it is the one thing that must not happen here.
       // An older server sends no flag at all, which reads as false and
       // leaves the sentence that tells them to type it.
-      const canResume = /human_input_timeout/i.test(String(frame.kind || "")) && frame.resumable === true;
+      const canResume = /human_input_timeout|turn_paused/i.test(String(frame.kind || "")) && frame.resumable === true;
       if (frame.kind === "companion_access" && _boundDiscussMeta() && window.ArtifactDock) {
         _renderArtifactChatClosed(frame.reason);
         setTurnInFlight(false);
@@ -8198,7 +8198,7 @@ function renderMessage(m) {
     tailArticle = article;
     nodes.push(article);
   } else if (!parts) {
-    pushTextBubble(m.content);
+    pushTextBubble(_interruptedReason(m) === "human_input_timeout" ? "" : m.content);
     for (const tc of (m.tool_calls && m.tool_calls.length ? m.tool_calls : [])) {
       // A row can carry no `tool` name at all — the cancelled/interrupted
       // markers manager.py stores in place of a real call. Rendering those
@@ -8301,6 +8301,8 @@ function renderMessage(m) {
     // literal "Agnes".
     note.textContent = _interruptedReason(m) === "human_input_timeout"
       ? chatErrorCopy(m.content, "human_input_timeout")
+      : _interruptedReason(m) === "turn_paused"
+      ? chatErrorCopy("", "turn_paused")
       : (m.content || "").trim()
         ? "This answer was interrupted before it finished."
         : `This answer was interrupted before ${_brandName()} wrote anything — ask again to retry.`;
@@ -9400,6 +9402,7 @@ const _ACTIVITY_LABELS = {
   starting: () => "Getting the agent ready…",
   thinking: () => "Thinking…",
   tool_input: (tool) => `${_toolLabel(tool, null)}…`,
+  compacting: () => "Compacting the conversation…",
 };
 
 function noteActivityHint(frame) {

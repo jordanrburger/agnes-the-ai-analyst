@@ -115,6 +115,8 @@ class TestRegisterAllKinds:
         "wallet-catalog-sync",
         "agent-job-deliveries",
         "agent-job-sweep",
+        "voice-call-post",
+        "voice-call-sweep",
         "artifacts-refresh",
         "session-facets",
         "client-session-projection",
