@@ -421,6 +421,9 @@ def test_promoted_merchant_budget_enforced(repo, wallet, merchant):
     code = _refused(lambda: _reserve(repo, wallet, mandate, merchant, amount=1))
     assert code is Refusal.merchant_budget_exhausted
     tomorrow = NOW + timedelta(days=1)
+    code = _refused(lambda: _reserve(repo, wallet, mandate, merchant, amount=USD, now=tomorrow))
+    assert code is Refusal.merchant_budget_exhausted
+    assert _settle(repo, first) is True
     assert _reserve(repo, wallet, mandate, merchant, amount=USD, now=tomorrow)["state"] == "reserved"
 
 
