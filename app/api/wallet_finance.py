@@ -69,6 +69,7 @@ from src.wallet.networks import BASE
 from src.wallet.notices import render_notice
 from src.wallet.purchase_semantics import DeliveryOutcome, PaymentState, delivery_outcome
 from src.wallet.refusals import WalletRefused
+from src.wallet.shortfall import UnknownReason, observe_balance
 from src.wallet.units import atomic_to_usd, usd_to_atomic
 
 logger = logging.getLogger(__name__)
@@ -126,6 +127,14 @@ class ChainObservation(BaseModel):
     observed_at: datetime | None
 
 
+class BalanceCheck(BaseModel):
+    status: Literal["ok", "shortfall", "unknown"]
+    shortfall_usd: str | None
+    block: int | None
+    observed_at: datetime
+    unknown_reason: UnknownReason | None
+
+
 class ReconciliationState(BaseModel):
     status: Literal["current", "delayed", "halted"]
     checked_at: datetime | None
@@ -155,6 +164,7 @@ class WalletOverview(BaseModel):
     status_reason: str | None
     current: CurrentFigures
     chain: ChainObservation
+    balance_check: BalanceCheck
     reconciliation: ReconciliationState
     settled_today_usd: str
     settled_month_usd: str
@@ -1040,16 +1050,28 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
     `not_configured`, `other`) for why the last scan failed, with `failure_detail` the provider's sanitized answer
     (plain text, for example `eth_getLogs: HTTP 429; RPC -32011; request limit reached`) and `failed_at` the first
     failure of the streak; all three are null after a scan succeeds, which alone does not mean reconciliation has
-    caught up.
+    caught up. `balance_check` compares the chain balance
+    at one recent block with what the ledger can account for (the ledger balance minus every signed Wallet Purchase)
+    and does not depend on reconciliation having caught up: `shortfall` means the wallet holds less than that, with
+    `shortfall_usd` the gap, `block` the block read and `observed_at` the time; `unknown` (with `unknown_reason`)
+    means no verdict was possible and is never a clean bill. A shortfall is a lower bound and does not attribute or
+    prove a loss.
     """
     repo = wallet_repo()
     wallet = _live_wallet(repo)
     now = datetime.now(UTC)
     finance = wallet_finance_repo()
-    snapshot = finance.finance_snapshot(wallet["id"], now)
+    observation = observe_balance(
+        wallet,
+        lambda network: chain_client(network),
+        lambda: finance.finance_snapshot(wallet["id"], now),
+        now,
+    )
+    snapshot = observation.snapshot
     if snapshot is None:
         raise HTTPException(status_code=404, detail={"code": "wallet_not_provisioned"})
-    chain_balance, chain_error = _chain_balance(wallet)
+    chain_balance = observation.chain_balance
+    chain_error = observation.chain_error or ("chain_unavailable" if chain_balance is None else None)
     observed_at = datetime.now(UTC) if chain_error is None else None
     threshold = _low_balance_threshold()
     settings = AttentionSettings(
@@ -1078,6 +1100,7 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
         overdue_before_stall=finance.overdue_signed(wallet["id"], stall_point - settings.alert_after)["count"],
         unexplained=finance.unexplained_since(wallet["id"], attention_since),
         now=now,
+        shortfall=observation,
     )
     deposit = snapshot.last_deposit
     action_items, action_truncated = _action_lane(repo, conditions)
@@ -1103,6 +1126,13 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
             "signed_count": snapshot.signed_count,
         },
         "chain": {"balance_usd": _usd_or_none(chain_balance), "error": chain_error, "observed_at": observed_at},
+        "balance_check": {
+            "status": observation.status,
+            "shortfall_usd": atomic_to_usd(observation.shortfall_atomic) if observation.status == "shortfall" else None,
+            "block": observation.block_number,
+            "observed_at": observation.observed_at,
+            "unknown_reason": observation.unknown_reason,
+        },
         "reconciliation": {
             "status": reconciliation_status(
                 snapshot.halted_reason, snapshot.scan_checked_at, settings.stale_after, now, snapshot.cursor_time

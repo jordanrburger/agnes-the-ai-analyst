@@ -391,6 +391,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/sessions/{session_id}/memories": "agent.memory.write",
     # -- app.api.agent_runtime -------------------------------------------------
     "POST /api/v1/agents/{slug}/responses": "agent.invoke",
+    "POST /api/v1/sessions/{session_id}/files/link": "agent.session_file_link",
     # Landed on `integration` in parallel with this wave.
     "POST /api/v1/agents/{slug}/delegate": "chat.delegation",
     "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge": "agent_run.acknowledge",
@@ -1450,6 +1451,9 @@ READ_POSTURE: dict[str, str] = {
     # {job_id}` above.
     "GET /api/v1/jobs/{job_id}/files": "exempt:self",
     "GET /api/v1/jobs/{job_id}/files/download": "agent.job_file_download",
+    "GET /api/v1/sessions/{session_id}/files": "exempt:self",
+    "GET /api/v1/sessions/{session_id}/files/download": "agent.session_file_download",
+    "GET /api/v1/files/shared/{token}": "agent.session_file_shared_download",
     # -- app.api.agent_schedules --
     "GET /api/v1/agents/{slug}/schedules": "exempt:self",
     # -- app.api.agent_triggers --
@@ -2774,6 +2778,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # download`, which writes the same cataloged action itself.
     "agent_job_files": "exempt:self",
     "agent_job_file_download": "agent.job_file_download",
+    "agent_session_files": "exempt:self",
+    "agent_session_file_download": "agent.session_file_download",
     "agent_usage": "exempt:self",
     # A caller reading their OWN agents' run history / attention feed —
     # `self` for the same reason the REST siblings are (see the

@@ -280,6 +280,7 @@ class FinanceSnapshot:
     scan_failure_detail: str | None
     scan_failed_at: datetime | None
     wallet_created_at: datetime
+    generations_cursor_block: int | None = None
 
 
 @dataclass(frozen=True)
@@ -707,6 +708,13 @@ class WalletFinancePgRepository:
             ).first()
             if wallet is None:
                 return None
+            generations_cursor = conn.execute(
+                sa.text(
+                    f"SELECT MAX(scan_cursor_block) FROM wallets WHERE id IN {_generations()}"
+                    " AND scan_cursor_hash IS NOT NULL"
+                ),
+                {"w": wallet_id},
+            ).scalar()
             deposit = conn.execute(
                 sa.text(
                     "SELECT j.amount_atomic, j.occurred_at, j.recorded_at, j.time_basis, ce.tx_hash, ce.block_number"
@@ -737,6 +745,7 @@ class WalletFinancePgRepository:
             scan_failure_detail=wallet.scan_failure_detail,
             scan_failed_at=wallet.scan_failed_at,
             wallet_created_at=wallet.created_at,
+            generations_cursor_block=None if generations_cursor is None else int(generations_cursor),
         )
 
     def period_cash(self, wallet_id: str, since: datetime, until: datetime) -> PeriodCash:

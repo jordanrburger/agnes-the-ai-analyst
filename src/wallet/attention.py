@@ -1,9 +1,12 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from src.wallet.units import atomic_to_usd
+
+if TYPE_CHECKING:
+    from src.wallet.shortfall import BalanceObservation
 
 LiveKind = Literal[
     "low_balance",
@@ -11,6 +14,7 @@ LiveKind = Literal[
     "reconciliation_stale",
     "unexplained_outflow",
     "overdue_settlement",
+    "balance_shortfall",
 ]
 LiveSeverity = Literal["urgent", "warning"]
 NoticeSeverity = Literal["urgent", "warning", "info"]
@@ -36,6 +40,7 @@ class NoticeClass:
 NOTICE_CLASSES: dict[str, NoticeClass] = {
     "purchase.unresolved": NoticeClass("urgent", "condition"),
     "wallet.low_balance": NoticeClass("urgent", "condition"),
+    "wallet.balance_shortfall": NoticeClass("urgent", "condition"),
     "wallet.scan_halted": NoticeClass("urgent", "condition"),
     "wallet.rpc_mismatch": NoticeClass("urgent", "condition"),
     "access.delivery_unrecoverable": NoticeClass("urgent", "condition"),
@@ -79,6 +84,7 @@ _NOTICE_COMPOUND_KEYS = {
 _KIND_ORDER: tuple[LiveKind, ...] = (
     "reconciliation_halted",
     "reconciliation_stale",
+    "balance_shortfall",
     "unexplained_outflow",
     "overdue_settlement",
     "low_balance",
@@ -136,6 +142,35 @@ def _condition(
         action_label=action_label,
         action_href=action_href,
         since=since,
+    )
+
+
+def balance_shortfall_incident_key(network: Any, address: Any) -> str | None:
+    parts = (_key_part(network), _key_part(address))
+    if None in parts:
+        return None
+    return f"balance_shortfall:balance:{parts[0]}:{str(parts[1]).lower()}"
+
+
+def _shortfall_condition(shortfall: "BalanceObservation") -> LiveCondition:
+    key = str(balance_shortfall_incident_key(shortfall.network, shortfall.address))
+    return LiveCondition(
+        key=key,
+        incident_key=key,
+        kind="balance_shortfall",
+        severity="urgent",
+        entity_type="wallet",
+        entity_id=shortfall.wallet_id,
+        title=f"{atomic_to_usd(shortfall.shortfall_atomic)} USD below the amount Agnes can account for",
+        detail=(
+            f"Ledger {atomic_to_usd(shortfall.ledger_balance or 0)} USD, signed Wallet Purchases"
+            f" {atomic_to_usd(shortfall.signed_pending or 0)} USD, observed chain balance"
+            f" {atomic_to_usd(shortfall.chain_balance or 0)} USD at block {shortfall.block_number}."
+            " This is a lower bound, not a proven loss."
+        ),
+        action_label="Open reconciliation",
+        action_href="/wallet/reconciliation",
+        since=None,
     )
 
 
@@ -269,6 +304,7 @@ def live_conditions(
     overdue_before_stall: int,
     unexplained: dict[str, Any],
     now: datetime,
+    shortfall: "BalanceObservation | None" = None,
 ) -> list[LiveCondition]:
     found: list[LiveCondition] = []
     status = reconciliation_status(scan.halted_reason, scan.checked_at, settings.stale_after, now, scan.checked_through)
@@ -290,6 +326,8 @@ def live_conditions(
         )
     elif status == "delayed":
         found.append(_stalled(wallet_id, scan, settings, awaiting, overdue_before_stall, now))
+    if shortfall is not None and shortfall.status == "shortfall":
+        found.append(_shortfall_condition(shortfall))
     if int(unexplained.get("count") or 0) > 0:
         found.append(
             _condition(
@@ -350,6 +388,8 @@ def notice_workflow(kind: str) -> NoticeWorkflow:
 
 def notice_incident_key(kind: str, payload: dict[str, Any], *, wallet_id: str | None = None) -> str | None:
     payload = payload if isinstance(payload, dict) else {}
+    if kind == "wallet.balance_shortfall":
+        return balance_shortfall_incident_key(payload.get("network"), payload.get("address"))
     live = _NOTICE_TO_LIVE.get(kind)
     if live is not None:
         target = payload.get("wallet_id") or wallet_id

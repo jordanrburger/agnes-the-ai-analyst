@@ -404,13 +404,47 @@ long to wait. Neither refusal is a lost message — the conversation is unchange
 
 **Fetching a run's generated files.** A one-shot run (`agent_ask` /
 `POST /responses`) that writes a file — a report, a spreadsheet, a generated
-deck — used to leave it reachable only from the web chat UI. From Desktop or
-an MCP client, list a job's files with the `agent_job_files` tool and fetch
-one with `agent_job_file_download`, both keyed on the job id `agent_ask`
-returned. A small file (under 256 KB) comes back inline in the tool's
-response; a larger one comes back as a `download_url` you fetch yourself with
-the same bearer token. Same REST routes: `GET /api/v1/jobs/<job_id>/files` and
-`GET /api/v1/jobs/<job_id>/files/download`.
+deck — hands you its files two ways, depending on how the answer came back.
+A normal answer carries a `session_id`: list its files with the
+`agent_session_files` tool and fetch one with `agent_session_file_download`
+(`agent_ask` also lists the files it produced right in its result, and keeps
+the `session_id` and the answer even when the run fails after its turn, for
+example on a schema mismatch). A run that outlasted the wait and became a
+background job carries a `job_id` instead: use `agent_job_files` and
+`agent_job_file_download`; the job also reports its `session_id` as soon as it
+has one. A scheduled or triggered run keeps its `session_id` on the run itself
+(`agent_runs`, `agent_run_get`). Files written by an agent your agent handed a
+request to appear in the same listing, marked with their own session id:
+fetch those with that id. A small file (under 256 KB) comes back inline in
+the tool's response; a larger one comes back as a signed `download_url` you
+can open in a browser with no sign-in, valid for ten minutes by default (an
+admin can change this with `agent_runtime.file_link_ttl_s` in server config).
+A link needs the instance's public URL (`server.public_url` in server
+config); an opened link that has expired shows a short "link expired" page.
+A file larger than `chat.agent_api_artifact_max_bytes` (25 MB by default) is
+not kept once the run's sandbox ends. The same from a terminal:
+`agnes agent ask` prints the session id and the produced files on stderr after
+the answer, `agnes agent files <session_id>`,
+`agnes agent file <session_id> <path> --out <file>` (streamed to disk; it
+refuses to replace an existing file unless you add `--force`, and `--out -`
+streams the bytes to stdout so you can pipe them), and
+`--link` to print the signed link instead of downloading (add `--job` when you
+have a job id). In Slack, a direct-message reply that produced files is
+followed by a message with a signed link per file (up to ten); a channel
+thread only says how many files exist and points to the web chat. REST:
+`GET /api/v1/sessions/<session_id>/files`, `.../files/download` and
+`POST .../files/link` (only a file under `outputs/` can be linked), or the
+`/api/v1/jobs/<job_id>/files` equivalents.
+
+**In Claude Desktop, step by step.** After the agent answers, ask Claude to
+fetch the files the agent produced. It lists them with `agent_session_files`
+and downloads a small one itself. For a larger file it hands you a link: open
+it in your browser within the validity period, or ask Claude for a fresh one.
+Whoever holds a link can open that file until it expires, so do not paste it
+where others should not read it. A link stops working when the person who made
+it is deactivated or loses access to chat. The list in `agent_ask`'s result
+leaves out uploaded files and helper scripts, and `agnes agent ask` leaves out
+uploaded files; `agent_session_files` and `agnes agent files` list everything.
 
 ## Handing a request to another agent
 

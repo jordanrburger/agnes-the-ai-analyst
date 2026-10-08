@@ -164,8 +164,8 @@ The Overview separates what needs a person from what only informs.
 **Needs action** lists three kinds of item, and the difference matters.
 
 - **A live condition** is something that is true right now: a low balance,
-  a halted or delayed reconciliation, an outflow nobody can explain, a signed
-  purchase that stays unresolved past `wallet.unresolved_alert_minutes`
+  a halted or delayed reconciliation, an outflow nobody can explain, a
+  Balance Shortfall, a signed purchase that stays unresolved past `wallet.unresolved_alert_minutes`
   (overdue settlement). It cannot be dismissed. It leaves the list when the
   condition ends, and it says what to do next.
 - **While reconciliation is delayed or halted** there is one item for it, not
@@ -182,9 +182,22 @@ The Overview separates what needs a person from what only informs.
   item ("N purchases not confirmed on chain") appears only while
   reconciliation is current, because only then is a missing payment a real
   payment problem.
+- **A Balance Shortfall** appears when the wallet holds less USDC on chain than
+  {{ brand }} can account for. {{ brand }} reads the chain balance at one recent
+  block and compares it with the ledger balance minus every signed purchase
+  (a signed purchase may be paid out at any moment, so it is allowed for
+  rather than counted as a deficit). It does not wait for reconciliation: it shows while reconciliation
+  is current, delayed or halted, and the reconciliation job checks it first on
+  every run. It is a lower bound, not proof of a loss: it detects a deficit
+  larger than everything still outstanding, but does not say where the money
+  went; the unexplained-outflow item does that once reconciliation has read
+  the transaction. A balance that cannot be read, or a block older than what
+  reconciliation has already read, gives no verdict and never clears it. It
+  clears by itself once the deficit is accounted for in the ledger, and a
+  wallet whose address was fully retired is no longer checked.
 - **A notice about a condition** is the message {{ brand }} raised when such a
   state began: a low balance, a purchase that stays signed, a halted
-  reconciliation, an RPC that points at the wrong chain, a paid Purchased
+  reconciliation, a Balance Shortfall, an RPC that points at the wrong chain, a paid Purchased
   Access that was not delivered, a low Purchased Access balance. {{ brand }}
   resolves it by itself once the state recovers, and records "Resolved
   automatically" with the reason; the notice log shows the resolver as "Agnes
@@ -260,7 +273,7 @@ filter which of the notices you already receive are also emailed; they do not
 subscribe you to more. The page shows whether you receive every wallet notice
 (you manage the wallet, investigate it or read it) or only the ones addressed to you, such as use of your
 own allowance. Choose email for every notice, for urgent notices only
-(reconciliation halted, unexplained outflow, RPC mismatch, low balance, an
+(reconciliation halted, unexplained outflow, Balance Shortfall, RPC mismatch, low balance, an
 unresolved purchase, a Purchased Access that was paid but not delivered or
 could not be provisioned) or for none. Every notice still appears in {{ brand }}.
 Email needs SMTP on the instance; where it is not configured the page says so

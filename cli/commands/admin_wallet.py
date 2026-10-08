@@ -395,6 +395,9 @@ def overview(as_json: bool = typer.Option(False, "--json", help="Machine-readabl
         typer.echo(f"chain balance: ${chain['balance_usd']} (observed {chain['observed_at']})")
     else:
         typer.echo(f"chain balance: {_known(None, chain['error'])}")
+    check = body.get("balance_check")
+    if check is not None:
+        typer.echo(f"balance check: {_balance_check_text(check)}")
     typer.echo(
         f"reconciliation: {_reconciliation_text(recon['status'], recon['checked_at'], recon['cursor_block'], recon['halted_reason'])}"
         + _scan_progress_text(
@@ -415,6 +418,14 @@ def overview(as_json: bool = typer.Option(False, "--json", help="Machine-readabl
     )
     _echo_items("recent activity", body["activity_items"], body["activity_truncated"], "agnes admin wallet notices")
     _source()
+
+
+def _balance_check_text(check: dict) -> str:
+    if check["status"] == "shortfall":
+        return f"SHORTFALL ${check['shortfall_usd']} below the amount Agnes can account for (block {check['block']})"
+    if check["status"] == "unknown":
+        return f"unknown ({check['unknown_reason']})"
+    return f"ok (block {check['block']})"
 
 
 def _echo_items(heading: str, items: list[dict], truncated: bool, more_command: str) -> None:

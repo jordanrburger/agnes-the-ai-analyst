@@ -10,7 +10,7 @@ from functools import partial
 from typing import Any
 
 from app.instance_config import get_value
-from src.repositories import wallet_repo
+from src.repositories import RequiresPostgresBackend, wallet_finance_repo, wallet_repo
 from src.repositories.wallet_pg import JournalEntry, NoticeDraft
 from src.wallet.attention import ScanFailure
 from src.wallet.chain import (
@@ -27,6 +27,13 @@ from src.wallet.merchants import canonical_origin
 from src.wallet.notice_recovery import resolve_recovered, sweep_recovered
 from src.wallet.notices import GRANT_RECIPIENTS, deliver_pending
 from src.wallet.refusals import Refusal, WalletRefused
+from src.wallet.shortfall import (
+    BalanceObservation,
+    observe_balance,
+    physical_balances,
+    shortfall_dedupe_key,
+    shortfall_payload,
+)
 from src.wallet.units import usd_to_atomic
 
 logger = logging.getLogger(__name__)
@@ -105,9 +112,10 @@ def reconcile_once(
     repo = wallet_repo()
     run = _Run(clock=clock, started=clock())
     report = ReconcileReport()
+    chains: dict[str, ChainClient] = {}
+    _balance_shortfalls(repo, chains, chain_for, now, report)
     lease_s = int(get_value("wallet", "reserved_lease_seconds", default=60))
     report.released += repo.release_stale_reserved(now, lease_s)
-    chains: dict[str, ChainClient] = {}
     for wallet in repo.wallets_to_scan():
         try:
             _reconcile_wallet(repo, chains, chain_for, wallet, now, report, run)
@@ -140,6 +148,59 @@ def reconcile_once(
     if undelivered:
         report.failures.append({"wallet_id": "", "error": "notice_delivery_failed"})
     return report
+
+
+def _balance_shortfalls(
+    repo: Any,
+    chains: dict[str, ChainClient],
+    chain_for: Callable[[str], ChainClient],
+    now: datetime,
+    report: ReconcileReport,
+) -> None:
+    def cached(network: str) -> ChainClient:
+        if network not in chains:
+            chains[network] = chain_for(network)
+        return chains[network]
+
+    try:
+        balances = physical_balances(repo.wallets_to_scan())
+        finance = wallet_finance_repo()
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("wallet-reconcile: preparing the balance check failed")
+        report.failures.append({"wallet_id": "", "error": "balance_check_failed"})
+        return
+    for wallet in balances:
+        try:
+            observation = observe_balance(wallet, cached, partial(finance.finance_snapshot, wallet["id"], now), now)
+            if observation.status == "shortfall":
+                draft = NoticeDraft(
+                    shortfall_dedupe_key(observation.network, observation.address),
+                    "wallet.balance_shortfall",
+                    GRANT_RECIPIENTS,
+                    shortfall_payload(observation),
+                )
+                if repo.upsert_open_notice(draft):
+                    report.notices_enqueued += 1
+            elif observation.status == "ok" and not _older_than_incident(repo, observation):
+                resolve_recovered(
+                    repo,
+                    "wallet.balance_shortfall",
+                    {"network": observation.network, "address": observation.address},
+                    "The balance deficit is now accounted for in the ledger; review unexplained outflows if any.",
+                )
+        except Exception:
+            logger.exception("wallet-reconcile: balance check of wallet %s failed", wallet["id"])
+            report.failures.append({"wallet_id": wallet["id"], "error": "balance_check_failed"})
+
+
+def _older_than_incident(repo: Any, observation: BalanceObservation) -> bool:
+    payload = repo.open_notice_payload(shortfall_dedupe_key(observation.network, observation.address))
+    if payload is None:
+        return False
+    seen = payload.get("block_number")
+    return isinstance(seen, int) and (observation.block_number is None or observation.block_number < seen)
 
 
 def _failure_code(exc: Exception) -> ScanFailure:
