@@ -1,0 +1,2 @@
+### Fixed
+- When an agent's memory is set to save notes without asking, the chat agent now tells the user the note was saved, instead of saying it proposed one that they can approve or dismiss. The notebook rule file the agent reads is written for the agent's write mode, and the `remember` result carries a `message` that states the actual outcome (saved and active, or proposed and waiting for the user).

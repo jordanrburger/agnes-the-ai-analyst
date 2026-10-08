@@ -10,7 +10,7 @@ from typing import Any
 from src.repositories import user_phone_numbers_repo
 from src.repositories.user_phone_numbers_pg import MAX_ATTEMPTS, VerifyResult
 from src.voice.config import require_voice_ready
-from src.voice.twilio import TwilioClient, TwilioError, twiml_say_hangup
+from src.voice.twilio import TwilioClient, TwilioError, twiml_enrolment_code
 
 CHALLENGE_TTL_SECONDS = 600
 MAX_CHALLENGES_PER_DAY = 3
@@ -40,11 +40,10 @@ def code_hash(challenge_id: str, code: str) -> str:
     return hashlib.sha256(f"{challenge_id}:{code}".encode()).hexdigest()
 
 
-def _code_message(code: str, e164: str) -> tuple[str, str]:
-    spoken = ", ".join(code)
-    if e164.startswith("+420"):
-        return f"Váš ověřovací kód pro Agnes je {spoken}. Opakuji: {spoken}.", "cs-CZ"
-    return f"Your Agnes verification code is {spoken}. Again: {spoken}.", "en-US"
+def _enrolment_twiml(code: str) -> str:
+    from app.instance_config import get_instance_brand_short
+
+    return twiml_enrolment_code(get_instance_brand_short(), code)
 
 
 def start_enrolment(user: dict, raw_number: str, *, twilio: TwilioClient | None = None) -> dict:
@@ -71,9 +70,8 @@ def start_enrolment(user: dict, raw_number: str, *, twilio: TwilioClient | None 
         expires_at=now + timedelta(seconds=CHALLENGE_TTL_SECONDS),
     )
     client = twilio or TwilioClient(str(credentials.twilio_account_sid), str(credentials.twilio_auth_token))
-    text, language = _code_message(code, e164)
     try:
-        client.create_call(to=e164, from_=config.enrolment_from_number, twiml=twiml_say_hangup(text, language))
+        client.create_call(to=e164, from_=config.enrolment_from_number, twiml=_enrolment_twiml(code))
     except TwilioError as exc:
         raise EnrolmentError(502, "enrolment_call_failed") from exc
     return {"challenge_id": challenge["id"], "expires_at": challenge["expires_at"], "e164": e164}
