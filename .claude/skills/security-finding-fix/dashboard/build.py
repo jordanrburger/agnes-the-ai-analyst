@@ -502,13 +502,25 @@ def answer_form(f):
     )
 
 
+def rich(text):
+    return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", E(text))
+
+
+def question_text(body):
+    en, sep, cs = body.partition("<!-- cs -->")
+    if not sep:
+        return rich(en.strip())
+    cs = cs.strip().removeprefix("**Rozhodnutí:**").strip()
+    return bi(rich(cs), rich(en.strip()), tag="div")
+
+
 def question_box(f, with_context):
     q = f["question"]
     vcs, ven = VOTES[f["vote"]]
     if q:
         qtxt = (
             f'<p class="note">{bi("Otázka od", "Question from")} {E(q["author"])} · {E(q["at"][:10])}</p>'
-            f'<div class="q__text">{E(q["body"])}</div>'
+            f'<div class="q__text">{question_text(q["body"])}</div>'
         )
         form = answer_form(f)
     else:

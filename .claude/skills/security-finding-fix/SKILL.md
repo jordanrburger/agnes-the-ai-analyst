@@ -119,7 +119,9 @@ Otherwise:
 
 1. Post one issue comment that starts exactly `**Decision needed:**`, then in
    product language what changes for whom, numbered options with the
-   recommended one first, and the consequence of each. No code. A changed
+   recommended one first, and the consequence of each. No code. Then a line
+   `<!-- cs -->` and the same question in Czech, starting `**Rozhodnutí:**`;
+   the dashboard shows the Czech part in its Czech view. A changed
    proposal is a new comment; never edit an answered one.
 2. `gh issue edit <N> --remove-label sr:ready --add-label sr:needs-decision`.
    Keep the assignment.
