@@ -1114,3 +1114,23 @@ tr.is-expired,
     border-bottom: none;
   }
 }
+
+.fbar-filter__btn--icon {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  background: transparent;
+  border-color: transparent;
+  border-radius: 6px;
+}
+
+.fbar-filter__btn--icon:hover {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent);
+}
+
+.fbar-filter__btn--icon.is-active {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--ds-primary) 12%, transparent);
+}

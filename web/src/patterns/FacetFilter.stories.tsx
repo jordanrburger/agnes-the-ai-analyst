@@ -274,3 +274,29 @@ export const AddTrigger: Story = {
     await expect(within(document.body).getByRole('menu')).toBeVisible()
   },
 }
+
+function IconConditions({ onChange }: { onChange: (next: FacetSelection) => void }) {
+  const [selection, setSelection] = useState<FacetSelection>({})
+  const update = (next: FacetSelection) => {
+    setSelection(next)
+    onChange(next)
+  }
+  return (
+    <FacetFilter<Dataset>
+      label="Filter datasets"
+      facets={DATASET_FACETS}
+      rows={DATASETS}
+      selection={selection}
+      onChange={update}
+      trigger="icon"
+    />
+  )
+}
+
+export const IconTrigger: Story = {
+  render: (args) => <IconConditions onChange={args.onChange} />,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Filter' }))
+    await expect(within(document.body).getByRole('menu')).toBeVisible()
+  },
+}
