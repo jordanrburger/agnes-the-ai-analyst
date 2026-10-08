@@ -85,9 +85,8 @@ run "retired_otlp_fields_in_caller_objects_plan_and_reach_nothing" {
       otlp_headers_secret  = "example-otlp-headers"
       otlp_capture_content = true
     }]
-    kai_agent_image          = "example.registry/kai-agent:1"
-    kai_agent_jwt_secret     = "example-kai-jwt"
-    kai_agent_e2b_key_secret = "example-kai-e2b"
+    kai_agent_image      = "example.registry/kai-agent:1"
+    kai_agent_jwt_secret = "example-kai-jwt"
     kai_agent_env = {
       HOST_AGENT_IDENTITY = "agnes"
       CLOUD_LLM_PROVIDER  = "vertex"
@@ -113,4 +112,45 @@ run "retired_otlp_fields_in_caller_objects_plan_and_reach_nothing" {
     ])
     error_message = "a retired otlp_* field still reaches a startup script"
   }
+}
+
+run "retired_per_instance_kai_e2b_key_secret_plans_and_reaches_nothing" {
+  command = plan
+
+  variables {
+    prod_instance = {
+      name                     = "agnes-prod"
+      kai_agent_enabled        = true
+      kai_agent_e2b_key_secret = "old"
+    }
+    kai_agent_image      = "example.registry/kai-agent:1"
+    kai_agent_jwt_secret = "example-kai-jwt"
+    kai_agent_env = {
+      HOST_AGENT_IDENTITY = "agnes"
+      CLOUD_LLM_PROVIDER  = "vertex"
+    }
+  }
+
+  assert {
+    condition     = strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "agnes-kai-e2b-key-sync.sh\" boot")
+    error_message = "the enabled engine's boot no longer writes the E2B key from the vault"
+  }
+
+  assert {
+    condition     = !strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "--secret=old")
+    error_message = "a retired per-instance kai_agent_e2b_key_secret still reaches the startup script"
+  }
+}
+
+run "retired_module_kai_e2b_key_secret_fails_the_plan" {
+  command = plan
+
+  variables {
+    prod_instance = {
+      name = "agnes-prod"
+    }
+    kai_agent_e2b_key_secret = "old"
+  }
+
+  expect_failures = [var.kai_agent_e2b_key_secret]
 }

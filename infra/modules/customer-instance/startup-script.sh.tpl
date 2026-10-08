@@ -1783,11 +1783,9 @@ COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.extraction.yml"
 KAI_DIR="$APP_DIR/kai-agent"
 mkdir -p "$KAI_DIR"
 
-# Both fetches fail LOUDLY (same posture as the dispatcher's): an enabled
-# engine without the shared JWT secret cannot authenticate a single session,
-# and without the E2B key it cannot spawn a sandbox.
+# The fetch fails LOUDLY (same posture as the dispatcher's): an enabled
+# engine without the shared JWT secret cannot authenticate a single session.
 KAI_HOST_JWT_SECRET=$(gcloud secrets versions access latest --secret=${kai_agent_jwt_secret})
-KAI_E2B_API_KEY=$(gcloud secrets versions access latest --secret=${kai_agent_e2b_key_secret})
 
 # Engine Postgres password — same durability dance as the dispatcher ledger's:
 # the data dir on the persistent DATA disk honors POSTGRES_PASSWORD on first
@@ -1968,7 +1966,6 @@ HOST_BROKER_MCP_URL=$SERVER_URL/api/kai/mcp
 HOST_BROKER_OTLP_URL=$SERVER_URL/api/broker/otlp
 %{ endif ~}
 POSTGRES_URL=postgresql://kai:$KAI_AGENT_PG_PASSWORD@kai-agent-pg:5432/kai_agent
-E2B_API_KEY=$KAI_E2B_API_KEY
 %{ if kai_sandbox_gateway_enabled ~}
 SANDBOX_KEBOOLA_API_URL=http://apps-runner:8600/e2b
 SANDBOX_KEBOOLA_SANDBOX_URL=http://apps-runner:8600/e2b
@@ -2177,6 +2174,7 @@ KAI_AGENT_PG_PASSWORD=$KAI_AGENT_PG_PASSWORD
 KAI_AGENT_MEM_LIMIT=${kai_agent_mem_limit}
 KAI_AGENT_CPUS=${kai_agent_cpus}
 KAI_AGENT_PG_MEM_LIMIT=${kai_agent_pg_mem_limit}
+KAI_SANDBOX_BACKEND=${kai_sandbox_backend}
 %{ if kai_agent_broker_mcp_enabled ~}
 KAI_BROKER_MCP_ENABLED=true
 %{ endif ~}
@@ -2469,6 +2467,9 @@ fi
 # repair.
 if [ "$KAI_AGENT_MATERIALIZE" = "1" ]; then
     export COMPOSE_FILE="$KAI_FULL_COMPOSE_FILE"
+    AGNES_DIR="$APP_DIR" KAI_ENV_FILE="$KAI_DIR/.env" KAI_SANDBOX_BACKEND="${kai_sandbox_backend}" \
+        "$APP_DIR/scripts/ops/agnes-kai-e2b-key-sync.sh" boot $COMPOSE_PROFILES_ARG \
+        || echo "WARN: could not write the kai-agent E2B key from the vault" >&2
     KAI_AGENT_PULLED=1
     docker compose $COMPOSE_PROFILES_ARG pull kai-agent kai-agent-migrate kai-agent-pg || KAI_AGENT_PULLED=0
 %{ if kai_sandbox_backend == "e2b" ~}
