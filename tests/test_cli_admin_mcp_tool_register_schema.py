@@ -132,13 +132,33 @@ def test_zero_argument_schema_is_sent_and_missing_schema_is_not():
     assert "input_schema" not in posted[0]
 
 
-@pytest.mark.parametrize("value", ["{not json", "[1, 2]", '"text"', "@/nonexistent/schema.json"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "{not json",
+        "[1, 2]",
+        '"text"',
+        "@/nonexistent/schema.json",
+        '{"required": 5}',
+        '{"properties": {"q": {}}, "required": ["missing"]}',
+        '{"properties": {"__forward": {"type": "string"}}}',
+    ],
+)
 def test_malformed_input_schema_is_refused_before_any_request(value):
     result, posted = _register(["--input-schema", value])
     assert result.exit_code == 2
     assert posted == []
     assert "--input-schema" in result.output
     assert "No such option" not in result.output
+
+
+def test_input_schema_file_that_is_not_utf8_is_refused(tmp_path):
+    schema_file = tmp_path / "schema.json"
+    schema_file.write_bytes(b"\xff\xfe{")
+    result, posted = _register(["--input-schema", f"@{schema_file}"])
+    assert result.exit_code == 2
+    assert posted == []
+    assert "--input-schema" in result.output
 
 
 def test_naming_and_mutating_are_unchanged_by_a_schema():

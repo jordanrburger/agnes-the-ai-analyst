@@ -28,6 +28,7 @@ from rich.table import Table
 
 from cli.client import api_delete, api_get, api_post, api_put
 from src.identifier_validation import is_safe_identifier
+from src.mcp_tool_shape import input_schema_problem
 
 mcp_app = typer.Typer(help="Admin: Universal MCP source + tool management")
 source_app = typer.Typer(help="MCP source registration and inspection")
@@ -1028,16 +1029,17 @@ def _parse_input_schema(value: str) -> dict:
     if value.startswith("@"):
         try:
             text = Path(value[1:]).expanduser().read_text(encoding="utf-8")
-        except OSError as exc:
-            typer.echo(f"--input-schema: cannot read {value[1:]!r}: {exc.strerror or exc}", err=True)
+        except (OSError, UnicodeError) as exc:
+            typer.echo(f"--input-schema: cannot read {value[1:]!r}: {exc}", err=True)
             raise typer.Exit(2) from exc
     try:
         parsed = json.loads(text)
     except ValueError as exc:
         typer.echo(f"--input-schema is not valid JSON: {exc}", err=True)
         raise typer.Exit(2) from exc
-    if not isinstance(parsed, dict):
-        typer.echo("--input-schema must be a JSON object", err=True)
+    problem = input_schema_problem(parsed)
+    if problem:
+        typer.echo(f"--input-schema: {problem}", err=True)
         raise typer.Exit(2)
     return parsed
 
