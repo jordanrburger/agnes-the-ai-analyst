@@ -1799,6 +1799,16 @@ _EXEMPT: dict[str, str] = {
         "/agents page next to the agent's call settings; CLI and MCP surfaces "
         "are a voice-calls follow-up"
     ),
+    "/api/v1/agents/{agent_id}/voice-settings": (
+        "agent voice-call settings and usage (owner/admin) - configured on the "
+        "/agents page next to the call button; CLI and MCP surfaces are a "
+        "voice-calls follow-up"
+    ),
+    "/api/v1/voice/calls/current": (
+        "the caller's own active voice call - read only by the browser page to "
+        "restore call presence after a reload; a call is browser/phone audio, "
+        "which neither the CLI nor an MCP client can carry"
+    ),
     "/api/admin/voice-secrets": (
         "voice-call secrets presence (never a value) - CLI-reachable via "
         "`agnes admin voice-secret status`, deliberately never MCP-exposed per "

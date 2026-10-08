@@ -326,6 +326,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An agent stopped taking its instructions from an artifact.",
     ),
+    "agent.voice_settings.update": AuditEvent(
+        "agent.voice_settings.update",
+        "mutation",
+        "An agent's voice-call settings (on/off, voice, language, phone number) were changed.",
+    ),
     "agent_prompt.bind": AuditEvent(
         "agent_prompt.bind",
         "mutation",
@@ -679,6 +684,26 @@ CATALOG: dict[str, AuditEvent] = {
         "A voice-call secret (Gemini API key or Twilio credential) was cleared from the vault.",
     ),
     "voice.secret.read": AuditEvent("voice.secret.read", "read", "The voice-call secrets' presence status was read."),
+    "voice.call.admit": AuditEvent(
+        "voice.call.admit",
+        "mutation",
+        "A voice call to an agent was admitted and given its minute allowance.",
+    ),
+    "voice.call.reject": AuditEvent(
+        "voice.call.reject",
+        "mutation",
+        "A voice call to an agent was refused before it started (configuration, access, or line busy).",
+    ),
+    "voice.call.end": AuditEvent(
+        "voice.call.end",
+        "mutation",
+        "A voice call reached its terminal state (ended or failed) and its minutes were counted.",
+    ),
+    "voice.call.current_read": AuditEvent(
+        "voice.call.current_read",
+        "read",
+        "A user read their own active voice call.",
+    ),
     "server_config.read": AuditEvent(
         "server_config.read", "read", "The admin server-config editor's current instance.yaml view was read."
     ),

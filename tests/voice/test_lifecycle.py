@@ -1,0 +1,300 @@
+from __future__ import annotations
+
+import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+import sqlalchemy as sa
+
+from tests.db_pg.conftest import (  # noqa: F401
+    _pg_engine_session,
+    _pg_url,
+    pg_backend,
+    pg_engine,
+    seeded_app_both,
+    state_backend,
+)
+
+CHUNKS = [
+    ("caller", "Hello, is the report ready?", False),
+    ("agent", "Yes, it went out this morning.", False),
+    ("caller", "Thanks.", False),
+    ("agent", "Anything else I can help with today", True),
+]
+SID = "CA" + "0" * 32
+
+
+class _Vault:
+    def get(self, name):
+        return {
+            "voice/gemini_api_key": "g-key",
+            "voice/twilio_account_sid": "AC" + "1" * 32,
+            "voice/twilio_auth_token": "t-token",
+        }.get(name)
+
+
+class _Coordination:
+    def __init__(self, real):
+        self.real = real
+        self.published: list[tuple[str, dict]] = []
+
+    def publish(self, channel, message):
+        self.published.append((channel, json.loads(message)))
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+
+@pytest.fixture
+def env(state_backend, seeded_app_both, pg_engine, monkeypatch):  # noqa: F811
+    if state_backend != "pg":
+        pytest.skip("Voice calls are Postgres-only")
+    from src.repositories import agent_voice_settings_repo, agents_repo
+    from src.voice import config as voice_config_module
+
+    section = {"enabled": True}
+    monkeypatch.setattr(
+        voice_config_module,
+        "get_value",
+        lambda *keys, default=None: section.get(keys[1], default) if keys[0] == "voice" else default,
+    )
+    monkeypatch.setattr(voice_config_module, "system_secrets_repo", lambda: _Vault())
+    from app.coordination import factory
+
+    coordination = _Coordination(factory.coordination())
+    monkeypatch.setattr("app.coordination.factory.coordination", lambda: coordination)
+    notifications: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        "app.notifications.publish_notification",
+        lambda user, payload, inbox=True, reopen=False: notifications.append((user, payload)),
+    )
+    agents_repo().create(id="agent-ceo", owner_user_id="analyst1", name="CEO", slug="ceo", system_prompt="Be brief.")
+    agent_voice_settings_repo().upsert(
+        "agent-ceo", enabled=True, voice_name=None, language_hint="auto", twilio_number=None, updated_by="analyst1"
+    )
+    return {
+        "c": seeded_app_both["client"],
+        "analyst": {"Authorization": f"Bearer {seeded_app_both['analyst_token']}"},
+        "admin": {"Authorization": f"Bearer {seeded_app_both['admin_token']}"},
+        "engine": pg_engine,
+        "section": section,
+        "coordination": coordination,
+        "notifications": notifications,
+    }
+
+
+def _user(user_id="analyst1") -> dict:
+    from src.repositories import users_repo
+
+    return dict(users_repo().get_by_id(user_id))
+
+
+def _agent() -> dict:
+    from src.repositories import agents_repo
+
+    return dict(agents_repo().get_by_id("agent-ceo"))
+
+
+def _admit(channel="browser", **kwargs) -> dict:
+    from src.voice.lifecycle import admit_call
+
+    return admit_call(user=_user(), agent=_agent(), channel=channel, **kwargs)
+
+
+def _connected_with_chunks(channel="browser", **kwargs) -> str:
+    from src.voice.lifecycle import append_transcript, mark_connected
+
+    call = _admit(channel=channel, **kwargs)
+    cid = call["id"]
+    assert mark_connected(cid)
+    for seq, (speaker, text, interrupted) in enumerate(CHUNKS):
+        append_transcript(cid, seq, speaker, text, interrupted=interrupted)
+    return cid
+
+
+def _messages(cid):
+    from src.repositories import chat_message_repo
+
+    return chat_message_repo().list_messages(f"voice-{cid}")
+
+
+def _count(engine, sql, **params) -> int:
+    with engine.connect() as conn:
+        return int(conn.execute(sa.text(sql), params).scalar())
+
+
+def _run_threads(n, fn):
+    barrier = threading.Barrier(n)
+
+    def run(i):
+        barrier.wait()
+        return fn(i)
+
+    with ThreadPoolExecutor(max_workers=n) as pool:
+        return list(pool.map(run, range(n)))
+
+
+def test_concurrent_finalizers_one_winner_one_session_one_job(env):
+    from src.repositories import voice_calls_repo
+    from src.voice.lifecycle import finalize_call
+
+    cid = _connected_with_chunks()
+    states = ["ended", "ended", "failed"]
+    reasons = ["hangup", "twilio_completed", "gateway_lost"]
+    results = _run_threads(3, lambda i: finalize_call(cid, states[i], reasons[i]))
+    assert sum(results) == 1
+    messages = _messages(cid)
+    assert len(messages) == 1 + len(CHUNKS)
+    assert messages[0].role == "system"
+    assert "<voice_transcript>" in messages[0].content
+    assert [m.role for m in messages[1:]] == ["user", "assistant", "user", "assistant"]
+    assert messages[-1].content.endswith(" [interrupted]")
+    key = f"voice-call-post:{cid}"
+    assert _count(env["engine"], "SELECT count(*) FROM jobs WHERE idempotency_key = :k", k=key) == 1
+    row = voice_calls_repo().get(cid)
+    assert row["chat_session_id"] == f"voice-{cid}"
+    assert row["post_end_done_at"] is not None
+    ended = [p for _, p in env["coordination"].published if p["state"] in ("ended", "failed")]
+    assert len(ended) == 1
+
+
+def test_complete_post_end_is_rerunnable(env):
+    from src.repositories import voice_calls_repo
+    from src.voice.lifecycle import complete_post_end, finalize_call
+
+    cid = _connected_with_chunks()
+    assert finalize_call(cid, "ended", "hangup")
+    with env["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE voice_calls SET post_end_done_at = NULL WHERE id = :id"), {"id": cid})
+    complete_post_end(cid)
+    complete_post_end(cid)
+    assert len(_messages(cid)) == 1 + len(CHUNKS)
+    assert voice_calls_repo().get(cid)["post_end_done_at"] is not None
+
+
+def test_call_without_chunks_gets_no_session(env):
+    from src.repositories import chat_session_repo
+    from src.voice.lifecycle import finalize_call
+
+    cid = _admit()["id"]
+    assert finalize_call(cid, "ended", "hangup")
+    assert chat_session_repo().get_session(f"voice-{cid}") is None
+
+
+def test_sweeper_closes_expired_lease_and_retries_hangup(env, monkeypatch):
+    from app.worker.kinds_voice import run_voice_call_sweep
+    from src.repositories import voice_calls_repo
+    from src.voice import lifecycle
+
+    answers = iter([False, True])
+    hangups: list[str] = []
+
+    class _Twilio:
+        def hangup(self, sid):
+            hangups.append(sid)
+            return next(answers)
+
+    monkeypatch.setattr(lifecycle, "_twilio_client", lambda: _Twilio())
+    cid = _connected_with_chunks(channel="phone", twilio_call_sid=SID, caller_number="+420777000111")
+    assert lifecycle.acquire_lease(cid) is not None
+    with env["engine"].begin() as conn:
+        conn.execute(
+            sa.text("UPDATE voice_calls SET lease_expires_at = now() - interval '1 minute' WHERE id = :id"),
+            {"id": cid},
+        )
+    first = run_voice_call_sweep({})
+    row = voice_calls_repo().get(cid)
+    assert (row["state"], row["end_reason"]) == ("failed", "gateway_lost")
+    assert row["twilio_hangup_pending"]
+    assert first["expired"] == 1 and first["hung_up"] == 0
+    second = run_voice_call_sweep({})
+    assert not voice_calls_repo().get(cid)["twilio_hangup_pending"]
+    assert second["expired"] == 0 and second["hung_up"] == 1
+    assert hangups == [SID, SID]
+    assert len(_messages(cid)) == 1 + len(CHUNKS)
+
+
+def test_post_job_writes_summary_and_one_ledger_row(env, monkeypatch):
+    from app.worker import kinds_voice
+    from src.repositories import chat_message_repo, voice_calls_repo
+    from src.voice.lifecycle import finalize_call, renew_lease
+
+    prompts: list[str] = []
+
+    class _Extractor:
+        def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+            prompts.append(prompt)
+            return {"summary": "\n".join(f"line {i}" for i in range(8))}
+
+    monkeypatch.setattr(kinds_voice, "_extractor", lambda: _Extractor())
+    cid = _connected_with_chunks()
+    token = voice_calls_repo().acquire_lease(cid, "test", 30)
+    assert renew_lease(
+        cid,
+        token,
+        model="gemini-3.1-flash-live-preview",
+        provider_usage={"input_audio": 1000, "output_audio": 2000},
+    )
+    assert finalize_call(cid, "ended", "hangup")
+    kinds_voice.run_voice_call_post({"call_id": cid})
+    kinds_voice.run_voice_call_post({"call_id": cid})
+    assert len(prompts) == 1
+    assert "<voice_transcript>" in prompts[0]
+    assert _count(env["engine"], "SELECT count(*) FROM llm_calls WHERE subject_id = :s", s=cid) == 1
+    summary = chat_message_repo().get_message_by_client_msg_id(f"voice-{cid}", f"{cid}:summary")
+    assert summary is not None and summary.role == "assistant"
+    assert len(summary.content.splitlines()) == 5 and len(summary.content) <= 600
+    assert len(_messages(cid)) == 1 + len(CHUNKS) + 1
+    assert voice_calls_repo().get(cid)["reconciled_cost_usd"] == pytest.approx((1000 * 3.0 + 2000 * 12.0) / 1e6)
+
+
+def test_admission_refusal_is_line_busy_and_presence_only_to_caller(env):
+    from app.chat.session_status import status_channel
+    from src.repositories import voice_calls_repo
+    from src.voice.lifecycle import AdmissionRefused
+
+    call = _admit(lang="cs-CZ")
+    assert call["state"] == "ringing"
+    snapshot = call["config_snapshot"]
+    assert snapshot["language"] == "cs"
+    assert snapshot["instruction_text"]
+    assert snapshot["allowance_seconds"] == call["allowance_seconds"] == 1200
+    assert snapshot["warning_at_s"] == 1080
+    assert {channel for channel, _ in env["coordination"].published} == {status_channel("analyst@test.com")}
+    assert {user for user, _ in env["notifications"]} == {"analyst1"}
+    assert env["coordination"].published[0][1]["type"] == "voice_call"
+
+    published = len(env["coordination"].published)
+    with pytest.raises(AdmissionRefused) as busy:
+        _admit()
+    assert busy.value.code == "line_busy"
+    assert len(env["coordination"].published) == published
+    assert voice_calls_repo().active_for_user("analyst1")["id"] == call["id"]
+
+    env["section"]["enabled"] = False
+    with pytest.raises(AdmissionRefused) as off:
+        _admit()
+    assert off.value.code == "voice_not_configured"
+
+
+def test_current_call_only_own(env):
+    call = _admit()
+    own = env["c"].get("/api/v1/voice/calls/current", headers=env["analyst"])
+    assert own.status_code == 200, own.text
+    assert own.json()["call_id"] == call["id"] and own.json()["agent_slug"] == "ceo"
+    other = env["c"].get("/api/v1/voice/calls/current", headers=env["admin"])
+    assert other.status_code == 200 and other.json() is None
+
+
+def test_voice_settings_owner_only_and_number_unique(env):
+    from src.repositories import agents_repo
+
+    agents_repo().create(id="agent-two", owner_user_id="analyst1", name="Two", slug="two")
+    url = "/api/v1/agents/{}/voice-settings"
+    body = {"enabled": True, "language_hint": "cs", "twilio_number": "+420228000000"}
+    first = env["c"].put(url.format("agent-ceo"), json=body, headers=env["analyst"])
+    assert first.status_code == 200, first.text
+    assert first.json()["usage"] == {"calls_this_month": 0, "minutes_this_month": 0, "active_calls": 0}
+    taken = env["c"].put(url.format("agent-two"), json=body, headers=env["analyst"])
+    assert taken.status_code == 409 and taken.json()["detail"]["error"] == "twilio_number_taken"
