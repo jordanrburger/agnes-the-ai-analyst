@@ -2273,15 +2273,24 @@ class AgentRunCancelOut(BaseModel):
     payments: AgentRunPaymentsOut
 
 
-def _cancel_basis(run: dict[str, Any], caller_id: str, caller_is_admin: bool) -> str | None:
+def _cancel_basis(
+    run: dict[str, Any], caller_id: str, caller_is_admin: bool, session_principal_id: str | None = None
+) -> str | None:
+    ran_as_caller = not run.get("session_id") or session_principal_id == caller_id
     starter = run.get("triggered_by_user_id") or None
-    if starter is not None and starter == caller_id:
+    if ran_as_caller and starter is not None and starter == caller_id:
         return "starter"
-    if run.get("owner_user_id") == caller_id and starter in (None, caller_id):
+    if ran_as_caller and run.get("owner_user_id") == caller_id and starter in (None, caller_id):
         return "owner"
     if caller_is_admin:
         return "admin"
     return None
+
+
+def _session_principal_id(run: dict[str, Any]) -> str | None:
+    if not run.get("session_id"):
+        return None
+    return run_provenance(run, {"owner_user_id": run.get("owner_user_id")}).principal_id
 
 
 def _run_payments(run: dict[str, Any], caller_id: str, caller_is_admin: bool) -> dict[str, Any]:
@@ -2362,7 +2371,8 @@ async def cancel_agent_run(
         raise _cancel_not_found()
     run = await asyncio.to_thread(runs.get, run_id)
     caller_is_admin = await asyncio.to_thread(is_user_admin, user["id"], conn)
-    basis = _cancel_basis(run, user["id"], caller_is_admin) if run else None
+    principal_id = await asyncio.to_thread(_session_principal_id, run) if run else None
+    basis = _cancel_basis(run, user["id"], caller_is_admin, principal_id) if run else None
     if run is None or basis is None:
         log_safe(
             user_id=user["id"], action="agent_run.cancel", resource=f"agent_run:{run_id}", params=audit, result="denied"

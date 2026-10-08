@@ -1401,6 +1401,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         memory_available = False
     if not memory_available:
         hidden |= CHAT_SESSION_TOOL_NAMES
+    try:
+        from app.switches import switch_value
+
+        run_cancel_on = bool(switch_value("agent_run_cancel"))
+    except Exception:  # noqa: BLE001
+        run_cancel_on = False
+    if not run_cancel_on:
+        hidden.add("agent_run_cancel")
     return frozenset(hidden)
 
 

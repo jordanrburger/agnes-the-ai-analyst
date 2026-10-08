@@ -20,6 +20,31 @@ def test_only_the_starter_the_owner_on_their_own_authority_or_an_admin_may_cance
     assert agent_runtime._cancel_basis(run, caller, admin) == basis
 
 
+@pytest.mark.parametrize(
+    ("run", "caller", "principal", "admin", "basis"),
+    [
+        ({"owner_user_id": "o", "triggered_by_user_id": "s", "session_id": "c"}, "s", "s", False, "starter"),
+        ({"owner_user_id": "o", "triggered_by_user_id": "s", "session_id": "c"}, "s", "x", False, None),
+        ({"owner_user_id": "o", "triggered_by_user_id": None, "session_id": "c"}, "o", "o", False, "owner"),
+        ({"owner_user_id": "o", "triggered_by_user_id": None, "session_id": "c"}, "o", "x", False, None),
+        ({"owner_user_id": "o", "triggered_by_user_id": None, "session_id": "c"}, "o", None, False, None),
+        ({"owner_user_id": "o", "triggered_by_user_id": "s", "session_id": "c"}, "a", "s", True, "admin"),
+    ],
+)
+def test_a_run_whose_session_runs_as_someone_else_is_not_the_callers_to_cancel(run, caller, principal, admin, basis):
+    assert agent_runtime._cancel_basis(run, caller, admin, principal) == basis
+
+
+@pytest.mark.parametrize(("switch_on", "hidden"), [(False, True), (True, False)])
+def test_the_mcp_tool_is_advertised_only_while_the_switch_is_on(monkeypatch, switch_on, hidden):
+    from app import switches
+    from app.api.mcp.foundation_tools import feature_hidden_tool_names
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: switch_on if name == "agent_run_cancel" else real(name))
+    assert ("agent_run_cancel" in feature_hidden_tool_names()) is hidden
+
+
 class _Wallet:
     def __init__(self, rows):
         self.rows = rows

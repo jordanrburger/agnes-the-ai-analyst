@@ -6343,6 +6343,33 @@ class TestAgentRunsSmoke:
         assert again.status_code == 200, again.text
         assert again.json()["state"] == "already_cancelled"
 
+        from app.chat.types import Surface
+        from src.repositories import chat_session_repo
+
+        chat_session_repo().create_session(
+            user_email="analyst@test.com", surface=Surface.API, session_id="chat_cancel_running"
+        )
+        agent_runs_repo().open_run(
+            id="run_cancel_running",
+            agent_id=agent_id,
+            owner_user_id="analyst1",
+            trigger_kind="api",
+            prompt="p",
+            triggered_by_user_id="analyst1",
+            status="running",
+        )
+        assert agent_runs_repo().bind_dispatch("run_cancel_running", "chat_cancel_running", "turn_running") == "bound"
+        requested = env["client"].post("/api/v1/agent-runs/run_cancel_running/cancel", headers=headers)
+        assert requested.status_code == 202, requested.text
+        running = requested.json()
+        assert running["state"] == "requested"
+        assert (running["run"]["dispatched"], running["run"]["confirmed"]) == (True, False)
+        assert running["run"]["session_id"] == "chat_cancel_running"
+        assert running["payments"]["remaining_exposure"]["count"] == 0
+        assert agent_runs_repo().get("run_cancel_running")["cancel_requested_at"] is not None
+        repeat = env["client"].post("/api/v1/agent-runs/run_cancel_running/cancel", headers=headers)
+        assert repeat.status_code == 202, repeat.text
+
         by_admin = env["client"].post(
             "/api/v1/agent-runs/run_cancel_theirs/cancel", headers={"Authorization": f"Bearer {env['admin_token']}"}
         )
