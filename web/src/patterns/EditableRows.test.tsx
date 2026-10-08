@@ -1,0 +1,194 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import { EditableRows, type EditableColumn, type EditableRowsProps } from './EditableRows'
+
+interface Proposal {
+  name: string
+  suggested: string
+}
+
+const PROPOSALS: Proposal[] = [
+  { name: 'list_orders', suggested: 'materialize' },
+  { name: 'search_docs', suggested: 'passthrough' },
+]
+
+const COLUMNS: EditableColumn[] = [
+  {
+    id: 'mode',
+    header: 'Mode',
+    kind: 'choice',
+    options: [
+      { value: 'materialize', label: 'Materialize' },
+      { value: 'passthrough', label: 'Passthrough' },
+      { value: 'skip', label: 'Skip' },
+    ],
+  },
+  {
+    id: 'exposed',
+    header: 'Exposed name',
+    kind: 'text',
+    enabledWhen: (values) => values.mode !== 'skip',
+    validate: (value, values, all) => {
+      if (!/^[a-z][a-z0-9_]*$/.test(value)) return 'Use lowercase letters, digits and _.'
+      const same = all.filter((other) => other.mode !== 'skip' && other.exposed === value)
+      return same.length > 1 ? `${value} is used twice.` : undefined
+    },
+  },
+  {
+    id: 'schedule',
+    header: 'Schedule',
+    kind: 'text',
+    placeholder: '0 * * * *',
+    enabledWhen: (values) => values.mode === 'materialize',
+    validate: (value) => (value.trim() ? undefined : 'Materialize needs a schedule.'),
+  },
+]
+
+function renderRows(overrides: Partial<EditableRowsProps<Proposal>> = {}) {
+  const onSubmit = vi.fn().mockResolvedValue(undefined)
+  render(
+    <EditableRows<Proposal>
+      label="Discovered tools"
+      rows={PROPOSALS}
+      rowKey={(p) => p.name}
+      rowLabel={(p) => p.name}
+      describe={{ header: 'Tool', cell: (p) => <code>{p.name}</code> }}
+      columns={COLUMNS}
+      initial={(p) => ({ mode: p.suggested, exposed: p.name, schedule: '' })}
+      submitLabel="Save selected tools"
+      busyLabel="Saving…"
+      empty={<p>No tools discovered.</p>}
+      onSubmit={onSubmit}
+      {...overrides}
+    />,
+  )
+  return { onSubmit, user: userEvent.setup() }
+}
+
+describe('EditableRows', () => {
+  it('renders one row per record with its initial values', () => {
+    renderRows()
+    const table = screen.getByRole('table', { name: 'Discovered tools' })
+    expect(within(table).getAllByRole('row')).toHaveLength(3)
+    expect(screen.getByRole('textbox', { name: 'Exposed name for list_orders' })).toHaveValue(
+      'list_orders',
+    )
+    expect(screen.getByRole('radio', { name: 'Passthrough', checked: true })).toBeTruthy()
+  })
+
+  it('renders the empty node without rows', () => {
+    renderRows({ rows: [] })
+    expect(screen.getByText('No tools discovered.')).toBeTruthy()
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+
+  it('disables a cell its row does not use', async () => {
+    const { user } = renderRows()
+    expect(screen.getByRole('textbox', { name: 'Schedule for search_docs' })).toBeDisabled()
+    const mode = screen.getByRole('radiogroup', { name: 'Mode for search_docs' })
+    await user.click(within(mode).getByRole('radio', { name: 'Skip' }))
+    expect(screen.getByRole('textbox', { name: 'Exposed name for search_docs' })).toBeDisabled()
+  })
+
+  it('refuses to save while a cell is invalid and names the problem next to it', async () => {
+    const { user, onSubmit } = renderRows()
+    await user.click(screen.getByRole('button', { name: 'Save selected tools' }))
+    const schedule = screen.getByRole('textbox', { name: 'Schedule for list_orders' })
+    expect(schedule).toHaveAttribute('aria-invalid', 'true')
+    expect(schedule).toHaveAccessibleDescription('Materialize needs a schedule.')
+    expect(screen.getByText('Fix 1 field before saving.')).toBeTruthy()
+    expect(onSubmit).not.toHaveBeenCalled()
+    await user.type(schedule, '0 * * * *')
+    expect(screen.queryByText('Fix 1 field before saving.')).toBeNull()
+  })
+
+  it('validates a cell against the other rows', async () => {
+    const { user } = renderRows()
+    const exposed = screen.getByRole('textbox', { name: 'Exposed name for search_docs' })
+    await user.clear(exposed)
+    await user.type(exposed, 'list_orders')
+    await user.type(screen.getByRole('textbox', { name: 'Schedule for list_orders' }), '@daily')
+    await user.click(screen.getByRole('button', { name: 'Save selected tools' }))
+    expect(screen.getAllByText('list_orders is used twice.')).toHaveLength(2)
+  })
+
+  it('submits every row with its edited values', async () => {
+    const { user, onSubmit } = renderRows()
+    await user.type(screen.getByRole('textbox', { name: 'Schedule for list_orders' }), '@daily')
+    await user.click(screen.getByRole('button', { name: 'Save selected tools' }))
+    expect(onSubmit).toHaveBeenCalledWith([
+      {
+        row: PROPOSALS[0],
+        values: { mode: 'materialize', exposed: 'list_orders', schedule: '@daily' },
+      },
+      { row: PROPOSALS[1], values: { mode: 'passthrough', exposed: 'search_docs', schedule: '' } },
+    ])
+  })
+
+  it('sends a disabled cell as empty, whatever it held before', async () => {
+    const { user, onSubmit } = renderRows()
+    await user.type(screen.getByRole('textbox', { name: 'Schedule for list_orders' }), '@daily')
+    const mode = screen.getByRole('radiogroup', { name: 'Mode for search_docs' })
+    await user.click(within(mode).getByRole('radio', { name: 'Skip' }))
+    await user.click(screen.getByRole('button', { name: 'Save selected tools' }))
+    expect(onSubmit).toHaveBeenCalledWith([
+      expect.objectContaining({
+        values: { mode: 'materialize', exposed: 'list_orders', schedule: '@daily' },
+      }),
+      expect.objectContaining({ values: { mode: 'skip', exposed: '', schedule: '' } }),
+    ])
+  })
+
+  it('submits every column and keeps values outside the columns', async () => {
+    const { user, onSubmit } = renderRows({
+      columns: [...COLUMNS.slice(0, 1), { id: 'alias', header: 'Alias', kind: 'text' }],
+      initial: (p) => ({ mode: p.suggested, sourceId: '42' }),
+    })
+    await user.click(screen.getByRole('button', { name: 'Save selected tools' }))
+    expect(onSubmit).toHaveBeenCalledWith([
+      expect.objectContaining({ values: { mode: 'materialize', alias: '', sourceId: '42' } }),
+      expect.objectContaining({ values: { mode: 'passthrough', alias: '', sourceId: '42' } }),
+    ])
+  })
+
+  it('keeps saved edits until new rows arrive, then starts from them', async () => {
+    const onDirtyChange = vi.fn()
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    const props: EditableRowsProps<Proposal> = {
+      label: 'Discovered tools',
+      rows: PROPOSALS,
+      rowKey: (p) => p.name,
+      rowLabel: (p) => p.name,
+      describe: { header: 'Tool', cell: (p) => <code>{p.name}</code> },
+      columns: COLUMNS,
+      initial: (p) => ({ mode: p.suggested, exposed: p.name, schedule: '' }),
+      submitLabel: 'Save selected tools',
+      onSubmit,
+      onDirtyChange,
+    }
+    const { rerender } = render(<EditableRows<Proposal> {...props} />)
+    const user = userEvent.setup()
+    await user.type(screen.getByRole('textbox', { name: 'Schedule for list_orders' }), '@daily')
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    await user.click(screen.getByRole('button', { name: 'Save selected tools' }))
+    expect(onSubmit).toHaveBeenCalled()
+    expect(screen.getByRole('textbox', { name: 'Schedule for list_orders' })).toHaveValue('@daily')
+    rerender(
+      <EditableRows<Proposal> {...props} rows={[{ name: 'list_orders', suggested: 'skip' }]} />,
+    )
+    expect(screen.getByRole('radio', { name: 'Skip', checked: true })).toBeTruthy()
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it('shows a failed save and keeps the edits', async () => {
+    const { user } = renderRows({
+      onSubmit: vi.fn().mockRejectedValue(new Error('Server said no')),
+    })
+    const schedule = screen.getByRole('textbox', { name: 'Schedule for list_orders' })
+    await user.type(schedule, '@daily')
+    await user.click(screen.getByRole('button', { name: 'Save selected tools' }))
+    expect(await screen.findByText('Server said no')).toBeTruthy()
+    expect(schedule).toHaveValue('@daily')
+  })
+})

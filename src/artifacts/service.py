@@ -50,7 +50,6 @@ import hashlib
 import json
 import logging
 import re
-import secrets
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -59,7 +58,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from uuid import uuid4
 
-from src.artifacts import covers, usage_telemetry
+from src.artifacts import covers, ids, usage_telemetry
 from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, build_from_markdown
 from src.artifacts.diff import FORMATS as DIFF_FORMATS
 from src.artifacts.diff import DiffError, VersionText, compute_diff
@@ -1014,7 +1013,7 @@ class ArtifactsService:
         # do not validate must not leave a titled, empty artifact behind.
         manifest = self._validate_queries(queries, remote_allowed=False)
 
-        artifact_id = secrets.token_urlsafe(18)
+        artifact_id = ids.new_id()
         cover_key = self._upload_cover(artifact_id, normalized_cover) if normalized_cover is not None else None
         try:
             artifact = self._create_uploaded(

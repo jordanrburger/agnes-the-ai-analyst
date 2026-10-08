@@ -11,6 +11,14 @@ export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
 export { CopyValue, type CopyValueProps } from './CopyValue'
 export { DetailPage, type DetailPageProps, type DetailSection } from './DetailPage'
 export {
+  EditableRows,
+  type EditableChoice,
+  type EditableColumn,
+  type EditableRowEntry,
+  type EditableRowsProps,
+  type RowValues,
+} from './EditableRows'
+export {
   ExclusiveFacetFilter,
   FacetChips,
   FacetFilter,
