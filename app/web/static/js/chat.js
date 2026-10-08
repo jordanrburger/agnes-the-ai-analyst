@@ -2040,8 +2040,18 @@ function _artifactStarterChipsShown() {
   return !!box && !box.hidden;
 }
 
+/** Whether focusing the composer would raise an on-screen keyboard — a
+ *  touch-first device with no hover, i.e. a phone or tablet. Focus the reader
+ *  did not ask for is free on a desktop and costs half the screen there, so
+ *  the page-driven focus calls (page load, an artifact's starter, "Jump to
+ *  latest") skip it. An "Ask Agnes" `?q=` link still focuses: the reader
+ *  tapped it to ask, and there is no answer yet for the keyboard to cover. */
+function _composerFocusRaisesKeyboard() {
+  return !!(window.matchMedia && window.matchMedia("(hover: none) and (pointer: coarse)").matches);
+}
+
 /** Pre-fill — never send — the composer of the conversation `sessionId`
- *  opened by `/chat?artifact=`, and focus it. A GET never sends a message on
+ *  opened by `/chat?artifact=`, and focus it (not on a touch screen). A GET never sends a message on
  *  the reader's behalf; the reader decides. A composer already holding text
  *  (a recovered draft) is left alone.
  *
@@ -2083,7 +2093,7 @@ function _prefillArtifactStarter(artifactRef, commentId, sessionId, inputGenAtSt
   _setComposerText(ta, ARTIFACT_STARTER_PROMPT);
   _starterPrefillGen = commentId ? null : _composerInputGen;
   autosizeComposer();
-  ta.focus();
+  if (!_composerFocusRaisesKeyboard()) ta.focus();
   if (!commentId) return;
   const untouched = _composerInputGen;
   loadFoldCommentPrefill(artifactRef, commentId).then((fold) => {
@@ -2095,7 +2105,7 @@ function _prefillArtifactStarter(artifactRef, commentId, sessionId, inputGenAtSt
     if (ta.value.trim() !== ARTIFACT_STARTER_PROMPT) return;
     _setComposerText(ta, fold.text);
     autosizeComposer();
-    ta.focus();
+    if (!_composerFocusRaisesKeyboard()) ta.focus();
     _setFoldCommentNote(sessionId, fold.label, fold.text);
   });
 }
@@ -8681,8 +8691,10 @@ function syncJumpToLatest() {
       scrollToFloor(el);
       syncJumpToLatest();
       // The floor is where new content lands; hand focus to the composer so a
-      // reader who came back to reply does not have to reach for it.
-      $("chat-input")?.focus();
+      // reader who came back to reply does not have to reach for it. Not on a
+      // touch screen: focus there raises the keyboard over the answer the
+      // reader just jumped to (TEAG-367).
+      if (!_composerFocusRaisesKeyboard()) $("chat-input")?.focus();
     });
   }
 })();
@@ -16999,8 +17011,13 @@ if (_recoveredDraftAttachments.length) {
   const _composer = $("chat-input");
   if (_seededQ && _composer && !_composer.value) {
     fillComposer(_seededQ);
-  } else if (_composer && $("rdb-actions")) {
+  } else if (_composer && $("rdb-actions") && !_composerFocusRaisesKeyboard()) {
     // Dashboard empty state — the Agnes input is the page's main affordance.
+    // `#rdb-actions` is in the page even when a `?session=` link is restoring
+    // a conversation, so this also runs for an existing chat. Harmless with a
+    // physical keyboard; on a phone it raised the on-screen keyboard over
+    // half of the answer the reader opened the chat to read (TEAG-367), and
+    // over the starter questions on a new one. There the reader taps the box.
     _composer.focus();
   }
   if (_seededQ && window.history && window.history.replaceState) {

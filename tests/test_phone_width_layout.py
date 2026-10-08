@@ -55,8 +55,8 @@ def open_page(browser, seeded_app):
     client = seeded_app["client"]
     contexts = []
 
-    def open_at(path: str, viewport: dict, token: str | None):
-        context = browser.new_context(viewport=viewport)
+    def open_at(path: str, viewport: dict, token: str | None, **context_options):
+        context = browser.new_context(viewport=viewport, **context_options)
         contexts.append(context)
 
         def serve(route):
@@ -266,7 +266,7 @@ def _enable_chat(seeded_app):
     state.chat_repo = ChatRepository(None) if use_pg() else chat_session_repo()
 
 
-def _open_chat_thread(open_page, seeded_app, viewport):
+def _open_chat_thread(open_page, seeded_app, viewport, **context_options):
     from app.chat.types import Surface
     from src.repositories import chat_message_repo, chat_session_repo
 
@@ -280,7 +280,7 @@ def _open_chat_thread(open_page, seeded_app, viewport):
     messages.append_message(session_id=session.id, role="user", content="which documents cover sponsor diligence?")
     messages.append_message(session_id=session.id, role="assistant", content=_CHAT_TABLE_ANSWER)
 
-    page = open_page(f"/chat?session={session.id}", viewport, seeded_app["admin_token"])
+    page = open_page(f"/chat?session={session.id}", viewport, seeded_app["admin_token"], **context_options)
     page.wait_for_selector(".cloud-chat-table-wrap[data-cue-bound='1']")
     page.wait_for_selector("#chat-thread-agent:not([hidden])")
     return page
@@ -427,6 +427,20 @@ def test_text_fields_are_16px_on_a_phone_so_ios_does_not_zoom(open_page, seeded_
         "(sel) => [...document.querySelectorAll(sel)].map(e => getComputedStyle(e).fontSize)", selector
     )
     assert sizes and all(size == "16px" for size in sizes), sizes
+
+
+@pytest.mark.parametrize(
+    ("touch", "composer_focused"), [(True, False), (False, True)], ids=["touch", "mouse"]
+)
+def test_opening_a_chat_raises_the_keyboard_only_without_a_touch_screen(
+    open_page, seeded_app, touch, composer_focused
+):
+    """The boot focus on the composer is synchronous, so it has settled by the
+    time the thread renders. With a mouse it stays (the control); on a touch
+    phone it would raise the keyboard over the answer being opened."""
+    page = _open_chat_thread(open_page, seeded_app, PHONE, has_touch=touch, is_mobile=touch)
+    focused = page.evaluate("() => document.activeElement && document.activeElement.id")
+    assert (focused == "chat-input") is composer_focused, focused
 
 
 def test_chat_phone_header_stays_hidden_without_a_thread(open_page, seeded_app):
