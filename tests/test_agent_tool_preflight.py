@@ -85,7 +85,7 @@ def test_a_caller_without_the_tools_grant_is_told_which_tool_and_why(seeded_app)
 
     seed = _seed()
     (withheld,) = tools_unavailable_to_caller(seed["agent"], seed["caller_id"])
-    assert withheld["name"] is None
+    assert withheld["name"] is None and withheld["tool_id"] is None
     assert withheld["source_id"] == seed["source_id"]
     assert withheld["source_name"].startswith("Runner ")
     assert withheld["reason"] == "no_grant"
@@ -110,6 +110,17 @@ def test_a_connection_hidden_from_the_caller_is_not_named(seeded_app, monkeypatc
     (withheld,) = tools_unavailable_to_caller(seed["agent"], seed["caller_id"])
     assert withheld["reason"] == "source_hidden"
     assert withheld["name"] is None and withheld["source_name"] is None
+    assert withheld["tool_id"] is None and withheld["source_id"] is None
+
+
+def test_an_admin_reading_someone_elses_agent_sees_the_names(seeded_app):
+    from src.agent_tool_preflight import tools_unavailable_to_caller
+
+    seed = _seed(caller_id="admin1")
+    (withheld,) = tools_unavailable_to_caller(seed["agent"], "admin1")
+    assert withheld["reason"] == "no_grant"
+    assert withheld["name"] == seed["exposed"] and withheld["tool_id"] == seed["tool_id"]
+    assert withheld["source_id"] == seed["source_id"]
 
 
 def test_a_granted_colleague_and_the_owner_have_nothing_withheld(seeded_app):
@@ -144,13 +155,13 @@ def test_the_agent_detail_names_the_withheld_tools_for_the_grantee_only(seeded_a
     assert as_grantee.status_code == 200, as_grantee.text
     body = as_grantee.json()
     assert body["mine"] is False
-    assert [t["tool_id"] for t in body["tools_unavailable"]] == [seed["tool_id"]]
+    assert [t["source_id"] for t in body["tools_unavailable"]] == [seed["source_id"]]
     assert body["tools_unavailable"][0]["reason"] == "no_grant"
-    assert body["tools_unavailable"][0]["name"] is None
+    assert body["tools_unavailable"][0]["name"] is None and body["tools_unavailable"][0]["tool_id"] is None
 
     listed = client.get("/api/v1/agents", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"})
     row = next(r for r in listed.json()["data"] if r["id"] == seed["agent"]["id"])
-    assert [t["tool_id"] for t in row["tools_unavailable"]] == [seed["tool_id"]]
+    assert [t["source_id"] for t in row["tools_unavailable"]] == [seed["source_id"]]
 
 
 def test_the_persona_tells_the_model_up_front(seeded_app):
@@ -202,7 +213,7 @@ def test_the_worker_attaches_the_list_for_the_caller(seeded_app):
 
     seed = _seed()
     (withheld,) = _tools_unavailable_for_run({"agent_id": seed["agent"]["id"], "owner_user_id": seed["caller_id"]})
-    assert withheld["tool_id"] == seed["tool_id"]
+    assert withheld["source_id"] == seed["source_id"]
     assert _tools_unavailable_for_run({"agent_id": seed["agent"]["id"], "owner_user_id": seed["owner_id"]}) == []
     assert _tools_unavailable_for_run({}) == []
 

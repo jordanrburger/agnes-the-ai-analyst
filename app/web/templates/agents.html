@@ -1358,7 +1358,7 @@
      un-shared from you (ask an admin, and removing it loses the attachment).
      Without that the row was a dead end with one button on it. */
   function withheldTools(a, sourceId) {
-    return (a.tools_unavailable || []).filter(function (t) { return t.source_id === sourceId; });
+    return (a.tools_unavailable || []).filter(function (t) { return (t.source_id || null) === sourceId; });
   }
 
   function withheldToolsHtml(withheld) {
@@ -1791,6 +1791,7 @@
         unknownConn.map(function (id) {
           return withheldTools(a, id).length ? withheldConnectionRow(a, id) : unknownRow(id, 'data-ag-conn');
         }).join('') +
+        (withheldTools(a, null).length ? withheldConnectionRow(a, null) : '') +
       '</div>' +
       '<button type="button" class="ag-addrow" data-ag-add="capabilities">+ Add a plugin, skill or connection</button>';
   }

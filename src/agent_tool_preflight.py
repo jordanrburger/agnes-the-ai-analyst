@@ -47,18 +47,21 @@ def _diff_owner_and_caller_views(agent: dict[str, Any], owner_id: str, caller_us
     if not withheld:
         return []
     from app.api.mcp_policy import mcp_source_is_visible_to, user_may_use_tool
+    from app.auth.access import is_user_admin
 
+    caller_is_admin = is_user_admin(caller_user_id)
     sources = {s["id"]: s for s in mcp_sources_repo().list_all()}
     out = []
     for tool in withheld:
         source = sources.get(tool.get("source_id")) or {}
         reason = _reason(tool, source, caller_view)
-        source_visible = mcp_source_is_visible_to(caller_user_id, tool.get("source_id"))
+        source_visible = caller_is_admin or mcp_source_is_visible_to(caller_user_id, tool.get("source_id"))
+        tool_visible = caller_is_admin or user_may_use_tool(tool, caller_user_id)
         out.append(
             {
-                "tool_id": tool["tool_id"],
-                "name": tool.get("exposed_name") if user_may_use_tool(tool, caller_user_id) else None,
-                "source_id": tool.get("source_id"),
+                "tool_id": tool["tool_id"] if tool_visible else None,
+                "name": tool.get("exposed_name") if tool_visible else None,
+                "source_id": tool.get("source_id") if source_visible else None,
                 "source_name": (source.get("name") or tool.get("source_id")) if source_visible else None,
                 "reason": reason,
                 "detail": REASON_TEXT[reason],
