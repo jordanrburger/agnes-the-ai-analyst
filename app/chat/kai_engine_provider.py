@@ -70,10 +70,8 @@ when this provider is configured. A pre-existing ``chat_<hex>`` session
 attached under this provider gets a DEAD handle that answers every message
 with a clear error frame instead of an opaque engine 400 or a bare WS drop.
 
-Lifecycle mapping: the handle holds no remote resource, so ``pause`` is a
-plain teardown (the engine parks its own sandbox and keeps the transcript in
-its own Postgres), ``resume`` builds a fresh handle for the same chat id, and
-``keepalive``/``destroy`` are no-ops. A handle only resolves ``wait()``
+Lifecycle mapping: the handle holds no remote resource, ``resume`` builds a
+fresh handle for the same chat id, and ``keepalive`` is a no-op. A handle only resolves ``wait()``
 non-zero when its internal loop dies unexpectedly — the manager's
 crash-respawn then rebuilds it, and conversation continuity comes from the
 engine's own store rather than a restore-context upload (``stage_file`` is
@@ -127,6 +125,7 @@ from app.chat import runner, sandbox_uploads
 # three providers' handle streams behave identically for host-side readers.
 from app.chat.provider import _coerce_to_bytes, _StreamReaderAdapter
 from app.chat.tool_approvals import KAI_HOST_MCP_SERVER
+from app.chat.types import Surface
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
 from src.agent_runs import COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED, COMPLETION_UNVERIFIED
 
@@ -230,6 +229,7 @@ def _rate_limited_message(retry_after: int | None) -> str:
 #: MCP connects it blocks on) — but bounded, because a pre-warm is speculative
 #: work nobody is waiting on and must never hold a task open indefinitely.
 _PREPARE_TIMEOUT_SECONDS = 90.0
+_CLOSE_TIMEOUT_SECONDS = 30.0
 
 #: The one tool whose approval request is not an approval request at all.
 #:
@@ -624,6 +624,11 @@ class KaiEngineHandle:
             logger.debug("kai engine handle: client close failed", exc_info=True)
 
     # --- auth --------------------------------------------------------------
+
+    def live_bearer(self) -> str | None:
+        if self._token is None or self._token_expires_at - int(time.time()) < _TOKEN_REFRESH_MARGIN_SECONDS:
+            return None
+        return self._token
 
     async def _bearer(self) -> str:
         """The session JWT, re-minted when its remaining life gets short OR
@@ -1979,6 +1984,7 @@ class KaiEngineProvider:
     #: minted here; per-turn egress tickets are the engine's to mint and
     #: expire.
     provides_own_credentials = True
+    sandbox_outlives_handle = True
 
     def __init__(
         self,
@@ -2008,6 +2014,7 @@ class KaiEngineProvider:
         #: a conversation someone keeps clicking into. Reusing the token makes
         #: a pre-warm cost one row per chat per 11-and-a-bit hours instead.
         self._prepare_tokens: dict[str, tuple[str, int]] = {}
+        self._closing: dict[str, asyncio.Future[None]] = {}
 
     def _handle(self, *, chat_id: str, user_email: str, env: dict, uploads_dir: Path | None = None) -> KaiEngineHandle:
         try:
@@ -2109,6 +2116,7 @@ class KaiEngineProvider:
         # ``sandbox_profile`` claim on its session JWT
         # (``app.api.kai.mint_engine_session_token``), not from the spawn.
         del sandbox_template
+        await self._after_pending_close(env.get("AGNES_SESSION_ID", ""))
         return self._handle(
             chat_id=env.get("AGNES_SESSION_ID", ""),
             user_email=env.get("AGNES_USER_EMAIL", ""),
@@ -2216,15 +2224,17 @@ class KaiEngineProvider:
         return True
 
     async def pause(self, handle: KaiEngineHandle) -> None:
-        # Nothing to snapshot: the transcript lives in the engine's own store
-        # and its sandbox lifecycle is its own. Tear the handle down; resume
-        # rebuilds one for the same chat id.
         await handle.kill(grace_sec=0.0)
+        try:
+            await self._close_unattended_sandbox(handle.sandbox_id, token=handle.live_bearer())
+        except Exception:
+            logger.warning("kai engine close on pause failed for %s", handle.sandbox_id, exc_info=True)
 
     async def resume(self, *, sandbox_id: str, runner_pid: int, env: dict) -> KaiEngineHandle:
         if not sandbox_id.startswith(_SANDBOX_ID_PREFIX):
             raise RuntimeError(f"not a kai-engine sandbox ref: {sandbox_id!r}")
         chat_id = sandbox_id[len(_SANDBOX_ID_PREFIX) :]
+        await self._after_pending_close(chat_id)
         # The manager passes the owner in env (the Protocol puts env on
         # resume for exactly this); the repo lookup is the fallback for a
         # caller that passes none — via the factory, so it follows whichever
@@ -2249,9 +2259,52 @@ class KaiEngineProvider:
         return None
 
     async def destroy(self, *, sandbox_id: str) -> None:
-        # No provider-side resource outlives a handle; the engine reaps its
-        # own sandboxes.
-        return None
+        await self._close_unattended_sandbox(sandbox_id)
+
+    async def _after_pending_close(self, chat_id: str) -> None:
+        pending = self._closing.get(chat_id)
+        if pending is not None:
+            await asyncio.wait([pending])
+
+    async def _close_unattended_sandbox(self, sandbox_id: str, *, token: str | None = None) -> None:
+        if not sandbox_id.startswith(_SANDBOX_ID_PREFIX):
+            return
+        chat_id = sandbox_id[len(_SANDBOX_ID_PREFIX) :]
+        try:
+            uuid.UUID(chat_id)
+        except ValueError:
+            return
+        close = asyncio.ensure_future(self._close_if_api_session(chat_id, token))
+        self._closing[chat_id] = close
+        try:
+            await close
+        finally:
+            if self._closing.get(chat_id) is close:
+                del self._closing[chat_id]
+
+    async def _close_if_api_session(self, chat_id: str, token: str | None) -> None:
+        try:
+            from src.repositories import chat_session_repo
+
+            session = await asyncio.to_thread(chat_session_repo().get_session, chat_id)
+        except Exception as exc:
+            raise RuntimeError(f"kai engine close: could not look up session {chat_id}") from exc
+        if session is None or session.surface != Surface.API:
+            return
+        try:
+            bearer = token or await self._prepare_bearer(chat_id, session.user_email)
+            async with httpx.AsyncClient(
+                transport=self._transport,
+                timeout=httpx.Timeout(_CLOSE_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS),
+            ) as client:
+                resp = await client.delete(
+                    f"{self._base_url.rstrip('/')}/api/chat/{chat_id}/sandbox",
+                    headers={"Authorization": f"Bearer {bearer}"},
+                )
+        except Exception as exc:
+            raise RuntimeError(f"kai engine close: request failed for {chat_id}") from exc
+        if resp.status_code not in (204, 404):
+            raise RuntimeError(f"kai engine close for {chat_id} refused: HTTP {resp.status_code}")
 
     verifies_termination = False
 

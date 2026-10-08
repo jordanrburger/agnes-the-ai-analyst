@@ -278,6 +278,63 @@ class TestSourceCredentialsSmoke:
         assert d.status_code == 204
 
 
+class TestKaiE2bKeySmoke:
+    COVERED_ROUTES = {
+        "GET /api/admin/kai/e2b-key",
+        "PUT /api/admin/kai/e2b-key",
+        "DELETE /api/admin/kai/e2b-key",
+        "PUT /api/admin/kai/e2b-domain",
+    }
+    _PATH = "/api/admin/kai/e2b-key"
+
+    def test_key_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            assert c.get(self._PATH, headers=h).json()["has_value"] is False
+            p = c.put(self._PATH, json={"value": "e2b_smoketok1"}, headers=h)
+            if seeded_app_both["backend"] == "duckdb":
+                assert p.status_code == 501 and p.json()["error"] == "requires_postgres_backend"
+                assert "smoketok1" not in p.text
+                assert c.get(self._PATH, headers=h).json()["has_value"] is False
+                assert c.delete(self._PATH, headers=h).status_code == 204
+                return
+            assert p.status_code == 204
+            r = c.get(self._PATH, headers=h)
+            assert r.status_code == 200 and r.json()["has_value"] is True
+            assert "smoketok1" not in r.text
+            assert c.delete(self._PATH, headers=h).status_code == 204
+            assert c.get(self._PATH, headers=h).json()["has_value"] is False
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+    def test_domain_round_trip(self, seeded_app_both, tmp_path, monkeypatch):
+        from app.instance_config import reset_cache
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.delenv("STATE_DIR", raising=False)
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        reset_cache()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            if seeded_app_both["backend"] == "duckdb":
+                refused = c.put("/api/admin/kai/e2b-domain", json={"domain": "e2b-juliett.dev"}, headers=h)
+                assert refused.status_code == 501 and refused.json()["error"] == "requires_postgres_backend"
+                assert c.get(self._PATH, headers=h).json()["domain"] == ""
+                return
+            assert c.put("/api/admin/kai/e2b-domain", json={"domain": "e2b-juliett.dev"}, headers=h).status_code == 204
+            assert c.get(self._PATH, headers=h).json()["domain"] == "e2b-juliett.dev"
+            assert c.put("/api/admin/kai/e2b-domain", json={"domain": ""}, headers=h).status_code == 204
+            assert c.get(self._PATH, headers=h).json()["domain"] == ""
+        finally:
+            reset_cache()
+
+
 class TestOtlpHeadersSmoke:
     """The OTLP trace collector's auth headers, a ``system_secrets`` vault row
     (a frozen pre-A3 pair), so the round trip works on both backends.
@@ -6278,6 +6335,7 @@ class TestAgentRunsSmoke:
         "POST /api/v1/agents/{slug}/runs/{run_id}/outcome",
         "GET /api/v1/agent-runs/attention",
         "POST /api/v1/agent-runs/attention/acknowledge",
+        "POST /api/v1/agent-runs/{run_id}/cancel",
     }
 
     @staticmethod
@@ -6341,6 +6399,86 @@ class TestAgentRunsSmoke:
             assert r.json()["error"] == "requires_postgres_backend"
             return
         assert r.status_code == 404, r.text
+
+    def test_cancelling_a_run_is_switch_gated_scoped_to_its_people_and_fails_clean_on_duckdb(
+        self, seeded_app_both, monkeypatch
+    ):
+        env = seeded_app_both
+        agent_id = self._seed_agent(env)
+        headers = self._headers(env)
+        if env["backend"] == "duckdb":
+            r = env["client"].post("/api/v1/agent-runs/run_x/cancel", headers=headers)
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        from app import switches
+        from src.repositories import agent_runs_repo
+
+        agent_runs_repo().open_run(
+            id="run_cancel_own", agent_id=agent_id, owner_user_id="analyst1", trigger_kind="schedule", prompt="p"
+        )
+        agent_runs_repo().open_run(
+            id="run_cancel_theirs",
+            agent_id=agent_id,
+            owner_user_id="analyst1",
+            trigger_kind="manual",
+            prompt="p",
+            triggered_by_user_id="admin1",
+        )
+        off = env["client"].post("/api/v1/agent-runs/run_cancel_own/cancel", headers=headers)
+        assert off.status_code == 409, off.text
+        assert off.json()["detail"]["code"] == "feature_disabled"
+
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "agent_run_cancel" else real(name))
+        for run_id in ("run_cancel_theirs", "run_cancel_missing"):
+            hidden = env["client"].post(f"/api/v1/agent-runs/{run_id}/cancel", headers=headers)
+            assert hidden.status_code == 404, hidden.text
+            assert hidden.json()["detail"]["code"] == "run_not_found"
+
+        stopped = env["client"].post("/api/v1/agent-runs/run_cancel_own/cancel", headers=headers)
+        assert stopped.status_code == 200, stopped.text
+        body = stopped.json()
+        assert body["state"] == "stopped"
+        run = body["run"]
+        assert (run["status"], run["dispatched"], run["confirmed"]) == ("cancelled", False, True)
+        assert body["payments"]["paid"]["count"] == 0
+        again = env["client"].post("/api/v1/agent-runs/run_cancel_own/cancel", headers=headers)
+        assert again.status_code == 200, again.text
+        assert again.json()["state"] == "already_cancelled"
+
+        from app.chat.types import Surface
+        from src.repositories import chat_session_repo
+
+        chat_session_repo().create_session(
+            user_email="analyst@test.com", surface=Surface.API, session_id="chat_cancel_running"
+        )
+        agent_runs_repo().open_run(
+            id="run_cancel_running",
+            agent_id=agent_id,
+            owner_user_id="analyst1",
+            trigger_kind="api",
+            prompt="p",
+            triggered_by_user_id="analyst1",
+            status="running",
+        )
+        assert agent_runs_repo().bind_dispatch("run_cancel_running", "chat_cancel_running", "turn_running") == "bound"
+        requested = env["client"].post("/api/v1/agent-runs/run_cancel_running/cancel", headers=headers)
+        assert requested.status_code == 202, requested.text
+        running = requested.json()
+        assert running["state"] == "requested"
+        assert (running["run"]["dispatched"], running["run"]["confirmed"]) == (True, False)
+        assert running["run"]["session_id"] == "chat_cancel_running"
+        assert running["payments"]["remaining_exposure"]["count"] == 0
+        assert agent_runs_repo().get("run_cancel_running")["cancel_requested_at"] is not None
+        repeat = env["client"].post("/api/v1/agent-runs/run_cancel_running/cancel", headers=headers)
+        assert repeat.status_code == 202, repeat.text
+
+        by_admin = env["client"].post(
+            "/api/v1/agent-runs/run_cancel_theirs/cancel", headers={"Authorization": f"Bearer {env['admin_token']}"}
+        )
+        assert by_admin.status_code == 200, by_admin.text
+        assert by_admin.json()["state"] == "stopped"
 
     def test_a_recorded_run_is_readable_acknowledgeable_and_stops_asking(self, seeded_app_both):
         env = seeded_app_both
