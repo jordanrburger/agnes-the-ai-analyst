@@ -112,8 +112,8 @@ async def put_instruction_artifact(
             ) from exc
         raise _err(
             422,
-            "instruction_artifact_out_of_scope",
-            "This agent cannot read the artifact; add it to the agent's scope first.",
+            "instruction_artifact_owner_cannot_read",
+            "The agent's owner cannot read the artifact; share it with them first.",
         ) from exc
     agent_prompt_bindings_repo().bind_artifact(agent_id, artifact_id=str(artifact["id"]), updated_by=user["id"])
     return _response(row, viewer)

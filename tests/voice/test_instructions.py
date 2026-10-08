@@ -52,6 +52,7 @@ def env(state_backend, seeded_app_both):  # noqa: F811
     return {
         "c": seeded_app_both["client"],
         "owner": {"Authorization": f"Bearer {seeded_app_both['analyst_token']}"},
+        "admin_token": seeded_app_both["admin_token"],
     }
 
 
@@ -153,10 +154,41 @@ def test_deleted_artifact_fails_closed_in_text(env):
     assert shown["warning"]
 
 
-def test_selected_scope_agent_needs_artifact_in_scope(env):
-    art = _artifact(env, TEXT_V1)
-    r = env["c"].put(_url("agent-scoped"), json={"artifact_id": art["id"]}, headers=env["owner"])
-    assert r.status_code == 422 and r.json()["detail"]["error"] == "instruction_artifact_out_of_scope"
+def test_selected_scope_agent_reads_artifact_with_owner_access(env):
+    from src.initial_workspace import resolve_agent_prompt
+    from src.repositories import artifacts_repo
+    from src.voice.instructions import (
+        INSTRUCTIONS_UNAVAILABLE_PERSONA,
+        InstructionsUnavailable,
+        resolve_agent_instructions,
+    )
+
+    admin = {"Authorization": f"Bearer {env['admin_token']}"}
+    created = env["c"].post(
+        "/api/artifacts", json={"markdown": TEXT_V1, "title": "Shared playbook"}, headers=admin
+    )
+    assert created.status_code == 201, created.text
+    art_id = created.json()["id"]
+    artifacts_repo().update_settings(art_id, visibility="instance", instance_audience="everyone")
+
+    r = env["c"].put(_url("agent-scoped"), json={"artifact_id": art_id}, headers=env["owner"])
+    assert r.status_code == 200, r.text
+    assert r.json()["warning"] is None
+    assert resolve_agent_instructions(_agent("agent-scoped")).text.strip() == TEXT_V1
+    assert resolve_agent_prompt(_agent("agent-scoped")).strip() == TEXT_V1
+
+    artifacts_repo().update_settings(art_id, instance_audience="shared")
+    with pytest.raises(InstructionsUnavailable, match="instructions_unavailable"):
+        resolve_agent_instructions(_agent("agent-scoped"))
+    assert resolve_agent_prompt(_agent("agent-scoped")) == INSTRUCTIONS_UNAVAILABLE_PERSONA
+
+
+def test_bind_refused_when_owner_cannot_read(env):
+    admin = {"Authorization": f"Bearer {env['admin_token']}"}
+    created = env["c"].post("/api/artifacts", json={"markdown": TEXT_V1, "title": "Admin only"}, headers=admin)
+    assert created.status_code == 201, created.text
+    r = env["c"].put(_url("agent-scoped"), json={"artifact_id": created.json()["id"]}, headers=admin)
+    assert r.status_code == 422 and r.json()["detail"]["error"] == "instruction_artifact_owner_cannot_read"
 
 
 def test_text_session_refused_for_caller_without_read(env):

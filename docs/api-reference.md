@@ -7613,7 +7613,7 @@ Requires `agent_profiles` and the `voice_calls` switch (off: `404
 `GET` → `200 {agent_id, source_mode, artifact_id, title, editors: [{kind, id, name}], warning}`.
 `source_mode` is `editor` (the stored prompt), `git` or `artifact`; `editors` are the people and
 groups who can change the agent's behaviour by editing the Artifact; `warning`
-is set when the agent can no longer read it (the agent then fails closed: its
+is set when the agent's owner can no longer read it (the agent then fails closed: its
 text sessions run a fixed "instructions unavailable" persona and calls are
 refused, never the old stored prompt). A viewer who cannot read the Artifact
 gets `title: null`.
@@ -7622,8 +7622,8 @@ gets `title: null`.
 artifact_not_found` (missing, trashed, or the caller cannot read it), `409
 prompt_bound_to_git` (an admin must unbind the template-repo prompt first),
 `422 instructions_too_long` (over 40 000 characters of text), `422
-instruction_artifact_out_of_scope` (the agent itself cannot read it; add it to
-the agent's scope), `404 artifacts_disabled` when Artifacts are switched off.
+instruction_artifact_owner_cannot_read` (the agent's owner cannot read it; the
+Artifact is read with the owner's access, not the agent's data scope), `404 artifacts_disabled` when Artifacts are switched off.
 
 `DELETE` unbinds → `204`; the agent goes back to its stored prompt.
 
