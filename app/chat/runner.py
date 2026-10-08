@@ -2318,7 +2318,9 @@ PAID_FETCH_GUIDANCE = (
     "whatever the URL looks like. A refusal returns `error` naming the reason (no mandate, mandate or "
     "allowance exhausted, merchant blocked, over your max amount, ...) so you can pick another path; do not "
     "retry a refusal unchanged. Every result carries an idempotency_key: to retry or re-read a purchase, "
-    "call again with the same key and the same request, never as a new purchase."
+    "call again with the same key and the same request, never as a new purchase. The one exception is a "
+    "`purchase_released` refusal: it confirms the purchase was released before payment, so a new key is safe. "
+    "Never switch keys after an ambiguous failure (a lost answer, a timeout, an unavailable error)."
 )
 _PAID_FETCH_DESCRIPTION = (
     "Fetch an HTTPS URL and, if the merchant asks for an x402 payment (HTTP 402), pay it in USDC from the "
@@ -2472,7 +2474,9 @@ _BUY_ACCESS_DESCRIPTION = (
     "Agent Wallet, within the Spending Mandate your user gave this run; there is no approval prompt, the mandate is "
     "the approval. The credential stays in Agnes and is never shown to you. Quote first with quote_only true. Once "
     "bought, call the Merchant's tools (apify_search_actors, apify_call_actor, ...) directly. A refusal returns "
-    "`error` naming the reason; retry with the same idempotency_key, never as a new purchase."
+    "`error` naming the reason; retry with the same idempotency_key, never as a new purchase. The one exception is a "
+    "`purchase_released` refusal: it confirms the purchase was released before payment, so a new key is safe. Never "
+    "switch keys after an ambiguous failure."
 )
 _BUY_ACCESS_SCHEMA = {
     "type": "object",

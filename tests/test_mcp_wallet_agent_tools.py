@@ -217,6 +217,27 @@ def test_both_runtimes_carry_the_same_purchase_guidance():
         assert sentence.lower() in native_description.lower()
 
 
+def test_every_retry_rule_names_the_purchase_released_exception():
+    from app.api import mcp_http
+
+    tools = _tool_map()
+    texts = {
+        "guidance": runner.PAID_FETCH_GUIDANCE,
+        "buy_access_native": runner._BUY_ACCESS_DESCRIPTION,
+        "paid_fetch_wire": tools["wallet_paid_fetch"].description,
+        "paid_fetch_doc": mcp_http.mcp._tool_manager.get_tool("wallet_paid_fetch").fn.__doc__,
+        "buy_access_doc": mcp_http.mcp._tool_manager.get_tool("wallet_buy_access").fn.__doc__,
+    }
+    for name, text in texts.items():
+        flat = _flat(text)
+        assert "purchase_released" in flat, name
+        assert "released before payment" in flat, name
+        assert "nothing was signed" not in flat, name
+    assert "ambiguous failure" in _flat(runner.PAID_FETCH_GUIDANCE)
+    assert "ambiguous failure" in _flat(runner._BUY_ACCESS_DESCRIPTION)
+    assert len(tools["wallet_paid_fetch"].description) <= 500
+
+
 @pytest.mark.parametrize(
     "tool,status,kwargs,patched,expected",
     [
