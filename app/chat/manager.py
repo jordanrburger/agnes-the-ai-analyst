@@ -9078,6 +9078,11 @@ class ChatManager:
         self._partial_save(live, reason=reason)
         if live.handle is not None:
             await live.handle.kill()
+            if getattr(self._provider, "sandbox_outlives_handle", False) is True:
+                try:
+                    await self._provider.destroy(sandbox_id=live.handle.sandbox_id)
+                except Exception:
+                    logger.warning("kill: destroying sandbox %s failed", live.handle.sandbox_id, exc_info=True)
         for t in live.tasks:
             t.cancel()
         # wave-2F task 4: inbound_task lives outside `tasks` (see

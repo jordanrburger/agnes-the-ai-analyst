@@ -380,6 +380,18 @@ as `partial_answer`. A background job ends `failed` with the same code. A
 partial answer is not a finished one, and the deleted conversation is not
 resumed.
 
+**Stopping a run.** When your administrator has turned run cancelling on, you
+can stop a run you started, a run of your own agent that runs with your
+permissions, or (as an Admin) any run: `agnes agent run cancel <run_id>`, or
+`POST {{ server_url }}/api/v1/agent-runs/<run_id>/cancel`. A run that had not
+started yet stops at once (`stopped`). A run that was already working answers
+`requested`: the stop was sent, and the run counts as stopped only once that is
+confirmed. Its further purchases are refused straight away. On some engines a
+stop can stay `requested` for good, because the engine cannot confirm it.
+The answer also lists what the run bought: paid, signed but not yet settled,
+reserved, and refused. A caller waiting on the run gets `409` with
+`run_cancelled` and the answer so far.
+
 **Limits a script runs into.** Every run opens a conversation, and conversations
 are limited per person, across every surface — see
 [If you hit your conversation limit](/documentation/chats#if-you-hit-your-conversation-limit).

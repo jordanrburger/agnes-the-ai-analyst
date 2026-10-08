@@ -234,7 +234,7 @@ the proposal it named has since been decided, the attach is refused and the
 lesson becomes its own reviewable proposal instead.
 
 Consumption is tracked per conversation (`memory_signal_captures.consumed_end`,
-migration `0230_memory_signal_consumption`). Any new capture of the same
+migration `0231_memory_signal_consumption`). Any new capture of the same
 conversation makes it eligible again, even one with an unchanged end time, and
 lessons already recorded as evidence from that conversation are skipped;
 statements are compared after collapsing whitespace and lowercasing. A
