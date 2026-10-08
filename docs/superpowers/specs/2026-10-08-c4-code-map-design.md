@@ -22,7 +22,7 @@ Three outcomes define done:
 
 ## Context
 
-`docs/c4/` exists since 2026-09-01: a Structurizr DSL workspace (about 45
+`docs/c4/` exists since 2026-09-01: a Structurizr DSL workspace (75
 elements, five views rendered to `docs/diagrams/agnes-c4-*.svg` and embedded in
 `ARCHITECTURE.md`), a regex lint `scripts/validate_c4.py`, and
 `tests/test_c4_model.py`. It reads well as an overview, but:
