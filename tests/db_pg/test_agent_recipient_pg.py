@@ -172,10 +172,11 @@ def test_reach_names_only_what_the_caller_can_see(tmp_path, monkeypatch, pg_engi
                 "open_ended": False,
                 "items": [{"type": "data_package", "name": "Sales pipeline"}],
                 "hidden_count": 1,
-                "hidden_label": "1 data package you can't see",
+                "hidden_label": "1 data package you can’t see",
             }
         ],
         "acts_as_owner": [],
+        "acts_as_owner_hidden": 0,
     }
     assert "Payroll" not in json.dumps(body)
 
@@ -208,7 +209,7 @@ def test_reach_open_ended_area_lists_visible_items_and_counts_the_rest(tmp_path,
     data = body["areas"][0]
     assert data["open_ended"] is True
     assert [i["name"] for i in data["items"]] == ["Sales pipeline"]
-    assert data["hidden_count"] == 0 or data["hidden_label"].endswith("you can't see")
+    assert data["hidden_count"] == 0 or data["hidden_label"].endswith("you can’t see")
     assert "Payroll" not in json.dumps(body)
 
 
@@ -236,8 +237,10 @@ def test_reach_flags_connections_that_run_as_the_owner(tmp_path, monkeypatch, pg
     conn = body["areas"][0]
     assert conn["items"] == [{"type": "connection", "name": "Keboola"}]
     assert conn["hidden_count"] == 1 and "Hidden CRM" not in json.dumps(body)
+    assert body["acts_as_owner_hidden"] == 1
     owner_view = client.get("/api/v1/agents/ag1/reach", headers=_auth(w["tok"]["dana"])).json()
     assert owner_view["acts_as_owner"] == []
+    assert owner_view["acts_as_owner_hidden"] == 0
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -288,7 +291,7 @@ def test_instant_share_notifies_group_members_but_not_owner_or_actor(tmp_path, m
     assert payload == {
         "kind": "agent_shared_with_you",
         "title": "Dana Novak shared “Pipeline digest” with Sales Ops",
-        "body": "You can chat with it now.",
+        "body": "Open it to see what it does and whose access it uses.",
         "url": "/agents?open=ag1",
         "event_key": f"agent_shared_with_you:ag1:{w['sales']}:tomas",
         "target_type": "agent",
@@ -397,3 +400,151 @@ def test_removal_and_late_joiners_do_not_notify(tmp_path, monkeypatch, pg_engine
     user_group_members_repo().add_member("olga", w["sales"], source="admin", added_by="admin1")
     client.put("/api/sharing/agent/ag1", json={"group_ids": []}, headers=_auth(admin_token))
     assert [p for _, p in sent if p["kind"] == "agent_shared_with_you"] == []
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_one_put_sharing_with_two_groups_notifies_a_member_of_both_once(
+    tmp_path, monkeypatch, pg_engine, backend, sent
+):
+    client, admin_token = _client(backend, tmp_path, monkeypatch, pg_engine)
+    w = _world()
+    _agent("ag1")
+    r = client.put(
+        "/api/sharing/agent/ag1", json={"group_ids": [w["sales"], w["fin"]]}, headers=_auth(admin_token)
+    )
+    assert r.status_code == 200, r.text
+    shared = [(u, p) for u, p in sent if p["kind"] == "agent_shared_with_you"]
+    by_user: dict[str, int] = {}
+    for u, _ in shared:
+        by_user[u] = by_user.get(u, 0) + 1
+    # Tomas is in both groups, Sam only in Sales Ops: one notice each.
+    assert by_user == {"tomas": 1, "sam": 1}
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_reach_names_a_table_through_a_package_but_not_on_a_stale_raw_grant(
+    tmp_path, monkeypatch, pg_engine, backend
+):
+    from src.repositories import agents_repo, data_packages_repo, resource_grants_repo, table_registry_repo
+
+    client, _ = _client(backend, tmp_path, monkeypatch, pg_engine)
+    w = _world()
+    table_registry_repo().register(id="t_pkg", name="via_package")
+    table_registry_repo().register(id="t_stale", name="stale_grant")
+    pkg = data_packages_repo().create(
+        name="Pipeline", slug="pipeline", description=None, icon=None, color=None, created_by="dana"
+    )
+    data_packages_repo().add_table(pkg, "t_pkg", added_by="dana")
+    resource_grants_repo().create(w["sales"], "data_package", pkg, assigned_by="admin1")
+    # A raw table grant with no package behind it grants no analyst visibility.
+    resource_grants_repo().create(w["sales"], "table", "t_stale", assigned_by="admin1")
+    _agent("ag1")
+    _grant(w["sales"])
+    agents_repo().set_scope("ag1", [("table", "t_pkg"), ("table", "t_stale")])
+
+    body = client.get("/api/v1/agents/ag1/reach", headers=_auth(w["tok"]["tomas"])).json()
+    data = body["areas"][0]
+    assert [i["name"] for i in data["items"]] == ["via_package"]
+    assert data["hidden_count"] == 1
+    assert "stale_grant" not in json.dumps(body)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_reach_counts_hidden_connections_that_act_as_the_owner(tmp_path, monkeypatch, pg_engine, backend):
+    import app.services.agent_recipient_reach as svc
+
+    client, admin_token = _client(backend, tmp_path, monkeypatch, pg_engine)
+    w = _world()
+    _agent("ag1")
+    _grant(w["sales"])
+    fake = {
+        "items": [
+            {"type": "connection", "area": "connections", "id": "s2", "name": "Hidden CRM", "acts_as_owner": True},
+            {"type": "connection", "area": "connections", "id": "s3", "name": "Hidden ERP", "acts_as_owner": True},
+        ],
+        "everything_areas": [],
+        "unresolved_areas": [],
+    }
+    monkeypatch.setattr(svc.preview_svc, "build_share_preview", lambda *a, **k: fake)
+    monkeypatch.setattr("app.api.mcp_policy.visible_mcp_source_ids", lambda uid, ids: frozenset())
+    body = client.get("/api/v1/agents/ag1/reach", headers=_auth(w["tok"]["tomas"])).json()
+    assert body["acts_as_owner"] == [] and body["acts_as_owner_hidden"] == 2
+    assert "Hidden" not in json.dumps(body)
+    admin = client.get("/api/v1/agents/ag1/reach", headers=_auth(admin_token)).json()
+    assert admin["acts_as_owner_hidden"] == 0
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_recipients_do_not_receive_attachment_ids_but_owner_and_admin_do(tmp_path, monkeypatch, pg_engine, backend):
+    client, admin_token = _client(backend, tmp_path, monkeypatch, pg_engine)
+    w = _world()
+    pipeline, _payroll = _reach_world(w)
+
+    def rows(token):
+        got = client.get("/api/v1/agents", headers=_auth(token)).json()["data"]
+        return next(r for r in got if r["id"] == "ag1")
+
+    for token in (w["tok"]["dana"], admin_token):
+        assert pipeline in json.dumps(client.get("/api/v1/agents/ag1", headers=_auth(token)).json()["scope"])
+    detail = client.get("/api/v1/agents/ag1", headers=_auth(w["tok"]["tomas"])).json()
+    assert "scope" not in detail
+    for body in (detail, rows(w["tok"]["tomas"])):
+        assert body["knowledge"] == [] and body["plugins"] == [] and body["connections"] == []
+        assert body["sign_in_modes"] == {}
+        assert pipeline not in json.dumps(body)
+    assert pipeline in json.dumps(client.get("/api/v1/agents/ag1", headers=_auth(w["tok"]["dana"])).json())
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_my_effective_access_names_what_the_caller_can_see(tmp_path, monkeypatch, pg_engine, backend):
+    client, _ = _client(backend, tmp_path, monkeypatch, pg_engine)
+    w = _world()
+    _agent("ag1")
+    _grant(w["sales"])
+    _agent("ag2", name="Secret agent")  # no grant reaches Tomas
+    got = client.get("/api/me/effective-access", headers=_auth(w["tok"]["tomas"])).json()
+    agents = [i for i in got["items"] if i["resource_type"] == "agent"]
+    assert [(i["resource_id"], i["name"], i["unresolved"]) for i in agents] == [("ag1", "Pipeline digest", False)]
+    assert "Secret agent" not in json.dumps(got)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_reach_names_a_memory_domain_only_when_the_caller_can_read_something_in_it(
+    tmp_path, monkeypatch, pg_engine, backend
+):
+    from src.repositories import agents_repo, knowledge_repo, memory_domains_repo, resource_grants_repo
+
+    client, _ = _client(backend, tmp_path, monkeypatch, pg_engine)
+    w = _world()
+    domains = memory_domains_repo()
+    knowledge = knowledge_repo()
+
+    def domain(slug, name):
+        return domains.create(
+            name=name, slug=slug, description=None, icon=None, color=None, created_by="dana"
+        )
+
+    open_d, closed_d, granted_d = domain("open", "Open notes"), domain("closed", "Board notes"), domain("grant", "Granted")
+    for item_id, d in (("k_open", open_d), ("k_closed", closed_d), ("k_grant", granted_d)):
+        knowledge.create(id=item_id, title=item_id, content="c", category="note", domain=None, status="approved")
+        domains.add_item(d, item_id, added_by="dana")
+    # The closed domain's only note is restricted to a group Tomas is not in.
+    knowledge.update("k_closed", audience="group:Execs")
+    knowledge.update("k_grant", audience="group:Execs")
+    resource_grants_repo().create(w["sales"], "memory_domain", granted_d, assigned_by="admin1")
+    # Dana (the owner) reaches the other two through a group Tomas is not in.
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    execs = user_groups_repo().create(name="Execs", created_by="admin1")
+    user_group_members_repo().add_member("dana", execs["id"], source="admin", added_by="admin1")
+    for d in (open_d, closed_d):
+        resource_grants_repo().create(execs["id"], "memory_domain", d, assigned_by="admin1")
+    _agent("ag1")
+    _grant(w["sales"])
+    agents_repo().set_scope("ag1", [("memory_domain", open_d), ("memory_domain", closed_d), ("memory_domain", granted_d)])
+
+    body = client.get("/api/v1/agents/ag1/reach", headers=_auth(w["tok"]["tomas"])).json()
+    area = next(a for a in body["areas"] if a["area"] == "memory")
+    assert sorted(i["name"] for i in area["items"]) == ["Granted", "Open notes"]
+    assert area["hidden_count"] == 1
+    assert "Board notes" not in json.dumps(body)

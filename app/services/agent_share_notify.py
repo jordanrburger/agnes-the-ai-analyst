@@ -3,6 +3,7 @@ from __future__ import annotations
 import html
 import logging
 import threading
+from collections.abc import Collection
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -149,7 +150,14 @@ def notify_owner_share_changed(agent_id: str, group_id: str, *, actor_id: str, v
         logger.warning("agent-share: owner change notification failed for %s", agent_id, exc_info=True)
 
 
-def notify_agent_shared_with_you(agent_id: str, group_id: str, *, actor_id: str | None) -> None:
+def notify_agent_shared_with_you(
+    agent_id: str,
+    group_id: str,
+    *,
+    actor_id: str | None,
+    prior_group_ids: Collection[str] | None = None,
+    notified: set[str] | None = None,
+) -> None:
     """Tell the active members of a NAMED group that an agent now reaches them.
 
     Called wherever an AGENT grant for a group becomes effective. Skips
@@ -157,7 +165,13 @@ def notify_agent_shared_with_you(agent_id: str, group_id: str, *, actor_id: str 
     and anyone who could already use the agent through another grant (another
     group, or an Everyone grant). Idempotent through the per-person
     ``event_key``, so approving twice never notifies twice. Best-effort:
-    never raises into the caller."""
+    never raises into the caller.
+
+    One call may write several grants at once (a share PUT naming two groups).
+    ``prior_group_ids`` is then the agent's grant groups BEFORE that call, so
+    a group written in the same call does not count as "already had access";
+    ``notified`` collects who was told during the call so a member of two new
+    groups hears about it once. Left None, every existing grant counts."""
     try:
         from app.notifications import publish_notification
         from src.grant_scopes import audience_id, carrier_group_id
@@ -187,27 +201,38 @@ def notify_agent_shared_with_you(agent_id: str, group_id: str, *, actor_id: str 
         for grant in resource_grants_repo().list_all(resource_type="agent"):
             if str(grant["resource_id"]) != str(agent_id):
                 continue
-            if audience_id(grant, carrier) == "everyone":
+            if audience_id(grant, carrier) == "everyone" and (
+                prior_group_ids is None or str(grant["group_id"]) in {str(g) for g in prior_group_ids}
+            ):
                 return  # everyone could already use it: nobody gains access
             if str(grant["group_id"]) != str(group_id):
                 other_groups.add(str(grant["group_id"]))
+        if prior_group_ids is not None:
+            other_groups &= {str(g) for g in prior_group_ids}
 
         members = user_group_members_repo()
         by_group = members.list_active_member_ids_by_group([group_id, *sorted(other_groups)])
         already = {str(u) for g in other_groups for u in by_group.get(g, [])}
-        recipients = sorted({str(u) for u in by_group.get(group_id, [])} - already - {owner_id, str(actor_id or "")})
+        recipients = sorted(
+            {str(u) for u in by_group.get(group_id, [])}
+            - already
+            - {owner_id, str(actor_id or "")}
+            - (notified or set())
+        )
         if not recipients:
             return
 
         name = _one_line(agent.get("name") or "an agent")
         title = f"{_display_name(owner)} shared “{name}” with {_one_line(group.get('name') or 'your group')}"
         for user_id in recipients:
+            if notified is not None:
+                notified.add(user_id)
             publish_notification(
                 user_id,
                 {
                     "kind": "agent_shared_with_you",
                     "title": title,
-                    "body": "You can chat with it now.",
+                    "body": "Open it to see what it does and whose access it uses.",
                     "url": f"/agents?open={agent_id}",
                     "event_key": f"agent_shared_with_you:{agent_id}:{group_id}:{user_id}",
                     "target_type": "agent",

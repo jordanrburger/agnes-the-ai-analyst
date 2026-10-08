@@ -569,9 +569,18 @@ def record_agent_share_removed(agent_id: str, group_id: str, *, actor_id: str, v
     notify_owner_share_changed(agent_id, group_id, actor_id=actor_id, via=via, added=False)
 
 
-def record_agent_share_added(agent_id: str, group_id: str, *, actor_id: str, via: str) -> None:
+def record_agent_share_added(
+    agent_id: str,
+    group_id: str,
+    *,
+    actor_id: str,
+    via: str,
+    prior_group_ids: Collection[str] | None = None,
+    notified: set[str] | None = None,
+) -> None:
     """A grant was written without closing a request (the request path's
-    ``approved`` event already says who granted it)."""
+    ``approved`` event already says who granted it). ``prior_group_ids`` /
+    ``notified`` carry a multi-group write's snapshot to the recipient notice."""
     from src.audit_helpers import log_safe
 
     log_safe(
@@ -585,7 +594,9 @@ def record_agent_share_added(agent_id: str, group_id: str, *, actor_id: str, via
     notify_owner_share_changed(agent_id, group_id, actor_id=actor_id, via=via, added=True)
     from app.services.agent_share_notify import notify_agent_shared_with_you
 
-    notify_agent_shared_with_you(agent_id, group_id, actor_id=actor_id)
+    notify_agent_shared_with_you(
+        agent_id, group_id, actor_id=actor_id, prior_group_ids=prior_group_ids, notified=notified
+    )
 
 
 def set_shares(
@@ -656,6 +667,11 @@ def set_shares(
 
     grants_repo = resource_grants_repo()
     existing = current_share_group_ids(resource_type, resource_id)
+    # Grant groups before this call writes anything, as stored (the Everyone
+    # sentinel is the carrier group there): the recipient notice must not
+    # count a group written below as "already had access".
+    prior_grant_groups = {carrier_group_id() if g == EVERYONE_TARGET_ID else g for g in existing}
+    notified_users: set[str] = set()
     allowed = shareable_group_ids(actor_id, is_admin=is_admin) | set(also_manage)
     requested = {g for g in group_ids if g}
     forbidden = requested - allowed
@@ -763,7 +779,13 @@ def set_shares(
 
                 notify_decision(decided)
                 if resource_type == ResourceType.AGENT.value:
-                    notify_agent_shared_with_you(resource_id, gid, actor_id=actor_id)
+                    notify_agent_shared_with_you(
+                        resource_id,
+                        carrier if gid == EVERYONE_TARGET_ID else gid,
+                        actor_id=actor_id,
+                        prior_group_ids=prior_grant_groups,
+                        notified=notified_users,
+                    )
 
     if resource_type == ResourceType.AGENT.value:
         for gid in sorted(written - set(pending_by_group)):
@@ -772,6 +794,8 @@ def set_shares(
                 carrier if gid == EVERYONE_TARGET_ID else gid,
                 actor_id=actor_id,
                 via="admin" if is_admin else "owner",
+                prior_group_ids=prior_grant_groups,
+                notified=notified_users,
             )
 
     if conn is not None:

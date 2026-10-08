@@ -541,6 +541,15 @@ def _serialize(
                 shared_via = shared_via_by_agent(uid)
             shared = shared_via.get(str(out["id"]))
         out["card"] = build_agent_card(out, auth, shared)
+    if uid is not None and not (uid == row.get("owner_user_id") or is_user_admin(uid)):
+        # A recipient reads what the agent does through `/reach`, which names
+        # only what they could see themselves. The raw attachment ids would
+        # tell them what exists on the instance, so they are not sent. The
+        # card's counts (numbers only) were derived above and stay.
+        out["knowledge"] = []
+        out["plugins"] = []
+        out["connections"] = []
+        out["sign_in_modes"] = {}
     return out
 
 
@@ -943,7 +952,9 @@ async def get_agent(
     # Detail view carries the scope items so callers (the CLI's replace-not-
     # merge warning, the wiring runbooks) can see what a scope PUT would drop
     # without a second bespoke endpoint. List view stays lean.
-    out["scope"] = scope_rows
+    # Owner and admin only: scope rows carry the attached item ids.
+    if user["id"] == row.get("owner_user_id") or is_user_admin(user["id"], conn):
+        out["scope"] = scope_rows
     return out
 
 
