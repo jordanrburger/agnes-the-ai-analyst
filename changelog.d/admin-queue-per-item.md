@@ -5,3 +5,6 @@
 
 ### Internal
 - Alembic revision `0223_admin_queue_per_item_since` adds `admin_queue_notification_state.per_item_since`, the per-queue cutoff between backlog and new items. A new Postgres-only `admin_queue_items` repository reads the waiting items of the six decision queues.
+
+### Fixed
+- A waiting admin notification now updates its title as the item changes state, without coming back as unread, and a store submission that passes a new review without an admin reads "Approved by the automatic review".

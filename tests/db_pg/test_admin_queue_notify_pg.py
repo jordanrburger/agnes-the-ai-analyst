@@ -361,6 +361,40 @@ def test_memory_outcome_without_an_audit_row_is_the_status_word(env):
     assert env.item_row(env.admins[0], "memory_items", mem)["resolution"] == "Rejected"
 
 
+def test_a_waiting_item_follows_its_current_state_without_coming_back_as_new(env):
+    sid = env.submission(status="blocked_inline")
+    env.run()
+    for admin in env.admins:
+        env.inbox.mark_read(admin, env.item_row(admin, "store_submissions", sid)["id"])
+    env.set_submission(sid, "blocked_llm")
+    env.published.clear()
+    env.run()
+    assert env.published == []
+    for admin in env.admins:
+        row = env.item_row(admin, "store_submissions", sid)
+        assert row["title"] == "Sales Helper 1.2.0 was blocked by review"
+        assert row["read_at"] is not None and row["resolved_at"] is None
+        assert env.inbox.unread_count(admin) == 0
+
+
+def test_an_item_whose_text_did_not_change_is_not_rewritten(env):
+    env.submission()
+    env.run()
+    calls = []
+    original = env.inbox.update_open_text
+    env.monkeypatch.setattr(env.inbox, "update_open_text", lambda *a, **k: calls.append(a) or original(*a, **k))
+    env.run()
+    assert calls == []
+
+
+def test_a_submission_approved_by_the_automatic_review_says_so(env):
+    sid = env.submission(status="blocked_llm")
+    env.run()
+    env.sql("UPDATE store_submissions SET status = 'approved', reviewed_by_model = 'm' WHERE id = :id", id=sid)
+    env.run()
+    assert env.item_row(env.admins[0], "store_submissions", sid)["resolution"] == "Approved by the automatic review"
+
+
 def test_an_item_that_comes_back_is_unread_and_needs_you_again(env):
     sid = env.submission(status="blocked_llm")
     env.run()

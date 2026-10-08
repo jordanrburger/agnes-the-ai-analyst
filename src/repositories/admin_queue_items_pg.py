@@ -40,7 +40,7 @@ _QUEUES: dict[str, _Queue] = {
         waiting="s.status = ANY(CAST(:statuses AS text[]))",
         display="s.name AS name, s.version AS version, s.type AS type, s.status AS status, "
         "COALESCE(s.submitter_email, su.email) AS submitter_email",
-        state=f"s.status AS state, {_actor('s.override_by')} AS actor",
+        state=f"s.status AS state, {_actor('s.override_by')} AS actor, s.reviewed_by_model AS model",
     ),
     "store_verification": _Queue(
         source="store_entities e",

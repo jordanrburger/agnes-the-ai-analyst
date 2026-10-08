@@ -162,6 +162,8 @@ _OUTCOMES: dict[str, dict[str, Callable[[str | None], str]]] = {
 def outcome_text(queue_key: str, state: dict | None) -> str:
     if state is None:
         return "Deleted"
+    if queue_key == "store_submissions" and state.get("state") == "approved" and state.get("model"):
+        return "Approved by the automatic review"
     builder = _OUTCOMES.get(queue_key, {}).get(str(state.get("state")))
     return builder(state.get("actor")) if builder else "Handled"
 
@@ -200,11 +202,9 @@ def _announce_backlog(inbox: Any, recipient_ids: list[str], resolved: Any, backl
             publish_notification(user_id, {**payload, **envelope}, inbox=False)
 
 
-def _announce_item(inbox: Any, queue_key: str, row: dict, user_ids: list[str]) -> None:
-    from app.notifications import inbox_envelope, publish_notification
-
+def _item_payload(queue_key: str, row: dict) -> dict:
     card = _CARDS[queue_key](row)
-    payload = {
+    return {
         "kind": ADMIN_QUEUE_KIND,
         "title": card["title"],
         "body": card["body"],
@@ -213,6 +213,12 @@ def _announce_item(inbox: Any, queue_key: str, row: dict, user_ids: list[str]) -
         "target_type": queue_key,
         "target_id": str(row["id"]),
     }
+
+
+def _announce_item(inbox: Any, queue_key: str, row: dict, user_ids: list[str]) -> None:
+    from app.notifications import inbox_envelope, publish_notification
+
+    payload = _item_payload(queue_key, row)
     envelope = inbox_envelope(payload)
     if envelope is None:
         return
@@ -221,20 +227,44 @@ def _announce_item(inbox: Any, queue_key: str, row: dict, user_ids: list[str]) -
         publish_notification(user_id, {**payload, **envelope}, inbox=False)
 
 
+def _refresh_item_text(inbox: Any, queue_key: str, row: dict, stored: tuple, mixed: bool) -> None:
+    from app.notifications import inbox_envelope
+
+    envelope = inbox_envelope(_item_payload(queue_key, row))
+    if envelope is None:
+        return
+    fresh = (envelope["title"], envelope["body"], envelope["url"])
+    if fresh != stored or mixed:
+        inbox.update_open_text(
+            ADMIN_QUEUE_KIND,
+            queue_key,
+            str(row["id"]),
+            title=envelope["title"],
+            body=envelope["body"],
+            url=envelope["url"],
+        )
+
+
 def _sync_items(
     inbox: Any,
     items: Any,
     queue_key: str,
     cutoff: Any,
     recipient_ids: list[str],
-    open_pairs: list[tuple[str, str]],
+    open_rows: list[dict],
     *,
     announce: bool = True,
 ) -> None:
     recipients = set(recipient_ids)
     open_by_item: dict[str, set[str]] = {}
-    for user_id, item_id in open_pairs:
-        open_by_item.setdefault(item_id, set()).add(user_id)
+    stored_text: dict[str, tuple[Any, Any, Any]] = {}
+    stale: dict[str, bool] = {}
+    for stored in open_rows:
+        item_id = str(stored["target_id"])
+        open_by_item.setdefault(item_id, set()).add(str(stored["user_id"]))
+        stored_text.setdefault(item_id, (stored["title"], stored["body"], stored["url"]))
+        if stored_text[item_id] != (stored["title"], stored["body"], stored["url"]):
+            stale[item_id] = True
 
     current = items.waiting_since(queue_key, cutoff, limit=ITEMS_PER_QUEUE_CAP) if announce else []
     for row in current:
@@ -242,6 +272,8 @@ def _sync_items(
         missing = [user_id for user_id in recipient_ids if user_id not in known]
         if missing:
             _announce_item(inbox, queue_key, row, missing)
+        if known:
+            _refresh_item_text(inbox, queue_key, row, stored_text[str(row["id"])], stale.get(str(row["id"]), False))
 
     current_ids = {str(row["id"]) for row in current}
     candidates = sorted(set(open_by_item) - current_ids)
@@ -252,7 +284,7 @@ def _sync_items(
             continue
         inbox.resolve_target(ADMIN_QUEUE_KIND, queue_key, item_id, outcome_text(queue_key, state))
 
-    if any(user_id not in recipients for user_id, _ in open_pairs):
+    if any(str(stored["user_id"]) not in recipients for stored in open_rows):
         inbox.resolve_target_except_users(ADMIN_QUEUE_KIND, queue_key, recipient_ids, "You are no longer an admin")
 
 
@@ -297,7 +329,7 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
                         queue_key,
                         cutoff,
                         recipient_ids,
-                        inbox.open_target_pairs(ADMIN_QUEUE_KIND, queue_key),
+                        inbox.open_target_rows(ADMIN_QUEUE_KIND, queue_key),
                         announce=False,
                     )
                 inbox.resolve_target(ADMIN_QUEUE_KIND, queue_key, None, resolution)
@@ -317,7 +349,7 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
                     queue_key,
                     cutoff,
                     recipient_ids,
-                    inbox.open_target_pairs(ADMIN_QUEUE_KIND, queue_key),
+                    inbox.open_target_rows(ADMIN_QUEUE_KIND, queue_key),
                 )
             if baseline != last or queue_key not in previous:
                 state.set_count(queue_key, baseline)
