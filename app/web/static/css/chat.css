@@ -6456,7 +6456,7 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre;
 }
 .cloud-chat-shared-line-about { color: var(--ds-primary); font-weight: 600; text-decoration: none; }
 .cloud-chat-shared-line-about:hover { text-decoration: underline; }
