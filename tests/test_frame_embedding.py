@@ -285,3 +285,13 @@ def test_real_page_outside_the_list_ignores_the_flag(seeded_app):
     assert response.headers["x-frame-options"] == "DENY"
     assert "data-embedded" not in response.text
     assert 'class="rail' in response.text
+
+
+def test_a_missing_page_in_the_pane_says_so_to_the_inbox(seeded_app):
+    client = seeded_app["client"]
+    response = client.get(
+        "/marketplace/flea/does-not-exist?embedded=1",
+        headers={**_auth(seeded_app["admin_token"]), "Accept": "text/html"},
+    )
+    assert response.status_code == 404
+    assert '<meta name="agnes-page-error" content="404">' in response.text
