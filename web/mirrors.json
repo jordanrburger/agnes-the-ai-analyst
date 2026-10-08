@@ -86,20 +86,6 @@
         "react": ["web/src/routes/apps/detail.$slug.tsx", "web/src/features/data-app-detail/"]
       },
       "shared": []
-    },
-    {
-      "route": "/semantic-layer/{slug}/$",
-      "heads": {
-        "jinja": [
-          "app/web/templates/semantic_layer_object.html",
-          "app/web/static/css/semantic_layer_object.css"
-        ],
-        "react": [
-          "web/src/routes/semantic-layer/$slug/$.tsx",
-          "web/src/features/semantic-object-detail/"
-        ]
-      },
-      "shared": []
     }
   ]
 }

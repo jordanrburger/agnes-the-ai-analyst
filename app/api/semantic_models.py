@@ -1366,7 +1366,7 @@ async def get_semantic_object(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """One semantic-layer object, the same computation the Jinja route renders, as JSON."""
+    """One semantic-layer object as JSON — the read model of the `/semantic-layer/{slug}/{object_id}` page."""
     try:
         return build_semantic_object_detail(slug, object_id, model_id=model_id, user=user, conn=conn)
     except SemanticObjectNotFound as e:
